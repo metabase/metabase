@@ -24,6 +24,7 @@ import {
   setupPropertiesEndpoints,
   setupRecentViewsAndSelectionsEndpoints,
   setupRecentViewsEndpoints,
+  setupRootCollectionItemsEndpoint,
   setupSearchEndpoints,
   setupSettingEndpoint,
   setupSettingsEndpoints,
@@ -94,6 +95,7 @@ const setup = ({
   setupUserMetabotPermissionsEndpoint();
   setupBookmarksEndpoints([]);
   setupCollectionsEndpoints({ collections: [] });
+  setupRootCollectionItemsEndpoint({ rootCollectionItems: [] });
   setupTimelinesEndpoints([]);
 
   const { router } = renderRoutes(

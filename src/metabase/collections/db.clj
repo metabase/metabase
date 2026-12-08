@@ -587,6 +587,12 @@
                                                        [:in :collection_id %]]})
                          collection-ids))
 
+(defn sample-collection-ids-in
+  "The ids of the Collections with `collection-ids` that are part of the sample content (`is_sample`)."
+  [collection-ids]
+  (app-db/select-batched #(t2/select-pks-vec :model/Collection :id [:in %] :is_sample true)
+                         collection-ids))
+
 (defn unarchived-dashboard-collection-ids-in
   "The distinct `:collection_id`s of the unarchived Dashboards in the Collections with `collection-ids`."
   [collection-ids]

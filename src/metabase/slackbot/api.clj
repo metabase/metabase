@@ -6,6 +6,7 @@
    [metabase.analytics-interface.core :as analytics]
    [metabase.analytics.core :as analytics.core]
    [metabase.api.macros :as api.macros]
+   [metabase.appearance.core :as appearance]
    [metabase.channel.settings :as channel.settings]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.metabot.feedback :as metabot.feedback]
@@ -105,7 +106,8 @@
    In channels, sends an ephemeral message (only visible to the user).
    In DMs, sends a regular threaded reply."
   [client event]
-  (let [msg     "Connect your Slack account to Metabase. Once linked, I can use your permissions to query data on your behalf."
+  (let [msg     (format "Connect your Slack account to %s. Once linked, I can use your permissions to query data on your behalf."
+                        (appearance/application-name))
         dm?     (slackbot.events/dm? event)
         ;; always thread dms, but only thread in channels if message is within a thread already
         thread-ts (if dm?

@@ -43,6 +43,7 @@
    [metabase-enterprise.data-testing.subject :as data-testing.subject]
    [metabase-enterprise.data-testing.subject.action]
    [metabase-enterprise.data-testing.subject.card]
+   [metabase-enterprise.data-testing.subject.measure]
    [metabase-enterprise.data-testing.subject.segment]
    [metabase-enterprise.data-testing.subject.transform]
    [metabase-enterprise.data-testing.util :as data-testing.u]
@@ -75,6 +76,7 @@
   metabase-enterprise.data-testing.expectations.equals/keep-me
   metabase-enterprise.data-testing.subject.action/keep-me
   metabase-enterprise.data-testing.subject.card/keep-me
+  metabase-enterprise.data-testing.subject.measure/keep-me
   metabase-enterprise.data-testing.subject.segment/keep-me
   metabase-enterprise.data-testing.subject.transform/keep-me)
 
@@ -466,10 +468,18 @@
   (validated-plan subject-type subject definition data-testing.subject/check-not-impersonated)
   nil)
 
+(mu/defn- run-refusal :- [:maybe ::data-testing.schema/run-refusal]
+  "The message and error code the run endpoint of `subject-type` gives for `e` when it is a typed refusal, else nil."
+  [subject-type :- ::data-testing.subject/subject-type
+   e            :- (ms/InstanceOfClass Throwable)]
+  (when-let [error-type (:error-type (ex-data e))]
+    {:message    (ex-message e)
+     :error-code (data-testing.errors/code (str (name subject-type) "-test") error-type)}))
+
 (mu/defn run-test! :- ::data-testing.schema/run-result
   "Run `saved-test` against `subject`, a `subject-type`, on temp tables and report what each expectation found,
-  recording the run under the test. The optional last argument is a map; its `:on-start`, when given, is called with
-  the run's id once the run is recorded.
+  recording the run under the test with its result, or with the typed refusal that ended it. The optional last argument
+  is a map; its `:on-start`, when given, is called with the run's id once the run is recorded.
 
   Throws a typed refusal from [[metabase-enterprise.data-testing.errors]] when the run cannot happen, and a 403, with
   nothing recorded or sent, unless [[runnable-database-ids]] holds the database the subject runs against. A failing
@@ -485,8 +495,9 @@
                                                                  [:on-start {:optional true} ifn?]]]
    (let [{:keys [driver database input->table input->query output-table labels expectation->query compiled writes?]}
          (validated-plan subject-type subject (test-definition saved-test) check-runnable)
-         {run-id :id} (data-testing.run-tracking/start-run! subject-type test-id api/*current-user-id*)
-         final-status (atom :error)]
+         {run-id :id} (data-testing.run-tracking/start-run! subject-type test-id api/*current-user-id* (:id database))
+         final-status (atom :error)
+         stored       (atom nil)]
      (try
        (when on-start
          (on-start run-id))
@@ -510,6 +521,10 @@
                     (doseq [table (cond->> (vals input->table) output-table (cons output-table))]
                       (data-testing.executor/drop-temp-table! driver conn table))))))]
          (reset! final-status (:status result))
+         (reset! stored result)
          result)
+       (catch Throwable e
+         (reset! stored (run-refusal subject-type e))
+         (throw e))
        (finally
-         (data-testing.run-tracking/finish-run! run-id @final-status))))))
+         (data-testing.run-tracking/finish-run! run-id @final-status @stored))))))

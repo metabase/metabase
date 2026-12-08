@@ -128,7 +128,7 @@ To configure allowed domains:
    - To allow all domains, leave the field empty (allowing all domains is the default).
    - To specify multiple domains, separate each domain with a comma, with no space in between (e.g., `domain1,domain2`).
 
-Metabase checks approved domains every time it sends a subscription or alert, including subscriptions and alerts created before you changed the setting. If an old subscription or alert is supposed to email someone outside the new approved domains, Metabase won't send that email to _anyone_.
+Metabase checks approved domains every time it sends a subscription or alert, including subscriptions and alerts created before you changed the setting. If an old subscription or alert is supposed to email someone without a Metabase account at an address outside the new approved domains, Metabase skips that address and still sends the email to the other recipients.
 
 ### Suggest recipients on dashboard subscriptions and alerts
 

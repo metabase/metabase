@@ -35,7 +35,8 @@
   [{:model :model/TransformTest :test-type :transform :subject-key :transform_id :subjects data-testing.db/transforms}
    {:model :model/CardTest      :test-type :card      :subject-key :card_id      :subjects data-testing.db/cards-by-ids}
    {:model :model/SegmentTest   :test-type :segment   :subject-key :segment_id   :subjects data-testing.db/segments-by-ids}
-   {:model :model/ActionTest    :test-type :action    :subject-key :action_id    :subjects data-testing.db/actions-by-ids}])
+   {:model :model/ActionTest    :test-type :action    :subject-key :action_id    :subjects data-testing.db/actions-by-ids}
+   {:model :model/MeasureTest   :test-type :measure   :subject-key :measure_id   :subjects data-testing.db/measures-by-ids}])
 
 (defn- do-with-subject!
   "Call `f` with the id of a new subject of `test-type` that an admin may read and write."
@@ -46,6 +47,7 @@
     :card      (mt/with-temp [:model/Card {id :id} {:dataset_query (data-testing.test-util/table-query :venues)}]
                  (f id))
     :segment   (mt/with-temp [:model/Segment {id :id} (data-testing.test-util/from-google-segment)] (f id))
+    :measure   (mt/with-temp [:model/Measure {id :id} (data-testing.test-util/from-google-measure)] (f id))
     :action    (mt/with-actions [_ {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
                                  {:keys [action-id]} {}]
                  (f action-id))))

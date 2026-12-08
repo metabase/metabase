@@ -6,6 +6,7 @@
    [java-time.api :as t]
    [metabase.analytics-interface.core :as analytics]
    [metabase.api.common :as api]
+   [metabase.appearance.core :as appearance]
    [metabase.channel.slack :as channel.slack]
    [metabase.llm.provider :as llm.provider]
    [metabase.metabot.agent.core :as agent]
@@ -250,7 +251,8 @@
       (tru "This conversation has reached its maximum length and can''t continue. Please start a new thread.")
 
       (provider-config-error-codes code)
-      "The AI provider isn't configured correctly. Ask your Metabase admin to check the AI settings."
+      (format "The AI provider isn't configured correctly. Ask your %s admin to check the AI settings."
+              (appearance/application-name))
 
       :else nil)))
 

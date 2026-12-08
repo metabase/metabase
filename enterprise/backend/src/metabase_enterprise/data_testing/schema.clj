@@ -59,10 +59,11 @@
    [:cast_type ::lib.schema.common/non-blank-string]])
 
 (mr/def ::result-column
-  "A column reported by a test run, with its database native type."
+  "A column reported by a test run, with its database native type. Either can be empty; SQL Server gives an unaliased
+  expression an empty name."
   [:map {:closed true}
-   [:name          ::lib.schema.common/non-blank-string]
-   [:database_type ::lib.schema.common/non-blank-string]])
+   [:name          :string]
+   [:database_type :string]])
 
 (mr/def ::row
   "A row of inline test data, keyed by column name, with `:string` first so request decoding keeps every cell as sent."
@@ -308,7 +309,7 @@
 
 (def ^:private subject-keys-with-now
   "The subject keys of the test types that have `now`: those whose table has a `now` column."
-  #{:card_id :transform_id :segment_id})
+  #{:card_id :transform_id :segment_id :measure_id})
 
 (defn- with-now
   "`map-schema`, a closed map schema of a test of the subject under `subject-key`, with an optional `now` entry of
@@ -392,6 +393,10 @@
   "A saved segment test."
   (saved-test :segment_id ::lib.schema.id/segment :segment :metabase.segments.schema/segment))
 
+(mr/def ::measure-test
+  "A saved measure test."
+  (saved-test :measure_id ::lib.schema.id/measure :measure :metabase.measures.schema/measure))
+
 (defn- without-now
   "`snapshot`, a snapshot of a saved test, with a nil `:now` when it has none: a Revision written before its test type
   had `now` has none, and the test read the real clock when the Revision was written."
@@ -414,6 +419,10 @@
 (mr/def ::action-test.revision
   "An action test as a Revision stores it: its tracked columns."
   [:merge (test-update :action_id ::lib.schema.id/action) ::action-test.parameters])
+
+(mr/def ::measure-test.revision
+  "A measure test as a Revision stores it: its tracked columns."
+  [:schema {:decode/normalize without-now} (test-update :measure_id ::lib.schema.id/measure)])
 
 (def ^:private row-now
   "The `now` of a row a write takes, as an import reads it, before the column transform normalizes it: a moment or its
@@ -474,17 +483,27 @@
   "What creating an action test takes."
   [:merge (write-create :action_id ::lib.schema.id/action) ::action-test.parameters])
 
+(mr/def ::measure-test.update
+  "What an update of a measure test takes: its `:id` and the columns to change."
+  (write-update :measure_id ::lib.schema.id/measure))
+
+(mr/def ::measure-test.create
+  "What creating a measure test takes."
+  (write-create :measure_id ::lib.schema.id/measure))
+
 (mr/def ::saved-test.create
   "What creating a saved test of any subject type takes."
-  [:or ::transform-test.create ::card-test.create ::action-test.create ::segment-test.create])
+  [:or ::transform-test.create ::card-test.create ::action-test.create ::segment-test.create
+   ::measure-test.create])
 
 (mr/def ::saved-test.update
   "What an update of a saved test of any subject type takes."
-  [:or ::transform-test.update ::card-test.update ::action-test.update ::segment-test.update])
+  [:or ::transform-test.update ::card-test.update ::action-test.update ::segment-test.update
+   ::measure-test.update])
 
 (mr/def ::saved-test
   "A saved test of any subject type."
-  [:or ::transform-test ::card-test ::action-test ::segment-test])
+  [:or ::transform-test ::card-test ::action-test ::segment-test ::measure-test])
 
 (mr/def ::run-status
   "The persisted lifecycle state of a test run."
@@ -494,7 +513,7 @@
 (mr/def ::test-type
   "The kind of test a run ran. It selects the table that `test_id` points into."
   [:enum {:decode/normalize lib.schema.common/normalize-keyword}
-   :transform :card :action :segment])
+   :transform :card :action :segment :measure])
 
 (mr/def ::data-test-run
   "A persisted execution of a test of any type. Deleting the test through its model sets `:test_id` to nil. A delete
@@ -505,6 +524,7 @@
    [:test_type      ::test-type]
    [:test_id        [:maybe ms/PositiveInt]]
    [:initiated_by   [:maybe ::lib.schema.id/user]]
+   [:database_id    [:maybe ::lib.schema.id/database]]
    [:start_time     ms/TemporalInstant]
    [:end_time       [:maybe ms/TemporalInstant]]
    [:status         ::run-status]
@@ -566,6 +586,13 @@
   "A segment test as the read endpoints return it, with its newest run."
   [:merge
    ::segment-test
+   [:map {:closed true}
+    [:last_run [:maybe ::data-test-run]]]])
+
+(mr/def ::measure-test.response
+  "A measure test as the read endpoints return it, with its newest run."
+  [:merge
+   ::measure-test
    [:map {:closed true}
     [:last_run [:maybe ::data-test-run]]]])
 
@@ -685,7 +712,7 @@
 (mr/def ::expectation-result
   "What one expectation found. Each type owns the schema of its own result, registered under the key
   named here."
-  [:multi {:dispatch :type}
+  [:multi {:dispatch (comp keyword :type)}
    [:equals :metabase-enterprise.data-testing.expectations.equals/result]
    [:empty  :metabase-enterprise.data-testing.expectations.empty/result]])
 
@@ -696,7 +723,27 @@
   [:map {:closed true}
    [:status       ::status]
    [:expectations [:sequential ::expectation-result]]
-   [:tables       [:map-of :string :string]]])
+   [:tables       (ms/string-keyed-map :string)]])
+
+(mr/def ::run-refusal
+  "A run refused after it started: the message, and the `:error-code` naming the refusal."
+  [:map {:closed true}
+   [:message    :string]
+   [:error-code :string]])
+
+(mr/def ::stored-run-result
+  "The run's result or refusal, with string values limited to 1,000 characters. If the result exceeds the storage
+  limit, its row samples and cell mismatches are dropped. If it still exceeds the limit, no result is stored."
+  [:or ::run-result ::run-refusal])
+
+(mr/def ::data-test-run.detail
+  "One test run with the user who started it. `:can_read_result` indicates whether the caller may read the result.
+  `:result` is nil when access is denied or no stored result is available."
+  [:merge
+   ::data-test-run.response
+   [:map {:closed true}
+    [:result          [:maybe ::stored-run-result]]
+    [:can_read_result :boolean]]])
 
 (mr/def ::test-suite-run.member-status
   "The outcome of one member of a suite run. The suite passes only when every member is `:passed`.
@@ -847,3 +894,7 @@
 (mr/def ::external-segment-test
   "A SegmentTest as serialization writes it, with references in place of ids."
   (external-test ::segment-test :segment_id))
+
+(mr/def ::external-measure-test
+  "A MeasureTest as serialization writes it, with references in place of ids."
+  (external-test ::measure-test :measure_id))

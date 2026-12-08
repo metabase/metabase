@@ -25,6 +25,7 @@
    :match_status      mi/transform-keyword
    :affected_versions mi/transform-json
    :download_jar_urls mi/transform-json
+   :notification_deliveries mi/transform-json
    ;; EDN because HoneySQL treats keywords as identifiers and strings as values.
    :matching_query    mi/transform-edn})
 
@@ -67,10 +68,13 @@
    changes :- (mut/select-keys ::security-center.schema/security-advisory.update [:match_status :acknowledged_by :acknowledged_at])]
   (security-center.db/record-advisory-evaluation! id changes))
 
-(mu/defn record-advisory-notification!
-  "Set `last_notified_at` of the SecurityAdvisory with `id` to now, returning the number updated."
-  [id :- ms/PositiveInt]
-  (security-center.db/record-advisory-notification! id))
+(mu/defn record-advisory-deliveries!
+  "Set `notification_deliveries` of the SecurityAdvisory with `id` to the `failed` channels, and `last_notified_at` to
+  now when `notified?`."
+  [id         :- ms/PositiveInt
+   failed     :- ::security-center.schema/notification-deliveries
+   notified?  :- :boolean]
+  (security-center.db/record-advisory-deliveries! id failed notified?))
 
 (mu/defn acknowledge!
   "Acknowledge a security advisory. Sets `acknowledged_by` and `acknowledged_at`,

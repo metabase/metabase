@@ -1,5 +1,6 @@
 export {
   PLUGIN_AUDIT,
+  type CollectionInstanceAnalyticsIconProps,
   type InsightsLinkProps,
   type InsightsMenuItemProps,
 } from "./oss/audit";
@@ -32,23 +33,22 @@ export {
   type StrategyData,
   type StrategyLabel,
 } from "./oss/caching";
-export {
-  PLUGIN_COLLECTIONS,
-  PLUGIN_COLLECTION_COMPONENTS,
-  type ItemWithCollection,
-  type CollectionAuthorityLevelDisplayProps,
-  type CollectionAuthorityLevelIcon,
-} from "./oss/collections";
+export { PLUGIN_COLLECTION_CLEANUP } from "./oss/collection-cleanup";
 export {
   type LoadCustomVizPluginForDisplayResult,
   PLUGIN_CUSTOM_VIZ,
 } from "./oss/custom-viz";
 export {
   PLUGIN_CONTENT_VERIFICATION,
-  type ModelFilterControlsProps,
-  type ModelFilterSettings,
+  type EntityModerationIconProps,
+  type MetabotVerifiedContentConfigurationPaneProps,
   type MetricFilterControlsProps,
   type MetricFilterSettings,
+  type ModelFilterControlsProps,
+  type ModelFilterSettings,
+  type ModerationReviewTextForDashboardProps,
+  type ModerationReviewTextForQuestionProps,
+  type ModerationStatusIconProps,
 } from "./oss/content-verification";
 export {
   PLUGIN_APP_INIT_FUNCTIONS,
@@ -99,9 +99,11 @@ export {
   type AuthEnrollmentFormProps,
 } from "./oss/multi-factor-auth";
 export {
-  PLUGIN_MODERATION,
-  type RevisionOrModerationEvent,
-} from "./oss/moderation";
+  PLUGIN_OFFICIAL_COLLECTIONS,
+  type CollectionAuthorityLevelDisplayProps,
+  type CollectionAuthorityLevelIconProps,
+  type FormCollectionAuthorityLevelPickerProps,
+} from "./oss/official-collections";
 export {
   PLUGIN_ADMIN_PERMISSIONS_DATABASE_ROUTES,
   PLUGIN_ADMIN_PERMISSIONS_DATABASE_GROUP_ROUTES,

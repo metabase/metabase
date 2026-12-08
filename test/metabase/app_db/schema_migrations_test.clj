@@ -5290,6 +5290,137 @@
         (testing "rollback drops segment_test"
           (is (thrown? Exception (t2/select :segment_test))))))))
 
+(deftest measure-test-table-test
+  (testing "lmkpae..rklp5n: measure_test holds the tests of a measure, with a nullable now and a worktree, and the rollback drops it with the revisions, suite members and runs of its tests"
+    (impl/test-migrations ["lmkpae" "rklp5n"] [migrate!]
+      (let [user-id      (t2/insert-returning-pk! :core_user {:first_name    "Test"
+                                                              :last_name     "Owner"
+                                                              :email         "measure-test-owner@test.com"
+                                                              :entity_id     (u/generate-nano-id)
+                                                              :date_joined   [:now]
+                                                              :password      "password"
+                                                              :password_salt "salt"})
+            db-id        (t2/insert-returning-pk! :metabase_database {:name       "DB"
+                                                                      :engine     "h2"
+                                                                      :created_at [:now]
+                                                                      :updated_at [:now]
+                                                                      :details    "{}"})
+            table-id     (t2/insert-returning-pk! :metabase_table {:name       "customers"
+                                                                   :db_id      db-id
+                                                                   :active     true
+                                                                   :created_at [:now]
+                                                                   :updated_at [:now]})
+            measure-id   (t2/insert-returning-pk! :measure {:name       "Active customers"
+                                                            :entity_id  (u/generate-nano-id)
+                                                            :table_id   table-id
+                                                            :creator_id user-id
+                                                            :definition "{}"
+                                                            :created_at [:now]
+                                                            :updated_at [:now]})
+            boundary     (with-open [conn (.getConnection (mdb/data-source))]
+                           (liquibase/with-liquibase [liquibase conn]
+                             (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))
+            measure-test (fn [entity-id]
+                           {:entity_id    entity-id
+                            :measure_id   measure-id
+                            :creator_id   user-id
+                            :name         "Churned customers are excluded"
+                            :inputs       "[]"
+                            :expectations "[]"})]
+        (migrate!)
+        (let [entity-id (u/generate-nano-id)
+              test-id   (t2/insert-returning-pk! :measure_test (measure-test entity-id))]
+          (testing "a measure test is stored with its timestamps, in the default worktree, with no now"
+            (is (=? {:measure_id measure-id :creator_id user-id :entity_id entity-id :created_at some? :updated_at some?
+                     :worktree_id 1 :now nil}
+                    (t2/select-one :measure_test :id test-id))))
+          (testing "now stores a moment"
+            (t2/update! :measure_test :id test-id {:now (t/offset-date-time "2026-10-13T00:00:00Z")})
+            (is (some? (t2/select-one-fn :now :measure_test :id test-id))))
+          (testing "entity_id is unique within a worktree"
+            (is (thrown? Exception (t2/insert! :measure_test (measure-test entity-id)))))
+          (testing "a measure test must name a measure that exists"
+            (is (thrown? Exception (t2/insert! :measure_test (assoc (measure-test (u/generate-nano-id))
+                                                                    :measure_id Integer/MAX_VALUE)))))
+          (when (= :postgres (mdb/db-type))
+            (testing "entity_id compares byte by byte"
+              (is (= "C" (:collation_name (t2/query-one {:select [:collation_name]
+                                                         :from   [:information_schema.columns]
+                                                         :where  [:and [:= :table_name "measure_test"] [:= :column_name "entity_id"]]}))))))
+          (testing "deleting the measure deletes its tests"
+            (t2/delete! :measure :id measure-id)
+            (is (nil? (t2/select-one :measure_test :id test-id)))))
+        (let [revision (fn [model] (t2/insert-returning-pk! :revision {:model     model
+                                                                       :model_id  1
+                                                                       :user_id   user-id
+                                                                       :object    "{}"
+                                                                       :timestamp [:now]}))
+              measure-test-revision (revision "MeasureTest")
+              measure-revision      (revision "Measure")
+              suite-id              (t2/insert-returning-pk! :test_suite {:entity_id  (u/generate-nano-id)
+                                                                          :name       "Suite"
+                                                                          :creator_id user-id})
+              member                (fn [test-type position]
+                                      (t2/insert-returning-pk! :test_suite_member {:suite_id       suite-id
+                                                                                   :test_type      test-type
+                                                                                   :test_entity_id (u/generate-nano-id)
+                                                                                   :position       position}))
+              measure-member        (member "measure" 0)
+              segment-member        (member "segment" 1)
+              run                   (fn [test-type]
+                                      (t2/insert-returning-pk! :data_test_run {:test_type test-type
+                                                                               :test_id   Integer/MAX_VALUE
+                                                                               :status    "passed"}))
+              measure-run           (run "measure")
+              segment-run           (run "segment")]
+          (with-open [conn (.getConnection (mdb/data-source))]
+            (liquibase/with-liquibase [liquibase conn]
+              (rollback/rollback-to-deployment! conn liquibase boundary)))
+          (testing "rollback drops measure_test"
+            (is (thrown? Exception (t2/select :measure_test))))
+          (testing "rollback deletes the revisions of measure tests, so that a test that reuses an id after a re-upgrade shows none of them"
+            (is (not (t2/exists? :revision :id measure-test-revision))))
+          (testing "control: rollback keeps the revisions of other models"
+            (is (t2/exists? :revision :id measure-revision)))
+          (testing "rollback deletes the suite members and runs of measure tests, since the tests they name are gone"
+            (is (not (t2/exists? :test_suite_member :id measure-member)))
+            (is (not (t2/exists? :data_test_run :id measure-run))))
+          (testing "control: rollback keeps the suite members and the runs of other test types"
+            (is (t2/exists? :test_suite_member :id segment-member))
+            (is (t2/exists? :data_test_run :id segment-run))))))))
+
+(deftest segment-test-revisions-rollback-test
+  (testing "udzfnb: the upgrade changes no revision, and the rollback deletes the revisions of segment tests only"
+    (impl/test-migrations ["udzfnb"] [migrate!]
+      (let [user-id  (t2/insert-returning-pk! :core_user {:first_name    "Test"
+                                                          :last_name     "Owner"
+                                                          :email         "segment-test-revisions@test.com"
+                                                          :entity_id     (u/generate-nano-id)
+                                                          :date_joined   [:now]
+                                                          :password      "password"
+                                                          :password_salt "salt"})
+            revision (fn [model] (t2/insert-returning-pk! :revision {:model     model
+                                                                     :model_id  1
+                                                                     :user_id   user-id
+                                                                     :object    "{}"
+                                                                     :timestamp [:now]}))
+            segment-test-revision (revision "SegmentTest")
+            segment-revision      (revision "Segment")
+            boundary              (with-open [conn (.getConnection (mdb/data-source))]
+                                    (liquibase/with-liquibase [liquibase conn]
+                                      (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))]
+        (migrate!)
+        (testing "the upgrade keeps every revision"
+          (is (t2/exists? :revision :id segment-test-revision))
+          (is (t2/exists? :revision :id segment-revision)))
+        (with-open [conn (.getConnection (mdb/data-source))]
+          (liquibase/with-liquibase [liquibase conn]
+            (rollback/rollback-to-deployment! conn liquibase boundary)))
+        (testing "the rollback deletes the revisions of segment tests"
+          (is (not (t2/exists? :revision :id segment-test-revision))))
+        (testing "control: the rollback keeps the revisions of other models"
+          (is (t2/exists? :revision :id segment-revision)))))))
+
 (deftest backfill-collection-permission-columns-test
   (impl/test-migrations ["fonded" "fonder"] [migrate!]
     (let [group-id      (t2/select-one-fn :id :permissions_group {:order-by [[:id :asc]]})
@@ -6015,3 +6146,59 @@
         (is (nil? (email stand-in)))
         (is (nil? (email api-key)))
         (is (= (t2/select-one-fn :email :core_user :id person) (email person)))))))
+
+(deftest usage-analytics-blanks-recipient-external-test
+  (impl/test-migrations ["sseug4" "hoc2fg"] [migrate!]
+    (let [user-id         (t2/insert-returning-pk! :core_user {:first_name  "Test"
+                                                               :last_name   "User"
+                                                               :email       "user@example.com"
+                                                               :entity_id   (u/generate-nano-id)
+                                                               :date_joined [:now]
+                                                               :password    "password"})
+          pulse-id        (t2/insert-returning-pk! :pulse {:name       "Subscription"
+                                                           :entity_id  (u/generate-nano-id)
+                                                           :creator_id user-id
+                                                           :parameters "[]"
+                                                           :created_at [:now]
+                                                           :updated_at [:now]})
+          _               (t2/insert! :pulse_channel {:pulse_id      pulse-id
+                                                      :entity_id     (u/generate-nano-id)
+                                                      :channel_type  "email"
+                                                      :details       (json/encode {:emails ["user@example.com"]})
+                                                      :schedule_type "daily"
+                                                      :schedule_hour 8
+                                                      :created_at    [:now]
+                                                      :updated_at    [:now]})
+          notification-id (t2/insert-returning-pk! :notification
+                                                   {:payload_type "notification/card"
+                                                    :payload_id   (t2/insert-returning-pk! :notification_card
+                                                                                           {:send_condition "has_result"})
+                                                    :creator_id   user-id
+                                                    :active       true
+                                                    :created_at   [:now]
+                                                    :updated_at   [:now]})
+          _               (t2/insert! :notification_subscription {:notification_id notification-id
+                                                                  :type            "notification-subscription/cron"
+                                                                  :cron_schedule   "0 0 8 * * ? *"
+                                                                  :created_at      [:now]})
+          handler-id      (t2/insert-returning-pk! :notification_handler {:notification_id notification-id
+                                                                          :channel_type    "channel/email"})
+          _               (t2/insert! :notification_recipient [{:notification_handler_id handler-id
+                                                                :type                    "notification-recipient/user"
+                                                                :user_id                 user-id}
+                                                               {:notification_handler_id handler-id
+                                                                :type                    "notification-recipient/raw-value"
+                                                                :details                 (json/encode {:value "user@example.com"})}])
+          subscription    #(t2/select-one :v_subscriptions :entity_id pulse-id)
+          alert           #(t2/select-one :v_alerts :entity_id notification-id)]
+      (testing "before, the views show the stored recipient details"
+        (is (some? (:recipient_external (subscription))))
+        (is (some? (:recipient_external (alert)))))
+      (migrate!)
+      (testing "the views leave recipient details blank and keep the other recipient columns"
+        (is (=? {:recipient_type "email" :recipient_external nil} (subscription)))
+        (is (=? {:recipient_type "channel/email" :recipients "user@example.com" :recipient_external nil} (alert))))
+      (testing "rolling back shows the stored recipient details again"
+        (migrate! :down 64)
+        (is (some? (:recipient_external (subscription))))
+        (is (some? (:recipient_external (alert))))))))
