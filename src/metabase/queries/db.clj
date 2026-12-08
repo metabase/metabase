@@ -384,36 +384,17 @@
   [card-ids :- [:sequential ::lib.schema.id/card]]
   (mdb/select-batched #(t2/select :model/DashboardCard :card_id [:in %]) card-ids))
 
-(mu/defn dashcards-with-series-cards
-  "The DashboardCards that have one of the Cards with `card-ids` as a series, once for each such series Card."
+(mu/defn dashcards-showing-cards
+  "The DashboardCards that have one of the Cards with `card-ids` as their card or as a series."
   [card-ids :- [:sequential ::lib.schema.id/card]]
   (mdb/select-batched #(t2/select :model/DashboardCard
-                                  {:select [:dashcard.*]
-                                   :from   [[(t2/table-name :model/DashboardCard) :dashcard]]
-                                   :join   [[(t2/table-name :model/DashboardCardSeries) :series]
-                                            [:= :series.dashboardcard_id :dashcard.id]]
-                                   :where  [:in :series.card_id %]})
+                                  {:where [:or
+                                           [:in :card_id %]
+                                           [:in :id ^:allow-subquery
+                                            {:select [:dashboardcard_id]
+                                             :from   [(t2/table-name :model/DashboardCardSeries)]
+                                             :where  [:in :card_id %]}]]})
                       card-ids))
-
-(mu/defn dashcards-of-dashboard-with-ids
-  "The DashboardCards of the Dashboard with `dashboard-id` among those with `dashcard-ids`, with the ids of their series
-  Cards, in order, as `:series`."
-  [dashboard-id :- ::lib.schema.id/dashboard
-   dashcard-ids :- [:sequential ::lib.schema.id/dashcard]]
-  (into []
-        (map (fn [rows]
-               (-> (first rows)
-                   (dissoc :series_card_id)
-                   (assoc :series (into [] (keep :series_card_id) rows)))))
-        (partition-by :id (mdb/select-batched
-                           #(t2/select :model/DashboardCard
-                                       {:select    [:dashcard.* [:series.card_id :series_card_id]]
-                                        :from      [[(t2/table-name :model/DashboardCard) :dashcard]]
-                                        :left-join [[(t2/table-name :model/DashboardCardSeries) :series]
-                                                    [:= :series.dashboardcard_id :dashcard.id]]
-                                        :where     [:and [:= :dashcard.dashboard_id dashboard-id] [:in :dashcard.id %]]
-                                        :order-by  [[:dashcard.id :asc] [:series.position :asc]]})
-                           dashcard-ids))))
 
 (mu/defn dashcard-series-for-cards
   "The `:id`, `:card_id` and `:dashboard_id` of each DashboardCardSeries showing one of the Cards with `card-ids`, with

@@ -894,13 +894,27 @@
   [card previous-card]
   (timelines-readable? (revealed-timeline-ids card previous-card)))
 
-(declare copied-goal-entries copied-touched-references goal-references-readable?)
+(defn- goal-view-changed?
+  "Whether `card` draws other goals than `other-card`, by [[dynamic-goals/card-goal-view]]."
+  [card other-card]
+  (not= (dynamic-goals/card-goal-view card) (dynamic-goals/card-goal-view other-card)))
+
+(defn- copied-touched-references
+  "The `[type id column]` of every goal, hidden ones included, of each Card of `pairs`, `[card copy-source]` pairs,
+  that [[goal-view-changed?]] over its copy source."
+  [pairs]
+  (into #{}
+        (comp (filter (fn [[card copy-source]] (and copy-source (goal-view-changed? card copy-source))))
+              (mapcat (comp dynamic-goals/goal-references :visualization_settings first)))
+        pairs))
+
+(declare copied-goal-entries goal-references-readable?)
 
 (defn can-create-all?
   "Whether the current user can create each of `entries`, `[card copy-source]` pairs, as [[mi/can-create?]] answers
-  for one Card, from one read of their Collections, one of the timelines they newly show and one per type of the
-  entities their goals newly reference, or reference at all when a copy changes the chart, false when one cannot or a
-  Collection does not exist, which asking one by one answers with its error."
+  for one Card, false also when a Collection does not exist, which asking one by one answers with its error. The goal
+  check covers the goals each Card newly references, and every goal of a copy that [[goal-view-changed?]] over its
+  source. One read for the Collections, one for the timelines and one per type of goal entity."
   [entries]
   (and (collection/can-write-all-collections-or-root? (map (comp :collection_id first) entries) {:root-namespace nil})
        (timelines-readable? (into #{} (mapcat (fn [[card copy-source]] (revealed-timeline-ids card copy-source))) entries))
@@ -1116,16 +1130,19 @@
           touched-refs)))
 
 (defn- first-goal-reference-problem
-  "`[sources ref problem]` for the first new goal reference of `entries` that `added-rule` refuses, else for the first
-  goal of `touched-refs` that [[reference-access-problem]] refuses, or nil. `sources` are their entities, read once by
-  [[goal-sources]]."
+  "`[sources goal-ref problem]` for the first new goal reference of `entries` that `added-rule` refuses, else for the
+  first goal of `touched-refs` that [[reference-access-problem]] refuses, or nil. `sources` are their entities, read
+  once by [[goal-sources]]."
   [added-rule entries touched-refs]
   (let [added   (entries-goal-references entries)
         touched (touched-only-references touched-refs added)]
     (when (or (seq added) (seq touched))
       (let [sources       (goal-sources (into added touched))
             first-problem (fn [rule refs]
-                            (some (fn [ref] (when-let [problem (rule sources ref)] [sources ref problem])) refs))]
+                            (some (fn [goal-ref]
+                                    (when-let [problem (rule sources goal-ref)]
+                                      [sources goal-ref problem]))
+                                  refs))]
         (or (first-problem added-rule added)
             (first-problem reference-access-problem touched))))))
 
@@ -1133,11 +1150,9 @@
   "Whether the current user can read every entity that the new goal references of `entries` and the goals of
   `touched-refs` name, and query the Table of each Measure among them. True when no user is bound. A malformed or
   missing reference passes here: [[check-new-goal-references]] refuses a new one."
-  ([entries]
-   (goal-references-readable? entries nil))
-  ([entries touched-refs]
-   (or (not api/*current-user-id*)
-       (not (first-goal-reference-problem reference-access-problem entries touched-refs)))))
+  [entries touched-refs]
+  (or (not api/*current-user-id*)
+      (not (first-goal-reference-problem reference-access-problem entries touched-refs))))
 
 (defn- throw-goal-reference-problem
   "Throws the API error for `problem`, a keyword of [[goal-reference-problem]], about `[entity-type id]` in `sources`."
@@ -1167,9 +1182,10 @@
   ([entries touched-refs]
    ;; Public and embedded pages resolve goals as admin, so this is their only check. A missing entity is refused
    ;; because a not-yet-issued id would point at whatever gets created next.
-   (when-let [[sources ref problem] (and api/*current-user-id*
-                                         (first-goal-reference-problem goal-reference-problem entries touched-refs))]
-     (throw-goal-reference-problem sources ref problem))))
+   (when-let [[sources goal-ref problem]
+              (and api/*current-user-id*
+                   (first-goal-reference-problem goal-reference-problem entries touched-refs))]
+     (throw-goal-reference-problem sources goal-ref problem))))
 
 (defn copied-goal-entries
   "The `[viz-settings previous-viz-settings]` entry of each of `pairs`, `[card copy-source]` pairs where `copy-source`
@@ -1190,126 +1206,44 @@
                [(:visualization_settings copy-source)])])
           pairs)))
 
-(defn- copied-touched-references
-  "The `[type id column]` of every goal, hidden ones included, of each Card of `pairs`, `[card copy-source]` pairs,
-  whose [[dynamic-goals/card-goal-view]] differs from its copy source's."
-  [pairs]
-  (into #{}
-        (comp (filter (fn [[card copy-source]]
-                        (and copy-source
-                             (not= (dynamic-goals/card-goal-view card) (dynamic-goals/card-goal-view copy-source)))))
-              (mapcat (comp dynamic-goals/goal-references :visualization_settings first)))
-        pairs))
-
 (defn- dashcard-card-ids
   "The card and series cards `dashcard` runs. Series are maps or bare ids, depending on the caller."
   [dashcard]
   (cons (:card_id dashcard) (map #(cond-> % (map? %) :id) (:series dashcard))))
 
-(defn- hydrated-cards-by-id
-  "The cards that `dashcards` hold as `:card` or in `:series` with their visualization settings, by id."
+(defn dashcards-goal-references
+  "The `[type id column]` of every goal, hidden ones included, of `dashcards`: the goals of their settings and of their
+  card and series cards, which it reads together."
   [dashcards]
-  (into {}
-        (comp (mapcat #(cons (:card %) (:series %)))
-              (filter #(and (map? %) (pos-int? (:id %)) (contains? % :visualization_settings)))
-              (map (juxt :id identity)))
-        dashcards))
-
-(defn- touches-chart?
-  "Whether the dashcard `sent` changes, over the `stored` one, its card, its series or the settings that decide which
-  goals it draws, as [[dynamic-goals/goal-view]] selects them. A column that `sent` lacks is not a change."
-  [stored sent]
-  (letfn [(changed? [k f] (and (contains? sent k) (not= (f stored) (f sent))))]
-    (or (changed? :card_id :card_id)
-        (changed? :series #(rest (dashcard-card-ids %)))
-        (changed? :visualization_settings (comp dynamic-goals/goal-view :visualization_settings)))))
-
-(defn- touched-dashcards-goal-references
-  "The `[type id column]` of every goal, hidden ones included, of each dashcard of `new-dashcards` that the save
-  touches: a new one, or one that [[touches-chart?]]. A dashcard's goals are those of its settings and of its card and
-  series cards.
-
-  `existing-dashcards` are the dashcards the caller holds. The others that `new-dashcards` name are read from the
-  Dashboard `dashboard-id`, or count as new when it is nil, as do the dashcards of `deleted-tab-ids`, which the save
-  creates anew. A sent dashcard without `:series` has none, as the write gives it none. `placed-cards-by-id` holds
-  Cards already read."
-  [dashboard-id existing-dashcards new-dashcards deleted-tab-ids placed-cards-by-id]
-  (let [id->held (u/index-by :id (filter :id existing-dashcards))
-        unheld   (when dashboard-id
-                   (into [] (comp (keep :id) (filter pos-int?) (remove id->held) (distinct)) new-dashcards))
-        stored   (concat (vals id->held)
-                         (when (seq unheld) (queries.db/dashcards-of-dashboard-with-ids dashboard-id unheld)))
-        id->kept (u/index-by :id (remove (comp deleted-tab-ids :dashboard_tab_id) stored))
-        touched  (into []
-                       (keep (fn [dashcard]
-                               (let [stored (id->kept (:id dashcard))]
-                                 (cond
-                                   (nil? stored)                    dashcard
-                                   (touches-chart? stored dashcard) (merge (dissoc stored :series) dashcard)))))
-                       new-dashcards)
-        held     (merge (hydrated-cards-by-id existing-dashcards) placed-cards-by-id)
-        unread   (into #{} (comp (mapcat dashcard-card-ids) (filter pos-int?) (remove held)) touched)
-        id->card (merge held (when (seq unread) (queries.db/cards-by-ids (vec unread))))]
+  (let [card-ids (into [] (comp (mapcat dashcard-card-ids) (filter pos-int?) (distinct)) dashcards)
+        id->card (when (seq card-ids) (queries.db/cards-by-ids card-ids))]
     (into #{}
           (mapcat (fn [dashcard]
                     (into (dynamic-goals/goal-references (:visualization_settings dashcard))
-                          (mapcat #(dynamic-goals/goal-references (:visualization_settings (id->card %))))
+                          (mapcat #(dynamic-goals/goal-references (:visualization_settings (get id->card %))))
                           (dashcard-card-ids dashcard))))
-          touched)))
-
-(defn check-newly-exposed-dashcards-goal-permissions!
-  "[[check-new-goal-references]] for the goals that `new-dashcards` put on `dashboard`, which shows them to anyone once
-  it is public or embedded:
-  - the access rules, for every goal of each dashcard they touch;
-  - every rule, for every goal reference of a card they newly place, as a card or a series, when `dashboard` already
-    is public or embedded.
-  `deleted-tab-ids` are the tabs the save deletes."
-  ([dashboard existing-dashcards new-dashcards]
-   (check-newly-exposed-dashcards-goal-permissions! dashboard existing-dashcards new-dashcards nil))
-  ([dashboard existing-dashcards new-dashcards deleted-tab-ids]
-   (when api/*current-user-id*
-     ;; unlike timeline events, a visualizer dashcard's cards still resolve their own goals, so no dashcard is skipped
-     (let [new-card-ids (when (shared-dashboard? dashboard)
-                          (newly-placed-card-ids (comp (mapcat dashcard-card-ids) (filter pos-int?))
-                                                 existing-dashcards
-                                                 new-dashcards))
-           placed       (when (seq new-card-ids) (queries.db/cards new-card-ids))]
-       (check-new-goal-references (mapv new-goal-entry placed)
-                                  (touched-dashcards-goal-references (:id dashboard)
-                                                                     existing-dashcards
-                                                                     new-dashcards
-                                                                     (set deleted-tab-ids)
-                                                                     (u/index-by :id placed)))))))
+          dashcards)))
 
 (defn check-new-dashboard-questions-goal-permissions
-  "[[check-new-goal-references]] for every goal reference of those of `rows`, Cards about to be created, that are
-  dashboard questions of a publicly shared or embedded Dashboard."
+  "[[check-new-goal-references]] for every goal of those of `rows`, Cards about to be created, that are dashboard
+  questions: a new dashcard shows them."
   [rows]
-  (when-let [rows (not-empty (filterv :dashboard_id rows))]
-    (let [dashboards (u/index-by :id (queries.db/dashboards (into #{} (map :dashboard_id) rows)))]
-      (check-new-goal-references
-       (into [] (keep (fn [row]
-                        (when (shared-dashboard? (get dashboards (:dashboard_id row)))
-                          (new-goal-entry row))))
-             rows)))))
-
-(defn- dashboards-goals-readable?
-  "[[goal-references-readable?]] for the goals of the cards in `dashboard-cards`, `[dashboard cards]` pairs, that go
-  on a Dashboard."
-  [dashboard-cards]
-  (goal-references-readable? (into [] (comp (filter first) (mapcat second) (map new-goal-entry)) dashboard-cards)))
+  (check-new-goal-references
+   []
+   (into #{} (comp (filter :dashboard_id) (mapcat (comp dynamic-goals/goal-references :visualization_settings))) rows)))
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *copy-source-card*
   "The Card a new Card is being copied from, if any, bound because the create check takes only the new Card, so that
-  the timelines the source already selects, and its goal references unless the copy goes into a public Document, need
-  no read access."
+  the timelines the source already selects, and its goal references unless the copy goes into a public Document or
+  changes which goals it draws ([[dynamic-goals/card-goal-view]]), need no read access."
   nil)
 
 (defmacro with-copy-source-card
   "Runs `body`, treating a Card created within it as a copy of `source-card`, so that an inherited timeline selection
-  or goal reference does not require read access, where `source-card` must be a Card the current user has already
-  passed a read check on and `body` should perform only the create permission check and the single copy insert."
+  or goal reference does not require read access, unless the copy changes which goals it draws
+  ([[dynamic-goals/card-goal-view]]). `source-card` must be a Card the current user has already passed a read check
+  on, and `body` should perform only the create permission check and the single copy insert."
   [source-card & body]
   `(binding [*copy-source-card* ~source-card] ~@body))
 
@@ -1325,7 +1259,15 @@
   [card]
   (check-new-cards-goal-references [[card *copy-source-card*]]))
 
-(declare card-changes)
+(defn card-changes
+  "The changes for [[update-cards!]] that the request `changes` make: the columns of `changes` that an update writes,
+  `:collection_id` and a few others even when nil and the rest only when not nil."
+  [changes]
+  (u/select-keys-when changes
+                      :present #{:collection_id :collection_position :description :cache_ttl :dashboard_id :document_id :embedding_type}
+                      :non-nil #{:dataset_query :display :name :visualization_settings :archived
+                                 :enable_embedding :type :parameters :parameter_mappings :embedding_params
+                                 :result_metadata :verified-result-metadata?}))
 
 (defn- updated-card
   "`card` as an update with the request `changes` writes it, through [[card-changes]]."
@@ -1334,20 +1276,18 @@
 
 (defn- updated-touched-references
   "The `[type id column]` of every goal, hidden ones included, of each Card of `card-changes`, `[card changes]` pairs,
-  whose [[dynamic-goals/card-goal-view]] changes, and of each dashcard that has such a Card as its card or as a series.
-  Nil when no user is bound."
+  whose [[dynamic-goals/card-goal-view]] changes, and of the settings of each dashcard that has such a Card as its card
+  or as a series. Nil when no user is bound."
   [card-changes]
   (when api/*current-user-id*
     (let [touched   (into []
                           (keep (fn [[card changes]]
                                   (let [after (updated-card card changes)]
-                                    (when (not= (dynamic-goals/card-goal-view card)
-                                                (dynamic-goals/card-goal-view after))
+                                    (when (goal-view-changed? card after)
                                       after))))
                           card-changes)
           ids       (into [] (comp (map :id) (distinct)) touched)
-          dashcards (when (seq ids)
-                      (concat (queries.db/dashcards-for-cards ids) (queries.db/dashcards-with-series-cards ids)))]
+          dashcards (when (seq ids) (queries.db/dashcards-showing-cards ids))]
       (into #{}
             (mapcat (comp dynamic-goals/goal-references :visualization_settings))
             (concat touched dashcards)))))
@@ -1356,7 +1296,7 @@
   "The `[viz-settings previous-viz-settings]` entry of each of `card-changes`, `[card changes]` pairs."
   [card-changes]
   (mapv (fn [[card changes]]
-          [(:visualization_settings (merge card changes)) [(:visualization_settings card)]])
+          [(:visualization_settings (updated-card card changes)) [(:visualization_settings card)]])
         card-changes))
 
 (defn check-updated-goal-references
@@ -1475,9 +1415,9 @@
 
 (defn- dashboards-move-permitted?
   "Whether the current user may do what the changes of each of `card-changes`, `[card changes]` pairs, do to the
-  Dashboard of the Card: write the Dashboards it appears in, read what its goals reference on the Dashboard it moves
-  into, and the timelines it shows there when that is shared, with the Dashboards each way, the timelines and the goal
-  entities read together."
+  Dashboard of the Card. They must write the Dashboards it appears in, and read what its goals reference when it
+  moves into a Dashboard. When that Dashboard is public or embedded, they must also read the timelines it shows
+  there. The Dashboards each way, the timelines and the goal entities are read together."
   [card-changes]
   (let [moving (filterv (fn [[card changes]]
                           (api/column-will-change? (:dashboard_id card) (get changes :dashboard_id ::api/not-provided)))
@@ -1490,7 +1430,10 @@
                                              [(get targets (:dashboard_id changes)) [(updated-card card changes)]])
                                            moving)]
                  (and (shared-dashboards-timelines-readable? dashboard-cards)
-                      (dashboards-goals-readable? dashboard-cards))))))))
+                      ;; a move into a Dashboard that doesn't exist fails on the write
+                      (goal-references-readable?
+                       (into [] (comp (filter first) (mapcat second) (map new-goal-entry)) dashboard-cards)
+                       nil))))))))
 
 (defn- updated-goals-readable?
   "[[goal-references-readable?]] for the goals that the changes of `card-changes`, `[card changes]` pairs, add, and
@@ -3055,16 +2998,6 @@
   [before updates delete-old-dashcards?]
   (place-updated-dashboard-questions! [[before updates]] delete-old-dashcards?)
   updates)
-
-(defn card-changes
-  "The changes for [[update-cards!]] that the request `changes` make: the columns of `changes` that an update writes,
-  `:collection_id` and a few others even when nil and the rest only when not nil."
-  [changes]
-  (u/select-keys-when changes
-                      :present #{:collection_id :collection_position :description :cache_ttl :dashboard_id :document_id :embedding_type}
-                      :non-nil #{:dataset_query :display :name :visualization_settings :archived
-                                 :enable_embedding :type :parameters :parameter_mappings :embedding_params
-                                 :result_metadata :verified-result-metadata?}))
 
 (defn- revert-card!
   "Returns the Card `card-id` to the `snapshot` of a Card that a revision recorded, as an update."

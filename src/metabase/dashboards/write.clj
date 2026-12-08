@@ -116,8 +116,7 @@
                           (some? auto_apply_filters) (assoc :auto_apply_filters auto_apply_filters))
          _              (api/create-check :model/Dashboard dashboard-data)
          _              (check-new-references (constantly no-references) {:parameters parameters})
-         _              (dashboard-card/check-new-goal-references [] dashcards)
-         _              (queries/check-newly-exposed-dashcards-goal-permissions! dashboard-data [] dashcards)
+         _              (dashboard-card/check-goal-references [] dashcards)
          dash           (t2/with-transaction [_conn]
                           ;; Adding a new dashboard at `collection_position` could cause other dashboards in this
                           ;; collection to change position, check that and fix up if needed
@@ -367,8 +366,7 @@
                                                   (assoc :card_id (:id card)))]
                                  dashcard))]
         (check-dashcard-parameter-mapping-permissions dashcards-to-add)
-        (dashboard-card/check-new-goal-references [] dashcards-to-add)
-        (queries/check-newly-exposed-dashcards-goal-permissions! dashboard [] dashcards-to-add)
+        (dashboard-card/check-goal-references [] dashcards-to-add)
         (dashboard/update-dashboard! (:id dashboard)
                                      {:tabs      (vec tabs)
                                       :dashcards (vec dashcards-to-add)})
@@ -400,10 +398,9 @@
 
 (defn- check-dashcards
   "Throw unless the current user may save `new-dashcards` as the dashcards of `dashboard`, hydrated with its current
-  `:dashcards` and `:tabs`. The cards they newly expose, their goals, their parameter mappings and the cards they name
-  must be allowed, and the new dashcards addable. `new-tabs`, the tabs of the request, tell which tabs the save
-  deletes. Returns the `new-dashcards` with the changes that the model reads of JSON."
-  [dashboard new-tabs new-dashcards]
+  `:dashcards`, the cards they newly expose, their parameter mappings and the cards they name having to be allowed
+  and the new dashcards addable, and return the `new-dashcards` with the changes that the model reads of JSON."
+  [dashboard new-dashcards]
   (let [current-ids (into #{} (map :id) (:dashcards dashboard))
         existing?   #(contains? current-ids (:id %))
         to-create   (remove existing? new-dashcards)
@@ -412,11 +409,6 @@
     ;; its events keeps them even if its tab is deleted and it is re-added elsewhere in the same request.
     (queries/check-newly-exposed-dashcards-timeline-permissions!
      dashboard (:dashcards dashboard) new-dashcards)
-    (queries/check-newly-exposed-dashcards-goal-permissions!
-     dashboard (:dashcards dashboard) new-dashcards
-     ;; the save deletes the tabs that `new-tabs` lack, with their dashcards
-     (remove (into #{} (keep :id) new-tabs) (map :id (:tabs dashboard))))
-    (dashboard-card/check-new-goal-references (:dashcards dashboard) new-dashcards)
     ;; Check both created and updated dashcards: a "Replace" keeps the dashcard id and only swaps
     ;; card_id, so it lands in `to-update`, not `to-create` (UXW-4731). Card ids the dashboard already
     ;; references are grandfathered, so pre-existing foreign internal cards don't block saving (UXW-4870).
@@ -514,7 +506,8 @@
                        :present #{:description :position :width :collection_id :collection_position :cache_ttl :embedding_type}
                        :non-nil #{:name :parameters :caveats :points_of_interest :show_in_getting_started :enable_embedding
                                   :embedding_params :archived :auto_apply_filters})
-              parts   (volatile! nil)]
+              parts   (volatile! nil)
+              before  (volatile! nil)]
           ;; If the dashboard has an updated position, or if the dashboard is moving to a new collection, we might need to
           ;; adjust the collection position of other dashboards in the collection
           (collection/maybe-reconcile-collection-position! (select-keys current-dash [:collection_id :collection_position]) (select-keys dash-updates [:collection_id :collection_position]))
@@ -538,13 +531,15 @@
                                 {:status-code 400})))
               (dashboard-card/check-unarchive-internal-dashboard-questions (:id current-dash) dashcards)
               (dashboard-card/unarchive-internal-dashboard-questions! (:id current-dash) dashcards)
-              (let [dashcards (check-dashcards hydrated-current-dash new-tabs dashcards)]
+              (let [dashcards (check-dashcards hydrated-current-dash dashcards)]
+                (vreset! before (dashboard-card/goal-check-dashcards (:id current-dash)))
                 (vreset! parts {:tabs (vec new-tabs) :dashcards dashcards})
                 (vreset! tracked [current-dashcards current-tabs dashcards new-tabs]))))
           (let [old-param-field-ids (when @parts (dashboard-id->param-field-ids id))]
             (when (or (seq updates) @parts)
               (dashboard/update-dashboard! id (merge updates @parts)))
             (when @parts
+              (dashboard-card/check-saved-goal-references id @before)
               (update-field-values-for-on-demand-dbs! old-param-field-ids (dashboard-id->param-field-ids id))))
           (when update-dashcards-and-tabs?
             (dashboard-card/check-archive-internal-dashboard-questions id (:dashcards @parts))

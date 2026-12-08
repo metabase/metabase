@@ -58,6 +58,18 @@
   [dashboard-id :- ::lib.schema.id/dashboard]
   (t2/select :model/DashboardCard :dashboard_id dashboard-id))
 
+(mu/defn dashcard-series-rows
+  "The DashboardCards of the Dashboard with `dashboard-id`, one row per series Card, each with the id of that Card as
+  `:series_card_id`, nil for a DashboardCard without series, ordered by DashboardCard id then series position."
+  [dashboard-id :- ::lib.schema.id/dashboard]
+  (t2/select :model/DashboardCard
+             {:select    [:dashcard.* [:series.card_id :series_card_id]]
+              :from      [[(t2/table-name :model/DashboardCard) :dashcard]]
+              :left-join [[(t2/table-name :model/DashboardCardSeries) :series]
+                          [:= :series.dashboardcard_id :dashcard.id]]
+              :where     [:= :dashcard.dashboard_id dashboard-id]
+              :order-by  [[:dashcard.id :asc] [:series.position :asc]]}))
+
 (mu/defn dashcards-of-dashboards
   "The DashboardCards of the Dashboards with `dashboard-ids`."
   [dashboard-ids :- [:sequential ::lib.schema.id/dashboard]]

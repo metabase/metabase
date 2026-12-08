@@ -1426,7 +1426,7 @@
     ;; access on any dashboard, so the same read checks the REST writer applies run here too.
     (let [added-dashcards (into [] (comp (filter (comp #{"add"} :action)) (map #(select-keys % [:card_id]))) mutations)]
       (queries/check-newly-exposed-dashcards-timeline-permissions! dashboard current added-dashcards)
-      (queries/check-newly-exposed-dashcards-goal-permissions! dashboard current added-dashcards))
+      (dashboard-card/check-goal-references current added-dashcards))
     (doseq [[mutation-index {:keys [action card_id dashcard_id display_size position text tab_id] :as mutation}]
             (map-indexed vector mutations)]
       (try

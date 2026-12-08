@@ -27,6 +27,7 @@
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
+   [metabase.visualization-settings.dynamic-goals :as dynamic-goals]
    [methodical.core :as methodical]
    [toucan2.core :as t2]))
 
@@ -75,21 +76,73 @@
       validate-link-card-entity-id
       validate-click-behavior-target-ids))
 
+(defn- series-card-ids
+  "The ids of the series cards of `dashcard`, in order. Series are maps or bare ids, depending on the caller."
+  [dashcard]
+  (mapv u/the-id (:series dashcard)))
+
+(defn- touches-chart?
+  "Whether the dashcard `after` has another card, other series cards or another [[dynamic-goals/goal-view]] than its
+  version `before`."
+  [before after]
+  (or (not= (:card_id before) (:card_id after))
+      (not= (series-card-ids before) (series-card-ids after))
+      (not= (dynamic-goals/goal-view (:visualization_settings before))
+            (dynamic-goals/goal-view (:visualization_settings after)))))
+
+(defn- new-goal-entries
+  "The `[viz-settings previous-viz-settings]` entry of each of `after-dashcards`, the dashcards of a Dashboard whose
+  dashcards were `before-dashcards`. A dashcard is compared with its own version before, and a new one with every
+  dashcard before, whose goals were checked when saved, so that a dashboard copy needs no fresh check."
+  [before-dashcards after-dashcards]
+  (let [id->before (u/index-by :id (filter :id before-dashcards))
+        before-viz (mapv :visualization_settings before-dashcards)]
+    (mapv (fn [{:keys [id visualization_settings]}]
+            [visualization_settings (if-let [before (get id->before id)]
+                                      [(:visualization_settings before)]
+                                      before-viz)])
+          after-dashcards)))
+
 (defn check-new-goal-references
   "Throws what [[card/check-new-goal-references]] throws for the goals that `new-dashcards`, about to be written to a
-  Dashboard whose dashcards are `existing-dashcards`, newly reference. A dashcard written in place is compared with its
-  stored self; a new one with every existing dashcard, whose goals were checked when saved, so that a dashboard copy
-  needs no fresh check. [[card/check-newly-exposed-dashcards-goal-permissions!]] checks read access to every goal of
-  a new dashcard."
+  Dashboard whose dashcards are `existing-dashcards`, newly reference, as [[new-goal-entries]] compares them."
   [existing-dashcards new-dashcards]
-  (let [id->existing (u/index-by :id (filter :id existing-dashcards))
-        existing-viz (mapv :visualization_settings existing-dashcards)]
-    (card/check-new-goal-references
-     (mapv (fn [{:keys [id visualization_settings]}]
-             [visualization_settings (if-let [stored (get id->existing id)]
-                                       [(:visualization_settings stored)]
-                                       existing-viz)])
-           new-dashcards))))
+  (card/check-new-goal-references (new-goal-entries existing-dashcards new-dashcards)))
+
+(defn check-goal-references
+  "Throws what [[card/check-new-goal-references]] throws for the goals of the dashcards of a Dashboard that were
+  `before-dashcards` and are `after-dashcards`: every rule for the goal references they newly hold, as
+  [[check-new-goal-references]], and the access rules for every goal of each dashcard that is new or
+  [[touches-chart?]]."
+  [before-dashcards after-dashcards]
+  (when api/*current-user-id*
+    (let [id->before (u/index-by :id (filter :id before-dashcards))]
+      (card/check-new-goal-references
+       (new-goal-entries before-dashcards after-dashcards)
+       (card/dashcards-goal-references
+        (filterv (fn [dashcard]
+                   (let [before (get id->before (:id dashcard))]
+                     (or (nil? before) (touches-chart? before dashcard))))
+                 after-dashcards))))))
+
+(defn goal-check-dashcards
+  "The dashcards of the Dashboard with `dashboard-id`, those of archived cards included, each with the ids of its
+  series cards in order as `:series`. One select."
+  [dashboard-id]
+  (into []
+        (map (fn [rows]
+               (-> (first rows)
+                   (dissoc :series_card_id)
+                   (assoc :series (into [] (keep :series_card_id) rows)))))
+        (partition-by :id (dashboards.db/dashcard-series-rows dashboard-id))))
+
+(defn check-saved-goal-references
+  "[[check-goal-references]] for the dashcards of the Dashboard with `dashboard-id` against `before-dashcards`, its
+  dashcards before a write, shaped as [[goal-check-dashcards]] returns them. Call it after the write, in its
+  transaction."
+  [dashboard-id before-dashcards]
+  (when api/*current-user-id*
+    (check-goal-references before-dashcards (goal-check-dashcards dashboard-id))))
 
 (t2/define-before-insert :model/DashboardCard
   [dashcard]

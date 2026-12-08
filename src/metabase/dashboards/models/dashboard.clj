@@ -749,19 +749,16 @@
                                            (not (contains? kept-tab-ids (:dashboard_tab_id %)))))
                              (dashboards.revisions/snapshot-dashcards))]
       ;; Reverting can put a card back on a publicly shared or embedded dashboard, exposing its selected timeline
-      ;; events, and can put back or change a chart with goals, so the current user needs read access to those
-      ;; timelines and to what the goals reference.
-      (let [dashboard (dashboards.db/dashboard dashboard-id)]
-        (queries/check-newly-exposed-dashcards-timeline-permissions! dashboard current-cards dashcards)
-        (queries/check-newly-exposed-dashcards-goal-permissions!
-         dashboard current-cards dashcards (remove kept-tab-ids current-tab-ids)))
-      ;; a restored dashcard may reuse goals still on the dashboard; one that's no longer anywhere is checked
-      (dashboard-card/check-new-goal-references current-cards dashcards)
+      ;; events, so the current user needs read access to those timelines.
+      (queries/check-newly-exposed-dashcards-timeline-permissions!
+       (dashboards.db/dashboard dashboard-id) current-cards dashcards)
       (update-dashboard! dashboard-id
                          (assoc (select-keys serialized-dashboard (:track (revisions/spec :model/Dashboard)))
                                 :tabs      (mapv #(select-keys % [:id :name :position]) (:tabs serialized-dashboard))
                                 :dashcards dashcards)
                          {:writer :revert})
+      ;; a restored dashcard may reuse goals still on the dashboard; a chart it puts back or changes is checked
+      (dashboard-card/check-saved-goal-references dashboard-id current-cards)
       (dashboard-card/check-archive-internal-dashboard-questions dashboard-id serialized-dashcards)
       (dashboard-card/archive-internal-dashboard-questions! dashboard-id serialized-dashcards))
     serialized-dashboard))

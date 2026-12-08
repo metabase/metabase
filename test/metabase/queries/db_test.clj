@@ -2,8 +2,7 @@
   (:require
    [clojure.test :refer :all]
    [metabase.queries.db :as queries.db]
-   [metabase.test :as mt]
-   [toucan2.core :as t2]))
+   [metabase.test :as mt]))
 
 (set! *warn-on-reflection* true)
 
@@ -25,9 +24,7 @@
                     :map-of-cards      #(queries.db/cards-by-ids card-ids)
                     :set-of-ids        #(queries.db/existing-card-ids card-ids)
                     :grouped-counts    #(set (queries.db/dashcard-counts-by-card card-ids))
-                    :series-dashcards  #(set (map :id (queries.db/dashcards-with-series-cards card-ids)))
-                    :dashcards-by-id   #(set (queries.db/dashcards-of-dashboard-with-ids
-                                              d1 (t2/select-pks-vec :model/DashboardCard :dashboard_id d1)))}]
+                    :showing-dashcards #(set (map :id (queries.db/dashcards-showing-cards card-ids)))}]
       (doseq [[read-name read-fn] reads]
         (testing read-name
           (let [whole (read-fn)]

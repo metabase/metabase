@@ -3463,7 +3463,8 @@
              (is (nil? (t2/select-one-fn :dashboard_id :model/Card :id card-id))))))))))
 
 (deftest archived-card-with-restricted-goal-onto-dashboard-test
-  (testing "PUT /api/card/:id moving an archived card onto a dashboard unarchives and autoplaces it, so it still needs goal read access"
+  (testing (str "PUT /api/card/:id moving an archived card onto a dashboard unarchives and autoplaces it, so it still "
+                "needs goal read access")
     (mt/with-temporary-setting-values [enable-public-sharing true]
       (do-with-restricted-goal-viz-settings!
        (fn [viz-settings]
@@ -3546,22 +3547,21 @@
                    (let [copy-id (:id (mt/user-http-request :crowberto :post 200 (format "card/%d/copy" card-id)))]
                      (is (= [copy-id]
                             (map :card_id (t2/select :model/DashboardCard :dashboard_id dash-id))))))))))
-         (testing "private: the same user can copy it"
+         (testing "private: the copy goes on the dashboard too, so the same user can't copy it"
            (mt/with-temp [:model/Dashboard {dash-id :id} {}
                           :model/Card {card-id :id :as source-card} {:dataset_query          (mt/mbql-query venues {:aggregation [[:count]]})
                                                                      :display                :gauge
                                                                      :dashboard_id           dash-id
                                                                      :visualization_settings viz-settings}]
              (mt/with-model-cleanup [:model/Card]
-               (let [copy-id    (:id (mt/user-http-request :rasta :post 200 (format "card/%d/copy" card-id)))
-                     save-as-id (:id (mt/user-http-request :rasta :post 200 "card"
-                                                           (assoc (card-with-name-and-query)
-                                                                  :display                "gauge"
-                                                                  :source_card_id         card-id
-                                                                  :dashboard_id           dash-id
-                                                                  :visualization_settings (:visualization_settings source-card))))]
-                 (is (= #{copy-id save-as-id}
-                        (set (map :card_id (t2/select :model/DashboardCard :dashboard_id dash-id))))))))))))))
+               (mt/user-http-request :rasta :post 403 (format "card/%d/copy" card-id))
+               (mt/user-http-request :rasta :post 403 "card"
+                                     (assoc (card-with-name-and-query)
+                                            :display                "gauge"
+                                            :source_card_id         card-id
+                                            :dashboard_id           dash-id
+                                            :visualization_settings (:visualization_settings source-card)))
+               (is (empty? (t2/select :model/DashboardCard :dashboard_id dash-id)))))))))))
 
 (deftest update-card-keeps-numeric-column-name-segment-bound-test
   (testing "PUT /api/card/:id keeps a scalar segment bound that names a column called \"2023\" as the name, not the number"

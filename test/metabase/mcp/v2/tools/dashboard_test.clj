@@ -175,7 +175,8 @@
             (is (empty? (t2/select :model/DashboardCard :dashboard_id (:id dashboard))))))))))
 
 (deftest duplicate-dashcard-with-inaccessible-goal-test
-  (testing "a new dashcard can't carry a goal the caller cannot read, even when the dashboard already carries it, as in the REST writer"
+  (testing (str "a new dashcard can't carry a goal the caller cannot read, even when the dashboard already carries "
+                "it, as in the REST writer")
     (mt/with-temp [:model/Collection restricted {}
                    :model/Card goal-source {:collection_id (:id restricted)}
                    :model/Card card {:display :gauge}
