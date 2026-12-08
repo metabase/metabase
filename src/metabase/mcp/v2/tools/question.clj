@@ -531,6 +531,28 @@
                       tag-name)))
             (lib/template-tags query)))))
 
+(defn- tags-for-retained-snippets
+  "Re-extract tags when the saved snippet reference differs from the one resolved by the incoming SQL."
+  [query stored configured]
+  (let [incoming (lib/template-tags query)
+        retained (into {}
+                       (keep (fn [{tag-name :name, :keys [snippet-id], :as tag}]
+                               (let [{stored-id :snippet-id, :as stored-tag} (get stored tag-name)]
+                                 (when (and (= :snippet (:type tag))
+                                            stored-id
+                                            (not (contains? configured tag-name))
+                                            (not= snippet-id stored-id))
+                                   [tag-name stored-tag]))))
+                       incoming)]
+    (if (seq retained)
+      (let [mp              (lib-be/application-database-metadata-provider (lib/database-id query))
+            sql             (lib/raw-native-query query)
+            configured-tags (select-keys (u/index-by :name incoming) configured)
+            direct-tags     (mapv (fn [tag] (get retained (:name tag) tag)) (lib/recognize-template-tags sql))]
+        (mapv (fn [tag] (get configured-tags (:name tag) tag))
+              (lib/extract-template-tags mp sql direct-tags)))
+      incoming)))
+
 (defn- keep-stored-template-tags
   "Merge stored tag settings by exact name and keep the incoming query's tag order.
    Preserve stored IDs and let explicitly configured tags replace the stored settings.
@@ -543,7 +565,7 @@
                              (if (and stored-tag (not (contains? configured tag-name)))
                                stored-tag
                                (cond-> tag stored-id (assoc :id stored-id)))))
-                         (lib/template-tags query))
+                         (tags-for-retained-snippets query stored configured))
         retained   (into #{}
                          (comp (filter #(= :dimension (:type %)))
                                (map :name)
@@ -551,7 +573,7 @@
                          tags)]
     (when-let [invalid-use (invalid-field-filter-use (lib/raw-native-query query) retained)]
       (common/throw-teaching-error (field-filter-use-error invalid-use)))
-    (lib/with-template-tags query tags)))
+    (lib/update-query-stage query 0 #(assoc % :template-tags tags))))
 
 (defn- update!
   "Write-check the existing card, patch only the caller-supplied fields (archiving/restoring via

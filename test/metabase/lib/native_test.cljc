@@ -222,6 +222,22 @@
           (is (contains? (into #{} (map :name) (lib.native/extract-template-tags mp query))
                          expected)))))))
 
+(deftest ^:parallel extract-template-tags-keeps-nested-snippet-identity-test
+  (let [mp   (lib.tu/mock-metadata-provider
+              {:native-query-snippets
+               [{:id 1, :name "outer", :content "{{snippet: inner}}"
+                 :template-tags {"snippet: inner" {:name "snippet: inner", :type :snippet, :display-name "Inner"
+                                                   :snippet-name "inner", :snippet-id 2}}}
+                {:id 2, :name "renamed inner", :content "{{original}}"
+                 :template-tags {"original" {:name "original", :type :text, :display-name "Original"}}}
+                {:id 3, :name "inner", :content "{{replacement}}"
+                 :template-tags {"replacement" {:name "replacement", :type :text, :display-name "Replacement"}}}]})
+        tags (lib.native/extract-template-tags mp "SELECT * FROM orders WHERE {{snippet: outer}}")]
+    (is (=? [{:name "snippet: outer", :snippet-id 1}
+             {:name "snippet: inner", :snippet-id 2}
+             {:name "original"}]
+            tags))))
+
 (deftest ^:parallel snippet-inner-tag-dedup-test
   (doseq [[description snippets query expected]
           [["a local tag and a snippet's surfaced inner tag of the same name collapse to one parameter"

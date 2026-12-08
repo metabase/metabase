@@ -488,29 +488,40 @@
 (deftest update-native-sql-via-query-handle-keeps-snippet-field-filter-test
   (mt/with-model-cleanup [:model/McpQueryHandle]
     (mt/with-current-user (mt/user->id :crowberto)
-      (mt/with-temp [:model/NativeQuerySnippet _ {:name          "orders filter"
-                                                  :content       "{{d}}"
-                                                  :template_tags {"d" {:id           (str (random-uuid))
-                                                                       :name         "d"
-                                                                       :display-name "D"
-                                                                       :type         :text}}}]
-        (let [sql     "SELECT * FROM orders WHERE {{snippet: orders filter}}"
+      (mt/with-temp [:model/NativeQuerySnippet {snippet-id :id}
+                     {:name          "orders filter"
+                      :content       "{{d}}"
+                      :template_tags {"d" {:id           (str (random-uuid))
+                                           :name         "d"
+                                           :display-name "D"
+                                           :type         :text}}}]
+        (let [sql     "SELECT * FROM orders WHERE total > {{minimum}} AND {{snippet: orders filter}}"
               query   (lib/native-query (lib-be/application-database-metadata-provider (mt/id)) sql)
               tag     (assoc (tag-by-name query "d") :type :dimension :field-id (mt/id :orders :total)
                              :widget-type :number/=)
-              stored  (lib/with-template-tags query [tag])
-              sid     (str (random-uuid))
-              new-sql (str sql " LIMIT 50")
-              result  (call-tool v2.tu/all-scopes sid "execute_sql"
-                                 {:database_id (mt/id), :sql new-sql, :validate_only true})]
-          (is (not (:isError result)) (-> result :content first :text))
+              stored  (lib/with-template-tags query [tag])]
           (mt/with-temp [:model/Card {card-id :id} {:dataset_query stored}]
-            (let [updated (call-tool v2.tu/all-scopes sid "question_write"
-                                     {:method "update", :id card-id, :query_handle (:query_handle (payload result))})
-                  saved   (t2/select-one-fn :dataset_query :model/Card :id card-id)]
-              (is (not (:isError updated)) (-> updated :content first :text))
-              (is (= new-sql (lib/raw-native-query saved)))
-              (is (= tag (tag-by-name saved "d"))))))))))
+            (letfn [(update-from-handle! [limit]
+                      (let [sid     (str (random-uuid))
+                            new-sql (str sql " LIMIT " limit)
+                            result  (call-tool v2.tu/all-scopes sid "execute_sql"
+                                               {:database_id (mt/id), :sql new-sql, :validate_only true})
+                            updated (call-tool v2.tu/all-scopes sid "question_write"
+                                               {:method "update", :id card-id,
+                                                :query_handle (:query_handle (payload result))})
+                            saved   (t2/select-one-fn :dataset_query :model/Card :id card-id)]
+                        (is (not (:isError result)) (-> result :content first :text))
+                        (is (not (:isError updated)) (-> updated :content first :text))
+                        (is (= new-sql (lib/raw-native-query saved)))
+                        (is (= ["minimum" "snippet: orders filter" "d"]
+                               (mapv :name (lib/template-tags saved))))
+                        (is (= (set (lib/template-tags stored))
+                               (set (lib/template-tags saved))))))]
+              (update-from-handle! 50)
+              (testing "a saved snippet reference survives renaming and reuse of the old name"
+                (t2/update! :model/NativeQuerySnippet :id snippet-id {:name "renamed orders filter"})
+                (mt/with-temp [:model/NativeQuerySnippet _ {:name "orders filter", :content "total < {{other}}"}]
+                  (update-from-handle! 60))))))))))
 
 (deftest update-native-sql-via-configured-query-handle-test
   (mt/with-model-cleanup [:model/McpQueryHandle]
