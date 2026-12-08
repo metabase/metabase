@@ -56,6 +56,7 @@ type SetupOpts = {
   tests?: SegmentTest[];
   isArchived?: boolean;
   location?: "published-table" | "data-model";
+  initialRoute?: string;
   listRequest?: "succeeds" | "fails" | "slow";
 };
 
@@ -63,6 +64,7 @@ function setup({
   tests = [],
   isArchived = false,
   location = "published-table",
+  initialRoute,
   listRequest = "succeeds",
 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
@@ -120,9 +122,10 @@ function setup({
     {
       withRouter: true,
       initialRoute:
-        location === "data-model"
+        initialRoute ??
+        (location === "data-model"
           ? Urls.dataStudioDataModelSegmentTestList(DATA_MODEL_PARAMS)
-          : Urls.dataStudioPublishedTableSegmentTestList(TABLE_ID, SEGMENT_ID),
+          : Urls.dataStudioPublishedTableSegmentTestList(TABLE_ID, SEGMENT_ID)),
       storeInitialState,
     },
   );
@@ -190,6 +193,26 @@ describe("SegmentTestListPage", () => {
         },
       }),
     ).toBe(true);
+  });
+
+  it("says not found when the database id of the URL is malformed", async () => {
+    setup({
+      tests: [
+        createMockSegmentTest({
+          id: 1,
+          segment_id: SEGMENT_ID,
+          name: "Refunds",
+        }),
+      ],
+      initialRoute: Urls.dataStudioDataModelSegmentTestList(
+        DATA_MODEL_PARAMS,
+      ).replace(`/database/${DATABASE_ID}/`, "/database/not-a-number/"),
+    });
+
+    expect(await screen.findByText("Not found.")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("row", { name: /Refunds/ }),
+    ).not.toBeInTheDocument();
   });
 
   it("shows a loading indicator while the tests load", async () => {

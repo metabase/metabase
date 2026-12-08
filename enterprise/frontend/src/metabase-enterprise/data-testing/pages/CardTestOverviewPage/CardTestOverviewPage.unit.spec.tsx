@@ -194,6 +194,22 @@ describe("CardTestOverviewPage", () => {
     expect(screen.queryByTestId("card-test-overview")).not.toBeInTheDocument();
   });
 
+  it("shows a loading indicator, not the previous test, while another test of the metric loads", async () => {
+    const { router } = setup();
+    expect(
+      await screen.findAllByText("Revenue ignores refunds"),
+    ).not.toHaveLength(0);
+
+    act(() => {
+      router?.navigate(Urls.dataStudioMetricTest(1, SLOW_TEST_ID));
+    });
+
+    expect(await screen.findByTestId("loading-indicator")).toBeInTheDocument();
+    expect(
+      screen.queryByText("Revenue ignores refunds"),
+    ).not.toBeInTheDocument();
+  });
+
   it("says when the test has never run", async () => {
     setup();
 

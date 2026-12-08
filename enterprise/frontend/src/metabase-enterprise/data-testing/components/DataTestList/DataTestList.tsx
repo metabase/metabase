@@ -39,7 +39,7 @@ type DataTestListProps<K extends PagedDataTestType> = {
   subjectId: DataTestSubjectId;
 };
 
-/** The tests of one entity, such as a transform, with search and a menu to run each. */
+/** The tests of one entity, such as a transform, with search and a menu for each. */
 export function DataTestList<K extends PagedDataTestType>({
   testType,
   subjectId,

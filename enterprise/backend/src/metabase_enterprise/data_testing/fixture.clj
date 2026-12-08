@@ -49,7 +49,7 @@
 
 (mu/defn runnable-inputs? :- [:sequential :boolean]
   "For each of `inputs-list`, whether [[resolve-inputs]] accepts those inputs for the current user: they name no test
-  fixture, or the user may read test fixtures and every fixture named exists. The fixtures are looked up at once."
+  fixture, or the user may read test fixtures and every fixture named exists. One query looks up the fixtures of all of them."
   [inputs-list :- [:sequential ::data-testing.schema/inputs]]
   (let [named   (into [] (comp (filter readable-inputs?) (mapcat fixture-ids) (distinct)) inputs-list)
         exists? (if (seq named)

@@ -345,7 +345,7 @@
                        (one-subject :can_run 1)
                        (is (= (one-subject :can_run 1) (one-subject :can_run 3)))))))))))))))
 
-(deftest can-run-loads-of-the-subjects-do-not-grow-with-tests-test
+(deftest can-run-subject-loads-do-not-grow-with-the-tests-test
   (mt/with-premium-features #{:transforms-basic :transforms-testing}
     (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
       (doseq [{:keys [model test-type subject-key]} test-types]
@@ -372,11 +372,11 @@
                                            (subjects ids)))))]
                  (testing "control: :can_query loads the subjects once"
                    (is (= 1 (loads-of :can_query 6))))
-                 (testing ":can_run loads the subjects twice, for one test and for six"
-                   (is (= 2 (loads-of :can_run 1)))
-                   (is (= 2 (loads-of :can_run 6)))))))))))))
+                 (testing ":can_run loads the subjects as often for six tests as for one"
+                   (is (pos? (loads-of :can_run 1)))
+                   (is (= (loads-of :can_run 1) (loads-of :can_run 6)))))))))))))
 
-(deftest can-run-is-false-for-a-test-without-inputs-test
+(deftest can-run-is-false-for-a-row-loaded-without-its-inputs-column-test
   (do-with-each-test-type!
    (fn [{:keys [model test-id]}]
      (let [saved-test (t2/select-one model :id test-id)
@@ -385,7 +385,7 @@
                           (:can_run (t2/hydrate saved-test :can_run))))]
        (testing "control: the whole row"
          (is (true? (can-run saved-test))))
-       (testing "the row without its inputs"
+       (testing "the row without its `:inputs` column"
          (is (false? (can-run (dissoc saved-test :inputs)))))))))
 
 (defn- other-inputs

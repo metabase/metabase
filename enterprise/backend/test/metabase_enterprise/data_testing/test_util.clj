@@ -395,8 +395,6 @@
      (do-with-writable-connection! (fn [] ~@body))))
 
 (defn can-run-flags
-  "`can_run` of the test `test-id` as `user` reads it from `GET /:id` (`:get`) and from the list of the tests of
-  `subject-id`, archived subjects included (`:list`). `test-type` is `:card` or `:segment`."
   [test-type user subject-id test-id]
   (let [[path subject-param] (case test-type
                                :card    ["ee/card-test" :card-id]

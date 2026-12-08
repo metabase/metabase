@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { t } from "ttag";
 
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
@@ -17,6 +18,7 @@ import { Center } from "metabase/ui";
 import type { Segment } from "metabase-types/api";
 
 import { DataTestList } from "../../components/DataTestList";
+import { useSegmentTestUrls } from "../../hooks/use-segment-test-urls";
 
 type PublishedTableSegmentTestListPageParams = {
   tableId: string;
@@ -59,6 +61,15 @@ export function DataModelSegmentTestListPage() {
   const params = useParams<DataModelSegmentTestListPageParams>();
   const { isLoading, error, segment, table, tabUrls, onRemove } =
     useDataModelSegmentPage(params);
+  const urls = useSegmentTestUrls();
+
+  if (urls === null) {
+    return (
+      <Center h="100%">
+        <LoadingAndErrorWrapper error={t`Not found.`} />
+      </Center>
+    );
+  }
 
   if (isLoading || error || !segment || !table || !tabUrls) {
     return (
