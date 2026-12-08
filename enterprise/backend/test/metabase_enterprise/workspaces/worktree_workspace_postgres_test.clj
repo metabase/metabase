@@ -114,3 +114,78 @@
                        (catch Exception _))
                   (doseq [{:keys [login schema]} (vals logins)]
                     (drop-login! login schema)))))))))))
+
+(defn- run-sql-transform!
+  "Insert a transform whose query is `sql` and whose target is the table `public.<table-name>`, run it in the worktree
+  with `worktree-id`, and return the transform as it is then."
+  [worktree-id table-name sql]
+  (mdb/with-worktree-scope worktree-id
+    (let [transform (t2/insert-returning-instance!
+                     :model/Transform
+                     {:name   (str table-name "-" worktree-id "-" (random-uuid))
+                      :source {:type :query :query (lib/native-query (mt/metadata-provider) sql)}
+                      :target {:type :table :schema "public" :name table-name}})]
+      (mt/with-current-user (mt/user->id :crowberto)
+        (transforms.core/execute! transform {:run-method :manual :user-id (mt/user->id :crowberto)}))
+      (t2/select-one :model/Transform :id (:id transform)))))
+
+(defn- active-columns
+  "The active columns of the Table with `table-id` in the worktree with `worktree-id`, as `{name base-type}`."
+  [worktree-id table-id]
+  (mdb/with-worktree-scope worktree-id
+    (into {} (map (juxt :name :base_type)) (t2/select :model/Field :table_id table-id :active true))))
+
+(defn- table-active? [worktree-id table-id]
+  (mdb/with-worktree-scope worktree-id
+    (t2/select-one-fn :active :model/Table :id table-id)))
+
+(deftest ^:synchronized a-run-in-a-worktree-records-its-copy-test
+  (mt/test-driver :postgres
+    (mt/with-premium-features #{:workspaces :transforms-basic}
+      (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+        (let [suffix     (format "%08x" (rand-int Integer/MAX_VALUE))
+              table-name (str "wtws_copy_" suffix)
+              login      (str "wtws_c_" suffix)
+              schema     (str "ws_c_" suffix)
+              transforms (atom [])
+              run!       (fn [worktree-id sql]
+                           (let [transform (run-sql-transform! worktree-id table-name sql)]
+                             (swap! transforms conj [worktree-id transform])
+                             transform))]
+          (worktree.tu/with-worktree [a-id]
+            (try
+              (let [details (create-login! login (str (random-uuid)) schema)]
+                (mdb/with-worktree-scope a-id
+                  (ws/set-worktree-workspace! [{:database_id (mt/id) :schema schema :details details}])))
+              (let [table-id (:target_table_id (run! a-id "SELECT 'a' AS v, 1 AS extra_col"))]
+                (testing "a run in the worktree sets the target Table, which only that worktree lists"
+                  (is (pos-int? table-id))
+                  (is (true? (table-active? a-id table-id)))
+                  (is (false? (table-active? mdb/default-worktree-id table-id))))
+                (testing "the worktree sees the columns of its copy, and the default worktree sees none"
+                  (is (= {"v" :type/Text "extra_col" :type/Integer} (active-columns a-id table-id)))
+                  (is (= {} (active-columns mdb/default-worktree-id table-id))))
+                (testing "an MBQL query of the Table in the worktree reads the copy"
+                  (is (= [["a" 1]]
+                         (rows-in a-id #(let [mp (mt/metadata-provider)]
+                                          (lib/query mp (lib.metadata/table mp table-id)))))))
+                (testing "a run in the default worktree with other columns keeps the ids, and each worktree sees its own"
+                  (is (= table-id (:target_table_id (run! mdb/default-worktree-id "SELECT 'main' AS v, 2 AS main_col"))))
+                  (is (true? (table-active? mdb/default-worktree-id table-id)))
+                  (is (= {"v" :type/Text "main_col" :type/Integer} (active-columns mdb/default-worktree-id table-id)))
+                  (is (= {"v" :type/Text "extra_col" :type/Integer} (active-columns a-id table-id))))
+                (testing "a second run in the worktree with a changed column replaces its records"
+                  (is (= table-id (:target_table_id (run! a-id "SELECT 'a2' AS v, 'x' AS other_col"))))
+                  (is (= {"v" :type/Text "other_col" :type/Text} (active-columns a-id table-id)))
+                  (is (= {"v" :type/Text "main_col" :type/Integer} (active-columns mdb/default-worktree-id table-id)))))
+              (finally
+                (doseq [[worktree-id transform] @transforms]
+                  (mdb/with-worktree-scope worktree-id
+                    (t2/delete! :model/TransformRun :transform_id (:id transform))
+                    (t2/delete! :model/Transform :id (:id transform))))
+                (mdb/with-worktree-scope a-id
+                  (ws/clear-instance-workspace!))
+                (t2/delete! :model/Table :db_id (mt/id) :name table-name)
+                (try (jdbc/execute! (admin-spec) [(format "DROP TABLE IF EXISTS public.%s" table-name)])
+                     (catch Exception _))
+                (drop-login! login schema)))))))))

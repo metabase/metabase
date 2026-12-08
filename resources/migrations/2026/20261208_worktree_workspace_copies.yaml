@@ -1,6 +1,7 @@
 ## The tables and columns that a remote sync worktree's transforms wrote into the worktree's own workspace. A table
-## record turns a shared Table row on or off for the worktree. A Field of that Table is active in the worktree only when
-## a column record says that the copy has it, with the types of the copy. v_worktree_table and v_worktree_field read the
+## record turns a shared Table row on or off for the worktree. A top-level Field of that Table is active in the worktree
+## only when a column record says that the copy has it, with the copy's name and base type; a nested Field follows the
+## shared row. v_worktree_table and v_worktree_field read the
 ## records of each worktree. On MySQL and MariaDB no expression over two BIT columns is a BIT, so the views compute
 ## `active` as a number there, which the models read back as a boolean.
 
@@ -138,9 +139,9 @@ databaseChangeLog:
                   type: varchar(255)
                   remarks: The base type of the column in the copy, when the copy has it
               - column:
-                  name: effective_type
-                  type: varchar(255)
-                  remarks: The effective type of the column in the copy, when the copy has it
+                  name: name
+                  type: varchar(254)
+                  remarks: The name of the column in the copy, which can differ from the Field's in case, when the copy has it
               - column:
                   name: database_type
                   type: ${text.type}
@@ -220,6 +221,18 @@ databaseChangeLog:
             onDelete: CASCADE
 
   - changeSet:
+      id: 730yqx
+      author: nvoxland
+      comment: Drop v_worktree_table, which version 3 replaces
+      changes:
+        - sql:
+            sql: DROP VIEW v_worktree_table
+      rollback:
+        - sqlFile:
+            path: ../worktree_views/table/v2/worktree_table.sql
+            relativeToChangelogFile: true
+
+  - changeSet:
       id: 5sev64
       author: nvoxland
       comment: v_worktree_table reads whether each worktree's copy of a Table is active
@@ -235,8 +248,17 @@ databaseChangeLog:
       rollback:
         - sql:
             sql: DROP VIEW v_worktree_table
+
+  - changeSet:
+      id: f0rx8a
+      author: nvoxland
+      comment: Drop v_worktree_field, which version 3 replaces
+      changes:
+        - sql:
+            sql: DROP VIEW v_worktree_field
+      rollback:
         - sqlFile:
-            path: ../worktree_views/table/v2/worktree_table.sql
+            path: ../worktree_views/field/v2/worktree_field.sql
             relativeToChangelogFile: true
 
   - changeSet:
@@ -255,6 +277,3 @@ databaseChangeLog:
       rollback:
         - sql:
             sql: DROP VIEW v_worktree_field
-        - sqlFile:
-            path: ../worktree_views/field/v2/worktree_field.sql
-            relativeToChangelogFile: true

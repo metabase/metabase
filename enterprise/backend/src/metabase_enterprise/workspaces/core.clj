@@ -93,7 +93,7 @@
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
-   [metabase.warehouse-schema.core :as warehouse-schema]
+   [metabase.warehouse-schema.models.table-workspace-copy :as table-workspace-copy]
    [metabase.warehouses.core :as warehouses]
    [metabase.warehouses.models.database :as database]
    [metabase.warehouses.schema :as warehouses.schema]
@@ -328,7 +328,7 @@
     (t2/with-transaction [_conn]
       (when (seq replaced)
         (table-remapping/delete-table-remappings-of-databases! replaced)
-        (warehouse-schema/delete-copies-of-databases! replaced))
+        (table-workspace-copy/delete-copies-of-databases! replaced))
       (workspace-instance-database/replace-worktree-workspace-databases! rows)))
   (close-worktree-pools!))
 
@@ -371,7 +371,7 @@
   (if (app-db/non-default-worktree?)
     (do (t2/with-transaction [_conn]
           (table-remapping/delete-all-table-remappings!)
-          (warehouse-schema/delete-copies-of-databases! (mapv :database_id (ws.db/worktree-workspace-databases)))
+          (table-workspace-copy/delete-all-copies!)
           (workspace-instance-database/delete-worktree-workspace-databases!))
         (close-worktree-pools!))
     (clear-instance-workspace-of-default-worktree!)))

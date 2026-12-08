@@ -1113,30 +1113,64 @@
 ;;; ------------------------------------------------- Workspace copies ------------------------------------------------
 
 (mu/defn delete-table-workspace-copies! :- :int
-  "Delete the copy records of the Tables with `table-ids` in the remote sync worktree this thread works in, returning
-  the number deleted."
-  [table-ids :- [:sequential ::lib.schema.id/table]]
-  (app-db/sum-batched app-db/delete-partition-size #(t2/delete! :model/TableWorkspaceCopy :table_id [:in %]) table-ids))
+  "Delete the Table copy records with `ids` in the remote sync worktree this thread works in, returning the number
+  deleted."
+  [ids :- [:sequential pos-int?]]
+  (app-db/sum-batched app-db/delete-partition-size #(t2/delete! :model/TableWorkspaceCopy :id [:in %]) ids))
 
 (mu/defn delete-field-workspace-copies! :- :int
-  "Delete the copy records of the Fields with `field-ids` in the remote sync worktree this thread works in, returning
-  the number deleted."
-  [field-ids :- [:sequential ::lib.schema.id/field]]
-  (app-db/sum-batched app-db/delete-partition-size #(t2/delete! :model/FieldWorkspaceCopy :field_id [:in %]) field-ids))
+  "Delete the Field copy records with `ids` in the remote sync worktree this thread works in, returning the number
+  deleted."
+  [ids :- [:sequential pos-int?]]
+  (app-db/sum-batched app-db/delete-partition-size #(t2/delete! :model/FieldWorkspaceCopy :id [:in %]) ids))
+
+(mu/defn delete-workspace-copies-of-table! :- :int
+  "Delete the copy records of the Table with `table-id` and of its Fields, `field-ids`, in the remote sync worktree
+  this thread works in, returning the number deleted. Takes the Field ids rather than reading them in the statement:
+  in a worktree that read goes through `v_worktree_field`, which joins the table the statement deletes from, and MySQL
+  refuses that."
+  [table-id  :- ::lib.schema.id/table
+   field-ids :- [:sequential ::lib.schema.id/field]]
+  (+ (app-db/sum-batched app-db/delete-partition-size
+                         #(t2/delete! :model/FieldWorkspaceCopy :field_id [:in %])
+                         field-ids)
+     (t2/delete! :model/TableWorkspaceCopy :table_id table-id)))
+
+(mu/defn delete-all-workspace-copies! :- :int
+  "Delete every Table and Field copy record of the remote sync worktree this thread works in, returning the number
+  deleted."
+  []
+  (+ (t2/delete! :model/FieldWorkspaceCopy)
+     (t2/delete! :model/TableWorkspaceCopy)))
 
 (mu/defn insert-table-workspace-copies! :- :nil
   "Insert the Table copy records `rows` in the remote sync worktree this thread works in."
   [rows :- [:sequential :map]]
-  (t2/insert! :model/TableWorkspaceCopy rows)
-  nil)
+  (run! #(t2/insert! :model/TableWorkspaceCopy %) (partition-all app-db/create-partition-size rows)))
 
 (mu/defn insert-field-workspace-copies! :- :nil
   "Insert the Field copy records `rows` in the remote sync worktree this thread works in."
   [rows :- [:sequential :map]]
-  (t2/insert! :model/FieldWorkspaceCopy rows)
-  nil)
+  (run! #(t2/insert! :model/FieldWorkspaceCopy %) (partition-all app-db/create-partition-size rows)))
 
-(mu/defn table-ids-of-databases :- [:set ::lib.schema.id/table]
-  "The ids of the Tables of the Databases with `database-ids`."
+(defn- tables-of-databases-query
+  "The ids of the Tables of the Databases with `database-ids`, as a subquery."
+  [database-ids]
+  ^:allow-subquery {:select [:id] :from [(t2/table-name :model/Table)] :where [:in :db_id database-ids]})
+
+(mu/defn workspace-copy-ids-of-databases :- [:map
+                                             [:table-copy-ids [:set pos-int?]]
+                                             [:field-copy-ids [:set pos-int?]]]
+  "The ids of the Table and Field copy records, in the remote sync worktree this thread works in, of the Tables of the
+  Databases with `database-ids`. Reads the records, not the Tables or Fields of the Databases."
   [database-ids :- [:sequential ::lib.schema.id/database]]
-  (set (app-db/select-batched #(t2/select-pks-set :model/Table :db_id [:in %]) database-ids)))
+  {:table-copy-ids (set (app-db/select-batched
+                         #(t2/select-pks-set :model/TableWorkspaceCopy :table_id [:in (tables-of-databases-query %)])
+                         database-ids))
+   :field-copy-ids (set (app-db/select-batched
+                         #(t2/select-pks-set :model/FieldWorkspaceCopy
+                                             :field_id [:in ^:allow-subquery
+                                                        {:select [:id]
+                                                         :from   [(t2/table-name :model/Field)]
+                                                         :where  [:in :table_id (tables-of-databases-query %)]}])
+                         database-ids))})

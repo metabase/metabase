@@ -3222,7 +3222,8 @@
                     :model/FieldUserSettings
                     :model/FieldValues
                     :model/Table
-                    :model/TableUserSettings}}
+                    :model/TableUserSettings
+                    :model/TableWorkspaceCopy}}
 
   sync.analyze
   {:team "Querying"
@@ -3808,6 +3809,7 @@
           metabase.warehouse-schema.models.field-values
           metabase.warehouse-schema.models.table
           metabase.warehouse-schema.models.table-user-settings
+          metabase.warehouse-schema.models.table-workspace-copy
           metabase.warehouse-schema.schema
           metabase.warehouse-schema.table
           metabase.warehouse-schema.user-settings}
@@ -3850,7 +3852,8 @@
                     :model/FieldUserSettings
                     :model/FieldValues
                     :model/Table
-                    :model/TableUserSettings}
+                    :model/TableUserSettings
+                    :model/TableWorkspaceCopy}
    :model-imports #{:model/Card
                     :model/Collection
                     :model/Database

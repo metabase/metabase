@@ -11,11 +11,15 @@
    [metabase.lib.core :as lib]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.sync.core :as sync]
+   [metabase.sync.updates :as sync.updates]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.transforms-base.util :as transforms-base.u]
    [metabase.util :as u]
-   [toucan2.core :as t2]))
+   [metabase.warehouse-schema.models.table-workspace-copy :as table-workspace-copy]
+   [toucan2.core :as t2])
+  (:import
+   (clojure.lang ExceptionInfo)))
 
 (set! *warn-on-reflection* true)
 
@@ -58,7 +62,7 @@
   (mdb/with-worktree-scope worktree-id
     (let [transform (t2/insert-returning-instance!
                      :model/Transform
-                     {:name   (str "copy-" table-name)
+                     {:name   (str "copy-" table-name "-" (u/generate-nano-id))
                       :source {:type  :query
                                :query (lib/native-query (lib-be/application-database-metadata-provider (:id database))
                                                         "SELECT 1 AS ID")}
@@ -66,7 +70,9 @@
       (transforms-base.u/complete-execution! transform {:publish-events? false})
       (t2/select-one :model/Transform :id (:id transform)))))
 
-(defn- table-id [database table-name]
+(defn- table-id
+  "The id of the Table `PUBLIC.<table-name>` of `database`, as the worktree this thread works in names it."
+  [database table-name]
   (t2/select-one-pk :model/Table :db_id (:id database) :schema "PUBLIC" :name table-name))
 
 (defn- listed?
@@ -180,3 +186,304 @@
                (mdb/with-worktree-scope a-id
                  (ws/clear-instance-workspace!))
                (is (= {:tables 0 :fields 0} (copy-record-counts a-id)))))))))))
+
+(deftest a-production-coercion-stays-whole-in-the-worktree-test
+  (mt/with-premium-features #{:workspaces :transforms-basic}
+    (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+      (do-with-warehouse!
+       ["CREATE TABLE PUBLIC.ORDERS (ID INT, CREATED VARCHAR(30))"
+        "CREATE SCHEMA WS_A"
+        "CREATE SCHEMA WS_B"
+        "CREATE TABLE WS_A.PUBLIC__ORDERS (ID INT, CREATED VARCHAR(30))"
+        "CREATE TABLE WS_B.PUBLIC__ORDERS (ID INT, CREATED TIMESTAMP)"]
+       (fn [database]
+         (worktree.tu/with-worktree [a-id]
+           (worktree.tu/with-worktree [b-id]
+             (own-workspace! a-id database "WS_A")
+             (own-workspace! b-id database "WS_B")
+             (remap! a-id database "WS_A" "ORDERS")
+             (remap! b-id database "WS_B" "ORDERS")
+             (sync/sync-database! (:id database))
+             (let [field-id (t2/select-one-pk :model/Field :table_id (table-id database "ORDERS") :name "CREATED")
+                   types    (fn [worktree-id]
+                              (mdb/with-worktree-scope worktree-id
+                                (into {} (t2/select-one [:model/Field :base_type :effective_type :coercion_strategy]
+                                                        :id field-id))))
+                   coerced  {:base_type         :type/Text
+                             :effective_type    :type/DateTime
+                             :coercion_strategy :Coercion/ISO8601->DateTime}]
+               (t2/update! :model/Field :id field-id (dissoc coerced :base_type))
+               (complete-run! a-id database "ORDERS")
+               (complete-run! b-id database "ORDERS")
+               (testing "a copy whose column has the production type keeps the production coercion"
+                 (is (= coerced (types a-id))))
+               (testing "a copy whose column has another type has that type and no coercion"
+                 (is (= {:base_type :type/DateTime :effective_type :type/DateTime :coercion_strategy nil}
+                        (types b-id))))
+               (testing "the default worktree keeps the coercion"
+                 (is (= coerced (types mdb/default-worktree-id))))))))))))
+
+(deftest copy-columns-match-fields-as-sync-does-test
+  (mt/with-premium-features #{:workspaces :transforms-basic}
+    (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+      (do-with-warehouse!
+       ["CREATE TABLE PUBLIC.ORDERS (ID INT, \"Total\" INT)"
+        "CREATE TABLE PUBLIC.TWINS (ID INT, \"id\" INT)"
+        "CREATE SCHEMA WS_A"
+        "CREATE TABLE WS_A.PUBLIC__ORDERS (ID INT, \"total\" INT)"
+        "CREATE TABLE WS_A.PUBLIC__TWINS (ID INT, \"id\" INT)"]
+       (fn [database]
+         (worktree.tu/with-worktree [a-id]
+           (own-workspace! a-id database "WS_A")
+           (remap! a-id database "WS_A" "ORDERS")
+           (remap! a-id database "WS_A" "TWINS")
+           (sync/sync-database! (:id database))
+           (let [total-id (t2/select-one-pk :model/Field :table_id (table-id database "ORDERS") :name "Total")]
+             (complete-run! a-id database "ORDERS")
+             (testing "a column whose name differs from the Field's only in case is that Field, with the copy's name"
+               (is (= {"ID" :type/Integer "total" :type/Integer} (columns a-id database "ORDERS")))
+               (is (= "total" (mdb/with-worktree-scope a-id (t2/select-one-fn :name :model/Field :id total-id))))
+               (is (= {"ID" :type/Integer "Total" :type/Integer} (columns mdb/default-worktree-id database "ORDERS")))))
+           (testing "two columns that differ only in case are two Fields, as sync makes them"
+             (complete-run! a-id database "TWINS")
+             (is (= {"ID" :type/Integer "id" :type/Integer} (columns a-id database "TWINS")))
+             (is (= 2 (t2/count :model/Field :table_id (table-id database "TWINS")))))))))))
+
+(deftest a-run-with-no-remapping-records-no-copy-test
+  (mt/with-premium-features #{:workspaces :transforms-basic}
+    (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+      (do-with-warehouse!
+       ["CREATE TABLE PUBLIC.ORDERS (ID INT, TOTAL INT)"
+        "CREATE SCHEMA WS_A"
+        "CREATE TABLE WS_A.PUBLIC__ORDERS (ID INT, EXTRA VARCHAR(10))"
+        "CREATE TABLE WS_A.PUBLIC__NEW_ONE (ID INT)"]
+       (fn [database]
+         (worktree.tu/with-worktree [a-id]
+           (own-workspace! a-id database "WS_A")
+           (sync/sync-database! (:id database))
+           ;; no remapping, as when a schema change deleted it during the run: the worktree reads production
+           (complete-run! a-id database "ORDERS")
+           (complete-run! a-id database "NEW_ONE")
+           (testing "the run records no copy and makes no Table"
+             (is (= {:tables 0 :fields 0} (copy-record-counts a-id)))
+             (is (nil? (table-id database "NEW_ONE"))))
+           (exec! (:details database) "ALTER TABLE PUBLIC.ORDERS ADD COLUMN LATER INT")
+           (sync/sync-database! (:id database))
+           (testing "and the worktree sees a column that production gains"
+             (is (= {"ID" :type/Integer "TOTAL" :type/Integer "LATER" :type/Integer}
+                    (columns a-id database "ORDERS"))))))))))
+
+(deftest sync-does-not-archive-a-table-a-worktree-copy-keeps-active-test
+  (mt/with-premium-features #{:workspaces :transforms-basic}
+    (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+      (do-with-warehouse!
+       ["CREATE TABLE PUBLIC.ORDERS (ID INT, TOTAL INT)"
+        "CREATE SCHEMA WS_A"
+        "CREATE TABLE WS_A.PUBLIC__ORDERS (ID INT, EXTRA VARCHAR(10))"]
+       (fn [database]
+         (worktree.tu/with-worktree [a-id]
+           (own-workspace! a-id database "WS_A")
+           (remap! a-id database "WS_A" "ORDERS")
+           (sync/sync-database! (:id database))
+           (let [id   (:target_table_id (complete-run! a-id database "ORDERS"))
+                 seen #(mdb/with-worktree-scope a-id
+                         (into {} (t2/select-one [:model/Table :name :active :archived_at] :id id)))]
+             (exec! (:details database) "DROP TABLE PUBLIC.ORDERS")
+             (sync/sync-database! (:id database))
+             (is (false? (t2/select-one-fn :active :model/Table :id id)))
+             (is (= {:name "ORDERS" :active true :archived_at nil} (seen)))
+             (testing "after the archive threshold, a sync does not archive a Table that a worktree's copy keeps active"
+               (t2/update! :model/Table :id id {:deactivated_at (.minusDays (java.time.OffsetDateTime/now) 15)})
+               (sync/sync-database! (:id database))
+               (is (= {:name "ORDERS" :active true :archived_at nil} (seen)))
+               (is (= id (:target_table_id (complete-run! a-id database "ORDERS")))))
+             (testing "once no worktree has a copy of it, the Table is archived"
+               (mdb/with-worktree-scope a-id
+                 (ws/clear-instance-workspace!))
+               (sync/sync-database! (:id database))
+               (is (some? (t2/select-one-fn :archived_at :model/Table :id id)))))))))))
+
+(deftest a-partly-concurrent-insert-of-shared-fields-test
+  (mt/with-premium-features #{:workspaces :transforms-basic}
+    (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+      (do-with-warehouse!
+       ["CREATE SCHEMA WS_A"
+        "CREATE TABLE WS_A.PUBLIC__NEW_ONE (ID INT, EXTRA VARCHAR(10), MORE INT)"]
+       (fn [database]
+         (worktree.tu/with-worktree [a-id]
+           (own-workspace! a-id database "WS_A")
+           (remap! a-id database "WS_A" "NEW_ONE")
+           (let [raced?         (atom false)
+                 create-fields! (mt/original-fn #'sync.updates/create-fields!)]
+             ;; once, between this run's read and its insert, another worktree's run inserts the row of EXTRA only
+             (mt/with-dynamic-fn-redefs [sync.updates/create-fields!
+                                         (fn [rows]
+                                           (when (compare-and-set! raced? false true)
+                                             (create-fields! (filter #(= "EXTRA" (:name %)) rows)))
+                                           (create-fields! rows))]
+               (is (some? (:target_table_id (complete-run! a-id database "NEW_ONE")))))
+             (is @raced?)
+             (is (= {"ID" :type/Integer "EXTRA" :type/Text "MORE" :type/Integer}
+                    (columns a-id database "NEW_ONE"))))))))))
+
+(defn- statements
+  "The number of app-DB statements that `thunk` runs."
+  [thunk]
+  (t2/with-call-count [call-count]
+    (thunk)
+    (call-count)))
+
+(deftest copy-record-writes-test
+  (mt/with-premium-features #{:workspaces :transforms-basic}
+    (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+      (do-with-warehouse!
+       ["CREATE TABLE PUBLIC.ORDERS (ID INT, TOTAL INT)"
+        "CREATE TABLE PUBLIC.PEOPLE (ID INT)"
+        "CREATE SCHEMA WS_A"
+        "CREATE SCHEMA WS_B"
+        "CREATE TABLE WS_A.PUBLIC__ORDERS (ID INT)"
+        "CREATE TABLE WS_B.PUBLIC__ORDERS (ID INT)"]
+       (fn [database]
+         (do-with-warehouse!
+          ["CREATE TABLE PUBLIC.OTHER (ID INT)"
+           "CREATE SCHEMA WS_A"
+           "CREATE TABLE WS_A.PUBLIC__OTHER (ID INT)"]
+          (fn [other-database]
+            (worktree.tu/with-worktree [a-id]
+              (worktree.tu/with-worktree [b-id]
+                (mdb/with-worktree-scope a-id
+                  (ws/set-worktree-workspace! [{:database_id (:id database) :schema "WS_A" :details (:details database)}
+                                               {:database_id (:id other-database) :schema "WS_A"
+                                                :details (:details other-database)}]))
+                (own-workspace! b-id database "WS_B")
+                (remap! a-id database "WS_A" "ORDERS")
+                (remap! b-id database "WS_B" "ORDERS")
+                (mdb/with-worktree-scope a-id
+                  (ws.table-remapping/add-mapping! (:id other-database)
+                                                   {:db "" :schema "PUBLIC" :table "OTHER"}
+                                                   {:db "" :schema "WS_A" :table "PUBLIC__OTHER"}))
+                (sync/sync-database! (:id database))
+                (sync/sync-database! (:id other-database))
+                (let [orders-id (table-id database "ORDERS")
+                      people-id (table-id database "PEOPLE")
+                      total-id  (t2/select-one-pk :model/Field :table_id orders-id :name "TOTAL")
+                      person-id (t2/select-one-pk :model/Field :table_id people-id :name "ID")
+                      field     {:field_id total-id :name "TOTAL" :base_type :type/Integer
+                                 :database_type "INTEGER" :database_position 0}]
+                  (testing "the default worktree and every worktree at once have no copy records to write"
+                    (is (thrown-with-msg? ExceptionInfo #"other than the default one"
+                                          (table-workspace-copy/replace-table-copy! orders-id [field])))
+                    (is (thrown-with-msg? ExceptionInfo #"other than the default one"
+                                          (mdb/with-all-worktrees-scope
+                                            (table-workspace-copy/delete-copies-of-databases! [(:id database)]))))
+                    (is (thrown-with-msg? ExceptionInfo #"other than the default one"
+                                          (table-workspace-copy/delete-all-copies!))))
+                  (testing "a copy of a Table has only Fields of that Table"
+                    (is (thrown-with-msg? ExceptionInfo #"only have Fields of that Table"
+                                          (mdb/with-worktree-scope a-id
+                                            (table-workspace-copy/replace-table-copy!
+                                             orders-id [(assoc field :field_id person-id)])))))
+                  (complete-run! a-id database "ORDERS")
+                  (complete-run! b-id database "ORDERS")
+                  (complete-run! a-id other-database "OTHER")
+                  (testing "a second run runs as many statements for a copy with many columns as with one"
+                    (let [one  (statements #(complete-run! a-id database "ORDERS"))
+                          _    (exec! (:details database)
+                                      (str "ALTER TABLE WS_A.PUBLIC__ORDERS ADD COLUMN ("
+                                           (apply str (interpose ", " (map #(str "C" % " INT") (range 40))))
+                                           ")"))
+                          _    (complete-run! a-id database "ORDERS")
+                          many (statements #(complete-run! a-id database "ORDERS"))]
+                      (is (= one many))
+                      (is (= 41 (count (columns a-id database "ORDERS"))))))
+                  (testing "deleting a worktree's records of a Database keeps those of its other Databases and of
+                            other worktrees"
+                    (mdb/with-worktree-scope a-id
+                      (table-workspace-copy/delete-copies-of-databases! [(:id database)]))
+                    (is (= {:tables 1 :fields 1} (copy-record-counts a-id)))
+                    (is (= {:tables 1 :fields 1} (copy-record-counts b-id))))
+                  (testing "and runs as many statements for a Database with many Fields as with few"
+                    (let [delete-statements #(mdb/with-worktree-scope b-id
+                                               (t2/with-transaction [_conn nil {:rollback-only true}]
+                                                 (statements (fn []
+                                                               (table-workspace-copy/delete-copies-of-databases!
+                                                                [(:id database)])))))
+                          few               (delete-statements)
+                          wide-id           (t2/insert-returning-pk! :model/Table {:db_id (:id database) :schema "PUBLIC"
+                                                                                   :name "WIDE" :active true})]
+                      ;; more Fields with no record than one statement takes ids
+                      (doseq [batch (partition-all 2000 (range 10500))]
+                        (t2/insert! :model/Field (for [i batch]
+                                                   {:table_id wide-id :name (str "F" i) :base_type :type/Integer
+                                                    :database_type "INTEGER"})))
+                      (is (= few (delete-statements)))))
+                  (testing "a worktree reads its copy through the API"
+                    (is (= #{"ID"}
+                           (set (map :name (:fields (mt/user-http-request
+                                                     :crowberto :get 200
+                                                     (format "table/%d/query_metadata" orders-id)
+                                                     (worktree.tu/worktree-request-options b-id))))))))))))))))))
+
+(defn- do-with-committed-race-setup!
+  "Call `f` with a Database and `n` worktrees, each of which has a workspace schema `WS_<i>` with the table that
+  `(table-ddl i)` makes, remapped from `PUBLIC.RACE`. The rows are committed, so that threads with connections of their
+  own see them, and deleted after."
+  [n table-ddl f]
+  (let [details {:db (str "mem:wtws_race_" (u/generate-nano-id) ";DB_CLOSE_DELAY=-1")}]
+    (apply exec! details (mapcat (fn [i] [(format "CREATE SCHEMA WS_%d" i) (table-ddl i)]) (range n)))
+    (mt/with-additional-premium-features #{:remote-sync}
+      (let [database     (t2/insert-returning-instance! :model/Database {:name    (str "race-" (u/generate-nano-id))
+                                                                         :engine  :h2
+                                                                         :details details})
+            worktree-ids (mapv (fn [i] (t2/insert-returning-pk! :model/RemoteSyncWorktree
+                                                                {:branch (str "race-" i "-" (u/generate-nano-id))}))
+                               (range n))]
+        (try
+          (doseq [[i worktree-id] (map-indexed vector worktree-ids)]
+            (own-workspace! worktree-id database (format "WS_%d" i))
+            (remap! worktree-id database (format "WS_%d" i) "RACE"))
+          (f database worktree-ids)
+          (finally
+            (t2/delete! :model/RemoteSyncWorktree :id [:in worktree-ids])
+            (t2/delete! :model/Database :id (:id database))
+            (exec! details "SHUTDOWN")))))))
+
+(defn- race!
+  "Complete a run of the transform of `PUBLIC.RACE` in each worktree of `worktree-ids` at once, each on a thread of its
+  own, and return the target Table id of each, or the exception it threw."
+  [database worktree-ids]
+  (let [start   (promise)
+        results (mapv (fn [worktree-id]
+                        (future
+                          @start
+                          (try
+                            (:target_table_id (complete-run! worktree-id database "RACE"))
+                            (catch Throwable e
+                              (str (class e) ": " (ex-message e))))))
+                      worktree-ids)]
+    (deliver start true)
+    (mapv #(deref % 120000 :timeout) results)))
+
+(deftest concurrent-runs-record-one-shared-table-test
+  (mt/with-premium-features #{:workspaces :transforms-basic}
+    (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+      (testing "runs in several worktrees that record the same new table at once"
+        (doseq [[description table-ddl field-count]
+                [["with the same columns"
+                  #(format "CREATE TABLE WS_%d.PUBLIC__RACE (ID INT, LABEL VARCHAR(10), N INT)" %)
+                  3]
+                 ["with partly different columns"
+                  #(format "CREATE TABLE WS_%d.PUBLIC__RACE (ID INT, SHARED INT, ONLY_%d INT)" % %)
+                  6]]]
+          (testing description
+            (do-with-committed-race-setup!
+             4 table-ddl
+             (fn [database worktree-ids]
+               (let [results (race! database worktree-ids)]
+                 (testing "every run completes, with the one shared Table"
+                   (is (every? pos-int? results) (pr-str results))
+                   (is (= 1 (count (set results))) (pr-str results)))
+                 (is (= 1 (t2/count :model/Table :db_id (:id database) :name "RACE")))
+                 (is (= field-count (t2/count :model/Field :table_id (table-id database "RACE"))))
+                 (doseq [worktree-id worktree-ids]
+                   (is (= {:tables 1 :fields 3} (copy-record-counts worktree-id)))))))))))))

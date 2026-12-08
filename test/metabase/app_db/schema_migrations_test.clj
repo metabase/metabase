@@ -4937,16 +4937,24 @@
                                                                :active      false
                                                                :created_at  [:now]
                                                                :updated_at  [:now]})
-            field    (fn [field-name]
-                       (t2/insert-returning-pk! :metabase_field {:table_id      table-id
-                                                                 :name          field-name
-                                                                 :base_type     "type/Integer"
-                                                                 :database_type "INTEGER"
-                                                                 :active        true
-                                                                 :created_at    [:now]
-                                                                 :updated_at    [:now]}))
+            field    (fn [field-name & {:as more}]
+                       (t2/insert-returning-pk! :metabase_field (merge {:table_id      table-id
+                                                                        :name          field-name
+                                                                        :base_type     "type/Integer"
+                                                                        :database_type "INTEGER"
+                                                                        :active        true
+                                                                        :created_at    [:now]
+                                                                        :updated_at    [:now]}
+                                                                       more)))
             id-id    (field "ID")
             total-id (field "TOTAL")
+            coerced  {:base_type         "type/Text"
+                      :effective_type    "type/DateTime"
+                      :coercion_strategy "Coercion/ISO8601->DateTime"}
+            same-id  (field "SAME" coerced)
+            other-id (field "OTHER" coerced)
+            json-id  (field "JSON" :base_type "type/JSON")
+            nested   (field "NESTED" :parent_id json-id)
             boundary (deployment-boundary)]
         (migrate!)
         (let [worktree-id (t2/insert-returning-pk! :remote_sync_worktree {:branch "copy-branch"})
@@ -4954,25 +4962,48 @@
               active      (:out mi/transform-boolean)
               view-table  #(active (t2/select-one-fn :active :v_worktree_table :worktree_id % :id table-id))
               view-fields #(into {}
-                                 (map (juxt :id (juxt (comp active :active) :base_type :database_type)))
-                                 (t2/select :v_worktree_field :worktree_id % :table_id table-id))]
+                                 (map (juxt :id (juxt (comp active :active) :name :base_type :database_type)))
+                                 (t2/select :v_worktree_field :worktree_id % :table_id table-id
+                                            :id [:in [id-id total-id]]))
+              view-types  #(into {}
+                                 (map (juxt :id (juxt (comp active :active) :base_type :effective_type
+                                                      :coercion_strategy)))
+                                 (t2/select :v_worktree_field :worktree_id % :table_id table-id
+                                            :id [:in [same-id other-id json-id nested]]))
+              copy!       (fn [field-id column-name base-type database-type]
+                            (t2/insert! :metabase_field_workspace_copy {:field_id      field-id
+                                                                        :worktree_id   worktree-id
+                                                                        :active        true
+                                                                        :name          column-name
+                                                                        :base_type     base-type
+                                                                        :database_type database-type}))]
           (t2/insert! :metabase_table_workspace_copy {:table_id table-id :worktree_id worktree-id :active true})
-          (t2/insert! :metabase_field_workspace_copy {:field_id      id-id
-                                                      :worktree_id   worktree-id
-                                                      :active        true
-                                                      :base_type     "type/Text"
-                                                      :database_type "VARCHAR"})
-          (testing "the worktree sees its copy: the Table is active, a Field the copy has has the copy's types, and a
-                    Field the copy lacks is inactive"
+          (copy! id-id "id" "type/Text" "VARCHAR")
+          (copy! same-id "SAME" "type/Text" "VARCHAR")
+          (copy! other-id "OTHER" "type/DateTime" "TIMESTAMP")
+          (testing "the worktree sees its copy: the Table is active, a Field the copy has has the copy's name and
+                    types, and a Field the copy lacks is inactive"
             (is (true? (view-table worktree-id)))
-            (is (= {id-id    [true "type/Text" "VARCHAR"]
-                    total-id [false "type/Integer" "INTEGER"]}
+            (is (= {id-id    [true "id" "type/Text" "VARCHAR"]
+                    total-id [false "TOTAL" "type/Integer" "INTEGER"]}
                    (view-fields worktree-id))))
+          (testing "a Field the copy has with the shared type keeps its coercion, one with another type has none, and
+                    a nested Field follows the shared row"
+            (is (= {same-id  [true "type/Text" "type/DateTime" "Coercion/ISO8601->DateTime"]
+                    other-id [true "type/DateTime" "type/DateTime" nil]
+                    json-id  [false "type/JSON" nil nil]
+                    nested   [true "type/Integer" nil nil]}
+                   (view-types worktree-id))))
           (testing "another worktree sees the shared rows"
             (is (false? (view-table 1)))
-            (is (= {id-id    [true "type/Integer" "INTEGER"]
-                    total-id [true "type/Integer" "INTEGER"]}
-                   (view-fields 1))))
+            (is (= {id-id    [true "ID" "type/Integer" "INTEGER"]
+                    total-id [true "TOTAL" "type/Integer" "INTEGER"]}
+                   (view-fields 1)))
+            (is (= {same-id  [true "type/Text" "type/DateTime" "Coercion/ISO8601->DateTime"]
+                    other-id [true "type/Text" "type/DateTime" "Coercion/ISO8601->DateTime"]
+                    json-id  [true "type/JSON" nil nil]
+                    nested   [true "type/Integer" nil nil]}
+                   (view-types 1))))
           (testing "a worktree has one record per Table and per Field"
             (is (thrown? Exception (t2/insert! :metabase_table_workspace_copy
                                                {:table_id table-id :worktree_id worktree-id :active false})))
@@ -4981,7 +5012,7 @@
           (testing "deleting a Field deletes its records"
             (t2/insert! :metabase_field_workspace_copy {:field_id total-id :worktree_id worktree-id :active true})
             (t2/delete! :metabase_field :id total-id)
-            (is (= #{id-id} (t2/select-fn-set :field_id :metabase_field_workspace_copy))))
+            (is (= #{id-id same-id other-id} (t2/select-fn-set :field_id :metabase_field_workspace_copy))))
           (testing "deleting the worktree deletes its records"
             (t2/delete! :remote_sync_worktree :id worktree-id)
             (is (zero? (t2/count :metabase_table_workspace_copy)))
@@ -4989,6 +5020,8 @@
           (testing "deleting the Table deletes its records"
             (let [worktree-id (t2/insert-returning-pk! :remote_sync_worktree {:branch "copy-branch-2"})]
               (t2/insert! :metabase_table_workspace_copy {:table_id table-id :worktree_id worktree-id :active true})
+              ;; MySQL refuses a cascade that deletes a nested Field and its parent in one statement
+              (t2/delete! :metabase_field :id nested)
               (t2/delete! :metabase_table :id table-id)
               (is (zero? (t2/count :metabase_table_workspace_copy)))))
           (roll-back-to-deployment! boundary)
