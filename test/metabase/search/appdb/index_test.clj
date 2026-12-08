@@ -998,6 +998,12 @@
   (seq (jdbc/query {:datasource (mdb/data-source)}
                    [(str "SELECT pid FROM pg_stat_activity " waiting-drops-where)])))
 
+(defn- table-visible?
+  "Whether `table` exists for a connection of its own, which sees only committed DDL."
+  [table]
+  (some? (:r (first (jdbc/query {:datasource (mdb/data-source)}
+                                ["SELECT to_regclass(?)::text AS r" (name table)])))))
+
 (defn- cancel-waiting-drops!
   "End a deadlock between an index drop and an index writer, so that it does not outlive a failing test."
   []
@@ -1025,7 +1031,16 @@
                             (mc/swap! (search.index/indexes-handle) assoc :next-sync-at nil)
                             (search.index/active-table)))]
             (is (true? (deref wrote 10000 :timeout)))
-            (let [reset (future (search.engine/init! :search.engine/appdb {:force-reset? true}))]
+            (let [at-population (promise)
+                  documents     (mt/original-fn #'search.ingestion/searchable-documents)
+                  reset         (future
+                                  (mt/with-dynamic-fn-redefs [search.ingestion/searchable-documents
+                                                              (fn []
+                                                                (deliver at-population (table-visible? pending))
+                                                                (documents))]
+                                    ;; Under the reindex lock, as the init job runs it.
+                                    (#'search.task/do-with-index-lock
+                                     #(search.engine/init! :search.engine/appdb {:force-reset? true}))))]
               (try
                 ;; let the reset go as far as it can: it finishes, or its drop waits on the writer
                 (u/poll {:thunk       #(or (realized? reset) (drop-waiting-on-lock?))
@@ -1035,7 +1050,8 @@
                 (deliver go true)
                 (is (not= ::timeout (deref reset 30000 ::timeout)) "the reset finished")
                 (is (not= ::timeout (deref writer 10000 ::timeout)) "the incremental update finished")
-                (is (not (search.index/exists? pending)) "the reset's sweep dropped the pending table it replaced")
+                (is (false? (deref at-population 0 ::timeout))
+                    "the replaced pending table is already gone for other connections when population starts")
                 (finally
                   (deliver go true)
                   (when-not (and (realized? reset) (realized? writer))
