@@ -69,7 +69,8 @@
                           :table_id table-4
                           :table_name "Root Published Table"}]
                         (->> (:data results)
-                             (filter (comp #{table-1 table-2 table-3 table-4} :id))
+                             (filter #(and (= "table" (:model %))
+                                           (contains? #{table-1 table-2 table-3 table-4} (:id %))))
                              (sort-by :id))))))
             (testing "Filter by parent collection returns published tables in that collection and descendants"
               (let [results (mt/user-http-request :crowberto :get 200 "search" :collection parent-coll :search_engine engine)]
