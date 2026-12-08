@@ -40,7 +40,6 @@ export function OfficialCollectionsTable({
     getSubRows,
     sorting,
     onSortingChange: setSorting,
-    defaultExpanded: true,
     onRowActivate: openRow,
   });
 

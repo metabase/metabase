@@ -483,6 +483,21 @@
           (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings" {:collections {(:id parent) true}})
           (is (true? (t2/select-one-fn :is_remote_synced :model/Collection :id (:id parent)))))))))
 
+(deftest settings-sync-clears-authority-level-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-temp [:model/Collection official {:name "Official" :location "/" :authority_level "official"}
+                     :model/Collection child    {:name            "Official child"
+                                                 :location        (format "/%d/" (:id official))
+                                                 :authority_level "official"}
+                     :model/Collection other    {:name "Other official" :location "/" :authority_level "official"}]
+        (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings" {:collections {(:id official) true}})
+        (testing "a synced collection and its sub-collections are not official"
+          (is (= {(:id official) nil (:id child) nil}
+                 (t2/select-pk->fn :authority_level :model/Collection :id [:in [(:id official) (:id child)]]))))
+        (testing "a collection that doesn't sync stays official"
+          (is (= :official (t2/select-one-fn :authority_level :model/Collection :id (:id other)))))))))
+
 (deftest settings-collections-statement-count-test
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]
