@@ -135,11 +135,11 @@
   `questions/start.md` gives `databases/sync.md`. Nil when `link` goes above the docs root."
   [path link]
   (loop [parts (pop (str/split path #"/")), [part & more] (str/split link #"/")]
-    (case part
-      nil  (str/join "/" parts)
-      ("." "") (recur parts more)
-      ".." (when (seq parts) (recur (pop parts) more))
-      (recur (conj parts part) more))))
+    (cond
+      (nil? part)       (str/join "/" parts)
+      (#{"." ""} part)  (recur parts more)
+      (= ".." part)     (when (seq parts) (recur (pop parts) more))
+      :else             (recur (conj parts part) more))))
 
 (defn- root-links
   "`text` of the page at `path` with each relative link to a Markdown file, inline (`[Name](../x.md#a)`) or as a
