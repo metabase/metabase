@@ -1,0 +1,93 @@
+(ns metabase-enterprise.metabot.doctor.tools.docs-test
+  (:require
+   [clojure.string :as str]
+   [clojure.test :refer :all]
+   [metabase-enterprise.metabot.doctor.docs-test :as docs-test]
+   [metabase-enterprise.metabot.doctor.tools.docs :as doctor.tools.docs]
+   [metabase.metabot.tools.core :as tools.core]))
+
+(defn- search-output [& queries]
+  (:output (tools.core/handle doctor.tools.docs/search-docs-tool {:queries (vec queries)} nil)))
+
+(defn- read-output [path]
+  (:output (tools.core/handle doctor.tools.docs/read-doc-tool {:path path} nil)))
+
+(deftest ^:parallel search-docs-test
+  (docs-test/with-docs docs-test/fixture-pages
+    (fn []
+      (testing "each hit names its section as path#anchor, with the page title, the heading and a matching line"
+        (is (str/includes? (search-output "sync schedule")
+                           (str "- troubleshooting-guide/sync.md#sync-schedule: Troubleshooting syncs > Sync schedule\n"
+                                "  match: Change the sync schedule of a database."))))
+      (testing "the header says what a hit with no anchor is"
+        (is (str/includes? (search-output "sync schedule") "A hit with no #anchor matched the text before")))
+      (testing "the text before the first section has no anchor and no heading"
+        (is (str/includes? (search-output "intro") "- troubleshooting-guide/sync.md: Troubleshooting syncs\n")))
+      (testing "no hit"
+        (is (= "No section matched \"zebra\". Try fewer or other keywords." (search-output "zebra"))))
+      (testing "the same query twice is one query"
+        (is (= (search-output "sync schedule") (search-output "sync schedule" " sync schedule ")))))))
+
+(deftest ^:parallel search-docs-several-queries-test
+  (docs-test/with-docs docs-test/fixture-pages
+    (fn []
+      (let [out (search-output "sync schedule" "custom expressions" "zebra" "schedule sync")]
+        (testing "each query gets its own block, in the order of the queries"
+          (is (str/starts-with? out "Sections that match, best first."))
+          (is (< (str/index-of out "Query \"sync schedule\":\n")
+                 (str/index-of out "Query \"custom expressions\":\n")
+                 (str/index-of out "Query \"zebra\":\n")
+                 (str/index-of out "Query \"schedule sync\":\n")))
+          (is (str/includes? out (str "Query \"custom expressions\":\n"
+                                      "- questions/filters.md#custom-expressions: Filters > Custom expressions"))))
+        (testing "a query with no hit says so in its block"
+          (is (str/includes? out "Query \"zebra\":\nNo section matched. Try fewer or other keywords.")))
+        (testing "a section that an earlier query listed shows only its path#anchor"
+          (is (str/includes? out "- troubleshooting-guide/sync.md#sync-schedule (listed above)")))
+        (testing "each query returns at most 5 hits"
+          (is (every? #(<= (count %) 5)
+                      (for [block (rest (str/split out #"\n\nQuery "))]
+                        (filter #(str/starts-with? % "- ") (str/split-lines block))))))))))
+
+(deftest ^:parallel read-doc-test
+  (docs-test/with-docs docs-test/fixture-pages
+    (fn []
+      (testing "a section with the URL to cite"
+        (let [out (read-output "troubleshooting-guide/sync.md#sync-schedule")]
+          (is (str/starts-with? out (str "Page: Troubleshooting syncs\nURL to cite: https://www.metabase.com/docs/")))
+          (is (str/includes? out (str "/troubleshooting-guide/sync.html#sync-schedule\n\n"
+                                      "> Database routing is only available on Pro and Enterprise plans.\n\n"
+                                      "## Sync schedule\n")))))
+      (testing "an anchor that the page does not have lists the sections"
+        (is (= (str "The page \"Filters\" (questions/filters.md) has no section #nope.\n"
+                    "Sections of this page (read one with path#anchor):\n"
+                    "- custom-expressions: Custom expressions\n"
+                    "- reference-label: Reference label\n"
+                    "- empty-label: Empty label")
+               (read-output "questions/filters.md#nope"))))
+      (testing "no page"
+        (is (= "No doc page at \"questions/nope.md\". Use a path that search_docs returned."
+               (read-output "questions/nope.md")))))))
+
+(deftest ^:parallel read-doc-long-page-test
+  (testing "a page longer than the limit is cut, and the output lists its sections"
+    (docs-test/with-docs {"long.md" (str "# Long\n\n" (str/join (repeat 41000 "x")) "\n\n## Tail\n\nEnd.")}
+      (fn []
+        (let [out (read-output "long.md")]
+          (is (str/includes? out "[The page is cut here, at 40000 characters.]\n"))
+          (is (str/ends-with? out "- tail: Tail"))
+          (is (not (str/includes? out "End."))))
+        (testing "the section that the cut leaves out can still be read"
+          (is (str/ends-with? (read-output "long.md#tail") "## Tail\n\nEnd."))))))
+  (testing "a section longer than the limit is cut, and the note names the section, not the page"
+    (docs-test/with-docs {"long.md" (str "# Long\n\n## Big\n\n" (str/join (repeat 41000 "x")) "\n\n## Tail\n\nEnd.")}
+      (fn []
+        (let [out (read-output "long.md#big")]
+          (is (str/includes? out "[The section #big is cut here, at 40000 characters."))
+          (is (not (str/includes? out "The page is cut"))))))))
+
+(deftest ^:parallel no-docs-test
+  (docs-test/with-docs {}
+    (fn []
+      (is (= "The docs are not available on this instance." (search-output "sync")))
+      (is (= "The docs are not available on this instance." (read-output "troubleshooting-guide/sync.md"))))))

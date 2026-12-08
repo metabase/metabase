@@ -1,5 +1,6 @@
 (ns build.uberjar
   (:require
+   [build.bundled-docs :as bundled-docs]
    [build.uber :as uber]
    [clojure.java.io :as io]
    [clojure.string :as str]
@@ -240,7 +241,7 @@
         :when  (.isFile f)]
     [(str/replace (str (.relativize (.toPath src-dir) (.toPath f))) \\ \/) f]))
 
-(defn- create-uberjar! [basis]
+(defn- create-uberjar! [edition basis]
   (u/step "Create uberjar"
     (with-duration-ms [duration-ms]
       (uber/uber {:class-dir         class-dir
@@ -249,7 +250,8 @@
                   :basis             basis
                   :exclude           dependency-ignore-patterns
                   :manifest          (manifest)
-                  :extra-files       (non-aot-driver-sources)})
+                  :extra-files       (concat (non-aot-driver-sources)
+                                             (bundled-docs/jar-files edition))})
       (u/announce "Created uberjar in %.1f seconds." (/ duration-ms 1000.0)))))
 
 (defn compile!
@@ -264,11 +266,12 @@
      (compile-sources! options))))
 
 (defn package!
-  "Package the output of [[compile!]] and the resources, including the built frontend, into the uberjar."
-  [basis]
+  "Package the output of [[compile!]] for `edition` and the resources, including the built frontend, into the uberjar.
+  The EE uberjar also gets the docs of `docs/` ([[bundled-docs/jar-files]])."
+  [edition basis]
   (with-duration-ms [duration-ms]
     (copy-resources! basis)
-    (create-uberjar! basis)
+    (create-uberjar! edition basis)
     (u/announce "Built %s in %.1f seconds." uberjar-filename (/ duration-ms 1000.0))))
 
 (defn uberjar
@@ -278,7 +281,7 @@
     clojure -X:build:build/uberjar :edition :ee"
   [{:keys [edition], :or {edition :oss}}]
   (u/step (format "Build %s uberjar" edition)
-    (package! (compile! edition))))
+    (package! edition (compile! edition))))
 
 (defn detect-class-conflicts
   "Run [[uber/uber]] against `basis` (no AOT, no resources) and return a seq of

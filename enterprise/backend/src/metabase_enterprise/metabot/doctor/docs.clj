@@ -1,0 +1,459 @@
+(ns metabase-enterprise.metabot.doctor.docs
+  "The Metabase docs that the doctor searches and reads, for the version of this instance.
+
+  The EE uberjar holds the docs of the commit that it is built from, in the resource folder `bundled-docs`
+  (`bin/build/src/build/bundled_docs.clj`). The build bundles each Markdown file of `docs/`, and this namespace
+  selects the pages ([[excluded-prefixes]], [[snippet-path?]]). When Metabase runs from source, the doctor reads the
+  repo's `docs/` folder.
+
+  The search ranks sections, not whole pages: each `##` and `###` heading starts a section. A hit names its section as
+  `path#anchor`, so the model can read that section directly. The index is built once, on first use, and stays in
+  memory."
+  (:require
+   [clojure.java.io :as io]
+   [clojure.string :as str]
+   [metabase-enterprise.metabot.doctor.stemmer :as stemmer]
+   [metabase.config.core :as config]
+   [metabase.global-system.system :as system]
+   [metabase.util :as u]
+   [metabase.util.files :as u.files]
+   [metabase.util.log :as log]
+   [metabase.util.malli :as mu]
+   [metabase.util.malli.registry :as mr]
+   [metabase.util.yaml :as yaml])
+  (:import
+   (java.net JarURLConnection URL)
+   (java.nio.file FileSystem FileVisitOption Files Path Paths)
+   (java.util.regex Pattern)))
+
+(set! *warn-on-reflection* true)
+
+;;; ------------------------------------------------ Reading pages ------------------------------------------------
+
+(def ^:private bundle-dir
+  "The resource folder of the docs in the uberjar."
+  "bundled-docs")
+
+(def ^:private excluded-prefixes
+  "The parts of `docs/` that are not about using Metabase: contributing to it, and the scripts of the docs site."
+  ["developers-guide/" "util/" "CONTRIBUTING.md"])
+
+(defn- doc-path?
+  [^String relative-path]
+  (and (str/ends-with? relative-path ".md")
+       (not-any? #(str/starts-with? relative-path %) excluded-prefixes)))
+
+(defn- snippet-path?
+  "True for a file in a `snippets` folder. Such a file is not a page of the docs site: pages add its text with an
+  `include_file` tag."
+  [path]
+  (boolean (re-find #"(^|/)snippets/" path)))
+
+(defn- read-md-tree
+  "`{relative-path text}` for each doc file under `root`: the pages and the snippets that they include."
+  [^Path root]
+  (with-open [stream (Files/walk root (u/varargs FileVisitOption))]
+    (into {}
+          (keep (fn [^Path p]
+                  (let [relative-path (str/replace (str (.relativize root p)) "\\" "/")]
+                    (when (and (u.files/regular-file? p)
+                               (doc-path? relative-path))
+                      [relative-path (-> (String. (Files/readAllBytes p) "UTF-8")
+                                         (str/replace "\r\n" "\n"))]))))
+          (iterator-seq (.iterator stream)))))
+
+(defn- read-resource-tree
+  "[[read-md-tree]] of the resource folder at `url`. In a jar, the read uses its own zip filesystem
+  ([[u.files/nio-fs]]), not the shared one that other resource readers open and close."
+  [^URL url]
+  (if (= "jar" (.getProtocol url))
+    (let [jar-path (str (Paths/get (.toURI (.getJarFileURL ^JarURLConnection (.openConnection url)))))]
+      (with-open [^FileSystem fs (u.files/nio-fs jar-path)]
+        (read-md-tree (.getPath fs bundle-dir (u/varargs String)))))
+    (read-md-tree (Paths/get (.toURI url)))))
+
+(defn- read-files
+  "The text of each doc file, from the repo's `docs/` when Metabase runs from source, else from the uberjar. An empty
+  map when neither has docs."
+  []
+  (let [repo-docs (io/file "docs")]
+    (if (and (not (u.files/running-from-jar?)) (.isDirectory repo-docs))
+      (read-md-tree (.toPath repo-docs))
+      (if-let [url (io/resource bundle-dir)]
+        (read-resource-tree url)
+        {}))))
+
+;;; ------------------------------------------------ Parsing pages ------------------------------------------------
+
+(defn- render-plans-blockquote
+  "The text of the docs site's plans blockquote, for the attributes of its Liquid include tag."
+  [attributes]
+  (let [feature (or (second (re-find #"feature=\"([^\"]*)\"" attributes)) "This feature")
+        plural? (str/includes? attributes "is_plural=true")]
+    (str "> " feature (if plural? " are" " is") " only available on Pro and Enterprise plans"
+         (when (re-find #"self-hosted-only=\"[^\"]+\"" attributes) " (only on self-hosted plans)")
+         ".")))
+
+(defn- plans-line?
+  "True when `line` is a plans blockquote from [[render-plans-blockquote]]. Spaces at the end of `line` do not
+  change the result."
+  [line]
+  (boolean (re-matches #"> .* only available on Pro and Enterprise plans( \(only on self-hosted plans\))?\.\s*"
+                       line)))
+
+(defn- split-frontmatter
+  "`[frontmatter body]` of a page. The frontmatter is nil when the page has none."
+  [text]
+  (if-let [[_ frontmatter body] (re-matches #"(?s)\A---\n(.*?)\n---\n?(.*)\z" text)]
+    [frontmatter body]
+    [nil text]))
+
+(defn- included-markdown
+  "The Markdown that an `include_file` tag with `attributes` adds to the page at `path`: the included file, or only
+  its part between the `snippet` markers when the tag names a snippet. Nil when the tag does not include a Markdown
+  file of `files`. The other files that the tag includes are code samples of the SDK."
+  [files path attributes]
+  (when-let [[_ included] (re-find #"\"\{\{\s*dirname\s*\}\}/([^\"]+\.md)\"" attributes)]
+    (let [dir     (second (re-find #"^(.*/)" path))
+          snippet (second (re-find #"snippet=\"([^\"]+)\"" attributes))
+          text    (some-> (get files (str dir included)) split-frontmatter second)]
+      (if (and text snippet)
+        (second (re-find (re-pattern (str "(?s)<!-- \\[<snippet " (Pattern/quote snippet) ">\\] -->\n?"
+                                          "(.*?)\n?<!-- \\[<endsnippet " (Pattern/quote snippet) ">\\] -->"))
+                         text))
+        text))))
+
+(defn- render-liquid
+  "`text` of the page at `path` with the Liquid tags of the docs site rendered or removed. The plans blockquote says
+  that a feature needs a paid plan, so it becomes text. An `include_file` tag of a Markdown file of `files` becomes
+  the text of that file, such as the attribute tables of the embedding docs. Other tags (`raw`, YouTube videos, SDK
+  code samples) hold nothing that the model can use, so this function removes them."
+  [files path text]
+  (-> text
+      (str/replace #"\{%-?\s*include_file\s([^%]*?)-?%\}"
+                   (fn [[_ attributes]] (or (included-markdown files path attributes) "")))
+      (str/replace #"\{%-?\s*include\s+plans-blockquote\.html([^%]*?)-?%\}"
+                   (fn [[_ attributes]] (render-plans-blockquote attributes)))
+      (str/replace #"\{%.*?%\}" "")))
+
+(defn- frontmatter-title
+  "The `title` of the frontmatter of the page at `path`, or nil. Frontmatter that is not valid YAML gives nil and a
+  warning, so one bad page does not stop the index."
+  [path frontmatter]
+  (try
+    (some-> frontmatter yaml/parse-string :title str not-empty)
+    (catch Exception e
+      (log/warnf e "The doctor cannot read the frontmatter of the doc page %s" path)
+      nil)))
+
+(def ^:private heading-re
+  "A Markdown heading of level 1 to 3, with an optional explicit anchor (`## Name {#anchor}`)."
+  #"^(#{1,3})\s+(.+?)\s*(?:\{#([^}]+)\})?\s*#*\s*$")
+
+(defn- heading-text
+  "The text of a heading without Markdown links, code marks and emphasis marks: `[Name](url)`, `[Name][label]` and
+  `[Name][]` give `Name`, and `_Name_`, `*Name*` and `**Name**` give `Name`. A `_` in a word, as in `MB_DB_TYPE`,
+  stays."
+  [heading]
+  (-> heading
+      (str/replace #"\[([^\]]*)\](?:\([^)]*\)|\[[^\]]*\])" "$1")
+      (str/replace "`" "")
+      (str/replace #"(?<![A-Za-z0-9_])_([^_]+)_(?![A-Za-z0-9_])" "$1")
+      (str/replace #"\*{1,2}([^*]+)\*{1,2}" "$1")
+      str/trim))
+
+(defn- auto-anchor
+  "The anchor that the docs site (kramdown) gives the text of a heading: lower case, only letters, digits, spaces, `_`
+  and `-`, and spaces as `-`."
+  [text]
+  (-> (u/lower-case-en text)
+      (str/replace #"[^a-z0-9 _-]" "")
+      (str/replace " " "-")))
+
+(defn- headings
+  "The headings of `lines` outside code blocks, in order, each as `{:line index, :level n, :heading text, :anchor a}`.
+  The level-1 heading has no anchor. A repeated anchor gets `-1`, `-2` and so on, as on the docs site."
+  [lines]
+  (loop [[line & more] lines, index 0, in-code? false, seen {}, acc []]
+    (if (nil? line)
+      acc
+      (let [fence? (re-find #"^\s*(```|~~~)" line)
+            match  (when-not (or in-code? fence?) (re-matches heading-re line))]
+        (if-let [[_ hashes heading explicit] match]
+          (let [level  (count hashes)
+                text   (heading-text heading)
+                base   (when (< 1 level) (or explicit (auto-anchor text)))
+                n      (get seen base 0)
+                anchor (when base (if (zero? n) base (str base "-" n)))]
+            (recur more (inc index) in-code? (cond-> seen base (assoc base (inc n)))
+                   (conj acc {:line index, :level level, :heading text, :anchor anchor})))
+          (recur more (inc index) (if fence? (not in-code?) in-code?) seen acc))))))
+
+;;; ------------------------------------------------ Index ------------------------------------------------
+
+(def ^:private stop-words
+  #{"the" "and" "for" "how" "what" "why" "can" "does" "with" "this" "that" "are" "not" "you" "metabase" "from"
+    "when" "where" "which" "into" "your" "our" "get" "use" "using" "its" "it" "is" "do" "to" "in" "of" "on" "an"
+    "or" "my" "be" "if" "by" "at" "as" "we"})
+
+(def ^:private stem-exceptions
+  "Words whose Porter stem is not the stem of their other forms. Porter reads the `ed` of `embed` as a past tense, so
+  `embed` gives `emb`, but `embedding` and `embedded` give `embed`."
+  {"embed" "embed", "embeds" "embed"})
+
+(defn- stem
+  "The stem of `word` ([[stemmer/stem]]), so that `syncing` matches `sync`. A word with a digit or `_`, such as
+  `MB_DB_TYPE` or `h2`, stays as it is."
+  [word]
+  (cond
+    (stem-exceptions word)      (stem-exceptions word)
+    (re-matches #"[a-z]+" word) (stemmer/stem word)
+    :else                       word))
+
+(defn- tokens
+  "The stems ([[stem]]) of the words of `text` that a search matches: letters, digits and `_`, two characters or more,
+  no stop words. `_` stays in a word, so `MB_DB_TYPE` is one token. Each part of such a word is a token too, so that
+  `site url` matches `MB_SITE_URL`."
+  [text]
+  (into []
+        (comp (mapcat #(if (str/includes? % "_") (cons % (str/split % #"_")) [%]))
+              (remove #(< (count %) 2))
+              (remove stop-words)
+              (map stem))
+        (str/split (u/lower-case-en (or text "")) #"[^a-z0-9_]+")))
+
+(defn- page-url-path
+  "The path of a page on the docs site: `questions/start.md` gives `questions/start.html`, and `README.md` gives the
+  folder."
+  [path]
+  (if (str/ends-with? path "README.md")
+    (subs path 0 (- (count path) (count "README.md")))
+    (str/replace path #"\.md$" ".html")))
+
+(defn- docs-version-tag
+  "The docs site's version folder for this instance, by the rule of the frontend (`getDocsUrlForVersion`): `v1.64.3`
+  gives `v0.64`. A tag with the suffix `-SNAPSHOT`, or a tag that does not hold `v0.` or `v1.` and a major version,
+  gives `latest`."
+  []
+  (if-let [[_ major suffix] (some->> (:tag config/mb-version-info) (re-find #"v[01]\.(\d+)(?:\.\d+)?(-.*)?"))]
+    (if (= "-snapshot" (some-> suffix u/lower-case-en))
+      "latest"
+      (str "v0." major))
+    "latest"))
+
+(mu/defn doc-url :- :string
+  "The metabase.com URL of a doc page, or of one section of it when `anchor` is not nil, for the version of this
+  instance."
+  [path   :- :string
+   anchor :- [:maybe :string]]
+  (str "https://www.metabase.com/docs/" (docs-version-tag) "/" (page-url-path path)
+       (when anchor (str "#" anchor))))
+
+(defn- page-sections
+  "The sections of a page with `lines`, `heads` from [[headings]] and `page-keys`, a map of the keys that each section
+  of the page shares. The first section is the text before the first `##` or `###` heading, with no anchor."
+  [lines heads page-keys]
+  (let [starts (vec (cons {:line 0, :level 1} (filter #(< 1 (:level %)) heads)))
+        ends   (concat (map :line (rest starts)) [(count lines)])]
+    (mapv (fn [i {:keys [line level heading anchor]} end]
+            (assoc page-keys
+                   :heading        heading
+                   :anchor         anchor
+                   :level          level
+                   :start          line
+                   :end            end
+                   :outer-end      (or (some #(when (<= (:level %) level) (:line %)) (subvec starts (inc i)))
+                                       (count lines))
+                   :freqs          (frequencies (mapcat tokens (subvec lines line end)))
+                   :heading-tokens (set (tokens heading))))
+          (range) starts ends)))
+
+(defn- parse-page
+  "The page at `path` as `{:title :lines :sections}`. `files` are all the doc files, for the `include_file` tags.
+
+  Each section has these keys:
+  - `:path`, `:title`, `:heading`, `:anchor` and `:level`.
+  - `:start`: the index of its first line.
+  - `:end`: the index after its last line: the start of the next section, or the end of the page.
+  - `:outer-end`: the index after its last subsection: the line of the next heading with the same or a smaller level
+    number (`##` for a `###` section), or the end of the page.
+  - `:freqs`: the counts of its tokens.
+  - `:title-tokens`, `:path-tokens` and `:heading-tokens`: the token sets that [[section-score]] reads."
+  [files path text]
+  (let [[frontmatter body] (split-frontmatter text)
+        lines (str/split-lines (render-liquid files path body))
+        heads (headings lines)
+        title (or (frontmatter-title path frontmatter)
+                  (some #(when (= 1 (:level %)) (:heading %)) heads)
+                  path)]
+    {:title    title
+     :lines    lines
+     :sections (page-sections lines heads {:path         path
+                                           :title        title
+                                           :title-tokens (set (tokens title))
+                                           :path-tokens  (set (tokens path))})}))
+
+(defn- index-pages
+  "The index of the pages in `files`, a map of `{relative-path text}`: `{path page}`, with each page from
+  [[parse-page]]. The snippets are not pages."
+  [files]
+  (into {} (for [[path text] files
+                 :when (not (snippet-path? path))]
+             [path (parse-page files path text)])))
+
+(defn- load-index []
+  (let [index (index-pages (read-files))]
+    (if (empty? index)
+      (log/warn "The doctor found no doc pages, so it cannot search the docs. Only the EE uberjar has them.")
+      (log/infof "The doctor indexed %d doc pages" (count index)))
+    index))
+
+;; The index of the docs: `{path page}`. The pages are immutable, so stopping it does nothing.
+(def ^:private docs-component
+  (system/mutable-component-handle ::docs (constantly nil)))
+
+(defn- docs-index []
+  (system/ensure-started! docs-component load-index (constantly nil)))
+
+(mu/defn available? :- :boolean
+  "True when this instance has doc pages to search."
+  []
+  (boolean (seq (docs-index))))
+
+;;; ------------------------------------------------ Search ------------------------------------------------
+
+(def ^:private max-hits
+  "How many sections a search returns."
+  8)
+
+(def ^:private max-hits-per-page
+  "How many sections of one page a search returns, so that one long page does not fill all the hits."
+  2)
+
+(defn- section-score
+  "How well `section` matches the stemmed query `terms`. Nil when no term is in its text, its heading, its page title
+  or its page path. A term in the page title or the heading counts more than a term in the text, and each matched
+  term counts more than repeats of one term."
+  [{:keys [freqs title-tokens heading-tokens path-tokens]} terms]
+  (let [term-scores (for [term terms
+                          :let [n     (get freqs term 0)
+                                score (+ (min n 10)
+                                         (if (title-tokens term) 10 0)
+                                         (if (heading-tokens term) 10 0)
+                                         (if (path-tokens term) 5 0))]
+                          :when (pos? score)]
+                      score)]
+    (when (seq term-scores)
+      (+ (reduce + term-scores) (* 15 (count term-scores))))))
+
+(defn- snippet
+  "The first line of `section` that holds one of the stems `terms`, shortened, or nil."
+  [{:keys [lines]} {:keys [start end]} terms]
+  (let [terms (set terms)]
+    (some (fn [line]
+            (when (and (not (re-find #"^\s*(#|\{%|```)" line))
+                       (some terms (tokens line)))
+              (u/truncate (str/trim line) 200)))
+          (subvec lines start end))))
+
+(mr/def ::search-hit
+  [:map {:closed true}
+   [:path    :string]
+   [:anchor  [:maybe :string]]
+   [:title   :string]
+   [:heading [:maybe :string]]
+   [:url     :string]
+   [:snippet [:maybe :string]]])
+
+(defn- top-sections
+  "The first [[max-hits]] of `sections`, with at most [[max-hits-per-page]] of one page."
+  [sections]
+  (:hits (reduce (fn [{:keys [hits per-page] :as acc} {:keys [path] :as section}]
+                   (cond
+                     (= max-hits (count hits))                    (reduced acc)
+                     (<= max-hits-per-page (get per-page path 0)) acc
+                     :else                                        {:hits     (conj hits section)
+                                                                   :per-page (update per-page path (fnil inc 0))}))
+                 {:hits [], :per-page {}}
+                 sections)))
+
+(mu/defn search :- [:maybe [:sequential ::search-hit]]
+  "The sections that best match `query`, best first, at most [[max-hits]] and at most [[max-hits-per-page]] of one page.
+  Empty when the query has no words to match."
+  [query :- :string]
+  (let [terms (distinct (tokens query))
+        pages (docs-index)]
+    (when (seq terms)
+      (->> (vals pages)
+           (mapcat :sections)
+           (keep #(some->> (section-score % terms) (assoc % :score)))
+           (sort-by (juxt (comp - :score) :path :start))
+           top-sections
+           (mapv (fn [{:keys [path anchor title heading] :as section}]
+                   {:path    path
+                    :anchor  anchor
+                    :title   title
+                    :heading heading
+                    :url     (doc-url path anchor)
+                    :snippet (snippet (get pages path) section terms)}))))))
+
+;;; ------------------------------------------------ Read ------------------------------------------------
+
+(defn- normalize-path
+  "`[path anchor]` of a page reference such as `docs/questions/start.md#filters`, `/questions/start.html`,
+  `questions/start` or a metabase.com docs URL of any version. The anchor is nil when there is none."
+  [reference]
+  (let [[path anchor] (str/split (str/trim (str reference)) #"#" 2)
+        path          (-> path
+                          (str/replace #"^https?://(www\.)?metabase\.com/docs/[^/]+/" "")
+                          (str/replace #"^/+" "")
+                          (str/replace #"^docs/" "")
+                          (str/replace #"\.html$" ".md"))]
+    [(cond
+       (or (str/blank? path) (str/ends-with? path "/")) (str path "README.md")
+       (str/ends-with? path ".md")                       path
+       :else                                             (str path ".md"))
+     (not-empty anchor)]))
+
+(defn- section-text
+  "The text of `section` with its subsections. The plans blockquotes of the sections that hold it come first, because a
+  plan requirement at the top of a page applies to each of its sections. The text before the first heading holds each
+  section."
+  [{:keys [lines sections]} {:keys [start outer-end]}]
+  (let [plans (for [holder sections
+                    :when  (< (:start holder) start (:outer-end holder))
+                    line   (subvec lines (:start holder) (:end holder))
+                    :when  (plans-line? line)]
+                (str/trimr line))]
+    (str/join "\n" (concat plans
+                           (when (seq plans) [""])
+                           (subvec lines start outer-end)))))
+
+(mr/def ::doc
+  [:map {:closed true}
+   [:path     :string]
+   [:title    :string]
+   [:anchor   [:maybe :string]]
+   [:url      :string]
+   [:text     [:maybe :string]]
+   [:sections [:sequential [:tuple :string :string]]]])
+
+(mu/defn read-doc :- [:maybe ::doc]
+  "A page, or one of its sections when `reference` has an anchor (`path#anchor`). The text of a section starts with
+  the plans blockquotes of the sections that hold it ([[section-text]]). `:sections` lists the `[anchor heading]` of
+  each section of the page that has an anchor, so not the text before the first heading. `:text` is nil when the page
+  has no section with that anchor. `:url` holds the anchor only when the page has that section. Returns nil when
+  there is no such page."
+  [reference :- :string]
+  (let [[path anchor] (normalize-path reference)]
+    (when-let [{:keys [title lines sections] :as page} (get (docs-index) path)]
+      (let [section (when anchor (some #(when (= anchor (:anchor %)) %) sections))]
+        {:path     path
+         :title    title
+         :anchor   anchor
+         :url      (doc-url path (when section anchor))
+         :text     (cond
+                     section (section-text page section)
+                     anchor  nil
+                     :else   (str/join "\n" lines))
+         :sections (u/keepv #(when (:anchor %) [(:anchor %) (:heading %)]) sections)}))))
