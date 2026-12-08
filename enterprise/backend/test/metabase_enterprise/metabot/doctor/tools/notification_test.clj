@@ -486,7 +486,7 @@
       [notification {:card              {:name "Doctor test alert card"}
                      :notification      {:active false}
                      :notification-card {:send_condition :has_result :send_once true}
-                     :subscriptions     [{:type :notification-subscription/cron :cron_schedule "0 0 8 * * ? *"}]
+                     :subscriptions     [{:type :notification-subscription/cron :cron_schedule "0 0 8 ? * 2-6 *"}]
                      :handlers          [{:channel_type :channel/email
                                           :recipients   [{:type    :notification-recipient/user
                                                           :user_id (mt/user->id :rasta)}
@@ -504,8 +504,8 @@
         (testing "it gives the alert's question, state, send condition and schedule"
           (is (str/includes? out (str "- alert id " (:id notification) " on question "
                                       (quoting/quoted "Doctor test alert card") " (id " card-id "), turned off, "
-                                      "sends when the question has results, only once, daily at 08:00 "
-                                      "(cron `0 0 8 * * ? *`)"))))
+                                      "sends when the question has results, only once, schedule: Run at 8:00 am, "
+                                      "Monday through Friday UTC (cron `0 0 8 ? * 2-6 *`)"))))
         (testing "it gives each channel with its recipients, groups, deactivated users, Slack channel or webhook"
           (is (str/includes? out (str "  - email, on, 2 email addresses: rasta@metabase.com, ext@example.com; groups: "
                                       (quoting/quoted "Doctor test group")
@@ -539,14 +539,18 @@
                  :model/Pulse                 {archived-id :id} {:name         "Doctor test subscription old"
                                                                  :dashboard_id dash-id
                                                                  :archived     true}]
-    (let [out (setup-out "Doctor test subscription")]
-      (testing "it gives the subscription, its dashboard and each channel with its state, schedule and recipients"
+    (let [out (mt/with-temporary-setting-values [report-timezone "America/New_York"]
+                (setup-out "Doctor test subscription"))]
+      (testing (str "it gives the subscription, its dashboard and each channel with its state, its schedule in the "
+                    "report time zone and its recipients")
         (is (str/includes? out (str "- " (quoting/quoted "Doctor test subscription") " (subscription id " pulse-id
                                     ") on dashboard id " dash-id ", skips empty results: it leaves out the "
                                     "questions with no results, and sends nothing when all of them have none\n"
-                                    "  - email, on, daily at 08:00, 2 email addresses: ext@example.com, "
-                                    "rasta@metabase.com\n"
-                                    "  - Slack, turned off, weekly on mon at 09:00, Slack channel "
+                                    "  - email, on, schedule: Run daily at 8 AM America/New_York "
+                                    "(cron `0 0 8 * * ? *`), "
+                                    "2 email addresses: ext@example.com, rasta@metabase.com\n"
+                                    "  - Slack, turned off, schedule: Run weekly on Monday at 9 AM America/New_York "
+                                    "(cron `0 0 9 ? * 2 *`), Slack channel "
                                     (quoting/quoted "#doctor-subs")))))
       (testing "an archived subscription is listed last, as archived"
         (is (str/includes? out (str "- " (quoting/quoted "Doctor test subscription old") " (subscription id "
