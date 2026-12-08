@@ -12,8 +12,8 @@
     user, and query results and field values can hold emails. Masking them only here protects nothing, and a masked
     user name hides a typo that causes a refused login.
   - A secret that an admin puts in a field that is not for secrets, for example a password in the additional options
-    of a JDBC connection. A driver error can quote that value, and the doctor does not remove it. Only the fields for
-    secrets get protection."
+    of a JDBC connection. A driver error can quote that value, in a task error or in a log line, and the doctor does
+    not remove it. Only the fields for secrets get protection."
   (:require
    [metabase.util.malli :as mu]))
 

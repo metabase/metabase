@@ -1,5 +1,6 @@
 (ns metabase.logger.rest.api-test
   (:require
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.analytics.snowplow-test :as snowplow-test]
    [metabase.logger.core :as logger]
@@ -18,6 +19,19 @@
           (is (pos? (count logs)) "No logs returned from `logger/logs`")
           (is (some (comp #(re-find (re-pattern message) %) :msg) logs)
               "Recent message not found in `logger/logs`"))))))
+
+(deftest logs-returns-the-newest-250-test
+  (testing "The response holds only the newest 250 buffered events, though the buffer keeps more"
+    (let [marker (str "logs-returns-the-newest-250-test " (random-uuid))]
+      (mt/with-log-level :warn
+        (dotimes [i 300]
+          (log/warn marker i))
+        (let [logs    (mt/user-http-request :crowberto :get 200 "logger/logs")
+              ;; other threads can log too, so check only the events of this test
+              mine    (filterv #(str/starts-with? (str (:msg %)) marker) logs)]
+          (is (= 250 (count logs)))
+          (is (= (str marker " 299") (:msg (first mine))))
+          (is (not-any? #(= (str marker " 49") (:msg %)) logs)))))))
 
 (deftest ^:parallel logs-permissions-test
   (testing "GET /api/logger/logs"
