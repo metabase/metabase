@@ -1,5 +1,7 @@
-import { getCollectionPathAsArray } from "metabase/common/collections/utils";
-import { PLUGIN_LIBRARY } from "metabase/plugins";
+import {
+  getCollectionPathAsArray,
+  isLibraryRootOrSubCollection,
+} from "metabase/common/collections/utils";
 import * as Urls from "metabase/urls";
 import type { Collection } from "metabase-types/api";
 
@@ -13,7 +15,7 @@ export function getCollectionLocationUrl(collection: Collection): string {
   }
   if (
     collection.type !== "library-dashboards" &&
-    PLUGIN_LIBRARY.isLibraryCollectionType(collection.type)
+    isLibraryRootOrSubCollection(collection)
   ) {
     return Urls.dataStudioLibrary({ expandedIds });
   }

@@ -1,13 +1,20 @@
 import { useField } from "formik";
+import { t } from "ttag";
 
-import { Input, Stack, Switch, Text } from "metabase/ui";
-import type { CollectionItem, RegularCollectionId } from "metabase-types/api";
+import { OFFICIAL_COLLECTION } from "metabase/common/collections/constants";
+import { Badge, Group, Icon, Input, Stack, Switch, Text } from "metabase/ui";
+import type {
+  CollectionId,
+  CollectionItem,
+  RegularCollectionId,
+} from "metabase-types/api";
 
 type CollectionListProps = {
   title: string;
   description?: string;
   emptyMessage: string;
   collections: CollectionItem[];
+  officialCollectionIds: ReadonlySet<CollectionId>;
 };
 
 export function CollectionList({
@@ -15,6 +22,7 @@ export function CollectionList({
   description,
   emptyMessage,
   collections,
+  officialCollectionIds,
 }: CollectionListProps) {
   const [{ value }, , { setValue }] =
     useField<Record<RegularCollectionId, boolean>>("collectionIds");
@@ -25,19 +33,40 @@ export function CollectionList({
         {collections.length === 0 && (
           <Text c="text-secondary">{emptyMessage}</Text>
         )}
-        {collections.map((collection) => (
-          <Switch
-            key={collection.id}
-            label={collection.name}
-            checked={value[collection.id] ?? false}
-            onChange={(event) =>
-              setValue({
-                ...value,
-                [collection.id]: event.currentTarget.checked,
-              })
-            }
-          />
-        ))}
+        {collections.map((collection) => {
+          const isChecked = value[collection.id] ?? false;
+          const hasOfficialContent = officialCollectionIds.has(collection.id);
+
+          return (
+            <Group key={collection.id} gap="sm" wrap="nowrap">
+              <Switch
+                label={collection.name}
+                checked={isChecked}
+                onChange={(event) =>
+                  setValue({
+                    ...value,
+                    [collection.id]: event.currentTarget.checked,
+                  })
+                }
+              />
+              {hasOfficialContent && (
+                <Badge
+                  size="sm"
+                  variant="light"
+                  leftSection={
+                    <Icon
+                      name={OFFICIAL_COLLECTION.icon}
+                      c={OFFICIAL_COLLECTION.color}
+                      size={12}
+                    />
+                  }
+                >
+                  {t`Official content`}
+                </Badge>
+              )}
+            </Group>
+          );
+        })}
       </Stack>
     </Input.Wrapper>
   );
