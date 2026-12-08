@@ -149,7 +149,7 @@
         problems (for [{:keys [path error]} failed]
                    (merge {:path path :model nil :entity_id nil} (serialization/unreadable-file-problem error)))
         {:keys [path message]} (first problems)]
-    (problems/import-failed (tru "Couldn''t read {0}. {1}" path message) problems (:error (first failed)))))
+    (problems/import-failed (tru "Couldn''t read {0}. {1}" path message) problems [] (:error (first failed)))))
 
 (defn- read-documents
   "The loaded `[key document]` of each of the entity YAML files at `paths` of the tree whose file ids are `ids`, read

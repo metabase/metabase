@@ -146,6 +146,24 @@
                 (load-problems [(card-like \t :display 42)
                                 (card-like \u :dataset_query (from-card \t))])))))))
 
+(deftest ignored-keys-test
+  (mt/with-temp [:model/Collection    {coll-id :id}          {:name "serdes ignored keys"}
+                 :model/Card          {card-id :id :as card} {:collection_id coll-id :name "card"}
+                 :model/Dashboard     {dash-id :id :as dash} {:collection_id coll-id :name "dash"}
+                 :model/DashboardCard _                      {:dashboard_id dash-id :card_id card-id}]
+    (let [[exported-card] (export-all :model/Card [card])
+          [exported-dash] (export-all :model/Dashboard [dash])]
+      (testing "an exported entity has no key serialization ignores"
+        (is (= [] (serialization/ignored-keys :model/Card exported-card)))
+        (is (= [] (serialization/ignored-keys :model/Dashboard exported-dash))))
+      (testing "a key no spec reads is ignored, in an entity and in the entities nested in it"
+        (is (= [["descripton"] ["dashcards" 0 "sise_x"]]
+               (serialization/ignored-keys :model/Dashboard (-> exported-dash
+                                                                (assoc :descripton "a typo")
+                                                                (assoc-in [:dashcards 0 :sise_x] 4))))))
+      (testing "a column that serialization skips is not ignored"
+        (is (= [] (serialization/ignored-keys :model/Card (assoc exported-card :id 1 :created_at "2024-01-01"))))))))
+
 (deftest local-rows-test
   (testing "finds the local row each exported entity matches, without creating what it refers to"
     (mt/with-temp [:model/Collection {coll-id :id :as coll} {:name "serdes local rows"}]

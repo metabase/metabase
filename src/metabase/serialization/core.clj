@@ -57,6 +57,7 @@
   entity-ref
   check-entity
   external-entity
+  ignored-keys
   key-of
   log-str
   model-of

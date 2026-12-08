@@ -53,6 +53,35 @@
              (select-keys entity (external-keys model))
              (serialization.spec/children model)))
 
+(def ^:private never-serialized-columns
+  "The columns no spec serializes."
+  #{:id :created_at :updated_at})
+
+(defn- ignored-key-paths
+  "The path of each key of `entity`, an entity of `model`, and of the entities nested in it, that serialization does
+  not read."
+  [model entity]
+  (let [known? (-> (external-keys model)
+                   (into (serialization.spec/skip-columns model))
+                   (into never-serialized-columns))]
+    (concat (for [k (keys entity)
+                  :when (not (or (known? k) (and (keyword? k) (= "serdes" (namespace k)))))]
+              [k])
+            (for [[k child-model] (serialization.spec/children model)
+                  :let  [children (get entity k)]
+                  :when (sequential? children)
+                  [i child] (map-indexed vector children)
+                  :when (map? child)
+                  path (ignored-key-paths child-model child)]
+              (into [k i] path)))))
+
+(defn ignored-keys
+  "The key path (see [[serialization.problems/key-path]]) of each key of `entity`, an entity of `model`, and of the
+  entities nested in it, that serialization does not read: neither an [[external-keys]] key of its spec, a `serdes/`
+  key, nor a column its spec does not serialize."
+  [model entity]
+  (mapv serialization.problems/key-path (ignored-key-paths model entity)))
+
 (def ^:private with-optional-keys
   "`schema` with the keys `ks` optional, compiled once for each schema and keys."
   (memoize (fn [schema ks] (mut/optional-keys schema ks))))

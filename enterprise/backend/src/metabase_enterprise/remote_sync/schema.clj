@@ -192,16 +192,27 @@
    [:key_path  ::import-problem.key-path]
    [:message   :string]])
 
+(mr/def ::ignored-key
+  "A key of a file that an import does not read, and so ignores."
+  [:map {:closed true}
+   [:path      [:maybe :string]]
+   [:model     :string]
+   [:entity_id [:maybe :string]]
+   [:key_path  ::import-problem.key-path]
+   [:message   :string]])
+
 (mr/def ::remote-sync-task.outcome
   "The `:outcome` column of a RemoteSyncTask, decoded."
   [:multi {:dispatch :kind}
    ["pulled"       [:map {:closed true}
                     [:kind   [:= "pulled"]]
                     [:count  :int]
-                    [:branch [:maybe :string]]]]
+                    [:branch [:maybe :string]]
+                    [:ignored_keys {:optional true} [:sequential ::ignored-key]]]]
    ["import-failed" [:map {:closed true}
-                     [:kind     [:= "import-failed"]]
-                     [:problems [:sequential ::import-problem]]]]
+                     [:kind         [:= "import-failed"]]
+                     [:problems     [:sequential ::import-problem]]
+                     [:ignored_keys {:optional true} [:sequential ::ignored-key]]]]
    ["pull-skipped" [:map {:closed true}
                     [:kind [:= "pull-skipped"]]]]
    ["pushed"       [:map {:closed true}

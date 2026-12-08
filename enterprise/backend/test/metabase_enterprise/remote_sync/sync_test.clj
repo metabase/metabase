@@ -542,3 +542,16 @@
              (set (:problems outcome)))))
     (testing "while the words for people stay the same"
       (is (re-find #"Refusing to import a query that does not match this Metabase's query schema" message)))))
+
+(deftest pull-names-ignored-keys-test
+  (testing "a pull that succeeds names the keys of its files it ignored"
+    (is (=? {:result {:status  :success
+                      :outcome {:kind         "pulled"
+                                :count        1
+                                :ignored_keys [{:path      "collections/main/synced/a.yaml"
+                                                :model     "Card"
+                                                :entity_id "PullIgnoredKey0000000"
+                                                :key_path  ["descripton"]
+                                                :message   "Metabase doesn't read this key, so the import ignored it."}]}}}
+            (pull-files! (fn [c] {"collections/main/synced/a.yaml"
+                                  (card-yaml c "PullIgnoredKey0000000" {:descripton "A misspelled key"})}))))))

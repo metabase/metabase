@@ -59,11 +59,12 @@
                    :message   "The file isn't valid YAML at line 3, column 1."}
           task    (tasks/run-now! {:type "import" :branch "main"}
                                   (fn [_report]
-                                    (throw (remote-sync.problems/import-failed "Couldn't read the file." [problem]))))]
+                                    (throw (remote-sync.problems/import-failed "Couldn't read the file." [problem] []))))]
       (testing "a task an import's problems stop records them as its outcome, beside the words for people"
         (is (=? {:error_message "Couldn't read the file."
                  :outcome       {:kind "import-failed" :problems [problem]}}
-                (t2/select-one :model/RemoteSyncTask :id (:id task))))))))
+                (t2/select-one :model/RemoteSyncTask :id (:id task))))
+        (is (not (contains? (t2/select-one-fn :outcome :model/RemoteSyncTask :id (:id task)) :ignored_keys)))))))
 
 (deftest conflict-task-test
   (with-no-tasks
