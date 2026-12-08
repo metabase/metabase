@@ -9,10 +9,6 @@
    [hooks.clojure.core.def :as def]
    [hooks.common :as common]))
 
-(defn- schema-marker? [node]
-  (and (hooks/keyword-node? node)
-       (= :- (hooks/sexpr node))))
-
 (defn- finding! [node message]
   (hooks/reg-finding!
    (assoc (meta node)
@@ -26,7 +22,7 @@
     (when (seq nodes)
       (cond
         (and (hooks/token-node? arg) (= '& (hooks/sexpr arg))) (recur more)
-        (schema-marker? (first more))                         (recur (drop 2 more))
+        (def/schema-marker? (first more))                     (recur (drop 2 more))
         :else                                                 (do (finding! arg "Give this argument a schema: `arg :- schema`.")
                                                                   (recur more))))))
 
@@ -44,7 +40,7 @@
   [node]
   (let [[_head name-node & more] (:children node)]
     (when-not (def/var-flag? node name-node :private)
-      (let [result-schema? (schema-marker? (first more))]
+      (let [result-schema? (def/schema-marker? (first more))]
         (when-not result-schema?
           (finding! name-node "Give this public function a result schema: `(mu/defn f :- schema ...)`."))
         (run! check-arg-schemas! (arg-vectors (cond->> more result-schema? (drop 2))))))))

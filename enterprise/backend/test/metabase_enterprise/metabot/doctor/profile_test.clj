@@ -24,11 +24,11 @@
                                       (profiles/check-profile-access! :doctor scope/all-yes-permissions nil)))]
           (is (= {:status-code 400 :profile-id :doctor} (ex-data e))))))))
 
-(deftest doctor-profile-id-is-logged-in-ai-usage-test
+(deftest ^:parallel doctor-profile-id-is-logged-in-ai-usage-test
   (testing "AI usage rows of a doctor turn keep the profile id"
     (is (= :doctor (metabot.usage/valid-usage-profile-id :doctor)))))
 
-(deftest doctor-tools-need-a-superuser-scope-test
+(deftest ^:parallel doctor-tools-need-a-superuser-scope-test
   (testing "a superuser's unrestricted scope set gets the doctor's tools"
     (binding [scope/*current-user-scope* api-scope/unrestricted]
       (is (= #{"instance_status"}

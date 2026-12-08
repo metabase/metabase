@@ -32,6 +32,12 @@
               :message "Use kebab-case names for functions and variables. [:metabase/check-def-no-underscores]"
               :type    :metabase/check-def-no-underscores)))))
 
+(defn schema-marker?
+  "Whether `node` is the `:-` keyword that comes before a Malli schema."
+  [node]
+  (and (hooks/keyword-node? node)
+       (= :- (hooks/sexpr node))))
+
 (defn- attr-map
   "The attr-map of a `defn`-like form, which Clojure merges into the var metadata, or nil.
   A map in a `def` or `defonce` is the value, not an attr-map."
@@ -42,7 +48,7 @@
         (cond
           (hooks/string-node? arg)                                  (recur more)
           ;; a Malli `:- schema` return annotation
-          (and (hooks/keyword-node? arg) (= :- (hooks/sexpr arg))) (recur (rest more))
+          (schema-marker? arg)                                      (recur (rest more))
           (hooks/map-node? arg)                                     (hooks/sexpr arg)
           ;; a multi-arity body can end with a trailing attr-map
           (hooks/list-node? arg)                                    (let [trailing (last args)]

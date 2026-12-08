@@ -20,8 +20,6 @@
    [metabase.premium-features.core :as premium-features]
    [metabase.util.i18n :refer [deferred-tru]]))
 
-(set! *warn-on-reflection* true)
-
 (api-scope/defscope agent-doctor-read "agent:doctor:read"
   (deferred-tru "Read the status of this Metabase instance"))
 
