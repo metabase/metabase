@@ -4604,3 +4604,28 @@
                    (mt/user-http-request :crowberto :put 400 "collection/graph" opts
                                          (assoc graph :groups {group-id {collection-id "read"}})))))
           (is (not (t2/exists? :model/Permissions :collection_id collection-id))))))))
+
+(deftest product-analysis-shows-in-collection
+  (let [analysis {:kind :habit
+                  :base-query {}
+                  :date-range "past1days"
+                  :columns.person "hehe"
+                  :columns.timestamp "lol"
+                  :habit.values :count
+                  :granularity :day}
+        card {:name "poppy"
+              :type :product-analysis
+              :product_analysis analysis}]
+    (mt/with-temp [:model/Collection collection {}
+                   :model/Card dataset (assoc card :collection_id (u/the-id collection))
+                   :model/User {user-id :id} {:first_name "x"
+                                              :last_name "x"
+                                              :email "zzzz@example.com"}
+                   :model/ModerationReview _ {:moderated_item_type "card"
+                                              :moderated_item_id   (:id dataset)
+                                              :status              "verified"
+                                              :moderator_id        user-id
+                                              :most_recent         true}]
+      (is (=? [{:name "poppy"}]
+              (:data (mt/user-http-request :crowberto :get 200
+                                           (str "collection/" (u/the-id collection) "/items"))))))))
