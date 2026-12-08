@@ -165,6 +165,21 @@ Changing a `:saved-class` deletes the jobs stored under the old name, and their 
 The tests in `metabase.app-db.quartz-test` fail with instructions when a job's class name changes, or a job
 is added.
 
+## Subpath Deployments
+
+Metabase can be served under a path, such as `site-url` `https://example.com/metabase`, behind a proxy that
+strips the path before Metabase sees the request. Request URIs then carry no `/metabase`, so a URL built from
+them, or from a hardcoded root-relative path, leaves the subpath.
+
+- Put `(system/site-path)` in front of a root-relative `Location` header or link. Use `(system/site-url)` for
+  absolute links, such as those in emails and Slack messages.
+- Don't `URI.resolve` a path that starts with `/` against `site-url`: the result drops the site URL's path.
+- Test a new redirect or link with a path in `site-url`, through
+  `(mt/with-temporary-setting-values [site-url "http://localhost:3000/metabase"] ...)`.
+
+For the frontend rules, see [frontend/AGENTS.md](frontend/AGENTS.md). The `e2e-subpath-smoke` CI job runs the
+app behind such a proxy (`e2e/subpath/`) and fails when a request, navigation or link leaves the subpath.
+
 ## Ratchets
 
 After changing Clojure suppressions or module-boundary escape hatches, run `./bin/mage kondo-ratchets`.
