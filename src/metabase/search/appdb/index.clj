@@ -336,7 +336,9 @@
       (log/warnf "Failed to analyze index table %s: %s" table-name (ex-message e)))))
 
 (defn activate-table!
-  "Make the pending index active if it exists. Returns true if it did so."
+  "Make the pending index active if it exists. Returns true if it did so.
+  Leaves the tables this retires to [[delete-obsolete-tables!]], which callers run once the slot lock is released.
+  A drop waits for every open transaction that wrote the table, and such a writer can be waiting for the slot lock."
   []
   (mc/with-slot-lock indexes-component
     (if *mocking-tables*
@@ -360,10 +362,6 @@
           (let [active (keyword (search-index-metadata/active-pending! :appdb (search.spec/index-version-hash)))]
             (track-tables! {:pending nil, :active active})
             (log/infof "Activated pending index %s" active)))
-        ;; Clean up while we're here
-        ;; TODO (Chris 2026-11-13) -- This runs with the slot lock held, which a reader that syncs then waits for.
-        ;; It could run once the lock is released, as the reindex's own call does.
-        (delete-obsolete-tables!)
         ;; Did *we* do a rotation?
         (boolean pending)))))
 

@@ -2,6 +2,7 @@
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.search.appdb.index-test]}}}}}}
   (:require
    [clojure.core.memoize :as memoize]
+   [clojure.java.jdbc :as jdbc]
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase.app-db.core :as mdb]
@@ -547,6 +548,8 @@
         (testing "Given various obsolete search indexes"
           (is (every? #'search.index/exists? (cons related-table obsolete-tables))))
         (search.index/reset-index!)
+        ;; Callers sweep once the reset has released the slot lock.
+        (search.index/delete-obsolete-tables!)
         (testing "We can create new index"
           (is (#'search.index/exists? (search.index/active-table))))
         (testing "... without destroying any related non-index tables"
@@ -985,3 +988,56 @@
               (search.db/drop-search-index-table-if-exists! pending)
               (t2/with-connection [conn (mdb/app-db)]
                 (search-index-metadata/delete-search-index-metadata-for-index! conn (name pending))))))))))
+
+(def ^:private waiting-drops-where
+  "Other sessions of this database waiting on a lock to drop a search index table."
+  "WHERE datname = current_database() AND pid <> pg_backend_pid()
+     AND wait_event_type = 'Lock' AND query ILIKE 'DROP TABLE%search_index%'")
+
+(defn- drop-waiting-on-lock? []
+  (seq (jdbc/query {:datasource (mdb/data-source)}
+                   [(str "SELECT pid FROM pg_stat_activity " waiting-drops-where)])))
+
+(defn- cancel-waiting-drops!
+  "End a deadlock between an index drop and an index writer, so that it does not outlive a failing test."
+  []
+  (jdbc/query {:datasource (mdb/data-source)}
+              [(str "SELECT pg_cancel_backend(pid) FROM pg_stat_activity " waiting-drops-where)]))
+
+(deftest ^:synchronized reset-does-not-drop-a-table-under-the-slot-lock-test
+  (when (= :postgres (mdb/db-type))
+    (testing "A reset while an incremental update holds a transaction that wrote the pending table: both finish"
+      (with-temp-index-version "slot-lock-drop-test"
+        (mc/with-bindings {(search.index/indexes-handle) {:active nil, :pending nil}}
+          (search.index/reset-index!)
+          (let [pending (search.index/maybe-create-pending!)
+                entries (map (comp #'search.index/document->entry #'search.ingestion/->document)
+                             [{:model "card", :id 1, :name "slot lock probe"}])
+                wrote   (promise)
+                go      (promise)
+                writer  (future
+                          ;; Like the ingestion worker: index writes inside the transaction that streams its rows.
+                          (t2/with-transaction [_]
+                            (specialization/batch-upsert! pending entries)
+                            (deliver wrote true)
+                            @go
+                            ;; A later batch finds the tracking state due a sync.
+                            (mc/swap! (search.index/indexes-handle) assoc :next-sync-at nil)
+                            (search.index/active-table)))]
+            (is (true? (deref wrote 10000 :timeout)))
+            (let [reset (future (search.engine/init! :search.engine/appdb {:force-reset? true}))]
+              (try
+                (loop [tries 0]
+                  (when (and (< tries 100) (not (realized? reset)) (not (drop-waiting-on-lock?)))
+                    (Thread/sleep 100)
+                    (recur (inc tries))))
+                (deliver go true)
+                (is (not= ::timeout (deref reset 30000 ::timeout)) "the reset finished")
+                (is (not= ::timeout (deref writer 10000 ::timeout)) "the incremental update finished")
+                (is (not (search.index/exists? pending)) "the reset's sweep dropped the pending table it replaced")
+                (finally
+                  (deliver go true)
+                  (when-not (and (realized? reset) (realized? writer))
+                    (cancel-waiting-drops!)
+                    (deref reset 10000 nil)
+                    (deref writer 10000 nil)))))))))))
