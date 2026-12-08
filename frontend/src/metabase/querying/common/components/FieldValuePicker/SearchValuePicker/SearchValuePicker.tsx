@@ -24,7 +24,12 @@ import type {
 } from "../types";
 
 import { SEARCH_DEBOUNCE, SEARCH_LIMIT } from "./constants";
-import { getEmptyResultsMessage, shouldSearch } from "./utils";
+import {
+  filterOptionsByValueOrLabel,
+  getEmptyResultsMessage,
+  getStoredValuesEmptyMessage,
+  shouldSearch,
+} from "./utils";
 
 type SearchValuePickerProps = {
   canRemapValues: boolean;
@@ -76,12 +81,14 @@ export function SearchValuePicker({
   const searchOptions = canSearch
     ? getFieldOptions(searchFieldValues ?? [])
     : getFieldOptions(initialFieldValues);
-  const emptyResultsMessage = getEmptyResultsMessage(
-    nothingFoundMessage,
-    searchError,
-    canSearch,
-    isSearching,
-  );
+  const emptyResultsMessage = canSearchOnServer
+    ? getEmptyResultsMessage(
+        nothingFoundMessage,
+        searchError,
+        canSearch,
+        isSearching,
+      )
+    : getStoredValuesEmptyMessage(searchValue);
 
   const handleSearchChange = (newSearchValue: string) => {
     setSearchValue(newSearchValue);
@@ -102,6 +109,7 @@ export function SearchValuePicker({
     <MultiAutocompleteWithTranslation
       value={selectedValues}
       data={searchOptions}
+      filter={canSearchOnServer ? undefined : filterOptionsByValueOrLabel}
       placeholder={placeholder}
       autoFocus={autoFocus}
       rightSection={isSearching ? <Loader size="xs" /> : undefined}

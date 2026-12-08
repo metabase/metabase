@@ -1170,6 +1170,53 @@ describe("NumberFilterValuePicker", () => {
       expect(onChange).toHaveBeenLastCalledWith([25]);
     });
 
+    it("should say that no stored value matches when the field has values that are not stored", async () => {
+      await setupNumberPicker({
+        query,
+        stageIndex,
+        column,
+        values: [],
+        fieldId,
+        fieldValues: createMockFieldValues({
+          field_id: fieldId,
+          values: [[10], [20], [30]],
+          has_more_values: true,
+        }),
+      });
+
+      await userEvent.type(screen.getByLabelText("Filter value"), "5");
+      expect(
+        await screen.findByText("No matching stored values found."),
+      ).toBeInTheDocument();
+    });
+
+    it("should match the typed text against the stored value as well as its label when the field has values that are not stored", async () => {
+      const { onChange } = await setupNumberPicker({
+        query,
+        stageIndex,
+        column,
+        values: [],
+        fieldId,
+        fieldValues: createMockFieldValues({
+          field_id: fieldId,
+          values: [
+            [1, "One"],
+            [2, "Two"],
+            [12, "Twelve"],
+          ],
+          has_more_values: true,
+        }),
+      });
+
+      await userEvent.type(screen.getByLabelText("Filter value"), "2");
+      expect(await screen.findByText("Two")).toBeInTheDocument();
+      expect(screen.getByText("Twelve")).toBeInTheDocument();
+      expect(screen.queryByText("One")).not.toBeInTheDocument();
+
+      await userEvent.click(screen.getByText("Two"));
+      expect(onChange).toHaveBeenLastCalledWith([2]);
+    });
+
     it("should search on the server when the field has values that are not stored and a text search field", async () => {
       const metadata = createMockMetadata({
         databases: [createSampleDatabase()],

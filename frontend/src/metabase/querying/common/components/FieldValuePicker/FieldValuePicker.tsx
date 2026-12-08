@@ -25,7 +25,7 @@ export interface FieldValuePickerProps {
   /** Whether to show the search picker when the list picker does not apply. It does not decide whether typed text is sent to `useSearchFieldValues`; `canSearchOnServer` does. */
   canSearchValues?: boolean;
   canRemapValues?: boolean;
-  /** Whether the picker sends typed text to `useSearchFieldValues`. When false, it filters the values from `useGetFieldValues` by the typed text instead. Defaults to true. */
+  /** Whether the picker sends typed text to `useSearchFieldValues`. When false, it filters the values from `useGetFieldValues` by the typed text, matching each value and its label. Defaults to true. */
   canSearchOnServer?: boolean;
   comboboxProps?: ComboboxProps;
   parseValue?: (rawValue: string) => string | null;
