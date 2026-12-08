@@ -166,7 +166,8 @@
 
 (defn- headings
   "The headings of `lines` outside code blocks, in order, each as `{:line index, :level n, :heading text, :anchor a}`.
-  The level-1 heading has no anchor. A repeated anchor gets `-1`, `-2` and so on, as on the docs site."
+  The level-1 heading has no anchor. A repeated anchor gets `-1`, `-2` and so on, as on the docs site, where the
+  level-1 heading has an id too: after `# Setup`, a `## Setup` gets `setup-1`."
   [lines]
   (loop [[line & more] lines, index 0, in-code? false, seen {}, acc []]
     (if (nil? line)
@@ -176,10 +177,10 @@
         (if-let [[_ hashes heading explicit] match]
           (let [level  (count hashes)
                 text   (heading-text heading)
-                base   (when (< 1 level) (or explicit (auto-anchor text)))
+                base   (or explicit (auto-anchor text))
                 n      (get seen base 0)
-                anchor (when base (if (zero? n) base (str base "-" n)))]
-            (recur more (inc index) in-code? (cond-> seen base (assoc base (inc n)))
+                anchor (when (< 1 level) (if (zero? n) base (str base "-" n)))]
+            (recur more (inc index) in-code? (assoc seen base (inc n))
                    (conj acc {:line index, :level level, :heading text, :anchor anchor})))
           (recur more (inc index) (if fence? (not in-code?) in-code?) seen acc))))))
 

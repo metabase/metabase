@@ -326,6 +326,21 @@
         (is (= "Bad page" (:title (doctor.docs/read-doc "bad.md"))))
         (is (= "Filters" (:title (doctor.docs/read-doc "questions/filters.md"))))))))
 
+(deftest ^:parallel level-1-heading-counts-for-anchors-test
+  (testing "the level-1 heading has an id on the docs site, so a section with the same text gets `-1`"
+    (with-docs {"data-app.md" (str/join "\n" ["# Embed a data app"
+                                              ""
+                                              "## Before you start"
+                                              ""
+                                              "## Embed a data app"
+                                              ""
+                                              "Embed it like this."])}
+      (fn []
+        (is (= [["before-you-start" "Before you start"] ["embed-a-data-app-1" "Embed a data app"]]
+               (:sections (doctor.docs/read-doc "data-app.md"))))
+        (is (= "## Embed a data app\n\nEmbed it like this."
+               (:text (doctor.docs/read-doc "data-app.md#embed-a-data-app-1"))))))))
+
 (deftest ^:parallel emphasis-heading-anchor-test
   (testing "emphasis marks in a heading are not in its anchor or its text, as on the docs site"
     (with-docs {"emphasis.md" (str/join "\n" ["# Emphasis"
