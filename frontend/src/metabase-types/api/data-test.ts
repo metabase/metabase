@@ -67,6 +67,7 @@ export type TransformTest = {
   creator_id: UserId;
   name: string;
   description: string | null;
+  now: string | null;
   inputs: DataTestInput[];
   expectations: DataTestExpectation[];
   created_at: string;
@@ -146,6 +147,7 @@ export type CardTest = {
   creator_id: UserId;
   name: string;
   description: string | null;
+  now: string | null;
   inputs: DataTestInput[];
   expectations: DataTestExpectation[];
   created_at: string;
@@ -196,6 +198,7 @@ export type SegmentTest = {
   creator_id: UserId;
   name: string;
   description: string | null;
+  now: string | null;
   inputs: DataTestInput[];
   expectations: DataTestExpectation[];
   created_at: string;

@@ -4,6 +4,7 @@ import { useGetTransformQuery } from "metabase/api";
 import type { Transform, TransformTest } from "metabase-types/api";
 
 import { DataTestInputsSection } from "../../../components/DataTestInputsSection";
+import { DataTestNowSection } from "../../../components/DataTestNowSection";
 import { DataTestOutputSection } from "../../../components/DataTestOutputSection";
 import { getTableName } from "../../../utils";
 
@@ -18,6 +19,7 @@ export function TransformTestDefinition({
 
   return (
     <>
+      <DataTestNowSection now={test.now} />
       <DataTestInputsSection
         description={t`The transform reads this test data instead of the real tables.`}
         inputs={test.inputs}

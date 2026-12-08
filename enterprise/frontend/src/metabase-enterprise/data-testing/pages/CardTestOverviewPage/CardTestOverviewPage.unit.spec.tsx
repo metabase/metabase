@@ -379,6 +379,31 @@ describe("CardTestOverviewPage", () => {
     ).toBeDisabled();
   });
 
+  it("shows the time the query reads as the current time", async () => {
+    setup({
+      test: createMockCardTest({
+        id: 2,
+        card_id: 1,
+        now: "2026-10-13T00:00:00Z",
+      }),
+    });
+
+    expect(
+      await screen.findByRole("region", { name: "Current time" }),
+    ).toHaveTextContent("Oct 13, 2026 12:00 AM (UTC)");
+  });
+
+  it("shows no current time when the test uses the real one", async () => {
+    setup();
+
+    expect(
+      await screen.findByRole("region", { name: "Inputs" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("region", { name: "Current time" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("shows the rows that stand in for the input tables", async () => {
     setup({
       test: createMockCardTest({

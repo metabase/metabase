@@ -78,6 +78,7 @@ export function createMockTransformTest(
     creator_id: 1,
     name: "Test",
     description: null,
+    now: null,
     inputs: [
       {
         table: { schema: "public", name: "orders" },
@@ -100,6 +101,7 @@ export function createMockCardTest(opts?: Partial<CardTest>): CardTest {
     creator_id: 1,
     name: "Test",
     description: null,
+    now: null,
     inputs: [
       {
         table: { schema: "public", name: "orders" },
@@ -125,6 +127,7 @@ export function createMockSegmentTest(
     creator_id: 1,
     name: "Test",
     description: null,
+    now: null,
     inputs: [
       {
         table: { schema: "public", name: "orders" },
