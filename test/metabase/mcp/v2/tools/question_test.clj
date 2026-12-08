@@ -260,11 +260,13 @@
                                                                  :field_id    field-id}}}})
             card-id     (:id (payload created))
             stored-tags (lib/template-tags (t2/select-one-fn :dataset_query :model/Card :id card-id))
+            sql         (str "SELECT *, 'total = 10' AS example FROM orders /* total > {{d}} */ "
+                             "WHERE {{d}} LIMIT 1000 -- total < {{d}}")
             updated     (call-tool scopes (str (random-uuid)) "question_write"
                                    {:method "update"
                                     :id     card-id
                                     :native {:database_id (mt/id)
-                                             :sql         "SELECT *, 'total = {{d}}' AS example FROM orders /* total > {{d}} */ WHERE {{d}} LIMIT 1000 -- total < {{d}}"}})]
+                                             :sql         sql}})]
         (is (not (:isError created)) (-> created :content first :text))
         (is (not (:isError updated)) (-> updated :content first :text))
         (let [query (t2/select-one-fn :dataset_query :model/Card :id card-id)]
@@ -295,6 +297,23 @@
         (is (not (:isError updated)) (-> updated :content first :text))
         (is (=? {:type :number} tag))
         (is (not-any? tag [:field-id :widget-type]))))))
+
+(deftest update-native-tag-without-stored-id-test
+  (mt/with-current-user (mt/user->id :crowberto)
+    (let [sql   "SELECT * FROM orders LIMIT {{lim}}"
+          query (lib/native-query (mt/metadata-provider) sql)
+          tag   (dissoc (tag-by-name query "lim") :id)]
+      (mt/with-temp [:model/Card {card-id :id} {:dataset_query (lib/with-template-tags query [tag])}]
+        (let [result (call-tool v2.tu/all-scopes (str (random-uuid)) "question_write"
+                                {:method "update"
+                                 :id     card-id
+                                 :native {:database_id   (mt/id)
+                                          :sql           sql
+                                          :template_tags {:lim {:type "number"}}}})
+              stored (t2/select-one-fn :dataset_query :model/Card :id card-id)]
+          (is (not (:isError result)) (-> result :content first :text))
+          (is (=? {:type :number, :id string?}
+                  (tag-by-name stored "lim"))))))))
 
 (deftest update-native-tag-keeps-unnamed-field-filter-test
   (mt/with-model-cleanup [:model/Card]
@@ -391,57 +410,102 @@
                                          :template_tags {:d {:type        "dimension"
                                                              :widget_type "number/="
                                                              :field_id    (mt/id :orders :total)}}}})
-            card-id (:id (payload created))
-            updated (call-tool scopes (str (random-uuid)) "question_write"
-                               {:method "update"
-                                :id     card-id
-                                :native {:database_id (mt/id)
-                                         :sql         "SELECT * FROM orders WHERE total > {{d}} LIMIT 50"}})]
-        (is (:isError updated))
-        (is (str/includes? (-> updated :content first :text) "field filter"))
-        (is (= "SELECT * FROM orders WHERE {{d}} LIMIT 50"
-               (lib/raw-native-query (t2/select-one-fn :dataset_query :model/Card :id card-id))))))))
+            card-id (:id (payload created))]
+        (doseq [condition ["total > {{d}}"
+                           "total > ({{d}})"
+                           "total IN (({{d}}))"
+                           "total BETWEEN {{d}} AND 100"]]
+          (testing condition
+            (let [sql     (str "SELECT * FROM orders WHERE " condition " LIMIT 50")
+                  updated (call-tool scopes (str (random-uuid)) "question_write"
+                                     {:method "update"
+                                      :id     card-id
+                                      :native {:database_id (mt/id)
+                                               :sql         sql}})]
+              (is (:isError updated))
+              (is (str/includes? (-> updated :content first :text) "field filter"))
+              (is (= "SELECT * FROM orders WHERE {{d}} LIMIT 50"
+                     (lib/raw-native-query (t2/select-one-fn :dataset_query :model/Card :id card-id)))))))))))
+
+(deftest update-native-sql-keeps-document-query-handle-test
+  (mt/with-model-cleanup [:model/McpQueryHandle]
+    (mt/with-current-user (mt/user->id :crowberto)
+      (let [query    (lib/native-query (mt/metadata-provider) "SELECT 1")
+            document [{"$limit" 5}]
+            incoming (assoc-in query [:stages 0 :native] document)
+            sid      (str (random-uuid))
+            handle   (v2.queries/mint-query-handle!
+                      sid (mt/user->id :crowberto)
+                      (v2.queries/encode-serialized-query (lib/prepare-for-serialization incoming)))]
+        (mt/with-temp [:model/Card {card-id :id} {:dataset_query query}]
+          (let [result (call-tool v2.tu/all-scopes sid "question_write"
+                                  {:method "update", :id card-id, :query_handle handle})
+                stored (t2/select-one-fn :dataset_query :model/Card :id card-id)]
+            (is (not (:isError result)) (-> result :content first :text))
+            (is (= document (lib/raw-native-query stored)))))))))
+
+(defn- orders-field-filter-query
+  "An orders query with a field filter on total."
+  []
+  (let [query (lib/native-query (mt/metadata-provider) "SELECT * FROM orders WHERE {{d}} LIMIT 50")
+        tag   (assoc (tag-by-name query "d") :type :dimension :field-id (mt/id :orders :total)
+                     :widget-type :number/=)]
+    (lib/with-template-tags query [tag])))
+
+(deftest update-native-sql-rejects-quoted-field-filter-test
+  (mt/with-current-user (mt/user->id :crowberto)
+    (let [query (orders-field-filter-query)]
+      (mt/with-temp [:model/Card {card-id :id} {:dataset_query query}]
+        (let [updated (call-tool v2.tu/all-scopes (str (random-uuid)) "question_write"
+                                 {:method "update"
+                                  :id     card-id
+                                  :native {:database_id (mt/id)
+                                           :sql         "SELECT '{{d}}' AS example FROM orders WHERE {{d}}"}})
+              saved   (t2/select-one-fn :dataset_query :model/Card :id card-id)]
+          (is (:isError updated))
+          (is (str/includes? (-> updated :content first :text) "outside quotes"))
+          (is (= (lib/raw-native-query query) (lib/raw-native-query saved))))))))
 
 (deftest update-native-sql-via-query-handle-keeps-field-filter-test
-  (mt/with-model-cleanup [:model/Card :model/McpQueryHandle]
+  (mt/with-model-cleanup [:model/McpQueryHandle]
     (mt/with-current-user (mt/user->id :crowberto)
-      (let [field-id (mt/id :orders :total)
-            scopes   #{"agent:content:write" "agent:sql:run"}
-            sid      (str (random-uuid))
-            created  (call-tool scopes sid "question_write"
-                                {:method "create"
-                                 :name   "Orders by total"
-                                 :native {:database_id   (mt/id)
-                                          :sql           "SELECT * FROM orders WHERE {{d}} LIMIT 50"
-                                          :template_tags {:d {:type        "dimension"
-                                                              :widget_type "number/="
-                                                              :field_id    field-id}}}})
-            card-id  (:id (payload created))
-            saved    #(t2/select-one-fn :dataset_query :model/Card :id card-id)
-            tag-id   (:id (tag-by-name (saved) "d"))]
-        (letfn [(save! [handle]
-                  (let [result (call-tool scopes sid "question_write"
-                                          {:method "update", :id card-id, :query_handle handle})]
-                    (is (not (:isError result)) (-> result :content first :text))))]
-          (testing "An auto-extracted tag keeps the stored Field Filter"
-            (let [sql    "SELECT * FROM orders WHERE {{d}} LIMIT 1000"
-                  result (call-tool scopes sid "execute_sql"
-                                    {:database_id (mt/id), :sql sql, :validate_only true})]
-              (is (not (:isError result)) (-> result :content first :text))
-              (save! (:query_handle (payload result)))
-              (is (= sql (lib/raw-native-query (saved))))
-              (is (=? {:type :dimension, :field-id field-id, :id tag-id}
-                      (tag-by-name (saved) "d")))))
-          (testing "A configured tag on the handle replaces the stored Field Filter"
-            (let [query  (lib/native-query (mt/metadata-provider) "SELECT * FROM orders WHERE total > {{d}}")
-                  tag    (assoc (tag-by-name query "d") :type :number :display-name "Minimum total")
-                  query  (lib/with-template-tags query [tag])
-                  handle (v2.queries/mint-query-handle!
-                          sid (mt/user->id :crowberto)
-                          (v2.queries/encode-serialized-query (lib/prepare-for-serialization query)))]
-              (save! handle)
-              (is (=? {:type :number, :display-name "Minimum total", :id tag-id}
-                      (tag-by-name (saved) "d"))))))))))
+      (let [stored (orders-field-filter-query)
+            sid    (str (random-uuid))
+            sql    "SELECT * FROM orders WHERE {{d}} LIMIT 1000"
+            result (call-tool v2.tu/all-scopes sid "execute_sql"
+                              {:database_id (mt/id), :sql sql, :validate_only true})]
+        (is (not (:isError result)) (-> result :content first :text))
+        (mt/with-temp [:model/Card {card-id :id} {:dataset_query stored}]
+          (let [updated (call-tool v2.tu/all-scopes sid "question_write"
+                                   {:method       "update"
+                                    :id           card-id
+                                    :query_handle (:query_handle (payload result))})
+                saved   (t2/select-one-fn :dataset_query :model/Card :id card-id)]
+            (is (not (:isError updated)) (-> updated :content first :text))
+            (is (= sql (lib/raw-native-query saved)))
+            (is (= (lib/template-tags stored) (lib/template-tags saved)))))))))
+
+(deftest update-native-sql-via-configured-query-handle-test
+  (mt/with-model-cleanup [:model/McpQueryHandle]
+    (mt/with-current-user (mt/user->id :crowberto)
+      (let [stored (orders-field-filter-query)
+            sql    "SELECT * FROM orders WHERE total > {{d}}"
+            query  (lib/native-query (mt/metadata-provider) sql)
+            tag    (assoc (tag-by-name query "d") :type :number :display-name "Minimum total")
+            query  (lib/with-template-tags query [tag])
+            sid    (str (random-uuid))
+            handle (v2.queries/mint-query-handle!
+                    sid (mt/user->id :crowberto)
+                    (v2.queries/encode-serialized-query (lib/prepare-for-serialization query)))]
+        (mt/with-temp [:model/Card {card-id :id} {:dataset_query stored}]
+          (let [updated (call-tool v2.tu/all-scopes sid "question_write"
+                                   {:method "update", :id card-id, :query_handle handle})
+                saved   (t2/select-one-fn :dataset_query :model/Card :id card-id)]
+            (is (not (:isError updated)) (-> updated :content first :text))
+            (is (=? {:type         :number
+                     :display-name "Minimum total"
+                     :id           (:id (tag-by-name stored "d"))}
+                    (tag-by-name saved "d")))))))))
 
 (deftest create-question-happy-path-test
   (mt/with-model-cleanup [:model/Card]
