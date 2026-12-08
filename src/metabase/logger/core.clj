@@ -121,12 +121,12 @@
     (cond-> kept
       (pos? cut) (conj (str "\t... " cut " more lines cut")))))
 
-(defn- exception-lines
-  "The lines of the stack trace of `throwable` that the buffer keeps. It keeps the outer exception, the innermost
-  cause and at most [[max-middle-causes]] causes between them. For each of these exceptions, it keeps the message
-  and some frames. The outer exception keeps 10 frames, the innermost cause 20 and each cause between them 3. When it
-  cuts causes, a line after the outer exception tells how many. It cuts each line to [[max-exception-line-length]]
-  characters."
+(defn exception-lines
+  "The lines of the stack trace of `throwable` that a stored log event keeps, in the log buffer and in task history.
+  It keeps the outer exception, the innermost cause and at most [[max-middle-causes]] causes between them. For each
+  of these exceptions, it keeps the message and some frames. The outer exception keeps 10 frames, the innermost cause
+  20 and each cause between them 3. When it cuts causes, a line after the outer exception tells how many. It cuts
+  each line to [[max-exception-line-length]] characters."
   [^Throwable throwable]
   (let [[outer & causes] (cause-blocks (ExceptionUtils/getStackFrames throwable))
         middles          (take-last max-middle-causes (butlast causes))
