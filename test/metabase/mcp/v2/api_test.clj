@@ -629,10 +629,11 @@
 
 (defn- listed-input-schema
   "The `inputSchema` that `tools/list` sends for `tool-name` to a client that initializes as `client-name`."
-  [auth-headers client-name tool-name]
+  [auth-headers client-name tool-name & [initialize-headers tools-list-headers]]
   (let [init       (jsonrpc-request "initialize" {:clientInfo {:name client-name}})
-        session-id (get-in (mcp-request auth-headers init) [:headers "Mcp-Session-Id"])]
-    (->> (mcp-request auth-headers (jsonrpc-request "tools/list") {"mcp-session-id" session-id})
+        session-id (get-in (mcp-request auth-headers init initialize-headers) [:headers "Mcp-Session-Id"])]
+    (->> (mcp-request auth-headers (jsonrpc-request "tools/list")
+                      (assoc tools-list-headers "mcp-session-id" session-id))
          :body :result :tools
          (some #(when (= tool-name (:name %)) (:inputSchema %))))))
 
@@ -664,6 +665,32 @@
              (is (=? {:required   ["id" "parameters" "row_limit"]
                       :properties {:row_limit {:type ["integer" "null"]}}}
                      (listed-input-schema auth client-name "run_saved_question"))))))))))
+
+(deftest tools-list-declared-query-schema-test
+  (v2.tu/do-with-bearer-token!
+   v2.tu/all-scopes
+   (fn [auth]
+     (let [header   {"x-metabase-mcp-input-schema" "declared-query"}
+           default  (listed-input-schema auth "opencode" "execute_query")
+           declared (listed-input-schema auth "opencode" "execute_query" header)]
+       (testing "The initialize header declares only the nested query fields"
+         (is (= default (-> declared
+                            (update-in [:properties :query] dissoc :required)
+                            (assoc-in [:properties :query :properties] {}))))
+         (is (=? {:required   ["lib/type" "stages"]
+                  :properties {:lib/type {:const "mbql/query"}
+                               :stages   {:minItems 1
+                                          :items    {:additionalProperties true
+                                                     :properties           {:limit {:type "integer"}}}}}}
+                 (get-in declared [:properties :query]))))
+       (testing "A header on tools/list has no effect"
+         (is (= default (listed-input-schema auth "opencode" "execute_query" nil header))))
+       (testing "Other tools retain their schemas"
+         (is (= (listed-input-schema auth "opencode" "run_saved_question")
+                (listed-input-schema auth "opencode" "run_saved_question" header))))
+       (testing "Classic Copilot keeps its JSON-text query"
+         (is (= "string" (get-in (listed-input-schema auth "mcs" "execute_query" header)
+                                 [:properties :query :type]))))))))
 
 (deftest tools-list-descriptions-fit-client-truncation-test
   (testing "GHY-4543: Claude Code (2.1.271) truncates each tool description at 2048 characters, silently dropping

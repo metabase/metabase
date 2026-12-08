@@ -31,7 +31,7 @@
    [metabase.mcp.v2.tools.learn]
    [metabase.mcp.v2.tools.metric]
    [metabase.mcp.v2.tools.parameters]
-   [metabase.mcp.v2.tools.query]
+   [metabase.mcp.v2.tools.query :as tools.query]
    [metabase.mcp.v2.tools.question]
    [metabase.mcp.v2.tools.search]
    [metabase.mcp.v2.tools.subscription]
@@ -44,10 +44,13 @@
 ;;; ------------------------------------------------ Method dispatch -----------------------------------------------
 
 (defn- handle-tools-list [id _params session-id]
-  (let [options {:supports-mcp-ui?        (mcp.session/supports-mcp-ui? session-id)
-                 :standard-input-schemas? (mcp.session/standard-input-schemas? session-id)
-                 :json-string-objects?    (mcp.session/classic-copilot-studio? session-id)}]
-    (transport/jsonrpc-response id {:tools (registry/list-tools options)})))
+  (let [json-text? (mcp.session/classic-copilot-studio? session-id)
+        tools      (registry/list-tools {:supports-mcp-ui?        (mcp.session/supports-mcp-ui? session-id)
+                                         :standard-input-schemas? (mcp.session/standard-input-schemas? session-id)
+                                         :json-string-objects?    json-text?})]
+    (transport/jsonrpc-response id {:tools (cond->> tools
+                                             (and (not json-text?) (mcp.session/declared-query-schema? session-id))
+                                             (mapv tools.query/with-declared-query-schema))})))
 
 (defn- step-up-scopes
   "The `scope` an `insufficient_scope` challenge asks for: the `surface-scopes` that are `required` or that

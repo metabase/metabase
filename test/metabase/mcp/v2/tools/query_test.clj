@@ -1201,6 +1201,22 @@
             (is (= {:result {:isError true :content [{:type "text" :text "Internal error"}]}}
                    (call! sid {:query_handle handle})))))))))
 
+(deftest execute-query-empty-input-test
+  (mt/with-current-user (mt/user->id :rasta)
+    (let [text (error-text (call! (str (random-uuid)) {:query {}}))]
+      (is (str/includes? text "The query arrived empty."))
+      (is (str/includes? text "\"source-table\"")))))
+
+(deftest execute-query-repairs-stage-key-whitespace-test
+  (mt/with-current-user (mt/user->id :crowberto)
+    (mt/with-model-cleanup [:model/McpQueryHandle]
+      (let [sid    (str (random-uuid))
+            query  (orders-query {(keyword "limit ") 3})
+            page   (payload (call! sid {:query query, :row_limit 2}))
+            tail   (payload (call! sid {:cursor (:next_cursor page), :row_limit 2}))]
+        (is (= [2 1] (mapv :returned [page tail])))
+        (is (= [true false] (mapv :truncated [page tail])))))))
+
 (deftest execute-query-json-text-test
   (mt/with-current-user (mt/user->id :rasta)
     (mt/with-model-cleanup [:model/McpQueryHandle]

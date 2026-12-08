@@ -194,6 +194,7 @@
    [:ui :boolean]
    ;; optional, so this node accepts a payload that an older node minted without the flag
    [:standard {:optional true} :boolean]
+   [:declared-query {:optional true} :boolean]
    [:classic-copilot {:optional true} :boolean]])
 
 (def ^:private max-session-id-length
@@ -260,7 +261,7 @@
            ;; any well-formed one works for its presenter — but claims nothing, so the gate it feeds fails
            ;; closed rather than trusting a self-assertion.
            :payload  (if signed?
-                       (select-keys decoded-payload [:ui :standard :classic-copilot])
+                       (select-keys decoded-payload [:ui :standard :declared-query :classic-copilot])
                        {:ui false})}
 
           ;; During rolling deploys, a newer node may mint a capability payload version this node does not understand.
@@ -297,12 +298,13 @@
 
 (defn- create-session-id
   "Create a stateless MCP session ID with signed capability flags from client metadata."
-  [{:keys [supports-mcp-ui? standard-input-schemas? classic-copilot-studio?]}]
+  [{:keys [supports-mcp-ui? standard-input-schemas? declared-query-schema? classic-copilot-studio?]}]
   (let [uuid       (str (UUID/randomUUID))
-        payload    (encode-session-payload {:v               session-payload-version
-                                            :ui              (true? supports-mcp-ui?)
-                                            :standard        (true? standard-input-schemas?)
-                                            :classic-copilot (true? classic-copilot-studio?)})
+        payload    (encode-session-payload (cond-> {:v               session-payload-version
+                                                    :ui              (true? supports-mcp-ui?)
+                                                    :standard        (true? standard-input-schemas?)
+                                                    :classic-copilot (true? classic-copilot-studio?)}
+                                             declared-query-schema? (assoc :declared-query true)))
         session-id (str uuid "." payload "." (session-payload-signature uuid payload))]
     ;; Enforce the `mcp_query_handle.mcp_session_id` column width (254) at the mint site, not only on the read path
     ;; ([[session-parts]]). A future payload field that pushed an id past the cap would otherwise mint fine and
@@ -329,7 +331,8 @@
 
 (defn create!
   "Return a stateless MCP session ID with signed client capability flags from `metadata`.
-  The flags are `:supports-mcp-ui?`, `:standard-input-schemas?`, and `:classic-copilot-studio?`.
+  The flags include `:supports-mcp-ui?`, `:standard-input-schemas?`, `:declared-query-schema?`, and
+  `:classic-copilot-studio?`.
   This writes no database row and does not bind the ID to `user-id`."
   ([user-id]
    (create! user-id nil))
@@ -353,6 +356,11 @@
   "Return true if the client that initialized `session-id` reads standard tool input schemas."
   [session-id]
   (signed-payload-flag? session-id :standard))
+
+(defn declared-query-schema?
+  "Return true when the client requested an explicit MBQL schema during initialization."
+  [session-id]
+  (signed-payload-flag? session-id :declared-query))
 
 (defn classic-copilot-studio?
   "Return true if the client that initialized `session-id` uses the classic Copilot Studio compatibility profile."

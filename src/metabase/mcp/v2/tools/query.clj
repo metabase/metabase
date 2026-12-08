@@ -85,6 +85,12 @@
   (case input
     :query
     (do
+      (when (empty? query)
+        (common/throw-teaching-error
+         (message/msg [(str "The query arrived empty. "
+                            "Send an MBQL object with a first stage like {\"lib/type\":\"mbql/query\","
+                            "\"stages\":[{\"lib/type\":\"mbql.stage/mbql\",\"source-table\":<TABLE_ID>}]}. "
+                            "Use a numeric table ID from browse_data or a numeric card ID in source-card.")])))
       (query-guards/reject-native-query! query)
       {:query  (-> (v2.queries/execute-representations-query query)
                    (get-in [:structured-output :query])
@@ -231,6 +237,33 @@
        payload))))
 
 ;;; -------------------------------------------------- The tool ----------------------------------------------------
+
+(def ^:private declared-query-schema
+  ;; Stages stay open so the schema can guide common queries without describing the full MBQL grammar.
+  (let [clauses {:type "array", :items {:type "array", :items {}}}]
+    {:required   ["lib/type" "stages"]
+     :properties {:lib/type {:type "string", :const "mbql/query"}
+                  :stages   {:type     "array"
+                             :minItems 1
+                             :items    {:type                 "object"
+                                        :additionalProperties true
+                                        :properties           {:lib/type     {:type "string", :const "mbql.stage/mbql"}
+                                                               :source-table {:type  ["integer" "array"]
+                                                                              :items {:type ["string" "null"]}}
+                                                               :source-card  {:type ["integer" "string"]}
+                                                               :aggregation  clauses
+                                                               :breakout     clauses
+                                                               :fields       clauses
+                                                               :filters      clauses
+                                                               :order-by     clauses
+                                                               :limit        {:type "integer"}}}}}}))
+
+(defn with-declared-query-schema
+  "Provide property names for a fresh `execute_query` object in a tool listing."
+  [tool]
+  (cond-> tool
+    (= "execute_query" (:name tool))
+    (update-in [:inputSchema :properties :query] merge declared-query-schema)))
 
 (def ^:private execute-query-args-schema
   [:map {:closed true}

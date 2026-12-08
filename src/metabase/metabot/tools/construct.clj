@@ -1278,8 +1278,7 @@
 
   Pipeline:
     1. Convert to the string-keyed portable form the repair pipeline operates on.
-    2. Reject unknown stage keys, such as `aggreagation` for `aggregation`
-       ([[repr/assert-known-stage-keys!]]).
+    2. Normalize known stage keys and reject unknown or conflicting keys ([[repr/normalize-stage-keys]]).
     3. Resolve the database id from the first stage's `source-table:` / `source-card:`
        ([[resolve-database-id-from-first-stage]]) and build an application-DB-backed
        `MetadataProvider`.
@@ -1316,16 +1315,7 @@
   pass stamps `database:` into the portable form before lib.schema / resolve need it."
   [external-query]
   (let [parsed      (try
-                      ;; Step 1 — convert to the string-keyed portable form the repair pipeline
-                      ;; operates on.
-                      ;; Step 2 — boundary check that every stage's top-level keys are known.
-                      ;; Catches LLM-authored typos (e.g. `aggreagation` for `aggregation`)
-                      ;; that `lib.schema` does not enforce — `::lib.schema.mbql-stage/mbql` is
-                      ;; not a closed map, so unknown stage keys would otherwise be silently
-                      ;; dropped at resolve / lib.normalize time.
-                      (let [portable (repr/external-query->portable external-query)]
-                        (repr/assert-known-stage-keys! portable)
-                        portable)
+                      (repr/normalize-stage-keys (repr/external-query->portable external-query))
                       (catch clojure.lang.ExceptionInfo e
                         (throw (as-agent-input-error e))))
         database-id (resolve-database-id-from-first-stage parsed)
