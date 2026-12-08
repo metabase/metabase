@@ -124,7 +124,8 @@
    search-ctx    :- search.config/SearchContext
    search-string :- [:maybe :string]
    scorers       :- [:map-of (into [:enum] search.config/known-rankers) vector?]]
-  ;; PostgreSQL can choose a slower join plan with SQL LIMIT than with a JDBC row limit.
+  ;; A SQL LIMIT can produce a slower PostgreSQL join plan. In simple query mode, the JDBC cap
+  ;; limits the rows returned to Metabase but PostgreSQL still sends every matching row.
   (when (pos? search.config/*db-max-results*)
     (mdb/query (search.scoring/with-scores search-ctx scorers
                  (appdb.query/base-filtered-query index-table search-ctx search-string [:legacy_input]))
