@@ -472,7 +472,7 @@ function DimensionRow({
         )}
         {missing.length > 0 && !isEmpty(dimension) && (
           <Tooltip
-            label={`Not in ${missing.map(({ name }) => name).join(", ")}, so it only filters the components that have it`}
+            label={`Not in ${missing.map(({ name }) => name).join(", ")}, so it only filters the terms that have it`}
             multiline
             maw={260}
           >
@@ -571,7 +571,7 @@ function FreeColumn({
   if (isUnmatchable) {
     return (
       <Tooltip
-        label={`No other component has a ${dimension.kind} column to match it with`}
+        label={`No other term has a ${dimension.kind} column to match it with`}
       >
         <Box className={S.free} data-unmatchable="true">
           <Icon name={KIND_ICONS[dimension.kind]} />
