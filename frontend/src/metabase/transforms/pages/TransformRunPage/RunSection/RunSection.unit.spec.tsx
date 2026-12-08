@@ -113,7 +113,7 @@ describe("RunSection run button", () => {
       transform: createMockTransform({
         id: TRANSFORM_ID,
         last_run: null,
-        can_execute: false,
+        can_run: false,
       }),
     });
 
@@ -128,7 +128,7 @@ describe("RunSection run button", () => {
       transform: createMockTransform({
         id: TRANSFORM_ID,
         last_run: null,
-        can_execute: false,
+        can_run: false,
       }),
     });
 
@@ -148,7 +148,7 @@ describe("RunSection run button", () => {
       transform: createMockTransform({
         id: TRANSFORM_ID,
         last_run: null,
-        can_execute: true,
+        can_run: true,
       }),
     });
 
@@ -163,7 +163,7 @@ describe("RunSection run button", () => {
       transform: createMockTransform({
         id: TRANSFORM_ID,
         last_run: null,
-        can_execute: false,
+        can_run: false,
       }),
     });
 

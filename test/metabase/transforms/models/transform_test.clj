@@ -759,11 +759,11 @@
                      :model/Transform          transform         {}]
         (mt/with-current-user (mt/user->id :crowberto)
           (testing "default worktree"
-            (is (:can_execute (t2/hydrate transform :can_execute))))
+            (is (:can_run (t2/hydrate transform :can_run))))
           (mdb/with-worktree-scope worktree-id
             (testing "transform is queried and not run"
               (is (mi/can-query? (t2/hydrate transform :can_query)))
-              (is (false? (:can_execute (t2/hydrate transform :can_execute)))))
+              (is (false? (:can_run (t2/hydrate transform :can_run)))))
             (testing "run that reaches executor is refused"
               (is (thrown-with-msg? clojure.lang.ExceptionInfo
                                     #"Databases can only be written to in the default worktree"
