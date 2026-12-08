@@ -18,10 +18,8 @@
 (set! *warn-on-reflection* true)
 
 (defn logger
-  (^Logger []
-   (logger 'metabase.logger.core-test))
-  (^Logger [ns-symb]
-   (log.impl/get-logger log/*logger-factory* ns-symb)))
+  ^Logger [ns-symb]
+  (log.impl/get-logger log/*logger-factory* ns-symb))
 
 (deftest added-appender-tests
   (testing "appender is added to the root logger"
@@ -136,18 +134,20 @@
     (throw (ex-info message {} cause))
     (deep-throw (dec depth) message cause)))
 
-(defn- cause-chain
-  "An exception with two causes. Each exception comes from a stack 40 calls deep."
-  []
+(defn- caught
+  "The exception with `message` and an optional `cause` that [[deep-throw]] throws from a stack 40 calls deep."
+  [message & [cause]]
   (try
-    (try
-      (try
-        (deep-throw 40 "innermost cause")
-        (catch Exception e
-          (deep-throw 40 "middle cause" e)))
-      (catch Exception e
-        (deep-throw 40 "outer exception" e)))
+    (deep-throw 40 message cause)
     (catch Exception e e)))
+
+(defn- cause-chain
+  "An exception with two causes. Each exception comes from a stack 40 calls deep. Each comes from its own line, so
+  the printed trace does not cut the frames of a cause as frames in common with its exception."
+  []
+  (let [innermost (caught "innermost cause")
+        middle    (caught "middle cause" innermost)]
+    (caught "outer exception" middle)))
 
 (deftest ^:parallel exception-lines-test
   (let [lines  (#'logger/exception-lines (cause-chain))
@@ -166,13 +166,11 @@
       (is (re-find #"^\t\.\.\. \d+ more lines cut$" (nth lines (dec middle))))
       (is (re-find #"^\t\.\.\. \d+ more lines cut$" (last lines)))))
   (testing "the lines of a multi-line message do not count as frames"
-    (let [lines (#'logger/exception-lines (try (deep-throw 40 "line 1\nline 2\nline 3\nline 4\nline 5")
-                                               (catch Exception e e)))]
+    (let [lines (#'logger/exception-lines (caught "line 1\nline 2\nline 3\nline 4\nline 5"))]
       (is (= 5 (count (take-while #(not (str/starts-with? % "\t")) lines))))
       (is (= 20 (count (filter #(str/starts-with? % "\tat ") lines))))))
   (testing "it keeps at most 10 lines of the message of one exception"
-    (let [lines (#'logger/exception-lines (try (deep-throw 40 (str/join "\n" (range 30)))
-                                               (catch Exception e e)))]
+    (let [lines (#'logger/exception-lines (caught (str/join "\n" (range 30))))]
       (is (= 10 (count (take-while #(not (str/starts-with? % "\t")) lines))))
       (is (= (+ 10 20 1) (count lines)))
       (is (re-find #"^\t\.\.\. \d+ more lines cut$" (last lines)))))
@@ -188,7 +186,7 @@
       (is (= (map #(str "cause " %) (range 8 -1 -1))
              (map #(re-find #"cause \d+" %) (rest heads))))))
   (testing "an exception without causes keeps 20 frames"
-    (let [lines (#'logger/exception-lines (try (deep-throw 40 "no cause") (catch Exception e e)))]
+    (let [lines (#'logger/exception-lines (caught "no cause"))]
       (is (= (+ 1 20 1) (count lines))))))
 
 (deftest ^:parallel buffer-with-test

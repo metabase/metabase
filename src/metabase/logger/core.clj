@@ -140,11 +140,17 @@
                     (mapcat #(kept-block-lines % 3) middles)
                     (kept-block-lines (last causes) 20))))))
 
+(defn message-text
+  "The text of the log message `msg` that a stored log event keeps, in the log buffer and in task history: cut to
+  [[max-message-length]] characters."
+  ^String [msg]
+  (elide-string (str msg) max-message-length))
+
 (defn- event->log-data [^LogEvent event]
   {:timestamp    (t/format :iso-instant (t/instant (.getTimeMillis event)))
    :level        (.getLevel event)
    :fqns         (.getLoggerName event)
-   :msg          (elide-string (str (.getMessage event)) max-message-length)
+   :msg          (message-text (.getMessage event))
    :exception    (some-> (.getThrown event) exception-lines)
    :process_uuid config/local-process-uuid})
 
@@ -187,12 +193,22 @@
   [^Appender appender]
   (= buffer-appender-name (.getName appender)))
 
-(defn- add-buffer-appender!
-  "Add the buffer appender to `logger-config`, with no level of its own: the buffer gets each event that the logger
-  records."
-  [^LoggerConfig logger-config]
-  (when-let [appender (.getAppender (configuration) buffer-appender-name)]
-    (.addAppender logger-config appender nil nil)))
+(defn- update-loggers!
+  "Put the buffer appender on each logger that [[takes-buffer-appender?]] names, with no level of its own, and take it
+  off the other loggers. Then make the loggers use the changed configuration. Call it after each change that adds a
+  logger or changes its additivity, so that the buffer gets each event once."
+  []
+  (let [config (configuration)]
+    (when-let [appender (.getAppender config buffer-appender-name)]
+      (doseq [^LoggerConfig logger-config (distinct (cons (.getRootLogger config) (vals (.getLoggers config))))
+              :let [has-it? (.containsKey (.getAppenders logger-config) buffer-appender-name)]]
+        (cond
+          (and (takes-buffer-appender? logger-config) (not has-it?))
+          (.addAppender logger-config appender nil nil)
+
+          (and has-it? (not (takes-buffer-appender? logger-config)))
+          (.removeAppender logger-config buffer-appender-name)))))
+  (.updateLoggers (context)))
 
 (when-not *compile-files*
   (when-not @has-added-appender?
@@ -201,10 +217,7 @@
           config   (configuration)]
       (.start appender)
       (.addAppender config appender)
-      (doseq [^LoggerConfig logger-config (distinct (cons (.getRootLogger config) (vals (.getLoggers config))))
-              :when (takes-buffer-appender? logger-config)]
-        (add-buffer-appender! logger-config))
-      (.updateLoggers (context)))))
+      (update-loggers!))))
 
 ;;; Custom loggers
 
@@ -262,8 +275,6 @@
   (let [logger-name (str ns)
         ns-logger   (LoggerConfig. logger-name level additive)]
     (.addAppender ns-logger appender level nil)
-    (when (takes-buffer-appender? ns-logger)
-      (add-buffer-appender! ns-logger))
     (doto (configuration)
       ;; remove any existing loggers with this name
       (.removeLogger logger-name)
@@ -284,7 +295,7 @@
                         (add-ns-logger! ns appender level additive)))]
     (.start appender)
     (.addAppender config appender)
-    (.updateLoggers (context))
+    (update-loggers!)
     (reify AutoCloseable
       (close [_]
         (let [^AbstractConfiguration config (configuration)]
@@ -359,15 +370,13 @@
                            (.setProperties (into-array Property (.getPropertyList parent-logger)))
                            (.setConfig (configuration))
                            (.setFilter (.getFilter parent-logger))))]
-      ;; copy the appenders from the parent logger, but not the buffer appender: it goes only where
-      ;; [[takes-buffer-appender?]] says
+      ;; copy the appenders from the parent logger, but not the buffer appender: [[update-loggers!]] puts it where
+      ;; [[takes-buffer-appender?]] says, with no level of its own
       (doseq [[_name ^Appender appender] (.getAppenders parent-logger)
               :when (not (buffer-appender? appender))]
         (.addAppender new-logger appender (.getLevel new-logger) (.getFilter new-logger)))
-      (when (takes-buffer-appender? new-logger)
-        (add-buffer-appender! new-logger))
       (.addLogger (configuration) (logger-name a-namespace) new-logger)
-      (.updateLoggers (context))
+      (update-loggers!)
       ;; deliberately bypasses log4j: this reports logger reconfiguration itself, so it must not depend on it
       #_{:clj-kondo/ignore [:discouraged-var]}
       (println "Created a new logger for" (logger-name a-namespace)))))
@@ -402,15 +411,10 @@
 
 (defn set-ns-additive!
   "Set whether the logger of the namespace named by `a-namespace` passes its events to the appenders of its parent.
-  The namespace must have its own logger (see [[ensure-unique-logger!]]). It keeps the buffer appender where
-  [[takes-buffer-appender?]] says, so the buffer still gets each event once."
+  The namespace must have its own logger (see [[ensure-unique-logger!]])."
   [a-namespace additive?]
-  (let [logger (exact-ns-logger a-namespace)]
-    (.setAdditive logger (boolean additive?))
-    (if (takes-buffer-appender? logger)
-      (add-buffer-appender! logger)
-      (.removeAppender logger buffer-appender-name))
-    (.updateLoggers (context))))
+  (.setAdditive (exact-ns-logger a-namespace) (boolean additive?))
+  (update-loggers!))
 
 (defn remove-ns-logger!
   "Remove the logger for the namespace named by `a-namespace`."

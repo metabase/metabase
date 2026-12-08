@@ -158,13 +158,6 @@
   (atom {:queue PersistentQueue/EMPTY
          :trunc {:start-timestamp nil, :last-timestamp nil :levels {}}}))
 
-(defn- elide-string
-  "Elides the string to the specified length, adding '...' if it exceeds that length."
-  [s max-length]
-  (if (> (count s) max-length)
-    (str (subs s 0 (- max-length 3)) "...")
-    s))
-
 (defn- format-timestamp
   "Format a timestamp from the clock as an ISO instant string."
   [^Clock clock]
@@ -185,7 +178,7 @@
    {:level     level
     :timestamp (format-timestamp *log-capture-clock*)
     :fqns      (str fqns)
-    :msg       (elide-string (str msg) 4000)
+    :msg       (logger/message-text msg)
     :process_uuid config/local-process-uuid}
     e (assoc :exception (logger/exception-lines e))))
 
