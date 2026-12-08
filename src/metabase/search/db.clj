@@ -18,12 +18,10 @@
    [metabase.search.schema :as search.schema]
    [metabase.search.spec :as search.spec]
    [metabase.util :as u]
-   [metabase.util.connection :as u.conn]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
-   [toucan2.core :as t2])
-  (:import
-   (java.sql Connection)))
+   [toucan2.core :as t2]
+   [toucan2.jdbc.options :as jdbc.options]))
 
 (set! *warn-on-reflection* true)
 
@@ -695,32 +693,22 @@
               :engine engine :version version :lang_code lang-code :owner owner))
 
 (defn collect-expired-leases!
-  "Collect at most eight expired leases other than `coordinate`, with a one-second timeout per statement."
-  [^Connection conn {:keys [engine version lang_code]}]
-  ;; Recheck owner and database expiry on DELETE: a selected row may have been renewed or replaced.
-  (with-open [select (.prepareStatement conn
-                                        (str "SELECT engine, version, lang_code, owner FROM search_index_lease "
-                                             "WHERE expires_at <= CURRENT_TIMESTAMP(6) "
-                                             "AND NOT (engine = ? AND version = ? AND lang_code = ?) LIMIT 8"))]
-    (when-not (u.conn/set-query-timeout! select 1)
-      (throw (ex-info "Skipping lease collection: database does not support a statement timeout" {})))
-    (.setString select 1 engine)
-    (.setString select 2 version)
-    (.setString select 3 lang_code)
-    (let [rows (with-open [rs (.executeQuery select)]
-                 (loop [rows []]
-                   (if (.next rs)
-                     (recur (conj rows (mapv #(.getString rs (int %)) [1 2 3 4])))
-                     rows)))]
-      (doseq [row rows]
-        (with-open [delete (.prepareStatement conn
-                                              (str "DELETE FROM search_index_lease WHERE engine = ? AND version = ? "
-                                                   "AND lang_code = ? AND owner = ? AND expires_at <= CURRENT_TIMESTAMP(6)"))]
-          (when-not (u.conn/set-query-timeout! delete 1)
-            (throw (ex-info "Skipping lease collection: database does not support a statement timeout" {})))
-          (doseq [[i value] (map-indexed vector row)]
-            (.setString delete (inc i) value))
-          (.executeUpdate delete))))))
+  "Collect at most eight expired leases other than `coordinate`, with a one-second query timeout."
+  [conn {engine :engine, version :version, lang-code :lang_code}]
+  (let [now [:current-timestamp 6]]
+    (binding [jdbc.options/*options* (assoc jdbc.options/*options* :timeout 1)]
+      (doseq [{expired-engine :engine, expired-version :version, expired-locale :lang_code, owner :owner}
+              (t2/query conn {:select [:engine :version :lang_code :owner]
+                              :from   [:search_index_lease]
+                              :where  [:and [:<= :expires_at now]
+                                       [:not [:and [:= :engine engine]
+                                              [:= :version version]
+                                              [:= :lang_code lang-code]]]]
+                              :limit  8})]
+        ;; An owner may have renewed or been replaced since the SELECT ran.
+        (t2/delete! :conn conn :search_index_lease
+                    :engine expired-engine :version expired-version :lang_code expired-locale
+                    :owner owner :expires_at [:<= now])))))
 
 (mu/defn non-destination-database-ids
   "The ids of the Databases that are not routing destinations, or nil."

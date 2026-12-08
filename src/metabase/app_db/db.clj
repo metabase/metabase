@@ -48,6 +48,30 @@
                            :uncompiled sql-args-or-honey-sql-map}
                           e)))))))
 
+(defn- set-mysql-session-timeouts!
+  [conn row-lock-seconds metadata-lock-seconds select-millis]
+  (t2/query conn [(str "SET SESSION innodb_lock_wait_timeout = ?, "
+                       "lock_wait_timeout = ?, max_execution_time = ?")
+                  (long row-lock-seconds) (long metadata-lock-seconds) (long select-millis)]))
+
+(defn do-with-mysql-session-timeouts
+  "Run `thunk` with native MySQL lock and SELECT time limits, then restore the session settings.
+  Preserve any shorter limits already set on the connection."
+  [conn timeout-seconds thunk]
+  (let [{row-lock-seconds :row_lock, metadata-lock-seconds :metadata_lock, select-millis :select_ms}
+        (t2/query-one conn {:select [[[:system-variable :innodb_lock_wait_timeout] :row_lock]
+                                     [[:system-variable :lock_wait_timeout] :metadata_lock]
+                                     [[:system-variable :max_execution_time] :select_ms]]})
+        timeout-ms (min (u/seconds->ms timeout-seconds) Integer/MAX_VALUE)]
+    (set-mysql-session-timeouts! conn
+                                 (min row-lock-seconds timeout-seconds)
+                                 (min metadata-lock-seconds timeout-seconds)
+                                 (if (pos? select-millis) (min select-millis timeout-ms) timeout-ms))
+    (try
+      (thunk)
+      (finally
+        (set-mysql-session-timeouts! conn row-lock-seconds metadata-lock-seconds select-millis)))))
+
 (defn streaming-reducible
   "Returns a reducible that, when reduced, opens a transaction (autoCommit=false) with a
   fetch-size set to enable server-side cursor streaming on PostgreSQL app databases.

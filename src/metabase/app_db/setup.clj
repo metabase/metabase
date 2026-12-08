@@ -24,6 +24,7 @@
    [metabase.config.core :as config]
    [metabase.funnysql.core :as funnysql]
    [metabase.util :as u]
+   [metabase.util.connection :as u.connection]
    [metabase.util.encryption :as encryption]
    [metabase.util.honey-sql-2]
    [metabase.util.i18n :refer [trs]]
@@ -391,6 +392,15 @@
 (reset! t2.jdbc.options/global-options
         {:read-columns mdb.jdbc-protocols/read-columns
          :label-fn     u/lower-case-en})
+
+(methodical/defmethod t2.pipeline/transduce-execute-with-connection :around [java.sql.Connection :default :default]
+  "On servers that reject the JDBC timeout, use MySQL's session limits for SELECT execution and lock waits."
+  [rf conn query-type model compiled-query]
+  (let [timeout (:timeout t2.jdbc.options/*options*)]
+    (if (and (pos-int? timeout) (u.connection/server-rejects-query-timeout? conn))
+      (binding [t2.jdbc.options/*options* (assoc t2.jdbc.options/*options* :timeout nil)]
+        (mdb.db/do-with-mysql-session-timeouts conn timeout #(next-method rf conn query-type model compiled-query)))
+      (next-method rf conn query-type model compiled-query))))
 
 (methodical/defmethod t2.pipeline/build :around :default
   "Normally, our Honey SQL 2 `:dialect` is set to `::application-db`; however, Toucan 2 does need to know the actual
