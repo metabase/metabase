@@ -17746,6 +17746,14 @@
               "type" : "null"
             } ]
           },
+          "fingerprint-origin" : {
+            "anyOf" : [ {
+              "properties" : { },
+              "type" : "object"
+            }, {
+              "type" : "null"
+            } ]
+          },
           "fingerprint-version" : {
             "anyOf" : [ {
               "type" : "integer"
@@ -18667,6 +18675,14 @@
             "fingerprint" : {
               "anyOf" : [ {
                 "$ref" : "#/components/schemas/metabase.lib.schema.metadata.fingerprint.fingerprint"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "fingerprint-origin" : {
+              "anyOf" : [ {
+                "properties" : { },
+                "type" : "object"
               }, {
                 "type" : "null"
               } ]
@@ -19790,6 +19806,14 @@
               "fingerprint" : {
                 "anyOf" : [ {
                   "$ref" : "#/components/schemas/metabase.lib.schema.metadata.fingerprint.fingerprint"
+                }, {
+                  "type" : "null"
+                } ]
+              },
+              "fingerprint-origin" : {
+                "anyOf" : [ {
+                  "properties" : { },
+                  "type" : "object"
                 }, {
                   "type" : "null"
                 } ]
