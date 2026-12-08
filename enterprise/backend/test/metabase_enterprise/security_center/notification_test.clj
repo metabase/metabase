@@ -206,7 +206,8 @@
                          :model/SecurityAdvisory _ (advisory-fixture {:advisory_id       "SC-3584-ERROR"
                                                                       :affected_versions ranges
                                                                       :match_status      "error"})]
-            (mt/with-dynamic-fn-redefs [notification/notify-advisory! (fn [a] (swap! notified conj [(:advisory_id a) (:match_status a)]))]
+            (mt/with-dynamic-fn-redefs [notification/notify-advisory!
+                                        (fn [a] (swap! notified conj [(:advisory_id a) (:match_status a)]))]
               (with-redefs [config/mb-version-info {:tag "v1.65.8"}]
                 (task.sync/send-repeat-notifications!))
               (is (empty? @notified))

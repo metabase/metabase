@@ -103,7 +103,8 @@
    :updated_at        #t "2026-03-24T00:00:00Z"})
 
 (deftest list-advisories-reads-status-for-running-version-test
-  (testing "GET /api/ee/security-center/advisories decides the version part of a stored status for the serving node (GDGT-3584)"
+  (testing (str "GET /api/ee/security-center/advisories decides the version part of a stored status "
+                "for the serving node (GDGT-3584)")
     (mt/with-premium-features #{:admin-security-center}
       (mt/with-temp [:model/SecurityAdvisory _ (stored-advisory "SC-3584-ACTIVE" "active")
                      :model/SecurityAdvisory _ (stored-advisory "SC-3584-ERROR" "error")
@@ -115,7 +116,8 @@
                                  (keep (fn [{:keys [advisory_id match_status]}]
                                          (when (str/starts-with? advisory_id "SC-3584-")
                                            [advisory_id match_status])))
-                                 (:advisories (mt/user-http-request :crowberto :get 200 "ee/security-center/advisories")))))]
+                                 (:advisories (mt/user-http-request :crowberto :get 200
+                                                                    "ee/security-center/advisories")))))]
           (testing "1.65.8 is outside every range: no stored status reads as impacting"
             (is (= {"SC-3584-ACTIVE"       "resolved"
                     "SC-3584-ERROR"        "not_affected"
@@ -134,7 +136,8 @@
                                      :advisory_id [:like "SC-3584-%"])))))))))
 
 (deftest acknowledge-reads-status-for-running-version-test
-  (testing "acknowledging an out-of-range advisory with a stored active status responds and audits it as resolved (GDGT-3584)"
+  (testing (str "acknowledging an out-of-range advisory with a stored active status responds and audits it "
+                "as resolved (GDGT-3584)")
     (mt/with-premium-features #{:admin-security-center :audit-app}
       (with-redefs [config/mb-version-info {:tag "v1.65.8"}]
         (testing "POST /advisories/:id/acknowledge"
