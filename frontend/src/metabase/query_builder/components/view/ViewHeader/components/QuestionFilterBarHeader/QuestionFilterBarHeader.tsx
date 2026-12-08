@@ -17,7 +17,7 @@ export const QuestionFilterBarHeader = ({
   expanded,
   updateQuestion,
 }: QuestionFilterBarHeaderProps) => {
-  const { query, handleChange } = useAutoRun({ question, updateQuestion });
+  const { handleChange } = useAutoRun({ question, updateQuestion });
 
   if (!expanded) {
     return null;
@@ -28,7 +28,7 @@ export const QuestionFilterBarHeader = ({
       className={ViewTitleHeaderS.FilterPanel}
       data-testid="qb-filters-panel"
     >
-      <QueryFilterBar query={query} onChange={handleChange} />
+      <QueryFilterBar query={question.query()} onChange={handleChange} />
     </Box>
   );
 };
