@@ -293,8 +293,8 @@ export interface TreeTableProps<
 
   /**
    * Renders rows as plain content: no hover or active highlight, no row click
-   * or row link, and no keyboard navigation between rows. Controls inside cells
-   * and header sorting keep working.
+   * or row link, and no keyboard navigation between rows, so rows expand only
+   * with a pointer. Controls inside cells and header sorting keep working.
    */
   static?: boolean;
 

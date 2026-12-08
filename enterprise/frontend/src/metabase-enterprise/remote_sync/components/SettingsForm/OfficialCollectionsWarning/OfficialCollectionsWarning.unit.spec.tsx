@@ -6,16 +6,10 @@ import {
   screen,
   within,
 } from "__support__/ui";
-import { openInBlankWindow } from "metabase/utils/dom";
 import type { Collection } from "metabase-types/api";
 import { createMockCollection } from "metabase-types/api/mocks";
 
 import { OfficialCollectionsWarning } from "./OfficialCollectionsWarning";
-
-jest.mock("metabase/utils/dom", () => ({
-  ...jest.requireActual("metabase/utils/dom"),
-  openInBlankWindow: jest.fn(),
-}));
 
 const TITLE = "Move your old Official collections to git";
 
@@ -65,10 +59,6 @@ function setup({ collections = [], tenantCollections = [] }: SetupOpts) {
 }
 
 describe("OfficialCollectionsWarning", () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
-  });
-
   it("shows warning when official collections exist", () => {
     setup({ collections: [OFFICIAL_COLLECTION] });
 
@@ -96,16 +86,17 @@ describe("OfficialCollectionsWarning", () => {
     expect(
       within(table).getByRole("row", { name: /Campaigns/ }),
     ).toHaveAttribute("aria-level", "2");
-    expect(openInBlankWindow).not.toHaveBeenCalled();
   });
 
-  it("opens official collections in new tab", async () => {
+  it("opens row menu with keyboard", async () => {
     setup({ collections: [OFFICIAL_COLLECTION] });
 
-    await userEvent.click(screen.getByText("Sales"));
+    screen.getByRole("button", { name: "Sales options" }).focus();
+    await userEvent.keyboard("{Enter}");
 
-    expect(openInBlankWindow).toHaveBeenCalledTimes(1);
-    expect(openInBlankWindow).toHaveBeenCalledWith("/collection/1-sales");
+    expect(
+      await screen.findByRole("menuitem", { name: /Open/ }),
+    ).toBeInTheDocument();
   });
 
   it("hides warning without official collections", () => {
