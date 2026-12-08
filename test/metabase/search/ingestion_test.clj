@@ -134,6 +134,31 @@
       (is (= {:native_query nil}
              (#'search.ingestion/execute-all-function-attrs spec {}))))))
 
+(deftest rebuild-function-attribute-failure-test
+  (binding [search.ingestion/*fail-on-error* true]
+    (testing "a required attribute failure aborts a rebuild"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"boom"
+                            (#'search.ingestion/execute-all-function-attrs
+                             {:attrs {:native-query {:fn (fn [_] (throw (ex-info "boom" {})))}}} {}))))
+    (testing "an optional attribute still propagates interruption through a wrapper"
+      (is (thrown-with-msg? InterruptedException #"cancelled"
+                            (#'search.ingestion/execute-all-function-attrs
+                             {:attrs {:native-query {:fn             (fn [_]
+                                                                       (throw (ex-info "wrapper" {}
+                                                                                       (InterruptedException. "cancelled"))))
+                                                     :omit-on-error? true}}}
+                             {}))))))
+
+(deftest rebuild-indexes-card-with-malformed-native-query-test
+  (binding [search.ingestion/*disable-updates* true
+            search.ingestion/*fail-on-error*   true]
+    (mt/with-temp [:model/Card {card-id :id} {:name "Legacy SQL card"}]
+      (t2/update! (t2/table-name :model/Card) :id card-id {:dataset_query "{}", :query_type "native"})
+      (let [[document] (into [] (#'search.ingestion/query->documents
+                                 (#'search.ingestion/spec-index-reducible "card" [:= :this.id card-id])))]
+        (is (= "Legacy SQL card" (:name document)))
+        (is (nil? (:native_query document)))))))
+
 (deftest execute-all-function-attrs-metric-reference-cycle-test
   (testing "a card whose metric references form a cycle yields a document without temporal keys, instead of throwing (#74954)"
     (letfn [(metric-query [metric-id]

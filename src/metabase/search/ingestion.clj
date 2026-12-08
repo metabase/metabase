@@ -95,17 +95,14 @@
   (perf/select-keys m [:name :display_name :description :collection_name]))
 
 (defn- execute-function-attr
-  "Compute an attribute. Rebuild failures and interruptions propagate; realtime failures log and return nil."
-  [attr-key attr-def record]
+  "Compute an attribute. During rebuilds, errors propagate unless the spec allows omission."
+  [attr-key {f :fn, :keys [fields omit-on-error?]} record]
   (try
-    (let [f (:fn attr-def)
-          fields (:fields attr-def)
-          input (if fields
-                  (select-keys record fields)
-                  record)]
-      (f input))
+    (f (if fields (select-keys record fields) record))
     (catch Exception e
-      (when (or *fail-on-error* (instance? InterruptedException e))
+      (when-let [interruption (some #(when (instance? InterruptedException %) %) (u/full-exception-chain e))]
+        (throw interruption))
+      (when (and *fail-on-error* (not omit-on-error?))
         (throw e))
       (log/warn "Function execution failed for attribute" attr-key ":" (ex-message e))
       nil)))
