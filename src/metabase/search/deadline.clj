@@ -53,7 +53,8 @@
     (report! context :timeout)))
 
 (defn timed-out?
-  "Whether the current run has crossed its deadline, including when its timer has not been scheduled yet."
+  "Return whether the current rebuild has timed out, or nil outside a rebuild.
+  Record expiry for a running rebuild even if its timer has yet to run."
   []
   (when-let [{:keys [started-ns state timeout-ns] :as context} *run-context*]
     (when (and (pos? timeout-ns) (>= (- (System/nanoTime) started-ns) timeout-ns))
@@ -68,7 +69,8 @@
                     {:run-id (:run-id *run-context*), :type ::exceeded}))))
 
 (defn clear-timeout-interrupt!
-  "Clear the timer's interrupt before releasing resources; the terminal timeout state remains authoritative."
+  "Clear the current thread's interrupt flag during cleanup of a timed-out rebuild.
+  The rebuild remains timed out."
   []
   (when (= :timed-out (some-> *run-context* :state deref :status))
     (Thread/interrupted)))
@@ -128,8 +130,9 @@
             (when task (.cancel task false))))))))
 
 (defn do-with-run
-  "Run `thunk` synchronously with a deadline, or return an unacquired result while this app-db/engine is busy locally.
-  The local slot stays occupied until the worker actually exits, even if its lease expires."
+  "Run `thunk` synchronously with a deadline and return its result.
+  Return `{:acquired? false}` if this process is already running a rebuild for the same application database and engine.
+  The local slot stays occupied until `thunk` returns or throws, including any cleanup it performs."
   [identity thunk]
   (if (locking active-runs
         (when-not (contains? @active-runs identity)

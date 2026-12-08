@@ -578,14 +578,6 @@
       (recur true))))
 
 (defn- do-with-lease-impl
-  "Acquire `coordinate`, run `thunk` with a heartbeat, and release afterward.
-
-  By default a busy caller retries every second without holding a connection, for up to five seconds, then
-  gives up with `{:acquired? false}`.
-  Pass `{:wait? false}` for a single attempt within the same budget.
-  The budget covers restore and database lock waits. MySQL and MariaDB lock waits have one-second granularity.
-  Connection checkout and network limits come from the app DB configuration.
-  Options can override the timings in [[default-timings]]."
   ([coordinate thunk]
    (do-with-lease-impl coordinate thunk {}))
   ([coordinate thunk opts]
@@ -632,9 +624,16 @@
        {:acquired? false}))))
 
 (defn do-with-lease
-  "Acquire `coordinate`, run `thunk` synchronously with a heartbeat and deadline, and release afterward.
-  A busy caller retries briefly unless `:wait?` is false. Local overlap returns `{:acquired? false}` immediately.
-  Other options override the lease timings in [[default-timings]]."
+  "Acquire the lease for `coordinate` and run `thunk` synchronously with a heartbeat and deadline.
+  Return `{:acquired? true, :result value}` on success.
+  Stop the heartbeat before attempting to release the lease.
+  A busy lease retries every second for up to five seconds by default.
+  Use `:wait? false` for one attempt, or override the timings in [[default-timings]].
+  The budget covers restore and database lock waits. MySQL and MariaDB lock waits have one-second granularity.
+  Connection checkout and network limits come from the app DB configuration.
+  Return `{:acquired? false}` when acquisition fails due to contention.
+  A rebuild already running in this process for the same application database and engine rejects overlap immediately.
+  Throw when attempting to acquire the database lease inside an application database transaction."
   ([coordinate thunk]
    (do-with-lease coordinate thunk {}))
   ([coordinate thunk options]
