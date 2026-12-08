@@ -173,6 +173,8 @@ export type MetabotChainStep =
       id: string;
       name: string;
       title?: string;
+      // the tool call's input as a JSON string, as on the tool_call part
+      args?: string;
       searchResults?: MetabotSearchResults;
       status: "started" | "ended" | "errored";
     };
