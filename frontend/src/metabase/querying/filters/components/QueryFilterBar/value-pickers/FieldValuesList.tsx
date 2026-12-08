@@ -23,15 +23,27 @@ const PickerMessage = ({ children }: { children: string }) => (
   </Text>
 );
 
-const PickerError = () => (
-  <PickerMessage>{t`An error occurred.`}</PickerMessage>
-);
-
 const PickerLoader = () => (
   <Center w="20rem" h="2.5rem">
     <Loader size="sm" />
   </Center>
 );
+
+const FreeTextMessage = ({
+  query,
+  fallback,
+}: {
+  query: string;
+  fallback?: string;
+}) => {
+  const text = query.trim();
+  if (text !== "") {
+    return <PickerMessage>{t`Press Enter to use “${text}”`}</PickerMessage>;
+  } else if (fallback) {
+    return <PickerMessage>{fallback}</PickerMessage>;
+  }
+  return null;
+};
 
 type FieldValuesListProps = ValuePickerProps & {
   fieldId: FieldId;
@@ -56,7 +68,9 @@ export const FieldValuesList = ({
   if (isLoading) {
     return <PickerLoader />;
   } else if (isError) {
-    return <PickerError />;
+    return (
+      <FreeTextMessage query={props.query} fallback={t`An error occurred.`} />
+    );
   } else if (fieldData && canShowListPicker(fieldData)) {
     return <ValueList {...props} values={fieldValues} allowSelectAll />;
   } else if (canShowSearchPicker(canListValues, canSearchValues, fieldData)) {
@@ -68,7 +82,7 @@ export const FieldValuesList = ({
       />
     );
   }
-  return null;
+  return <FreeTextMessage query={props.query} />;
 };
 
 type SearchValueListProps = ValuePickerProps & {
@@ -101,7 +115,7 @@ const SearchValueList = ({
   const hasInitialValues = initialValues.length > 0;
 
   if (isError) {
-    return <PickerError />;
+    return <FreeTextMessage query={query} fallback={t`An error occurred.`} />;
   } else if (
     !hasInitialValues &&
     parts.values.length === 0 &&
@@ -145,6 +159,7 @@ const ValueList = ({
     query={query}
     keys={keys}
     allowSelectAll={allowSelectAll}
+    emptyMessage={<FreeTextMessage query={query} />}
     onChange={(newValues) =>
       onChange({ values: newValues, shouldCommit: false })
     }

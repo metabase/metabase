@@ -53,6 +53,10 @@ export function setupFieldValuesEndpoint(fieldValues: GetFieldValuesResponse) {
   );
 }
 
+export function setupFieldValuesErrorEndpoint(fieldId: FieldId) {
+  fetchMock.get(`path:/api/field/${fieldId}/values`, { status: 500 });
+}
+
 export function setupRemappedFieldValueEndpoint(
   fieldId: FieldId,
   remappedFieldId: FieldId,

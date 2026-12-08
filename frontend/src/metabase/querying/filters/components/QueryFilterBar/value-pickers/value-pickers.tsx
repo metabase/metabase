@@ -39,9 +39,6 @@ const getValuePickerType = (
 
   const canListValues = canListFieldValues(fieldInfo);
   const canSearchValues = canSearchFieldValues(fieldInfo);
-  if (!canListValues && !canSearchValues) {
-    return null;
-  }
   if (searchFieldId != null && fieldId !== searchFieldId) {
     // FIXME: Unimplemented (remapped values)
     return null;

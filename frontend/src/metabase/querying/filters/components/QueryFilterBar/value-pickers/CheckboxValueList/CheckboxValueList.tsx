@@ -1,4 +1,10 @@
-import { type Ref, useEffect, useImperativeHandle, useState } from "react";
+import {
+  type ReactNode,
+  type Ref,
+  useEffect,
+  useImperativeHandle,
+  useState,
+} from "react";
 import { match } from "ts-pattern";
 import { t } from "ttag";
 
@@ -21,6 +27,7 @@ type CheckboxValueListProps = {
   /** key handler routed from the input */
   keys: Ref<(event: KeyboardEvent) => boolean>;
   allowSelectAll: boolean;
+  emptyMessage: ReactNode;
   onChange: (values: string[]) => void;
 };
 
@@ -67,6 +74,7 @@ export const CheckboxValueList = ({
   query,
   keys,
   allowSelectAll,
+  emptyMessage,
   onChange,
 }: CheckboxValueListProps) => {
   const store = useCombobox();
@@ -113,11 +121,7 @@ export const CheckboxValueList = ({
   });
 
   if (!hasItems) {
-    return (
-      <Text w={LIST_WIDTH} c="text-secondary" px="lg" py="lg">
-        {t`Press Enter to use “${query.trim()}”`}
-      </Text>
-    );
+    return emptyMessage;
   }
 
   return (

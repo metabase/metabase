@@ -35,6 +35,7 @@ const setup = ({
       keys={keys}
       onChange={onChange}
       allowSelectAll
+      emptyMessage={`No match for ${props.query.trim()}`}
     />
   );
   const { rerender } = renderWithProviders(renderList(initialProps));
@@ -99,11 +100,11 @@ describe("CheckboxValueList", () => {
     expect(getOptionLabels()).toEqual(["Apple"]);
   });
 
-  it("offers the typed text when no option matches", () => {
+  it("shows the empty message when no option matches", () => {
     setup({ query: " xyz " });
 
     expect(screen.queryByRole("option")).not.toBeInTheDocument();
-    expect(screen.getByText("Press Enter to use “xyz”")).toBeInTheDocument();
+    expect(screen.getByText("No match for xyz")).toBeInTheDocument();
   });
 
   it("puts the initially selected values first", () => {

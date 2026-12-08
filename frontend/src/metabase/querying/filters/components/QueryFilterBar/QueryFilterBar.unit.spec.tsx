@@ -13,6 +13,7 @@ import {
   setupDatabaseEndpoints,
   setupFieldSearchValuesEndpoint,
   setupFieldValuesEndpoint,
+  setupFieldValuesErrorEndpoint,
 } from "__support__/server-mocks";
 import {
   act,
@@ -355,6 +356,37 @@ describe("QueryFilterBar", () => {
       await userEvent.keyboard("{Enter}");
 
       expect(getFilterValues(getNewQuery())).toEqual([["Nolan Inc"]]);
+    });
+
+    it("offers the typed text for a column without values to list or search", async () => {
+      const { getNewQuery } = await setup();
+      await goToValues("password", "Is");
+
+      expect(screen.queryByText(/^Press Enter/)).not.toBeInTheDocument();
+
+      await typeText("secret");
+
+      expect(
+        await screen.findByText("Press Enter to use “secret”"),
+      ).toBeInTheDocument();
+      await userEvent.keyboard("{Enter}");
+      expect(getFilterValues(getNewQuery())).toEqual([["secret"]]);
+    });
+
+    it("offers the typed text when the values fail to load", async () => {
+      setupFieldValuesErrorEndpoint(PRODUCTS.VENDOR);
+      const { getNewQuery } = await setup();
+      await goToValues("vendor", "Is");
+
+      expect(await screen.findByText("An error occurred.")).toBeInTheDocument();
+
+      await typeText("Acme");
+
+      expect(
+        await screen.findByText("Press Enter to use “Acme”"),
+      ).toBeInTheDocument();
+      await userEvent.keyboard("{Enter}");
+      expect(getFilterValues(getNewQuery())).toEqual([["Acme"]]);
     });
   });
 });
