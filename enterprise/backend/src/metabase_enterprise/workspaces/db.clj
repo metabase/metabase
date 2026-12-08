@@ -300,6 +300,19 @@
   []
   (t2/select :model/WorkspaceInstanceDatabase {:order-by [[:database_id :asc]]}))
 
+(mu/defn output-schemas-of-other-worktrees :- [:maybe [:set [:tuple ::lib.schema.id/database :string]]]
+  "The `[database-id output-schema]` pairs of the WorkspaceInstanceDatabases of the Databases with `database-ids` in
+  every remote sync worktree but the one this thread works in, or nil when there are none."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (let [worktree-id (app-db/worktree-id)]
+    (app-db/with-all-worktrees-scope
+      (app-db/select-batched-set
+       #(t2/select-fn-set (juxt :database_id :output_schema)
+                          [:model/WorkspaceInstanceDatabase :database_id :output_schema]
+                          :database_id [:in %]
+                          :worktree_id [:not= worktree-id])
+       database-ids))))
+
 (mu/defn insert-worktree-workspace-databases!
   "Insert `rows` in the remote sync worktree this thread works in."
   [rows :- [:sequential {:min 1} ::workspace-instance-database.create]]

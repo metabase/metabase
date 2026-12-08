@@ -123,6 +123,29 @@
                           {:databases [{:database_id (mt/id) :schema "ws_main" :details (guest-details)}]})
     (is (false? (ws.settings/workspaces-enabled)))))
 
+(deftest post-current-refuses-a-schema-in-use-test
+  (worktree.tu/with-worktree [tree-a]
+    (worktree.tu/with-worktree [tree-b]
+      (own-workspace! tree-a "ws_a" (guest-details))
+      (ws/set-instance-workspace! {(mt/id) "ws_main"})
+      (let [post (fn [worktree-id status databases]
+                   (mt/user-http-request :crowberto :post status "ee/workspace-instance/current"
+                                         (worktree.tu/worktree-request-options worktree-id)
+                                         {:databases databases}))
+            one  (fn [schema] [{:database_id (mt/id) :schema schema :details (guest-details)}])]
+        (testing "POST in a worktree refuses a schema that another worktree writes to for the database"
+          (is (re-find #"schema ws_a " (post tree-b 400 (one "ws_a"))))
+          (is (re-find #"schema ws_a " (post tree-b 400 (one " ws_a ")))))
+        (testing "and the schema that the instance's own workspace writes to for the database"
+          (is (re-find #"schema ws_main " (post tree-b 400 (one "ws_main")))))
+        (testing "and leaves the worktree with no workspace"
+          (is (nil? (mdb/with-worktree-scope tree-b (ws/instance-workspace)))))
+        (testing "a worktree keeps its own schema, and another worktree takes a free one"
+          (post tree-a 200 (one "ws_a"))
+          (post tree-b 200 (one "ws_b")))
+        (testing "POST refuses a database named twice"
+          (post tree-b 400 (into (one "ws_b") (one "ws_b_2"))))))))
+
 (deftest post-current-tests-the-connection-test
   (worktree.tu/with-worktree [worktree-id]
     (let [opts (worktree.tu/worktree-request-options worktree-id)]

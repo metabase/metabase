@@ -283,8 +283,9 @@
   "Make the remote sync worktree this thread works in, which must not be the default one, a workspace of its own for
    each of `databases`, and for no other Database: it connects to one with those details in place of the Database's
    own, and its transforms on it write to that output schema. Throws a 400, and changes nothing, in the default
-   worktree, for an unknown database id, for details that do not connect, and when this instance manages workspaces.
-   Trims each schema. Deletes the worktree's remappings of each database whose schema changes or that leaves the
+   worktree, for an unknown database id, for a database named twice, for a schema that another worktree or the
+   instance's own workspace writes to for the database, for details that do not connect, and when this instance
+   manages workspaces. Trims each schema. Deletes the worktree's remappings of each database whose schema changes or that leaves the
    workspace, since they name copies in a schema the worktree no longer writes to."
   [databases :- [:sequential ::worktree-workspace-database]]
   (when-not (app-db/non-default-worktree?)
@@ -297,6 +298,20 @@
     (when-let [unknown (seq (remove known (map :database_id databases)))]
       (throw (ex-info (str "Unknown database ids: " (pr-str (vec unknown)))
                       {:status-code 400 :database_ids (vec unknown)})))
+    (when-let [repeated (seq (keep (fn [[id n]] (when (> n 1) id)) (frequencies (map :database_id databases))))]
+      (throw (ex-info (str "Database ids named more than once: " (pr-str (vec repeated)))
+                      {:status-code 400 :database_ids (vec repeated)})))
+    ;; two workspaces that write to one schema would replace each other's copies and read each other's rows
+    (let [taken (into (or (ws.db/output-schemas-of-other-worktrees (mapv :database_id databases)) #{})
+                      (keep (fn [[id database]]
+                              (when-let [schema (database-workspace-schema database)]
+                                [id schema])))
+                      known)]
+      (doseq [{:keys [database_id schema]} databases
+              :let [schema (str/trim schema)]
+              :when (contains? taken [database_id schema])]
+        (throw (ex-info (tru "Another workspace already writes to schema {0} of database {1}." schema database_id)
+                        {:status-code 400 :database_id database_id :schema schema}))))
     (doseq [{:keys [database_id details]} databases]
       (check-worktree-details-connect! (known database_id) details)))
   (let [rows     (mapv (fn [{:keys [database_id schema details]}]
