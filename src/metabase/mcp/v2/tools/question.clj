@@ -94,7 +94,7 @@
   [query template_tags]
   (if (empty? template_tags)
     query
-    (let [extracted        (get-in query [:stages 0 :template-tags])
+    (let [extracted        (lib/template-tags query)
           existing-by-name (u/index-by :name extracted)]
       (doseq [tag-name (keys template_tags)]
         (when-not (contains? existing-by-name (name tag-name))
@@ -457,6 +457,44 @@
                                   "it — archive and move are separate operations.")])))
             (assoc updates :archived false :archived_directly false)))))
 
+(defn- check-field-filters-bare!
+  "Throw a teaching error when the SQL of native `query` compares a field filter it keeps from the stored query, named in `kept`, as a value."
+  [query kept]
+  (let [sql (lib/raw-native-query query)]
+    (doseq [tag-name kept
+            :when (re-find (re-pattern (str "(?i)(?:[=<>]|\\bin\\s*\\(|\\blike)\\s*\\{\\{\\s*"
+                                            (java.util.regex.Pattern/quote tag-name)
+                                            "\\s*\\}\\}"))
+                           sql)]
+      (common/throw-teaching-error
+       (message/msg [(str "Template tag %s is a field filter, which expands to a whole condition, so write it bare "
+                          "(WHERE %s), or pass template_tags with a raw variable type for it.")
+                     "%s"]
+                    tag-name (str "{{" tag-name "}}") skills/template-tag-contract)))))
+
+(defn- keep-stored-template-tags
+  "Give each tag of native `query` that `template_tags` does not configure the settings of the `stored-query` tag with the same name."
+  [query stored-query template_tags]
+  (let [configured (into #{}
+                         (keep (fn [[tag-name tag]]
+                                 (when-not (contains? reference-tag-types (:type tag))
+                                   (name tag-name))))
+                         template_tags)
+        stored     (u/index-by :name (lib/template-tags stored-query))
+        tags       (mapv (fn [{tag-name :name :as tag}]
+                           (if-let [stored-tag (get stored tag-name)]
+                             (if (contains? configured tag-name)
+                               (assoc tag :id (:id stored-tag))
+                               stored-tag)
+                             tag))
+                         (lib/template-tags query))]
+    (check-field-filters-bare! query (into []
+                                           (comp (filter #(= :dimension (:type %)))
+                                                 (map :name)
+                                                 (remove configured))
+                                           tags))
+    (lib/with-template-tags query tags)))
+
 (defn- update!
   "Write-check the existing card, patch only the caller-supplied fields (archiving/restoring via
    `archived`; moving into a dashboard via `dashboard_id`, which forces the card's collection to
@@ -485,6 +523,12 @@
         dashboard-id (:dashboard-id dashboard)
         new-query    (when (or (:query_handle args) (:query args) (:native args))
                        (resolve-query-source args session-id token-scopes))
+        new-query    (if (and (or (:native args) (:query_handle args))
+                              (lib/native-only-query? new-query)
+                              (lib/native-only-query? (:dataset_query card-before))
+                              (= (lib/database-id (:dataset_query card-before)) (lib/database-id new-query)))
+                       (keep-stored-template-tags new-query (:dataset_query card-before) (:template_tags (:native args)))
+                       new-query)
         raw-updates  (cond-> {}
                        (contains? args :name)                   (assoc :name name)
                        (contains? args :description)            (assoc :description description)
