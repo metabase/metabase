@@ -40,6 +40,7 @@
                           #'doctor.logs/read-logs-tool
                           #'doctor.notification/notification-channels-tool
                           #'doctor.notification/notification-sends-tool
+                          #'doctor.notification/alerts-and-subscriptions-tool
                           #'metabot.tools/read-resource-tool
                           #'doctor-search-tool
                           #'doctor.tools.docs/search-docs-tool
