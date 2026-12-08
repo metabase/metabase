@@ -535,9 +535,9 @@
           (cleanup! [handle]))))))
 
 ;; halt! is only called in these tests with dependencies it refuses: a halt stops every component this test JVM has
-;; started, such as the test web server, which later tests need. It is only (dependency-graph), (begin-halt!) and
-;; (stop-all! (halt-order)), and these tests drive each part on throwaway components, reopening afterwards, so a
-;; regression in any of them fails here.
+;; started, such as the test web server, which later tests need. It is only (dependency-graph),
+;; (begin-halt! timeout-ms) and (stop-all! (halt-order)), and these tests drive each part on throwaway components,
+;; reopening afterwards, so a regression in any of them fails here.
 (deftest ^:synchronized halt-order-test
   (testing "halt stops components in reverse start order, and failing stops do not stop the rest and are all reported"
     (let [stopped (atom [])
