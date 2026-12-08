@@ -1,12 +1,10 @@
 import { isLibraryRootOrSubCollection } from "metabase/common/collections/utils";
 import type { NavbarCollection } from "metabase/nav/types";
-import type { CollectionId, CollectionItemModel } from "metabase-types/api";
+import type { CollectionId } from "metabase-types/api";
+
+import { hasContentModel } from "../utils";
 
 import type { CollectionTreeSelection } from "./types";
-
-function hasContentModel(models: CollectionItemModel[] = []): boolean {
-  return models.some((model) => model !== "collection");
-}
 
 export function isVisibleCollection(collection: NavbarCollection): boolean {
   return (
@@ -24,30 +22,34 @@ export function hasChildCollections(collection: NavbarCollection): boolean {
 
 export function isCollectionOnSelectedPath(
   collection: NavbarCollection,
-  selection: CollectionTreeSelection,
+  treeSelection: CollectionTreeSelection,
 ): boolean {
   return (
-    collection.id === selection.selectedId ||
-    selection.ancestorIds.includes(collection.id) ||
+    collection.id === treeSelection.selectedId ||
+    treeSelection.ancestorIds.includes(collection.id) ||
     (collection.children ?? []).some((child) =>
-      isCollectionOnSelectedPath(child, selection),
+      isCollectionOnSelectedPath(child, treeSelection),
     )
   );
 }
 
 export function getSelectedPathIds(
   collections: NavbarCollection[],
-  selection: CollectionTreeSelection,
+  treeSelection: CollectionTreeSelection,
 ): CollectionId[] {
   const literalPathIds = collections.flatMap((collection) => [
-    ...(isCollectionOnSelectedPath(collection, selection)
+    ...(isCollectionOnSelectedPath(collection, treeSelection)
       ? [collection.id]
       : []),
-    ...getSelectedPathIds(collection.children ?? [], selection),
+    ...getSelectedPathIds(collection.children ?? [], treeSelection),
   ]);
-  return selection.selectedId != null
-    ? [selection.selectedId, ...selection.ancestorIds, ...literalPathIds]
-    : [...selection.ancestorIds, ...literalPathIds];
+  return treeSelection.selectedId != null
+    ? [
+        treeSelection.selectedId,
+        ...treeSelection.ancestorIds,
+        ...literalPathIds,
+      ]
+    : [...treeSelection.ancestorIds, ...literalPathIds];
 }
 
 export function getAncestorIds(
