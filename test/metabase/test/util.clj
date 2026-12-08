@@ -454,6 +454,14 @@
        :inputs       []
        :expectations []}))
 
+   :model/MeasureTest
+   (fn [_]
+     (default-timestamped
+      {:creator_id   (rasta-id)
+       :name         (str "Test Measure Test " (u/generate-nano-id))
+       :inputs       []
+       :expectations []}))
+
    :model/TestFixture
    (fn [_]
      (default-timestamped

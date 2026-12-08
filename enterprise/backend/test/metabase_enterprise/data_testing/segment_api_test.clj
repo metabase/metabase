@@ -129,7 +129,7 @@
                    :model/SegmentTest {test-id :id}    {:segment_id   segment-id
                                                         :inputs       data-testing.test-util/google-segment-inputs
                                                         :expectations data-testing.test-util/google-segment-expectations}]
-      (data-testing.test-util/empty-segment-definition! segment-id)
+      (data-testing.test-util/empty-definition! :model/Segment segment-id)
       (let [tests  #(t2/select :model/SegmentTest :segment_id segment-id)
             runs   #(t2/count :model/DataTestRun :test_type "segment" :test_id test-id)
             before (tests)]
