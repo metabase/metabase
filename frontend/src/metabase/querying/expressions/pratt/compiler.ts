@@ -256,7 +256,10 @@ function compileFunctionCall(node: Node, ctx: Context): Lib.ExpressionParts {
       args.pop();
       options["case-sensitive"] = false;
     }
-    if (last === "discrete") {
+    // only these two clauses take the option; in a string filter, "discrete" is a search term
+    const hasPercentileType =
+      operator === "median" || operator === "percentile";
+    if (hasPercentileType && last === "discrete") {
       args.pop();
       options["percentile-type"] = "discrete";
     }

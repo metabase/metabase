@@ -590,7 +590,9 @@
   (sql.qp/->honeysql driver [::sql.qp/cast {} expr "string"]))
 
 ;; `:hive-like` compiles percentiles to `percentile(x, p)`, which interpolates. Databricks Runtime 11.3+ also has the
-;; SQL-standard `percentile_disc`, which returns an actual value from the column.
+;; SQL-standard `percentile_disc`, which returns an actual value from the column. It returns that value as a DOUBLE,
+;; whatever the type of the column, so a BIGINT above 2^53 or a DECIMAL with more than about 15 significant digits
+;; comes back rounded.
 (defmethod sql.qp/->honeysql [:databricks :percentile]
   [driver [_ _opts field p :as clause]]
   (case (lib/percentile-type clause)

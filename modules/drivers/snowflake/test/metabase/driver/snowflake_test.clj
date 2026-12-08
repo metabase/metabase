@@ -25,6 +25,7 @@
    [metabase.driver.sql-jdbc.sync.interface :as sql-jdbc.sync.interface]
    [metabase.driver.sql.parameters.substitution :as sql.params.substitution]
    [metabase.driver.sql.query-processor :as sql.qp]
+   [metabase.driver.sql.query-processor-test-util :as sql.qp-test-util]
    [metabase.driver.util :as driver.u]
    [metabase.events.core :as events]
    [metabase.lib.core :as lib]
@@ -2290,15 +2291,9 @@
           (is (str/includes? (compile! filter-clause) expected)))))))
 
 (deftest discrete-percentile-test
-  ;; no Snowflake warehouse needed -- this only compiles the query -- but the QP pipeline reads the app DB
-  (mt/initialize-if-needed! :db)
-  (let [mp                  (lib.tu/merged-mock-metadata-provider
-                             meta/metadata-provider
-                             {:database {:engine :snowflake, :details {:db "test-data"}}})
-        price               (lib.metadata/field mp (meta/id :venues :price))
-        compile-aggregation (fn [aggregation]
-                              (:query (qp.compile/compile (-> (lib/query mp (lib.metadata/table mp (meta/id :venues)))
-                                                              (lib/aggregate aggregation)))))
+  (let [price               (meta/field-metadata :venues :price)
+        compile-aggregation (partial sql.qp-test-util/compile-venues-aggregation
+                                     {:engine :snowflake, :details {:db "test-data"}})
         discrete            #(lib/update-options % assoc :percentile-type :discrete)]
     (are [aggregation expected] (str/includes? (compile-aggregation aggregation) expected)
       (discrete (lib/percentile price 0.9)) "PERCENTILE_DISC(0.9) within group (order by \"PUBLIC\".\"VENUES\".\"PRICE\")"

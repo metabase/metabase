@@ -306,14 +306,24 @@
   (dissoc ((get-method lib.metadata.calculation/metadata-method ::aggregation) query stage-number clause)
           :semantic-type))
 
-;; a continuous percentile interpolates, so the result is not a value of the column and the semantic type does not
-;; carry over; a discrete percentile (`:percentile-type :discrete` in the options) returns an actual value of the
-;; column, so it keeps the semantic type like `:min`.
+(mu/defn percentile-type :- ::lib.schema.aggregation/percentile-options.percentile-type
+  "The percentile type of a `:percentile` or `:median` `clause`: `:discrete`, or `:continuous` when the option is
+  absent. This does not look at the driver: the QP rejects a `:discrete` clause before compilation when the driver
+  does not support `:percentile-aggregations/discrete`."
+  [clause :- [:or :mbql.clause/percentile :mbql.clause/median]]
+  (get (lib.options/options clause) :percentile-type :continuous))
+
+(lib.hierarchy/derive :percentile ::aggregation)
+
+;; A continuous `:percentile` drops the semantic type, as it did before the `:percentile-type` option existed. A
+;; discrete `:percentile` returns an actual value of the column, so it keeps the semantic type, like `:min`. `:median`
+;; is not handled here: it keeps the semantic type whatever its percentile type.
 (defmethod lib.metadata.calculation/metadata-method :percentile
-  [query stage-number [_tag opts :as clause]]
-  (if (= (:percentile-type opts) :discrete)
-    ((get-method lib.metadata.calculation/metadata-method ::aggregation) query stage-number clause)
-    ((get-method lib.metadata.calculation/metadata-method ::no-semantic-type) query stage-number clause)))
+  [query stage-number clause]
+  (let [parent (case (percentile-type clause)
+                 :discrete   ::aggregation
+                 :continuous ::no-semantic-type)]
+    ((get-method lib.metadata.calculation/metadata-method parent) query stage-number clause)))
 
 ;;; we don't currently have sophisticated logic for generating nice display names for filter clauses.
 ;;;
@@ -510,16 +520,27 @@
     column                :- :metabase.lib.common/op-arg]
    (lib.options/ensure-uuid [(:short aggregation-operator) {} (lib.common/->op-arg column)])))
 
+(mu/defn- discrete-percentile? :- :boolean
+  [clause :- ::lib.schema.aggregation/aggregation]
+  (boolean (and (lib.util/clause-of-type? clause #{:median :percentile})
+                (= (percentile-type clause) :discrete))))
+
 (mu/defn selected-aggregation-operators :- [:maybe [:sequential ::selected-operator-with-columns]]
-  "Mark the operator and the column (if any) in `agg-operators` selected by `agg-clause`."
+  "Mark the operator and the column (if any) in `agg-operators` selected by `agg-clause`. No operator is marked for a
+  discrete `:median`, because [[aggregation-clause]] cannot rebuild one from an operator."
   [agg-operators :- [:maybe [:sequential ::operator-with-columns]]
    agg-clause    :- ::lib.schema.aggregation/aggregation]
   (when (seq agg-operators)
-    (let [[op _ agg-col] agg-clause
-          agg-temporal-unit (-> agg-col lib.options/options :temporal-unit)]
+    (let [[op _ agg-col]    agg-clause
+          agg-temporal-unit (-> agg-col lib.options/options :temporal-unit)
+          ;; [[aggregation-clause]] builds a clause with empty options, so picking a column for the `:median`
+          ;; operator would turn a discrete median into a continuous one. With no operator selected, the FE edits
+          ;; the clause as a custom expression instead.
+          selected-op       (when-not (discrete-percentile? agg-clause)
+                              op)]
       (mapv (fn [agg-op]
               (cond-> agg-op
-                (= (:short agg-op) op)
+                (= (:short agg-op) selected-op)
                 (-> (assoc :selected? true)
                     (m/update-existing
                      :columns
@@ -602,9 +623,3 @@
       (lib.remove-replace/remove-clause query stage-number ag))
     query
     (aggregations query stage-number))))
-
-(mu/defn percentile-type :- ::lib.schema.aggregation/percentile-options.percentile-type
-  "Whether this `:percentile` or `:median` `clause` should use `:continuous` or `:discrete` percentiles (if the driver
-  supports `:percentile-aggregations/discrete`)."
-  [clause :- [:or :mbql.clause/percentile :mbql.clause/median]]
-  (get (lib.options/options clause) :percentile-type :continuous))

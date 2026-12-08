@@ -38,9 +38,22 @@
   (testing `::h2x/percentile-disc
     (is (= ["PERCENTILE_DISC(0.9) within group (order by a)"]
            (sql/format-expr [::h2x/percentile-disc :a 0.9]))))
+  (testing `::h2x/percentile-within-group
+    (is (= ["APPROXIMATE PERCENTILE_DISC(0.9) within group (order by a)"]
+           (sql/format-expr [::h2x/percentile-within-group "APPROXIMATE PERCENTILE_DISC" :a 0.9])))
+    (testing "the function name goes into the SQL as it is, so only words are allowed"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid function name"
+                            (sql/format-expr [::h2x/percentile-within-group "PERCENTILE_DISC(1); --" :a 0.9])))))
   (testing `::h2x/at-time-zone
     (is (= ["(a AT TIME ZONE 'US/Pacific')"]
            (sql/format-expr [::h2x/at-time-zone :a "US/Pacific"])))))
+
+(deftest ^:parallel percentile-params-in-sql-order-test
+  (testing "the percentile's parameters come before the ORDER BY expression's, as in the SQL"
+    (is (= ["PERCENTILE_CONT(? / ?) within group (order by a + ?)" 1 2 3]
+           (sql/format-expr [::h2x/percentile-cont [:+ :a 3] [:/ 1 2]])))
+    (is (= ["PERCENTILE_DISC(? / ?) within group (order by a + ?)" 1 2 3]
+           (sql/format-expr [::h2x/percentile-disc [:+ :a 3] [:/ 1 2]])))))
 
 (deftest ^:parallel postgres-interval-test
   (testing `::h2x/postgres-interval

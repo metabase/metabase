@@ -560,8 +560,9 @@
    (lib.aggregation/aggregation-column a-query stage-number aggregation-clause)))
 
 (mu/defn percentile-type :- ::lib.schema.aggregation/percentile-options.percentile-type
-  "Whether this `:percentile` or `:median` `clause` should use `:continuous` or `:discrete` percentiles (if the driver
-  supports `:percentile-aggregations/discrete`).
+  "The percentile type of a `:percentile` or `:median` `clause`: `:discrete`, or `:continuous` when the option is
+  absent. This does not look at the driver: the QP rejects a `:discrete` clause before compilation when the driver
+  does not support `:percentile-aggregations/discrete`.
 
   **Code Health:** Healthy."
   [clause :- [:or :mbql.clause/percentile :mbql.clause/median]]

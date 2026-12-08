@@ -11,6 +11,7 @@
    [metabase.driver.bigquery-cloud-sdk.query-processor :as bigquery.qp]
    [metabase.driver.bigquery-cloud-sdk.query-processor-test.reconciliation-test-util :as bigquery.qp.reconciliation-tu]
    [metabase.driver.sql.query-processor :as sql.qp]
+   [metabase.driver.sql.query-processor-test-util :as sql.qp-test-util]
    [metabase.lib.core :as lib]
    [metabase.lib.expression :as lib.expression]
    [metabase.lib.metadata :as lib.metadata]
@@ -1239,17 +1240,11 @@
                    (update :query #(str/split-lines (driver/prettify-native-form :bigquery-cloud-sdk %))))))))))
 
 (deftest discrete-percentile-test
-  ;; no BigQuery project needed -- this only compiles the query -- but the QP pipeline reads the app DB
-  (mt/initialize-if-needed! :db)
   (testing "APPROX_QUANTILES already returns actual column values, so discrete and continuous percentiles compile the same"
-    (let [mp                  (lib.tu/merged-mock-metadata-provider
-                               meta/metadata-provider
-                               {:database {:engine  :bigquery-cloud-sdk
-                                           :details {:project-id-from-credentials "test-project"}}})
-          price               (lib.metadata/field mp (meta/id :venues :price))
-          compile-aggregation (fn [aggregation]
-                                (:query (qp.compile/compile (-> (lib/query mp (lib.metadata/table mp (meta/id :venues)))
-                                                                (lib/aggregate aggregation)))))
+    (let [price               (meta/field-metadata :venues :price)
+          compile-aggregation (partial sql.qp-test-util/compile-venues-aggregation
+                                       {:engine  :bigquery-cloud-sdk
+                                        :details {:project-id-from-credentials "test-project"}})
           discrete            #(lib/update-options % assoc :percentile-type :discrete)]
       (are [aggregation expected] (str/includes? (compile-aggregation aggregation) expected)
         (discrete (lib/percentile price 0.9)) "APPROX_QUANTILES(`PUBLIC.VENUES`.`PRICE`, 10)[OFFSET(9)]"

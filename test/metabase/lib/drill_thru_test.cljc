@@ -1182,3 +1182,23 @@
       (is (= input (-> input
                        lib.drill-thru.common/js->drill-value
                        lib.drill-thru.common/drill-value->js))))))
+
+(deftest ^:parallel aggregation-of-fk-column-gets-no-fk-drills-test
+  (testing "an aggregation of an FK column keeps :type/FK, but it has no FK target and its cells get no FK drills"
+    (let [user-id  (meta/field-metadata :orders :user-id)
+          discrete #(lib/update-options % assoc :percentile-type :discrete)]
+      (doseq [aggregation [(lib/min user-id)
+                           (lib/max user-id)
+                           (lib/avg user-id)
+                           (lib/median user-id)
+                           (discrete (lib/median user-id))
+                           (discrete (lib/percentile user-id 0.9))]]
+        (testing (first aggregation)
+          (let [query   (lib/aggregate orders-query aggregation)
+                column  (last (lib/returned-columns query))
+                context (basic-context column 1)]
+            (is (=? {:semantic-type      :type/FK
+                     :fk-target-field-id (symbol "nil #_\"key is not present.\"")}
+                    column))
+            (is (= [:drill-thru/pivot :drill-thru/underlying-records]
+                   (mapv :type (lib/available-drill-thrus query -1 (assoc context :row [context])))))))))))

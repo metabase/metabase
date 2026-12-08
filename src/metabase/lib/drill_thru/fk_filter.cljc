@@ -9,6 +9,8 @@
 
   - Selected column is `type/FK`
 
+  - Selected column is not an aggregation
+
   - Structured (MBQL) query
 
   - Return `columnName` and `tableName` for the FK column. On the FE we strip `ID` suffix and turn `Product ID` into
@@ -31,6 +33,7 @@
    [metabase.lib.schema.drill-thru :as lib.schema.drill-thru]
    [metabase.lib.stage :as lib.stage]
    [metabase.lib.types.isa :as lib.types.isa]
+   [metabase.lib.underlying :as lib.underlying]
    [metabase.lib.util :as lib.util]
    [metabase.util.malli :as mu]
    [metabase.util.performance :refer [select-keys]]))
@@ -49,7 +52,10 @@
              (some? value)
              (lib.drill-thru.common/mbql-stage? query stage-number)
              (not (lib.types.isa/primary-key? column))
-             (lib.types.isa/foreign-key? column))
+             (lib.types.isa/foreign-key? column)
+             ;; An aggregation of an FK column, like `min(USER_ID)`, keeps the semantic type. A filter on it would
+             ;; filter the aggregated rows, not find the rows of this table that have one foreign key value.
+             (not (lib.underlying/aggregation-sourced? query column)))
     (let [filter-expr (if (= value :null)
                         (lib.options/ensure-uuid (lib.filter/is-null column-ref))
                         (lib.options/ensure-uuid (lib.filter/= column-ref value)))]

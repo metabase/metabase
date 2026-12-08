@@ -210,6 +210,12 @@
   [_driver _feature _db]
   true)
 
+;; DuckDB has the standard `PERCENTILE_DISC(p) WITHIN GROUP (ORDER BY x)`, so the SQL the Postgres driver compiles for
+;; a discrete percentile runs as it is. Declared here so that the support does not depend on what the parent declares.
+(defmethod driver/database-supports? [:motherduck :percentile-aggregations/discrete]
+  [_driver _feature _db]
+  true)
+
 ;; `:atomic-renames` and `:rename` are inherited from Postgres. SQL transforms don't need them, since they check
 ;; `:create-or-replace-table` first, but Python transforms do: they load into a new table and swap it in with
 ;; [[driver/rename-tables!*]]. Without renames they drop the target and recreate it, so readers find it missing and

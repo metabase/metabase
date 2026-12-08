@@ -13,6 +13,7 @@
    [metabase.driver.sql-jdbc.sync.describe-table :as sql-jdbc.describe-table]
    [metabase.driver.sql-jdbc.sync.interface :as sql-jdbc.sync]
    [metabase.driver.sql.query-processor :as sql.qp]
+   [metabase.driver.sql.query-processor-test-util :as sql.qp-test-util]
    [metabase.driver.sync :as driver.s]
    [metabase.driver.util :as driver.u]
    [metabase.lib.core :as lib]
@@ -20,7 +21,6 @@
    [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
    [metabase.plugins.jdbc-proxy :as jdbc-proxy]
-   [metabase.query-processor.compile :as qp.compile]
    ;; binds mock metadata providers via the ambient store, which the code under test reads
    ^{:clj-kondo/ignore [:deprecated-namespace]} [metabase.query-processor.store :as qp.store]
    [metabase.query-processor.test :as qp]
@@ -1332,22 +1332,43 @@
           (try-execute! admin-spec (format "DROP SCHEMA IF EXISTS \"%s\" CASCADE" schema)))))))
 
 (deftest discrete-percentile-test
-  ;; no Redshift cluster needed -- this only compiles the query -- but the QP pipeline reads the app DB
-  (mt/initialize-if-needed! :db)
-  (let [mp                  (lib.tu/merged-mock-metadata-provider meta/metadata-provider {:database {:engine :redshift}})
-        price               (lib.metadata/field mp (meta/id :venues :price))
-        compile-aggregation (fn [aggregation]
-                              (:query (qp.compile/compile (-> (lib/query mp (lib.metadata/table mp (meta/id :venues)))
-                                                              (lib/aggregate aggregation)))))
+  (let [price               (meta/field-metadata :venues :price)
+        compile-aggregation (partial sql.qp-test-util/compile-venues-aggregation {:engine :redshift})
         discrete            #(lib/update-options % assoc :percentile-type :discrete)]
     (testing "Redshift's only discrete percentile aggregate is APPROXIMATE PERCENTILE_DISC"
       (are [aggregation expected] (str/includes? (compile-aggregation aggregation) expected)
-        (discrete (lib/percentile price 0.9)) "APPROXIMATE PERCENTILE_DISC(0.9) WITHIN GROUP (ORDER BY \"PUBLIC\".\"VENUES\".\"PRICE\")"
-        (discrete (lib/median price))         "APPROXIMATE PERCENTILE_DISC(0.5) WITHIN GROUP (ORDER BY \"PUBLIC\".\"VENUES\".\"PRICE\")"))
+        (discrete (lib/percentile price 0.9)) "APPROXIMATE PERCENTILE_DISC(0.9) within group (order by \"PUBLIC\".\"VENUES\".\"PRICE\")"
+        (discrete (lib/median price))         "APPROXIMATE PERCENTILE_DISC(0.5) within group (order by \"PUBLIC\".\"VENUES\".\"PRICE\")"))
     (testing "continuous percentiles still use PERCENTILE_CONT"
       (are [aggregation expected] (str/includes? (compile-aggregation aggregation) expected)
         (lib/percentile price 0.9) "PERCENTILE_CONT(0.9) within group (order by \"PUBLIC\".\"VENUES\".\"PRICE\")"
         (lib/median price)         "PERCENTILE_CONT(0.5) within group (order by \"PUBLIC\".\"VENUES\".\"PRICE\")"))))
+
+(deftest percentile-disc-group-limit-error-test
+  (let [group-limit-error "ERROR: GROUP BY limit for approximate percentile_disc exceeded."
+        other-error       "ERROR: relation \"venues\" does not exist"
+        prepared          (fn [message]
+                            (reify java.sql.PreparedStatement
+                              (executeQuery [_]
+                                (throw (java.sql.SQLException. ^String message)))))
+        statement         (fn [message]
+                            (reify java.sql.Statement
+                              (execute [_ _sql]
+                                (throw (java.sql.SQLException. ^String message)))))]
+    (testing "the error for a discrete percentile with too many groups says what to change"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                            #"Redshift limits the number of groups a discrete median or percentile can have"
+                            (sql-jdbc.execute/execute-prepared-statement! :redshift (prepared group-limit-error))))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                            #"Redshift limits the number of groups a discrete median or percentile can have"
+                            (sql-jdbc.execute/execute-statement! :redshift (statement group-limit-error) "SELECT 1"))))
+    (testing "other errors are thrown as they are"
+      (is (thrown-with-msg? java.sql.SQLException
+                            #"relation \"venues\" does not exist"
+                            (sql-jdbc.execute/execute-prepared-statement! :redshift (prepared other-error))))
+      (is (thrown-with-msg? java.sql.SQLException
+                            #"relation \"venues\" does not exist"
+                            (sql-jdbc.execute/execute-statement! :redshift (statement other-error) "SELECT 1"))))))
 
 ;;; ------------------------------ Workspace provisioning: generated SQL, no Redshift ------------------------------
 

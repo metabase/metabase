@@ -441,6 +441,30 @@ describe("old recursive-parser tests", () => {
     );
   });
 
+  it.each([
+    {
+      source: "contains('A', 'discrete')",
+      expression: op("contains", "A", "discrete"),
+    },
+    {
+      source: "contains('A', 'B', 'discrete')",
+      expression: op("contains", "A", "B", "discrete"),
+    },
+    {
+      source: "startsWith('A', 'discrete')",
+      expression: op("starts-with", "A", "discrete"),
+    },
+    {
+      source: "startsWith('A', 'B', 'discrete')",
+      expression: op("starts-with", "A", "B", "discrete"),
+    },
+  ])(
+    "should keep a trailing 'discrete' string as a string filter argument: $source",
+    ({ source, expression }) => {
+      expect(filter(source)).toEqual(expression);
+    },
+  );
+
   it("should resolve segments", () => {
     expect(filter("[Expensive Things]")).toEqual(segments.EXPENSIVE_THINGS);
     expect(expr("NOT [Expensive Things]")).toEqual(

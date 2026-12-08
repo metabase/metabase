@@ -57,12 +57,15 @@
 (mr/def ::percentile-options.percentile-type
   "How a `:percentile` or `:median` clause picks its result. `:continuous`, the default when the option is absent,
   interpolates between the two nearest values. `:discrete` returns an actual value from the column: the first one
-  whose cumulative distribution reaches the percentile."
+  whose cumulative distribution reaches the percentile. Some drivers (Redshift, SQL Server, BigQuery) find that value
+  approximately, but still return a value from the column."
   [:enum {:decode/normalize common/normalize-keyword} :continuous :discrete])
 
+;;; `:merge` also merges the properties of the maps, so this docstring becomes the description of the whole options
+;;; map of the two clauses.
 (mr/def ::percentile-options
-  "Options specific to `:percentile` and `:median`: `:percentile-type` (see [[::common/percentile-type]]). Absent means
-  `:continuous`."
+  "`:percentile` and `:median` take `:percentile-type` (see [[::percentile-options.percentile-type]]) in addition to
+  the common options. Absent means `:continuous`."
   [:map
    ;; added in 0.67.0
    [:percentile-type {:optional true} ::percentile-options.percentile-type]])

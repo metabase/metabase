@@ -16,6 +16,7 @@
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.sql.query-processor :as sql.qp]
+   [metabase.driver.sql.query-processor-test-util :as sql.qp-test-util]
    [metabase.driver.util :as driver.u]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.card :as lib.card]
@@ -576,16 +577,10 @@
                (mt/rows (qp/process-query q))))))))
 
 (deftest discrete-percentile-test
-  ;; no ClickHouse server needed -- this only compiles the query -- but the QP pipeline reads the app DB
-  (mt/initialize-if-needed! :db)
-  (let [mp                  (lib.tu/merged-mock-metadata-provider
-                             meta/metadata-provider
-                             {:database {:engine       :clickhouse
-                                         :dbms-version {:version "24.4" :semantic-version {:major 24 :minor 4}}}})
-        price               (lib.metadata/field mp (meta/id :venues :price))
-        compile-aggregation (fn [aggregation]
-                              (:query (qp.compile/compile (-> (lib/query mp (lib.metadata/table mp (meta/id :venues)))
-                                                              (lib/aggregate aggregation)))))
+  (let [price               (meta/field-metadata :venues :price)
+        compile-aggregation (partial sql.qp-test-util/compile-venues-aggregation
+                                     {:engine       :clickhouse
+                                      :dbms-version {:version "24.4" :semantic-version {:major 24 :minor 4}}})
         discrete            #(lib/update-options % assoc :percentile-type :discrete)]
     (are [aggregation expected] (str/includes? (compile-aggregation aggregation) expected)
       (discrete (lib/percentile price 0.9)) "quantileExactWeighted(0.9)(`PUBLIC`.`VENUES`.`PRICE`, 1)"

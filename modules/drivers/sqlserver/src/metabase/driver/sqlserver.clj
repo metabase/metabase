@@ -938,34 +938,25 @@
   [driver [_ _opts field]]
   [:avg [:cast (sql.qp/->honeysql driver field) :float]])
 
-(defn- format-approx-percentile
-  "Format one of SQL Server's approximate percentile aggregates: `<fn-name>(p) WITHIN GROUP (ORDER BY expr)`."
-  [fn-name [expr p :as _args]]
-  (let [[expr-sql & expr-args] (sql/format-expr expr {:nested true})
-        [p-sql & p-args]       (sql/format-expr p {:nested true})]
-    (into [(format "%s(%s) WITHIN GROUP (ORDER BY %s)" fn-name p-sql expr-sql)]
-          cat
-          [p-args expr-args])))
-
-(defn- format-approx-percentile-cont
-  [_tag args]
-  (format-approx-percentile "APPROX_PERCENTILE_CONT" args))
-
-(sql/register-fn! ::approx-percentile-cont #'format-approx-percentile-cont)
-
-(defn- format-approx-percentile-disc
-  [_tag args]
-  (format-approx-percentile "APPROX_PERCENTILE_DISC" args))
-
-(sql/register-fn! ::approx-percentile-disc #'format-approx-percentile-disc)
+(def ^:private approx-percentile-disc-types
+  "The database types `APPROX_PERCENTILE_DISC` can order by. `decimal` and `numeric` are not among them."
+  #{"bigint" "bigint identity" "bit" "float" "int" "int identity" "money" "real" "smallint" "smallint identity"
+    "smallmoney" "tinyint" "tinyint identity"})
 
 (defmethod sql.qp/->honeysql [:sqlserver :percentile]
   [driver [_ _opts arg p :as clause]]
-  [(case (lib/percentile-type clause)
-     :discrete   ::approx-percentile-disc
-     :continuous ::approx-percentile-cont)
-   (sql.qp/->honeysql driver arg)
-   (sql.qp/->honeysql driver p)])
+  (let [expr (sql.qp/->honeysql driver arg)
+        p    (sql.qp/->honeysql driver p)]
+    (case (lib/percentile-type clause)
+      ;; `APPROX_PERCENTILE_DISC` fails for a `decimal` or `numeric` value ("The data types numeric and decimal are
+      ;; incompatible in the approx_percentile_disc operator"), so those are ordered as floats, and the result is a
+      ;; float. `APPROX_PERCENTILE_CONT` takes them as they are. A value whose type is not known is cast as well: an
+      ;; expression is often a `numeric`, e.g. an `int` column times the literal `1.5`.
+      :discrete   [::h2x/percentile-within-group
+                   "APPROX_PERCENTILE_DISC"
+                   (h2x/cast-unless-type-in "float" approx-percentile-disc-types :type/Integer expr)
+                   p]
+      :continuous [::h2x/percentile-within-group "APPROX_PERCENTILE_CONT" expr p])))
 
 (defmethod sql.qp/->honeysql [:sqlserver :median]
   [driver [_ opts arg]]

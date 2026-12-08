@@ -13,14 +13,13 @@
    [metabase.driver.databricks :as databricks]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
+   [metabase.driver.sql.query-processor-test-util :as sql.qp-test-util]
    [metabase.driver.util :as driver.u]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.test-metadata :as meta]
-   [metabase.lib.test-util :as lib.tu]
    [metabase.premium-features.core :as premium-features]
-   [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.test :as qp]
    [metabase.sync.core :as sync]
    [metabase.test :as mt]
@@ -934,13 +933,8 @@
                      (ex-data e))))))))
 
 (deftest discrete-percentile-test
-  ;; no Databricks workspace needed -- this only compiles the query -- but the QP pipeline reads the app DB
-  (mt/initialize-if-needed! :db)
-  (let [mp                  (lib.tu/merged-mock-metadata-provider meta/metadata-provider {:database {:engine :databricks}})
-        price               (lib.metadata/field mp (meta/id :venues :price))
-        compile-aggregation (fn [aggregation]
-                              (:query (qp.compile/compile (-> (lib/query mp (lib.metadata/table mp (meta/id :venues)))
-                                                              (lib/aggregate aggregation)))))
+  (let [price               (meta/field-metadata :venues :price)
+        compile-aggregation (partial sql.qp-test-util/compile-venues-aggregation {:engine :databricks})
         discrete            #(lib/update-options % assoc :percentile-type :discrete)]
     (are [aggregation expected] (str/includes? (compile-aggregation aggregation) expected)
       (discrete (lib/percentile price 0.9)) "PERCENTILE_DISC(0.9) within group (order by `PUBLIC`.`VENUES`.`PRICE`)"

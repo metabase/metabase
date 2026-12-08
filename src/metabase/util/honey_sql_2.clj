@@ -113,30 +113,38 @@
 
 (sql/register-fn! ::distinct-count #'format-distinct-count)
 
-(defn- format-within-group-percentile
-  "Format a SQL-standard ordered-set percentile aggregate: `<fn-name>(p) within group (order by expr)`."
-  [fn-name [expr p]]
+(defn- format-percentile-within-group
+  "Format an ordered-set percentile aggregate. `fn-name` is the name of the SQL function, written into the SQL as is.
+
+    (sql/format-expr [::percentile-within-group \"APPROX_PERCENTILE_DISC\" :a 0.9])
+    ;; => [\"APPROX_PERCENTILE_DISC(0.9) within group (order by a)\"]"
+  [_tag [fn-name expr p]]
+  (when-not (and (string? fn-name)
+                 (re-matches #"\w+( \w+)*" fn-name))
+    (throw (ex-info (str "Invalid function name: " (pr-str fn-name)) {:fn-name fn-name})))
   (let [p                      (if (number? p)
                                  [:inline p]
                                  p)
-        [expr-sql & expr-args] (sql/format-expr expr)
-        [p-sql & p-args]       (sql/format-expr p)]
+        [p-sql & p-args]       (sql/format-expr p)
+        [expr-sql & expr-args] (sql/format-expr expr)]
     (into [(clojure.core/format "%s(%s) within group (order by %s)" fn-name p-sql expr-sql)]
           cat
-          [expr-args
-           p-args])))
+          [p-args
+           expr-args])))
+
+(sql/register-fn! ::percentile-within-group #'format-percentile-within-group)
 
 (defn- format-percentile-cont
   "(sql/format-expr [::percentile-cont :a 0.9]) => [\"PERCENTILE_CONT(0.9) within group (order by a)\"]"
-  [_tag args]
-  (format-within-group-percentile "PERCENTILE_CONT" args))
+  [tag [expr p]]
+  (format-percentile-within-group tag ["PERCENTILE_CONT" expr p]))
 
 (sql/register-fn! ::percentile-cont #'format-percentile-cont)
 
 (defn- format-percentile-disc
   "(sql/format-expr [::percentile-disc :a 0.9]) => [\"PERCENTILE_DISC(0.9) within group (order by a)\"]"
-  [_tag args]
-  (format-within-group-percentile "PERCENTILE_DISC" args))
+  [tag [expr p]]
+  (format-percentile-within-group tag ["PERCENTILE_DISC" expr p]))
 
 (sql/register-fn! ::percentile-disc #'format-percentile-disc)
 

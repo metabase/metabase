@@ -33,7 +33,7 @@
          (vswap! required-features conj! :standard-deviation-aggregations))
        (when (and (or (lib/clause-of-type? clause :percentile)
                       (lib/clause-of-type? clause :median))
-                  (= (:percentile-type (lib/options clause)) :discrete))
+                  (= (lib/percentile-type clause) :discrete))
          (vswap! required-features conj! :percentile-aggregations/discrete))
        nil))
     (lib.walk/walk

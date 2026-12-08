@@ -4,9 +4,13 @@
    [clojure.test :refer :all]
    [metabase.driver :as driver]
    [metabase.driver.util :as driver.u]
+   [metabase.lib.core :as lib]
+   [metabase.lib.test-metadata :as meta]
+   [metabase.lib.test-util :as lib.tu]
    [metabase.query-processor.compile :as qp.compile]
    [metabase.test.data.env :as tx.env]
    [metabase.test.data.interface :as tx]
+   [metabase.test.initialize :as initialize]
    [metabase.test.util :as tu]
    [metabase.util :as u]
    [metabase.util.malli :as mu]))
@@ -161,3 +165,19 @@
    (for [driver (tx.env/test-drivers)
          :when  (isa? driver/hierarchy (driver/the-driver driver) (driver/the-driver :sql))]
      (tx/the-driver-with-test-extensions driver))))
+
+(defn compile-venues-aggregation
+  "Compile a query of the `venues` table of [[meta/metadata-provider]] that has the one `aggregation` clause, and return
+  its SQL. `database` is merged into the Database of the mock metadata provider; its `:engine` selects the driver, e.g.
+  `{:engine :redshift}`. `fields`, if given, are merged into its Fields by `:id`, e.g. to give a column the database
+  type it would have in this driver. No warehouse is needed, only the app DB, which the QP pipeline reads."
+  ([database aggregation]
+   (compile-venues-aggregation database nil aggregation))
+  ([database fields aggregation]
+   (initialize/initialize-if-needed! :db)
+   (let [mp (lib.tu/merged-mock-metadata-provider meta/metadata-provider (cond-> {:database database}
+                                                                           (seq fields) (assoc :fields fields)))]
+     (-> (lib/query mp (meta/table-metadata :venues))
+         (lib/aggregate aggregation)
+         qp.compile/compile
+         :query))))
