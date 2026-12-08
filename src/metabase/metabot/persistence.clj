@@ -2,7 +2,6 @@
   "Persistence for Metabot conversations and messages."
   (:require
    [clojure.string :as str]
-   [java-time.api :as t]
    [metabase.analytics-interface.core :as analytics]
    [metabase.api.common :as api]
    [metabase.llm.provider :as llm.provider]
@@ -410,12 +409,16 @@
          :assistant-created-at  (:created_at row)}))))
 
 (defn turn-finished-at
-  "The time a turn ends at when it ends now: the app database's time, with no part under a millisecond. The app
-  database also stamps `created_at`, so one clock gives both ends of the reply's duration, and a difference
-  between that clock and the clock of this server has no part in it. The millisecond is what [[elapsed-ms]]
-  counts in, so the number sent to the client and the number of the stored row are the same."
+  "The time a turn ends at when it ends now: the app database's time. The app database also stamps `created_at`,
+  so one clock gives both ends of the reply's duration, and a difference between that clock and the clock of
+  this server has no part in it.
+
+  The time is not rounded. It has the precision of the `finished_at` column, so the stored row gives the number
+  that [[elapsed-ms]] gave for the client. The LLM call and tool call records of the turn hold times of the same
+  clock at the same precision, so a rounded end could be before a record that was written earlier in the same
+  millisecond."
   []
-  (t/truncate-to (metabot.db/app-db-now) :millis))
+  (metabot.db/app-db-now))
 
 ;;; ---------------------------------------- Conversation state ----------------------------------------
 
@@ -469,7 +472,8 @@
   `finish_reason` column, and whether a `length` stop filled the context window
   into `context_window_full`. `finished_at` gets `:finished-at`, or else the app database's time at this
   call, which is when the agent loop ended, and the turn's LLM call and tool call records that are still
-  open are set to `aborted`, ended at the same time (see [[metabase.metabot.call-records]]).
+  open are set to `aborted`, ended at the same time (see [[metabase.metabot.call-records]]). When the read
+  of the app database's time fails, `finished_at` gets the time of this server, so the reply is still stored.
 
   Keyword args:
   - `:profile-id` — same value passed to [[start-turn!]]; tags the
@@ -517,7 +521,15 @@
         usage          (extract-usage parts)
         context-tokens (extract-context-tokens parts)
         finish-reason  (self.core/parts->incomplete-finish-reason parts)
-        finished-at    (or finished-at (turn-finished-at))
+        finished-at    (or finished-at
+                           ;; A failed read must not lose the reply. With this server's time the row still gets its
+                           ;; content, usage and status, and only this row has a duration from two clocks.
+                           (try
+                             (turn-finished-at)
+                             (catch Exception e
+                               (log/warn e (str "Failed to read the end time of a turn from the app database;"
+                                                " using the time of this server"))
+                               (OffsetDateTime/now))))
         ;; used-table extraction needs the raw internal parts before conversion trims
         ;; tool outputs, so it can see keys the stored format discards, e.g. `:transform`
         kept-parts     (->> parts
