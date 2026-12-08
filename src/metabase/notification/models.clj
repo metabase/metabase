@@ -871,18 +871,20 @@
   (notification.db/active-system-event-notifications (u/qualified-name event-name)))
 
 (defn- notification-ids-without-delivery
-  "The ids among `notification-ids` of the Notifications that have no NotificationHandler that can deliver once the
-  Channels in the set `removed-channel-ids` are gone: none without a Channel, as email and Slack are, and none that
-  sends to another active Channel."
+  "Returns the ids of the Notifications in `notification-ids` that have no handler left after the Channels in
+  `removed-channel-ids` are removed.
+
+  Removing a Channel deletes its NotificationHandlers. This can leave a Notification with no handler, so it can no
+  longer send, and the caller deactivates it. A handler on an inactive Channel counts as no handler, because it sends
+  nothing."
   [notification-ids removed-channel-ids]
   (let [handlers          (notification.db/handlers-for-notifications notification-ids)
         other-channel-ids (into [] (comp (keep :channel_id) (remove removed-channel-ids) (distinct)) handlers)
         id->active        (if (seq other-channel-ids) (notification.db/active-channels-by-id other-channel-ids) {})
-        delivering        (into #{}
-                                (comp (filter #(or (nil? (:channel_id %)) (contains? id->active (:channel_id %))))
-                                      (map :notification_id))
-                                handlers)]
-    (into [] (remove delivering) notification-ids)))
+        can-send?         (fn [{:keys [channel_id]}]
+                            (or (nil? channel_id) (contains? id->active channel_id)))
+        sending           (into #{} (comp (filter can-send?) (map :notification_id)) handlers)]
+    (into [] (remove sending) notification-ids)))
 
 (defn- channel-removal
   "What deactivating the Channels with `channel-ids` does to Notifications: `:handlers`, the NotificationHandlers that
