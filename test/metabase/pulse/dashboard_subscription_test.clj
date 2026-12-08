@@ -1287,7 +1287,7 @@
                  (pulse.test-util/thunk->boolean pulse-results)))))}}))
 
 (defn- result-attachment!
-  [part _download-level _providers]
+  [part _download-level _providers _dir]
   (let [{{{:keys [rows]} :data, :as result} :result} (channel.shared/maybe-realize-data-rows part)]
     (when (seq rows)
       [(let [^java.io.ByteArrayOutputStream baos (java.io.ByteArrayOutputStream.)]
@@ -1377,8 +1377,7 @@
 
 (deftest attachment-filenames-stay-readable-test
   (testing "Filenames remain human-readable (#41669)"
-    (let [tmp (#'email.result-attachment/create-temp-file! ".tmp")
-          {:keys [file-name]} (#'email.result-attachment/create-result-attachment-map :csv "テストSQL質問" tmp)]
+    (let [{:keys [file-name]} (#'email.result-attachment/create-result-attachment-map :csv "テストSQL質問" (java.io.File. "attachment.csv"))]
       (is (= "テストSQL質問" (first (str/split file-name #"_")))))))
 
 (deftest dashboard-description-markdown-test
@@ -1605,6 +1604,35 @@
                                      :channel-type :email}]
         (pulse.send/send-pulse! (t2/select-one :model/Pulse :id pulse-id))
         (is (empty? (.listFiles ^java.io.File @@#'notification.temp-storage/temp-dir)))))))
+
+(deftest cleanup-series-temp-files-test
+  (testing "the rows of the series of a dashcard saved to disk are deleted once the send is done"
+    (let [mp    (mt/metadata-provider)
+          query (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                    (lib/limit 2))]
+      (mt/with-temp [:model/Card                  {card-id :id} {:name "Orders" :display :line :dataset_query query}
+                     :model/Card                  {series-card-id :id} {:name "Orders series" :display :line :dataset_query query}
+                     :model/Dashboard             {dashboard-id :id} {:name "Orders"}
+                     :model/DashboardCard         {dashcard-id :id} {:dashboard_id dashboard-id :card_id card-id}
+                     :model/DashboardCardSeries   _ {:dashboardcard_id dashcard-id :card_id series-card-id :position 0}
+                     :model/Pulse                 {pulse-id :id} {:name "Orders subscription" :dashboard_id dashboard-id}
+                     :model/PulseCard             _ {:pulse_id pulse-id :card_id card-id :dashboard_card_id dashcard-id :position 0}
+                     :model/PulseChannel          {pc-id :id} {:pulse_id pulse-id :channel_type "email"}
+                     :model/PulseChannelRecipient _ {:user_id (pulse.test-util/rasta-id) :pulse_channel_id pc-id}]
+        (let [temp-dir   (doto (io/file (System/getProperty "java.io.tmpdir") (str "metabase-test" (random/random-name)))
+                           .mkdirs)
+              sent-files (atom nil)]
+          (with-redefs [notification.temp-storage/temp-dir             (delay temp-dir)
+                        notification.payload.execute/cells-to-disk-threshold 1
+                        channel/send!                                  (fn [& _args]
+                                                                         (reset! sent-files (vec (.listFiles temp-dir))))]
+            (notification.tu/with-javascript-visualization-stub
+              (pulse.send/send-pulse! (t2/select-one :model/Pulse :id pulse-id))
+              (is (= 2 (count @sent-files)))
+              (is (empty? (.listFiles temp-dir)))
+              (testing "and so are those of a dashboard PDF download"
+                (channel.render/render-dashboard-to-pdf dashboard-id (mt/user->id :rasta) [])
+                (is (empty? (.listFiles temp-dir)))))))))))
 
 (deftest dashboard-with-rows-saved-to-disk-test
   (testing "whether the rows of a dashboard saved to disk or in memory, all channels should work"
@@ -1838,6 +1866,43 @@
               (testing "the email still includes its HTML body and the chart image"
                 (is (some #(= "image/png" (:content-type %)) message))
                 (is (some #(= "text/html; charset=utf-8" (:type %)) message))))))))))
+
+(deftest subscription-email-attachment-files-deleted-after-send-test
+  (testing "the files the emails of a dashboard subscription attach exist while they are sent and are deleted once the send is done"
+    (let [mp    (mt/metadata-provider)
+          query (-> (lib/query mp (lib.metadata/table mp (mt/id :products)))
+                    (lib/aggregate (lib/count))
+                    (lib/breakout (lib.metadata/field mp (mt/id :products :category))))]
+      (mt/with-dynamic-fn-redefs [channel.render/render-dashboard-to-pdf (fn [& _] (.getBytes "%PDF-1.4 stub" "UTF-8"))]
+        (mt/with-temp [:model/Card                  {card-id :id} {:name          "Products by category"
+                                                                   :display       :bar
+                                                                   :dataset_query query}
+                       :model/Dashboard             {dashboard-id :id} {:name "Products"}
+                       :model/DashboardCard         {dashcard-id :id} {:dashboard_id dashboard-id
+                                                                       :card_id      card-id}
+                       :model/Pulse                 {pulse-id :id} {:name         "Products subscription"
+                                                                    :dashboard_id dashboard-id}
+                       :model/PulseCard             _ {:pulse_id          pulse-id
+                                                       :card_id           card-id
+                                                       :dashboard_card_id dashcard-id
+                                                       :position          0
+                                                       :include_csv       true
+                                                       :include_xls       true}
+                       :model/PulseChannel          {pc-id :id} {:pulse_id     pulse-id
+                                                                 :channel_type "email"
+                                                                 :details      {:include_pdf true
+                                                                                :emails      ["user@example.com"]}}
+                       :model/PulseChannelRecipient _ {:user_id          (pulse.test-util/rasta-id)
+                                                       :pulse_channel_id pc-id}]
+          (let [attempts (notification.tu/do-with-recorded-email-attachments
+                          (constantly false)
+                          #(mt/with-test-user nil
+                             (pulse.send/send-pulse! (t2/select-one :model/Pulse :id pulse-id))))]
+            (testing "one email for the user and one for the external address, which share the files"
+              (is (= 2 (count attempts)))
+              (is (every? #(= #{"csv" "xlsx" "pdf" "png"} (notification.tu/attachment-extensions %)) attempts))
+              (is (every? #(every? :exists? %) attempts)))
+            (is (empty? (notification.tu/left-attachment-files attempts)))))))))
 
 (deftest dashboard-sub-no-pdf-by-default-test
   (testing "Without :include_pdf, the renderer is not invoked and no PDF is attached"

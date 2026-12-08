@@ -440,6 +440,7 @@
                     :model/Database
                     :model/Document
                     :model/Glossary
+                    :model/MeasureTest
                     :model/Notification
                     :model/NotificationHandler
                     :model/PermissionsGroup
@@ -1340,6 +1341,7 @@
            metabase.glossary.init
            metabase.glossary.schema}
    :uses #{api
+           api.eid-translation
            app-db
            audit-app
            events
@@ -1692,12 +1694,15 @@
            models
            premium-features
            queries
+           query-permissions
            remote-sync
            replacement
            revisions
            search
            serialization
-           util}
+           util
+           warehouses
+           warehouses.schema}
    :model-exports #{:model/Measure}
    :model-imports #{:model/Collection :model/Table :model/TableUserSettings}}
 
@@ -1744,6 +1749,7 @@
               api
               api-scope
               app-db
+              appearance
               audit-app
               channel
               collections
@@ -1908,6 +1914,7 @@
               analytics.interface
               api
               app-db
+              appearance
               channel
               dynamic-goals
               formatter
@@ -2730,6 +2737,7 @@
                     :model/DashboardCardSeries
                     :model/Document
                     :model/Measure
+                    :model/MeasureTest
                     :model/ParameterCard
                     :model/Segment
                     :model/SegmentTest
@@ -2878,6 +2886,8 @@
            segments.schema
            serialization
            util
+           warehouses
+           warehouses.schema
            xrays}
    :model-exports #{:model/Segment}
    :model-imports #{:model/Collection :model/Table :model/TableUserSettings}}
@@ -2886,6 +2896,7 @@
   {:team "UX West"
    :api  #{metabase.segments.rest.api}
    :uses #{api
+           api.eid-translation
            lib.be
            models
            segments
@@ -3501,6 +3512,7 @@
            metabase.transforms-rest.api.transform-job
            metabase.transforms-rest.api.transform-tag}
    :uses #{api
+           api.eid-translation
            app-db
            events
            models
@@ -3739,6 +3751,8 @@
                     :model/Card
                     :model/DatabaseRouter
                     :model/Field
+                    :model/Measure
+                    :model/Segment
                     :model/Table
                     :model/Transform
                     :model/WorkspaceDatabase}}
@@ -4339,12 +4353,14 @@
           metabase-enterprise.data-testing.core
           metabase-enterprise.data-testing.fixture-api
           metabase-enterprise.data-testing.init
+          metabase-enterprise.data-testing.measure-api
           metabase-enterprise.data-testing.run-api
           metabase-enterprise.data-testing.schema
           metabase-enterprise.data-testing.segment-api
           metabase-enterprise.data-testing.suite-api}
    :uses #{actions
            api
+           api.eid-translation
            app-db
            audit-app
            collections
@@ -4354,6 +4370,7 @@
            lib.be
            lib.metadata
            lib.schema
+           measures.schema
            model-persistence
            models
            permissions
@@ -4378,6 +4395,7 @@
    :model-exports #{:model/ActionTest
                     :model/CardTest
                     :model/DataTestRun
+                    :model/MeasureTest
                     :model/SegmentTest
                     :model/TransformTest}
    :model-imports #{:model/Action
@@ -4386,6 +4404,7 @@
                     :model/Dashboard
                     :model/Database
                     :model/Document
+                    :model/Measure
                     :model/Segment
                     :model/Table
                     :model/Transform

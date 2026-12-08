@@ -120,7 +120,7 @@ describe("SearchResult > Collections", () => {
     it("renders regular collection correctly", async () => {
       setup({
         result: regularCollectionResult,
-        enterprisePlugins: ["collections", "advanced_permissions"],
+        enterprisePlugins: ["official_collections", "advanced_permissions"],
         tokenFeatures: { official_collections: true },
       });
       expect(
@@ -133,7 +133,7 @@ describe("SearchResult > Collections", () => {
     it("renders official collections correctly", async () => {
       setup({
         result: officialCollectionResult,
-        enterprisePlugins: ["collections", "advanced_permissions"],
+        enterprisePlugins: ["official_collections", "advanced_permissions"],
         tokenFeatures: { official_collections: true },
       });
 
@@ -150,7 +150,7 @@ describe("SearchResult > Collections", () => {
       async (result) => {
         setup({
           result,
-          enterprisePlugins: ["collections", "advanced_permissions"],
+          enterprisePlugins: ["official_collections", "advanced_permissions"],
           tokenFeatures: { official_collections: true },
         });
 
@@ -167,7 +167,7 @@ describe("SearchResult > Collections", () => {
     it("does not render the official badge for a question in a regular collection", async () => {
       setup({
         result: regularCardResult,
-        enterprisePlugins: ["collections", "advanced_permissions"],
+        enterprisePlugins: ["official_collections", "advanced_permissions"],
         tokenFeatures: { official_collections: true },
       });
 
@@ -183,7 +183,7 @@ describe("SearchResult > Collections", () => {
     it("renders official collections as regular", async () => {
       setup({
         result: officialCollectionResult,
-        enterprisePlugins: ["collections", "advanced_permissions"],
+        enterprisePlugins: ["official_collections", "advanced_permissions"],
       });
 
       expect(
@@ -198,7 +198,7 @@ describe("SearchResult > Collections", () => {
       async (result) => {
         setup({
           result,
-          enterprisePlugins: ["collections", "advanced_permissions"],
+          enterprisePlugins: ["official_collections", "advanced_permissions"],
         });
 
         const item = await getSearchResultItem(result.name);

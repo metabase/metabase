@@ -1398,9 +1398,7 @@
    & additional-honeysql-where-clauses :- [:* ::funnysql.schema/expr]]
   (into
    [:and
-    (effective-child-of-filter-clause collection collection-table-alias visibility-config)
-    ;; don't want personal collections in collection items. Only on the sidebar
-    [:= :personal_owner_id nil]]
+    (effective-child-of-filter-clause collection collection-table-alias visibility-config)]
    ;; (any additional conditions)
    additional-honeysql-where-clauses))
 
@@ -1430,7 +1428,10 @@
 
    You can think of this process as 'collapsing' the Collection hierarchy and removing nodes that aren't visible to
    the current User. This needs to be done so we can give a User a way to navigate to nodes that they are allowed to
-   access, but that are children of Collections they cannot access; in the example above, E and F are such nodes."
+   access, but that are children of Collections they cannot access; in the example above, E and F are such nodes.
+
+   The query includes every personal Collection that the current user can see, which for an admin is every user's. To
+   leave them out, pass `[:= :personal_owner_id nil]` in `additional-honeysql-where-clauses`."
   [collection :- CollectionWithLocationAndIDOrRoot
    visibility-config :- CollectionVisibilityConfig
    & additional-honeysql-where-clauses :- [:* ::funnysql.schema/expr]]
@@ -1443,13 +1444,14 @@
   (set (collections.db/effective-children (effective-children-where-clause collection
                                                                            (t2/table-name :model/Collection)
                                                                            (assoc default-visibility-config
-                                                                                  :root-namespace (:namespace collection))))))
+                                                                                  :root-namespace (:namespace collection))
+                                                                           [:= :personal_owner_id nil]))))
 
 (mi/define-simple-hydration-method effective-children
   :effective_children
   "Get the descendant Collections of `collection` that should be presented to the current User as direct children of
-  this Collection. See documentation for [[metabase.collections.models.collection/effective-children-query]] for more
-  details."
+  this Collection, leaving out personal Collections. See documentation for
+  [[metabase.collections.models.collection/effective-children-query]] for more details."
   [collection]
   (effective-children* collection))
 
