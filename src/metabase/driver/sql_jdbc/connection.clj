@@ -450,15 +450,14 @@
     e))
 
 (mu/defn- create-pool!
-  "Create a new C3P0 `ComboPooledDataSource` for connecting to the given `database`.
-   Uses [[driver.conn/effective-details]] to select the appropriate connection details
-   for the current connection context, and [[WarehouseConnectionCustomizer]] to set the current user's connection
-   impersonation role on every checkout."
-  [{:keys [id], driver :engine, :as database} :- ::lib.schema.metadata/database]
+  "Create a new C3P0 `ComboPooledDataSource` for connecting to the given `database` with `details`, the
+   [[driver.conn/effective-details]] of the current connection context, and with [[WarehouseConnectionCustomizer]] to
+   set the current user's connection impersonation role on every checkout."
+  [{:keys [id], driver :engine, :as database} :- ::lib.schema.metadata/database
+   details                                     :- :map]
   (log/debug (u/format-color :cyan "Creating new connection pool for %s database %s (%s) ..."
                              driver id (driver.conn/connection-telemetry-info)))
-  (let [details             (driver.conn/effective-details database)
-        ;; before the tunnel is set up, since incorporating it rewrites `:host` to the local tunnel entrance. Checking
+  (let [;; before the tunnel is set up, since incorporating it rewrites `:host` to the local tunnel entrance. Checking
         ;; here as well as at connection-test time narrows the DNS-rebinding window and covers databases that never
         ;; went through a connection test (serialization import, config files).
         _                   (driver.u/with-database-network-policy database
@@ -499,18 +498,24 @@
 
 (mu/defn- pool-cache-key
   "Returns the cache key for connection pools: `[database-id, connection-type]`.
-   Uses [[driver.conn/connection-pool-type]] so that a requested write connection
-   without configured `:write-data-details` resolves to `:default`, reusing the
-   existing pool instead of creating a duplicate."
-  [database :- ::lib.schema.metadata/database]
-  [(u/the-id database) (driver.conn/connection-pool-type database)])
+   Uses the pool type of `details`, by default those [[driver.conn/effective-details]] gives, so that a requested
+   write connection without configured `:write-data-details` resolves to `:default`, reusing the existing pool instead
+   of creating a duplicate."
+  ([database :- ::lib.schema.metadata/database]
+   (pool-cache-key database (driver.conn/effective-details database)))
+  ([database :- ::lib.schema.metadata/database
+    details  :- :map]
+   [(u/the-id database) (::driver.conn/connection-pool-type details)]))
 
 (mu/defn- jdbc-spec-hash
   "Computes a hash value for the JDBC connection spec based on the effective connection details, for the purpose of
   determining if details changed and therefore the existing connection pool needs to be invalidated.
-  Uses [[driver.conn/effective-details]] to select the appropriate details for the current connection context."
-  [{driver :engine, :as database} :- ::lib.schema.metadata/database]
-  (hash (connection-details->spec driver (driver.conn/effective-details database))))
+  Uses `details`, by default those [[driver.conn/effective-details]] gives for the current connection context."
+  ([database :- ::lib.schema.metadata/database]
+   (jdbc-spec-hash database (driver.conn/effective-details database)))
+  ([{driver :engine} :- ::lib.schema.metadata/database
+    details          :- :map]
+   (hash (connection-details->spec driver details))))
 
 (defn- set-canonical-pool!
   "Atomically update the canonical connection pool for a database and connection type.
@@ -675,26 +680,27 @@
     pool-spec))
 
 (defn- swap-cache-key
-  "Generate cache key for swapped pools: [database-id, jdbc-spec-hash, worktree-id].
+  "Generate cache key for swapped pools from `details`, the effective details of `db`:
+  [database-id, jdbc-spec-hash, worktree-id].
   Different details (e.g., different user credentials) will produce different keys,
   ensuring each unique swap gets its own connection pool.
   Uses jdbc-spec-hash for stable hashing based on the actual connection spec.
-  `worktree-id` is that of the remote sync worktree whose own details the pool connects with (see
-  [[driver.conn/connection-worktree-id]]), else nil, so that the pools of one worktree can be closed without those of
+  `worktree-id` is that of the remote sync worktree whose own details the pool connects with (the
+  `::driver.conn/worktree-id` of `details`), else nil, so that the pools of one worktree can be closed without those of
   another that has the same details."
-  [{:keys [id] :as db}]
-  [id (jdbc-spec-hash db) (driver.conn/connection-worktree-id db)])
+  [{:keys [id] :as db} details]
+  [id (jdbc-spec-hash db details) (::driver.conn/worktree-id details)])
 
 (defn- get-swapped-pool
   "Get or create a swapped connection pool from the Guava cache of the current pools state.
   Validates that existing pools are still valid (password not expired, tunnel open).
   Pools are keyed as [[swap-cache-key]] says, so different swapped details get separate pools.
-  The `db` should already have swapped details applied.
+  `details` are the effective details of `db`, with any swap applied; the key and a new pool both use them.
   A pool made in a cache that a stop took out of the state meanwhile is closed, and the lookup runs again on the
   current state, which throws once the global system has halted."
-  [{:keys [id] :as db}]
+  [{:keys [id] :as db} details]
   (let [cache     (swapped-connection-pools)
-        cache-key (swap-cache-key db)
+        cache-key (swap-cache-key db details)
         existing  (.getIfPresent cache cache-key)]
     (cond
       ;; No existing pool - create a new one
@@ -705,7 +711,7 @@
                               (call [_]
                                 (log/debugf "Creating new swapped connection pool for database %d with spec hash %d"
                                             id (second cache-key))
-                                (let [pool-spec (create-pool! db)
+                                (let [pool-spec (create-pool! db details)
                                       token     (pool-token pool-spec)]
                                   ;; checkouts read the database from the pools state, as for a canonical pool. A plain
                                   ;; write, so a stop meanwhile is not undone by a start; the check below catches it.
@@ -729,14 +735,14 @@
             (log/debugf "Swapped connection pool for database %d was made as the pools stopped, recreating" id)
             ;; the removal listener closes it
             (.invalidate cache cache-key)
-            (recur db))))
+            (recur db details))))
 
       ;; Existing pool is invalid (password expired, tunnel closed) - invalidate and recreate
       (nil? (get-pool-if-valid existing id true))
       (do
         (log/debugf "Swapped connection pool for database %d is invalid, recreating" id)
         (.invalidate cache cache-key)
-        (recur db))
+        (recur db details))
 
       ;; Existing pool is valid - use it
       :else
@@ -793,14 +799,17 @@
   [db :- ::lib.schema.metadata/database]
   (driver-api/check-allowed-access! db)
   (let [db           (driver.conn/connection-database db)
-        cache-key    (pool-cache-key db)
+        ;; Read once: the pool route, the keys and a new pool all follow these details, so they agree even when the
+        ;; worktree's details change meanwhile.
+        details      (driver.conn/effective-details db)
+        cache-key    (pool-cache-key db details)
         ;; Check for workspace detail swaps, and for a login of the worktree this thread works in (for pool routing:
         ;; canonical pools state vs Guava TTL cache). Both are applied inside effective-details, not here.
         has-swap?    (or (driver.w/has-connection-swap? (:id db))
-                         (some? (driver.conn/connection-worktree-id db)))
+                         (some? (::driver.conn/worktree-id details)))
         ;; Calculate hash from effective details (includes write-connection merge + workspace swap)
-        details-hash (jdbc-spec-hash db)]
-    (driver.conn/track-connection-acquisition! (driver.conn/effective-details db))
+        details-hash (jdbc-spec-hash db details)]
+    (driver.conn/track-connection-acquisition! details)
     (cond
       (or (:is-audit db)
           (and (audit-app/analytics-dev-mode)
@@ -813,7 +822,7 @@
 
       ;; Swapped pool: use Guava cache with TTL
       has-swap?
-      (get-swapped-pool db)
+      (get-swapped-pool db details)
 
       ;; Canonical pool: use the pools state
       :else
@@ -828,7 +837,7 @@
           ;; check if another thread created the pool while we were waiting to acquire the lock
           (get-canonical-pool cache-key details-hash false)
           ;; create a new pool and add it to our cache, then return it
-          (u/prog1 (create-pool! db)
+          (u/prog1 (create-pool! db details)
             (set-canonical-pool! cache-key details-hash <> db))))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+

@@ -240,20 +240,21 @@
     :admin      (database-admin-details database)))
 
 (defn- check-worktree-write
-  "Throws a 400 for a write or transform connection to `database` in a remote sync worktree other than the default one
-   that has no connection details of its own for it: only such a worktree writes to the database, with those details,
-   and only in a transform run."
-  [database]
+  "Throws a 400 for a write or transform connection in a remote sync worktree other than the default one, when
+   `worktree-details`, the worktree's own details for the database, are nil: only a worktree with details of its own
+   writes to the database, with those details, and only in a transform run."
+  [worktree-details]
   (when (and (#{:write-data :transform} *connection-type*)
              (mdb/non-default-worktree?)
-             (not (connection-worktree-id database)))
+             (nil? worktree-details))
     (check-default-worktree)))
 
 (defn- current-overlay-details
-  "The overlay of `database` for the current connection type, see [[overlay-details-for-type]]: nil in a remote sync
-   worktree that has details of its own for the database, which it uses for every connection type."
-  [database]
-  (when-not (connection-worktree-id database)
+  "The overlay of `database` for the current connection type, see [[overlay-details-for-type]]: nil when
+   `worktree-details`, the details of the remote sync worktree this thread works in for the database, are not nil,
+   since that worktree uses them for every connection type."
+  [database worktree-details]
+  (when-not worktree-details
     (perf/not-empty (overlay-details-for-type database *connection-type*))))
 
 (defn- resolve-effective-type
@@ -285,14 +286,17 @@
    [[driver.w/with-swapped-connection-details]] scope, applies workspace isolation
    overrides on top. In a remote sync worktree that is a workspace of its own for the
    database, uses that worktree's details in place of the Database's, for every connection
-   type, before any swap."
+   type, before any swap, and adds the worktree's id under `::worktree-id`.
+
+   Reads the worktree's details once, so the check of a write connection and the details it uses agree."
   [database :- ::lib.schema.metadata/database]
-  (let [database (connection-database database)
-        _        (check-worktree-write database)
-        overlay  (current-overlay-details database)
-        base     (or (worktree-workspace-details (:id database))
-                     (merge (:details database) overlay))
-        eff-type (resolve-effective-type *connection-type* overlay)]
+  (let [database         (connection-database database)
+        worktree-details (worktree-workspace-details (:id database))
+        _                (check-worktree-write worktree-details)
+        overlay          (current-overlay-details database worktree-details)
+        base             (or worktree-details
+                             (merge (:details database) overlay))
+        eff-type         (resolve-effective-type *connection-type* overlay)]
     ;; Track when an overlay is genuinely used (not fallback, not workspace-swapped).
     ;; Default resolutions are not tracked here — see :metabase-db-connection/write-op for
     ;; pool-level connection acquisition metrics.
@@ -302,9 +306,10 @@
       (try (analytics/inc! :metabase-db-connection/type-resolved
                            {:connection-type (name *connection-type*)})
            (catch Exception _ nil)))
-    (-> (driver.w/maybe-swap-details (:id database) base)
-        (assoc ::connection-pool-type eff-type)
-        (assoc ::database-id (u/id database)))))
+    (cond-> (-> (driver.w/maybe-swap-details (:id database) base)
+                (assoc ::connection-pool-type eff-type)
+                (assoc ::database-id (u/id database)))
+      worktree-details (assoc ::worktree-id (mdb/worktree-id)))))
 
 (defn details-for-exact-type
   "Returns the details map for exactly the given connection-type, with no fallback or merging.
@@ -340,7 +345,8 @@
    distinguished by its pool properties, not its details. See [[*connection-type*]]."
   [database]
   (let [database (driver.u/ensure-lib-database database)]
-    (resolve-effective-type *connection-type* (current-overlay-details database))))
+    (resolve-effective-type *connection-type*
+                            (current-overlay-details database (worktree-workspace-details (:id database))))))
 
 (defn track-connection-acquisition!
   "Increments a Prometheus counter tracking connection acquisitions by connection type

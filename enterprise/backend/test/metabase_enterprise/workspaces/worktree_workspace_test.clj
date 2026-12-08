@@ -173,7 +173,8 @@
 (defn- effective-details
   "The details of a connection for `database` in the current context, without the keys Metabase adds for itself."
   [database]
-  (dissoc (driver.conn/effective-details database) ::driver.conn/connection-pool-type ::driver.conn/database-id))
+  (dissoc (driver.conn/effective-details database)
+          ::driver.conn/connection-pool-type ::driver.conn/database-id ::driver.conn/worktree-id))
 
 (deftest effective-details-are-the-worktrees-own-test
   (worktree.tu/with-worktree [owner-id]
@@ -197,6 +198,39 @@
               (driver.conn/with-admin-connection
                 (is (= (merge own-details admin-details) (effective-details database)))
                 (is (= :admin (driver.conn/connection-pool-type database)))))))))))
+
+(defn- with-counted-details-reads
+  "Call `thunk` with each read of the worktree's details counted, and with `answers`, a function of the read's
+  number (from 1), giving the details each read returns, or the stored details when it returns `::stored`. Returns
+  `[result reads]`."
+  [answers thunk]
+  (let [reads  (atom 0)
+        stored (mt/original-fn #'driver.conn/worktree-workspace-details)]
+    (mt/with-dynamic-fn-redefs [driver.conn/worktree-workspace-details
+                                (fn [database-id]
+                                  (let [answer (answers (swap! reads inc))]
+                                    (if (= ::stored answer) (stored database-id) answer)))]
+      [(thunk) @reads])))
+
+(deftest one-read-of-the-worktrees-details-per-connection-test
+  (worktree.tu/with-worktree [owner-id]
+    (own-workspace! owner-id "ws_tree" (guest-details))
+    (let [database (driver.u/lib-database (mt/id))]
+      (testing "a write connection's check and details come from one read of the worktree's details: when the details
+                go after the first read, the connection still uses them, not the Database's own details"
+        (mdb/with-worktree-scope owner-id
+          (driver.conn/with-transform-run
+            (driver.conn/with-write-connection
+              (is (= [(guest-details) 1]
+                     (with-counted-details-reads #(when (= 1 %) (guest-details))
+                       (fn [] (effective-details database)))))))))
+      (mdb/with-worktree-scope owner-id
+        (testing "a new pool of the worktree logs in with the details of the first read, which its key and route follow"
+          (let [[data-source] (with-counted-details-reads #(when (= 1 %) (guest-details)) pool)]
+            (is (= "GUEST" (-> (jdbc/query {:datasource data-source} ["SELECT CURRENT_USER() AS u"]) first :u)))
+            (is (identical? data-source (pool)))))
+        (testing "a lookup of the worktree's pool reads its details once"
+          (is (= 1 (second (with-counted-details-reads (constantly ::stored) pool)))))))))
 
 (deftest connections-use-the-worktrees-login-test
   (worktree.tu/with-worktree [owner-id]
@@ -375,40 +409,44 @@
     (t2/select-fn-set (juxt :worktree_id :to_schema) [:table_remapping :worktree_id :to_schema]
                       :database_id (mt/id))))
 
-(defmacro ^:private with-instance-and-worktree-remappings
-  "Run `body` with the test Database a workspace of the instance (schema `ws_main`) and of a worktree (schema
-  `ws_tree`), each with a remapping of its own. Binds `worktree-id` to the worktree."
-  [[worktree-id] & body]
-  `(with-clean-remappings
-     (worktree.tu/with-worktree [~worktree-id]
-       (own-workspace! ~worktree-id "ws_tree" (guest-details))
-       (ws/set-instance-workspace! {(mt/id) "ws_main"})
-       (add-remapping! mdb/default-worktree-id "ws_main")
-       (add-remapping! ~worktree-id "ws_tree")
-       ~@body)))
+(defn- do-with-instance-and-worktree-remappings!
+  "Call `f` with the id of a worktree, with the test Database a workspace of the instance (schema `ws_main`) and of
+  that worktree (schema `ws_tree`), each with a remapping of its own."
+  [f]
+  (with-clean-remappings
+    (worktree.tu/with-worktree [worktree-id]
+      (own-workspace! worktree-id "ws_tree" (guest-details))
+      (ws/set-instance-workspace! {(mt/id) "ws_main"})
+      (add-remapping! mdb/default-worktree-id "ws_main")
+      (add-remapping! worktree-id "ws_tree")
+      (f worktree-id))))
 
 (deftest instance-cleanups-delete-the-default-worktrees-remappings-test
   (testing "a cleanup of the instance's workspace, called in a worktree, deletes the default worktree's remappings and
             keeps the worktree's"
     (testing "when workspace mode is turned off"
-      (with-instance-and-worktree-remappings [worktree-id]
-        (mdb/with-worktree-scope worktree-id (ws.settings/workspaces-enabled! false))
-        (is (= #{[worktree-id "ws_tree"]} (remapping-rows)))))
+      (do-with-instance-and-worktree-remappings!
+       (fn [worktree-id]
+         (mdb/with-worktree-scope worktree-id (ws.settings/workspaces-enabled! false))
+         (is (= #{[worktree-id "ws_tree"]} (remapping-rows))))))
     (testing "when an update of the Database changes its workspace schema"
-      (with-instance-and-worktree-remappings [worktree-id]
-        (mt/user-http-request :crowberto :put 200 (str "database/" (mt/id))
-                              (worktree.tu/worktree-request-options worktree-id)
-                              {:settings {:database-workspace-schema "ws_main_2"}})
-        (is (= #{[worktree-id "ws_tree"]} (remapping-rows)))))
+      (do-with-instance-and-worktree-remappings!
+       (fn [worktree-id]
+         (mt/user-http-request :crowberto :put 200 (str "database/" (mt/id))
+                               (worktree.tu/worktree-request-options worktree-id)
+                               {:settings {:database-workspace-schema "ws_main_2"}})
+         (is (= #{[worktree-id "ws_tree"]} (remapping-rows))))))
     (testing "when the instance's workspace gets another schema"
-      (with-instance-and-worktree-remappings [worktree-id]
-        (mdb/with-worktree-scope worktree-id (ws/set-instance-workspace! {(mt/id) "ws_main_2"}))
-        (is (= #{[worktree-id "ws_tree"]} (remapping-rows)))))
+      (do-with-instance-and-worktree-remappings!
+       (fn [worktree-id]
+         (mdb/with-worktree-scope worktree-id (ws/set-instance-workspace! {(mt/id) "ws_main_2"}))
+         (is (= #{[worktree-id "ws_tree"]} (remapping-rows))))))
     (testing "when a workspace database that writes to the schema is deprovisioned"
-      (with-instance-and-worktree-remappings [worktree-id]
-        (mdb/with-worktree-scope worktree-id
-          (ws.remapping-cleanup/clear-mappings-for-iso! (mt/db) (mt/id) "ws_main"))
-        (is (= #{[worktree-id "ws_tree"]} (remapping-rows)))))))
+      (do-with-instance-and-worktree-remappings!
+       (fn [worktree-id]
+         (mdb/with-worktree-scope worktree-id
+           (ws.remapping-cleanup/clear-mappings-for-iso! (mt/db) (mt/id) "ws_main"))
+         (is (= #{[worktree-id "ws_tree"]} (remapping-rows))))))))
 
 ;;; --------------------------------------------- Cached results --------------------------------------------------
 

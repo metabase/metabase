@@ -85,9 +85,10 @@
         (testing "when a connection pool is created"
           (is (thrown-with-msg?
                clojure.lang.ExceptionInfo #"dangerous"
-               (#'sql-jdbc.conn/create-pool! (driver.u/ensure-lib-database (t2/instance :model/Database {:id      Integer/MAX_VALUE
-                                                                                                         :engine  driver/*driver*
-                                                                                                         :details details}))))))
+               (let [database (driver.u/ensure-lib-database (t2/instance :model/Database {:id      Integer/MAX_VALUE
+                                                                                          :engine  driver/*driver*
+                                                                                          :details details}))]
+                 (#'sql-jdbc.conn/create-pool! database (driver.conn/effective-details database))))))
         (testing "when a connection is tested"
           (is (thrown-with-msg?
                clojure.lang.ExceptionInfo #"dangerous"
@@ -108,9 +109,10 @@
         (testing "when a connection pool is created"
           (is (thrown-with-msg?
                clojure.lang.ExceptionInfo #"dangerous"
-               (#'sql-jdbc.conn/create-pool! (driver.u/ensure-lib-database (t2/instance :model/Database {:id      Integer/MAX_VALUE
-                                                                                                         :engine  driver/*driver*
-                                                                                                         :details details}))))))
+               (let [database (driver.u/ensure-lib-database (t2/instance :model/Database {:id      Integer/MAX_VALUE
+                                                                                          :engine  driver/*driver*
+                                                                                          :details details}))]
+                 (#'sql-jdbc.conn/create-pool! database (driver.conn/effective-details database))))))
         (testing "when a connection is tested"
           (is (thrown-with-msg?
                clojure.lang.ExceptionInfo #"dangerous"
@@ -779,7 +781,8 @@
         (mt/with-dynamic-fn-redefs [ssh/include-ssh-tunnel! (fn [details]
                                                               (u/prog1 (original details)
                                                                 (swap! clients conj (:tunnel-client <>))))]
-          (let [pool-spec (#'sql-jdbc.conn/create-pool! (driver.u/ensure-lib-database database))]
+          (let [database  (driver.u/ensure-lib-database database)
+                pool-spec (#'sql-jdbc.conn/create-pool! database (driver.conn/effective-details database))]
             (try
               (is (=? [#(SshClient/.isStarted %)] @clients))
               (#'sql-jdbc.conn/destroy-pool! (:id database) pool-spec)
@@ -951,7 +954,8 @@
 (defn- swap-cache-key
   "The cache key of the swapped pool of a db map (with :id, :engine, :details), as connection.clj computes it."
   [db]
-  (#'sql-jdbc.conn/swap-cache-key (driver.u/ensure-lib-database db)))
+  (let [db (driver.u/ensure-lib-database db)]
+    (#'sql-jdbc.conn/swap-cache-key db (driver.conn/effective-details db))))
 
 (deftest with-swapped-connection-details-test
   (testing "Swap connection details temporarily"
@@ -1060,9 +1064,9 @@
             create-count (atom 0)]
         (sql-jdbc.conn/invalidate-pool-for-db! (u/the-id db))
         (mt/with-dynamic-fn-redefs [sql-jdbc.conn/create-pool! (let [original (dynamic-redefs/original-fn #'sql-jdbc.conn/create-pool!)]
-                                                                 (fn [db]
+                                                                 (fn [db details]
                                                                    (swap! create-count inc)
-                                                                   (original db)))]
+                                                                   (original db details)))]
           (driver.w/with-swapped-connection-details db-id swap-details
             ;; First call creates a pool
             (let [pool-1 (sql-jdbc.conn/db->pooled-connection-spec (driver.u/ensure-lib-database db))]
@@ -1091,9 +1095,9 @@
             create-count (atom 0)]
         (sql-jdbc.conn/invalidate-pool-for-db! (u/the-id db))
         (mt/with-dynamic-fn-redefs [sql-jdbc.conn/create-pool! (let [original (dynamic-redefs/original-fn #'sql-jdbc.conn/create-pool!)]
-                                                                 (fn [db]
+                                                                 (fn [db details]
                                                                    (swap! create-count inc)
-                                                                   (original db)))]
+                                                                   (original db details)))]
           (driver.w/with-swapped-connection-details db-id swap-details
             ;; First call creates a pool
             (let [pool-1 (sql-jdbc.conn/db->pooled-connection-spec (driver.u/ensure-lib-database db))]
@@ -1123,9 +1127,9 @@
             create-count (atom 0)]
         (sql-jdbc.conn/invalidate-pool-for-db! (u/the-id db))
         (mt/with-dynamic-fn-redefs [sql-jdbc.conn/create-pool! (let [original (dynamic-redefs/original-fn #'sql-jdbc.conn/create-pool!)]
-                                                                 (fn [db]
+                                                                 (fn [db details]
                                                                    (swap! create-count inc)
-                                                                   (original db)))]
+                                                                   (original db details)))]
           (driver.w/with-swapped-connection-details db-id {:test-swap true}
             ;; First call creates a pool
             (let [pool-1 (sql-jdbc.conn/db->pooled-connection-spec (driver.u/ensure-lib-database db))]
@@ -1312,11 +1316,11 @@
             create    (dynamic-redefs/original-fn #'sql-jdbc.conn/create-pool!)]
         (sql-jdbc.conn/invalidate-pool-for-db! db-id)
         (mt/with-dynamic-fn-redefs [sql-jdbc.conn/destroy-pool! (recording-destroy-pool! destroyed)
-                                    sql-jdbc.conn/create-pool!  (fn [database]
+                                    sql-jdbc.conn/create-pool!  (fn [database details]
                                                                   ;; the first pool is made as a stop runs
                                                                   (when (empty? @created)
                                                                     (system/stop! @#'sql-jdbc.conn/pools-component))
-                                                                  (u/prog1 (create database)
+                                                                  (u/prog1 (create database details)
                                                                     (swap! created conj <>)))]
           (let [pool-spec (driver.w/with-swapped-connection-details db-id {:test-swap true}
                             (sql-jdbc.conn/db->pooled-connection-spec (driver.u/ensure-lib-database db)))
@@ -1387,7 +1391,7 @@
                                                                                  :engine  :h2
                                                                                  :name    "pool-spec-sentinel-name"
                                                                                  :details {:db "mem:pool_spec_test"}}))
-            spec     (#'sql-jdbc.conn/create-pool! database)]
+            spec     (#'sql-jdbc.conn/create-pool! database (driver.conn/effective-details database))]
         (try
           (is (not (str/includes? (pr-str spec) "pool-spec-sentinel-name")))
           (finally
