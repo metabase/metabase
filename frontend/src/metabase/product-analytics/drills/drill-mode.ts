@@ -10,18 +10,16 @@ import { getClickedDrill } from "./drill";
 
 type DrillModeOptions = {
   query: Lib.Query;
-  isDrillValid: (drill: Lib.AnalysisDrill) => boolean;
   onDrill: (drill: Lib.AnalysisDrill) => void;
 };
 
 export const getDrillMode = ({
   query,
-  isDrillValid,
   onDrill,
 }: DrillModeOptions): ClickActionsMode => ({
   actionsForClick: (clicked): ClickAction[] => {
     const drill = getClickedDrill(query, clicked);
-    if (drill === null || !isDrillValid(drill)) {
+    if (drill === null) {
       return [];
     }
     return [

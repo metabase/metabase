@@ -27,15 +27,10 @@ const BAR_CLICK: ClickObject = {
 
 const BAR_DRILL = getHabitDrill(QUERY, 6);
 
-type SetupOpts = {
-  isValid?: boolean;
-};
-
-const setup = ({ isValid = true }: SetupOpts = {}) => {
-  const isDrillValid = jest.fn<boolean, [Lib.AnalysisDrill]>(() => isValid);
+const setup = () => {
   const onDrill = jest.fn<void, [Lib.AnalysisDrill]>();
-  const mode = getDrillMode({ query: QUERY, isDrillValid, onDrill });
-  return { mode, isDrillValid, onDrill };
+  const mode = getDrillMode({ query: QUERY, onDrill });
+  return { mode, onDrill };
 };
 
 const getTitles = (actions: ClickAction[]) =>
@@ -59,13 +54,6 @@ describe("getDrillMode", () => {
     expect(closePopover).toHaveBeenCalledTimes(1);
     expect(onDrill).toHaveBeenCalledTimes(1);
     expect(onDrill).toHaveBeenCalledWith(BAR_DRILL);
-  });
-
-  it("offers nothing for a cell whose drill isn't valid", () => {
-    const { mode, isDrillValid } = setup({ isValid: false });
-
-    expect(mode.actionsForClick(BAR_CLICK)).toEqual([]);
-    expect(isDrillValid).toHaveBeenCalledWith(BAR_DRILL);
   });
 
   it("offers nothing for a click that isn't on a cell", () => {

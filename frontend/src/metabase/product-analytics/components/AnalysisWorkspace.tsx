@@ -28,6 +28,7 @@ import {
   getSavedRoleColumnKeys,
   getSavedSettings,
 } from "../analysis-card";
+import { getDrillValues } from "../drills/drill";
 import { getDrillMode } from "../drills/drill-mode";
 import {
   JUST_CREATED_STATE,
@@ -180,12 +181,28 @@ export const AnalysisWorkspace = ({
       query !== undefined
         ? getDrillMode({
             query,
-            isDrillValid: config.isDrillValid,
             onDrill: (clickedDrill) =>
               onChangeSettings({ drill: clickedDrill }),
           })
         : undefined,
-    [query, config, onChangeSettings],
+    [query, onChangeSettings],
+  );
+  const drillTitle = useMemo(
+    () =>
+      settings?.drill != null && query !== undefined && rawSeries != null
+        ? config.describeDrill(
+            settings,
+            getDrillValues(query, rawSeries, settings.drill),
+          )
+        : null,
+    [config, settings, query, rawSeries],
+  );
+  const drillVizSettings = useMemo(
+    () =>
+      settings !== undefined && baseQuery !== undefined
+        ? config.getDrillVizSettings(settings, baseQuery)
+        : {},
+    [config, settings, baseQuery],
   );
 
   const settingWidgets = useMemo(
@@ -371,7 +388,8 @@ export const AnalysisWorkspace = ({
       )}
       {settings?.drill != null && drill !== undefined && (
         <DrillModal
-          title={config.describeDrill(settings, settings.drill)}
+          title={drillTitle}
+          vizSettings={drillVizSettings}
           drill={drill}
           onClose={() => onChangeSettings({ drill: null })}
         />
