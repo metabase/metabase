@@ -5,9 +5,12 @@
    [metabase.analytics-interface.core :as analytics]
    [metabase.app-db.core :as mdb]
    [metabase.app-db.schema-migrations-test.impl :as migrations.impl]
+   [metabase.global-system.mutable-component :as mc]
+   [metabase.search.appdb.index :as search.index]
    [metabase.search.core :as search]
    [metabase.search.db :as search.db]
    [metabase.search.engine :as search.engine]
+   [metabase.search.ingestion :as search.ingestion]
    [metabase.search.lease :as lease]
    [metabase.search.models.search-index-metadata :as search-index-metadata]
    [metabase.test :as mt]
@@ -1081,6 +1084,51 @@
     (testing "an initialization without a reset keeps the active engines' order"
       (is (nil? (init! nil)))
       (is (= [[:search.engine/semantic false] [:search.engine/appdb false]] @inits)))))
+
+(defn- find-lease-test-collection [collection-id]
+  (some #(when (= collection-id (:id %)) %)
+        (:data (mt/user-http-request :crowberto :get 200 "search"
+                                     :q "lease baseline" :models ["collection"] :search_engine "appdb"))))
+
+(deftest ^:synchronized live-lease-contention-and-staged-recovery-test
+  (when (= :postgres (mdb/db-type))
+    (let [handle (search.index/indexes-handle)
+          sweep! (mt/original-fn #'search.index/delete-obsolete-tables!)]
+      (mc/with-bindings {handle nil}
+        (mt/with-dynamic-fn-redefs [search.engine/active-engines (constantly [:search.engine/appdb])
+                                    search.index/delete-obsolete-tables!
+                                    (fn []
+                                      (is (not (Thread/holdsLock (mc/slot-lock handle)))
+                                          "orphan cleanup leaves the index tracking lock available")
+                                      (sweep!))]
+          (let [collection-id (binding [search.ingestion/*disable-updates* true]
+                                (t2/insert-returning-pk! :model/Collection
+                                                         {:location "/", :name "lease baseline"}))]
+            (search/init-index!)
+            (is (some? (find-lease-test-collection collection-id)))
+            (let [active-table (search.index/active-table)
+                  {:keys [coordinate]} (search.index/rebuild-context active-table)
+                  completed-at (search.db/active-index-completion coordinate)
+                  claim (lease/try-acquire! (lease/coordinates :search.engine/appdb))]
+              (try
+                (is (some? claim))
+                (is (= "search-index-busy"
+                       (:error-code (u/with-timeout (u/seconds->ms 15)
+                                      (mt/user-http-request :crowberto :post 409 "search/re-init")))))
+                (is (= completed-at (search.db/active-index-completion coordinate)))
+                (finally
+                  (when claim
+                    (lease/release! claim))))
+              (let [activate! (mt/original-fn #'search.index/activate-table!)]
+                (mt/with-dynamic-fn-redefs [search.index/activate-table!
+                                            (fn [rebuild]
+                                              (is (= active-table (search.index/active-table)))
+                                              (is (some? (find-lease-test-collection collection-id)))
+                                              (activate! rebuild))]
+                  (is (map? @(search/reindex! {:async? false})))))
+              (is (not= active-table (search.index/active-table)))
+              (is (t/before? completed-at (search.db/active-index-completion coordinate)))
+              (is (some? (find-lease-test-collection collection-id))))))))))
 
 (deftest release-restore-wait-is-bounded-test
   (let [coordinate (coordinate)
