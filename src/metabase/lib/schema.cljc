@@ -877,6 +877,8 @@
    ;; analysis's color slot.
    [:display.settings {:optional true} [:ref ::lib.schema.visualization/visualization-settings]]
    [:display.colors {:optional true} [:map-of
-                                      ;; The app DB read gives keyword keys.
+                                      ;; The keys are color slot names like "series", so they are strings. The
+                                      ;; Card model reads its JSON with keyword keys, so without this an analysis
+                                      ;; with a picked color wouldn't match its own schema once it's read.
                                       {:decode/normalize #(cond-> % (map? %) (update-keys common/normalize-string-key))}
                                       :string :string]]])

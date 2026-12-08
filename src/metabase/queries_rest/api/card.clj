@@ -220,9 +220,11 @@
         raw-card (queries-rest.db/card id)]
     (-> raw-card
         api/read-check
-        hydrate-card-details
         ;; Cal 2023-11-27: why is last-edit-info hydrated differently for GET vs PUT and POST
+        ;; Before `hydrate-card-details`: this checks the Card against its schema, which the analysis no longer
+        ;; matches once it has the API's snake_case keys.
         with-last-edit-info
+        hydrate-card-details
         collection.root/hydrate-root-collection
         (api/present-in-trash-if-archived-directly (collection/trash-collection-id)))))
 
