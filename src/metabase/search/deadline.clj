@@ -4,11 +4,12 @@
    [metabase.analytics-interface.core :as analytics]
    [metabase.search.schema :as search.schema]
    [metabase.search.settings :as search.settings]
+   [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [toucan2.jdbc.options :as jdbc.options])
   (:import
-   (java.util.concurrent ScheduledFuture ScheduledThreadPoolExecutor ThreadFactory TimeUnit)))
+   (java.util.concurrent ScheduledFuture ScheduledThreadPoolExecutor TimeUnit)))
 
 (set! *warn-on-reflection* true)
 
@@ -27,12 +28,7 @@
 
 (defonce ^:private scheduler
   (delay
-    (doto (ScheduledThreadPoolExecutor.
-           1
-           (reify ThreadFactory
-             (newThread [_ runnable]
-               (doto (Thread. runnable "search-reindex-deadline")
-                 (.setDaemon true)))))
+    (doto (ScheduledThreadPoolExecutor. 1 (u/thread-factory "search-reindex-deadline"))
       (.setRemoveOnCancelPolicy true))))
 
 (defn- report! [{:keys [identity run-id]} event]
