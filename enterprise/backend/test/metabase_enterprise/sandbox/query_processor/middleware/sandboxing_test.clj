@@ -7,6 +7,7 @@
    [clojure.java.jdbc :as jdbc]
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [clojure.walk :as walk]
    [medley.core :as m]
    [metabase-enterprise.sandbox.query-processor.middleware.sandboxing :as sandboxing]
    [metabase-enterprise.sandbox.test-util :as mt.tu]
@@ -248,6 +249,36 @@
                              :alias "v"
                              :strategy :left-join
                              :condition [:= $venue_id &v.venues.id]}]}))))))))
+
+(defn- sandboxed-tables
+  [query]
+  (let [acc (volatile! [])]
+    (walk/postwalk
+     (fn [form]
+       (when (and (map? form) (::sandboxing/sandbox? form))
+         (vswap! acc conj (:query-permissions/sandboxed-table form)))
+       form)
+     (#'sandboxing/apply-sandboxing query))
+    @acc))
+
+(deftest sandboxing-applies-inside-cte-body-and-set-op-branch-test
+  (testing "sandboxing descends into CTE bodies and set-op branches"
+    (met/with-gtaps! {:gtaps {:venues (venues-price-mbql-gtap-def)}
+                      :attributes {"price" 1}}
+      (let [mp       (mt/metadata-provider)
+            venues   (lib.metadata/table mp (mt/id :venues))
+            checkins (lib.metadata/table mp (mt/id :checkins))
+            just-id  (fn [t]
+                       (let [q (lib/query mp t)]
+                         (lib/with-fields q [(lib.tu.notebook/find-col-with-spec
+                                              q (lib/visible-columns q) (:display-name t) "ID")])))]
+        (testing "a sandboxed table referenced inside a CTE body gets the sandbox applied"
+          (is (= [(mt/id :venues)]
+                 (sandboxed-tables (lib/wrap-as-cte (lib/query mp venues) "v_cte")))))
+        (testing "a sandboxed table referenced inside a set-op branch gets the sandbox applied"
+          (is (= [(mt/id :venues)]
+                 (sandboxed-tables (lib/wrap-as-cte (lib/union-all [(just-id venues) (just-id checkins)])
+                                                    "events")))))))))
 
 (deftest middleware-native-query-test
   (testing "Make sure the middleware does the correct transformation given the GTAPs we have"

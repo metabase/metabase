@@ -319,6 +319,27 @@
                         :dataset-query (lib/query meta/metadata-provider (meta/table-metadata :orders))}]})]
       (is (nil? (query-perms/query->source-ids (lib/query mp (lib.metadata/card mp 1))))))))
 
+(deftest ^:parallel query->source-ids-cte-and-set-op-test
+  (testing "query->source-ids descends into CTE bodies and set-op branches"
+    (let [just-id (fn [table]
+                    (let [q (lib/query meta/metadata-provider (meta/table-metadata table))]
+                      (lib/with-fields q [(lib/ref (meta/field-metadata table :id))])))]
+      (testing "a CTE body's :source-table is required for permissions, even if the outer only reads via :source-cte"
+        (let [query (lib/wrap-as-cte (just-id :orders) "orders_cte")]
+          (is (= {:table-ids       #{(meta/id :orders)}
+                  :table-query-ids #{(meta/id :orders)}}
+                 (query-perms/query->source-ids query)))))
+      (testing "every branch of a set-op contributes its tables"
+        (let [query (lib/union-all [(just-id :orders) (just-id :products)])]
+          (is (= {:table-ids       #{(meta/id :orders) (meta/id :products)}
+                  :table-query-ids #{(meta/id :orders) (meta/id :products)}}
+                 (query-perms/query->source-ids query)))))
+      (testing "a CTE body whose stages are themselves a set-op contributes every branch's tables"
+        (let [query (lib/wrap-as-cte (lib/union-all [(just-id :orders) (just-id :products)]) "events")]
+          (is (= {:table-ids       #{(meta/id :orders) (meta/id :products)}
+                  :table-query-ids #{(meta/id :orders) (meta/id :products)}}
+                 (query-perms/query->source-ids query))))))))
+
 (deftest ^:parallel query->source-ids-card-test
   (testing "a stage of a Card is read with the permissions of the Card"
     (testing "and so is a join inside it"

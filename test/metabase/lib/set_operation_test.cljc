@@ -85,6 +85,24 @@
           cat-id   (first (lib/returned-columns q))]
       (is (nil? (:fk-target-field-id cat-id))))))
 
+(deftest ^:parallel set-operation-original-ref-style-test
+  (testing ":lib/original-ref-style-for-result-metadata-purposes tracks :id presence on the result column"
+    (let [project-col (fn [col-name]
+                        (let [q (venues)]
+                          (lib/with-fields q [(m/find-first #(= (:name %) col-name)
+                                                            (lib/returned-columns q))])))]
+      (testing "all branches use id-refs on different fields → :id disagrees and is dropped → marker is :name"
+        (let [col (first (lib/returned-columns
+                          (lib/union-all [(project-col "CATEGORY_ID") (project-col "PRICE")])))]
+          (is (nil? (:id col)))
+          (is (= :original-ref-style/name
+                 (:lib/original-ref-style-for-result-metadata-purposes col)))))
+      (testing "branches agree on :id → :id is kept → marker is :id"
+        (let [col (first (lib/returned-columns (lib/union-all [(project-col "ID") (project-col "ID")])))]
+          (is (some? (:id col)))
+          (is (= :original-ref-style/id
+                 (:lib/original-ref-style-for-result-metadata-purposes col))))))))
+
 (deftest ^:parallel pipeline-op-rejection-test
   (let [set-operation-query (lib/union-all [(venues) (venues)])
         venues-col (first (lib/returned-columns (venues)))]

@@ -102,6 +102,8 @@
     :else (throw (ex-info "Don't know how to merge values!"
                           {:val1 val1 :val2 val2}))))
 
+(declare query-like-source-ids)
+
 (defn- stages-source-ids
   "Recursive walk backing [[query->source-ids]], over the `stages` of an MBQL 5 query or join, last stage first. The
   stages before a stage, and the stages of its joins, feed into it, so they are read with its
@@ -131,7 +133,19 @@
                  (and ad-hoc? (not sandboxed-table-id)) (assoc :table-query-ids #{source-table-id})))
              (stages-source-ids (butlast stages) upstream-source-card-id upstream-in-sandbox?)
              (for [join (:joins stage)]
-               (stages-source-ids (:stages join) upstream-source-card-id upstream-in-sandbox?))))))
+               (query-like-source-ids join upstream-source-card-id upstream-in-sandbox?))))))
+
+(defn- query-like-source-ids
+  "Recurse into a query-like — an outer query, a CTE body, a set-op branch, or a join — collecting the source IDs
+  reachable from its `:ctes`, its `:set-operation :branches`, and its `:stages` (with their joins)."
+  [query-like parent-source-card-id in-sandbox?]
+  (apply merge-with merge-source-ids
+         (stages-source-ids (:stages query-like) parent-source-card-id in-sandbox?)
+         (concat
+          (for [cte (:ctes query-like)]
+            (query-like-source-ids (:query cte) parent-source-card-id in-sandbox?))
+          (for [branch (-> query-like :set-operation :branches)]
+            (query-like-source-ids branch parent-source-card-id in-sandbox?)))))
 
 (mu/defn query->source-ids :- [:maybe
                                [:map
@@ -171,7 +185,7 @@
      to the table-query-ids set."
   [query :- ::query]
   (let [query (->mbql5 query)]
-    (cond-> (stages-source-ids (:stages query) nil false)
+    (cond-> (not-empty (query-like-source-ids query nil false))
       (lib/native-only-query? query) (assoc :native? true))))
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}

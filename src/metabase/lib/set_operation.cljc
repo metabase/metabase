@@ -27,22 +27,28 @@
 
   Position-wise: start from branch-0's column, keep branch-0's values for [[keys-kept-from-first-branch]], retag
   `:lib/source` as `:source/set-operation`, and keep every other property only if every branch agrees; otherwise drop
-  it. Assumes construction has already enforced equal column counts and matching `:effective-type` per position."
+  it. `:lib/original-ref-style-for-result-metadata-purposes` is recomputed from the merged `:id`: present ⇒ `:id`,
+  absent ⇒ `:name`, since the agreement rule would otherwise leave an `:original-ref-style/id` promise with no `:id`
+  to back it. Assumes construction has already enforced equal column counts and matching `:effective-type` per
+  position."
   [query]
   (let [branches   (-> query :set-operation :branches)
         per-branch (perf/mapv #(lib.metadata.calculation/returned-columns (query-for-branch query %)) branches)]
     (into []
           (map-indexed
            (fn [i base-col]
-             (let [cols-at-i (perf/mapv #(nth % i) per-branch)]
-               (-> (reduce-kv (fn [acc k v]
-                                (if (or (keys-kept-from-first-branch k)
-                                        (perf/every? #(= (k %) v) (rest cols-at-i)))
-                                  acc
-                                  (dissoc acc k)))
-                              base-col
-                              base-col)
-                   (assoc :lib/source :source/set-operation)))))
+             (let [cols-at-i (perf/mapv #(nth % i) per-branch)
+                   merged    (reduce-kv (fn [acc k v]
+                                          (if (or (keys-kept-from-first-branch k)
+                                                  (perf/every? #(= (k %) v) (rest cols-at-i)))
+                                            acc
+                                            (dissoc acc k)))
+                                        base-col
+                                        base-col)
+                   ref-style (if (:id merged) :original-ref-style/id :original-ref-style/name)]
+               (assoc merged
+                      :lib/source :source/set-operation
+                      :lib/original-ref-style-for-result-metadata-purposes ref-style))))
           (first per-branch))))
 
 (defn- same-database? [branches]
