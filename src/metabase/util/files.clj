@@ -112,8 +112,8 @@
   (str (Paths/get uri)))
 
 (defn- jar-path-of-url
-  "The filesystem path of the jar that the resource at `url` is in, as for `jar:file:/app/metabase.jar!/x.yaml`. Nil when
-  the resource is not in a jar."
+  "The filesystem path of the jar that the resource at `url` is in, as for `jar:file:/app/metabase.jar!/x.yaml`. Nil
+  when the resource is not in a jar."
   ^String [^URL url]
   (let [file (.getFile url)]
     (when-let [separator (str/index-of file ".jar!/")]
