@@ -3,6 +3,7 @@
    [clojure.test :refer :all]
    [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
+   [metabase.events.core :as events]
    [metabase.global-system.mutable-component :as mc]
    [metabase.search.appdb.index :as search.index]
    [metabase.search.config :as search.config]
@@ -392,4 +393,31 @@
                       :served?       (do @build (search.worktree/served?))})))))
         (finally
           (t2/delete! :model/RemoteSyncWorktree :id worktree-id)
+          (search.index/delete-obsolete-tables!))))))
+
+(defn- build-requests!
+  "The worktrees in which [[search.worktree/request-index-build!]] is called while `thunk` runs."
+  [thunk]
+  (let [requests (atom [])]
+    (mt/with-dynamic-fn-redefs [search.worktree/request-index-build! #(swap! requests conj (mdb/worktree-id))]
+      (thunk))
+    @requests))
+
+(deftest ^:synchronized builds-requested-ahead-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    (let [worktree-ids (vec (repeatedly 2 #(t2/insert-returning-pk! :model/RemoteSyncWorktree
+                                                                    {:branch (str "search-test-" (random-uuid))})))]
+      (try
+        (testing "creating a worktree requests its index's build"
+          (is (= [(first worktree-ids)]
+                 (build-requests! #(events/publish-event! :event/remote-sync-worktree-create
+                                                          {:worktree-id (first worktree-ids)})))))
+        (testing "initializing or rebuilding main's index requests the build of each other worktree's index"
+          (is (=? {:init    (every-pred #(every? (set %) worktree-ids) #(not-any? #{mdb/default-worktree-id} %))
+                   :reindex (every-pred #(every? (set %) worktree-ids) #(not-any? #{mdb/default-worktree-id} %))}
+                  {:init    (build-requests! #(search/init-index!))
+                   :reindex (build-requests! #(deref (search/reindex! {:async? false})))})))
+        (finally
+          (t2/delete! :model/RemoteSyncWorktree :id [:in worktree-ids])
           (search.index/delete-obsolete-tables!))))))

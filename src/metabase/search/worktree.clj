@@ -1,18 +1,20 @@
 (ns metabase.search.worktree
   "The search indexes of remote sync worktrees other than the default one, which are built on demand: when a worktree
-  is searched and has no index for this spec version and locale, as after its first pull, an upgrade or a change of
-  the site locale.
-  Once built, the writes made in the worktree keep its index current."
+  is created, and after the default worktree's indexes are initialized or rebuilt for those that have no index for this
+  spec version and locale, as after an upgrade or a change of the site locale. Once built, the writes made in the
+  worktree keep its index current."
   (:require
    [metabase.app-db.cluster-lock :as cluster-lock]
    [metabase.app-db.core :as mdb]
    [metabase.global-system.mutable-component :as mc]
    [metabase.global-system.system :as system]
    [metabase.lib-be.core :as lib-be]
+   [metabase.search.db :as search.db]
    [metabase.search.engine :as search.engine]
    [metabase.tracing.core :as tracing]
    [metabase.util :as u]
-   [metabase.util.log :as log]))
+   [metabase.util.log :as log]
+   [metabase.util.quick-task :as quick-task]))
 
 (set! *warn-on-reflection* true)
 
@@ -87,24 +89,43 @@
 
 (defn request-index-build!
   "Start building the indexes of the remote sync worktree, other than the default one, that this thread works in, on
-  another thread, unless this node is building them already, or the delay after a failed build has not passed.
-  The build gives up when another build holds the lock, and does nothing when another node has built the indexes
-  meanwhile.
-  Returns the future of the build, or nil."
+  another thread, unless this node is building them already, or the delay after a failed build has not passed. The
+  build gives up when another build holds the lock, and does nothing when another node has built the indexes
+  meanwhile. Returns the `Future` of the build, or nil."
   []
   (when (mdb/non-default-worktree?)
     (let [worktree-id (mdb/worktree-id)]
       (when (claim-build! worktree-id)
-        (future
-          (let [failed? (volatile! true)]
-            (try
-              (do-with-build-lock
-               #(when-not (served?)
-                  (build-worktree-index!)))
-              (vreset! failed? false)
-              (catch Exception e
-                (if (:lock-names (ex-data e))
-                  (log/debugf "Another build holds the lock; the index of worktree %d is built later" worktree-id)
-                  (log/errorf e "Failed to build the search index of worktree %d" worktree-id)))
-              (finally
-                (release-build! worktree-id @failed?)))))))))
+        ;; a quick task runs outside any transaction of the caller, on a connection of its own
+        (quick-task/submit-task!
+         (fn []
+           (let [failed? (volatile! true)]
+             (try
+               (do-with-build-lock
+                #(when-not (served?)
+                   (build-worktree-index!)))
+               (vreset! failed? false)
+               (catch Exception e
+                 (if (:lock-names (ex-data e))
+                   (log/debugf "Another build holds the lock; the index of worktree %d is built later" worktree-id)
+                   (log/errorf e "Failed to build the search index of worktree %d" worktree-id)))
+               (finally
+                 (release-build! worktree-id @failed?))))))))))
+
+(defn request-index-builds!
+  "Start building, on other threads, the indexes of the remote sync worktrees other than the default one that have none
+  for this spec version and locale. Logs and returns nil when the worktrees cannot be read."
+  []
+  (try
+    (doseq [worktree-id (search.db/non-default-worktree-ids)]
+      (mdb/with-worktree-scope worktree-id
+        (request-index-build!)))
+    (catch Exception e
+      (log/error e "Failed to request the search index builds of the remote sync worktrees"))))
+
+(defn index-not-found-exception
+  "The exception a search throws in a remote sync worktree whose index is still being built."
+  []
+  (ex-info "The search index of this worktree is being built"
+           {:search/index-not-found? true
+            :worktree-id             (mdb/worktree-id)}))
