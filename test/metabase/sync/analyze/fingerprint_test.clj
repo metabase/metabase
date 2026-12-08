@@ -6,6 +6,7 @@
    [metabase.analyze.fingerprint.fingerprinters :as fingerprinters]
    [metabase.app-db.core :as app-db]
    [metabase.driver.util :as driver.u]
+   [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.query-processor :as qp]
    [metabase.sync.analyze.fingerprint :as sync.fingerprint]
@@ -502,16 +503,24 @@
           (is (= 1 @saves)))))))
 
 (deftest fingerprint-records-its-origin-test
-  (testing "each fingerprint sync saves records where it came from"
+  (testing "a fingerprint that sync saves records its origin"
     (mt/with-temp-copy-of-db
-      (t2/update! :model/Table :id (mt/id :venues) {:estimated_row_count 100})
-      (mt/with-clock #t "2026-01-02T03:04:05Z"
+      (testing "(venues has 100 rows, so an estimate of 7 cannot be the number of rows the sample read)"
+        (let [mp (mt/metadata-provider)]
+          (is (= [[100]] (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                             (lib/aggregate (lib/count))
+                             qp/process-query
+                             mt/rows)))))
+      ;; the copy holds the origins that the load of test-data wrote, so clear them first
+      (t2/update! :model/Field {:table_id (mt/id :venues)} {:fingerprint_origin nil})
+      (t2/update! :model/Table :id (mt/id :venues) {:estimated_row_count 7})
+      (mt/with-clock #t "2026-01-01T21:04:05-06:00[America/Chicago]"
         (binding [sync.fingerprint/*refingerprint?* true]
           (sync.fingerprint/fingerprint-table! (t2/select-one :model/Table :id (mt/id :venues)))))
       (let [origin (t2/select-one-fn :fingerprint_origin :model/Field :id (mt/id :venues :name))]
         (testing "a sample read with table-rows-sample, whose method sync cannot know"
           (is (=? {:source :sample, :method :unspecified} origin)))
-        (testing "with the row count estimate of the table at that time"
-          (is (= 100 (:row-count origin))))
-        (testing "and the time, in UTC"
+        (testing "with the row count estimate of the Table at that time"
+          (is (= 7 (:row-count origin))))
+        (testing "and the time, in UTC on a clock in another zone"
           (is (= "2026-01-02T03:04:05Z" (:collected-at origin))))))))

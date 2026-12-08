@@ -113,8 +113,7 @@
          :updated_at :database_required :database_is_auto_increment :database_is_pk :database_is_generated
          :database_is_nullable :entity_id :dimension_interestingness]))
       ;; the API gives the keyword values of the origin as strings
-      (m/update-existing :fingerprint_origin (fn [origin]
-                                               (some-> origin (update-vals #(cond-> % (keyword? %) name)))))))
+      (m/update-existing :fingerprint_origin mt/obj->json->obj)))
 
 (deftest ^:parallel list-table-test
   (testing "GET /api/table"
