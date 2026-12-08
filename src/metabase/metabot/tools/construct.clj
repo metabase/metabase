@@ -1267,6 +1267,13 @@
                     :usable-sources usable-sources
                     :status-code    400))))
 
+(defn- notebook-warning [repaired-query {:keys [path reason]}]
+  (str "The notebook has no control for " (repr/query-path (repr/original-query-path repaired-query path)) ". "
+       (case reason
+         :join-source             "To make this join input editable, save its steps as a question and join to that question."
+         :after-ungrouped-summary "This step follows a summary with no grouping columns."
+         :ungrouped-summary       "The notebook hides sorting and row limits on summaries with no grouping columns.")))
+
 (defn- execute-representations-query*
   "Execute a notebook query in the canonical portable MBQL 5 representations format.
 
@@ -1378,15 +1385,18 @@
                             (catch clojure.lang.ExceptionInfo e
                               (throw (IllegalStateException.
                                       "Exported representations query has an invalid structure." e))))
-            query-id      (u/generate-nano-id)]
-        {:structured-output {:query-id       query-id
-                             :query          pmbql-query
-                             :query-json     exported-repr
-                             :result-columns (result-columns-for-query pmbql-query mp)
-                             ;; For the `agent_used_tool` event only. The model reads `:output`, which does
-                             ;; not hold it, and persistence does not store it.
-                             :repairs        (repr.repair/repairs repaired)}
-         :instructions      (instructions/query-created-instructions-for query-id false)})
+            query-id      (u/generate-nano-id)
+            warnings      (mapv (partial notebook-warning repaired) (lib/hidden-clauses pmbql-query))]
+        {:structured-output
+         (cond-> {:query-id       query-id
+                  :query          pmbql-query
+                  :query-json     exported-repr
+                  :result-columns (result-columns-for-query pmbql-query mp)
+                  ;; For the `agent_used_tool` event only. The model reads `:output`, which does
+                  ;; not hold it, and persistence does not store it.
+                  :repairs        (repr.repair/repairs repaired)}
+           (seq warnings) (assoc :notebook-warnings warnings))
+         :instructions (instructions/query-created-instructions-for query-id false)})
       (catch clojure.lang.ExceptionInfo e
         ;; Permission failures are not LLM-input repair errors. Preserve the original 403 so
         ;; HTTP callers get the standard forbidden response instead of an agent-error payload.
@@ -1505,9 +1515,9 @@
 
 (defn- tool-output
   "The text the model sees: `result-xml` followed by `instruction-text`."
-  [result-xml instruction-text]
+  [result-xml instruction-text warnings]
   (str "<result>\n" result-xml "\n</result>\n"
-       "<instructions>\n" instruction-text "\n</instructions>"))
+       "<instructions>\n" (te/lines instruction-text (map llm-shape/escape-xml-content warnings)) "\n</instructions>"))
 
 ;;; ---------------------------------------- Main tool ----------------------------------------
 
@@ -1572,14 +1582,15 @@
                         :queries-state {(:query-id structured) (:query structured)}})]
       (if-not show-chart?
         {:output            (tool-output (llm-shape/query->xml (structured->query-data structured))
-                                         (hidden-chart-instructions (:chart-id chart) (:query-id structured)))
+                                         (hidden-chart-instructions (:chart-id chart) (:query-id structured))
+                                         (:notebook-warnings structured))
          :structured-output (assoc structured
                                    :result-type :query
                                    :chart-id    (:chart-id chart)
                                    :chart-type  (:chart-type chart))}
         (let [instruction-text (chart-instructions (:chart-id chart) (:query-id structured))]
           {:output            (tool-output (structured->chart-xml structured (:chart-id chart) chart-type)
-                                           instruction-text)
+                                           instruction-text (:notebook-warnings structured))
            :structured-output (assoc structured
                                      :result-type   :query
                                      :chart-id      (:chart-id chart)

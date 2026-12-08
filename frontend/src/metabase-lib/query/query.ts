@@ -49,6 +49,14 @@ export function stageCount(query: Query): number {
   return ML.stage_count(query);
 }
 
+export function notebookSummaryAllowsStep(
+  query: Query,
+  stageIndex: number,
+  clauseType: ClauseType,
+): boolean {
+  return ML.notebook_summary_allows_step(query, stageIndex, clauseType);
+}
+
 export function stageIndexes(query: Query): number[] {
   return Array.from(
     { length: stageCount(query) },

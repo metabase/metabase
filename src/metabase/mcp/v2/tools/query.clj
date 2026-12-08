@@ -86,11 +86,10 @@
     :query
     (do
       (query-guards/reject-native-query! query)
-      {:query  (-> (v2.queries/execute-representations-query query)
-                   (get-in [:structured-output :query])
-                   lib/prepare-for-serialization
-                   v2.query/strip-caller-keyset-markers)
-       :prompt prompt})
+      (let [{:keys [query notebook-warnings]} (:structured-output (v2.queries/execute-representations-query query))]
+        {:query             (v2.query/strip-caller-keyset-markers (lib/prepare-for-serialization query))
+         :prompt            prompt
+         :notebook-warnings notebook-warnings}))
 
     (:query_handle :cursor)
     (let [{stored :query stored-prompt :prompt}
@@ -196,16 +195,17 @@
                                  prompt))
 
 (defn- validate-only-response!
-  [session-id serialized-query prompt]
-  (let [counts {:query_handle (mint-handle! session-id serialized-query prompt)
-                :returned     0
-                :truncated    false}]
+  [session-id serialized-query prompt warnings]
+  (let [counts (cond-> {:query_handle (mint-handle! session-id serialized-query prompt)
+                        :returned     0
+                        :truncated    false}
+                 (seq warnings) (assoc :notebook_warnings warnings))]
     (common/success-content
      (message/msg ["%s" "Query validated, not executed — execute or save it later by passing this query_handle."]
                   (message/data counts)))))
 
 (defn- execute-response!
-  [session-id serialized-query prompt row-limit]
+  [session-id serialized-query prompt row-limit warnings]
   (let [{:keys [cols rows returned truncated?]} (execute-page! serialized-query row-limit)
         ;; `truncated?` is observed, so the query's own limit needs no separate accounting here:
         ;; a `limit 3` query can never yield a 4th row to trip the probe. `remaining` is still
@@ -221,7 +221,8 @@
         counts      (cond-> {:query_handle handle
                              :returned     returned
                              :truncated    truncated?}
-                      next-cursor (assoc :next_cursor next-cursor))
+                      next-cursor    (assoc :next_cursor next-cursor)
+                      (seq warnings) (assoc :notebook_warnings warnings))
         payload     (assoc counts
                            :cols (query-execution/response-cols cols)
                            :rows rows)]
@@ -259,14 +260,14 @@ Dialect (JSON): tables and columns go by NUMERIC ID (from browse_data list_table
    :args                    execute-query-args-schema}
   [{:keys [validate_only row_limit] :as args} {:keys [session-id]}]
   (let [input (query-input args)
-        {resolved :query prompt :prompt} (resolve-input input args session-id)
+        {resolved :query, :keys [prompt notebook-warnings]} (resolve-input input args session-id)
         ;; The total order goes on before the query runs, not when the cursor is minted: a page
         ;; is continuable only if it was served in the order the keyset seeks past. Handles are
         ;; minted from this query, so what a later call re-runs is what ran here.
         serialized-query (v2.query/with-total-order resolved)]
     (if (true? validate_only)
-      (validate-only-response! session-id serialized-query prompt)
-      (execute-response! session-id serialized-query prompt (or row_limit default-row-limit)))))
+      (validate-only-response! session-id serialized-query prompt notebook-warnings)
+      (execute-response! session-id serialized-query prompt (or row_limit default-row-limit) notebook-warnings))))
 
 ;;; ------------------------------------------------ execute_sql ---------------------------------------------------
 

@@ -191,10 +191,20 @@
           (is (false? (:truncated body)))
           (is (string? (:query_handle body)))
           (is (nil? (:rows body)))
+          (is (not (contains? body :notebook_warnings)))
           (is (str/includes? (response-text result) "Query validated, not executed")))
         (testing "GHY-4142: the affordance the message names works — the minted handle executes the validated query"
           (let [run-body (payload (call! sid {:query_handle (:query_handle body)}))]
             (is (= 3 (:returned run-body)))))))))
+
+(deftest hidden-notebook-step-warning-test
+  (mt/with-current-user (mt/user->id :rasta)
+    (mt/with-model-cleanup [:model/McpQueryHandle]
+      (doseq [validate-only? [true false]]
+        (let [query (orders-query {:aggregation [["count" {}]], :limit 1})
+              body  (payload (call! (str (random-uuid)) {:query query, :validate_only validate-only?}))]
+          (is (string? (:query_handle body)))
+          (is (=? [#"stages\[0\].limit"] (:notebook_warnings body))))))))
 
 ;;; ------------------------------------------------ Cursor paging -------------------------------------------------
 

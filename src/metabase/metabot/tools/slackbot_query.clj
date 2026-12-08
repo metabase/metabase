@@ -9,8 +9,10 @@
   (:require
    [metabase.metabot.agent.streaming :as streaming]
    [metabase.metabot.scope :as scope]
+   [metabase.metabot.tmpl :as te]
    [metabase.metabot.tools.construct :as construct]
-   [metabase.metabot.tools.core :as tools]))
+   [metabase.metabot.tools.core :as tools]
+   [metabase.metabot.tools.shared.llm-shape :as llm-shape]))
 
 (set! *warn-on-reflection* true)
 
@@ -68,7 +70,8 @@
                                "Query created. The visualization will be posted as a separate "
                                "follow-up message in the thread with the query results.\n"
                                "</result>\n"
-                               "<instructions>\n" instruction-text "\n</instructions>")
+                               "<instructions>\n" (te/lines instruction-text (map llm-shape/escape-xml-content (:notebook-warnings structured)))
+                               "\n</instructions>")
        :structured-output structured
        :data-parts        [(streaming/adhoc-viz-part viz)]})))
 

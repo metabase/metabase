@@ -95,13 +95,7 @@ const STEPS: NotebookStepDef[] = [
   {
     type: "filter",
     clauseType: "filters",
-    valid: (query, stageIndex) => {
-      if (hasAggregationWithoutBreakoutOnPrevStage(query, stageIndex)) {
-        return false;
-      }
-
-      return hasData(query);
-    },
+    valid: hasData,
     active: (query, stageIndex) => {
       return Lib.filters(query, stageIndex).length > 0;
     },
@@ -116,13 +110,7 @@ const STEPS: NotebookStepDef[] = [
     // NOTE: summarize is a combination of aggregate and breakout
     type: "summarize",
     clauseType: "aggregation",
-    valid: (query, stageIndex) => {
-      if (hasAggregationWithoutBreakoutOnPrevStage(query, stageIndex)) {
-        return false;
-      }
-
-      return hasData(query);
-    },
+    valid: hasData,
     active: (query, stageIndex) => {
       const hasAggregations = Lib.aggregations(query, stageIndex).length > 0;
       const hasBreakouts = Lib.breakouts(query, stageIndex).length > 0;
@@ -145,13 +133,6 @@ const STEPS: NotebookStepDef[] = [
     type: "sort",
     clauseType: "order-by",
     valid: (query, stageIndex) => {
-      const hasAggregations = Lib.aggregations(query, stageIndex).length > 0;
-      const hasBreakouts = Lib.breakouts(query, stageIndex).length > 0;
-
-      if (hasAggregations && !hasBreakouts) {
-        return false;
-      }
-
       return (
         hasData(query) &&
         (stageIndex === 0 || Lib.hasClauses(query, stageIndex))
@@ -169,13 +150,6 @@ const STEPS: NotebookStepDef[] = [
     type: "limit",
     clauseType: "limit",
     valid: (query, stageIndex) => {
-      const hasAggregations = Lib.aggregations(query, stageIndex).length > 0;
-      const hasBreakouts = Lib.breakouts(query, stageIndex).length > 0;
-
-      if (hasAggregations && !hasBreakouts) {
-        return false;
-      }
-
       return (
         hasData(query) &&
         (stageIndex === 0 || Lib.hasClauses(query, stageIndex))
@@ -191,10 +165,10 @@ const STEPS: NotebookStepDef[] = [
   },
 ];
 
-const hasData = (query: Lib.Query): boolean => {
+function hasData(query: Lib.Query): boolean {
   const databaseId = Lib.databaseID(query);
   return databaseId !== null;
-};
+}
 
 /**
  * Returns an array of "steps" to be displayed in the notebook for one "stage" (nesting) of a query
@@ -272,6 +246,9 @@ function getStageSteps(
   function getStep(STEP: NotebookStepDef, itemIndex: number | null = null) {
     const id = getId(STEP, itemIndex);
     const active = STEP.active(query, stageIndex, itemIndex ?? undefined);
+    const valid =
+      STEP.valid(query, stageIndex, database) &&
+      Lib.notebookSummaryAllowsStep(query, stageIndex, STEP.clauseType);
     const step: NotebookStep = {
       id,
       type: STEP.type,
@@ -280,11 +257,9 @@ function getStageSteps(
       itemIndex,
       question,
       query,
-      valid: STEP.valid(query, stageIndex, database),
+      valid,
       active,
-      visible:
-        STEP.valid(query, stageIndex, database) &&
-        Boolean(active || openSteps[id]),
+      visible: valid && Boolean(active || openSteps[id]),
       testID: getTestId(STEP, itemIndex),
       revert: STEP.canRevert(question.type())
         ? (query) => STEP.revert(query, stageIndex, itemIndex ?? undefined)
@@ -343,18 +318,4 @@ function getStageSteps(
   }
 
   return { steps, actions };
-}
-
-function hasAggregationWithoutBreakoutOnPrevStage(
-  query: Lib.Query,
-  stageIndex: number,
-) {
-  if (stageIndex >= 1) {
-    const hasAggregations = Lib.aggregations(query, stageIndex - 1).length > 0;
-    const hasBreakouts = Lib.breakouts(query, stageIndex - 1).length > 0;
-
-    return hasAggregations && !hasBreakouts;
-  }
-
-  return false;
 }
