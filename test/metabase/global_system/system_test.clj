@@ -615,72 +615,61 @@
           (system/reopen!)
           (cleanup! [handle]))))))
 
+(defn- do-with-start-held-in-flight!
+  "Start the throwaway component `handle` in a future whose start stays running until `leave` is delivered.
+   Once the start is running, calls `f` with `:leave` and `:starter`, the future.
+   Afterwards it always releases the start, reopens the system and cleans up the component."
+  [handle f]
+  (let [inside (promise)
+        leave  (promise)]
+    (try
+      (let [starter (future (system/ensure-started! handle
+                                                    #(do (deliver inside true) @leave :started)
+                                                    (constantly nil)))]
+        @inside
+        (f {:leave leave, :starter starter}))
+      (finally
+        (deliver leave true)
+        (system/reopen!)
+        (cleanup! [handle])))))
+
 (deftest ^:synchronized halt-waits-for-running-starts-test
   (testing "a halt waits for a start already running, so the halt order includes it"
-    (let [handle (system/mutable-component-handle ::starting-during-halt (constantly nil))
-          inside (promise)
-          leave  (promise)]
-      (try
-        (let [starter (future (system/ensure-started! handle
-                                                      #(do (deliver inside true) @leave :started)
-                                                      (constantly nil)))
-              _       @inside
-              closing (future (#'system/begin-halt! Long/MAX_VALUE))]
-          (is (= ::still-waiting (deref closing 200 ::still-waiting)))
-          (deliver leave true)
-          @starter
-          @closing
-          (is (some #{handle} (halt-order))))
-        (finally
-          (system/reopen!)
-          (cleanup! [handle]))))))
+    (let [handle (system/mutable-component-handle ::starting-during-halt (constantly nil))]
+      (do-with-start-held-in-flight!
+       handle
+       (fn [{:keys [leave starter]}]
+         (let [closing (future (#'system/begin-halt! Long/MAX_VALUE))]
+           (is (= ::still-waiting (deref closing 200 ::still-waiting)))
+           (deliver leave true)
+           @starter
+           @closing
+           (is (some #{handle} (halt-order)))))))))
 
 (deftest ^:synchronized halt-stops-waiting-for-starts-after-the-timeout-test
   (testing "a halt given a start timeout stops waiting for a start that outlasts it, and logs which one"
     (mt/with-log-messages-for-level [messages [metabase.global-system.system :warn]]
-      (let [handle (system/mutable-component-handle ::slow-start-during-halt (constantly nil))
-            inside (promise)
-            leave  (promise)]
-        (try
-          (let [starter (future (system/ensure-started! handle
-                                                        #(do (deliver inside true) @leave :started)
-                                                        (constantly nil)))
-                _       @inside
-                closing (future (#'system/begin-halt! 100))]
-            (is (= {:waited-out? true
-                    :logged      [{:level   :warn
-                                   :message (str "Halting while 1 components are still starting, which this halt will"
-                                                 " not stop: (" (pr-str ::slow-start-during-halt) ")")}]}
-                   {:waited-out? (not= ::still-waiting (deref closing 5000 ::still-waiting))
-                    :logged      (mapv #(select-keys % [:level :message]) (messages))}))
-            (deliver leave true)
-            @starter)
-          (finally
-            (deliver leave true)
-            (system/reopen!)
-            (cleanup! [handle])))))))
+      (do-with-start-held-in-flight!
+       (system/mutable-component-handle ::slow-start-during-halt (constantly nil))
+       (fn [_]
+         (let [closing (future (#'system/begin-halt! 100))]
+           (is (= {:waited-out? true
+                   :logged      [{:level   :warn
+                                  :message (str "Halting while 1 components are still starting, which this halt will"
+                                                " not stop: (" (pr-str ::slow-start-during-halt) ")")}]}
+                  {:waited-out? (not= ::still-waiting (deref closing 5000 ::still-waiting))
+                   :logged      (mapv #(select-keys % [:level :message]) (messages))}))))))))
 
 (deftest ^:synchronized interrupted-halt-stops-waiting-for-starts-test
   (testing "an interrupt while the halt waits for a start ends the wait, so the halt can go on to stop everything"
-    (let [handle (system/mutable-component-handle ::start-outlasting-an-interrupt (constantly nil))
-          inside (promise)
-          leave  (promise)]
-      (try
-        (let [starter (future (system/ensure-started! handle
-                                                      #(do (deliver inside true) @leave :started)
-                                                      (constantly nil)))
-              _       @inside
-              result  (promise)
-              halter  (doto (Thread. ^Runnable #(deliver result (#'system/begin-halt! Long/MAX_VALUE)))
-                        (.start))]
-          (.interrupt halter)
-          (is (true? (deref result 5000 ::still-waiting)))
-          (deliver leave true)
-          @starter)
-        (finally
-          (deliver leave true)
-          (system/reopen!)
-          (cleanup! [handle]))))))
+    (do-with-start-held-in-flight!
+     (system/mutable-component-handle ::start-outlasting-an-interrupt (constantly nil))
+     (fn [_]
+       (let [result (promise)
+             halter (doto (Thread. ^Runnable #(deliver result (#'system/begin-halt! Long/MAX_VALUE)))
+                      (.start))]
+         (.interrupt halter)
+         (is (true? (deref result 5000 ::still-waiting))))))))
 
 (deftest ^:synchronized await-starts-extreme-timeouts-test
   (testing "the wait for starts accepts any timeout, even one whose nanoseconds do not fit in a long"
