@@ -135,7 +135,8 @@
           stop-throwing (fn [^Throwable e]
                           (doto (proxy [Server] []
                                   (doStop []
-                                    (proxy-super doStop)
+                                    (let [^Server this this]
+                                      (proxy-super doStop))
                                     (throw e)))
                             (.start)))
           stop-result   (fn [e]

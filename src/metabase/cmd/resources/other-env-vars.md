@@ -403,9 +403,9 @@ Password for Java TrustStore file.
 
 Type: integer<br>
 Default: `5000`<br>
-Since: v66.0
+Since: v67.0
 
-How long, in milliseconds, Metabase waits for requests in progress to finish when it shuts down. Metabase stops accepting new requests as soon as shutdown starts. Requests still running after this time are cut off.
+How long, in milliseconds, Jetty waits for open connections to close when Metabase shuts down. Jetty stops accepting new connections and closes any connections left at the end of this wait.
 
 ### `MB_LOAD_SAMPLE_CONTENT`
 

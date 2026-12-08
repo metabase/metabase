@@ -144,6 +144,8 @@
 ;; TODO (Chris 2026-11-13) -- Move these stops into the halt one component at a time, until the halt stops them all.
 ;; A component can move once it is started through the global system and what it uses is in [[system-dependencies]],
 ;; since the halt takes its order from those edges and not from this list.
+;; Keep the web server stop before the flushes until the flushes are also part of the halt.
+;; Requests can still add work for those steps until the server stops.
 ;; Two limits of the halt matter more as steps move in.
 ;; It does not wait for a stop already running on another thread.
 ;; It waits for a start in flight with no timeout, while the process has about 30 seconds to shut down.
