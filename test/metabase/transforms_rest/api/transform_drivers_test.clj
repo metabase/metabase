@@ -1816,7 +1816,7 @@
               (mt/with-temp [:model/Transform {transform-id :id} {}]
                 (let [opts (worktree.tu/worktree-request-options worktree-id)]
                   (testing "worktree transform is read and cannot be run"
-                    (is (=? {:id transform-id :can_execute false}
+                    (is (=? {:id transform-id :can_run false}
                             (mt/user-http-request :crowberto :get 200 (format "transform/%d" transform-id) opts))))
                   (testing "run in worktree is refused and starts nothing"
                     (mt/user-http-request :crowberto :post 403 (format "transform/%d/run" transform-id) opts)
