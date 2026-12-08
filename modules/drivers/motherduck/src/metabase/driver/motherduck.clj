@@ -376,6 +376,19 @@
         (recur (conj! pks (.getString rs 1)))
         (persistent! pks)))))
 
+(defmethod sql-jdbc.describe-table/describe-table-fields :motherduck
+  [driver ^Connection conn table _db-name-or-nil]
+  (let [[sql & params] (sql-jdbc.sync/describe-fields-sql driver
+                                                          :schema-names (some-> (:schema table) vector)
+                                                          :table-names  [(:name table)])]
+    (with-open [stmt          (sql-jdbc.sync.common/prepare-statement driver conn sql params)
+                ^ResultSet rs (sql-jdbc.execute/execute-prepared-statement! driver stmt)]
+      (into #{}
+            (comp (map #(dissoc % :pk?))
+                  (sql-jdbc.describe-table/describe-table-fields-xf driver table)
+                  (map #(dissoc % :table-name)))
+            (jdbc/result-set-seq rs)))))
+
 ;; The inherited query reads pg_constraint, matching key columns with ANY(conkey). Read
 ;; duckdb_constraints() instead. Its column lists are ordered, and unnesting both in one SELECT
 ;; pairs them by position, so each column of a composite key maps to its referenced column. DuckDB

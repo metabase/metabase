@@ -761,6 +761,24 @@
                                              (lib.metadata/database (mt/metadata-provider))
                                              :table-names ["both_pk" "diff_pk" "only_b_pk"]))))))))
 
+(deftest describe-table-reads-only-the-current-database-test
+  (mt/test-driver :motherduck
+    (mt/dataset pk-leak-b
+      (execute-statements! "CREATE OR REPLACE TABLE diff_pk (id INTEGER, v INTEGER PRIMARY KEY, extra VARCHAR)"))
+    (mt/dataset pk-leak-a
+      (execute-statements! "CREATE OR REPLACE TABLE diff_pk (id INTEGER PRIMARY KEY, v INTEGER)"
+                           "COMMENT ON COLUMN diff_pk.v IS 'from this database'")
+      (let [table (driver/describe-table :motherduck
+                                         (lib.metadata/database (mt/metadata-provider))
+                                         {:name "diff_pk" :schema "main"})]
+        (is (= {:name "diff_pk" :schema "main"}
+               (select-keys table [:name :schema])))
+        (is (= [["id" 0 :type/Integer true  nil]
+                ["v"  1 :type/Integer nil   "from this database"]]
+               (->> (:fields table)
+                    (sort-by :database-position)
+                    (map (juxt :name :database-position :base-type :pk? :field-comment)))))))))
+
 (def ^:private estimated-row-counts
   (mt/dataset-definition
    "estimated-row-counts"
