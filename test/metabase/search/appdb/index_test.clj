@@ -583,9 +583,7 @@
             (catch Exception _)))
         (testing "Given various obsolete search indexes"
           (is (every? #'search.index/exists? (cons related-table obsolete-tables))))
-        (search.index/reset-index!)
-        ;; Callers sweep once the reset has released the slot lock.
-        (search.index/delete-obsolete-tables!)
+        (search.engine/init! :search.engine/appdb {:force-reset? true})
         (testing "We can create new index"
           (is (#'search.index/exists? (search.index/active-table))))
         (testing "... without destroying any related non-index tables"
