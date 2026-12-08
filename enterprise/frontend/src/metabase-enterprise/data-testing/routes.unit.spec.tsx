@@ -4,6 +4,7 @@ import { matchPath, toRouteObjects } from "metabase/router";
 import * as Urls from "metabase/urls";
 
 import {
+  getActionTestRoutes,
   getDataModelSegmentTestRoutes,
   getMetricTestRoutes,
   getPublishedTableSegmentTestRoutes,
@@ -62,6 +63,13 @@ describe("data test routes", () => {
       ),
       routePath:
         "database/:databaseId/schema/:schemaId/table/:tableId/segments/:segmentId/tests/:testId/runs/:runId",
+    },
+    {
+      description: "an action test",
+      routes: getActionTestRoutes(),
+      parentPath: "/data-studio/actions",
+      runUrl: Urls.dataTestRun(Urls.dataStudioActionTest(1, 2), 7),
+      routePath: ":actionId/tests/:testId/runs/:runId",
     },
   ])(
     "has a page for the URL of a run of $description",
