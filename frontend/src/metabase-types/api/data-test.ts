@@ -1,6 +1,7 @@
 import type { WritebackAction, WritebackActionId } from "./actions";
 import type { Card, CardId } from "./card";
 import type { DataTestRun } from "./data-test-run";
+import type { Measure, MeasureId } from "./measure";
 import type { Segment, SegmentId } from "./segment";
 import type { Transform, TransformId } from "./transform";
 import type { UserId } from "./user";
@@ -140,4 +141,21 @@ export type SegmentTest = {
   created_at: string;
   updated_at: string;
   segment?: Segment;
+};
+
+export type MeasureTestId = number;
+
+export type MeasureTest = {
+  id: MeasureTestId;
+  entity_id: string;
+  measure_id: MeasureId;
+  creator_id: UserId;
+  name: string;
+  description: string | null;
+  now: string | null;
+  inputs: DataTestInput[];
+  expectations: DataTestExpectation[];
+  created_at: string;
+  updated_at: string;
+  measure?: Measure;
 };

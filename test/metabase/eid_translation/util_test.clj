@@ -27,6 +27,7 @@
     :model/ExplorationQuery
     :model/ExplorationThread
     :model/Glossary
+    :model/MeasureTest
     :model/Metabot
     :model/MetabotPrompt
     :model/OsiAiContext
