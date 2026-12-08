@@ -16,7 +16,7 @@ Check first:
 - If the alert is not in `notification_sends`, it did not run in the last 7 days, or its runs sent to no channel.
 
 Unless they asked for the list, ask these first, in this order, skipping any a check already answered:
-1. Does "Send a test" on the webhook in Admin > Settings > Webhooks work? If it fails, ask them to paste the exact error that it shows.
+1. Does "Send a test" on the webhook in Admin > Settings > Webhooks work? If it fails, ask them to paste the exact error that it shows. Metabase does not log the result of a test, so `read_logs` cannot give it.
 2. Did anything change on the receiving system, such as its URL, its API key or its firewall?
 
 Causes to check, most common first:
