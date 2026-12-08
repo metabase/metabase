@@ -822,7 +822,10 @@ describe("SettingsForm", () => {
       ],
     });
 
-    expect(await screen.findByText("Official reports")).toBeInTheDocument();
+    const table = await screen.findByRole("treegrid", { name: "Collections" });
+    expect(
+      within(table).getByRole("row", { name: /Marketing/ }),
+    ).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
     await userEvent.click(
       await screen.findByRole("switch", { name: "Marketing" }),
@@ -866,15 +869,27 @@ describe("SettingsForm", () => {
         ],
       });
 
-      expect(await screen.findByText("Official reports")).toBeInTheDocument();
+      const table = await screen.findByRole("treegrid", {
+        name: "Collections",
+      });
+      expect(
+        within(table).getByRole("row", { name: /Marketing/ }),
+      ).toBeInTheDocument();
       await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
       await userEvent.click(
         await screen.findByRole("switch", { name: "Marketing" }),
       );
-      expect(screen.queryByText("Official reports")).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("treegrid", { name: "Collections" }),
+      ).not.toBeInTheDocument();
       await changeSyncSettings();
 
-      expect(screen.getByText("Official reports")).toBeInTheDocument();
+      expect(
+        within(screen.getByRole("treegrid", { name: "Collections" })).getByRole(
+          "row",
+          { name: /Marketing/ },
+        ),
+      ).toBeInTheDocument();
     },
   );
 
