@@ -225,7 +225,7 @@
   "The query reads a saved question, model or metric whose own query the query processor cannot prepare."
   ;; No retry helps: the card itself is broken, so no change to this query can make it run.
   [{:uses #{}
-    :text (str "Tell the user that Metabase cannot run a query on it. "
+    :text (str "Tell the user that " (appearance/application-name) " cannot run a query on it. "
                "Do not retry with other columns or with another query on it.")}])
 
 ;;; Table resolution
