@@ -7,6 +7,8 @@
    [metabase.tracing.core :as tracing]
    [metabase.tracing.test-util :as tracing.tu]))
 
+(set! *warn-on-reflection* true)
+
 (defn- search-context [engine]
   {:search-engine                  engine
    :models                         #{"card"}
@@ -20,36 +22,42 @@
    :model-ancestors?                false
    :enabled-transform-source-types #{}})
 
-(deftest stage-histograms-test
+(deftest search-operation-histogram-test
   (mt/with-prometheus-system! [_ system]
-    (analytics/clear! :metabase-search/stage-duration-ms)
-    (analytics/clear! :metabase-search/stage-rows)
-    (doseq [[engine label] [[:search.engine/appdb "appdb"]
-                            [:search.engine/fulltext "appdb"]
-                            [:search.engine/in-place "in-place"]
-                            [:search.engine/semantic "semantic"]
-                            [:search.engine/user-input "unknown"]]]
-      (let [ctx    (search-context engine)
-            labels {:engine label, :stage "rank"}]
-        (is (= [1 2] (instrumentation/with-stage ctx :rank (constantly [1 2]))))
-        (is (pos? (:count (mt/metric-value system :metabase-search/stage-duration-ms
-                                           (assoc labels :outcome "success")))))
-        (is (pos? (:sum (mt/metric-value system :metabase-search/stage-rows labels))))))
-    (let [failure (ex-info "failed" {})
-          labels {:engine "appdb", :stage "page", :outcome "error"}]
-      (is (identical? failure (try (instrumentation/with-stage (search-context :search.engine/appdb) :page
-                                     #(throw failure))
+    (let [metric   :metabase-search/operation-duration-ms
+          partial  (with-meta [] {:failed-queries ["orders"]})
+          rejected (ex-info "Invalid date filter" {:status-code 400})
+          failure  (ex-info "Permit timeout" {:status-code 503})]
+      (is (= {:data []} (instrumentation/with-operation :api (constantly {:data []}))))
+      (is (identical? partial (instrumentation/with-operation :metabot (constantly partial))))
+      (is (identical? rejected (try (instrumentation/with-operation :api #(throw rejected))
+                                    (catch Exception e e))))
+      (is (identical? failure (try (instrumentation/with-operation :metabot #(throw failure))
                                    (catch Exception e e))))
-      (is (= 1.0 (:count (mt/metric-value system :metabase-search/stage-duration-ms labels)))))))
+      (doseq [labels [{:caller "api", :outcome "success"}
+                      {:caller "api", :outcome "rejected"}
+                      {:caller "metabot", :outcome "partial"}
+                      {:caller "metabot", :outcome "error"}]]
+        (is (= 1.0 (:count (mt/metric-value system metric labels))))))))
 
-(deftest rejected-stage-test
+(deftest keyword-rank-histogram-test
+  (mt/with-prometheus-system! [port system]
+    (let [ctx (assoc (search-context :search.engine/appdb) :telemetry-caller :api :search-string "orders")]
+      (is (= [] (instrumentation/with-stage ctx :rank (constantly []))))
+      (is (= 1.0 (:count (mt/metric-value system :metabase-search/keyword-rank-duration-ms
+                                          {:caller "api", :selected-engine "appdb"}))))
+      (is (re-find #"metabase_search_keyword_rank_duration_ms_count\{[^}]*selected_engine=\"appdb\""
+                   (slurp (str "http://localhost:" port "/metrics")))))))
+
+(deftest permit-wait-histogram-test
   (mt/with-prometheus-system! [_ system]
-    (let [failure (ex-info "Invalid date filter" {:status-code 400})]
-      (is (identical? failure (try (instrumentation/with-stage (search-context :search.engine/appdb) :query
-                                     #(throw failure))
-                                   (catch Exception e e))))
-      (is (= 1.0 (:count (mt/metric-value system :metabase-search/stage-duration-ms
-                                          {:engine "appdb", :stage "query", :outcome "rejected"})))))))
+    (is (true? (instrumentation/with-permit-wait (constantly true))))
+    (is (false? (instrumentation/with-permit-wait (constantly false))))
+    (is (thrown? InterruptedException
+                 (instrumentation/with-permit-wait #(throw (InterruptedException.)))))
+    (doseq [outcome ["acquired" "timeout" "interrupted"]]
+      (is (= 1.0 (:count (mt/metric-value system :metabase-metabot/search-permit-wait-ms
+                                          {:outcome outcome})))))))
 
 (deftest stage-error-span-test
   (tracing.tu/with-span-exporter [exporter]
@@ -60,23 +68,11 @@
       (is (=? [{:name "search.rank", :attrs {"search.outcome" "error"}}]
               (tracing.tu/finished-spans exporter))))))
 
-(deftest model-set-does-not-count-rows-test
-  (mt/with-prometheus-system! [_ system]
-    (analytics/clear! :metabase-search/stage-duration-ms)
-    (analytics/clear! :metabase-search/stage-rows)
-    (let [labels {:engine "appdb", :stage "model-set"}]
-      (is (= #{"card" "dashboard"}
-             (instrumentation/with-stage (search-context :search.engine/appdb) :model-set
-               (constantly #{"card" "dashboard"}))))
-      (is (= 1.0 (:count (mt/metric-value system :metabase-search/stage-duration-ms
-                                          (assoc labels :outcome "success")))))
-      (is (zero? (:count (mt/metric-value system :metabase-search/stage-rows labels)))))))
-
 (deftest reporter-failure-preserves-search-outcome-test
-  (let [ctx     (search-context :search.engine/appdb)
-        page    {:data []}
+  (let [page    {:data []}
         failure (ex-info "Search failed" {})]
     (mt/with-dynamic-fn-redefs [analytics/observe! (fn [& _] (throw (ex-info "Reporter failed" {})))]
-      (is (identical? page (instrumentation/with-stage ctx :page (constantly page))))
-      (is (identical? failure (try (instrumentation/with-stage ctx :page #(throw failure))
-                                   (catch Exception e e)))))))
+      (is (identical? page (instrumentation/with-operation :api (constantly page))))
+      (is (identical? failure (try (instrumentation/with-operation :api #(throw failure))
+                                   (catch Exception e e))))
+      (is (true? (instrumentation/with-permit-wait (constantly true)))))))

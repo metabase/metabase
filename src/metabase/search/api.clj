@@ -338,22 +338,24 @@
   {:scope api-scope/data-app}
   [_route-params
    query-params :- search-request-schema]
-  (api/check-valid-page-params (request/limit) (request/offset))
-  ;; tuning/diagnostic knobs are admin-only: explain re-executes the vector scan and counts the whole index
-  ;; table per request, and the scan-budget knobs let a request inflate its own cost
-  (when (or (:vector_search_ef_search query-params)
-            (:vector_search_max_scan_tuples query-params)
-            (some? (:vector_search_explain query-params)))
-    (api/check-superuser))
-  (try
-    (u/prog1 (search/search (params->search-context query-params))
-      (analytics/inc! :metabase-search/response-ok)
-      (analytics/observe! :metabase-search/response-results (:total <>)))
-    (catch Exception e
-      (let [status-code (:status-code (ex-data e))]
-        (when (or (not status-code) (= 5 (quot status-code 100)))
-          (analytics/inc! :metabase-search/response-error)))
-      (throw e))))
+  (search/with-operation :api
+    (fn []
+      (api/check-valid-page-params (request/limit) (request/offset))
+      ;; tuning/diagnostic knobs are admin-only: explain re-executes the vector scan and counts the whole index
+      ;; table per request, and the scan-budget knobs let a request inflate its own cost
+      (when (or (:vector_search_ef_search query-params)
+                (:vector_search_max_scan_tuples query-params)
+                (some? (:vector_search_explain query-params)))
+        (api/check-superuser))
+      (try
+        (u/prog1 (search/search (assoc (params->search-context query-params) :telemetry-caller :api))
+          (analytics/inc! :metabase-search/response-ok)
+          (analytics/observe! :metabase-search/response-results (:total <>)))
+        (catch Exception e
+          (let [status-code (:status-code (ex-data e))]
+            (when (or (not status-code) (= 5 (quot status-code 100)))
+              (analytics/inc! :metabase-search/response-error)))
+          (throw e))))))
 
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-query-params-use-kebab-case
                       :metabase/validate-defendpoint-has-response-schema]}

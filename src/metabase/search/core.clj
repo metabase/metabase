@@ -35,6 +35,8 @@
  [search.debug
   diagnose]
  [search.instrumentation
+  with-operation
+  with-permit-wait
   with-stage]
  [search.engine
   model-set]

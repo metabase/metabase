@@ -2,7 +2,6 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
-   [metabase.analytics-interface.core :as analytics]
    [metabase.api.common :as api]
    [metabase.collections.models.collection :as collection]
    [metabase.dashboards.models.dashboard :as dashboard]
@@ -1846,8 +1845,8 @@
           (fn []
             (doseq [args [{:term-queries ["orders"]} {:filters-only? true}]]
               (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Too many searches" (search/search args))))
-            (is (= 2.0 (:count (mt/metric-value system :metabase-search/stage-duration-ms
-                                                {:engine "shared", :stage "queue", :outcome "error"})))))))))))
+            (is (= 2.0 (:count (mt/metric-value system :metabase-metabot/search-permit-wait-ms
+                                                {:outcome "timeout"})))))))))))
 
 (deftest fused-page-query-spans-test
   (mt/with-test-user :crowberto
@@ -1863,7 +1862,7 @@
                   (filter #(contains? #{"search.page" "search.enrich"} (:name %))
                           (tracing.tu/finished-spans exporter)))))))))
 
-(deftest fused-page-engine-metrics-test
+(deftest search-operation-and-permit-metrics-test
   (mt/with-test-user :crowberto
     (mt/with-prometheus-system! [_ system]
       (mt/with-dynamic-fn-redefs [perms/impersonated-user?       (constantly false)
@@ -1877,35 +1876,28 @@
                                                                    (if (= search-string "broken")
                                                                      (throw (ex-info "Failed" {}))
                                                                      []))]
-        (doseq [[args engine] [[{:term-queries ["orders"]} "appdb"]
-                               [{:semantic-queries ["orders"]} "semantic"]
-                               [{:term-queries ["orders"], :semantic-queries ["orders"]} "mixed"]
-                               [{:term-queries ["orders"]
-                                 :semantic-queries ["broken"]
-                                 :partial-results? true} "appdb"]
-                               [{:filters-only? true} "semantic"]]]
-          (testing (pr-str args)
-            (analytics/clear! :metabase-search/stage-duration-ms)
-            (analytics/clear! :metabase-search/stage-rows)
-            (is (empty? (search/search args)))
-            (doseq [stage ["page" "enrich"]]
-              (is (= 1.0 (:count (mt/metric-value system :metabase-search/stage-duration-ms
-                                                  {:engine engine, :stage stage, :outcome "success"}))))
-              (is (= 1.0 (:count (mt/metric-value system :metabase-search/stage-rows
-                                                  {:engine engine, :stage stage})))))))))))
+        (is (empty? (search/search {:term-queries ["orders"]
+                                    :semantic-queries ["broken"]
+                                    :partial-results? true
+                                    :telemetry-caller :metabot})))
+        (is (empty? (search/search {:term-queries ["orders"]})))
+        (is (= 1.0 (:count (mt/metric-value system :metabase-search/operation-duration-ms
+                                            {:caller "metabot", :outcome "partial"}))))
+        (is (zero? (:count (mt/metric-value system :metabase-search/operation-duration-ms
+                                            {:caller "metabot", :outcome "success"}))))
+        (is (= 3.0 (:count (mt/metric-value system :metabase-metabot/search-permit-wait-ms
+                                            {:outcome "acquired"}))))))))
 
 (deftest portable-id-lookup-is-timed-as-enrichment-test
   (mt/with-test-user :crowberto
     (mt/with-prometheus-system! [_ system]
       (let [failure (ex-info "Portable ID lookup failed" {})]
-        (analytics/clear! :metabase-search/stage-duration-ms)
         (mt/with-dynamic-fn-redefs [search.engine/default-engine           (constantly :search.engine/appdb)
                                     search.engine/active-engines           (constantly [:search.engine/appdb])
                                     search-core/ranked-results
                                     (constantly [{:model "card", :id 1, :name "Ibis"}])
                                     search/enrich-with-portable-entity-ids (fn [_] (throw failure))]
-          (is (identical? failure (try (search/search {:term-queries ["ibis"]})
+          (is (identical? failure (try (search/search {:term-queries ["ibis"], :telemetry-caller :metabot})
                                        (catch Exception e e))))
-          (doseq [[stage outcome] [["page" "success"] ["enrich" "error"]]]
-            (is (= 1.0 (:count (mt/metric-value system :metabase-search/stage-duration-ms
-                                                {:engine "appdb", :stage stage, :outcome outcome}))))))))))
+          (is (= 1.0 (:count (mt/metric-value system :metabase-search/operation-duration-ms
+                                              {:caller "metabot", :outcome "error"})))))))))

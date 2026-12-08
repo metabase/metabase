@@ -392,6 +392,19 @@
       (is (not (contains? @captured :has-temporal-dim)))
       (is (not (contains? @captured :non-temporal-dim-ids))))))
 
+(deftest search-operation-metrics-test
+  (mt/with-prometheus-system! [_ system]
+    (mt/with-dynamic-fn-redefs [search/search (fn [{:keys [search-string telemetry-caller]}]
+                                                (is (= :api telemetry-caller))
+                                                (when (= search-string "invalid")
+                                                  (throw (ex-info "Invalid search" {:status-code 400})))
+                                                {:data [], :total 0, :engine "test"})]
+      (mt/user-http-request :crowberto :get 200 "search" :q "orders")
+      (mt/user-http-request :crowberto :get 400 "search" :q "invalid")
+      (doseq [outcome ["success" "rejected"]]
+        (is (= 1.0 (:count (mt/metric-value system :metabase-search/operation-duration-ms
+                                            {:caller "api", :outcome outcome}))))))))
+
 (deftest explicit-engine-validation-test
   (testing "an explicit search_engine that cannot serve returns a 400 naming the reason"
     (testing "unknown engine"

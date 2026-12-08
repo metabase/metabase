@@ -196,20 +196,16 @@
                      {:description "Number of rows in the semantic gate table"})
    (prometheus/gauge :metabase-search/queue-size
                      {:description "Number of updates on the search indexing queue."})
-   (prometheus/histogram :metabase-search/stage-duration-ms
-                         {:description (str "Search stage latency in milliseconds by outcome: success, rejected (HTTP 4xx), or error. "
-                                            "Rank includes engine execution. Page includes requested model discovery. "
-                                            "Enrich measures Metabot processing after hydration. Engine identifies the "
-                                            "selected engine across fallbacks, mixed for multiple successful engines, or unknown. "
-                                            "Queue measures time waiting for a shared Metabot permit (engine=shared).")
-                          :labels      [:engine :stage :outcome]
+   (prometheus/histogram :metabase-search/operation-duration-ms
+                         {:description "Application search duration in milliseconds, once per API handler or Metabot search invocation."
+                          :labels      [:caller :outcome]
+                          :buckets     [5 10 25 50 100 250 500 1000 2500 5000 10000 30000 60000]})
+   (prometheus/histogram :metabase-search/keyword-rank-duration-ms
+                         {:description (str "Successful keyword rank execution duration in milliseconds. "
+                                            "Observes nonblank queries on selected keyword engines. Includes engine execution "
+                                            "and permission filtering. One Metabot invocation can execute several ranks.")
+                          :labels      [:caller :selected-engine]
                           :buckets     [1 5 10 25 50 100 250 500 1000 2500 5000 10000]})
-   (prometheus/histogram :metabase-search/stage-rows
-                         {:description (str "Rows returned by a successful search stage. "
-                                            "Request and page count returned rows; rank counts retained candidates; "
-                                            "query counts fetched rows and enrich counts enriched results.")
-                          :labels      [:engine :stage]
-                          :buckets     [0 1 2 5 10 25 50 100 250 500 1000]})
    (prometheus/counter :metabase-search/response-ok
                        {:description "Number of successful search requests."})
    (prometheus/counter :metabase-search/response-error
@@ -706,6 +702,10 @@
                                             "calls.")
                           ;; 10ms -> 1 minute. Every edge is one time series per instance, so the list is short.
                           :buckets [10 100 1000 10000 60000]})
+   (prometheus/histogram :metabase-metabot/search-permit-wait-ms
+                         {:description "Wait in milliseconds per shared search-permit attempt, by acquisition outcome."
+                          :labels      [:outcome]
+                          :buckets     [1 10 100 1000 5000 10000 20000 30000 35000]})
    (prometheus/counter :metabase-metabot/sql-reference-checks
                        {:description (str "Reference checks of Metabot SQL, by outcome: `ran`, `skipped` (no table check "
                                           "ran: the caller turned it off, the dialect has none, a table tag, or SQL "

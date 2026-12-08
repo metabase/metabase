@@ -462,41 +462,29 @@
          overrides))
 
 (deftest ranked-results-timing-test
-  (doseq [search-string [nil "secret query"]
-          fail?         [false true]]
+  (doseq [[ctx-overrides timed?] [[{:telemetry-caller :api, :search-string "orders"} true]
+                                  [{:telemetry-caller :metabot, :search-engine :search.engine/in-place
+                                    :search-string "orders"} true]
+                                  [{:telemetry-caller :api, :search-string nil} false]
+                                  [{:telemetry-caller :api, :search-engine :search.engine/semantic
+                                    :search-string "orders"} false]
+                                  [{:search-string "orders"} false]]
+          fail? [false true]]
     (let [observed (atom [])
           failure  (ex-info "engine failed" {})
-          ctx      (timing-search-context {:search-string search-string})]
+          ctx      (timing-search-context ctx-overrides)]
       (with-redefs [search.engine/results (fn [_] (if fail? (throw failure) []))]
         (mt/with-dynamic-fn-redefs [analytics/observe! (fn [& args] (swap! observed conj (vec args)))]
           (if fail?
             (is (identical? failure (try (search.impl/ranked-results ctx)
                                          (catch Exception e e))))
             (is (empty? (search.impl/ranked-results ctx))))
-          (is (=? [[:metabase-search/stage-duration-ms
-                    {:engine "appdb", :stage "rank", :outcome (if fail? "error" "success")}
-                    #(<= 0 %)]]
-                  (filter #(= :metabase-search/stage-duration-ms (first %)) @observed))))))))
-
-(deftest search-page-timing-test
-  (let [observed (atom [])
-        ctx      (timing-search-context {:search-engine :search.engine/in-place
-                                         :limit-int     2
-                                         :offset-int    1})]
-    (mt/with-dynamic-fn-redefs [analytics/observe! (fn [& args] (swap! observed conj (vec args)))
-                                search.impl/hydrate-dashboards identity
-                                search.impl/hydrate-user-metadata identity
-                                search.impl/add-collection-effective-location identity
-                                search.impl/hydrate-checks (fn [_ _ rows] rows)
-                                search.impl/add-can-write (fn [_ row] row)
-                                search.impl/serialize identity]
-      (is (= [2 3] (mapv :id (:data (search.impl/search-results ctx (constantly #{})
-                                                                [{:id 1} {:id 2} {:id 3} {:id 4}])))))
-      (is (=? [[:metabase-search/stage-duration-ms
-                {:engine "in-place", :stage "page", :outcome "success"} #(<= 0 %)]]
-              (filter #(= :metabase-search/stage-duration-ms (first %)) @observed)))
-      (is (= [[:metabase-search/stage-rows {:engine "in-place", :stage "page"} 2]]
-             (filter #(= :metabase-search/stage-rows (first %)) @observed))))))
+          (if (and timed? (not fail?))
+            (is (=? [[:metabase-search/keyword-rank-duration-ms
+                      {:caller (name (:telemetry-caller ctx)), :selected-engine (name (:search-engine ctx))}
+                      #(<= 0 %)]]
+                    @observed))
+            (is (empty? @observed))))))))
 
 (deftest search-timing-spans-test
   (tracing.tu/with-span-exporter [exporter]
@@ -518,10 +506,6 @@
                    (reduce [_ _ _] (throw failure)))]
     (with-redefs [search.engine/results (constantly rows)]
       (mt/with-dynamic-fn-redefs [analytics/observe! (fn [& args] (swap! observed conj (vec args)))]
-        (is (identical? failure (try (search.impl/search (timing-search-context {}))
+        (is (identical? failure (try (search.impl/search (timing-search-context {:telemetry-caller :api, :search-string "orders"}))
                                      (catch Exception e e))))
-        (is (=? [[:metabase-search/stage-duration-ms
-                  {:engine "appdb", :stage "rank", :outcome "error"} #(<= 0 %)]
-                 [:metabase-search/stage-duration-ms
-                  {:engine "appdb", :stage "request", :outcome "error"} #(<= 0 %)]]
-                @observed))))))
+        (is (empty? @observed))))))
