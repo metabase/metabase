@@ -225,6 +225,49 @@ describe("QueryFilterBar", () => {
     expect(within(getEditor()).getByText("(")).toBeInTheDocument();
   });
 
+  describe("dates", () => {
+    const pickCreatedAt = async () => {
+      await focusBar();
+      await typeText("created at");
+      const [ordersCreatedAt] = screen.getAllByRole("option", {
+        name: /Created At$/,
+      });
+      await userEvent.click(ordersCreatedAt);
+    };
+
+    it("lists the options of the standard date picker as operators", async () => {
+      await setup();
+      await pickCreatedAt();
+
+      const options = screen
+        .getAllByRole("option")
+        .map((option) => option.textContent);
+      expect(options).toEqual([
+        "Today",
+        "Yesterday",
+        "Previous week",
+        "Previous 7 days",
+        "Previous 30 days",
+        "Previous month",
+        "Previous 3 months",
+        "Previous 12 months",
+        "Fixed date range…",
+        "Relative date range…",
+        "Exclude…",
+      ]);
+    });
+
+    it("adds a shortcut filter at once and shows it as the operator", async () => {
+      const { getNewQuery } = await setup();
+      await pickCreatedAt();
+
+      await userEvent.click(screen.getByRole("option", { name: "Today" }));
+
+      expect(getFilterNames(getNewQuery(), 0)).toEqual(["Created At is today"]);
+      expect(getPillTexts()).toEqual(["Created Atis today"]);
+    });
+  });
+
   describe("value list", () => {
     const goToValues = async (column: string, operator: string) => {
       await focusBar();

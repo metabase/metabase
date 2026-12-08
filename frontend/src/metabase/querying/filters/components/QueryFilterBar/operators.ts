@@ -10,6 +10,8 @@ import * as DefaultPicker from "../FilterPicker/DefaultFilterPicker/utils";
 import * as NumberPicker from "../FilterPicker/NumberFilterPicker/utils";
 import * as StringPicker from "../FilterPicker/StringFilterPicker/utils";
 
+import { buildDateFilterClause, getDateOperatorGroups } from "./dates";
+
 type OperatorOption = { operator: Lib.ExpressionOperator; displayName: string };
 type ColumnOperator = OperatorOption & {
   symbol?: string;
@@ -100,6 +102,9 @@ const getColumnOperators = (column: Lib.ColumnMetadata): ColumnOperator[] => {
 export const getOperators = (
   column: Lib.ColumnMetadata,
 ): FilterOperator[][] => {
+  if (Lib.isDateOrDateTime(column)) {
+    return getDateOperatorGroups();
+  }
   const operators = getColumnOperators(column);
   return GROUPS.map((group) =>
     operators.filter(({ operator }) => group.includes(operator)),
@@ -121,6 +126,9 @@ export const buildFilterClause = (
   key: string,
   values: readonly string[],
 ) => {
+  if (Lib.isDateOrDateTime(column)) {
+    return buildDateFilterClause(column, key);
+  }
   const columnOperator = findOperator(column, key);
   const args = values.map((value) => parseValue(column, value));
   if (!columnOperator || !args.every(isNotNull)) {

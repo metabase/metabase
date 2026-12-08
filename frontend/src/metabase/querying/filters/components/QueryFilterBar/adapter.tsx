@@ -21,6 +21,7 @@ import {
   getColumnGroups,
   toFilterColumn,
 } from "./columns";
+import { readDateOperator } from "./dates";
 import { buildFilterClause, findOperator, getOperators } from "./operators";
 import { toFilterClause } from "./query-to-trees";
 import { renderValuePicker } from "./value-pickers/value-pickers";
@@ -61,6 +62,17 @@ const toParts = (
   const columns = Lib.filterableColumns(query, stageIndex);
   const column =
     Lib.findMatchingColumn(query, stageIndex, columnArg, columns) ?? columnArg;
+  const { longDisplayName } = Lib.displayInfo(query, stageIndex, column);
+  if (Lib.isDateOrDateTime(column)) {
+    const operator = readDateOperator(query, stageIndex, filter);
+    return operator
+      ? {
+          column: toFilterColumn(column, longDisplayName),
+          operator,
+          values: [],
+        }
+      : null;
+  }
   const columnOperator = findOperator(column, operator);
   const values = valueArgs.filter((arg) => typeof arg !== "object");
   const isSimple =
@@ -70,7 +82,6 @@ const toParts = (
   if (!isSimple) {
     return null;
   }
-  const { longDisplayName } = Lib.displayInfo(query, stageIndex, column);
   return {
     column: toFilterColumn(column, longDisplayName),
     operator: columnOperator,
