@@ -14,6 +14,8 @@
   (:import
    (java.sql Blob)))
 
+(set! *warn-on-reflection* true)
+
 (def ^:private unmigrated-settings-where
   [:and [:= :value_with_aad nil] [:not= :value nil] [:not= :value ""]])
 
