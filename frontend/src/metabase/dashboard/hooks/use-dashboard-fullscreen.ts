@@ -1,4 +1,4 @@
-import { useFullscreen } from "@mantine/hooks";
+import { useFullscreenElement } from "@mantine/hooks";
 import { useCallback, useEffect, useState } from "react";
 
 import type { DashboardFullscreenControls } from "../types";
@@ -6,7 +6,7 @@ import type { DashboardFullscreenControls } from "../types";
 export const useDashboardFullscreen = (): DashboardFullscreenControls & {
   ref: (element: HTMLElement | null) => void;
 } => {
-  const { ref, toggle, fullscreen } = useFullscreen();
+  const { ref, toggle, fullscreen } = useFullscreenElement<HTMLElement>();
 
   const [isFullscreen, setIsFullscreen] = useState(false);
 
