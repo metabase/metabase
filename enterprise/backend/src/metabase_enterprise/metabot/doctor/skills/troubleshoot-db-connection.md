@@ -45,3 +45,11 @@ D. Timeouts
 - The database is overloaded, or queries are too heavy for it.
 
 Trap: Metabase connects from the Metabase server, not from the admin's computer. A connection that works from their laptop doesn't prove Metabase can reach the database. `check_database_connection` tests from the Metabase server.
+
+Docs pages for this problem (read the one that you need with `read_doc`, without a search first):
+- troubleshooting-guide/db-connection.md
+- troubleshooting-guide/timeout.md
+- databases/connecting.md
+- databases/ssl-certificates.md
+- databases/ssh-tunnel.md
+- cloud/ip-addresses-to-whitelist.md

@@ -40,3 +40,8 @@ Causes to check, most common first:
 - The table is hidden in the table metadata.
 - The sync is failing. `database_status` lists the failed sync steps with their errors.
 - Self-hosted with a community database driver: the driver may be out of date.
+
+Docs pages for this problem (read the one that you need with `read_doc`, without a search first):
+- troubleshooting-guide/sync-fingerprint-scan.md
+- databases/sync-scan.md
+- troubleshooting-guide/cant-see-tables.md

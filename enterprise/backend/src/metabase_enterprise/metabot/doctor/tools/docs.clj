@@ -1,0 +1,138 @@
+(ns metabase-enterprise.metabot.doctor.tools.docs
+  "The doctor tools that read the Metabase docs of this instance's version: `search_docs` and `read_doc`. Their outputs
+  hold no instance data: only the text of the public docs, their metabase.com URLs, fixed messages, and the query or
+  path that the model gave."
+  (:require
+   [clojure.string :as str]
+   [metabase-enterprise.metabot.doctor.docs :as doctor.docs]
+   [metabase-enterprise.metabot.doctor.tools.common :as doctor.common]
+   [metabase.metabot.tools.core :as tools]))
+
+(def ^:private no-docs
+  "The docs are not available on this instance.")
+
+(def ^:private max-read-length
+  "The longest text that one `read_doc` call returns. For a longer page, the model reads a section."
+  40000)
+
+(def ^:private max-queries
+  "How many queries one `search_docs` call takes."
+  5)
+
+(def ^:private max-hits-per-query
+  "How many hits each query of a `search_docs` call with more than one query returns. One query returns all the hits of
+  [[doctor.docs/search]]."
+  5)
+
+(defn- hit-ref [{:keys [path anchor]}]
+  (str path (when anchor (str "#" anchor))))
+
+(defn- hit-text [{:keys [title heading snippet] :as hit}]
+  (str "- " (hit-ref hit) ": " title (when heading (str " > " heading))
+       (when snippet (str "\n  match: " snippet))))
+
+(def ^:private hits-header
+  (str "Sections that match, best first. Read the one that fits the question with read_doc and its path#anchor. "
+       "A hit with no #anchor matched the text before the first heading of its page: read_doc reads the whole page "
+       "for it."))
+
+(defn- query-block
+  "The hits of one query of several. A hit that an earlier query listed shows only its path#anchor."
+  [query hits listed]
+  (str "Query \"" query "\":\n"
+       (if (seq hits)
+         (str/join "\n" (for [hit hits]
+                          (if (listed (hit-ref hit))
+                            (str "- " (hit-ref hit) " (listed above)")
+                            (hit-text hit))))
+         "No section matched. Try fewer or other keywords.")))
+
+(defn- several-queries-text
+  [queries]
+  (loop [[query & more] queries, listed #{}, blocks []]
+    (if (nil? query)
+      (str hits-header "\n\n" (str/join "\n\n" blocks))
+      (let [hits (take max-hits-per-query (doctor.docs/search query))]
+        (recur more (into listed (map hit-ref) hits) (conj blocks (query-block query hits listed)))))))
+
+(defn- search-docs-output [queries]
+  (let [queries (distinct (map str/trim queries))]
+    (cond
+      (not (doctor.docs/available?))
+      no-docs
+
+      (next queries)
+      (several-queries-text queries)
+
+      :else
+      (let [[query] queries
+            hits    (doctor.docs/search query)]
+        (if (seq hits)
+          (str hits-header "\n" (str/join "\n" (map hit-text hits)))
+          (str "No section matched \"" query "\". Try fewer or other keywords."))))))
+
+(defn- sections-text [sections]
+  (str "Sections of this page (read one with path#anchor):\n"
+       (str/join "\n" (for [[anchor heading] sections] (str "- " anchor ": " heading)))))
+
+(defn- cut-text
+  "`text` cut at [[max-read-length]], with a note that says whether the cut text is a section (`anchor` is not nil) or
+  the whole page."
+  [text anchor sections]
+  (str (subs text 0 max-read-length)
+       (if anchor
+         (str "\n\n[The section #" anchor " is cut here, at " max-read-length " characters. The text after this point "
+              "cannot be read. Its subsections that have an anchor can be read one at a time.]\n")
+         (str "\n\n[The page is cut here, at " max-read-length " characters.]\n"))
+       (sections-text sections)))
+
+(defn- read-doc-output [path]
+  (if-let [{:keys [title url text anchor sections] :as doc} (doctor.docs/read-doc path)]
+    (if (nil? text)
+      (str "The page \"" title "\" (" (:path doc) ") has no section #" anchor ".\n" (sections-text sections))
+      (str "Page: " title "\nURL to cite: " url "\n\n"
+           (if (< max-read-length (count text))
+             (cut-text text anchor sections)
+             text)))
+    (if (doctor.docs/available?)
+      (str "No doc page at \"" path "\". Use a path that search_docs returned.")
+      no-docs)))
+
+(defrecord SearchDocsTool []
+  tools/Tool
+  (declaration [_]
+    {:name        "search_docs"
+     :description (str "Search the Metabase docs of this instance's version. Give one query for each topic, a few "
+                       "specific keywords each, for example [\"ldap group sync\", \"saml group mapping\"]. Put all "
+                       "the searches that you need now in one call. Returns the best sections of each query, each as "
+                       "path#anchor with its page title, heading and a matching line. A hit with no #anchor matched "
+                       "the text before the first heading of its page. Then read the best section with read_doc.")
+     :scope       doctor.common/agent-doctor-read
+     :args        [:map {:closed true}
+                   [:queries [:sequential {:min 1, :max max-queries}
+                              [:string {:min 1, :description "A few keywords for one topic"}]]]]})
+  (handle [_ {:keys [queries]} _ctx]
+    (doctor.common/tool-output (search-docs-output queries))))
+
+(def search-docs-tool
+  "The `search_docs` tool."
+  (->SearchDocsTool))
+
+(defrecord ReadDocTool []
+  tools/Tool
+  (declaration [_]
+    {:name        "read_doc"
+     :description (str "Read a page of the Metabase docs of this instance's version, or one section of it. Pass a "
+                       "path that search_docs returned: with #anchor for one section (faster, and usually enough), "
+                       "without it for the whole page. Returns the text and the URL to cite.")
+     :scope       doctor.common/agent-doctor-read
+     :args        [:map {:closed true}
+                   [:path [:string {:min 1
+                                    :description
+                                    "For example troubleshooting-guide/sync-fingerprint-scan.md#syncing"}]]]})
+  (handle [_ {:keys [path]} _ctx]
+    (doctor.common/tool-output (read-doc-output path))))
+
+(def read-doc-tool
+  "The `read_doc` tool."
+  (->ReadDocTool))
