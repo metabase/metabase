@@ -37,6 +37,12 @@
   [inputs :- ::data-testing.schema/inputs]
   (into [] (comp (filter #(= :fixture (:format %))) (map :fixture_id) (distinct)) inputs))
 
+(mu/defn readable-inputs? :- :boolean
+  "Whether `inputs` name no test fixture, or the current user may read test fixtures."
+  [inputs :- ::data-testing.schema/inputs]
+  (boolean (or (empty? (fixture-ids inputs))
+               (data-testing.permissions/may-read?))))
+
 (mu/defn resolve-inputs :- ::data-testing.schema/inputs
   "`inputs` with each input that names a fixture replaced by a `:rows` input for the same table, with the fixture's
   columns and rows.

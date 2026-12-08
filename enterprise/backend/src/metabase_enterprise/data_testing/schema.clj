@@ -740,8 +740,9 @@
    [:error-code :string]])
 
 (mr/def ::stored-run-result
-  "The run's result or refusal, with string values limited to 1,000 characters. If the result exceeds the storage
-  limit, its row samples and cell mismatches are dropped. If it still exceeds the limit, no result is stored."
+  "The run's result or refusal, with string values limited to 1,000 characters, except the names of its expectations.
+  If the result exceeds the storage limit, its row samples and cell mismatches are dropped, and the rows dropped are
+  added to the `:truncated` of each expectation that has one. If it still exceeds the limit, no result is stored."
   [:or ::run-result ::run-refusal])
 
 (mr/def ::data-test-run.detail
