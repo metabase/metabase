@@ -130,18 +130,30 @@
                                                             :name               "data-test-destination"
                                                             :details            (:details (mt/db))
                                                             :router_database_id (mt/id)}
-                       :model/Card           {card-id :id} (get-in (subjects) ["card" :subject])]
+                       :model/Card           {card-id :id} (get-in (subjects) ["card" :subject])
+                       :model/TestSuite      {suite-id :id} {}]
           (let [{:keys [inputs expectations]} (get (subjects) "card")
                 body {:card_id card-id :name "My test" :inputs inputs :expectations expectations}]
             (testing "premise: the router has a writable connection"
               (is (some? (:write_data_details (t2/select-one :model/Database :id (mt/id))))))
             (testing "control: an admin with no routing attribute reaches the router itself, and saves the test"
-              (let [{test-id :id} (mt/user-http-request :crowberto :post 200 "ee/card-test" body)]
+              (let [{test-id :id eid :entity_id} (mt/user-http-request :crowberto :post 200 "ee/card-test" body)]
+                (data-testing.test-util/add-members! suite-id [[:card eid]])
                 (testing "a routed admin's run of that test is refused, and no run is recorded"
                   (met/with-user-attributes! :crowberto {"db_name" "data-test-destination"}
                     (is (=? {:error-code "card-test.routed-user"}
                             (mt/user-http-request :crowberto :post 403 (str "ee/card-test/" test-id "/run"))))
                     (is (not (t2/exists? :model/DataTestRun :test_type "card" :test_id test-id)))))
+                (testing "a suite run by a routed admin finds the member forbidden, with no error, and records no run of it"
+                  (met/with-user-attributes! :crowberto {"db_name" "data-test-destination"}
+                    (let [result (mt/user-http-request :crowberto :post 200 (str "ee/test-suite/" suite-id "/run"))]
+                      (is (= ["forbidden"] (map :status (:members result))) (pr-str result))
+                      (is (not-any? :error (:members result)) (pr-str result))
+                      (is (not (t2/exists? :model/DataTestRun :test_type "card" :test_id test-id))))))
+                (testing "control: the same suite run by the admin with no routing attribute runs the member"
+                  (let [result (mt/user-http-request :crowberto :post 200 (str "ee/test-suite/" suite-id "/run"))]
+                    (is (= ["passed"] (map :status (:members result))) (pr-str result))))
+                (t2/delete! :model/DataTestRun :test_type "card" :test_id test-id)
                 (t2/delete! :model/CardTest :id test-id)))
             (testing "a routed admin's save is refused, and nothing is saved"
               (met/with-user-attributes! :crowberto {"db_name" "data-test-destination"}
@@ -191,8 +203,8 @@
        (fn []
          (let [supports? driver/database-supports?]
            (with-redefs [driver/database-supports? (fn [driver feature database]
-                                                                   (and (not= :table-privileges feature)
-                                                                        (supports? driver feature database)))]
+                                                     (and (not= :table-privileges feature)
+                                                          (supports? driver feature database)))]
              (mt/with-temp [:model/Card {card-id :id} (get-in (subjects) ["card" :subject])]
                (let [{:keys [inputs expectations]} (get (subjects) "card")
                      {test-id :id} (mt/user-http-request :crowberto :post 200 "ee/card-test"

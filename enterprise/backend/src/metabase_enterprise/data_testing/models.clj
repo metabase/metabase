@@ -161,8 +161,8 @@
 (defn assoc-can-query
   "Each of the saved `tests`, nil ones left nil, with under `k` whether the current user may run it. They must be able
   to run its subject, as the subject's `:can_query` says, and to run native SQL against the subject's Database, whose
-  id `subject->db-id` gives, with a connection to it that is not impersonated. No one may, admins included, when that
-  id is nil or is the audit Database's."
+  id `subject->db-id` gives, with a connection to it that is neither impersonated nor routed to another database. No
+  one may, admins included, when that id is nil or is the audit Database's."
   [tests k {:keys [subject-key subjects subject->db-id]}]
   (assoc-subject-answers tests k
                          {:subject-key   subject-key

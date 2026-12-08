@@ -8,6 +8,7 @@
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase.actions.schema :as actions.schema]
    [metabase.api.common :as api]
+   [metabase.driver.connection :as driver.conn]
    [metabase.driver.util :as driver.u]
    [metabase.lib.core :as lib]
    [metabase.lib.schema :as lib.schema]
@@ -24,7 +25,8 @@
    [metabase.transforms.schema :as transforms.schema]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
-   [metabase.util.malli.registry :as mr]))
+   [metabase.util.malli.registry :as mr]
+   [metabase.workspaces.core :as workspaces]))
 
 (set! *warn-on-reflection* true)
 
@@ -137,9 +139,22 @@
                                      (tru "The subject of this test is archived. Restore it to test it."))
                                    {}))))
 
-(mu/defn check-not-impersonated :- :nil
+(mu/defn routed? :- :boolean
+  "Whether database routing sends the current user's connections to the Database with `db-id` to another database, or
+  refuses them. Never on a workspace instance."
+  [db-id :- ::lib.schema.id/database]
+  (and (not (workspaces/workspace-mode?))
+       (let [database (driver.u/lib-database db-id)]
+         (try
+           (not= db-id (:id (driver.conn/connection-database database)))
+           ;; Routing refuses a user with no destination; such a user may not run tests here either.
+           (catch clojure.lang.ExceptionInfo _
+             true)))))
+
+(mu/defn check-not-impersonated-or-routed :- :nil
   "Throw `::data-testing.errors/impersonated-user` when the current user's connection to the Database with `db-id` is
-  impersonated; do nothing when `db-id` is nil. Throws a 403 when `db-id` is given and no current user is bound."
+  impersonated, and `::data-testing.errors/routed-user` when it is [[routed?]]; do nothing when `db-id` is nil. Throws
+  a 403 when `db-id` is given and no current user is bound."
   [db-id :- [:maybe ::lib.schema.id/database]]
   ;; A run executes its statements on a connection of its own, outside the query processor, which checks an
   ;; impersonated user's native SQL statement by statement.
@@ -147,6 +162,13 @@
     (throw (data-testing.errors/ex
             ::data-testing.errors/impersonated-user
             (tru "A user whose connection to this database is impersonated can''t create or run data tests, or change what they test.")
+            {})))
+  ;; A routed user's test would run on the destination's default login, which can have no writable connection beside
+  ;; it, so nothing vouches that the login is read-only.
+  (when (and db-id (routed? db-id))
+    (throw (data-testing.errors/ex
+            ::data-testing.errors/routed-user
+            (tru "Tests on this database are not available to you: database routing sends your queries to another database.")
             {}))))
 
 (def output-token

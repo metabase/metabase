@@ -45,7 +45,7 @@
   (let [database (data-testing.subject/testable-database (:database_id action))]
     ;; Compiling an impersonated user's query refuses any statement that is not a SELECT, so the user is refused before
     ;; the compile, with the refusal the user of every other test gets.
-    (data-testing.subject/check-not-impersonated (:id database))
+    (data-testing.subject/check-not-impersonated-or-routed (:id database))
     (refused-with-status-400 #(actions/check-actions-enabled action)
                              ::data-testing.errors/actions-disabled
                              (tru "Actions cannot run on the action''s database:"))

@@ -342,7 +342,7 @@
                                (expectations.protocol/build expectation) labels))
           expectations)))
 
-(defn runnable-database-ids
+(defn- unimpersonated-native-database-ids
   "Those of `db-ids` where the current user may run native SQL and their connection is not impersonated. A run sends
   a test's SQL outside the query processor, which is what refuses an impersonated user's SQL that could leave the
   impersonation role."
@@ -352,12 +352,22 @@
     (cond->> native
       (and (seq native) (perms/impersonated-user?)) (into #{} (remove perms/impersonation-enforced-for-db?)))))
 
+(defn runnable-database-ids
+  "Those of `db-ids` where the current user may run native SQL and their connection is neither impersonated nor
+  [[data-testing.subject/routed?]]."
+  [db-ids]
+  (let [ids (unimpersonated-native-database-ids db-ids)]
+    ;; `routed-user?` reads the routers once, so a user routed nowhere costs no statement per Database.
+    (cond->> ids
+      (and (seq ids) (perms/routed-user?)) (into #{} (remove data-testing.subject/routed?)))))
+
 (mu/defn- check-runnable :- :nil
-  "Throw `::data-testing.errors/impersonated-user` when the current user's connection to the Database with `db-id` is
-  impersonated, and a 403 unless [[runnable-database-ids]] holds it, as it never does when `db-id` is nil."
+  "Throw what [[data-testing.subject/check-not-impersonated-or-routed]] throws for the Database with `db-id`, and a 403
+  unless [[runnable-database-ids]] holds it, as it never does when `db-id` is nil."
   [db-id :- [:maybe ::lib.schema.id/database]]
-  (data-testing.subject/check-not-impersonated db-id)
-  (api/check-403 (and db-id (contains? (runnable-database-ids [db-id]) db-id)))
+  (data-testing.subject/check-not-impersonated-or-routed db-id)
+  ;; The check above refused a routed user, so the routing part of `runnable-database-ids` would only cost a statement.
+  (api/check-403 (and db-id (contains? (unimpersonated-native-database-ids [db-id]) db-id)))
   nil)
 
 (mu/defn- subject-plan :- ::data-testing.subject/subject-plan
@@ -379,20 +389,13 @@
       plan)))
 
 (mu/defn- check-own-write-connection
-  "Refuse a test unless `database` has a writable connection and database routing does not send the current user's
-  connections to another database. A workspace instance is never refused.
+  "Refuse a test unless `database` has a writable connection. A workspace instance is never refused.
 
   A test runs its SQL on the database's default connection. Actions and transforms write through the writable
   connection, and through the default one when none is configured: the login a test runs on is then one that can
-  write to the real tables. A routed user's test runs on the destination's default login, which can have no writable
-  connection beside it, so nothing vouches for it."
+  write to the real tables."
   [database :- ::lib.schema.metadata/database]
   (when-not (workspaces/workspace-mode?)
-    (when-not (= (:id database) (:id (driver.conn/connection-database database)))
-      (throw (data-testing.errors/ex
-              ::data-testing.errors/routed-user
-              (tru "Tests on this database are not available to you: database routing sends your queries to another database.")
-              {})))
     (when-not (seq (driver.conn/details-for-exact-type database :write-data))
       (throw (data-testing.errors/ex
               ::data-testing.errors/shared-write-login
@@ -505,7 +508,7 @@
   [subject-type :- ::data-testing.subject/subject-type
    subject      :- ::data-testing.subject/subject
    definition   :- ::definition]
-  (validated-plan subject-type subject definition data-testing.subject/check-not-impersonated)
+  (validated-plan subject-type subject definition data-testing.subject/check-not-impersonated-or-routed)
   nil)
 
 (mu/defn- run-refusal :- [:maybe ::data-testing.schema/run-refusal]

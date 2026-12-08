@@ -137,9 +137,9 @@
   A 422 whose `:error-code` ends in `setup-failed`, `query-failed` or `duplicate-output-columns` means the run started
   and failed: it is recorded in the run history with the status `error`. Any other 4xx status means the run was
   refused and nothing ran. A refusal of the test itself carries the `:error-code` naming which refusal it was,
-  including the two 403s: the one for a user whose connection to the database is impersonated, and
-  `card-test.unreadable-fixture`, for an input that names a test fixture when the user may not read test fixtures.
-  A missing test (404), missing read or run permission (403) or missing feature (402) carries none.
+  including the 403s: the two for a user whose connection to the database is impersonated or routed to another
+  database, and `card-test.unreadable-fixture`, for an input that names a test fixture when the user may not read test
+  fixtures. A missing test (404), missing read or run permission (403) or missing feature (402) carries none.
 
   A run of a test whose card is archived is refused. A run of a test of a card with no query returns 403 for every
   user, admins included: native query access is checked on the database of the card's query, and there is none. A run of
@@ -148,7 +148,7 @@
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (let [card-test (api/read-check :model/CardTest id)]
-    (refusing #(data-testing.subject/check-not-impersonated
+    (refusing #(data-testing.subject/check-not-impersonated-or-routed
                 (data-testing.models.card-test/card-database-id (some-> (:card_id card-test) data-testing.db/card))))
     (api/check-403 (mi/can-query? (t2/hydrate card-test :can_query)))
     (refusing #(data-testing.runner/run-test! :card
