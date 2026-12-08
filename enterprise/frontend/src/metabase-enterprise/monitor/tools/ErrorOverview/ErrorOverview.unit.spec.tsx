@@ -2,6 +2,12 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import {
+  parseRequestBody,
+  setupAdhocQueryEndpoint,
+  setupCardQueriesEndpoint,
+  setupCardQueryEndpoints,
+} from "__support__/server-mocks";
+import {
   act,
   fireEvent,
   mockGetBoundingClientRect,
@@ -15,10 +21,12 @@ import { Route } from "metabase/router";
 import { SEARCH_DEBOUNCE_DURATION } from "metabase/utils/constants";
 import type { RowValue } from "metabase-types/api";
 import {
+  createMockCard,
   createMockColumn,
   createMockDataset,
   createMockDatasetData,
 } from "metabase-types/api/mocks";
+import { isObject } from "metabase-types/guards";
 
 import { ErrorOverview } from "./ErrorOverview";
 import { createMockErroringCard } from "./mocks";
@@ -61,7 +69,8 @@ const getDatasetCalls = () => fetchMock.callHistory.calls("path:/api/dataset");
 async function getLastDatasetQuery() {
   const calls = getDatasetCalls();
   const call = calls[calls.length - 1];
-  return JSON.parse(String(await call.options.body));
+  const query = parseRequestBody(call);
+  return isObject(query) ? query : {};
 }
 
 type SetupOpts = {
@@ -88,7 +97,7 @@ async function setup({
     | undefined;
   let resolveRefetch: (() => void) | undefined;
   if (error) {
-    fetchMock.post("path:/api/dataset", {
+    setupAdhocQueryEndpoint({
       status: 500,
       body: { message: "Audit query failed" },
     });
@@ -98,7 +107,7 @@ async function setup({
         resolveResponse = resolve;
       },
     );
-    fetchMock.post("path:/api/dataset", () => response);
+    setupAdhocQueryEndpoint(() => response);
   } else if (deferRefetch) {
     // The initial load resolves right away; every refetch after it stays in
     // flight until the test resolves it.
@@ -108,12 +117,12 @@ async function setup({
         resolveRefetch = () => resolve(createDatasetResponse(cards, total));
       },
     );
-    fetchMock.post("path:/api/dataset", () => {
+    setupAdhocQueryEndpoint(() => {
       callCount += 1;
       return callCount > 1 ? refetch : createDatasetResponse(cards, total);
     });
   } else {
-    fetchMock.post("path:/api/dataset", createDatasetResponse(cards, total));
+    setupAdhocQueryEndpoint(createDatasetResponse(cards, total));
   }
 
   const utils = renderWithProviders(
@@ -200,7 +209,7 @@ describe("ErrorOverview", () => {
       mockGetBoundingClientRect({ width: 100, height: 100 });
 
       let shouldFail = true;
-      fetchMock.post("path:/api/dataset", () =>
+      setupAdhocQueryEndpoint(() =>
         shouldFail
           ? { status: 500, body: { message: "Audit query failed" } }
           : createDatasetResponse([{ id: 1, card_name: "Recovered question" }]),
@@ -236,8 +245,7 @@ describe("ErrorOverview", () => {
     mockGetBoundingClientRect({ width: 100, height: 100 });
     // the /api/dataset call succeeds at the HTTP layer but the internal audit
     // query failed - dataset.error is present.
-    fetchMock.post(
-      "path:/api/dataset",
+    setupAdhocQueryEndpoint(
       createMockDataset({
         status: "failed",
         error: "Internal audit query blew up",
@@ -311,7 +319,7 @@ describe("ErrorOverview", () => {
     });
     await waitFor(async () => {
       const query = await getLastDatasetQuery();
-      expect(query.args.slice(1)).toEqual(["card_name", "asc"]);
+      expect(query.args).toEqual([expect.any(String), "card_name", "asc"]);
     });
 
     await userEvent.click(
@@ -319,7 +327,7 @@ describe("ErrorOverview", () => {
     );
     await waitFor(async () => {
       const query = await getLastDatasetQuery();
-      expect(query.args.slice(1)).toEqual(["card_name", "desc"]);
+      expect(query.args).toEqual([expect.any(String), "card_name", "desc"]);
     });
 
     await userEvent.click(
@@ -327,7 +335,7 @@ describe("ErrorOverview", () => {
     );
     await waitFor(async () => {
       const query = await getLastDatasetQuery();
-      expect(query.args.slice(1)).toEqual(["last_run_at", "desc"]);
+      expect(query.args).toEqual([expect.any(String), "last_run_at", "desc"]);
     });
   });
 
@@ -359,7 +367,7 @@ describe("ErrorOverview", () => {
   });
 
   it("reruns the selected questions from the bulk action bar and clears the selection", async () => {
-    fetchMock.post("express:/api/card/:cardId/query", createMockDataset());
+    const cardQueries = setupCardQueriesEndpoint(() => createMockDataset());
     await setup({ cards: [{ id: 7 }, { id: 8 }] });
 
     const rows = await screen.findAllByTestId("erroring-question");
@@ -375,19 +383,13 @@ describe("ErrorOverview", () => {
     );
 
     await waitFor(() => {
-      const rerunCalls = fetchMock.callHistory.calls(
-        "express:/api/card/:cardId/query",
-      );
-      expect(rerunCalls).toHaveLength(2);
+      expect(cardQueries.getRequests()).toHaveLength(2);
     });
-    const rerunUrls = fetchMock.callHistory
-      .calls("express:/api/card/:cardId/query")
-      .map((call) => call.url);
-    expect(rerunUrls.some((url) => url.includes("/api/card/7/query"))).toBe(
-      true,
-    );
-    expect(rerunUrls.some((url) => url.includes("/api/card/8/query"))).toBe(
-      true,
+    const rerunPaths = cardQueries
+      .getRequests()
+      .map(({ pathname }) => pathname);
+    expect(rerunPaths).toEqual(
+      expect.arrayContaining(["/api/card/7/query", "/api/card/8/query"]),
     );
 
     await waitFor(() => {
@@ -403,16 +405,15 @@ describe("ErrorOverview", () => {
 
   it("recovers when one of the bulk rerun requests fails", async () => {
     mockGetBoundingClientRect({ width: 100, height: 100 });
-    fetchMock.post("express:/api/card/7/query", {
-      status: 500,
-      body: { message: "rerun failed" },
-    });
-    fetchMock.post("express:/api/card/8/query", createMockDataset());
+    // card 8 reruns fine, every other card fails
+    const cardQueries = setupCardQueriesEndpoint(({ cardId }) =>
+      cardId === 8 ? createMockDataset() : 500,
+    );
 
     // the list reflects backend state: both cards error at first, but after the
     // reruns card 8 succeeds (drops off bad-table) while card 7 fails (stays).
     let rerunsAttempted = false;
-    fetchMock.post("path:/api/dataset", () =>
+    setupAdhocQueryEndpoint(() =>
       createDatasetResponse(
         rerunsAttempted ? [{ id: 7 }] : [{ id: 7 }, { id: 8 }],
       ),
@@ -435,11 +436,11 @@ describe("ErrorOverview", () => {
 
     // both endpoints are attempted even though one fails
     await waitFor(() => {
-      const rerunCalls = fetchMock.callHistory.calls(
-        "express:/api/card/:cardId/query",
-      );
-      expect(rerunCalls).toHaveLength(2);
+      expect(cardQueries.getRequests()).toHaveLength(2);
     });
+    expect(cardQueries.getRequests().map(({ pathname }) => pathname)).toEqual(
+      expect.arrayContaining(["/api/card/7/query", "/api/card/8/query"]),
+    );
 
     // the bulk actions bar tears down: selection clears and the button disappears
     // rather than staying stuck disabled
@@ -473,10 +474,10 @@ describe("ErrorOverview", () => {
     };
     const card7 = deferred();
     const card8 = deferred();
-    fetchMock.post("express:/api/card/7/query", () =>
+    setupCardQueryEndpoints(createMockCard({ id: 7 }), () =>
       card7.promise.then(() => createMockDataset()),
     );
-    fetchMock.post("express:/api/card/8/query", () =>
+    setupCardQueryEndpoints(createMockCard({ id: 8 }), () =>
       card8.promise.then(() => createMockDataset()),
     );
 
@@ -538,7 +539,7 @@ describe("ErrorOverview", () => {
     const card7 = new Promise<void>((resolve) => {
       resolveCard7 = resolve;
     });
-    fetchMock.post("express:/api/card/7/query", () =>
+    setupCardQueryEndpoints(createMockCard({ id: 7 }), () =>
       card7.then(() => createMockDataset()),
     );
 

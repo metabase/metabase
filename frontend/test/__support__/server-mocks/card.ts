@@ -201,10 +201,23 @@ export function setupCardsForTableEndpoint(
   });
 }
 
-export function setupCardCreateEndpoint() {
+/**
+ * Answers `POST /api/card` with a card built from the request body. With
+ * `createdCardId`, the card gets that id.
+ */
+export function setupCardCreateEndpoint({
+  createdCardId,
+}: { createdCardId?: CardId } = {}) {
   fetchMock.post(
     "path:/api/card",
     async (call) => {
+      if (createdCardId != null) {
+        return createMockCard(
+          Object.assign({}, parseObjectRequestBody(call), {
+            id: createdCardId,
+          }),
+        );
+      }
       const lastCall = fetchMock.callHistory.lastCall(call.url);
       return createMockCard(await lastCall?.request?.json());
     },
@@ -413,10 +426,13 @@ type CardQueryRequest = {
 
 /**
  * Answers `POST /api/card/:id/query` for every card with the dataset, or the
- * status code, that `getResponse` returns for the request.
+ * status code, that `getResponse` returns for the request. A promise holds
+ * the response until the test resolves it.
  */
 export function setupCardQueriesEndpoint(
-  getResponse: (request: CardQueryRequest) => Dataset | number,
+  getResponse: (
+    request: CardQueryRequest,
+  ) => Dataset | number | Promise<Dataset>,
 ) {
   const routeName = "card-queries";
   fetchMock.post(

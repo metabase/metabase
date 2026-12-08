@@ -41,6 +41,20 @@ export const setupUpdateCommentEndpoint = (comments: Comment[]) => {
   });
 };
 
+/**
+ * Answers `POST /api/comment` with `comment`, or with `status` and no body.
+ * It keeps no state: use `setupStatefulCommentEndpoints` when the list must
+ * show the new comment.
+ */
+export const setupCreateCommentEndpoint = (
+  response: { comment: Comment } | { status: number },
+) => {
+  fetchMock.post(
+    "path:/api/comment",
+    "comment" in response ? response.comment : response.status,
+  );
+};
+
 export const setupListMentionsEndpoint = (users: MentionableUser[]) => {
   fetchMock.get("path:/api/comment/mentions", { data: users });
 };

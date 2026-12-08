@@ -2,8 +2,15 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import {
+  parseRequestBody,
+  setupAdhocQueryEndpoint,
   setupCardCreateEndpoint,
   setupCardEndpoints,
+  setupCardQueryMetadataEndpoint,
+  setupCardStoreEndpoints,
+  setupRootCollectionEndpoint,
+  setupTimelineStoreEndpoints,
+  setupTimelinesEndpoints,
 } from "__support__/server-mocks";
 import {
   getTimelineCheckbox,
@@ -165,6 +172,8 @@ const setupAdHocWithTimelines = async () => {
 };
 
 const DESTINATION_COLLECTION = createMockCollection({ id: 123 });
+// `setupCardCreateEndpoint` gives a new card the default mock card id.
+const CREATED_CARD_ID = createMockCard().id;
 
 const setupNewQuestion = async ({
   originalCardId,
@@ -173,8 +182,8 @@ const setupNewQuestion = async ({
   originalCardId?: CardId;
 }) => {
   setupCardCreateEndpoint();
-  fetchMock.get(
-    /\/api\/card\/\d+\/query_metadata/,
+  setupCardQueryMetadataEndpoint(
+    createMockCard({ id: CREATED_CARD_ID }),
     createMockCardQueryMetadata(),
   );
   const { store } = await setup({
@@ -780,88 +789,24 @@ const createTimeline = (
   });
 };
 
-/**
- * Stands in for the timeline API. Each request reads and changes the same
- * list of timelines, so the data the page shows after a write is the data
- * the write handler stored.
- */
-const setupTimelineBackend = (initialTimelines: Timeline[]) => {
-  let timelines = initialTimelines.map(({ events = [], ...timeline }) => ({
-    ...timeline,
-    events: [...events],
-  }));
-  const findEvent = (id: number) =>
-    timelines.flatMap((timeline) => timeline.events).find((e) => e.id === id);
-
-  fetchMock.get("path:/api/timeline", (call) => {
-    const includeEvents =
-      new URL(call.url).searchParams.get("include") === "events";
-    return timelines.map(({ events, ...timeline }) =>
-      includeEvents
-        ? { ...timeline, events: events.filter((event) => !event.archived) }
-        : timeline,
-    );
+const setupTimelineBackend = (timelines: Timeline[]) =>
+  setupTimelineStoreEndpoints({
+    timelines,
+    createdEventId: () => nextFakeId++,
+    buildCreatedTimeline: (body) =>
+      createMockTimeline(
+        Object.assign({}, body, {
+          id: nextFakeId++,
+          collection: ROOT,
+          events: [],
+        }),
+      ),
   });
-
-  fetchMock.post("path:/api/timeline", (call) => {
-    const body = JSON.parse(String(call.options.body));
-    const timeline = {
-      ...createMockTimeline({ ...body, id: nextFakeId++ }),
-      collection: ROOT,
-      events: [],
-    };
-    timelines = [...timelines, timeline];
-    return timeline;
-  });
-
-  fetchMock.post("path:/api/timeline-event", (call) => {
-    const body = JSON.parse(String(call.options.body));
-    const timeline = timelines.find(({ id }) => id === body.timeline_id);
-    if (timeline == null) {
-      return { status: 404 };
-    }
-    const event = createEvent(timeline.id, body);
-    timeline.events = [...timeline.events, event];
-    return event;
-  });
-
-  fetchMock.get(/\/api\/timeline-event\/\d+$/, (call) => {
-    const id = Number(new URL(call.url).pathname.split("/").pop());
-    return findEvent(id) ?? { status: 404 };
-  });
-
-  fetchMock.put(/\/api\/timeline-event\/\d+$/, (call) => {
-    const id = Number(new URL(call.url).pathname.split("/").pop());
-    const changes = JSON.parse(String(call.options.body));
-    const event = findEvent(id);
-    if (event == null) {
-      return { status: 404 };
-    }
-    const updated = { ...event, ...changes };
-    timelines = timelines.map((timeline) => ({
-      ...timeline,
-      events: [
-        ...timeline.events.filter((e) => e.id !== id),
-        ...(timeline.id === updated.timeline_id ? [updated] : []),
-      ],
-    }));
-    return updated;
-  });
-};
-
-/** The API answers a card update with the whole card, including its id. */
-const setupCardUpdateEndpoint = (card: Card) => {
-  fetchMock.put(`path:/api/card/${card.id}`, (call) => ({
-    ...card,
-    ...JSON.parse(String(call.options.body)),
-    id: card.id,
-  }));
-};
 
 const getRequestBodies = (method: "POST" | "PUT", path: string | RegExp) =>
   fetchMock.callHistory
     .calls(typeof path === "string" ? `path:${path}` : path, { method })
-    .map((call) => JSON.parse(String(call.options.body)));
+    .map(parseRequestBody);
 
 const getChart = () => screen.getByTestId("chart-container");
 
@@ -1775,14 +1720,14 @@ describe("QueryBuilder > timeline events on the chart and in the events panel", 
       quarter: "2029-04-01",
       year: "2029-01-01",
     };
-    fetchMock.post("path:/api/dataset", (call) => {
+    setupAdhocQueryEndpoint((call) => {
       const body = String(call.options.body);
       const unit = BUCKET_UNITS.find((unit) =>
         body.includes(`"temporal-unit":"${unit}"`),
       );
       const lastBucket = unit && lastBucketByUnit[unit];
       if (unit == null || lastBucket == null) {
-        return { status: 400 };
+        return 400;
       }
       return createCountByCreatedAtDataset(
         unit,
@@ -1910,10 +1855,7 @@ describe("QueryBuilder > timeline events on the chart and in the events panel", 
     "offers to create the first event only to users who can write to the collection (can write: $canWrite)",
     async ({ canWrite, description }) => {
       setupTimelineBackend([]);
-      fetchMock.get(
-        "path:/api/collection/root",
-        canWrite ? ROOT : READ_ONLY_ROOT,
-      );
+      setupRootCollectionEndpoint(canWrite ? ROOT : READ_ONLY_ROOT);
       await setup({
         card: createCountByCreatedAtCard("year"),
         dataset: YEARLY_DATASET,
@@ -1937,7 +1879,7 @@ describe("QueryBuilder > timeline events on the chart and in the events panel", 
           { name: "RC1", timestamp: "2027-10-20T00:00:00Z" },
         ]),
       ]);
-      fetchMock.get("path:/api/collection/root", collection);
+      setupRootCollectionEndpoint(collection);
       await setup({
         card: createCountByCreatedAtCard("year"),
         dataset: YEARLY_DATASET,
@@ -1967,7 +1909,7 @@ describe("QueryBuilder > timeline events on the chart and in the events panel", 
         "timeline.selected_timeline_ids": [releases.id],
       },
     });
-    setupCardUpdateEndpoint(card);
+    setupCardStoreEndpoints({ cards: [card] });
     await setup({ card, dataset: YEARLY_DATASET });
     expect(await findEventChip("RC1")).toBeInTheDocument();
 
@@ -2002,13 +1944,13 @@ describe("QueryBuilder > timeline events on the chart and in the events panel", 
   });
 
   it("records no selection when a new question is saved while the timelines fail to load", async () => {
-    fetchMock.get("path:/api/timeline", {
+    setupTimelinesEndpoints({
       status: 500,
       body: { message: "Timelines are unavailable" },
     });
     setupCardCreateEndpoint();
-    fetchMock.get(
-      /\/api\/card\/\d+\/query_metadata/,
+    setupCardQueryMetadataEndpoint(
+      createMockCard({ id: CREATED_CARD_ID }),
       createMockCardQueryMetadata(),
     );
     await setup({
@@ -2024,11 +1966,14 @@ describe("QueryBuilder > timeline events on the chart and in the events panel", 
     await waitFor(() => {
       expect(getRequestBodies("POST", "/api/card")).toHaveLength(1);
     });
-    const [{ visualization_settings }] = getRequestBodies("POST", "/api/card");
-    expect(visualization_settings).not.toHaveProperty([
+    const [createBody] = getRequestBodies("POST", "/api/card");
+    expect(createBody).toHaveProperty("visualization_settings");
+    expect(createBody).not.toHaveProperty([
+      "visualization_settings",
       "timeline.selected_timeline_ids",
     ]);
-    expect(visualization_settings).not.toHaveProperty([
+    expect(createBody).not.toHaveProperty([
+      "visualization_settings",
       "timeline.excluded_timeline_event_ids",
     ]);
     expect(
@@ -2045,7 +1990,7 @@ describe("QueryBuilder > timeline events on the chart and in the events panel", 
     const card = createCountByCreatedAtCard("year", {
       visualization_settings: { "timeline.selected_timeline_ids": [] },
     });
-    setupCardUpdateEndpoint(card);
+    setupCardStoreEndpoints({ cards: [card] });
     await setup({ card, dataset: YEARLY_DATASET });
 
     const sidebar = await openEventsPanel();
@@ -2080,7 +2025,7 @@ describe("QueryBuilder > timeline events on the chart and in the events panel", 
         "timeline.selected_timeline_ids": [migration.id],
       },
     });
-    setupCardUpdateEndpoint(card);
+    setupCardStoreEndpoints({ cards: [card] });
     const { router } = await setup({ card, dataset: YEARLY_DATASET });
     expect(await findEventChip("Swallows return")).toBeInTheDocument();
 
@@ -2118,7 +2063,7 @@ describe("QueryBuilder > timeline events on the chart and in the events panel", 
       ]),
     ]);
     const card = createCountByCreatedAtCard("year");
-    setupCardUpdateEndpoint(card);
+    setupCardStoreEndpoints({ cards: [card] });
     await setup({ card, dataset: YEARLY_DATASET });
 
     const sidebar = await openEventsPanel();
@@ -2135,12 +2080,16 @@ describe("QueryBuilder > timeline events on the chart and in the events panel", 
     );
     await saveQuestion();
 
-    const [{ visualization_settings }] = getRequestBodies("PUT", "/api/card/7");
-    expect(visualization_settings).toMatchObject({ "graph.show_values": true });
-    expect(visualization_settings).not.toHaveProperty([
+    const [updateBody] = getRequestBodies("PUT", "/api/card/7");
+    expect(updateBody).toMatchObject({
+      visualization_settings: { "graph.show_values": true },
+    });
+    expect(updateBody).not.toHaveProperty([
+      "visualization_settings",
       "timeline.selected_timeline_ids",
     ]);
-    expect(visualization_settings).not.toHaveProperty([
+    expect(updateBody).not.toHaveProperty([
+      "visualization_settings",
       "timeline.excluded_timeline_event_ids",
     ]);
     expect(queryEventChip("Swallows return")).not.toBeInTheDocument();

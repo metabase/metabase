@@ -2,6 +2,13 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import {
+  parseRequestBody,
+  setupAppendChartToSummaryEndpoint,
+  setupCreateCommentEndpoint,
+  setupSetExplorationPageStarredEndpoint,
+  setupSetExplorationPagesHiddenEndpoint,
+} from "__support__/server-mocks";
+import {
   fireEvent,
   renderWithProviders,
   screen,
@@ -10,6 +17,7 @@ import {
 import { createPage } from "metabase/explorations/test-utils";
 import type {
   DocumentContent,
+  ExplorationDocument,
   ExplorationPageNode,
   Timeline,
   TimelineId,
@@ -53,6 +61,17 @@ jest.mock("metabase/comments/components", () => ({
     </div>
   ),
 }));
+
+const SUMMARY: ExplorationDocument = {
+  id: 9,
+  name: "Summary",
+  exploration_id: EXPLORATION_ID,
+  creator_id: 1,
+  content_type: "application/json+vnd.prose-mirror",
+  is_placeholder: false,
+  created_at: "2026-01-01T00:00:00Z",
+  updated_at: "2026-01-01T00:00:00Z",
+};
 
 function makeTimeline(id: TimelineId, name: string): Timeline {
   return createMockTimeline({ id, name });
@@ -290,14 +309,13 @@ describe("ActionToolbar", () => {
     });
 
     it("submits a comment with the selected timeline in context", async () => {
-      fetchMock.post(
-        "path:/api/comment",
-        createMockComment({
+      setupCreateCommentEndpoint({
+        comment: createMockComment({
           target_type: "exploration",
           target_id: EXPLORATION_ID,
           child_target_id: String(PAGE_ID),
         }),
-      );
+      });
 
       setup({
         timelines: [releases, incidents],
@@ -343,14 +361,13 @@ describe("ActionToolbar", () => {
     });
 
     it("omits timeline_id from comment context when no timeline is selected", async () => {
-      fetchMock.post(
-        "path:/api/comment",
-        createMockComment({
+      setupCreateCommentEndpoint({
+        comment: createMockComment({
           target_type: "exploration",
           target_id: EXPLORATION_ID,
           child_target_id: String(PAGE_ID),
         }),
-      );
+      });
 
       setup({ timelines: [releases, incidents] });
 
@@ -379,7 +396,7 @@ describe("ActionToolbar", () => {
     });
 
     it("shows a toast when comment submission fails", async () => {
-      fetchMock.post("path:/api/comment", 500);
+      setupCreateCommentEndpoint({ status: 500 });
 
       setup({ timelines: [releases, incidents], withUndos: true });
 
@@ -443,7 +460,7 @@ describe("ActionToolbar", () => {
     });
 
     it("stars the page on click", async () => {
-      fetchMock.put(`path:/api/exploration/page/${PAGE_ID}/starred`, 204);
+      setupSetExplorationPageStarredEndpoint({ pageId: PAGE_ID });
 
       setup({ page: createPage({ id: PAGE_ID, starred: false }) });
 
@@ -455,8 +472,7 @@ describe("ActionToolbar", () => {
           { method: "PUT" },
         );
         expect(calls).toHaveLength(1);
-        // Unjustified type cast. FIXME
-        expect(JSON.parse(calls[0].options?.body as string)).toEqual({
+        expect(parseRequestBody(calls[0])).toEqual({
           starred: true,
         });
       });
@@ -469,7 +485,7 @@ describe("ActionToolbar", () => {
     });
 
     it("unstars the page on click", async () => {
-      fetchMock.put(`path:/api/exploration/page/${PAGE_ID}/starred`, 204);
+      setupSetExplorationPageStarredEndpoint({ pageId: PAGE_ID });
 
       setup({ page: createPage({ id: PAGE_ID, starred: true }) });
 
@@ -483,8 +499,7 @@ describe("ActionToolbar", () => {
           { method: "PUT" },
         );
         expect(calls).toHaveLength(1);
-        // Unjustified type cast. FIXME
-        expect(JSON.parse(calls[0].options?.body as string)).toEqual({
+        expect(parseRequestBody(calls[0])).toEqual({
           starred: false,
         });
       });
@@ -497,7 +512,7 @@ describe("ActionToolbar", () => {
     });
 
     it("toggles the star with the s shortcut", async () => {
-      fetchMock.put(`path:/api/exploration/page/${PAGE_ID}/starred`, 204);
+      setupSetExplorationPageStarredEndpoint({ pageId: PAGE_ID });
 
       setup({ page: createPage({ id: PAGE_ID, starred: false }) });
 
@@ -514,7 +529,7 @@ describe("ActionToolbar", () => {
     });
 
     it("shows a toast when starring fails", async () => {
-      fetchMock.put(`path:/api/exploration/page/${PAGE_ID}/starred`, 500);
+      setupSetExplorationPageStarredEndpoint({ pageId: PAGE_ID, status: 500 });
 
       setup({
         page: createPage({ id: PAGE_ID, starred: false }),
@@ -556,7 +571,7 @@ describe("ActionToolbar", () => {
     });
 
     it("hides the page on click", async () => {
-      fetchMock.put(`path:/api/exploration/pages/hidden`, 204);
+      setupSetExplorationPagesHiddenEndpoint();
 
       setup({ page: createPage({ id: PAGE_ID, hidden: false }) });
 
@@ -569,8 +584,7 @@ describe("ActionToolbar", () => {
           { method: "PUT" },
         );
         expect(calls).toHaveLength(1);
-        // Unjustified type cast. FIXME
-        expect(JSON.parse(calls[0].options?.body as string)).toEqual({
+        expect(parseRequestBody(calls[0])).toEqual({
           page_ids: [PAGE_ID],
           hidden: true,
         });
@@ -585,7 +599,7 @@ describe("ActionToolbar", () => {
     });
 
     it("unhides the page on click", async () => {
-      fetchMock.put(`path:/api/exploration/pages/hidden`, 204);
+      setupSetExplorationPagesHiddenEndpoint();
 
       setup({ page: createPage({ id: PAGE_ID, hidden: true }) });
 
@@ -598,8 +612,7 @@ describe("ActionToolbar", () => {
           { method: "PUT" },
         );
         expect(calls).toHaveLength(1);
-        // Unjustified type cast. FIXME
-        expect(JSON.parse(calls[0].options?.body as string)).toEqual({
+        expect(parseRequestBody(calls[0])).toEqual({
           page_ids: [PAGE_ID],
           hidden: false,
         });
@@ -614,7 +627,7 @@ describe("ActionToolbar", () => {
     });
 
     it("toggles hidden with the h shortcut", async () => {
-      fetchMock.put(`path:/api/exploration/pages/hidden`, 204);
+      setupSetExplorationPagesHiddenEndpoint();
 
       setup({ page: createPage({ id: PAGE_ID, hidden: false }) });
 
@@ -630,7 +643,7 @@ describe("ActionToolbar", () => {
     });
 
     it("shows an undo toast after hiding the page", async () => {
-      fetchMock.put(`path:/api/exploration/pages/hidden`, 204);
+      setupSetExplorationPagesHiddenEndpoint();
 
       setup({
         page: createPage({ id: PAGE_ID, hidden: false, name: "Orders chart" }),
@@ -647,7 +660,7 @@ describe("ActionToolbar", () => {
     });
 
     it("advances to the next page after hiding the page", async () => {
-      fetchMock.put(`path:/api/exploration/pages/hidden`, 204);
+      setupSetExplorationPagesHiddenEndpoint();
       const onNextPage = jest.fn();
 
       setup({
@@ -663,7 +676,7 @@ describe("ActionToolbar", () => {
     });
 
     it("does not show an undo toast when unhiding", async () => {
-      fetchMock.put(`path:/api/exploration/pages/hidden`, 204);
+      setupSetExplorationPagesHiddenEndpoint();
 
       setup({
         page: createPage({ id: PAGE_ID, hidden: true }),
@@ -684,7 +697,7 @@ describe("ActionToolbar", () => {
     });
 
     it("shows a toast when hiding fails", async () => {
-      fetchMock.put(`path:/api/exploration/pages/hidden`, 500);
+      setupSetExplorationPagesHiddenEndpoint({ status: 500 });
 
       setup({
         page: createPage({ id: PAGE_ID, hidden: false }),
@@ -753,11 +766,7 @@ describe("ActionToolbar", () => {
     });
 
     it("appends a single chart directly from the toolbar button", async () => {
-      fetchMock.post(`path:/api/exploration/${EXPLORATION_ID}/summary/append`, {
-        id: 9,
-        name: "Summary",
-        exploration_id: EXPLORATION_ID,
-      });
+      setupAppendChartToSummaryEndpoint(EXPLORATION_ID, SUMMARY);
 
       const { setSelectedSummary } = setup({
         charts: [chart],
@@ -775,8 +784,7 @@ describe("ActionToolbar", () => {
           { method: "POST" },
         );
         expect(calls).toHaveLength(1);
-        // Body is a JSON string from fetch-mock; parse to assert the payload.
-        expect(JSON.parse(String(calls[0].options?.body))).toEqual({
+        expect(parseRequestBody(calls[0])).toEqual({
           exploration_query_ids: [101],
           display: "line",
           visualization_settings: { "graph.split_panels": true },
@@ -789,11 +797,7 @@ describe("ActionToolbar", () => {
     });
 
     it("seeds timeline selection into visualization_settings on append", async () => {
-      fetchMock.post(`path:/api/exploration/${EXPLORATION_ID}/summary/append`, {
-        id: 9,
-        name: "Summary",
-        exploration_id: EXPLORATION_ID,
-      });
+      setupAppendChartToSummaryEndpoint(EXPLORATION_ID, SUMMARY);
 
       const event = createMockTimelineEvent({
         id: 7,
@@ -822,7 +826,7 @@ describe("ActionToolbar", () => {
           { method: "POST" },
         );
         expect(calls).toHaveLength(1);
-        expect(JSON.parse(String(calls[0].options?.body))).toEqual({
+        expect(parseRequestBody(calls[0])).toEqual({
           exploration_query_ids: [101],
           display: "line",
           visualization_settings: {
@@ -835,11 +839,7 @@ describe("ActionToolbar", () => {
     });
 
     it("opens a chart picker menu for multi-chart pages", async () => {
-      fetchMock.post(`path:/api/exploration/${EXPLORATION_ID}/summary/append`, {
-        id: 9,
-        name: "Summary",
-        exploration_id: EXPLORATION_ID,
-      });
+      setupAppendChartToSummaryEndpoint(EXPLORATION_ID, SUMMARY);
 
       setup({
         charts: [
@@ -871,8 +871,7 @@ describe("ActionToolbar", () => {
           { method: "POST" },
         );
         expect(calls).toHaveLength(1);
-        // Body is a JSON string from fetch-mock; parse to assert the payload.
-        expect(JSON.parse(String(calls[0].options?.body))).toMatchObject({
+        expect(parseRequestBody(calls[0])).toMatchObject({
           exploration_query_ids: [201],
           display: "map",
         });

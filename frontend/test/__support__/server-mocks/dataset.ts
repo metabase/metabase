@@ -16,8 +16,14 @@ import { isObject } from "metabase-types/guards";
 import type { MockResponse } from "./types";
 import { parseRequestBody } from "./util";
 
+/**
+ * Answers `POST /api/dataset` with `response`. A status code, or a status with
+ * a body, makes the request fail.
+ */
 export function setupAdhocQueryEndpoint(
-  response: MockResponse<Dataset | Response>,
+  response: MockResponse<
+    Dataset | Response | number | { status: number; body: unknown }
+  >,
   options?: UserRouteConfig,
 ) {
   fetchMock.post("path:/api/dataset", response, options);
@@ -143,12 +149,24 @@ export function setupCardDataset(
 export function setupCardDatasetResponse(
   getDataset: (requestBody: string) => Dataset,
 ) {
+  replaceCardDatasetEndpoint((call) => getDataset(String(call.options.body)));
+}
+
+/**
+ * Replaces the route of `setupCardDataset` with `response`. A function gets
+ * each request, so it can answer from the request body or return a promise
+ * that the test resolves later.
+ */
+export function replaceCardDatasetEndpoint(
+  response: MockResponse<Dataset | Response>,
+) {
   fetchMock.removeRoute("dataset-post");
-  fetchMock.post(
-    "path:/api/dataset",
-    (call) => getDataset(String(call.options.body)),
-    { name: "dataset-post" },
-  );
+  fetchMock.post("path:/api/dataset", response, { name: "dataset-post" });
+}
+
+/** Answers `POST /api/dataset/:format`, the ad-hoc results download. */
+export function setupAdhocQueryDownloadEndpoint(format: string) {
+  fetchMock.post(`path:/api/dataset/${format}`, {});
 }
 
 export function setupNativeDatasetEndpoint(

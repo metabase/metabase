@@ -35,13 +35,19 @@ export function setupSettingEndpoint<K extends EnterpriseSettingKey>({
   );
 }
 
+/**
+ * Answers `PUT /api/setting/:key` with `status` and `body`. With `key`, it
+ * answers only that setting. Without it, it answers every setting.
+ */
 export function setupUpdateSettingEndpoint(
-  { status, body }: { status?: number; body?: unknown } = { status: 204 },
+  { status, body, key }: { status?: number; body?: unknown; key?: string } = {
+    status: 204,
+  },
 ) {
   const name = "update-setting";
   fetchMock.removeRoute(name);
   fetchMock.put(
-    new RegExp("/api/setting/"),
+    key != null ? `path:/api/setting/${key}` : new RegExp("/api/setting/"),
     body === undefined ? { status } : { status, body },
     { name: name },
   );
