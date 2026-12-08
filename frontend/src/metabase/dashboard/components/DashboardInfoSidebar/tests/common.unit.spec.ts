@@ -34,6 +34,14 @@ describe("DashboardInfoSidebar", () => {
     ["Description", "Details", "Contents", "History"].forEach((title) => {
       expect(screen.getByText(title)).toBeInTheDocument();
     });
+    const descriptionSection = screen
+      .getAllByTestId("sidebar-section")
+      .find((section) =>
+        within(section).queryByRole("heading", { name: "Description" }),
+      );
+    expect(descriptionSection).toHaveStyle({
+      "--stack-gap": "var(--mantine-spacing-lg)",
+    });
     expect(screen.getByTestId("dashboard-history-list")).toBeInTheDocument();
   });
 
