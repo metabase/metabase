@@ -144,6 +144,17 @@
       (is (= (mapv :display_name (#'logger.rest.api/presets))
              (#'doctor.logs/log-level-presets))))))
 
+(deftest ^:parallel log-levels-path-test
+  (testing "the path of the Log levels page is the one that metabase/urls/monitor.ts builds"
+    ;; the frontend builds it from ROOT_URL, monitorLogs and monitorLogLevels, so read each part
+    (let [source (slurp "frontend/src/metabase/urls/monitor.ts")
+          part   (fn [re] (or (second (re-find re source))
+                              (throw (ex-info "frontend/src/metabase/urls/monitor.ts changed" {:pattern re}))))]
+      (is (= (str (part #"const ROOT_URL = \"([^\"]+)\"")
+                  (part #"function monitorLogs\(\) \{\s*return `\$\{ROOT_URL\}([^`]+)`")
+                  (part #"function monitorLogLevels\(\) \{\s*return `\$\{monitorLogs\(\)\}([^`]+)`"))
+             @#'doctor.logs/log-levels-path)))))
+
 (deftest read-logs-tool-test
   (testing "the tool reads the log buffer of this node"
     (let [marker (str "read-logs-tool-test " (random-uuid))]
