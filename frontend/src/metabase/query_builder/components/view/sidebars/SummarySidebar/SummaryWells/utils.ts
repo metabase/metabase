@@ -41,7 +41,7 @@ export function getFieldTexts(wellId: SummaryWellId, hasItems: boolean) {
     return {
       label: t`Add a value by name`,
       placeholder: hasItems
-        ? t`Add a value…`
+        ? t`Type or drag…`
         : t`Type or drag a metric or column`,
       noMatches: t`No matching metrics or columns`,
     };
@@ -49,13 +49,13 @@ export function getFieldTexts(wellId: SummaryWellId, hasItems: boolean) {
   if (wellId === "rows") {
     return {
       label: t`Add a row by name`,
-      placeholder: hasItems ? t`Add a column…` : t`Type or drag a column`,
+      placeholder: hasItems ? t`Type or drag…` : t`Type or drag a column`,
       noMatches: t`No matching columns`,
     };
   }
   return {
     label: t`Add a grouping by name`,
-    placeholder: hasItems ? t`Add a column…` : t`Type or drag a column`,
+    placeholder: hasItems ? t`Type or drag…` : t`Type or drag a column`,
     noMatches: t`No matching columns`,
   };
 }
