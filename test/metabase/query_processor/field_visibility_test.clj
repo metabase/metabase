@@ -221,3 +221,16 @@
           (testing "a column nested in a column that is not :sensitive is not rejected"
             (is (nil? (qp.sensitive-fields/check-query!
                        (lib/query mp (mt/mbql-query users {:fields [[:field 1000004 nil]], :limit 1})))))))))))
+
+(deftest ^:parallel sensitive-field-nested-column-default-fields-test
+  (testing "the default columns of a table leave out the columns nested in a :sensitive column (SEC-1442)"
+    (let [mp       (nested-fields-metadata-provider)
+          col-ids  (fn [query] (into #{} (keep :id) (lib/returned-columns query)))
+          returned (col-ids (lib/query mp (lib.metadata/table mp (mt/id :users))))]
+      (testing "nested by parent-id or by nfc-path"
+        (is (not-any? returned [1000001 1000002])))
+      (testing "a column nested in a column that is not :sensitive stays"
+        (is (contains? returned 1000004)))
+      (testing "with include-sensitive?, the nested columns are there"
+        (is (every? (into #{} (map :id) (lib.metadata/active-fields mp (mt/id :users) {:include-sensitive? true}))
+                    [1000001 1000002 1000004]))))))

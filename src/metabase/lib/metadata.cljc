@@ -1,5 +1,5 @@
 (ns metabase.lib.metadata
-  (:refer-clojure :exclude [every? empty? not-empty #?(:clj doseq) get-in #?(:clj for)])
+  (:refer-clojure :exclude [every? empty? not-empty #?(:clj doseq) get-in #?(:clj for) some])
   (:require
    [medley.core :as m]
    [metabase.lib.metadata.cache :as lib.metadata.cache]
@@ -15,7 +15,7 @@
    [metabase.util.i18n :as i18n]
    [metabase.util.malli :as mu]
    [metabase.util.namespaces :as shared.ns]
-   [metabase.util.performance :refer [every? empty? not-empty #?(:clj doseq) get-in #?(:clj for)]]))
+   [metabase.util.performance :refer [every? empty? not-empty #?(:clj doseq) get-in #?(:clj for) some]]))
 
 ;;; TODO -- deprecate all the schemas below, and just use the versions in [[lib.schema.metadata]] instead.
 
@@ -48,6 +48,9 @@
   [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
    table-id              :- ::lib.schema.id/table]
   (lib.metadata.protocols/table (->metadata-provider metadata-providerable) table-id))
+
+(defn- nested-column? [col]
+  (or (some? (:parent-id col)) (seq (:nfc-path col))))
 
 (defn- in-sensitive-column?
   "Whether `column` is nested, at any depth, in a `:sensitive` column. A parent is found by `:parent-id`, or is the
@@ -83,10 +86,13 @@
   (lib.metadata.protocols/fields metadata-provider table-id {:include-sensitive? true}))
 
 (defn- fields* [metadata-providerable table-id {:keys [include-sensitive?]}]
-  (->> (lib.metadata.protocols/fields (->metadata-provider metadata-providerable)
-                                      table-id
-                                      {:include-sensitive? (boolean include-sensitive?)})
-       (sort-by (juxt #(:position % 0) #(u/lower-case-en (:name % ""))))))
+  (let [mp      (->metadata-provider metadata-providerable)
+        columns (lib.metadata.protocols/fields mp table-id {:include-sensitive? (boolean include-sensitive?)})]
+    (->> (cond->> columns
+           ;; only a Table with nested columns needs its sensitive columns, to find the columns nested in them
+           (and (not include-sensitive?) (some nested-column? columns))
+           (into [] (remove (in-sensitive-column-pred mp (table-columns-with-sensitive mp table-id)))))
+         (sort-by (juxt #(:position % 0) #(u/lower-case-en (:name % "")))))))
 
 (mu/defn fields :- [:sequential ::lib.schema.metadata/column]
   "Get metadata about all the Fields belonging to a specific Table."
