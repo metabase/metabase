@@ -8,6 +8,7 @@
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase.driver.mongo.parameters :as mongo.params]
+   [metabase.driver.mongo.query-processor :as mongo.qp]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.test-metadata :as meta]
@@ -16,7 +17,9 @@
    [metabase.test :as mt]
    [metabase.util.json :as json]
    [metabase.util.malli :as mu]
-   [metabase.util.malli.schema :as ms]))
+   [metabase.util.malli.schema :as ms])
+  (:import
+   (org.bson.types ObjectId)))
 
 (set! *warn-on-reflection* true)
 
@@ -210,10 +213,21 @@
 (deftest field-filter-test-3
   (mt/with-temporary-setting-values [report-timezone "UTC"]
     (testing "single date"
-      (is (= (to-bson [{:$match {:$and [{"date" {:$gte (ISODate "2019-12-08")}}
-                                        {"date" {:$lt (ISODate "2019-12-09")}}]}}])
-             (substitute {"date" (field-filter "date" :date/single "2019-12-08")}
-                         ["[{$match: " (lib/parsed-param "date") "}]"]))))))
+      (testing "matches the whole day"
+        (is (= (to-bson [{:$match {:$and [{"date" {:$gte (ISODate "2019-12-08T00:00:00Z")}}
+                                          {"date" {:$lt (ISODate "2019-12-09T00:00:00Z")}}]}}])
+               (substitute {"date" (field-filter "date" :date/single "2019-12-08")}
+                           ["[{$match: " (lib/parsed-param "date") "}]"]))))
+      (testing "with a time of day matches that minute"
+        (is (= (to-bson [{:$match {:$and [{"date" {:$gte (ISODate "2019-12-08T07:20:00Z")}}
+                                          {"date" {:$lt (ISODate "2019-12-08T07:21:00Z")}}]}}])
+               (substitute {"date" (field-filter "date" :date/single "2019-12-08T07:20:00")}
+                           ["[{$match: " (lib/parsed-param "date") "}]"]))))
+      (testing "with a time of day and an offset keeps the offset"
+        (is (= (to-bson [{:$match {:$and [{"date" {:$gte (ISODate "2019-12-08T05:20:00Z")}}
+                                          {"date" {:$lt (ISODate "2019-12-08T05:21:00Z")}}]}}])
+               (substitute {"date" (field-filter "date" :date/single "2019-12-08T07:20:00+02:00")}
+                           ["[{$match: " (lib/parsed-param "date") "}]"])))))))
 
 (deftest ^:parallel field-filter-test-4
   (testing "parameter not supplied"
@@ -304,6 +318,20 @@
                (strip
                 (substitute {"price" (field-filter "price" :type/Integer :number/!= [1 2])}
                             ["[{$match: " (lib/parsed-param "price") "}]"]))))))))
+
+(deftest ^:parallel field-filter-object-id-test
+  (testing "ObjectId field filter values are substituted as ObjectIds (#38288)"
+    (letfn [(match-value [value]
+              (-> (substitute {"id" (field-filter "_id" :type/MongoBSONID :id value)}
+                              ["[{$match: " (lib/parsed-param "id") "}]"])
+                  mongo.qp/parse-query-string
+                  first
+                  (get "$match")
+                  (get "_id")))]
+      (is (= (ObjectId. "65b7a0aac98b5a9cbac6226e")
+             (match-value "65b7a0aac98b5a9cbac6226e")))
+      (is (= {"$in" [(ObjectId. "65b7a0aac98b5a9cbac6226e") (ObjectId. "65b7a0aac98b5a9cbac6226f")]}
+             (match-value ["65b7a0aac98b5a9cbac6226e" "65b7a0aac98b5a9cbac6226f"]))))))
 
 (deftest ^:parallel substitute-native-query-snippets-test
   (testing "Native query snippet substitution"
@@ -632,3 +660,13 @@
                                                    :widget-type :date/single
                                                    :default "2019-04-02"}}})]
         (is (seq (-> query qp/process-query mt/rows)))))))
+
+(deftest ^:parallel field-filter-object-id-invalid-test
+  (testing "text that is not an ObjectId is substituted as a string instead of throwing"
+    (is (= "abc"
+           (-> (substitute {"id" (field-filter "_id" :type/MongoBSONID :id "abc")}
+                           ["[{$match: " (lib/parsed-param "id") "}]"])
+               mongo.qp/parse-query-string
+               first
+               (get "$match")
+               (get "_id"))))))

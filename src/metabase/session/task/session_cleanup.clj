@@ -43,7 +43,8 @@
 
 (task/defjob SessionCleanup
   "Job that records the ending of sessions that stopped being live, and deletes those ended long ago."
-  {:saved-class "metabase.session.task.session_cleanup.SessionCleanup"}
+  {:saved-class "metabase.session.task.session_cleanup.SessionCleanup"
+   :worktree-scope :main}
   [_]
   (cleanup-sessions!)
   (session/prune-session-activity-cache!))

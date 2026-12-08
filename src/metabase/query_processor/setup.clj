@@ -21,11 +21,12 @@
    ;; qp.setup is the code that initializes the ambient store for the legacy pipeline
    ^{:clj-kondo/ignore [:deprecated-namespace]} [metabase.query-processor.store :as qp.store]
    [metabase.settings.core :as setting]
+   [metabase.util :as u]
    [metabase.util.i18n :as i18n]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu])
   (:import
-   (java.util.concurrent ScheduledFuture ScheduledThreadPoolExecutor ThreadFactory TimeUnit)
+   (java.util.concurrent ScheduledFuture ScheduledThreadPoolExecutor TimeUnit)
    (org.apache.logging.log4j ThreadContext)))
 
 (set! *warn-on-reflection* true)
@@ -202,11 +203,7 @@
   ;; one daemon thread for the whole JVM; the scheduled work is a single non-blocking `a/put!`.
   ;; `setRemoveOnCancelPolicy` makes cancelled tasks leave the queue immediately instead of at their deadline.
   (delay
-    (doto (ScheduledThreadPoolExecutor. 1
-                                        (reify ThreadFactory
-                                          (newThread [_ r]
-                                            (doto (Thread. ^Runnable r "query-timeout-scheduler")
-                                              (.setDaemon true)))))
+    (doto (ScheduledThreadPoolExecutor. 1 (u/thread-factory "query-timeout-scheduler"))
       (.setRemoveOnCancelPolicy true))))
 
 (defn- schedule-query-timeout-cancel!

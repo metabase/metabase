@@ -5,6 +5,7 @@
    [dk.ative.docjure.spreadsheet :as spreadsheet]
    [metabase.driver :as driver]
    [metabase.lib.core :as lib]
+   [metabase.query-processor.middleware.format-rows :as format-rows]
    [metabase.query-processor.streaming.common :as streaming.common]
    [metabase.query-processor.streaming.interface :as qp.si]
    [metabase.query-processor.streaming.xlsx :as qp.xlsx]
@@ -884,3 +885,24 @@
     (binding [qp.xlsx/*number-of-characters-cell* 5]
       (is (= ["abcde"]
              (second (xlsx-export [{:id 0, :name "Col"}] {} [["abcdefghijklmnopqrstuvwxyz"]])))))))
+
+(deftest number-of-characters-cell-non-string-test
+  (testing "Non-string values (e.g. dictionaries) are truncated like strings (#80572)"
+    (binding [qp.xlsx/*number-of-characters-cell* 5]
+      (is (= ["{\"a\":"]
+             (second (xlsx-export [{:id 0, :name "Col"}] {} [[{:a "verylong"}]]))))))
+  (testing "A dictionary longer than Excel's real limit no longer fails the download (#80572)"
+    (is (= 32767
+           (count (first (second (xlsx-export [{:id 0, :name "Col"}] {}
+                                              [[{:a (apply str (repeat 40000 "x"))}]]))))))))
+
+(deftest converted-timezone-wall-clock-test
+  (testing "convert-timezone column keeps its wall-clock time in formatted export (#70417)"
+    (mt/with-metadata-provider (mt/id)
+      (binding [driver/*driver* :h2]
+        (let [col  {:name "converted", :base_type :type/DateTimeWithLocalTZ, :converted_timezone "America/Denver"}
+              rf   ((format-rows/format-rows {} (fn [_metadata] conj)) {:cols [col]})
+              rows (transduce identity rf [[#t "2024-04-16T00:00:00"]])]
+          (is (= [["2024-04-16T00:00:00-06:00"]] rows))
+          (is (= [#inst "2024-04-16T00:00:00.000-00:00"]
+                 (second (xlsx-export [col] {} rows)))))))))

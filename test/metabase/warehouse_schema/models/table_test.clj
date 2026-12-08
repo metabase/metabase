@@ -139,6 +139,44 @@
                       :perms/manage-database       :no}}}
                    (data-perms.graph/data-permissions-graph :group-id group-id :db-id db-id))))))))))
 
+(deftest permissions-graph-after-blocked-table-becomes-inactive-test
+  (testing "Database view-data is not granular once the only table with a different value is inactive (#83913)"
+    (mt/with-full-data-perms-for-all-users!
+      (mt/with-temp [:model/PermissionsGroup {group-id :id}   {}
+                     :model/Database         {db-id :id}      {}
+                     :model/Table            _                {:db_id db-id :schema "inventory"}
+                     :model/Table            {hr-id :id}      {:db_id db-id :schema "hr"}]
+        (data-perms/set-table-permission! group-id hr-id :perms/view-data :blocked)
+        (is (map? (get-in (data-perms.graph/data-permissions-graph :group-id group-id :db-id db-id)
+                          [group-id db-id :perms/view-data])))
+        (t2/update! :model/Table :id hr-id {:active false})
+        (is (= :unrestricted
+               (get-in (data-perms.graph/data-permissions-graph :group-id group-id :db-id db-id)
+                       [group-id db-id :perms/view-data])))))))
+
+(deftest permissions-graph-save-keeps-inactive-table-rows-test
+  (mt/with-full-data-perms-for-all-users!
+    (mt/with-temp [:model/PermissionsGroup {group-id :id}   {}
+                   :model/Database         {db-id :id}      {}
+                   :model/Table            _                {:db_id db-id :schema "inventory"}
+                   :model/Table            {hr-id :id}      {:db_id db-id :schema "hr"}]
+      (data-perms/set-table-permission! group-id hr-id :perms/view-data :blocked)
+      (data-perms/set-table-permission! group-id hr-id :perms/create-queries :no)
+      (t2/update! :model/Table :id hr-id {:active false})
+      (testing "Saving unchanged database permissions keeps table-level rows of inactive tables"
+        (let [db-perms (get-in (data-perms.graph/api-graph :group-id group-id :db-id db-id) [:groups group-id db-id])]
+          (data-perms.graph/update-data-perms-graph!
+           {:revision (:revision (data-perms.graph/api-graph))
+            :groups   {group-id {db-id (assoc db-perms :download {:schemas :limited})}}}))
+        (is (= :blocked
+               (get (data-perms/table-permissions-for-groups #{group-id} :perms/view-data {hr-id db-id}) hr-id))))
+      (testing "Changing database-level value replaces table-level rows of inactive tables"
+        (data-perms.graph/update-data-perms-graph!
+         {:revision (:revision (data-perms.graph/api-graph))
+          :groups   {group-id {db-id {:create-queries :query-builder-and-native}}}})
+        (is (= :query-builder-and-native
+               (get (data-perms/table-permissions-for-groups #{group-id} :perms/create-queries {hr-id db-id}) hr-id)))))))
+
 (deftest cleanup-permissions-after-delete-table-test
   (mt/with-temp
     [:model/Database {db-id :id}      {}
@@ -265,7 +303,7 @@
                                         (regular-user-info (mt/user->id :rasta))
                                         {:perms/view-data      :unrestricted
                                          :perms/create-queries :query-builder}
-                                        [:coalesce :id :metabase_table.id])))))))
+                                        [:coalesce :id (u/qualified-key (t2/table-name :model/Table) :id)])))))))
 
 (deftest visible-tables-filter-clause-qualified-keyword-test
   (testing "Filter clause works with qualified keyword for table ID"
@@ -287,7 +325,7 @@
                                         (regular-user-info (mt/user->id :rasta))
                                         {:perms/view-data      :unrestricted
                                          :perms/create-queries :query-builder}
-                                        :metabase_table.id)))))))
+                                        (u/qualified-key (t2/table-name :model/Table) :id))))))))
 
 (deftest visible-tables-filter-clause-view-data-only-test
   (testing "Non-superuser requiring only :view-data :unrestricted sees tables with that permission"
@@ -445,7 +483,7 @@
                                            (regular-user-info (mt/user->id :rasta))
                                            {:perms/view-data      :unrestricted
                                             :perms/create-queries :query-builder}
-                                           [:coalesce :id :metabase_table.id]))))))
+                                           [:coalesce :id (u/qualified-key (t2/table-name :model/Table) :id)]))))))
 
 (deftest visible-tables-filter-clause-db-level-qualified-keyword-test
   (testing "Filter clause with qualified keyword works for DB-level permissions"
@@ -458,7 +496,7 @@
                                            (regular-user-info (mt/user->id :rasta))
                                            {:perms/view-data      :unrestricted
                                             :perms/create-queries :query-builder}
-                                           :metabase_table.id))))))
+                                           (u/qualified-key (t2/table-name :model/Table) :id)))))))
 
 (deftest visible-tables-filter-clause-db-level-view-only-test
   (testing "Non-superuser requiring only :view-data :unrestricted sees all tables with DB-level unrestricted"
@@ -757,6 +795,64 @@
               (is (= (keyword expected)
                      (t2/select-one-fn :data_layer :model/Table :id table-id))))))))))
 
+(deftest hidden-table-serdes-import-over-unhidden-table-test
+  (mt/with-temp [:model/Database {db-id :id} {:name "Test DB"}
+                 :model/Table {table-id :id} {:db_id db-id :data_layer :hidden}]
+    (let [extracted (first (serialization/export-batch :model/Table [(t2/select-one :model/Table :id table-id)]))
+          unhide!   #(t2/update! :model/Table :id table-id {:data_layer :internal})
+          layer     #(t2/select-one-fn :data_layer :model/Table :id table-id)]
+      (testing "export carries data_layer and no visibility_type"
+        (is (=? {:data_layer :hidden} extracted))
+        (is (not (contains? extracted :visibility_type))))
+      (testing "import hides unhidden table"
+        (unhide!)
+        (serialization/load :model/Table [extracted])
+        (is (= :hidden (layer)))))))
+
+(deftest legacy-cruft-table-serdes-import-stays-hidden-test
+  (mt/with-temp [:model/Database {db-id :id} {:name "Test DB"}
+                 :model/Table {table-id :id} {:db_id db-id :data_layer :hidden}
+                 :model/Table {visible-id :id} {:db_id db-id}]
+    (let [export-of #(first (serialization/export-batch :model/Table [(t2/select-one :model/Table :id %)]))
+          legacy    (assoc (export-of table-id) :data_layer "internal" :visibility_type "cruft")
+          layer     #(t2/select-one-fn :data_layer :model/Table :id %)]
+      (testing "export with visibility_type and internal data_layer keeps hidden table hidden"
+        (serialization/load :model/Table [legacy])
+        (is (= :hidden (layer table-id))))
+      (testing "same export hides table that was un-hidden on target"
+        (t2/update! :model/Table :id table-id {:data_layer :internal})
+        (serialization/load :model/Table [legacy])
+        (is (= :hidden (layer table-id))))
+      (testing "export with null visibility_type keeps its data_layer"
+        (serialization/load :model/Table [(assoc (export-of visible-id) :visibility_type nil)])
+        (is (= :internal (layer visible-id)))))))
+
+(deftest retired-authoritative-data-authority-serdes-import-test
+  (testing "Importing the retired authoritative data_authority maps it as the app DB migration does (BOT-2735)"
+    (mt/with-temp [:model/Database {db-id :id}   {}
+                   :model/Table    {upload :id}  {:db_id db-id :is_upload true}
+                   :model/Table    {regular :id} {:db_id db-id}
+                   :model/Table    {other :id}   {:db_id db-id}
+                   :model/Table    {kept :id}    {:db_id db-id :data_authority :computed}]
+      (doseq [[table-id authority] [[upload  "authoritative"]
+                                    [regular "authoritative"]
+                                    [other   "computed"]
+                                    [kept    "authoritative"]]]
+        (let [extracted (first (serialization/export-batch :model/Table [(t2/select-one :model/Table :id table-id)]))]
+          (serialization/load :model/Table [(assoc extracted :data_authority authority)])))
+      (testing "imports any other value as it is, and keeps a Table's configured value over the retired one"
+        (is (= {upload  :ingested
+                regular :unconfigured
+                other   :computed
+                kept    :computed}
+               (t2/select-pk->fn :data_authority :model/Table :id [:in [upload regular other kept]]))))
+      (testing "and maps it for a Table the import creates, which has no value of its own to keep"
+        (mt/with-model-cleanup [:model/Table]
+          (let [extracted (first (serialization/export-batch :model/Table [(t2/select-one :model/Table :id upload)]))
+                new-name  (mt/random-name)]
+            (serialization/load :model/Table [(assoc extracted :name new-name :data_authority "authoritative")])
+            (is (= :ingested (t2/select-one-fn :data_authority :model/Table :db_id db-id :name new-name)))))))))
+
 (deftest curation-column-defaults-test
   (testing "a new table gets consistent non-null data_layer and data_authority defaults"
     (testing "via the model before-insert (the path sync uses)"
@@ -767,12 +863,12 @@
     (testing "via the DB-level column default when before-insert is bypassed (raw insert)"
       ;; Exercises the non-model insert path, guarding the migration that asserts the DB-level defaults.
       (mt/with-temp [:model/Database {db-id :id} {}]
-        (t2/query-one {:insert-into :metabase_table
+        (t2/query-one {:insert-into (t2/table-name :model/Table)
                        :values      [{:name       "raw-insert-probe"
                                       :db_id      db-id
                                       :active     true
-                                      :created_at :%now
-                                      :updated_at :%now}]})
+                                      :created_at [:now]
+                                      :updated_at [:now]}]})
         (is (=? {:data_layer :internal :data_authority :unconfigured}
                 (t2/select-one [:model/Table :data_layer :data_authority]
                                :name "raw-insert-probe" :db_id db-id)))))))

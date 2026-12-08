@@ -21,7 +21,8 @@
 (methodical/defmethod t2/table-name :model/TaskRun [_model] :task_run)
 
 (doto :model/TaskRun
-  (derive :metabase/model))
+  (derive :metabase/model)
+  (derive :hook/worktree-id))
 
 ;;; Permissions to read or write TaskRun. Same as TaskHistory - requires superusers or monitoring permission.
 (defn- can-access?
@@ -212,7 +213,7 @@
    max-duration-hours :- ms/PositiveInt]
   (rt/reap-rows! {:model         :model/TaskRun
                   :active        [:status "started"]
-                  :set-terminal! #(task-history.db/set-started-task-runs-terminal! % {:status "abandoned" :ended_at :%now})
+                  :set-terminal! #(task-history.db/set-started-task-runs-terminal! % {:status "abandoned" :ended_at [:now]})
                   :stale         [{:column :updated_at :age heartbeat-hours :unit :hour}
                                   {:column :started_at :age max-duration-hours :unit :hour}]}))
 

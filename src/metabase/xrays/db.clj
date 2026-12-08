@@ -6,6 +6,7 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
+   [metabase.warehouse-schema.core :as warehouse-schema]
    [toucan2.core :as t2]))
 
 (mu/defn database
@@ -41,7 +42,7 @@
              :db_id           database-id
              :schema          schema
              :id              [:not= table-id]
-             :visibility_type nil
+             :data_layer [:not= :hidden]
              :active          true))
 
 (mu/defn candidate-tables-with-field-stats
@@ -55,7 +56,7 @@
                 [:>= :ts.count 2]
                 [:= :ts.count_non_pks 1]] :list-like?]]
              {:inner-join [[^:allow-subquery {:select   [:f.table_id
-                                                         [:%count.* :count]
+                                                         [[:count :*] :count]
                                                          [[:count [:case [:or [:not= :semantic_type "type/PK"]
                                                                           [:= :f.semantic_type nil]]
                                                                    [:inline 1] :else [:inline nil]]]
@@ -71,7 +72,7 @@
                             [:!= :ts.count :ts.count_pks_and_fks]]]
               :where (cond-> [:and
                               [:= :db_id database-id]
-                              [:= :visibility_type nil]
+                              [:not= :data_layer "hidden"]
                               [:= :active true]]
                        schema (conj [:= :schema schema]))}))
 
@@ -98,7 +99,7 @@
 (mu/defn fields-targeting
   "The Fields whose FK target is the Field with `field-id`."
   [field-id :- ::lib.schema.id/field]
-  (t2/select :model/Field :fk_target_field_id field-id))
+  (t2/select :model/Field :id [:in (warehouse-schema/targeting-field-ids-query [field-id])]))
 
 (mu/defn fk-fields-for-tables
   "The FK Fields of the Tables with `table-ids`."
@@ -126,7 +127,10 @@
 (mu/defn table-ids-of-fields-targeting
   "The Table ids of the active Fields whose FK target is one of `field-ids`."
   [field-ids :- [:set ::lib.schema.id/field]]
-  (mdb/select-batched-set #(t2/select-fn-set :table_id :model/Field :fk_target_field_id [:in %] :active true) field-ids))
+  (mdb/select-batched-set #(t2/select-fn-set :table_id :model/Field
+                                             :active true
+                                             :id     [:in (warehouse-schema/targeting-field-ids-query %)])
+                          field-ids))
 
 (mu/defn visible-fields-for-tables
   "The active, normally visible, previewable Fields of the Tables with `table-ids`."
@@ -277,4 +281,4 @@
 (mu/defn model-index
   "The ModelIndex with `model-index-id`, or nil."
   [model-index-id :- ms/PositiveInt]
-  (t2/select-one :model/ModelIndex :id [:auto/param model-index-id]))
+  (t2/select-one :model/ModelIndex :id model-index-id))

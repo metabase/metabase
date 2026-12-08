@@ -438,6 +438,14 @@
        :inputs       []
        :expectations []}))
 
+   :model/ActionTest
+   (fn [_]
+     (default-timestamped
+      {:creator_id   (rasta-id)
+       :name         (str "Test Action Test " (u/generate-nano-id))
+       :inputs       []
+       :expectations []}))
+
    :model/SegmentTest
    (fn [_]
      (default-timestamped
@@ -445,6 +453,22 @@
        :name         (str "Test Segment Test " (u/generate-nano-id))
        :inputs       []
        :expectations []}))
+
+   :model/MeasureTest
+   (fn [_]
+     (default-timestamped
+      {:creator_id   (rasta-id)
+       :name         (str "Test Measure Test " (u/generate-nano-id))
+       :inputs       []
+       :expectations []}))
+
+   :model/TestFixture
+   (fn [_]
+     (default-timestamped
+      {:creator_id   (rasta-id)
+       :name         (str "Test Fixture " (u/generate-nano-id))
+       :columns      [{:name "ID" :cast_type "INTEGER"}]
+       :fixture_rows [{"ID" 1}]}))
 
    :model/TestSuite
    (fn [_]
@@ -644,7 +668,7 @@
 (defn- raw-setting
   "The `setting` row for `setting-k` as it sits in the table, or nil."
   [setting-k]
-  (t2/select-one [:setting :value :value_with_aad] :key setting-k))
+  (t2/select-one [(t2/table-name :model/Setting) :value :value_with_aad] :key setting-k))
 
 (defn- upsert-raw-setting!
   "Write `value` for `setting-k` straight into the table, bypassing the model and so any setter: `value` bare, and
@@ -654,18 +678,18 @@
     (let [row {:value          value
                :value_with_aad (encryption/maybe-encrypt value {:aad (mdb.setting/setting-aad setting-k)})}]
       (if original
-        (t2/update! :setting :key setting-k row)
-        (t2/insert! :setting (assoc row :key setting-k))))
+        (t2/update! (t2/table-name :model/Setting) :key setting-k row)
+        (t2/insert! (t2/table-name :model/Setting) (assoc row :key setting-k))))
     (when original
-      (t2/delete! :setting :key setting-k)))
+      (t2/delete! (t2/table-name :model/Setting) :key setting-k)))
   (setting.cache/restore-cache!))
 
 (defn- restore-raw-setting!
   "Put back the row [[raw-setting]] found, byte for byte, or remove the one written over nothing."
   [original setting-k]
   (if original
-    (t2/update! :setting :key setting-k original)
-    (t2/delete! :setting :key setting-k))
+    (t2/update! (t2/table-name :model/Setting) :key setting-k original)
+    (t2/delete! (t2/table-name :model/Setting) :key setting-k))
   (setting.cache/restore-cache!))
 
 (defn do-with-temporary-setting-value!
@@ -910,13 +934,12 @@
       (try
         (assert (not (qs/started? temp-scheduler))
                 "temp in-memory scheduler already started: did you use it elsewhere without shutting it down?")
-        (mc/binding (task.impl/scheduler-handle) temp-scheduler
-                    (fn []
-                      ;; keep the scheduler up during the thunk: some custom migrations shut the scheduler down when
-                      ;; they finish, but the test still needs it
-                      (dynamic-redefs/with-dynamic-fn-redefs [qs/initialize (constantly temp-scheduler)
-                                                              qs/shutdown   (constantly nil)]
-                        (thunk))))
+        (mc/with-bindings {(task.impl/scheduler-handle) temp-scheduler}
+          ;; keep the scheduler up during the thunk: some custom migrations shut the scheduler down when
+          ;; they finish, but the test still needs it
+          (dynamic-redefs/with-dynamic-fn-redefs [qs/initialize (constantly temp-scheduler)
+                                                  qs/shutdown   (constantly nil)]
+            (thunk)))
         (finally
           (qs/shutdown temp-scheduler))))))
 

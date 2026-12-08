@@ -11,11 +11,11 @@
    [metabase.premium-features.core :as premium-features :refer [defenterprise]]
    [metabase.query-processor.core :as qp]
    [metabase.task.core :as task]
+   [metabase.util :as u]
    [metabase.util.log :as log]
    [toucan2.core :as t2])
   (:import
    (java.util.concurrent Callable ExecutorService SynchronousQueue ThreadPoolExecutor TimeUnit)
-   (org.apache.commons.lang3.concurrent BasicThreadFactory)
    (org.quartz.spi MutableTrigger)))
 
 (set! *warn-on-reflection* true)
@@ -29,9 +29,7 @@
      10                    ;; max pool size (upper limit)
      100 TimeUnit/SECONDS  ;; keep-alive time for idle threads
      (SynchronousQueue.)   ;; direct handoff
-     (.build
-      (doto (BasicThreadFactory/builder)
-        (.namingPattern "preemptive-caching-thread-pool-%d"))))))
+     (u/thread-factory "preemptive-caching-thread-pool-%d" :daemon? false))))
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *parameterized-queries-to-rerun-per-card*
@@ -44,10 +42,10 @@
   true)
 
 (defn- submit-refresh-task-async!
-  "Submits a job to the thread pool to run a sequence of queries for a single card or dashboard being refreshed.
-  This is best-effort; we try each query once and discard failures."
+  "Submits a job to the thread pool to run a sequence of queries for a single card or dashboard being refreshed, in the
+  remote sync worktree of the caller. This is best-effort; we try each query once and discard failures."
   [refresh-task-fn]
-  (.submit ^ExecutorService @pool ^Callable refresh-task-fn))
+  (.submit ^ExecutorService @pool ^Callable (bound-fn* refresh-task-fn)))
 
 (defn discarding-rff
   "Returns a reducing function that discards result rows"
@@ -261,9 +259,10 @@
      :duration-refreshed   duration-refresh-count}))
 
 (task/defjob Cache
-  "Refresh 'schedule' caches"
-  {:saved-class "metabase_enterprise.cache.task.refresh_cache_configs.Cache"
-   :concurrent? false}
+  "Refresh 'schedule' caches, in each remote sync worktree."
+  {:saved-class    "metabase_enterprise.cache.task.refresh_cache_configs.Cache"
+   :concurrent?    false
+   :worktree-scope :each}
   [_ctx]
   (refresh-cache-configs!))
 

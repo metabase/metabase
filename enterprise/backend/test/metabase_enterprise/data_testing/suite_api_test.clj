@@ -82,7 +82,7 @@
                    :model/CardTest  {test-id :id
                                      eid     :entity_id}      {:card_id card-id}
                    :model/TestSuite {suite-id :id}            {}]
-      (let [missing-id (inc (t2/select-one-fn :max-id [:model/CardTest [:%max.id :max-id]]))
+      (let [missing-id (inc (t2/select-one-fn :max-id [:model/CardTest [[:max :id] :max-id]]))
             path       (str "ee/test-suite/" suite-id)
             suites     (t2/count :model/TestSuite)]
         (testing "a test id that names no test is refused"
@@ -155,7 +155,7 @@
                           (filter #(= suite-id (:id %)))
                           first :members (keep #(when (= hidden-eid (:test_entity_id %)) (:status %)))))))
             (testing "a test the user cannot read cannot be added by id, and the refusal does not say it exists"
-              (let [missing-id (inc (t2/select-one-fn :max-id [:model/CardTest [:%max.id :max-id]]))]
+              (let [missing-id (inc (t2/select-one-fn :max-id [:model/CardTest [[:max :id] :max-id]]))]
                 (is (= (mt/user-http-request :lucky :put 400 path {:members [{:test_type "card" :test_id missing-id}]})
                        (-> (mt/user-http-request :lucky :put 400 path {:members [{:test_type "card" :test_id hidden-id}]})
                            (str/replace (str hidden-id) (str missing-id)))))))
@@ -241,3 +241,21 @@
                       (is (= expected (data-testing.test-util/member-refs suite-id)))))))
               (finally
                 (t2/delete! :model/TestSuite :id [:in @suite-ids])))))))))
+
+(deftest suite-entity-id-test
+  (mt/with-premium-features #{:transforms-testing}
+    (testing "GET, PUT and DELETE /api/ee/test-suite/:id accept an entity id"
+      (mt/with-temp [:model/TestSuite {suite-id :id entity-id :entity_id} {:name "Entity id suite"}]
+        (testing "GET"
+          (is (=? {:id suite-id :name "Entity id suite"}
+                  (mt/user-http-request :crowberto :get 200 (str "ee/test-suite/" entity-id)))))
+        (testing "PUT"
+          (is (=? {:id suite-id :name "Renamed by entity id"}
+                  (mt/user-http-request :crowberto :put 200 (str "ee/test-suite/" entity-id)
+                                        {:name "Renamed by entity id"}))))
+        (testing "an unknown entity id is a 404"
+          (is (= "Not found."
+                 (mt/user-http-request :crowberto :get 404 "ee/test-suite/aaaaaaaaaaaaaaaaaaaaa"))))
+        (testing "DELETE"
+          (mt/user-http-request :crowberto :delete 204 (str "ee/test-suite/" entity-id))
+          (is (not (t2/exists? :model/TestSuite :id suite-id))))))))

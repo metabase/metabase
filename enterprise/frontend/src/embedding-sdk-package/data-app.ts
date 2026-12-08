@@ -38,6 +38,10 @@ export type {
 } from "embedding-sdk-bundle/lib/format-date-range";
 export { copy } from "./lib/public/copy";
 export {
+  exportToPdf,
+  type ExportToPdfOptions,
+} from "./lib/public/export-to-pdf";
+export {
   useDataAppLocation,
   type UseDataAppLocationResult,
 } from "./data-apps/public/hooks/use-data-app-location";

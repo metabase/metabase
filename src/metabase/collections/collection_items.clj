@@ -13,7 +13,6 @@
    [metabase.premium-features.core :as premium-features :refer [defenterprise]]
    [metabase.transforms.feature-gating :as transforms.gating]
    [metabase.util :as u]
-   [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.malli :as mu]
    [toucan2.core :as t2]))
 
@@ -33,13 +32,16 @@
   items, nil when `opts` restrict the items to those created by a user, which Collections do not record. A
   Collection is never pinned."
   [collection :- :map
-   {:keys [archived? pinned-state collection-types include-library? created-by-id]} :- :map]
+   {:keys [archived? pinned-state collection-types include-library? include-personal-collection? created-by-id]} :- :map]
   (when (nil? created-by-id)
     (-> (assoc
          (collection/effective-children-query
           collection
           (collections.listing/visible-items-options archived? {:root-namespace (:namespace collection)})
           [:and
+           (if include-personal-collection?
+             [:or [:= :personal_owner_id nil] [:= :personal_owner_id api/*current-user-id*]]
+             [:= :personal_owner_id nil])
            (collections.children/collection-types-clause collection-types)
            (when-not include-library?
              [:or [:= nil :type]
@@ -67,14 +69,14 @@
                   :type
                   [[:case [:= :is_remote_synced nil] [:inline false] :else :is_remote_synced] :is_remote_synced]
                   [:type :collection_type]
-                  [(h2x/literal "collection") :model]
+                  [[:literal "collection"] :model]
                   :authority_level])
         (sql.helpers/where (collections.listing/pinned-state->clause pinned-state nil)))))
 
 (defn- annotate-collections
-  [parent-coll colls {:keys [show-dashboard-questions?]}]
-  (let [descendant-collections (collection/descendants-flat parent-coll nil
-                                                            (perms/visible-collections-filter-clause :collection.id (api/current-user-info) {:include-archived-items :all :root-namespace nil}))
+  [parent-coll colls {:keys [archived? show-dashboard-questions?]}]
+  (let [descendant-collections (collection/descendants-flat parent-coll (when-not archived? false)
+                                                            (perms/visible-collections-filter-clause (u/qualified-key (t2/table-name :model/Collection) :id) (api/current-user-info) {:include-archived-items :all :root-namespace nil}))
 
         descendant-collection-ids (mapv u/the-id descendant-collections)
 
@@ -145,6 +147,7 @@
               (assoc row :name (collection/user->personal-collection-name (:personal_owner_id row) :user))
               (dissoc row :personal_owner_id)))]
     (let [rows        (annotate-collections parent-collection rows options)
+          sample-ids  (set (collections.db/sample-collection-ids-in (map :id rows)))
           collections (for [row rows]
                         (-> (t2/instance :model/Collection row)
                             collection/maybe-localize-system-collection-name
@@ -157,6 +160,7 @@
                  (dissoc :collection_position :display :moderated_status :icon
                          :dataset_query :table_id :query_type :is_upload)
                  (assoc :type (:type row))
+                 (cond-> (contains? sample-ids (:id row)) (assoc :is_sample true))
                  update-personal-collection))
            rows
            (t2/hydrate collections :can_write :effective_location :can_restore :can_delete

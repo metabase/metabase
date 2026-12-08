@@ -5,7 +5,6 @@
    [metabase.app-db.core :as app-db]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.util :as u]
-   [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
@@ -20,15 +19,14 @@
   [database-id :- ::lib.schema.id/database]
   ^:allow-subquery {:select [:id]
                     :from   [(t2/table-name :model/Table)]
-                    :where  [:and (sync-tables-clause :metabase_table) [:= :db_id database-id]]})
+                    :where  [:and (sync-tables-clause (t2/table-name :model/Table)) [:= :db_id database-id]]})
 
 (mu/defn- sync-tables-clause
-  "Honey SQL clause matching the Tables aliased `table-alias` that take part in sync: active, with no
-  `visibility_type`."
+  "Honey SQL clause matching the Tables aliased `table-alias` that take part in sync: active and not hidden."
   [table-alias :- :keyword]
   [:and
    [:= (u/qualified-key table-alias :active) true]
-   [:= (u/qualified-key table-alias :visibility_type) nil]])
+   [:not= (u/qualified-key table-alias :data_layer) "hidden"]])
 
 ;;; ------------------------------------------------ Database ------------------------------------------------
 
@@ -78,7 +76,7 @@
    metadata-crons            :- [:set :string]
    cache-field-values-crons  :- [:set :string]]
   (t2/reducible-query {:select [:*]
-                       :from   [:metabase_database]
+                       :from   [(t2/table-name :model/Database)]
                        :where  [:or
                                 [:and
                                  [:= :is_sample true]
@@ -131,10 +129,10 @@
   `:lower_schema`."
   [database-id :- ::lib.schema.id/database
    lower-names :- [:sequential {:min 1} :string]]
-  (app-db/select-batched #(t2/select [:model/Table :metabase_table.* [:%lower.name :lower_name] [:%lower.schema :lower_schema]]
+  (app-db/select-batched #(t2/select [:model/Table (u/qualified-key (t2/table-name :model/Table) :*) [[:lower :name] :lower_name] [[:lower :schema] :lower_schema]]
                                      {:where [:and
-                                              [:= :db_id [:auto/param database-id]]
-                                              [:in [:lower :name] [:auto/param %]]
+                                              [:= :db_id database-id]
+                                              [:in [:lower :name] %]
                                               [:= :active true]]})
                          (distinct lower-names)))
 
@@ -156,7 +154,7 @@
              :active false
              :archived_at nil
              :transform_target false
-             :deactivated_at [:< (h2x/add-interval-honeysql-form (app-db/db-type) :%now amount unit)]))
+             :deactivated_at [:< [:date-add [:now] amount unit]]))
 
 (mu/defn table-database-ids
   "A map of Table ID to Database ID for `table-ids`."
@@ -252,10 +250,10 @@
               :parent_id :id :description :database_position :nfc_path
               :database_is_auto_increment :database_required
               :database_default :database_is_generated :database_is_nullable :database_is_pk
-              :database_partitioned :json_unfolding :position :preview_display]
+              :database_partitioned :json_unfolding :position :preview_display :visibility_type]
              :table_id table-id
              :active true
-             {:order-by [[:position :asc] [:%lower.name :asc]]}))
+             {:order-by [[:position :asc] [[:lower :name] :asc]]}))
 
 (mu/defn active-fields-metadata-for-tables
   "The sync metadata columns of the active Fields of the Tables with `table-ids`, with their `:table_id`."
@@ -265,11 +263,25 @@
                 :parent_id :id :description :database_position :nfc_path
                 :database_is_auto_increment :database_required
                 :database_default :database_is_generated :database_is_nullable :database_is_pk
-                :database_partitioned :json_unfolding :position :preview_display]
+                :database_partitioned :json_unfolding :position :preview_display :visibility_type]
                {:where [:and
-                        [:in :table_id [:auto/param %]]
+                        [:in :table_id %]
                         [:= :active true]]})
    table-ids))
+
+(mu/defn table-ids-with-nested-fields :- [:set ::lib.schema.id/table]
+  "The ids of the Tables with `table-ids` that have active nested Fields, i.e. Fields with a `parent_id`."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (into #{}
+        (map :table_id)
+        (app-db/select-batched
+         #(t2/select [:model/Field :table_id]
+                     {:select-distinct [:table_id]
+                      :where           [:and
+                                        [:in :table_id %]
+                                        [:= :active true]
+                                        [:not= :parent_id nil]]})
+         table-ids)))
 
 (mu/defn inactive-fields-by-lower-name
   "The inactive Fields of the Table with `table-id` under `parent-id` whose lower-cased name is one of `lower-names`."
@@ -278,9 +290,9 @@
    lower-names :- [:sequential :string]]
   (app-db/select-batched #(t2/select :model/Field
                                      :table_id table-id
-                                     :%lower.name [:in %]
                                      :parent_id parent-id
-                                     :active false)
+                                     :active false
+                                     {:where [:in [:lower :name] %]})
                          (distinct lower-names)))
 
 (mu/defn inactive-top-level-fields-by-lower-name-for-tables
@@ -290,10 +302,10 @@
    lower-names :- [:sequential {:min 1} :string]]
   (app-db/select-batched
    (fn [table-ids]
-     (app-db/select-batched #(t2/select [:model/Field :metabase_field.* [:%lower.name :lower_name]]
+     (app-db/select-batched #(t2/select [:model/Field (u/qualified-key (t2/table-name :model/Field) :*) [[:lower :name] :lower_name]]
                                         {:where [:and
-                                                 [:in :table_id [:auto/param table-ids]]
-                                                 [:in [:lower :name] [:auto/param %]]
+                                                 [:in :table_id table-ids]
+                                                 [:in [:lower :name] %]
                                                  [:= :parent_id nil]
                                                  [:= :active false]]})
                             (distinct lower-names)))
@@ -340,7 +352,7 @@
   [database-id :- ::lib.schema.id/database]
   (t2/count :model/Field {:where (unscored-fields-clause database-id)}))
 
-(mu/defn fields-for-interestingness-scoring :- [:sequential (ms/InstanceOf :model/Field)]
+(mu/defn fields-for-interestingness-scoring :- [:sequential ::warehouse-schema.schema/field]
   "The Fields with `field-ids`, for interestingness scoring."
   [field-ids :- [:sequential {:min 1} ::lib.schema.id/field]]
   (app-db/select-batched #(t2/select :model/Field :id [:in %]) field-ids))
@@ -389,7 +401,7 @@
 (mu/defn database-ids-of-tables :- [:set ::lib.schema.id/database]
   "The ids of the Databases of the Tables with `table-ids`."
   [table-ids :- [:sequential ::lib.schema.id/table]]
-  (set (app-db/select-batched-set #(t2/select-fn-set :db_id :model/Table :id [:in [:auto/param %]]) table-ids)))
+  (set (app-db/select-batched-set #(t2/select-fn-set :db_id :model/Table :id [:in %]) table-ids)))
 
 (mu/defn database-ids-of-fields :- [:set ::lib.schema.id/database]
   "The ids of the Databases of the Tables of the Fields with `field-ids`."
@@ -398,7 +410,7 @@
                                                           :from            [[(t2/table-name :model/Table) :t]]
                                                           :join            [[(t2/table-name :model/Field) :f]
                                                                             [:= :f.table_id :t.id]]
-                                                          :where           [:in :f.id [:auto/param %]]}))
+                                                          :where           [:in :f.id %]}))
                                   field-ids)))
 
 (mu/defn field-user-settings-for-fields :- [:sequential ::warehouse-schema.schema/field-user-settings]
@@ -432,12 +444,12 @@
                                                 :join      [[(t2/table-name :model/Table) :t] [:= :f.table_id :t.id]]
                                                 :left-join [[(t2/table-name :model/FieldUserSettings) :u] [:= :f.id :u.field_id]]
                                                 :where     [:and
-                                                            [:= :t.db_id [:auto/param db-id]]
-                                                            [:in [:lower :t.name] [:auto/param %]]
+                                                            [:= :t.db_id db-id]
+                                                            [:in [:lower :t.name] %]
                                                             [:= :f.active true]
                                                             [:not= :f.visibility_type "retired"]
                                                             [:= :t.active true]
-                                                            [:= :t.visibility_type nil]]
+                                                            [:not= :t.data_layer "hidden"]]
                                                 :order-by  [[:f.id :asc]]})
                                     table-names))
           lowest      (fn [rows] (reduce (fn [m {:keys [id schema table column]}]
@@ -458,13 +470,13 @@
                             entries)]
       (if (empty? resolved)
         []
-        (let [fields   (u/index-by :id (app-db/select-batched #(t2/select [:model/Field :id :fk_target_field_id :has_field_values]
-                                                                          :id [:in %])
-                                                              (mapv :id resolved)))
-              settings (u/index-by :field_id (field-user-settings-for-fields (mapv :id resolved)))]
+        (let [id->field (u/index-by :id (app-db/select-batched #(t2/select [:model/Field :id :fk_target_field_id :has_field_values]
+                                                                           :id [:in %])
+                                                               (mapv :id resolved)))
+              settings  (u/index-by :field_id (field-user-settings-for-fields (mapv :id resolved)))]
           (into []
                 (keep (fn [{:keys [id pk-id entry]}]
-                        (let [field    (fields id)
+                        (let [field    (id->field id)
                               user-set (warehouse-schema.user-settings/user-set-field-columns (settings id))]
                           (when (and (not (user-set :fk_target_field_id)) (not= pk-id (:fk_target_field_id field)))
                             {:id      id
@@ -495,7 +507,7 @@
   [:exists ^:allow-subquery {:select [1]
                              :from   [[(t2/table-name :model/FieldUserSettings) :s]]
                              :where  [:and
-                                      [:= :s.field_id :metabase_field.id]
+                                      [:= :s.field_id (u/qualified-key (t2/table-name :model/Field) :id)]
                                       [:not= :s.data_sensitivity nil]]}])
 
 (mu/defn table-ids-with-fields-to-scan-for-data-sensitivity
@@ -504,21 +516,21 @@
   [database-id    :- ::lib.schema.id/database
    rescan-public? :- [:maybe :boolean]]
   (t2/select-fn-set :table_id :model/Field
-                    {:select   [[:metabase_field.table_id :table_id]]
+                    {:select   [[(u/qualified-key (t2/table-name :model/Field) :table_id) :table_id]]
                      :from     [(t2/table-name :model/Field)]
-                     :join     [(t2/table-name :model/Table) [:= :metabase_field.table_id :metabase_table.id]]
+                     :join     [(t2/table-name :model/Table) [:= (u/qualified-key (t2/table-name :model/Field) :table_id) (u/qualified-key (t2/table-name :model/Table) :id)]]
                      :where    [:and
-                                [:= :metabase_table.db_id database-id]
-                                [:= :metabase_table.active true]
-                                [:= :metabase_field.active true]
-                                [:not= :metabase_field.visibility_type "retired"]
+                                [:= (u/qualified-key (t2/table-name :model/Table) :db_id) database-id]
+                                [:= (u/qualified-key (t2/table-name :model/Table) :active) true]
+                                [:= (u/qualified-key (t2/table-name :model/Field) :active) true]
+                                [:not= (u/qualified-key (t2/table-name :model/Field) :visibility_type) "retired"]
                                 (data-sensitivity-to-scan-clause rescan-public?)]
-                     :group-by [:metabase_field.table_id]}))
+                     :group-by [(u/qualified-key (t2/table-name :model/Field) :table_id)]}))
 
 (mu/defn tables-by-schema-and-name
   "The Tables with `table-ids`, ordered by schema and name."
   [table-ids :- [:sequential {:min 1} ::lib.schema.id/table]]
-  (t2/select :model/Table {:where    [:in :id [:auto/param table-ids]]
+  (t2/select :model/Table {:where    [:in :id table-ids]
                            :order-by [[:schema :asc] [:name :asc]]}))
 
 (mu/defn tables-by-schema-and-name-reducible
@@ -537,7 +549,7 @@
   "The ids of the Fields of the Table with `table-id` whose `data_sensitivity` the classifier wrote (see
   [[classifier-data-sensitivity-clause]])."
   [table-id :- ::lib.schema.id/table]
-  (set (t2/select-pks-set :model/Field {:where [:and [:= :table_id [:auto/param table-id]] (classifier-data-sensitivity-clause)]})))
+  (set (t2/select-pks-set :model/Field {:where [:and [:= :table_id table-id] (classifier-data-sensitivity-clause)]})))
 
 (mu/defn classifier-data-sensitivity-field-ids-of-database :- [:set ::lib.schema.id/field]
   "The ids of the Fields of every Table of the Database with `database-id` whose `data_sensitivity` the classifier
@@ -546,7 +558,7 @@
   (set (t2/select-pks-set :model/Field {:where [:and
                                                 [:in :table_id ^:allow-subquery {:select [:id]
                                                                                  :from   [(t2/table-name :model/Table)]
-                                                                                 :where  [:= :db_id [:auto/param database-id]]}]
+                                                                                 :where  [:= :db_id database-id]}]
                                                 (classifier-data-sensitivity-clause)]})))
 
 (mu/defn analyzed-field-ids-of-table :- [:set ::lib.schema.id/field]
@@ -555,8 +567,8 @@
   [table-id            :- ::lib.schema.id/table
    fingerprint-version :- :int]
   (set (t2/select-pks-set :model/Field
-                          :table_id            [:auto/param table-id]
-                          :fingerprint_version [:auto/param fingerprint-version]
+                          :table_id            table-id
+                          :fingerprint_version fingerprint-version
                           :last_analyzed       nil)))
 
 (mu/defn analyzed-field-ids-of-database :- [:set ::lib.schema.id/field]
@@ -566,19 +578,19 @@
    fingerprint-version :- :int]
   (set (t2/select-pks-set :model/Field
                           :table_id            [:in (synced-table-ids-query database-id)]
-                          :fingerprint_version [:auto/param fingerprint-version]
+                          :fingerprint_version fingerprint-version
                           :last_analyzed       nil)))
 
 (mu/defn field-ids-of-table :- [:set ::lib.schema.id/field]
   "The ids of the Fields of the Table with `table-id`."
   [table-id :- ::lib.schema.id/table]
-  (set (t2/select-pks-set :model/Field :table_id [:auto/param table-id])))
+  (set (t2/select-pks-set :model/Field :table_id table-id)))
 
 (mu/defn table-ids-with-schema :- [:set ::lib.schema.id/table]
   "The ids of the Tables of the Database with `database-id` in `schema`."
   [database-id :- ::lib.schema.id/database
    schema      :- :string]
-  (set (t2/select-pks-set :model/Table :db_id [:auto/param database-id] :schema [:auto/param schema])))
+  (set (t2/select-pks-set :model/Table :db_id database-id :schema schema)))
 
 ;;; --------------------------------------- Metadata sync: what is sent ---------------------------------------
 
@@ -587,7 +599,7 @@
   Database and the destination Databases of database routing."
   [database-name :- :string]
   (t2/select :model/Database {:where    [:and
-                                         [:= :name [:auto/param database-name]]
+                                         [:= :name database-name]
                                          [:= :is_stub false]
                                          [:= :is_audit false]
                                          [:= :router_database_id nil]]
@@ -609,7 +621,7 @@
   (t2/query {:select [:id :schema :name :estimated_row_count]
              :from   [(t2/table-name :model/Table)]
              :where  [:and
-                      [:= :db_id [:auto/param database-id]]
+                      [:= :db_id database-id]
                       [:= :active true]
                       [:= :is_defective_duplicate false]]}))
 
@@ -677,7 +689,7 @@
              :from     [[(t2/table-name :model/Field) :f]]
              :join     [[(t2/table-name :model/Table) :t] [:= :t.id :f.table_id]]
              :where    [:and
-                        [:= :t.db_id [:auto/param database-id]]
+                        [:= :t.db_id database-id]
                         (described-field-clause :f)]
              :group-by [:f.table_id]}))
 
@@ -714,7 +726,7 @@
              :join     [[(t2/table-name :model/Table) :t] [:= :t.id :f.table_id]
                         [(t2/table-name :model/Field) :tf] [:= :tf.id :f.fk_target_field_id]]
              :where    [:and
-                        [:= :t.db_id [:auto/param database-id]]
+                        [:= :t.db_id database-id]
                         (top-level-field-clause :f)
                         (top-level-field-clause :tf)]
              :group-by [:f.table_id]}))
@@ -731,7 +743,7 @@
              :join     [[(t2/table-name :model/Field) :f] [:= :f.id :v.field_id]
                         [(t2/table-name :model/Table) :t] [:= :t.id :f.table_id]]
              :where    [:and
-                        [:= :t.db_id [:auto/param database-id]]
+                        [:= :t.db_id database-id]
                         (field-values-field-clause :f :t)
                         [:= :v.type "full"]]
              :group-by [:f.table_id]}))
@@ -749,13 +761,13 @@
   [table-ids :- [:sequential ::lib.schema.id/table]]
   (map #(into {} %)
        (t2/select [:model/FieldValues :id [:f.table_id :table_id] [:f.name :field_name] :values :has_more_values
-                   :metabase_fieldvalues.updated_at]
-                  {:join  [[(t2/table-name :model/Field) :f] [:= :f.id :metabase_fieldvalues.field_id]
+                   (u/qualified-key (t2/table-name :model/FieldValues) :updated_at)]
+                  {:join  [[(t2/table-name :model/Field) :f] [:= :f.id (u/qualified-key (t2/table-name :model/FieldValues) :field_id)]
                            [(t2/table-name :model/Table) :t] [:= :t.id :f.table_id]]
                    :where [:and
                            [:in :f.table_id table-ids]
                            (field-values-field-clause :f :t)
-                           [:= :metabase_fieldvalues.type "full"]]})))
+                           [:= (u/qualified-key (t2/table-name :model/FieldValues) :type) "full"]]})))
 
 (mu/defn table-user-settings-of-tables :- [:sequential ::warehouse-schema.schema/table-user-settings]
   "The TableUserSettings of the Tables with `table-ids` that have one."
@@ -767,7 +779,7 @@
   [database-id :- ::lib.schema.id/database
    table-names :- [:sequential :string]]
   (t2/select :model/Table {:where [:and
-                                   [:= :db_id [:auto/param database-id]]
+                                   [:= :db_id database-id]
                                    [:in :name table-names]]}))
 
 (mu/defn top-level-fields-of-tables :- [:sequential [:map {:closed true}

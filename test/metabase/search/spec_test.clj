@@ -39,7 +39,7 @@
                   :table-id      :related.table_id}
    :search-terms [:this.name :description]
    :render-terms {:related-field [:lower :related.field]
-                  :funky-field   :%now}})
+                  :funky-field   [:now]}})
 
 (deftest ^:parallel test-find-fields
   (is (= {:this    #{:name :description :collection_id :db_id}
@@ -50,8 +50,8 @@
   (is (= :column (#'search.spec/replace-qualification :column :table :sable)))
   (is (= :sable.column (#'search.spec/replace-qualification :table.column :table :sable)))
   (is (= :table.column (#'search.spec/replace-qualification :table.column :cable :sable)))
-  (is (= [:and :c.x [:or :c.y [:= :%now :b.z :c.xx]]]
-         (#'search.spec/replace-qualification [:and :a.x [:or :a.y [:= :%now :b.z :a.xx]]] :a :c))))
+  (is (= [:and :c.x [:or :c.y [:= [:now] :b.z :c.xx]]]
+         (#'search.spec/replace-qualification [:and :a.x [:or :a.y [:= [:now] :b.z :a.xx]]] :a :c))))
 
 (deftest ^:parallel search-model-hooks-test
   ;; TODO replace real specs with frozen test ones once things have stabilized
@@ -105,8 +105,8 @@
                                {:search-model "table",
                                 :fields
                                 #{:active :description :schema :name :id :db_id :initial_sync_status :display_name
-                                  :visibility_type :view_count :created_at :updated_at
-                                  :data_layer :data_authority}
+                                  :view_count :created_at :updated_at
+                                  :data_layer}
                                 :where        [:= :updated.id :this.id]}},
                  :TableUserSettings #{{:search-model "segment"
                                        :fields       #{:collection_id :is_published}
@@ -118,7 +118,7 @@
                                 :fields #{:name :router_database_id}
                                 :where [:= :updated.id :this.db_id]}}
                  :Segment    #{{:search-model "segment"
-                                :fields       #{:description :archived :table_id :name :id :updated_at}
+                                :fields       #{:description :archived :table_id :name :id :updated_at :creator_id}
                                 :where        [:= :updated.id :this.id]}}
                  :Collection #{{:search-model "collection"
                                 :fields       #{:authority_level :archived :description :name :type :id

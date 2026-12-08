@@ -3,6 +3,7 @@ self-hosted-runner:
   # selected through `vars.DEFAULT_RUNNER_KEY` and is not checked.
   labels:
     - arm-ubuntu-24-2core
+    - blacksmith-2vcpu-ubuntu-2604
 
 paths:
   # GitHub added parallel steps (`parallel`, `background`, `wait`, `wait-all`,

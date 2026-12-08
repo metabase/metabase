@@ -27,7 +27,6 @@
    [metabase.util :as u]
    [metabase.util.cron :as u.cron]
    [metabase.util.encryption :as encryption]
-   [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
@@ -36,6 +35,7 @@
    [metabase.util.string :as string]
    [methodical.core :as methodical]
    [potemkin :as p]
+   [toucan2.connection :as t2.connection]
    [toucan2.core :as t2]
    [toucan2.model :as t2.model]
    [toucan2.pipeline :as t2.pipeline]
@@ -226,16 +226,27 @@
    :out (comp (catch-normalization-exceptions #_{:clj-kondo/ignore [:deprecated-var]} mbql.normalize/normalize-field-ref)
               json-out-with-keywordization)})
 
+(defn- without-remap-dictionaries
+  "`cols` without `:lib/internal-remap` and `:lib/external-remap`. The internal remap is the Field's whole FieldValues
+  dictionary, including labels for rows a sandboxed reader of the Card can't see."
+  [cols]
+  (cond->> cols
+    (sequential? cols) (mapv #(cond-> % (map? %) (dissoc :lib/internal-remap :lib/external-remap)))))
+
+(defn- result-metadata-in
+  [metadata]
+  (json-in (without-remap-dictionaries metadata)))
+
 (defn- result-metadata-out
   "Transform the Card result metadata as it comes out of the DB. Convert columns to keywords where appropriate."
   [metadata]
   ;; TODO -- can we make this whole thing a lazy seq?
   (when-let [metadata (not-empty (json-out-with-keywordization metadata))]
-    (not-empty (mapv lib/normalize-result-metadata-column metadata))))
+    (not-empty (mapv lib/normalize-result-metadata-column (without-remap-dictionaries metadata)))))
 
 (def transform-result-metadata
   "Transform for card.result_metadata like columns."
-  {:in  json-in
+  {:in  result-metadata-in
    :out result-metadata-out})
 
 (def transform-keyword
@@ -484,7 +495,7 @@
   and H2 and `now(6)` for MySQL/MariaDB (`now()` for MySQL only return second resolution; `now(6)` uses the
   max (nanosecond) resolution)."
   []
-  (h2x/current-datetime-honeysql-form (mdb/db-type)))
+  [:current-timestamp])
 
 (defn ->integer
   "Return a HoneySQL form casting `expr` to an integer in the app DB: `SIGNED` for MySQL/MariaDB, which have no
@@ -525,7 +536,7 @@
      [:= ^:allow-subquery {:select [:parent.archived]
                            :from   [[(t2/table-name :model/Collection) :parent]]
                            :where  [:= :parent.id (if (contains? changes :collection_id)
-                                                    (when-some [id (:collection_id changes)] [:auto/param id])
+                                                    (when-some [id (:collection_id changes)] id)
                                                     (u/qualified-key (t2/table-name model) :collection_id))]}
       [:inline true]]
      [:inline false]
@@ -551,7 +562,7 @@
     nil
 
     (true? (:enable_embedding changes))
-    [:coalesce :initially_published_at :%now]
+    [:coalesce :initially_published_at [:now]]
 
     (contains? changes :enable_embedding)
     nil
@@ -559,7 +570,7 @@
     :else
     [:case
      [:and [:= :enable_embedding true] [:= :initially_published_at nil]]
-     :%now
+     [:now]
      :else :initially_published_at]))
 
 (defn add-initially-published-at
@@ -615,6 +626,12 @@
     (methodical/prefer-method! #'t2.before-insert/before-insert hook trait))
   (doseq [hook [:hook/timestamped? :hook/updated-at-timestamped?]]
     (methodical/prefer-method! #'t2.before-update/before-update hook trait)))
+
+(methodical/defmethod t2.pipeline/results-transform :around [:toucan.result-type/instances :hook/worktree-id]
+  "Leaves `worktree_id` out of the rows of a model with `:hook/worktree-id` before its after-select hooks see them."
+  [query-type model]
+  (comp (map #(dissoc % :worktree_id))
+        (next-method query-type model)))
 
 (defn- check-hook-runs-no-statement
   "Calls `thunk`, the `phase` hook of `model`, and throws when it ran an app-DB statement through Toucan."
@@ -693,9 +710,39 @@
                                    (next-method rf query-type model parsed-args resolved-query)))
    ::uniform-update-guard))
 
+(def ^:private row-statement-pattern
+  "Matches SQL that reads or writes rows, after any leading comments and parentheses."
+  #"(?is)^(?:\s|--[^\n]*(?:\n|$)|/\*.*?\*/|\()*(select|insert|update|delete|merge|with|values|table|replace)\b")
+
+(defn- check-not-sql-string
+  "Throws when the Toucan query `query`, a SQL string or `[sql & params]` that is not run against a warehouse Database,
+  reads or writes rows, which an app-DB query must express in Funny SQL, unless Funny SQL compiled it."
+  [query]
+  (let [sql (if (string? query) query (first query))]
+    (when (and (string? sql)
+               (not (:metabase.funnysql.core/compiled (meta query)))
+               (not (instance-of? :model/Database t2.connection/*current-connectable*))
+               (re-find row-statement-pattern sql))
+      (throw (ex-info (format (str "An app-DB query must be Funny SQL, not the SQL string %s; write it as a Funny SQL map "
+                                   "with (t2/table-name :model/X) table names")
+                              (pr-str sql))
+                      {:sql sql})))))
+
+(defn- install-sql-string-guard!
+  "Wraps the Toucan compile of a SQL string or `[sql & params]` query in [[check-not-sql-string]]."
+  []
+  (doseq [query-class [String clojure.lang.IPersistentVector clojure.lang.ISeq]]
+    (methodical/add-aux-method-with-unique-key!
+     #'t2.pipeline/compile :around [:default :default query-class]
+     (fn [next-method query-type model query]
+       (check-not-sql-string query)
+       (next-method query-type model query))
+     ::sql-string-guard)))
+
 (when (or config/is-dev? config/is-test?)
   (install-hook-statement-guard!)
-  (install-uniform-update-guard!))
+  (install-uniform-update-guard!)
+  (install-sql-string-guard!))
 
 ;; --- helper fns
 (defn changes-with-pk

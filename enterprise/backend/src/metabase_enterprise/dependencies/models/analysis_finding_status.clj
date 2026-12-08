@@ -14,6 +14,7 @@
 (methodical/defmethod t2/table-name :model/AnalysisFindingStatus [_model] :analysis_finding_status)
 
 (derive :model/AnalysisFindingStatus :metabase/model)
+(derive :model/AnalysisFindingStatus :hook/worktree-id)
 
 (t2/deftransforms :model/AnalysisFindingStatus
   {:entity_type mi/transform-keyword})
@@ -27,8 +28,10 @@
   [entity-type        :- ::deps.dependency-types/dependency-types
    batch-size         :- ms/PositiveInt
    current-version    :- ms/PositiveInt
-   dependency-version :- ms/PositiveInt]
-  (dependencies.db/take-pending-analysis-finding-statuses! entity-type batch-size current-version dependency-version))
+   dependency-version :- ms/PositiveInt
+   opts               :- ::dependencies.schema/job-opts]
+  (dependencies.db/take-pending-analysis-finding-statuses! entity-type batch-size current-version dependency-version
+                                                           opts))
 
 (mu/defn mark-analysis-finding-statuses-stale!
   "Mark the AnalysisFindingStatuses of the entities `type->ids` stale, so the analysis job analyzes them again."

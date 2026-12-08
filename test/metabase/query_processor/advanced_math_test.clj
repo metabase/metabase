@@ -26,7 +26,13 @@
 
 (deftest ^:parallel test-floor
   (mt/test-drivers (mt/normal-drivers-with-feature :expressions)
-    (is (= 0.0 (test-math-expression [:floor 0.7])))))
+    (is (= 0.0 (test-math-expression [:floor 0.7])))
+    (testing "whole numbers are their own floor"
+      (is (= 0.0 (test-math-expression [:floor 0.0])))
+      (is (= 3.0 (test-math-expression [:floor 3.0])))
+      (is (= -2.0 (test-math-expression [:floor -2.0]))))
+    (testing "negative numbers round down, away from zero"
+      (is (= -3.0 (test-math-expression [:floor -2.5]))))))
 
 (deftest ^:parallel test-ceil
   (mt/test-drivers (mt/normal-drivers-with-feature :expressions)

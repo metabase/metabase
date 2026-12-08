@@ -4,7 +4,8 @@ import {
   setupCollectionsEndpoints,
   setupLibraryEndpoints,
   setupPropertiesEndpoints,
-  setupRemoteSyncEndpoints,
+  setupRemoteSyncIsDirtyEndpoint,
+  setupRemoteSyncWorktreesEndpoint,
   setupSettingsEndpoints,
   setupUserKeyValueEndpoints,
 } from "__support__/server-mocks";
@@ -12,7 +13,7 @@ import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { renderWithProviders } from "__support__/ui";
 import { Route } from "metabase/router";
-import type { RemoteSyncDirtyItem, TokenFeatures } from "metabase-types/api";
+import type { TokenFeatures } from "metabase-types/api";
 import {
   createMockLibraryCollection,
   createMockSettings,
@@ -25,7 +26,6 @@ import { DataStudioLayout } from "../DataStudioLayout";
 
 interface SetupOpts {
   remoteSyncBranch?: string | null;
-  dirty?: RemoteSyncDirtyItem[];
   isAdmin?: boolean;
   canAccessTransforms?: boolean;
   isNavbarOpened?: boolean;
@@ -37,7 +37,6 @@ interface SetupOpts {
 
 export const setup = ({
   remoteSyncBranch = null,
-  dirty = [],
   isAdmin = true,
   canAccessTransforms = false,
   isNavbarOpened = true,
@@ -73,7 +72,8 @@ export const setup = ({
     value: isNavbarOpened,
   });
   setupLibraryEndpoints({ hasLibrary: false });
-  setupRemoteSyncEndpoints({ dirty });
+  setupRemoteSyncIsDirtyEndpoint();
+  setupRemoteSyncWorktreesEndpoint();
 
   const state = createMockState({
     currentUser: createMockUser({

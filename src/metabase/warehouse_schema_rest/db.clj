@@ -4,10 +4,11 @@
   (:require
    [clojure.string :as str]
    [metabase.app-db.core :as app-db]
+   [metabase.funnysql.util :as funnysql.util]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.util :as u]
-   [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.malli :as mu]
+   [metabase.warehouse-schema.core :as warehouse-schema]
    [toucan2.core :as t2]))
 
 (mu/defn field
@@ -33,15 +34,14 @@
 
 (mu/defn matching-tables
   "The Tables (active, or with `transform_target` when `include-transform-targets?`) matching `term` (a glob pattern
-  using `*` as a wildcard, matched against `:name` and `:display_name`), optionally narrowed to `visibility-type`,
+  using `*` as a wildcard, matched against `:name` and `:display_name`), optionally narrowed to
   `data-layer`, `data-source`, `owner-user-id`, and/or `owner-email`; restricted to ownerless Tables when
   `orphan-only?`, published Tables when `published-only?`, and (when `check-unused?`) Tables with no dependents,
   ordered by name."
-  [{:keys [term visibility-type data-layer data-source owner-user-id owner-email orphan-only? published-only?
+  [{:keys [term data-layer data-source owner-user-id owner-email orphan-only? published-only?
            check-unused? include-transform-targets?]}
    :- [:map {:closed true}
        [:term                       {:optional true} [:maybe :string]]
-       [:visibility-type            {:optional true} [:maybe :string]]
        [:data-layer                 {:optional true} [:maybe [:or :keyword :string]]]
        [:data-source                {:optional true} [:maybe [:or :keyword :string]]]
        [:owner-user-id              {:optional true} [:maybe :int]]
@@ -59,11 +59,11 @@
         ci-pattern   (fn [pattern]
                        (case db-type
                          (:h2 :postgres) pattern
-                         [::h2x/collate pattern "utf8mb4_unicode_ci"]))
+                         [:collate pattern "utf8mb4_unicode_ci"]))
         like         (fn [field wrap]
                        [(case db-type (:h2 :postgres) :ilike :like)
                         field
-                        (h2x/like-pattern term (comp ci-pattern wrap glob))])
+                        (funnysql.util/like-pattern term (comp ci-pattern wrap glob))])
         where        (cond-> [:and (if include-transform-targets?
                                      [:or [:= (table-column :active) true] [:= (table-column :transform_target) true]]
                                      [:= (table-column :active) true])]
@@ -72,7 +72,6 @@
                                                       (like (table-column :display_name) identity)
                                                       ;; match word starts after spaces e.g. 'ite' would match 'Order Item'
                                                       (like (table-column :display_name) #(str "% " %))])
-                       visibility-type         (conj [:= (table-column :visibility_type) visibility-type])
                        data-layer              (conj [:= (table-column :data_layer)      (name data-layer)])
                        data-source             (conj [:= (table-column :data_source)     (name data-source)])
                        owner-user-id           (conj [:= (table-column :owner_user_id)   owner-user-id])
@@ -127,4 +126,7 @@
 (mu/defn active-fields-targeting
   "The active Fields whose FK target is one of `field-ids`."
   [field-ids :- [:sequential ::lib.schema.id/field]]
-  (app-db/select-batched #(t2/select :model/Field :fk_target_field_id [:in %] :active true) field-ids))
+  (app-db/select-batched #(t2/select :model/Field
+                                     :active true
+                                     :id     [:in (warehouse-schema/targeting-field-ids-query %)])
+                         field-ids))
