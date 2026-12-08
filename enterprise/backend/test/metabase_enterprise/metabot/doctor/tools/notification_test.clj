@@ -349,7 +349,16 @@
       (record-send! "channel-send" {:notification_id 5 :notification_type :notification/system-event
                                     :channel_type :channel/email})
       (is (str/includes? (sends-out) (str "- Other notification 5 (a system email, such as a user invite or a "
-                                          "password reset, or a test send)"))))))
+                                          "password reset, or a test send)")))))
+  (testing "a failed alert comes before a failed send of no known kind, which sent later"
+    (with-revenue-card [card-id]
+      (with-alert-run card-id
+        (record-channel-send! :channel/email {} (ex-info "SMTP is down" {})))
+      (record-send! "channel-send" {:notification_id 5 :notification_type :notification/system-event
+                                    :channel_type :channel/email}
+                    (ex-info "SMTP is down" {}))
+      (let [out (sends-out)]
+        (is (< (str/index-of out "- Alert 42 ") (str/index-of out "- Other notification 5 ")))))))
 
 (deftest notification-sends-entity-name-test
   (testing "a question name cannot close its quotes or add lines to the output"

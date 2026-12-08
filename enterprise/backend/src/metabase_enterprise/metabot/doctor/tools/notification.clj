@@ -180,7 +180,8 @@
       value))))
 
 (def ^:private max-notifications
-  "The most alerts and subscriptions that `notification_sends` lists. It lists the ones with failed sends first."
+  "The most notifications that `notification_sends` lists. It lists the ones with failed sends first, and of those the
+  alerts and subscriptions before the other notifications."
   30)
 
 (defn- detail
@@ -406,17 +407,18 @@
                            ;; the rows are newest first, so the first row of a group is its newest; `sort-by` is
                            ;; stable, so each part keeps the order by the newest send
                            (sort-by (comp :started_at first val) u/reverse-compare)
-                           (sort-by (comp not failing? val)))
+                           (sort-by (fn [[[kind] rows]] [(not (failing? rows)) (nil? kind)])))
         listed        (take max-notifications groups)]
     (str/join
      "\n"
      (concat
       [(str "Alerts, dashboard subscriptions and other notifications that sent in the last " send-days " days ("
-            (count groups) "), the ones with failed sends first. Each line under one gives a channel with its sends:")]
+            (count groups) "), the ones with failed sends first, alerts and subscriptions before other "
+            "notifications. Each line under one gives a channel with its sends:")]
       (or (seq (mapcat #(notification-lines opts %) listed))
           ["- none"])
       (when (> (count groups) max-notifications)
-        [(str "(" (- (count groups) max-notifications) " more alerts and subscriptions are not listed.)")])
+        [(str "(" (- (count groups) max-notifications) " more notifications are not listed.)")])
       [(str "It reads the newest " max-send-rows " sends and the newest " max-failed-rows " failed sends."
             (when oldest-complete
               (str " Sends of all statuses were read back to "
