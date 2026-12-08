@@ -1,5 +1,5 @@
-(ns ^:mb/app-db-migrations-test metabase.app-db.liquibase.rollback-drivers-test
-  "The tests from [[metabase.app-db.liquibase.rollback-test]] that exercise database drivers."
+(ns ^:mb/app-db-migrations-test metabase.app-db.liquibase.rollback-app-db-test
+  "The tests from [[metabase.app-db.liquibase.rollback-test]] that run against each app DB type."
   (:require
    [clojure.java.jdbc :as jdbc]
    [clojure.test :refer :all]
