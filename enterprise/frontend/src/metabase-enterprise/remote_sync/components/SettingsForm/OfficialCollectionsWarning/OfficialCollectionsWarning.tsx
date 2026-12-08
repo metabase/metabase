@@ -47,7 +47,7 @@ export function OfficialCollectionsWarning({
         {t`Git integration replaces the old Official collections and content verification features. Synced content is what's official now. When git integration is enabled, the old features are hidden, including their badges. Metabot's "Only use verified or curated content" setting stays while it's on.`}
       </Text>
       <Text>
-        {t`To keep their content official, move your old Official collections into a synced collection. Each one goes into git with all of its contents and sub-collections. Here's every collection that was marked as official and isn't synced yet, under its parent collections.`}
+        {t`To keep their content official, turn on the collections that hold them in the Advanced section below, where they're marked as "Official content". Each collection you turn on goes into git with all of its contents and sub-collections. Here's every collection that was marked as official and isn't synced yet, under its parent collections.`}
       </Text>
       {unsyncedCollections.length > 0 && (
         <OfficialCollectionsTable
