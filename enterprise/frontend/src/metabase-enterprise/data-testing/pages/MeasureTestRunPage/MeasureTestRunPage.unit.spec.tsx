@@ -81,9 +81,7 @@ function setup({
   runError,
 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
-  const database = createMockDatabase({
-    id: DATABASE_ID,
-  });
+  const database = createMockDatabase({ id: DATABASE_ID });
   setupCollectionByIdEndpoint({
     collections: [createMockCollection({ id: "root" })],
   });

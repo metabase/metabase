@@ -92,9 +92,7 @@ function setup({
   initialRoute,
 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
-  const database = createMockDatabase({
-    id: DATABASE_ID,
-  });
+  const database = createMockDatabase({ id: DATABASE_ID });
   const table = createMockTable({
     id: TABLE_ID,
     db_id: DATABASE_ID,

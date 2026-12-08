@@ -52,17 +52,17 @@ type SetupOpts = {
   location?: "published-table" | "data-model";
   trailingSlash?: boolean;
   testId?: number;
+  canRun?: boolean;
 };
 
 function setup({
   location = "published-table",
   trailingSlash = false,
   testId = TEST_ID,
+  canRun = true,
 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
-  const database = createMockDatabase({
-    id: DATABASE_ID,
-  });
+  const database = createMockDatabase({ id: DATABASE_ID });
   setupCollectionByIdEndpoint({
     collections: [createMockCollection({ id: "root" })],
   });
@@ -89,6 +89,7 @@ function setup({
       id: TEST_ID,
       measure_id: MEASURE_ID,
       name: "Refunds",
+      can_run: canRun,
     }),
   );
   setupGetDataTestEndpointError("measure", MISSING_TEST_ID, {
@@ -184,6 +185,14 @@ describe("MeasureTestRunsPage", () => {
     expect(await screen.findByText("No such test")).toBeInTheDocument();
   });
 
+  it("disables running for users who can't run the test", async () => {
+    setup({ canRun: false });
+
+    expect(
+      await screen.findByRole("button", { name: /Run now/ }),
+    ).toBeDisabled();
+  });
+
   it("loads the runs again after a run", async () => {
     setup();
     await screen.findByRole("row", { name: /Ada Admin/ });
@@ -224,6 +233,17 @@ describe("MeasureTestRunsPage", () => {
     await userEvent.click(screen.getByRole("row", { name: /Ada Admin/ }));
 
     await waitFor(() => expect(router?.location.pathname).toBe(runUrl));
+  });
+
+  it("links a run to the URL of its page", async () => {
+    setup();
+
+    expect(
+      await screen.findByRole("link", { name: /Ada Admin/ }),
+    ).toHaveAttribute(
+      "href",
+      "/data-studio/library/tables/42/measures/7/tests/2/runs/5",
+    );
   });
 
   it("selects the Runs tab on a runs URL that ends in a slash", async () => {

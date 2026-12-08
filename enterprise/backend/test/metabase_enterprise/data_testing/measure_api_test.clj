@@ -340,6 +340,7 @@
                     runs #(t2/count :model/DataTestRun :test_type "measure" :test_id test-id)]
                 (testing "control: with the metric's collection readable, the user runs the test"
                   (mt/with-all-users-permission (str "/collection/" coll-id "/read/")
+                    (is (true? (:can_run (mt/user-http-request :rasta :get 200 path))))
                     (is (=? {:status "passed"} (mt/user-http-request :rasta :post 200 (str path "/run"))))))
                 (mt/with-non-admin-groups-no-collection-perms coll-id
                   (testing "premise: the user reads the test and may write native queries on the measure's database"
@@ -347,6 +348,7 @@
                     (mt/with-current-user (mt/user->id :rasta)
                       (is (false? (boolean (:can_query (t2/hydrate (t2/select-one :model/Measure :id measure-id) :can_query)))))))
                   (testing "a user who reads the test but may not run the measure's definition may not run the test"
+                    (is (false? (:can_run (mt/user-http-request :rasta :get 200 path))))
                     (let [before (runs)]
                       (mt/user-http-request :rasta :post 403 (str path "/run"))
                       (is (= before (runs))))))))))))))
