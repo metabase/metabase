@@ -3,7 +3,6 @@ import fetchMock from "fetch-mock";
 
 import {
   setupCollectionByIdEndpoint,
-  setupDatabasesEndpoints,
   setupGetSegmentTestEndpoint,
   setupGetSegmentTestEndpointError,
   setupListDataTestRunsEndpoint,
@@ -63,7 +62,6 @@ function setup({
 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
   const database = createMockDatabase({ id: DATABASE_ID });
-  setupDatabasesEndpoints([database]);
   setupCollectionByIdEndpoint({
     collections: [createMockCollection({ id: "root" })],
   });

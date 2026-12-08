@@ -8,7 +8,6 @@ import {
   setupCardQueryMetadataEndpoint,
   setupCollectionByIdEndpoint,
   setupCollectionsEndpoints,
-  setupDatabasesEndpoints,
   setupGetCardTestEndpoint,
   setupListCardTestsEndpoint,
   setupListCardTestsEndpointError,
@@ -80,7 +79,6 @@ function setup({ tests = [], listRequest = "succeeds" }: SetupOpts = {}) {
       ],
     }),
   });
-  setupDatabasesEndpoints([database]);
   setupCardEndpoints(card);
   setupCardQueryMetadataEndpoint(
     card,
@@ -301,7 +299,7 @@ describe("CardTestListPage", () => {
     ).toHaveAttribute("href", Urls.dataStudioMetricTestRuns(CARD_ID, 5));
   });
 
-  it("hides the row menu from users who can't run the tests", async () => {
+  it("hides the row menu when the user can run none of the tests", async () => {
     setup({
       tests: [
         createMockCardTest({
@@ -317,6 +315,36 @@ describe("CardTestListPage", () => {
     expect(
       within(row).queryByLabelText("Test options"),
     ).not.toBeInTheDocument();
+  });
+
+  it("offers to run a test only in the rows of tests the user can run", async () => {
+    setup({
+      tests: [
+        createMockCardTest({
+          id: 1,
+          card_id: CARD_ID,
+          name: "Refunds",
+          can_run: true,
+        }),
+        createMockCardTest({
+          id: 2,
+          card_id: CARD_ID,
+          name: "Discounts",
+          can_run: false,
+        }),
+      ],
+    });
+
+    const runnableRow = await findRow("Refunds");
+    const refusedRow = await findRow("Discounts");
+    expect(
+      within(refusedRow).queryByLabelText("Test options"),
+    ).not.toBeInTheDocument();
+
+    await userEvent.click(within(runnableRow).getByLabelText("Test options"));
+    expect(
+      await screen.findByRole("menuitem", { name: /Run test/ }),
+    ).toBeInTheDocument();
   });
 });
 

@@ -55,7 +55,7 @@ export type DataTestUrls<T extends DataTest> = {
 
 export type DataTestReadOnlyResult = {
   readOnly: boolean;
-  isLoading?: boolean;
+  isLoading: boolean;
   error?: unknown;
 };
 

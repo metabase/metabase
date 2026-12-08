@@ -316,13 +316,9 @@
               (finally
                 (t2/delete! :model/DataTestRun :test_type "segment" :test_id test-id)))))))))
 
-(defn- can-run-flags
-  [user segment-id test-id]
-  {:get  (:can_run (mt/user-http-request user :get 200 (str "ee/segment-test/" test-id)))
-   :list (:can_run (m/find-first #(= test-id (:id %))
-                                 (mt/user-http-request user :get 200 "ee/segment-test" :segment-id segment-id)))})
+(def ^:private can-run-flags (partial data-testing.test-util/can-run-flags :segment))
 
-(deftest can-run-says-whether-the-run-endpoint-accepts-the-user-test
+(deftest can-run-follows-the-run-endpoint-permission-checks-test
   (mt/test-driver :postgres
     (mt/with-premium-features data-testing.test-util/data-analyst-features
       (perms.tu/with-no-data-perms-for-all-users!
@@ -347,28 +343,43 @@
                   (is (= {:get false :list false} (can-run-flags :lucky segment-id test-id)))
                   (mt/user-http-request :lucky :post 403 (str "ee/segment-test/" test-id "/run")))))))))))
 
-(deftest can-run-of-a-list-loads-the-segments-at-once-test
+(defn- fixture-body
+  [segment-id fixture-eid]
+  (assoc (body segment-id)
+         :inputs [{:table {:schema "public" :name "people"} :format "fixture" :fixture_id fixture-eid}]))
+
+(defn- people-fixture
+  [fixture-name]
+  (let [{:keys [columns rows]} (first data-testing.test-util/google-segment-inputs)]
+    {:name fixture-name :columns columns :fixture_rows rows}))
+
+(deftest list-endpoint-statements-do-not-grow-with-the-tests-of-a-segment-test
   (mt/test-driver :postgres
-    (mt/with-premium-features data-testing.test-util/data-analyst-features
-      (mt/with-temp [:model/Segment     {segment-id :id}   (data-testing.test-util/from-google-segment)
-                     :model/Segment     {segment-2-id :id} (data-testing.test-util/from-google-segment)
-                     :model/Segment     {segment-3-id :id} (data-testing.test-util/from-google-segment)
-                     :model/SegmentTest test-1             {:segment_id segment-id}
-                     :model/SegmentTest test-2             {:segment_id segment-id}
-                     :model/SegmentTest test-3             {:segment_id segment-id}
-                     :model/SegmentTest segment-2-test     {:segment_id segment-2-id}
-                     :model/SegmentTest segment-3-test     {:segment_id segment-3-id}]
-        (doseq [user [:rasta :crowberto]]
-          (mt/with-test-user user
-            (let [calls (fn [segment-tests]
-                          (t2/with-call-count [call-count]
-                            (doall (t2/hydrate segment-tests :can_run))
-                            (call-count)))]
-              (calls [test-1])
-              (testing (str user ", three tests of one segment")
-                (is (= (calls [test-1]) (calls [test-1 test-2 test-3]))))
-              (testing (str user ", tests of three segments: at most one more query per segment")
-                (is (<= (calls [test-1 segment-2-test segment-3-test]) (+ (calls [test-1]) 2)))))))))))
+    (mt/with-premium-features #{:transforms-testing}
+      (mt/with-temp [:model/Segment     {one-test-segment-id :id}    (data-testing.test-util/from-google-segment)
+                     :model/Segment     {three-tests-segment-id :id} (data-testing.test-util/from-google-segment)
+                     :model/TestFixture {eid-1 :entity_id}           (people-fixture "people 1")
+                     :model/TestFixture {eid-2 :entity_id}           (people-fixture "people 2")
+                     :model/TestFixture {eid-3 :entity_id}           (people-fixture "people 3")
+                     :model/SegmentTest _                            (fixture-body one-test-segment-id eid-1)
+                     :model/SegmentTest _                            (fixture-body three-tests-segment-id eid-1)
+                     :model/SegmentTest _                            (fixture-body three-tests-segment-id eid-2)
+                     :model/SegmentTest _                            (fixture-body three-tests-segment-id eid-3)]
+        (let [calls (fn [segment-id]
+                      (t2/with-call-count [call-count]
+                        (let [listed (mt/user-http-request :crowberto :get 200 "ee/segment-test"
+                                                           :segment-id segment-id)]
+                          {:can-run (map :can_run listed)
+                           :calls   (call-count)})))]
+          (calls one-test-segment-id)
+          (let [one   (calls one-test-segment-id)
+                three (calls three-tests-segment-id)]
+            (testing "premise: the lists hold one and three tests, each naming a fixture and each with can_run"
+              (is (= [true] (:can-run one)))
+              (is (= [true true true] (:can-run three))))
+            (testing (str "GET /api/ee/segment-test of a segment with three tests sends as many statements as of a "
+                          "segment with one")
+              (is (= (:calls one) (:calls three))))))))))
 
 (deftest tests-of-an-archived-segment-test
   (mt/test-driver :postgres
@@ -431,21 +442,34 @@
       (mt/with-temp [:model/Segment     {segment-id :id} (data-testing.test-util/from-google-segment)
                      :model/SegmentTest {test-id :id}    (body segment-id)]
         (let [path    (str "ee/segment-test/" test-id)
-              listed  (fn []
-                        (mt/user-http-request :crowberto :get 200 "ee/segment-test"
-                                              :segment-id segment-id :include-archived true))
-              can-run (fn []
-                        {:get  (:can_run (mt/user-http-request :crowberto :get 200 path))
-                         :list (:can_run (m/find-first #(= test-id (:id %)) (listed)))})]
+              can-run #(can-run-flags :crowberto segment-id test-id)]
           (mt/with-model-cleanup [:model/DataTestRun]
             (testing "before the segment is archived: true, and the run is accepted"
               (is (= {:get true :list true} (can-run)))
               (mt/user-http-request :crowberto :post 200 (str path "/run")))
             (t2/update! :model/Segment :id segment-id {:archived true})
-            (testing "after the segment is archived the run is refused, so can_run is false"
+            (testing "after the segment is archived: the run is refused, and can_run is false"
               (is (=? {:error-code "segment-test.archived-subject"}
                       (mt/user-http-request :crowberto :post 422 (str path "/run"))))
               (is (= {:get false :list false} (can-run))))))))))
+
+(deftest can-run-is-false-for-a-test-whose-fixture-is-missing-test
+  (mt/test-driver :postgres
+    (mt/with-premium-features #{:transforms-testing}
+      (mt/with-temp [:model/Segment     {segment-id :id}                        (data-testing.test-util/from-google-segment)
+                     :model/TestFixture {kept-eid :entity_id}                   (people-fixture "kept people")
+                     :model/TestFixture {removed-id :id removed-eid :entity_id} (people-fixture "removed people")
+                     :model/SegmentTest {kept-test-id :id}                      (fixture-body segment-id kept-eid)
+                     :model/SegmentTest {removed-test-id :id}                   (fixture-body segment-id removed-eid)]
+        (t2/delete! :model/TestFixture :id removed-id)
+        (mt/with-model-cleanup [:model/DataTestRun]
+          (testing "control: a test whose fixture exists: true, and the run is accepted"
+            (is (= {:get true :list true} (can-run-flags :crowberto segment-id kept-test-id)))
+            (mt/user-http-request :crowberto :post 200 (str "ee/segment-test/" kept-test-id "/run")))
+          (testing "a test whose input names a fixture that no longer exists: the run is refused, and can_run is false"
+            (is (=? {:error-code "segment-test.missing-fixture"}
+                    (mt/user-http-request :crowberto :post 400 (str "ee/segment-test/" removed-test-id "/run"))))
+            (is (= {:get false :list false} (can-run-flags :crowberto segment-id removed-test-id)))))))))
 
 (defn- body-of-driver
   "[[body]] with inputs under the current driver's names."

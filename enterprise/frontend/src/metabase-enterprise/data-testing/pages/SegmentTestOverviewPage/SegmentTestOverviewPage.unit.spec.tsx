@@ -3,7 +3,6 @@ import fetchMock from "fetch-mock";
 
 import {
   setupCollectionByIdEndpoint,
-  setupDatabasesEndpoints,
   setupGetSegmentTestEndpoint,
   setupGetSegmentTestEndpointError,
   setupRunSegmentTestEndpoint,
@@ -85,7 +84,6 @@ function setup({
     id: DATABASE_ID,
     name: "Warehouse",
   });
-  setupDatabasesEndpoints([database]);
   setupCollectionByIdEndpoint({
     collections: [createMockCollection({ id: "root" })],
   });

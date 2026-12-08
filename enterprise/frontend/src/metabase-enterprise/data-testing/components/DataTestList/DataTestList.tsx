@@ -202,9 +202,17 @@ function DataTestMenu<T extends DataTest>({
   definition,
   test,
 }: DataTestMenuProps<T>) {
+  const { readOnly } = definition.useReadOnly({
+    subjectId: definition.getSubjectId(test),
+    tests: [test],
+  });
   const [runTest] = definition.useRunTestMutation();
   const { getTestRunsUrl } = definition.useTestUrls();
   const { sendErrorToast, sendSuccessToast } = useMetadataToasts();
+
+  if (readOnly) {
+    return null;
+  }
 
   const handleRun = async () => {
     trackDataTestTriggerManualRun({
