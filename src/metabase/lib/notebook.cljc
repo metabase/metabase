@@ -8,10 +8,11 @@
 (defn- ungrouped-summary? [stage]
   (and (seq (:aggregation stage)) (empty? (:breakout stage))))
 
-(defn summary-restriction
+(defn step-restriction
   "Why the notebook hides this step given the current and previous visible stages, or nil."
   [previous stage clause]
   (case clause
+    (:data :fields)                   (when previous :later-stage-fields)
     (:aggregation :breakout :filters) (when (ungrouped-summary? previous) :after-ungrouped-summary)
     (:order-by :limit)                (when (ungrouped-summary? stage) :ungrouped-summary)
     nil))
@@ -35,7 +36,7 @@
                     (let [path [:stages i]]
                       (concat
                        (for [clause (sort (keys (lib.stage.util/stage-clauses stage)))
-                             :let [reason (summary-restriction previous stage clause)]
+                             :let [reason (step-restriction previous stage clause)]
                              :when reason]
                          {:path (conj path clause), :reason reason})
                        (join-source-issues stage path)))))
