@@ -21,6 +21,7 @@
    [metabase.metabot.tools.search :as metabot.search]
    [metabase.models.interface :as mi]
    [metabase.premium-features.core :as premium-features]
+   [metabase.search.core :as search]
    [metabase.util :as u]))
 
 (set! *warn-on-reflection* true)
@@ -437,15 +438,17 @@
   (if (empty? entity-types)
     ;; The engine reads an empty type list as every Metabot search model, transforms included.
     {:rows [] :total 0}
-    (let [results (metabot.search/search
-                   (cond-> {:term-queries     (vec term_queries)
-                            :semantic-queries (vec semantic_queries)
-                            :entity-types     (vec entity-types)
-                            :archived         (true? archived)
-                            :limit            limit
-                            :offset           offset}
-                     created_by    (assoc :created-by #{api/*current-user-id*})
-                     collection-id (assoc :collection-id collection-id)))]
+    (let [results (search/with-operation :mcp
+                    #(metabot.search/search
+                      (cond-> {:term-queries     (vec term_queries)
+                               :semantic-queries (vec semantic_queries)
+                               :entity-types     (vec entity-types)
+                               :archived         (true? archived)
+                               :limit            limit
+                               :offset           offset
+                               :telemetry-caller :mcp}
+                        created_by    (assoc :created-by #{api/*current-user-id*})
+                        collection-id (assoc :collection-id collection-id))))]
       {:rows         (add-collection-paths (vec results))
        :total        (:total (meta results))
        :strong-total (:strong-total (meta results))})))

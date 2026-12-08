@@ -499,6 +499,17 @@
     (mt/with-dynamic-fn-redefs [metabot.search/search (fn [_ctx] (with-meta [{:id 1 :type "question"}] {:total 30}))]
       (is (= 30 (:total (engine-results {} ["question" "dashboard"] nil 20 0)))))))
 
+(deftest engine-results-records-mcp-operation-test
+  (let [seen-caller (atom nil)]
+    (mt/with-prometheus-system! [_ system]
+      (mt/with-dynamic-fn-redefs [metabot.search/search (fn [ctx]
+                                                          (reset! seen-caller (:telemetry-caller ctx))
+                                                          (with-meta [] {:total 0}))]
+        (engine-results {:term_queries ["orders"]} ["question"] nil 20 0))
+      (is (= :mcp @seen-caller))
+      (is (= 1.0 (:count (mt/metric-value system :metabase-search/operation-duration-ms
+                                          {:caller "mcp", :outcome "success"})))))))
+
 (deftest search-has-no-transform-type-test
   (testing "GHY-4746: MCP v2 has no transforms. search refuses the type, and a search that omits type never asks
             the engine for transforms — not even for an admin, who can search them in the app"

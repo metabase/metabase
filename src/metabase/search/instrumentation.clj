@@ -26,8 +26,9 @@
 (defn- observe! [metric labels value]
   (record! analytics/observe! metric labels value))
 
-(defn- inc! [metric labels]
-  (record! analytics/inc! metric labels 1))
+(def ^:private instrumented-caller? #{:api :metabot :mcp})
+
+(def ^:private summed-stage? #{:rank :page :enrich :model-set})
 
 (defn- exception-outcome [e]
   (let [status (:status-code (ex-data e))]
@@ -38,8 +39,7 @@
 (defn with-operation
   "Record the duration and terminal outcome of one search operation. Failed-query metadata marks a partial return."
   [caller thunk]
-  (let [caller  (name caller)
-        started (u/start-timer)
+  (let [started (u/start-timer)
         outcome (volatile! "error")]
     (try
       (let [result (thunk)]
@@ -49,13 +49,15 @@
         (vreset! outcome (exception-outcome e))
         (throw e))
       (finally
-        (observe! :metabase-search/operation-duration-ms {:caller caller} (u/since-ms started))
-        (inc! :metabase-search/operations {:caller caller, :outcome @outcome})))))
+        (observe! :metabase-search/operation-duration-ms
+                  {:caller (name caller), :outcome @outcome}
+                  (u/since-ms started))))))
 
-(defn with-permit-attempt
-  "Count one acquisition attempt by outcome. The thunk returns true if it acquired a permit and false on timeout."
+(defn with-permit-wait
+  "Time one acquisition attempt. The thunk returns true if it acquired a permit and false on timeout."
   [thunk]
-  (let [outcome (volatile! "error")]
+  (let [started (u/start-timer)
+        outcome (volatile! "error")]
     (try
       (let [acquired? (thunk)]
         (vreset! outcome (if acquired? "acquired" "timeout"))
@@ -64,22 +66,25 @@
         (vreset! outcome "interrupted")
         (throw e))
       (finally
-        (inc! :metabase-search/permit-attempts {:outcome @outcome})))))
+        (observe! :metabase-search/permit-wait-ms {:outcome @outcome} (u/since-ms started))))))
 
 (mu/defn with-stage :- :any
   "Run `thunk` in a `search.<stage>` span, named `search.execute` for `:request`, and return its result.
   The engine label comes from `:telemetry-engine` when the context sets it, and from `:search-engine` otherwise.
-  Also time a successful `:rank` stage of a nonblank query from the API or Metabot.
-  A failure to record the timing is logged, and never fails the search."
+  For an instrumented caller, every rank, page, enrich and model-set stage adds to the stage total, failures included.
+  The rank of a nonblank query is also observed in the rank histogram.
+  A failure to record a metric is logged, and never fails the search."
   [{:keys [search-engine telemetry-engine search-string telemetry-caller telemetry-query-length models]} :- :map
    stage :- [:enum :request :queue :rank :page :enrich :query :model-set]
    thunk :- fn?]
   (let [engine      (engine-label (or telemetry-engine search-engine))
-        timed-rank? (and (= stage :rank)
-                         (#{:api :metabot} telemetry-caller)
+        caller?     (instrumented-caller? telemetry-caller)
+        summed?     (and caller? (summed-stage? stage))
+        timed-rank? (and caller?
+                         (= stage :rank)
                          (#{"appdb" "in-place" "semantic"} engine)
                          (not (str/blank? search-string)))
-        started     (when timed-rank? (u/start-timer))
+        started     (when summed? (u/start-timer))
         outcome     (volatile! "error")]
     (tracing/with-span :search (if (= stage :request) "search.execute" (str "search." (name stage)))
       (let [length (or telemetry-query-length (count search-string))]
@@ -98,6 +103,13 @@
           (vreset! outcome (exception-outcome e))
           (throw e))
         (finally
-          (when (and timed-rank? (= "success" @outcome))
-            (observe! :metabase-search/rank-duration-ms {:engine engine} (u/since-ms started)))
+          (when summed?
+            (let [ms (u/since-ms started)]
+              (record! analytics/inc! :metabase-search/stage-ms
+                       {:caller (name telemetry-caller), :stage (name stage)}
+                       ms)
+              (when timed-rank?
+                (observe! :metabase-search/rank-duration-ms
+                          {:caller (name telemetry-caller), :engine engine, :outcome @outcome}
+                          ms))))
           (tracing/add-span-attrs! :search {:search/outcome @outcome}))))))

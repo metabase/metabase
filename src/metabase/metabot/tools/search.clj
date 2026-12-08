@@ -569,6 +569,7 @@
                                                                    :is-superuser?   api/*is-superuser?*
                                                                    :offset          (or offset 0)
                                                                    :limit           limit}))
+                               :telemetry-caller telemetry-caller
                                :telemetry-query-length (reduce max 0 (map count (concat terms phrases)))
                                :telemetry-engine (case (count page-engines)
                                                    0 :unknown

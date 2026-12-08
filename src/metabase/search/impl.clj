@@ -605,33 +605,33 @@
   ;; performance — the ranked set is already capped by `max-filtered-results` — but doing the
   ;; slice here lets downstream steps amortize their batch hydrations over ~limit rows instead
   ;; of the full cap.
-  (search.instrumentation/with-stage search-ctx :page
-    (fn []
-      (let [paginated-results (cond->> (paginate-results search-ctx ranked)
-                                true hydrate-dashboards
-                                true hydrate-user-metadata
-                                (:include-metadata? search-ctx) (add-metadata)
-                                (:model-ancestors? search-ctx) (add-dataset-collection-hierarchy)
-                                true (add-collection-effective-location)
-                                true (hydrate-checks search-ctx :page)
-                                true (hydrate-json-access)
-                                true (map (partial add-can-write search-ctx))
-                                true (map serialize)
-                                ;; Realize within the enclosing tracing span so hydration and
-                                ;; serialization time is attributed here rather than deferred to
-                                ;; JSON encoding after the span closes.
-                                true vec)]
-        (cond-> {:data        paginated-results
+  (cond-> (search.instrumentation/with-stage search-ctx :page
+            (fn []
+              (let [paginated-results (cond->> (paginate-results search-ctx ranked)
+                                        true hydrate-dashboards
+                                        true hydrate-user-metadata
+                                        (:include-metadata? search-ctx) (add-metadata)
+                                        (:model-ancestors? search-ctx) (add-dataset-collection-hierarchy)
+                                        true (add-collection-effective-location)
+                                        true (hydrate-checks search-ctx :page)
+                                        true (hydrate-json-access)
+                                        true (map (partial add-can-write search-ctx))
+                                        true (map serialize)
+                                        ;; Realize within the enclosing tracing span so hydration and
+                                        ;; serialization time is attributed here rather than deferred to
+                                        ;; JSON encoding after the span closes.
+                                        true vec)]
+                {:data        paginated-results
                  :limit       (:limit-int search-ctx)
                  :models      (:models search-ctx)
                  :offset      (:offset-int search-ctx)
                  :table_db_id (:table-db-id search-ctx)
                  :engine      (:search-engine search-ctx)
-                 :total       (count ranked)}
-
-          (:calculate-available-models? search-ctx)
-          (assoc :available_models (search.instrumentation/with-stage search-ctx :model-set
-                                     #(model-set-fn search-ctx))))))))
+                 :total       (count ranked)})))
+    ;; Model counts run outside the page stage, so the two stages' timings do not overlap.
+    (:calculate-available-models? search-ctx)
+    (assoc :available_models (search.instrumentation/with-stage search-ctx :model-set
+                               #(model-set-fn search-ctx)))))
 
 (mu/defn ranked-results
   "The scored, permission-filtered result set for `search-ctx`, ordered best-first and capped at

@@ -535,7 +535,7 @@
    [:search-engine      {:optional true} keyword?]
    ;; Attribution for an internal fallback or a page fused from several successful searches.
    [:telemetry-engine   {:optional true} keyword?]
-   [:telemetry-caller   {:optional true} [:enum :api :metabot]]
+   [:telemetry-caller   {:optional true} [:enum :api :metabot :mcp]]
    ;; Longest input query on a fused page, which has no single search string.
    [:telemetry-query-length {:optional true} nat-int?]
    ;; Semantic-engine vector-search strategy (see [[search.config/vector-search-strategies]]). When absent,

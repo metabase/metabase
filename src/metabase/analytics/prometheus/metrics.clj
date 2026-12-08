@@ -197,37 +197,29 @@
    (prometheus/gauge :metabase-search/queue-size
                      {:description "Number of updates on the search indexing queue."})
    (prometheus/histogram :metabase-search/operation-duration-ms
-                         {:description (str "Search duration in milliseconds, once per API search or Metabot search "
-                                            "that reaches its handler, searches with no query text included. MCP and "
-                                            "Agent API searches are not counted. The caller is `api` or `metabot`. "
-                                            "`metabase-search/operations` counts the same searches by outcome.")
-                          :labels      [:caller]
-                          ;; Few edges, to keep the series count down. 30000 is the search-permit timeout and the
-                          ;; default app-DB pool checkout timeout, so the share of searches that took longer than 30 s
-                          ;; reads straight from a bucket.
-                          :buckets     [10 50 100 250 1000 2500 10000 30000]})
-   (prometheus/counter :metabase-search/operations
-                       {:description (str "Searches counted by `metabase-search/operation-duration-ms`, by caller and "
-                                          "outcome. The outcome is `success`, `partial` (a Metabot search completed "
-                                          "although some of its queries failed, for example by timing out waiting "
-                                          "for a shared search permit, even if it found nothing), `rejected` (the "
-                                          "handler threw a 4xx error) or `error`. A Metabot search where no query "
-                                          "succeeds takes the outcome of its first failure, and a permit timeout is "
-                                          "`error`.")
-                        :labels      [:caller :outcome]})
+                         {:description "Application search duration in milliseconds, once per API handler, Metabot search or MCP search call."
+                          :labels      [:caller :outcome]
+                          ;; Three edges per decade (1, 2.5, 5), so a percentile read from these buckets is within a
+                          ;; factor of 2.5 anywhere in the range. 30000 replaces 25000 because it is the search-permit
+                          ;; and app-DB pool checkout timeout, which makes "share of searches over the timeout" exact.
+                          ;; The top edge covers the slowest searches: the browser round trip of an in-place search
+                          ;; reaches about 40 s at the 99.9th percentile (Snowplow `search_query`, December 2026).
+                          :buckets     [5 10 25 50 100 250 500 1000 2500 5000 10000 30000 60000]})
    (prometheus/histogram :metabase-search/rank-duration-ms
-                         {:description (str "Duration in milliseconds of successful rank stages, by engine (`appdb`, "
-                                            "`in-place` or `semantic`), for nonblank API and Metabot queries. Includes "
-                                            "engine execution and permission filtering, and on the semantic engine any "
-                                            "keyword fallback. One Metabot search can execute several ranks in "
-                                            "parallel.")
-                          :labels      [:engine]
-                          :buckets     [10 50 100 250 1000 2500 10000 30000]})
-   (prometheus/counter :metabase-search/permit-attempts
-                       {:description (str "Attempts to take one of the search permits shared by Metabot, MCP and Agent "
-                                          "API searches, by outcome: `acquired`, `timeout`, `interrupted` or `error`. "
-                                          "API searches take no permit.")
-                        :labels      [:outcome]})
+                         {:description (str "Rank stage duration in milliseconds, by engine and outcome. "
+                                            "Observes nonblank queries. Includes engine execution and permission "
+                                            "filtering, and on the semantic engine any keyword fallback. One Metabot "
+                                            "invocation can execute several ranks.")
+                          :labels      [:caller :engine :outcome]
+                          ;; The operation histogram's edges without 60000. A rank that fails waiting for an app-DB
+                          ;; connection takes up to the 30 s checkout timeout, and successful in-place ranks pass
+                          ;; 10 s on the slowest searches, so the list keeps 30000.
+                          :buckets     [5 10 25 50 100 250 500 1000 2500 5000 10000 30000]})
+   (prometheus/counter :metabase-search/stage-ms
+                       {:description (str "Total milliseconds spent in each search stage, by caller, blank queries included. "
+                                          "Stages do not nest, so their totals add up. Metabot ranks its queries in "
+                                          "parallel, so its rank total can exceed wall-clock time.")
+                        :labels      [:caller :stage]})
    (prometheus/counter :metabase-search/response-ok
                        {:description "Number of successful search requests."})
    (prometheus/counter :metabase-search/response-error
@@ -725,6 +717,15 @@
                                             "calls.")
                           ;; 10ms -> 1 minute. Every edge is one time series per instance, so the list is short.
                           :buckets [10 100 1000 10000 60000]})
+   (prometheus/histogram :metabase-metabot/search-permit-wait-ms
+                         {:description "Wait in milliseconds per shared search-permit attempt, by acquisition outcome."
+                          :labels      [:outcome]
+                          ;; Edges at the thresholds a dashboard asks about, not evenly spaced: 10 ms (did the search
+                          ;; wait at all), the usual response-time limits of 100 ms, 1 s and 10 s, and the 30 s
+                          ;; timeout. A timeout measured slightly past 30 s lands in +Inf, which is fine because its
+                          ;; outcome label already says what it was. There was no wait data when these were chosen, so
+                          ;; revisit them once the histogram shows where waits fall.
+                          :buckets     [10 100 1000 10000 30000]})
    (prometheus/counter :metabase-metabot/sql-reference-checks
                        {:description (str "Reference checks of Metabot SQL, by outcome: `ran`, `skipped` (no table check "
                                           "ran: the caller turned it off, the dialect has none, a table tag, or SQL "

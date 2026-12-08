@@ -484,6 +484,19 @@
                     @observed))
             (is (empty? @observed))))))))
 
+(deftest stage-counter-sequence-test
+  (let [counted (atom [])]
+    (with-redefs [search.engine/results   (constantly [])
+                  search.engine/model-set (constantly #{"card"})]
+      (mt/with-dynamic-fn-redefs [analytics/inc! (fn [& args] (swap! counted conj (vec args)))]
+        (search.impl/search (timing-search-context {:telemetry-caller            :api
+                                                    :calculate-available-models? true}))))
+    ;; Model counts finish after the page, so the stages do not overlap.
+    (is (=? [[:metabase-search/stage-ms {:caller "api", :stage "rank"} #(<= 0 %)]
+             [:metabase-search/stage-ms {:caller "api", :stage "page"} #(<= 0 %)]
+             [:metabase-search/stage-ms {:caller "api", :stage "model-set"} #(<= 0 %)]]
+            @counted))))
+
 (deftest search-timing-spans-test
   (tracing.tu/with-span-exporter [exporter]
     (with-redefs [search.engine/results (constantly [])]
