@@ -137,15 +137,6 @@
       (search.db/activate-named-pending-index-metadata! conn engine version lang-code index-name))
     (search.db/active-index-name conn engine version lang-code)))
 
-(defn delete-obsolete!
-  "Retain cross-version metadata until deployment liveness can establish that deletion is safe."
-  ([our-version]
-   (delete-obsolete! nil our-version))
-  ([_conn _our-version]
-   ;; Age/order cannot establish whether another deployment still serves a version.
-   ;; Retired rows for our own version are removed at activation; retain other versions for rollback.
-   nil))
-
 ;;; ----------------------------------------------------- Specs ------------------------------------------------------
 
 (defmethod app-db-copy/spec :model/SearchIndexMetadata [_model]

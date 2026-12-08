@@ -193,8 +193,7 @@
       (catch Throwable _ false)
       (finally (future-cancel fut)))))
 
-(defonce ^{:doc "Serializes app-db c3p0 pool lifecycle operations with Prometheus JMX reads to prevent c3p0's
-  lock-order deadlock (https://github.com/swaldman/c3p0/issues/95)."}
+(defonce ^{:doc "Serializes construction and teardown of app-db c3p0 pools."}
   c3p0-pool-monitor
   (Object.))
 

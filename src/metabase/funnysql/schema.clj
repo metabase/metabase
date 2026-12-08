@@ -236,6 +236,10 @@
   "`[:current-timestamp]`, the current moment at the app DB's best precision, or `[:current-timestamp precision]`."
   (call-schema [:= :current-timestamp] [:? [:int {:min 0, :max 6}]]))
 
+(mr/def ::call.clock-timestamp
+  "The current database time at the app DB's microsecond precision."
+  (call-schema [:= :clock-timestamp]))
+
 (mr/def ::call.current-timestamp-plus-ms
   "`[:current-timestamp-plus-ms millis]`, the database clock plus an integer number of milliseconds."
   (call-schema [:= :current-timestamp-plus-ms] int?))
@@ -432,6 +436,7 @@
     :cast                    ::call.cast
     :composite               ::call.composite
     :current-timestamp       ::call.current-timestamp
+    :clock-timestamp ::call.clock-timestamp
     :current-timestamp-plus-ms ::call.current-timestamp-plus-ms
     :date-add                ::call.date-add
     :exists                  ::call.exists

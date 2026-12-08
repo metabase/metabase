@@ -662,14 +662,19 @@
   (cond-> "current_timestamp"
     precision (str "(" precision ")")))
 
+(defn- clock-timestamp-sql [context]
+  (if (= (engine context) :postgres)
+    "clock_timestamp()"
+    (current-timestamp-sql 6)))
+
 (defn- call-current-timestamp-plus-ms!
   "The database's current timestamp, to the microsecond, plus a whole number of milliseconds:
   `[:current-timestamp-plus-ms 5000]`. Reads the database clock, unlike a timestamp the app server computes and binds
-  as a parameter. Compare it with `[:current-timestamp 6]`, which has the same base."
+  as a parameter. Compare it with `[:clock-timestamp]`, which has the same base."
   [[_ & [millis :as args]] context]
   (when-not (and (= 1 (count args)) (int? millis))
     (throw (ex-info "`:current-timestamp-plus-ms` takes one integer number of milliseconds" {:args args})))
-  (let [now (current-timestamp-sql 6)]
+  (let [now (clock-timestamp-sql context)]
     ;; Spliced, never bound, so it can sit inside the Postgres interval literal.
     (case (engine context)
       :postgres (do (append-sql! context (str "(" now " + interval '"))
@@ -932,6 +937,7 @@
     :cast              (call-cast! form context)
     :composite         (call-composite! form context)
     :current-timestamp (call-current-timestamp! form context)
+    :clock-timestamp (append-sql! context (clock-timestamp-sql context))
     :current-timestamp-plus-ms (call-current-timestamp-plus-ms! form context)
     :date-add          (call-date-add! form context)
     :exists            (call-exists! form context)

@@ -1,7 +1,6 @@
 (ns metabase.search.models.search-index-metadata-test
   (:require
    [clojure.test :refer :all]
-   [java-time.api :as t]
    [metabase.search.db :as search.db]
    [metabase.search.models.search-index-metadata :as search-index-metadata]
    [metabase.test :as mt]
@@ -95,31 +94,16 @@
         (deliver release-lock true)
         (t2/delete! :model/SearchIndexMetadata :engine engine :version version)))))
 
-(deftest delete-obsolete!-test
-  (t2/with-transaction [_ t2.connection/*current-connectable* {:rollback-only true}]
-    (let [engine        :something-futureproof
-          n             5
-          versions      (map str (repeatedly n random-uuid))
-          ;; to make things interesting, we're not using the latest one
-          our-version   (nth versions 3)
-          index-count   #(t2/count :model/SearchIndexMetadata)
-          initial-count (index-count)]
-      ;; create a bunch of indexes, more than we will want to keep
-      (doseq [v versions]
-        ;; use the version as the index name, for convenience
-        (search-index-metadata/create-pending! engine v v))
-      (is (= n (- (index-count) initial-count)))
-      (testing "Version order is not evidence that a deployment stopped using its index"
-        (search-index-metadata/delete-obsolete! our-version)
-        (is (= (+ initial-count n) (index-count))))
-      (testing "It is idempotent"
-        (search-index-metadata/delete-obsolete! our-version)
-        (is (= (+ initial-count n) (index-count))))
-      (testing "Age alone does not establish that rollback or a live deployment no longer needs a version"
-        (mt/with-dynamic-fn-redefs [t/zoned-date-time (constantly (t/plus (t/zoned-date-time) (t/days 1) (t/minutes 1)))]
-          (search-index-metadata/delete-obsolete! our-version)
-          (is (= (set versions)
-                 (t2/select-fn-set :version :model/SearchIndexMetadata :engine engine))))))))
-
-(comment
-  (t2/delete! :model/SearchIndexMetadata :engine :something-futureproof))
+(deftest promotion-retains-other-index-versions-test
+  (t2/with-transaction [conn t2.connection/*current-connectable* {:rollback-only true}]
+    (let [engine      :something-futureproof
+          old-version (str (random-uuid))
+          new-version (str (random-uuid))
+          old-index   (str (random-uuid))
+          new-index   (str (random-uuid))]
+      (is (search-index-metadata/create-pending! engine old-version old-index))
+      (is (= old-index (search-index-metadata/activate-named-pending! conn engine old-version old-index)))
+      (is (search-index-metadata/create-pending! engine new-version new-index))
+      (is (= new-index (search-index-metadata/activate-named-pending! conn engine new-version new-index)))
+      (is (= {:active old-index} (search-index-metadata/indexes conn engine old-version)))
+      (is (= {:active new-index} (search-index-metadata/indexes conn engine new-version))))))

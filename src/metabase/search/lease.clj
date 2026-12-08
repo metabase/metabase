@@ -12,6 +12,8 @@
    [metabase.analytics-interface.core :as analytics]
    [metabase.app-db.core :as mdb]
    [metabase.app-db.sql-errors :as sql-errors]
+   [metabase.global-system.mutable-component :as mc]
+   [metabase.global-system.system :as system]
    [metabase.search.db :as search.db]
    [metabase.search.spec :as search.spec]
    [metabase.util :as u]
@@ -51,7 +53,13 @@
   []
   (some? *lease-context*))
 
-(defonce ^:private coordination-pool (atom nil))
+(def ^:private coordination-pool
+  (system/mutable-component-handle ::coordination-pool (constantly nil)))
+
+(defn- close-coordination-pool! [{:keys [^PoolBackedDataSource pool]}]
+  (when pool
+    (locking mdb/c3p0-pool-monitor
+      (DataSources/destroy pool))))
 
 (defn- configured-site-locale []
   (binding [i18n/*site-locale-override* nil]
@@ -71,25 +79,27 @@
   (select-keys coordinate [:engine :version :lang_code]))
 
 (defn- coordination-data-source
-  "Return the isolated one-slot pool for the currently bound application database."
+  "Return the isolated one-slot pool for the current application database. The caller holds the slot lock."
   []
-  (let [app-db-id (mdb/unique-identifier)]
-    (locking coordination-pool
-      (let [{cached-id :app-db-id, ^PoolBackedDataSource cached-pool :pool, cached-gated :gated} @coordination-pool]
-        (if (= cached-id app-db-id)
-          cached-gated
-          ;; The pool is built over the raw app-db data source, so gate it behind the app db's connection read lock
-          ;; ourselves; otherwise a snapshot restore could not keep heartbeats from opening connections.
-          (let [pool  (mdb/single-connection-pool-data-source (mdb/db-type) (mdb/data-source))
-                gated (mdb/gated-data-source pool)]
-            (reset! coordination-pool {:app-db-id app-db-id, :pool pool, :gated gated})
-            (when cached-pool
-              (try
-                (locking mdb/c3p0-pool-monitor
-                  (DataSources/destroy cached-pool))
-                (catch Throwable e
-                  (log/warnf "Failed to destroy the previous search lease connection pool: %s" (ex-message e)))))
-            gated))))))
+  (let [app-db-id (mdb/unique-identifier)
+        cached    (system/ensure-started! coordination-pool (constantly {}) close-coordination-pool!)]
+    (if (= (:app-db-id cached) app-db-id)
+      (:pool cached)
+      (let [pool (mdb/single-connection-pool-data-source (mdb/db-type) (mdb/data-source))]
+        (mc/reset! coordination-pool {:app-db-id app-db-id, :pool pool})
+        (try
+          (close-coordination-pool! cached)
+          (catch Throwable e
+            (log/warnf "Failed to close the previous search lease connection pool: %s" (ex-message e))))
+        pool))))
+
+(defn- with-autocommit-connection
+  [source f]
+  (t2/with-connection [^Connection conn source]
+    (when-not (.getAutoCommit conn)
+      (throw (ex-info "Search lease lifecycle connection unexpectedly has auto-commit disabled"
+                      {:type ::non-autocommit-lifecycle-connection})))
+    (f conn)))
 
 (defn- do-with-lifecycle-connection
   "Run a short autocommit lease lifecycle operation.
@@ -105,14 +115,11 @@
          (throw (ex-info "Search lease release timed out waiting for restore" {:type ::release-timeout})))
        (.lockInterruptibly read-lock))
      (try
-       (let [connectable (when (mdb/in-transaction?)
-                           (coordination-data-source))]
-         ;; The checkout gate alone cannot protect an auxiliary connection already checked out before restore.
-         (t2/with-connection [^Connection conn connectable]
-           (when-not (.getAutoCommit conn)
-             (throw (ex-info "Search lease lifecycle connection unexpectedly has auto-commit disabled"
-                             {:type ::non-autocommit-lifecycle-connection})))
-           (f conn)))
+       ;; Keep the restore gate through the operation. Keep the auxiliary pool alive through checkout and use.
+       (if (mdb/in-transaction?)
+         (mc/with-slot-lock coordination-pool
+           (with-autocommit-connection (coordination-data-source) f))
+         (with-autocommit-connection nil f))
        (finally
          (.unlock read-lock))))))
 
