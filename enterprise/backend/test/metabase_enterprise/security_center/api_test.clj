@@ -2,11 +2,13 @@
   (:require
    [clojure.test :refer :all]
    [metabase-enterprise.security-center.fetch :as fetch]
-   [metabase-enterprise.security-center.health-checks :as health-checks]
+   [metabase-enterprise.security-center.health-check.checks :as health-checks]
+   [metabase-enterprise.security-center.health-check.runner :as runner]
+   [metabase-enterprise.security-center.health-check.task :as run-health-checks]
+   [metabase-enterprise.security-center.health-check.util :as health-check.util]
    [metabase-enterprise.security-center.matching :as matching]
    [metabase-enterprise.security-center.notification :as notification]
    [metabase-enterprise.security-center.settings :as settings]
-   [metabase-enterprise.security-center.task.run-health-checks :as run-health-checks]
    [metabase.global-system.system :as system]
    [metabase.global-system.test-util :as global-system.tu]
    [metabase.premium-features.core :as premium-features]
@@ -401,7 +403,7 @@
                                              :id      :supported-version
                                              :refresh (constantly {})
                                              :run     #(vector {:status  :fail
-                                                                :message (:message (health-checks/stored-result :supported-version))}))}]
+                                                                :message (:message (health-check.util/stored-result :supported-version))}))}]
           (is (=? {:checks [{:items [{:message "old"}]}]}
                   (mt/user-http-request :crowberto :get 200 "ee/security-center/health-checks")))
           ;; past the settings cache, as a write on another node is
@@ -425,7 +427,7 @@
                                      @gate
                                      (swap! calls inc)
                                      {:message "The connection user can write"})
-                          :run     #(if-let [{:keys [message]} (health-checks/stored-result :supported-version)]
+                          :run     #(if-let [{:keys [message]} (health-check.util/stored-result :supported-version)]
                                       [{:status :fail, :message message}]
                                       [{:status :unknown, :message "Not checked yet"}]))]
           ;; a recheck starts the executor of the global system: start this test's own, and stop it
@@ -446,7 +448,7 @@
                                :checks     [{:status "unknown", :items [{:message "Not checked yet"}]}]}
                               (mt/user-http-request :crowberto :post 200 "ee/security-center/health-checks/recheck"))))
                     (testing "GET says the refresh is running, once it has started"
-                      (tu/poll-until 10000 (health-checks/refreshing?))
+                      (tu/poll-until 10000 (runner/refreshing?))
                       (is (=? {:refreshing true}
                               (mt/user-http-request :crowberto :get 200 "ee/security-center/health-checks"))))
                     (testing "POST recheck during a refresh does not start another one"

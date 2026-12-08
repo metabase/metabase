@@ -56,6 +56,11 @@
   "The `:matching_query` column of a SecurityAdvisory, decoded."
   ::matching-query)
 
+(mr/def ::notification-deliveries
+  "The `:notification_deliveries` column of a SecurityAdvisory, decoded: per channel whose last notification failed,
+  the fingerprint of the channel settings it was sent with."
+  [:map-of [:enum :email :slack] :string])
+
 (mr/def ::security-advisory
   "A SecurityAdvisory as selected from the app DB: every column of `:security_advisory`."
   [:merge
@@ -82,7 +87,8 @@
    [:acknowledged_at   {:optional true} [:maybe ms/TemporalInstant]]
    [:last_notified_at  {:optional true} [:maybe ms/TemporalInstant]]
    [:updated_at        {:optional true} [:maybe ms/TemporalInstant]]
-   [:download_jar_urls {:optional true} [:maybe ::download-jar-urls]]])
+   [:download_jar_urls {:optional true} [:maybe ::download-jar-urls]]
+   [:notification_deliveries {:optional true} [:maybe ::notification-deliveries]]])
 
 ;;; Health checks
 
@@ -90,7 +96,7 @@
   [:enum
    :supported-version :encryption-secret-key :session-secret-key :legacy-startup-encryption
    :https-site-url :https-redirect :sso-login :scim-provisioning :mfa-required
-   :all-users-permissions])
+   :all-users-permissions :notification-channels])
 
 (def health-check-statuses
   "Every status a health check can have. `:unknown` means the check could not tell."

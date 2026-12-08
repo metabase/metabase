@@ -83,6 +83,12 @@ allow_experimental_analyzer=1,max_result_rows=100
 
 You can limit the number of HTTP connections in the JDBC driver used to connect Metabase to ClickHouse.
 
+### Allow unfolding of JSON columns
+
+Metabase can unfold `JSON` columns into their component fields, so each JSON key becomes a column. JSON unfolding is on by default. 
+
+If you notice a hit to performance, [turn off JSON unfolding](../../data-modeling/metadata/json-unfolding.md#toggling-json-unfolding-for-a-database). You can also [turn off unfolding for individual columns](../../data-modeling/metadata/json-unfolding.md#toggling-json-unfolding-for-a-specific-column).
+
 ### Additional JDBC connection string options
 
 You can append options to the JDBC connection string. All [server settings must be prefixed with `clickhouse_setting_`](https://clickhouse.com/docs/integrations/language-clients/java/jdbc#connection-properties). Separate options with `&`, like so:

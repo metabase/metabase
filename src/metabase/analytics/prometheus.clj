@@ -200,23 +200,22 @@
   {:arglists '([id])}
   identity)
 
-(defonce ^:private pull-collector-last-runs
-  ;; id -> epoch-ms the collector's function last ran, used to enforce its :min-interval-s
+(defonce ^:private pull-collector-next-runs
+  ;; id -> when the collector's function may run next, a [[u/deadline-in]] deadline set from its :min-interval-s
   (atom {}))
 
 (def ^:private product-pull-collectors
   "Registered collector that runs the [[pull-collector]] implementations at scrape time, each throttled to
   its own `:min-interval-s`. A throwing function is skipped without failing the scrape."
   (letfn [(run-all! []
-            (let [now (System/currentTimeMillis)]
-              (doseq [id (keys (methods pull-collector))]
-                (try
-                  (let [{:keys [min-interval-s f]} (pull-collector id)]
-                    (when (>= (- now (get @pull-collector-last-runs id 0)) (long (* 1000 min-interval-s)))
-                      (swap! pull-collector-last-runs assoc id now)
-                      (f)))
-                  (catch Throwable e
-                    (log/warn "Error running pull collector" id (ex-message e))))))
+            (doseq [id (keys (methods pull-collector))]
+              (try
+                (let [{:keys [min-interval-s f]} (pull-collector id)]
+                  (when (u/deadline-passed? (get @pull-collector-next-runs id))
+                    (swap! pull-collector-next-runs assoc id (u/deadline-in (* 1000 min-interval-s)))
+                    (f)))
+                (catch Throwable e
+                  (log/warn "Error running pull collector" id (ex-message e)))))
             [])]
     (delay
       (collector/named
@@ -326,6 +325,14 @@
    (prometheus/counter :metabase-query-processor/query
                        {:description "Did a query run by a specific driver succeed or fail"
                         :labels [:driver :status]})
+   (prometheus/counter :metabase-query-processor/cache-lookups
+                       {:description "Results-cache lookups of cacheable queries, by outcome (fresh, stale, miss, ignored, canceled)."
+                        :labels [:outcome]})
+   (prometheus/counter :metabase-query-processor/cache-writes
+                       {:description "Results-cache writes after a query ran, by outcome (stored, ineligible, not-stored)."
+                        :labels [:outcome]})
+   (prometheus/counter :metabase-query-processor/cache-bytes-written
+                       {:description "Serialized bytes of query results written to the results cache."})
    (prometheus/histogram :metabase-remote-sync/export-duration-ms
                          {:description "Duration in milliseconds that remote-sync exports took."
                           ;; 1ms -> 10minutes

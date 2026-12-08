@@ -304,7 +304,29 @@
           (is (approx= 7 (mt/metric-value system :metabase-search/appdb-index-size)))
           (finally
             (remove-method prometheus/pull-collector ::test)
-            (swap! @#'prometheus/pull-collector-last-runs dissoc ::test)))))))
+            (swap! @#'prometheus/pull-collector-next-runs dissoc ::test)))))))
+
+(deftest pull-collector-throttle-test
+  (testing "a pull collector runs again only once its :min-interval-s has passed"
+    (mt/with-prometheus-system! [_ system]
+      (let [refresher (registry/get (:registry system)
+                                    {:name "metabase_application_pull" :namespace "metabase"} nil)
+            calls     (atom 0)]
+        (try
+          (defmethod prometheus/pull-collector ::throttled [_]
+            {:min-interval-s 3600
+             :f              #(swap! calls inc)})
+          (.collect ^Collector refresher)
+          (.collect ^Collector refresher)
+          (testing "inside the interval, the second scrape skips it"
+            (is (= 1 @calls)))
+          (swap! @#'prometheus/pull-collector-next-runs assoc ::throttled (u/deadline-in 0))
+          (.collect ^Collector refresher)
+          (testing "once the interval has passed, it runs again"
+            (is (= 2 @calls)))
+          (finally
+            (remove-method prometheus/pull-collector ::throttled)
+            (swap! @#'prometheus/pull-collector-next-runs dissoc ::throttled)))))))
 
 (deftest search-engine-metrics-test
   (let [metrics       (#'prometheus/initial-labelled-metric-values)

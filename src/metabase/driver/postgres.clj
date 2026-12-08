@@ -322,23 +322,27 @@
   [{driver :engine :as database}]
   (reify clojure.lang.IReduceInit
     (reduce [_ rf init]
-      (sql-jdbc.execute/do-with-connection-with-options
+      (driver/do-with-resilient-connection
        driver
        database
-       nil
-       (fn [^Connection conn]
-         (reduce
-          rf
-          init
-          (when-let [syncable-schemas (seq (driver/syncable-schemas driver database))]
-            (let [have-privilege-fn (sql-jdbc.describe-database/have-privilege-fn driver conn)]
-              (eduction
-               (comp (filter #(have-privilege-fn % :select))
-                     (map (fn [table]
-                            (-> table
-                                (dissoc :type)
-                                (assoc :is_writable (have-privilege-fn table :write))))))
-               (get-tables database syncable-schemas nil))))))))))
+       (fn [driver database]
+         (sql-jdbc.execute/do-with-connection-with-options
+          driver
+          database
+          nil
+          (fn [^Connection conn]
+            (reduce
+             rf
+             init
+             (when-let [syncable-schemas (seq (driver/syncable-schemas driver database))]
+               (let [have-privilege-fn (sql-jdbc.describe-database/have-privilege-fn driver conn)]
+                 (eduction
+                  (comp (filter #(have-privilege-fn % :select))
+                        (map (fn [table]
+                               (-> table
+                                   (dissoc :type)
+                                   (assoc :is_writable (have-privilege-fn table :write))))))
+                  (into [] (get-tables {:engine driver :connection conn} syncable-schemas nil)))))))))))))
 
 (defmethod driver/describe-database* :postgres
   [_driver database]
@@ -1166,6 +1170,16 @@
                            :type   driver-api/qp.error-type.invalid-query}))
           (throw e))))))
 
+(defn- standard-conforming-strings-on!
+  "Turns `standard_conforming_strings` on until the current transaction of `conn` ends.
+
+  A data test finds the tables its SQL reads with a parser that reads string literals as Postgres does with the
+  setting on, its default. With it off, a backslash escapes a quote, so a literal can end where the parser did not see
+  it end, and a table named in text the parser took for a literal is read as it is, not replaced by the test's table."
+  [^Connection conn]
+  (with-open [stmt (.createStatement conn)]
+    (.execute stmt "SET LOCAL standard_conforming_strings = on")))
+
 (defmethod driver/do-with-test-connection :postgres
   [driver database f]
   ((get-method driver/do-with-test-connection :sql-jdbc)
@@ -1177,11 +1191,24 @@
      ;; the statement fails, so the statements after it run, and the temp tables created before it remain.
      (let [^PgConnection pg-conn (.unwrap conn PgConnection)
            autosave              (.getAutosave pg-conn)]
+       (standard-conforming-strings-on! conn)
        (.setAutosave pg-conn AutoSave/ALWAYS)
        (try
          (f conn)
          (finally
            (.setAutosave pg-conn autosave)))))))
+
+;; The test's own SQL can turn `standard_conforming_strings` off, or end the transaction that `SET LOCAL` lasts for,
+;; so each statement of a data test sets it again.
+(defmethod driver/execute-on-connection! :postgres
+  [driver conn query]
+  (standard-conforming-strings-on! conn)
+  ((get-method driver/execute-on-connection! :sql-jdbc) driver conn query))
+
+(defmethod driver/query-on-connection :postgres
+  [driver conn query opts]
+  (standard-conforming-strings-on! conn)
+  ((get-method driver/query-on-connection :sql-jdbc) driver conn query opts))
 
 (defmulti ^:private type->database-type
   "Internal type->database-type multimethod for Postgres that dispatches on type."
@@ -1888,7 +1915,8 @@
   (let [t (driver.u/scrub-exceptions (driver.u/batch-exception t) secrets)]
     (if (= "55P03" (sql-state t))
       (ex-info (str "Another session holds a lock this workspace operation needs, such as a session of a workspace "
-                    "user on one of its tables. Retry once that session ends.")
+                    "user on one of its tables. The operation runs in one transaction, so nothing it ran stays. Retry "
+                    "once that session ends.")
                {:status-code 409} t)
       t)))
 
@@ -2199,28 +2227,30 @@
 
 (defn- grants-to-role
   "Every privilege `role` holds on a relation, a schema or this database, or through a schema's default privileges, as
-  `{:kind :schema :object :privilege :for_role}` maps, where `:for_role` is the role whose future tables a default
-  privilege covers."
+  `{:kind :schema :object :privilege :for_role :grantor}` maps, where `:for_role` is the role whose future tables a
+  default privilege covers."
   [conn role]
   (jdbc/query
    conn
    [(str "WITH r AS (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = ?::text) "
          "SELECT CASE WHEN c.relkind = 'S' THEN 'sequence' ELSE 'relation' END AS kind, n.nspname AS schema, "
-         "       c.relname AS object, a.privilege_type AS privilege, NULL AS for_role "
+         "       c.relname AS object, a.privilege_type AS privilege, NULL AS for_role, "
+         "       pg_catalog.pg_get_userbyid(a.grantor) AS grantor "
          "FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
          "CROSS JOIN LATERAL pg_catalog.aclexplode(c.relacl) a "
          "WHERE a.grantee = (SELECT oid FROM r) "
          "UNION ALL "
-         "SELECT 'schema', n.nspname, NULL, a.privilege_type, NULL "
+         "SELECT 'schema', n.nspname, NULL, a.privilege_type, NULL, pg_catalog.pg_get_userbyid(a.grantor) "
          "FROM pg_catalog.pg_namespace n CROSS JOIN LATERAL pg_catalog.aclexplode(n.nspacl) a "
          "WHERE a.grantee = (SELECT oid FROM r) "
          "UNION ALL "
-         "SELECT 'default', n.nspname, NULL, a.privilege_type, pg_catalog.pg_get_userbyid(d.defaclrole) "
+         "SELECT 'default', n.nspname, NULL, a.privilege_type, pg_catalog.pg_get_userbyid(d.defaclrole), "
+         "       pg_catalog.pg_get_userbyid(a.grantor) "
          "FROM pg_catalog.pg_default_acl d JOIN pg_catalog.pg_namespace n ON n.oid = d.defaclnamespace "
          "CROSS JOIN LATERAL pg_catalog.aclexplode(d.defaclacl) a "
          "WHERE a.grantee = (SELECT oid FROM r) AND d.defaclobjtype = 'r' "
          "UNION ALL "
-         "SELECT 'database', NULL, d.datname, a.privilege_type, NULL "
+         "SELECT 'database', NULL, d.datname, a.privilege_type, NULL, pg_catalog.pg_get_userbyid(a.grantor) "
          "FROM pg_catalog.pg_database d CROSS JOIN LATERAL pg_catalog.aclexplode(d.datacl) a "
          "WHERE d.datname = pg_catalog.current_database() AND a.grantee = (SELECT oid FROM r) "
          "ORDER BY 1, 2, 3, 4")
@@ -2230,16 +2260,20 @@
   "The REVOKE undoing one grant from [[grants-to-role]]. It names the privilege granted rather than ALL: Postgres
   picks the grantor of a REVOKE by its best-grantor rule, and `REVOKE ALL` can act as a different role than the GRANT
   did and miss it."
-  [user {:keys [kind schema object privilege for_role]}]
-  (case kind
-    "relation" (format "REVOKE %s ON TABLE %s.%s FROM %s" privilege (quote-schema schema) (quote-table object)
-                       (quote-field user))
-    "sequence" (format "REVOKE %s ON SEQUENCE %s.%s FROM %s" privilege (quote-schema schema) (quote-table object)
-                       (quote-field user))
-    "database" (format "REVOKE %s ON DATABASE %s FROM %s" privilege (quote-field object) (quote-field user))
-    "schema"   (format "REVOKE %s ON SCHEMA %s FROM %s" privilege (quote-schema schema) (quote-field user))
-    "default"  (format "ALTER DEFAULT PRIVILEGES FOR ROLE %s IN SCHEMA %s REVOKE %s ON TABLES FROM %s"
-                       (quote-field for_role) (quote-schema schema) privilege (quote-field user))))
+  [user {:keys [kind schema object column privilege for_role]}]
+  ;; every name in double quotes, `*` included, which [[quote-table]] leaves bare
+  (let [quote-always #(str \" (str/replace % "\"" "\"\"") \")]
+    (case kind
+      "relation" (format "REVOKE %s ON TABLE %s.%s FROM %s" privilege (quote-always schema) (quote-always object)
+                         (quote-always user))
+      "column"   (format "REVOKE %s (%s) ON TABLE %s.%s FROM %s" privilege (quote-always column) (quote-always schema)
+                         (quote-always object) (quote-always user))
+      "sequence" (format "REVOKE %s ON SEQUENCE %s.%s FROM %s" privilege (quote-always schema) (quote-always object)
+                         (quote-always user))
+      "database" (format "REVOKE %s ON DATABASE %s FROM %s" privilege (quote-always object) (quote-always user))
+      "schema"   (format "REVOKE %s ON SCHEMA %s FROM %s" privilege (quote-always schema) (quote-always user))
+      "default"  (format "ALTER DEFAULT PRIVILEGES FOR ROLE %s IN SCHEMA %s REVOKE %s ON TABLES FROM %s"
+                         (quote-always for_role) (quote-always schema) privilege (quote-always user)))))
 
 (defn- end-sessions!
   "Ends every session of `user` that this login may end: all of them, since it holds the user's privileges."
@@ -2424,6 +2458,46 @@
        (grant-workspace-read-access-sqls username (into {} (map (juxt identity #(other-owners-in-schema conn %)))
                                                         (set schemas))))
      (constantly nil))))
+
+(defn- column-grants-to-role
+  "Every column privilege `role` holds, as `{:kind \"column\" :schema :object :column :privilege :grantor}` maps for
+  [[revoke-statement]]. A REVOKE on a table reaches only the column privileges the same grantor made."
+  [conn role]
+  (jdbc/query
+   conn
+   [(str "SELECT 'column' AS kind, n.nspname AS schema, c.relname AS object, att.attname AS column, "
+         "       a.privilege_type AS privilege, pg_catalog.pg_get_userbyid(a.grantor) AS grantor "
+         "FROM pg_catalog.pg_attribute att "
+         "JOIN pg_catalog.pg_class c ON c.oid = att.attrelid "
+         "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
+         "CROSS JOIN LATERAL pg_catalog.aclexplode(att.attacl) a "
+         "WHERE a.grantee = (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = ?::text) AND NOT att.attisdropped "
+         "ORDER BY 2, 3, 4, 5")
+    role]))
+
+(defmethod driver/revoke-workspace-read-access! :postgres
+  [_driver database workspace schemas]
+  (let [user      (-> workspace :database_details :user)
+        schemas   (set schemas)
+        grants-in (fn [conn]
+                    (for [grant (concat (grants-to-role conn user) (column-grants-to-role conn user))
+                          :when (contains? schemas (:schema grant))]
+                      grant))]
+    ;; revokes only what the user holds, so a schema already revoked or dropped issues nothing
+    (run-workspace-ddl!
+     database []
+     (fn [conn] (map #(revoke-statement user %) (grants-in conn)))
+     ;; a REVOKE of a grant another role made is a warning, not an error, and leaves the grant; roll back rather than
+     ;; report a schema removed that the user can still read
+     (fn [conn]
+       (when-let [left (seq (grants-in conn))]
+         (throw (ex-info (format (str "Workspace user %s holds privileges that other roles granted, and this login cannot "
+                                      "revoke them, so nothing was revoked. Have each grantor run its statement, then "
+                                      "retry: %s")
+                                 (quote-field user)
+                                 (str/join "; " (map #(str "as " (quote-field (:grantor %)) ": " (revoke-statement user %))
+                                                     left)))
+                         {:status-code 412, :user user})))))))
 
 (defmethod driver/llm-sql-dialect-resource :postgres [_]
   "metabot/prompts/dialects/postgresql.md")

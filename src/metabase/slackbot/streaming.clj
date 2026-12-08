@@ -6,6 +6,7 @@
    [java-time.api :as t]
    [metabase.analytics-interface.core :as analytics]
    [metabase.api.common :as api]
+   [metabase.appearance.core :as appearance]
    [metabase.channel.slack :as channel.slack]
    [metabase.llm.provider :as llm.provider]
    [metabase.metabot.agent.core :as agent]
@@ -256,7 +257,8 @@
       (tru "This conversation has reached its maximum length and can''t continue. Please start a new thread.")
 
       (provider-config-error-codes code)
-      "The AI provider isn't configured correctly. Ask your Metabase admin to check the AI settings."
+      (format "The AI provider isn't configured correctly. Ask your %s admin to check the AI settings."
+              (appearance/application-name))
 
       :else nil)))
 
@@ -500,6 +502,12 @@
            :profile-id            "slackbot"
            :slack-msg-id          (when get-res-slack-msg-id (get-res-slack-msg-id))
            :turn-state            (some-> @memory-atom memory/turn-state)
+           ;; The `<context>` block the turn sent, stored so that the row tells what the model read. Slack
+           ;; does not replay it: every turn sends a full block, and the history comes from the thread.
+           :context-block         (some-> @memory-atom memory/context-block)
+           :full-context?         (some-> @memory-atom memory/context-block-full?)
+           :prompt-fingerprint    (some-> @memory-atom memory/prompt-fingerprint)
+           :prompt-snapshots      (some-> @memory-atom memory/prompt-snapshots)
            :context-window-tokens window
            ;; A thrown error is more authoritative, but the agent loop catches most
            ;; failures internally and emits an `:error` part instead of throwing. Without

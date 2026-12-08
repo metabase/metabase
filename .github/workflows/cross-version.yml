@@ -3,6 +3,11 @@ name: Cross-Version Migration Tests
 on:
   workflow_call:
     inputs:
+      runner-map:
+        description: The caller's runners map. When set, this workflow makes no runner-select request of its own.
+        required: false
+        type: string
+        default: ""
       digest:
         type: string
         required: false
@@ -26,6 +31,14 @@ on:
         default: 3
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: cross-version.yml
+      map: ${{ inputs.runner-map }}
+
   generate-test-matrix:
     if: inputs.source_version == '' && github.repository == 'metabase/metabase'
     runs-on: ${{ vars.SLIM_RUNNER_KEY }}
@@ -40,7 +53,7 @@ jobs:
           echo "::error::inputs.digest is empty and required to test the current commit's Docker image"
           exit 1
 
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           sparse-checkout: |
             release
@@ -72,8 +85,8 @@ jobs:
 
   test:
     name: cross-version test ${{ matrix.source }} → ${{ matrix.target }}
-    needs: generate-test-matrix
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: [generate-test-matrix, runners]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['cross-version - test'] }}
     timeout-minutes: 30
     strategy:
       matrix: ${{ fromJson(needs.generate-test-matrix.outputs.matrix) }}
@@ -93,7 +106,7 @@ jobs:
       GRACE_PERIOD: 3
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
 
       - name: Prepare release scripts
         uses: ./.github/actions/prepare-release-scripts
@@ -209,13 +222,14 @@ jobs:
   # Manual test for workflow_dispatch
   test-manual:
     if: inputs.source_version != ''
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['cross-version - test-manual'] }}
     timeout-minutes: 30
     env:
       GRACE_PERIOD: ${{ inputs.grace_period }}
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
 
       - name: Prepare release scripts
         uses: ./.github/actions/prepare-release-scripts

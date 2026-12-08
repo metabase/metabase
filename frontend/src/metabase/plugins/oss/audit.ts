@@ -1,9 +1,12 @@
 import type { ComponentType, ReactNode } from "react";
 
 import { PluginPlaceholder } from "metabase/plugins/components/PluginPlaceholder";
+import type { IconProps } from "metabase/ui";
 import type Question from "metabase-lib/v1/Question";
 import type {
   Card,
+  Collection,
+  CollectionId,
   Dashboard,
   Database as DatabaseType,
   IconName,
@@ -28,6 +31,19 @@ export interface InsightsMenuItemProps {
   withDivider?: boolean;
 }
 
+export type CollectionInstanceAnalyticsIconProps = Omit<
+  IconProps,
+  "name" | "tooltip"
+> & {
+  collection: Collection;
+  entity: "collection" | "question" | "model" | "dashboard" | "metric";
+};
+
+type UseGetDefaultCollectionId = (
+  sourceCollectionId?: CollectionId | null,
+  options?: { disabled?: boolean },
+) => CollectionId | null;
+
 type AuditPlugin = {
   isEnabled: boolean;
   isAuditDb: (db: DatabaseType) => boolean;
@@ -37,6 +53,8 @@ type AuditPlugin = {
   CollectionExportAnalytics: ComponentType;
   isAiAuditingEnabled: boolean;
   getAiAuditingRoutes: () => ReactNode;
+  CollectionInstanceAnalyticsIcon: ComponentType<CollectionInstanceAnalyticsIconProps>;
+  useGetDefaultCollectionId: UseGetDefaultCollectionId | null;
 };
 
 const getDefaultPluginAudit = (): AuditPlugin => ({
@@ -48,6 +66,8 @@ const getDefaultPluginAudit = (): AuditPlugin => ({
   CollectionExportAnalytics: PluginPlaceholder,
   isAiAuditingEnabled: false,
   getAiAuditingRoutes: () => null,
+  CollectionInstanceAnalyticsIcon: PluginPlaceholder,
+  useGetDefaultCollectionId: null,
 });
 
 export const PLUGIN_AUDIT = definePluginSlot(getDefaultPluginAudit);

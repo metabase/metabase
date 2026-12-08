@@ -16,7 +16,7 @@ import { ConfirmModal } from "metabase/common/components/ConfirmModal";
 import { Link } from "metabase/common/components/Link";
 import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
 import { useMetadataToasts } from "metabase/common/hooks";
-import { PLUGIN_REMOTE_SYNC } from "metabase/plugins";
+import { getCurrentWorktree } from "metabase/common/remote-sync/selectors";
 import { useSelector } from "metabase/redux";
 import { POLLING_INTERVAL } from "metabase/transforms/constants";
 import { isActiveRunStatus } from "metabase/transforms/utils";
@@ -209,7 +209,7 @@ function RunButtonSection({ transform, onScheduled }: RunButtonSectionProps) {
   ] = useDisclosure(false);
   const [dagDirection, setDagDirection] =
     useState<TransformDagDirection | null>(null);
-  const worktree = useSelector(PLUGIN_REMOTE_SYNC.getCurrentWorktree);
+  const worktree = useSelector(getCurrentWorktree);
   const isRunDisabled = transform.can_execute === false;
   const disabledReason = getRunDisabledReason({ worktree });
 
@@ -307,7 +307,7 @@ type RunDisabledReasonOpts = {
 };
 
 function getRunDisabledReason({ worktree }: RunDisabledReasonOpts) {
-  if (worktree != null) {
+  if (worktree != null && !worktree.is_default) {
     return t`Transforms can't be run in a worktree.`;
   }
 }

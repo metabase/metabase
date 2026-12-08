@@ -4,14 +4,22 @@ import { useMemo, useState } from "react";
 import { match } from "ts-pattern";
 import { t } from "ttag";
 
-import { skipToken, useListCollectionItemsQuery } from "metabase/api";
+import {
+  skipToken,
+  useListCollectionItemsQuery,
+  useListCollectionsQuery,
+} from "metabase/api";
+import { OFFICIAL_COLLECTION } from "metabase/common/collections/constants";
+import { DelayedLoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper/DelayedLoadingAndErrorWrapper";
 import { useToast } from "metabase/common/hooks";
+import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
 import {
   Form,
   FormErrorMessage,
   FormProvider,
   FormSubmitButton,
 } from "metabase/forms";
+import { PLUGIN_OFFICIAL_COLLECTIONS } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import {
   getSettings,
@@ -24,18 +32,19 @@ import {
   SETTINGS_CARD_TITLE_PROPS,
   SettingsSection,
 } from "metabase/settings-components";
-import { Button, Divider, Group, Loader, Stack, Text } from "metabase/ui";
+import { Button, Divider, Group, Stack, Text } from "metabase/ui";
 import {
   useCreateLibraryMutation,
   useGetLibraryCollectionQuery,
-  useGetRemoteSyncIsDirtyQuery,
   useListWorktreesQuery,
   useUpdateRemoteSyncSettingsMutation,
 } from "metabase-enterprise/api";
 import type {
+  Collection,
   CollectionItem,
   GetLibraryCollectionResponse,
   ListCollectionItemsRequest,
+  ListCollectionsRequest,
   RemoteSyncTaskId,
 } from "metabase-types/api";
 import { isRemoteSyncUnsyncedDependenciesError } from "metabase-types/guards";
@@ -44,13 +53,14 @@ import {
   trackBranchSwitched,
   trackRemoteSyncSettingsChanged,
 } from "../../analytics";
-import { getIsRemoteSyncReadOnly } from "../../selectors";
 import type { SettingsFormValues } from "../../types";
 import { SyncTaskModal } from "../SyncTaskModal";
 
 import { AutoImportSwitch } from "./AutoImportSwitch";
 import { BranchInput } from "./BranchInput";
 import { MainCollectionList } from "./MainCollectionList";
+import { OfficialCollectionsWarning } from "./OfficialCollectionsWarning";
+import { ProtectMainBranchSwitch } from "./ProtectMainBranchSwitch";
 import { PullChangesButton } from "./PullChangesButton";
 import { SyncTypeRadioGroup } from "./SyncTypeRadioGroup";
 import { TenantCollectionList } from "./TenantCollectionList";
@@ -78,6 +88,15 @@ const TENANT_COLLECTIONS_REQUEST: ListCollectionItemsRequest = {
   models: ["collection"],
 };
 
+const OFFICIAL_COLLECTIONS_REQUEST: ListCollectionsRequest = {
+  "authority-level": OFFICIAL_COLLECTION.type,
+};
+
+const OFFICIAL_TENANT_COLLECTIONS_REQUEST: ListCollectionsRequest = {
+  "authority-level": OFFICIAL_COLLECTION.type,
+  namespace: "shared-tenant-collection",
+};
+
 type SettingsFormProps = {
   triggeredFrom: "admin-settings" | "data-studio";
   onSaved?: () => void;
@@ -87,42 +106,55 @@ type SettingsFormProps = {
 export function SettingsForm(props: SettingsFormProps) {
   const isTenantsEnabled = useSetting("use-tenants");
   const isEnabled = useSetting("remote-sync-enabled");
-  const savedType = useSetting("remote-sync-type");
-  const { isLoading: isLoadingSettings } = useGetAdminSettingsDetailsQuery();
-  const { data: library, isLoading: isLoadingLibrary } =
-    useGetLibraryCollectionQuery();
-  const { data: dirtyState, isLoading: isLoadingDirtyState } =
-    useGetRemoteSyncIsDirtyQuery();
-  const { data: rootItems, isLoading: isLoadingRootItems } =
-    useListCollectionItemsQuery(ROOT_COLLECTIONS_REQUEST);
-  const { data: tenantItems, isLoading: isLoadingTenantItems } =
-    useListCollectionItemsQuery(
-      isTenantsEnabled ? TENANT_COLLECTIONS_REQUEST : skipToken,
-    );
-  const { data: worktrees = [], isLoading: isLoadingWorktrees } =
-    useListWorktreesQuery();
+  const settingsResult = useGetAdminSettingsDetailsQuery();
+  const libraryResult = useGetLibraryCollectionQuery();
+  const rootItemsResult = useListCollectionItemsQuery(ROOT_COLLECTIONS_REQUEST);
+  const tenantItemsResult = useListCollectionItemsQuery(
+    isTenantsEnabled ? TENANT_COLLECTIONS_REQUEST : skipToken,
+  );
+  const worktreesResult = useListWorktreesQuery();
+  const shouldLoadOfficialCollections =
+    props.triggeredFrom === "admin-settings" &&
+    PLUGIN_OFFICIAL_COLLECTIONS.isEnabled;
+  const officialCollectionsResult = useListCollectionsQuery(
+    shouldLoadOfficialCollections ? OFFICIAL_COLLECTIONS_REQUEST : skipToken,
+  );
+  const officialTenantCollectionsResult = useListCollectionsQuery(
+    shouldLoadOfficialCollections && isTenantsEnabled
+      ? OFFICIAL_TENANT_COLLECTIONS_REQUEST
+      : skipToken,
+  );
+  const results = [
+    settingsResult,
+    libraryResult,
+    rootItemsResult,
+    tenantItemsResult,
+    worktreesResult,
+    officialCollectionsResult,
+    officialTenantCollectionsResult,
+  ];
+  const isLoading = results.some((result) => result.isLoading);
+  const error = results.find(
+    (result) => result.data === undefined && result.error !== undefined,
+  )?.error;
 
-  if (
-    isLoadingSettings ||
-    isLoadingLibrary ||
-    isLoadingDirtyState ||
-    isLoadingRootItems ||
-    isLoadingTenantItems ||
-    isLoadingWorktrees
-  ) {
-    return <Loader />;
+  if (isLoading || error !== undefined) {
+    return <DelayedLoadingAndErrorWrapper loading={isLoading} error={error} />;
   }
+
+  const worktrees = worktreesResult.data ?? [];
 
   return (
     <LoadedSettingsForm
       {...props}
-      library={library}
-      hasUnpushedChanges={
-        savedType === "read-write" && dirtyState?.is_dirty !== false
+      library={libraryResult.data}
+      rootCollections={rootItemsResult.data?.data ?? []}
+      tenantCollections={tenantItemsResult.data?.data ?? []}
+      officialCollections={officialCollectionsResult.data ?? []}
+      officialTenantCollections={officialTenantCollectionsResult.data ?? []}
+      hasNonDefaultWorktrees={
+        isEnabled === true && worktrees.some((worktree) => !worktree.is_default)
       }
-      rootCollections={rootItems?.data ?? []}
-      tenantCollections={tenantItems?.data ?? []}
-      hasNonDefaultWorktrees={isEnabled === true && worktrees.length > 0}
     />
   );
 }
@@ -132,8 +164,9 @@ type LoadedSettingsFormProps = {
   library: GetLibraryCollectionResponse | undefined;
   rootCollections: CollectionItem[];
   tenantCollections: CollectionItem[];
+  officialCollections: Collection[];
+  officialTenantCollections: Collection[];
   hasNonDefaultWorktrees: boolean;
-  hasUnpushedChanges: boolean;
   onSaved?: () => void;
   onCancel?: () => void;
 };
@@ -143,8 +176,9 @@ function LoadedSettingsForm({
   library,
   rootCollections,
   tenantCollections,
+  officialCollections,
+  officialTenantCollections,
   hasNonDefaultWorktrees,
-  hasUnpushedChanges,
   onSaved,
   onCancel,
 }: LoadedSettingsFormProps) {
@@ -217,8 +251,9 @@ function LoadedSettingsForm({
               <PageFormBody
                 regularCollections={regularCollections}
                 tenantCollections={tenantCollections}
+                officialCollections={officialCollections}
+                officialTenantCollections={officialTenantCollections}
                 hasNonDefaultWorktrees={hasNonDefaultWorktrees}
-                hasUnpushedChanges={hasUnpushedChanges}
               />
             ))
             .with("data-studio", () => (
@@ -226,7 +261,6 @@ function LoadedSettingsForm({
                 regularCollections={regularCollections}
                 tenantCollections={tenantCollections}
                 hasNonDefaultWorktrees={hasNonDefaultWorktrees}
-                hasUnpushedChanges={hasUnpushedChanges}
                 onCancel={onCancel}
               />
             ))
@@ -253,15 +287,17 @@ function LoadedSettingsForm({
 type PageFormBodyProps = {
   regularCollections: CollectionItem[];
   tenantCollections: CollectionItem[];
+  officialCollections: Collection[];
+  officialTenantCollections: Collection[];
   hasNonDefaultWorktrees: boolean;
-  hasUnpushedChanges: boolean;
 };
 
 function PageFormBody({
   regularCollections,
   tenantCollections,
+  officialCollections,
+  officialTenantCollections,
   hasNonDefaultWorktrees,
-  hasUnpushedChanges,
 }: PageFormBodyProps) {
   const { values } = useFormikContext<SettingsFormValues>();
   const autoImportRate = useSetting("remote-sync-auto-import-rate");
@@ -274,10 +310,7 @@ function PageFormBody({
           titleProps={SETTINGS_CARD_TITLE_PROPS}
           stackProps={SETTINGS_CARD_STACK_PROPS}
         >
-          <SyncTypeRadioGroup
-            hasNonDefaultWorktrees={hasNonDefaultWorktrees}
-            hasUnpushedChanges={hasUnpushedChanges}
-          />
+          <SyncTypeRadioGroup hasNonDefaultWorktrees={hasNonDefaultWorktrees} />
         </SettingsSection>
         <SettingsSection
           title={t`Connect to a repository`}
@@ -286,6 +319,13 @@ function PageFormBody({
         >
           <ConnectionSection />
         </SettingsSection>
+        <OfficialCollectionsWarning
+          syncType={values.type}
+          protectMainBranch={values.protectMainBranch}
+          collectionIds={values.collectionIds}
+          collections={officialCollections}
+          tenantCollections={officialTenantCollections}
+        />
         <CollapsibleSettingsSection
           title={t`Advanced`}
           description={getAdvancedDescription(values, autoImportRate)}
@@ -308,7 +348,6 @@ type ModalFormBodyProps = {
   regularCollections: CollectionItem[];
   tenantCollections: CollectionItem[];
   hasNonDefaultWorktrees: boolean;
-  hasUnpushedChanges: boolean;
   onCancel?: () => void;
 };
 
@@ -316,7 +355,6 @@ function ModalFormBody({
   regularCollections,
   tenantCollections,
   hasNonDefaultWorktrees,
-  hasUnpushedChanges,
   onCancel,
 }: ModalFormBodyProps) {
   return (
@@ -325,7 +363,6 @@ function ModalFormBody({
         <SyncTypeRadioGroup
           label={t`How do you want to sync with git?`}
           hasNonDefaultWorktrees={hasNonDefaultWorktrees}
-          hasUnpushedChanges={hasUnpushedChanges}
         />
         <ConnectionSection />
         <SyncSection
@@ -364,10 +401,15 @@ function SyncSection({
       <BranchInput />
       {match(values.type)
         .with("read-write", () => (
-          <CollectionsSection
-            regularCollections={regularCollections}
-            tenantCollections={tenantCollections}
-          />
+          <>
+            <ProtectMainBranchSwitch />
+            {!values.protectMainBranch && (
+              <CollectionsSection
+                regularCollections={regularCollections}
+                tenantCollections={tenantCollections}
+              />
+            )}
+          </>
         ))
         .with("read-only", () => <AutoImportSwitch />)
         .exhaustive()}
@@ -402,7 +444,7 @@ type ActionsSectionProps = {
 
 function ActionsSection({ hasNonDefaultWorktrees }: ActionsSectionProps) {
   const isEnabled = useSetting("remote-sync-enabled");
-  const isReadOnly = useSelector(getIsRemoteSyncReadOnly);
+  const isReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
 
   if (!isEnabled) {
     return null;

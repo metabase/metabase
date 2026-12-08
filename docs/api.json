@@ -3408,6 +3408,13 @@
             "type" : "string",
             "format" : "date-time"
           },
+          "now" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.now"
+            }, {
+              "type" : "null"
+            } ]
+          },
           "inputs" : {
             "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.inputs"
           },
@@ -4146,6 +4153,13 @@
             "type" : "string",
             "format" : "date-time"
           },
+          "now" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.now"
+            }, {
+              "type" : "null"
+            } ]
+          },
           "inputs" : {
             "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.inputs"
           },
@@ -4419,6 +4433,13 @@
           "name" : {
             "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
           },
+          "now" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.now"
+            }, {
+              "type" : "null"
+            } ]
+          },
           "segment_id" : {
             "$ref" : "#/components/schemas/metabase.lib.schema.id.segment"
           }
@@ -4445,6 +4466,13 @@
           },
           "name" : {
             "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
+          },
+          "now" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.now"
+            }, {
+              "type" : "null"
+            } ]
           },
           "segment_id" : {
             "$ref" : "#/components/schemas/metabase.lib.schema.id.segment"
@@ -13884,7 +13912,7 @@
         "pattern" : "^https?://(\\*\\.)?[a-z0-9-]+(\\.[a-z0-9-]+)*(:\\d+)?(?![\\s\\S])"
       },
       "metabase.data-apps.schema.allowed-hosts" : {
-        "description" : "The origins a data app's sandboxed bundle may fetch.",
+        "description" : "The origins a data app's sandboxed bundle may fetch, `[]` when nil.",
         "type" : "array",
         "items" : {
           "$ref" : "#/components/schemas/metabase.data-apps.schema.allowed-host"
@@ -13993,10 +14021,10 @@
         }, {
           "type" : "null"
         } ],
-        "description" : "A data app's optional summary."
+        "description" : "A data app's optional one-line summary, nil when blank."
       },
       "metabase.data-apps.schema.name" : {
-        "description" : "A data app's name, which people see.",
+        "description" : "value must be a non-blank string.",
         "type" : "string",
         "minLength" : 1
       },
@@ -27469,19 +27497,29 @@
           },
           "key" : {
             "anyOf" : [ {
-              "type" : "string"
+              "$ref" : "#/components/schemas/metabase.lib.schema.visualization..series-order.key"
             }, {
               "type" : "null"
             } ]
           },
           "name" : {
             "anyOf" : [ {
-              "type" : "string"
+              "$ref" : "#/components/schemas/metabase.lib.schema.visualization..series-order.key"
             }, {
               "type" : "null"
             } ]
           }
         }
+      },
+      "metabase.lib.schema.visualization..series-order.key" : {
+        "description" : "The key or name of a series or row of a visualization: the value of its dimension, which may be a number or boolean.",
+        "anyOf" : [ {
+          "type" : "string"
+        }, {
+          "type" : "number"
+        }, {
+          "type" : "boolean"
+        } ]
       },
       "metabase.lib.schema.visualization..table.column" : {
         "description" : "table column",
@@ -28247,9 +28285,13 @@
           },
           "updated_at" : {
             "anyOf" : [ {
-              "description" : "value must be a valid date/time/datetime",
-              "type" : "string",
-              "format" : "date-time"
+              "anyOf" : [ {
+                "description" : "value must be a valid date/time/datetime",
+                "type" : "string",
+                "format" : "date-time"
+              }, {
+                "const" : "updated_at"
+              } ]
             }, {
               "type" : "null"
             } ]
@@ -28365,9 +28407,13 @@
           },
           "updated_at" : {
             "anyOf" : [ {
-              "description" : "value must be a valid date/time/datetime",
-              "type" : "string",
-              "format" : "date-time"
+              "anyOf" : [ {
+                "description" : "value must be a valid date/time/datetime",
+                "type" : "string",
+                "format" : "date-time"
+              }, {
+                "const" : "updated_at"
+              } ]
             }, {
               "type" : "null"
             } ]
@@ -29000,6 +29046,32 @@
                             } ]
                           }
                         },
+                        "additionalProperties" : false
+                      }
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "parameters" : {
+                    "anyOf" : [ {
+                      "type" : "array",
+                      "items" : {
+                        "type" : "object",
+                        "properties" : {
+                          "id" : {
+                            "description" : "value must be a non-blank string.",
+                            "type" : "string",
+                            "minLength" : 1
+                          },
+                          "value" : {
+                            "anyOf" : [ {
+                              "$ref" : "#/components/schemas/metabase.lib.schema.parameter..parameter.value"
+                            }, {
+                              "type" : "null"
+                            } ]
+                          }
+                        },
+                        "required" : [ "id" ],
                         "additionalProperties" : false
                       }
                     }, {
@@ -29645,6 +29717,32 @@
                             } ]
                           }
                         },
+                        "additionalProperties" : false
+                      }
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "parameters" : {
+                    "anyOf" : [ {
+                      "type" : "array",
+                      "items" : {
+                        "type" : "object",
+                        "properties" : {
+                          "id" : {
+                            "description" : "value must be a non-blank string.",
+                            "type" : "string",
+                            "minLength" : 1
+                          },
+                          "value" : {
+                            "anyOf" : [ {
+                              "$ref" : "#/components/schemas/metabase.lib.schema.parameter..parameter.value"
+                            }, {
+                              "type" : "null"
+                            } ]
+                          }
+                        },
+                        "required" : [ "id" ],
                         "additionalProperties" : false
                       }
                     }, {
@@ -30553,6 +30651,9 @@
         "type" : "object",
         "properties" : {
           "contextTokens" : {
+            "type" : "integer"
+          },
+          "elapsedMs" : {
             "type" : "integer"
           },
           "externalId" : {
@@ -47206,7 +47307,8 @@
                           "description" : "value must be a non-blank string.",
                           "type" : "string",
                           "minLength" : 1
-                        }
+                        },
+                        "maxItems" : 10
                       }, {
                         "description" : "value must be a non-blank string.",
                         "type" : "string",
@@ -47224,7 +47326,8 @@
                           "description" : "value must be a non-blank string.",
                           "type" : "string",
                           "minLength" : 1
-                        }
+                        },
+                        "maxItems" : 10
                       }, {
                         "description" : "value must be a non-blank string.",
                         "type" : "string",
@@ -59956,7 +60059,7 @@
       "post" : {
         "operationId" : "post-api-ee-card-test",
         "summary" : "POST /api/ee/card-test",
-        "description" : "Create a card test. Its expectations read the result of the card's query without remapped columns and without the\n  default row limit. Expectation SQL names that result `{{output}}`, spaces inside the braces allowed; any other\n  `{{...}}` is refused.\n\n  A card with a parameter that needs a value and has no default cannot be tested: a test cannot set parameter values.\n  A run is refused when the card's result has two columns of one name, since the run stores the result in a table.\n  On a database that ignores case in column names, two names that differ only in case are one name.\n\n  An input that gives rows must declare every column that the card's query reads from the input's table. A test\n  whose input lacks such a column is refused, naming the table and the columns. The check covers only the columns that\n  the SQL parser places on one table. It skips the tables that Metabase hides, and the columns marked sensitive or\n  retired. A test that it accepts can still fail when it runs. On a database that keeps the case of column names, a\n  declared name that differs from the table's only in case does not match it.\n\n  A test of an archived card is refused.\n\n  A test of a card with no query is refused as one whose query cannot be compiled.",
+        "description" : "Create a card test. Its expectations read the result of the card's query without remapped columns and without the\n  default row limit. Expectation SQL names that result `{{output}}`, spaces inside the braces allowed; any other\n  `{{...}}` is refused.\n\n  A card with a parameter that needs a value and has no default cannot be tested: a test cannot set parameter values.\n  A run is refused when the card's result has two columns of one name, since the run stores the result in a table.\n  On a database that ignores case in column names, two names that differ only in case are one name.\n\n  An input that gives rows must declare every column that the card's query reads from the input's table. A test\n  whose input lacks such a column is refused, naming the table and the columns. The check covers only the columns that\n  the SQL parser places on one table. It skips the tables that Metabase hides, and the columns marked sensitive or\n  retired. A test that it accepts can still fail when it runs. On a database that keeps the case of column names, a\n  declared name that differs from the table's only in case does not match it.\n\n  A test of an archived card is refused.\n\n  A test of a card with no query returns 403 for every user, admins included: native query access is checked on the\n  database of the card's query, and there is none. A test of a card whose query is on the audit database returns 403 for\n  every user, admins included: no one has native query access to the audit database.",
         "parameters" : [ ],
         "responses" : {
           "4XX" : {
@@ -60105,7 +60208,7 @@
       "post" : {
         "operationId" : "post-api-ee-card-test-id-run",
         "summary" : "POST /api/ee/card-test/{id}/run",
-        "description" : "Run a card test. Needs read access to the test, permission to run its card's query, and native query access to the\n  database of that query.\n\n  A card with a parameter that needs a value and has no default cannot be tested: a test cannot set parameter values.\n  A run is refused when the card's result has two columns of one name, since the run stores the result in a table.\n  On a database that ignores case in column names, two names that differ only in case are one name.\n\n  A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation reports what it found,\n  including one that could not be evaluated, which comes back as that expectation's own `:error`.\n\n  Any other status means the run was refused and nothing meaningful ran. A refusal of the test itself carries the\n  `:error-code` naming which refusal it was; a missing test (404), missing permission (403) or missing feature (402)\n  carries none.\n\n  A run of a test whose card is archived is refused. A run of a test of a card with no query is refused as one whose\n  query cannot be compiled.",
+        "description" : "Run a card test. Needs read access to the test, permission to run its card's query, and native query access to the\n  database of that query.\n\n  A card with a parameter that needs a value and has no default cannot be tested: a test cannot set parameter values.\n  A run is refused when the card's result has two columns of one name, since the run stores the result in a table.\n  On a database that ignores case in column names, two names that differ only in case are one name.\n\n  A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation reports what it found,\n  including one that could not be evaluated, which comes back as that expectation's own `:error`.\n\n  Any other status means the run was refused and nothing meaningful ran. A refusal of the test itself carries the\n  `:error-code` naming which refusal it was; a missing test (404), missing permission (403) or missing feature (402)\n  carries none.\n\n  A run of a test whose card is archived is refused. A run of a test of a card with no query returns 403 for every\n  user, admins included: native query access is checked on the database of the card's query, and there is none. A run of\n  a test of a card whose query is on the audit database returns 403 for every user, admins included: no one has native\n  query access to the audit database.",
         "parameters" : [ {
           "in" : "path",
           "name" : "id",
@@ -64719,7 +64822,7 @@
       "post" : {
         "operationId" : "post-api-ee-lint",
         "summary" : "POST /api/ee/lint",
-        "description" : "Lint report of the instance's cards, transforms and segments, for superusers, leaving out archived and\n  Metabase-managed content. Each entry of `results` is one error the query analysis found, with its rule and, when\n  traced, the entity that caused it. Pending analysis runs first. Fails with a 503 when the analysis can't run: a job\n  is disabled or Metabase is in read-only mode.",
+        "description" : "Lint report of the instance's cards, transforms and segments, for superusers, leaving out archived and\n  Metabase-managed content. Each entry of `results` is one error the query analysis found, with its rule and, when\n  traced, the entity that caused it. Pending analysis runs first. With `synced_only`, the report covers only the\n  content remote sync syncs; it fails with a 400 when remote sync is off. Fails with a 503 when the analysis can't\n  run: a job is disabled or Metabase is in read-only mode.",
         "parameters" : [ ],
         "responses" : {
           "4XX" : {
@@ -64735,6 +64838,25 @@
                 "schema" : {
                   "$ref" : "#/components/schemas/metabase-enterprise.lint.api.report"
                 }
+              }
+            }
+          }
+        },
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "anyOf" : [ {
+                  "type" : "object",
+                  "properties" : {
+                    "synced_only" : {
+                      "type" : "boolean"
+                    }
+                  },
+                  "additionalProperties" : false
+                }, {
+                  "type" : "null"
+                } ]
               }
             }
           }
@@ -65524,8 +65646,34 @@
                         "description" : "One persisted message as the client models it.",
                         "type" : "object",
                         "properties" : {
+                          "role" : {
+                            "type" : "string",
+                            "enum" : [ "user", "agent" ]
+                          },
+                          "parts" : {
+                            "type" : "array",
+                            "items" : {
+                              "$ref" : "#/components/schemas/metabase.metabot.schema.client-message-part"
+                            }
+                          },
+                          "elapsedMs" : {
+                            "type" : "integer"
+                          },
+                          "parent_message_id" : {
+                            "anyOf" : [ {
+                              "type" : "string"
+                            }, {
+                              "type" : "null"
+                            } ]
+                          },
+                          "id" : {
+                            "type" : "string"
+                          },
                           "contextTokens" : {
                             "type" : "integer"
+                          },
+                          "status" : {
+                            "$ref" : "#/components/schemas/metabase.metabot.schema.client-message-status"
                           },
                           "created_at" : {
                             "anyOf" : [ {
@@ -65538,29 +65686,6 @@
                           },
                           "externalId" : {
                             "type" : "string"
-                          },
-                          "id" : {
-                            "type" : "string"
-                          },
-                          "parent_message_id" : {
-                            "anyOf" : [ {
-                              "type" : "string"
-                            }, {
-                              "type" : "null"
-                            } ]
-                          },
-                          "parts" : {
-                            "type" : "array",
-                            "items" : {
-                              "$ref" : "#/components/schemas/metabase.metabot.schema.client-message-part"
-                            }
-                          },
-                          "role" : {
-                            "type" : "string",
-                            "enum" : [ "user", "agent" ]
-                          },
-                          "status" : {
-                            "$ref" : "#/components/schemas/metabase.metabot.schema.client-message-status"
                           }
                         },
                         "required" : [ "id", "role", "parts", "status", "parent_message_id", "created_at" ]
@@ -68673,7 +68798,7 @@
       "post" : {
         "operationId" : "post-api-ee-segment-test",
         "summary" : "POST /api/ee/segment-test",
-        "description" : "Create a segment test. Its expectations read the output: the rows of the segment's table that match the segment's\n  filter. Expectation SQL names the output `{{output}}`, spaces inside the braces allowed; any other `{{...}}` is\n  refused. The test needs an input for the segment's table, and one for each table that the filter reads through a\n  foreign key.\n\n  The output has the columns of the segment's table that its input declares. When that input is SQL, the output has\n  every column of the table.\n\n  An input that gives rows must declare every column that the segment's query reads from the input's table: for the\n  segment's table, the output's columns and the filter's; for a table read through a foreign key, every column. A test\n  whose input lacks such a column is refused, naming the table and the columns. The check covers only the columns that\n  the SQL parser places on one table. It skips the tables that Metabase hides, and the columns marked sensitive or\n  retired. A test that it accepts can still fail when it runs. On a database that keeps the case of column names, a\n  declared name that differs from the table's only in case does not match it.\n\n  A test of an archived segment is refused.\n\n  A test of a segment whose definition is empty, cannot be read, names no table, or names a table that no longer\n  exists is refused as one whose query cannot be compiled.",
+        "description" : "Create a segment test. Its expectations read the output: the rows of the segment's table that match the segment's\n  filter. Expectation SQL names the output `{{output}}`, spaces inside the braces allowed; any other `{{...}}` is\n  refused. The test needs an input for the segment's table, and one for each table that the filter reads through a\n  foreign key.\n\n  The output has the columns of the segment's table that its input declares. When that input is SQL, the output has\n  every column of the table.\n\n  An input that gives rows must declare every column that the segment's query reads from the input's table: for the\n  segment's table, the output's columns and the filter's; for a table read through a foreign key, every column. A test\n  whose input lacks such a column is refused, naming the table and the columns. The check covers only the columns that\n  the SQL parser places on one table. It skips the tables that Metabase hides, and the columns marked sensitive or\n  retired. A test that it accepts can still fail when it runs. On a database that keeps the case of column names, a\n  declared name that differs from the table's only in case does not match it.\n\n  A test of an archived segment is refused.\n\n  A test of a segment whose definition is empty or cannot be read returns 403 for every user, admins included: such a\n  definition names no database to check native query access on. A test of a segment on a table of the audit database\n  returns 403 for every user, admins included: no one has native query access to the audit database. A test of a\n  segment whose definition names no table, or a table that no longer exists, is refused as one whose query cannot be\n  compiled.",
         "parameters" : [ ],
         "responses" : {
           "4XX" : {
@@ -68822,7 +68947,7 @@
       "post" : {
         "operationId" : "post-api-ee-segment-test-id-run",
         "summary" : "POST /api/ee/segment-test/{id}/run",
-        "description" : "Run a segment test. Needs read access to the test, permission to run its segment's definition, and native query\n  access to the segment's database. These are checked before any refusal of the test; only an admin has them for a\n  segment whose definition is empty.\n\n  A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation reports what it found,\n  including one that could not be evaluated, which comes back as that expectation's own `:error`.\n\n  Any other status means the run was refused and nothing meaningful ran. A refusal of the test itself carries the\n  `:error-code` naming which refusal it was; a missing test (404), missing permission (403) or missing feature (402)\n  carries none.\n\n  A run of a test whose segment is archived is refused. A run of a test of a segment whose definition is empty,\n  cannot be read, names no table, or names a table that no longer exists is refused as one whose query cannot be\n  compiled.",
+        "description" : "Run a segment test. Needs read access to the test, permission to run its segment's definition, and native query\n  access to the database of that definition. These are checked before any refusal of the test. A definition that is\n  empty or cannot be read names no database, so a run of a test of it returns 403 for every user, admins included. A\n  run of a test of a segment on a table of the audit database returns 403 for every user, admins included: no one has\n  native query access to the audit database.\n\n  A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation reports what it found,\n  including one that could not be evaluated, which comes back as that expectation's own `:error`.\n\n  Any other status means the run was refused and nothing meaningful ran. A refusal of the test itself carries the\n  `:error-code` naming which refusal it was; a missing test (404), missing permission (403) or missing feature (402)\n  carries none.\n\n  A run of a test whose segment is archived is refused. A run of a test of a segment whose definition names no table,\n  or names a table that no longer exists, is refused as one whose query cannot be compiled.",
         "parameters" : [ {
           "in" : "path",
           "name" : "id",
@@ -70011,7 +70136,7 @@
       "post" : {
         "operationId" : "post-api-ee-test-suite-id-run",
         "summary" : "POST /api/ee/test-suite/{id}/run",
-        "description" : "Run the members of a test suite, in order, within the request, and record the run.\n\n  Each member runs as its own run endpoint would run it, under the same permission rule, and reports its `status`:\n  `passed` or `failed` with its `result`; `refused` with the `error` its run endpoint would have returned; `error`\n  when loading the test's subject or checking the caller's permission threw, or the run threw an exception that is not\n  a refusal; `forbidden` when the caller may not run it (with no name when the caller cannot read it); `missing` when\n  this instance has no such test, or the thing the test tests is gone.\n\n  The suite's `status` is `timeout` when the server timed the run out while it ran, because its heartbeat stopped;\n  otherwise `passed` when every member passed, and `failed` when not.",
+        "description" : "Run the members of a test suite, in order, within the request, and record the run.\n\n  Each member runs as its own run endpoint would run it, under the same permission rule, and reports its `status`:\n  `passed` or `failed` with its `result`; `refused` with the `error` its run endpoint would have returned; `error`\n  when loading the test's subject or checking the caller's permission threw, or the run threw an exception that is not\n  a refusal; `forbidden` when the caller may not run it (with no name when the caller cannot read it); `missing` when\n  this instance has no such test, or the thing the test tests is gone. One exception: a member whose card has no\n  query, or whose segment's definition is empty or cannot be read, is `refused` as one whose query cannot be compiled,\n  where its run endpoint returns 403.\n\n  The suite's `status` is `timeout` when the server timed the run out while it ran, because its heartbeat stopped;\n  otherwise `passed` when every member passed, and `failed` when not.",
         "parameters" : [ {
           "in" : "path",
           "name" : "id",
@@ -70273,7 +70398,7 @@
       "post" : {
         "operationId" : "post-api-ee-transform-test-id-run",
         "summary" : "POST /api/ee/transform-test/{id}/run",
-        "description" : "Run a transform test. Needs read access to the test and its transform, and native query access to the transform's\n  source database: a test's inputs and expectations are SQL run on that database.\n\n  A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation\n  reports what it found — including one that could not be evaluated, which comes back as that\n  expectation's own `:error` rather than discarding the answers of the others.\n\n  Any other status means the run was refused and nothing meaningful ran; the body then carries the `:error-code`\n  naming which refusal it was, as [[refusing]] describes.",
+        "description" : "Run a transform test. Needs read access to the test and its transform, and native query access to the transform's\n  source database: a test's inputs and expectations are SQL run on that database.\n\n  A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation\n  reports what it found — including one that could not be evaluated, which comes back as that\n  expectation's own `:error` rather than discarding the answers of the others.\n\n  Any other status means the run was refused and nothing meaningful ran. A refusal of the test itself carries the\n  `:error-code` naming which refusal it was, as [[refusing]] describes; a missing test (404), missing permission (403)\n  or missing feature (402) carries none.",
         "parameters" : [ {
           "in" : "path",
           "name" : "id",
@@ -71075,7 +71200,7 @@
       "post" : {
         "operationId" : "post-api-ee-workspace-manager",
         "summary" : "POST /api/ee/workspace-manager",
-        "description" : "Create a new Workspace attached to the given databases (each must be eligible\n   for workspaces) and provision it (blocking). A failed provisioning is an error,\n   never a 200: the database's status code, or 500, with `message` and\n   `cleanup_required`, true when the workspace was kept and must be deleted to\n   finish the teardown.\n\n   Send an `Idempotency-Key` header to make the request safe to retry. The key must be\n   1 to 255 characters, not blank, with no leading or trailing whitespace; otherwise\n   400. Keys are compared exactly, letter case included. When the current user\n   already has a workspace with that key, nothing is provisioned. The response is\n   that workspace (200); 409 with error code `workspace_busy` while a create or\n   delete of that workspace is still running; or 500 with `workspace_id` and `cleanup_required` when\n   that workspace has no databases or one that is not `provisioned`: its create\n   failed or stopped, or a later delete failed. Delete the workspace, then create\n   again with a new key. A create that failed and deleted its workspace frees its\n   key. The body of a retry is not compared with the original, so send a key again\n   only to retry the same intended workspace.",
+        "description" : "Create a new Workspace attached to the given databases (each must be eligible\n   for workspaces) and provision it (blocking). A failed provisioning is an error,\n   never a 200: the database's status code, or 500, with `message` and\n   `cleanup_required`, true when the workspace was kept and must be deleted to\n   finish the teardown.\n\n   Send an `Idempotency-Key` header to make the request safe to retry. The key must be\n   1 to 255 characters, not blank, with no leading or trailing whitespace; otherwise\n   400. Keys are compared exactly, letter case included. When the current user\n   already has a workspace with that key, nothing is provisioned. The response is\n   that workspace (200); 409 with error code `workspace_busy` while a create or\n   delete of that workspace is still running; or 500 with `workspace_id` and `cleanup_required` when\n   that workspace has no databases or one that is not `provisioned`: its create\n   failed or stopped, or a later delete failed. Delete the workspace, then create\n   again with a new key. A create that failed and deleted its workspace frees its\n   key. The body of a retry is not compared with the original, so send a key again\n   only to retry the same intended workspace.\n\n   A body with `input_schemas` is a 400: create grants every schema with synced\n   tables, and `POST /:id/schemas` narrows the workspace after it.",
         "parameters" : [ ],
         "responses" : {
           "4XX" : {
@@ -71644,6 +71769,182 @@
               "schema" : {
                 "type" : "object",
                 "properties" : { },
+                "additionalProperties" : false
+              }
+            }
+          }
+        },
+        "tags" : [ "/api/ee/workspace-manager" ]
+      }
+    },
+    "/api/ee/workspace-manager/{id}/schemas" : {
+      "post" : {
+        "operationId" : "post-api-ee-workspace-manager-id-schemas",
+        "summary" : "POST /api/ee/workspace-manager/{id}/schemas",
+        "description" : "Add the schemas `add` to the input schemas of the workspace's database `database_id`, and remove the schemas\n  `remove` (blocking). The workspace user gets read access on each schema added and loses it on each schema removed.\n  The response is the workspace with the new `input_schemas`, and `GET /:id/config` reflects them.\n\n  An added schema must have tables that Metabase has synced from the database, as at create, and must not be a\n  workspace output schema (`mb__isolation_*`). A schema created since the last sync needs a sync first\n  (`POST /api/database/:id/sync_schema`), and an empty schema cannot be added. Each schema in `add` is granted, and\n  each in `remove` revoked, also when `input_schemas` already says so, so a repeat does no harm. A repeat of a remove\n  that was applied is a 400 once its schema has no synced tables.\n\n  The request takes no query parameters, and its body no key but `database_id`, `add` and `remove`. There is no dry\n  run: a request that asks for one, in any spelling, is a 400 and changes nothing.\n\n  Refusals:\n  - 400 for any of these:\n    - the database is a router or a destination of database routing;\n    - an add, when the database is no longer eligible for workspaces (with only the `database-enable-workspaces`\n      setting off, a remove still works);\n    - a schema in both lists;\n    - an added schema that the warehouse may resolve to a workspace output schema, or that has no synced tables;\n    - a removed schema that `input_schemas` does not name and that has no synced tables, such as a misspelled name;\n    - a removed schema that the warehouse may resolve to the workspace's output schema;\n    - a change that leaves no schema on a driver with schemas;\n    - a query parameter, or a body key other than the three above;\n    - a remove on a driver that cannot remove input schemas.\n  - 404 when the workspace does not exist or does not have the database, also when a delete removed the workspace\n    during the change.\n  - 409 `workspace_busy` while a create or delete is running on any database of the workspace, by the rule DELETE\n    uses, or while another change of this database is running.\n  - 409 `workspace_database_not_provisioned` when the database is in any other status but `provisioned`, a row that\n    a crashed create left behind included.\n  - On ClickHouse, for a request with a `remove`: 409 `workspace_schema_in_use`, with the views under `views`, while\n    the workspace's output database holds any materialized view. An ordinary materialized view runs inside INSERTs\n    into its source table, and a refreshable one on its schedule; either may read a schema to remove through a join\n    or a subquery. Only the workspace user, logged in with the workspace's config file, or a warehouse administrator\n    can drop the views. When the views were there before the revoke, nothing is revoked; when one was made during it,\n    the grants the revoke took are granted back first, and a failure of that grant-back is a 500 that lists what it\n    could not restore. A materialized view outside the output database, made by an administrator with the workspace\n    user as definer, is not checked.\n  - 409 with a plain-text body when a statement waits 30 s for a lock that another session holds: on Postgres and SQL\n    Server, from the revoke or the grant. When it comes from a grant, the revoke before it stays. On Postgres the\n    timed-out revoke or grant is rolled back. On SQL Server only the statement that timed out failed: the other\n    revokes or grants ran and stay, so after a grant's timeout the workspace user may read added schemas that\n    `input_schemas` does not list until a repeat succeeds.\n  - 412 when the workspace user can still read a removed schema after the revoke. On Postgres and SQL Server the\n    message names each grantor and the statement it must run; on Redshift it lists the statements, and on ClickHouse\n    the grants. On SQL Server it also reports, and does not revoke, CONTROL on the whole database and CONTROL or\n    IMPERSONATE on a database user or role. On Postgres the whole revoke is rolled back; on the other engines the\n    schema's own grants are already revoked. Either way `input_schemas` still names the schema: revoke what the message\n    names and repeat the request, or send the schema in `add` to keep it.\n\n  A request that fails leaves `input_schemas` unchanged, except that when the revoke succeeds and a grant then fails,\n  `input_schemas` drops the removed schemas, unless that would leave none. The warehouse may already have revoked or\n  granted part of the change: a failed revoke on Redshift, ClickHouse or SQL Server keeps the revokes that ran. On\n  ClickHouse, a remove that stopped between its revoke and its grant-back can leave INSERTs into the source tables of\n  the workspace's definer views failing; an add of the schema restores them. Repeat the request once the cause is\n  fixed: that brings the workspace user's access back in line with `input_schemas`. First read the workspace, and\n  leave out the removes that `input_schemas` no longer names, unless their schemas still have synced tables.\n\n  A remove guarantees that no permission granted to the workspace user itself reads the schema. It does not take away\n  what the user reads through PUBLIC, through a role it is a member of, through a server-level permission of its login\n  (SQL Server), through an object it owns, or through a view or routine in a schema it keeps; grant does not police\n  those either. Nor does it take away a permission that lets the user give itself access, such as ALTER on a role or\n  on the database on SQL Server. Catalog metadata stays readable, such as a table's size and live row count on\n  Postgres.",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "minimum" : 1
+          },
+          "description" : "value must be an integer greater than zero."
+        } ],
+        "responses" : {
+          "4XX" : {
+            "description" : "Client error response"
+          },
+          "5XX" : {
+            "description" : "Server error response"
+          },
+          "2XX" : {
+            "description" : "Successful response",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "type" : "object",
+                  "properties" : {
+                    "created_at" : {
+                      "anyOf" : [ {
+                        "type" : "string",
+                        "format" : "date-time"
+                      }, {
+                        "type" : "string"
+                      } ]
+                    },
+                    "creator" : {
+                      "anyOf" : [ {
+                        "type" : "object",
+                        "properties" : {
+                          "common_name" : {
+                            "anyOf" : [ {
+                              "type" : "string"
+                            }, {
+                              "type" : "null"
+                            } ]
+                          },
+                          "email" : {
+                            "description" : "value must be a non-blank string.",
+                            "type" : "string",
+                            "minLength" : 1
+                          },
+                          "first_name" : {
+                            "anyOf" : [ {
+                              "type" : "string"
+                            }, {
+                              "type" : "null"
+                            } ]
+                          },
+                          "id" : {
+                            "description" : "value must be an integer greater than zero.",
+                            "type" : "integer",
+                            "minimum" : 1
+                          },
+                          "last_name" : {
+                            "anyOf" : [ {
+                              "type" : "string"
+                            }, {
+                              "type" : "null"
+                            } ]
+                          }
+                        },
+                        "required" : [ "id", "first_name", "last_name", "email" ],
+                        "additionalProperties" : false
+                      }, {
+                        "type" : "null"
+                      } ]
+                    },
+                    "databases" : {
+                      "type" : "array",
+                      "items" : {
+                        "type" : "object",
+                        "properties" : {
+                          "database" : {
+                            "anyOf" : [ {
+                              "type" : "object",
+                              "properties" : { }
+                            }, {
+                              "type" : "null"
+                            } ]
+                          },
+                          "database_id" : {
+                            "$ref" : "#/components/schemas/metabase.lib.schema.id.database"
+                          },
+                          "input_schemas" : {
+                            "type" : "array",
+                            "items" : {
+                              "description" : "value must be a non-blank string.",
+                              "type" : "string",
+                              "minLength" : 1
+                            }
+                          },
+                          "output_namespace" : {
+                            "type" : "string"
+                          },
+                          "status" : {
+                            "type" : "string",
+                            "enum" : [ "unprovisioned", "provisioning", "provisioned", "deprovisioning", "teardown_failed", "never_started" ]
+                          }
+                        },
+                        "required" : [ "database_id", "input_schemas", "output_namespace", "status" ],
+                        "additionalProperties" : false
+                      }
+                    },
+                    "id" : {
+                      "description" : "value must be an integer greater than zero.",
+                      "type" : "integer",
+                      "minimum" : 1
+                    },
+                    "name" : {
+                      "description" : "value must be a non-blank string.",
+                      "type" : "string",
+                      "minLength" : 1
+                    },
+                    "updated_at" : {
+                      "anyOf" : [ {
+                        "type" : "string",
+                        "format" : "date-time"
+                      }, {
+                        "type" : "string"
+                      } ]
+                    }
+                  },
+                  "required" : [ "id", "name", "creator", "created_at", "updated_at" ],
+                  "additionalProperties" : false
+                }
+              }
+            }
+          }
+        },
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "type" : "object",
+                "properties" : {
+                  "add" : {
+                    "type" : "array",
+                    "items" : {
+                      "description" : "value must be a non-blank string.",
+                      "type" : "string",
+                      "minLength" : 1
+                    }
+                  },
+                  "database_id" : {
+                    "$ref" : "#/components/schemas/metabase.lib.schema.id.database"
+                  },
+                  "remove" : {
+                    "type" : "array",
+                    "items" : {
+                      "description" : "value must be a non-blank string.",
+                      "type" : "string",
+                      "minLength" : 1
+                    }
+                  }
+                },
+                "required" : [ "database_id" ],
                 "additionalProperties" : false
               }
             }
@@ -80760,7 +81061,7 @@
       "post" : {
         "operationId" : "post-api-notification-unsubscribe-undo",
         "summary" : "POST /api/notification/unsubscribe/undo",
-        "description" : "Allow non-users to undo an unsubscribe from notifications, with the hash given through email.",
+        "description" : "Restore a notification recipient using the token returned by a successful unsubscribe.",
         "parameters" : [ ],
         "responses" : {
           "2XX" : {
@@ -80779,19 +81080,11 @@
               "schema" : {
                 "type" : "object",
                 "properties" : {
-                  "email" : {
+                  "undo_token" : {
                     "type" : "string"
-                  },
-                  "hash" : {
-                    "type" : "string"
-                  },
-                  "notification-handler-id" : {
-                    "description" : "value must be an integer greater than zero.",
-                    "type" : "integer",
-                    "minimum" : 1
                   }
                 },
-                "required" : [ "notification-handler-id", "email", "hash" ],
+                "required" : [ "undo_token" ],
                 "additionalProperties" : false
               }
             }
@@ -85821,7 +86114,7 @@
       "post" : {
         "operationId" : "post-api-pulse-unsubscribe-undo",
         "summary" : "POST /api/pulse/unsubscribe/undo",
-        "description" : "Allow non-users to undo an unsubscribe from pulses/subscriptions, with the hash given through email.",
+        "description" : "Restore a pulse recipient using the token returned by a successful unsubscribe.",
         "parameters" : [ ],
         "responses" : {
           "2XX" : {
@@ -85840,19 +86133,11 @@
               "schema" : {
                 "type" : "object",
                 "properties" : {
-                  "email" : {
+                  "undo_token" : {
                     "type" : "string"
-                  },
-                  "hash" : {
-                    "type" : "string"
-                  },
-                  "pulse-id" : {
-                    "description" : "value must be an integer greater than zero.",
-                    "type" : "integer",
-                    "minimum" : 1
                   }
                 },
-                "required" : [ "pulse-id", "email", "hash" ],
+                "required" : [ "undo_token" ],
                 "additionalProperties" : false
               }
             }

@@ -13,6 +13,7 @@
    [metabase.llm.settings :as llm.settings]
    [metabase.llm.test-util :as llm.tu]
    [metabase.metabot.agent.core :as agent]
+   [metabase.metabot.agent.prompt-fingerprint :as prompt-fingerprint]
    [metabase.metabot.ai :as metabot.ai]
    [metabase.metabot.api :as api]
    [metabase.metabot.config :as metabot.config]
@@ -26,6 +27,8 @@
    [metabase.metabot.self.openrouter :as openrouter]
    [metabase.metabot.settings :as metabot.settings]
    [metabase.metabot.test-util :as mut]
+   [metabase.permissions.core :as perms]
+   [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.premium-features.core :as premium-features]
    [metabase.search.test-util :as search.tu]
    [metabase.server.streaming-response :as sr]
@@ -241,6 +244,56 @@
                 (is (false? (offered? joined))))
               (testing "a Slack thread does not"
                 (is (false? (offered? thread)))))))))))
+
+(deftest agent-streaming-sql-editor-request-follows-native-query-permission-test
+  (mt/with-temp [:model/Database {other-db :id} {:engine :h2}]
+    (mt/with-no-data-perms-for-all-users!
+      (doseq [db-id [(mt/id) other-db]]
+        (perms/set-database-permission! (perms-group/all-users) db-id :perms/view-data :unrestricted)
+        (perms/set-database-permission! (perms-group/all-users) db-id :perms/create-queries :query-builder))
+      (mt/with-temporary-setting-values [llm.settings/llm-providers           llm.tu/default-connections
+                                         metabot.settings/llm-metabot-provider test-provider]
+        (binding [scope/*current-user-metabot-permissions* scope/all-yes-permissions]
+          (mt/with-model-cleanup [:model/MetabotMessage [:model/MetabotConversation :created_at]]
+            (let [ask! (fn []
+                         (let [requests (atom [])
+                               response (mt/with-dynamic-fn-redefs
+                                          [openrouter/openrouter
+                                           (fn [request]
+                                             (mut/mock-llm-response
+                                              (if (= 1 (count (swap! requests conj request)))
+                                                [{:type      :tool-input
+                                                  :id        "t1"
+                                                  :function  "create_sql_query"
+                                                  :arguments {:database_id (mt/id)
+                                                              :sql_query   "SELECT 1"
+                                                              :title       "SQL editor"}}]
+                                                [{:type :text :text "Done."}])))
+                                           conversation-title/ensure-title!
+                                           (constantly {:status :ready, :title "SQL editor"})]
+                                          (mt/user-http-request :rasta :post 202 "metabot/agent-streaming"
+                                                                {:message         "Open the SQL editor"
+                                                                 :context         {:capabilities ["permission:save_questions"
+                                                                                                  "permission:write_sql_queries"]}
+                                                                 :conversation_id (str (random-uuid))
+                                                                 :state           {}}))]
+                           {:sql-tool-offered? (contains? (set (map :tool-name (:tools (first @requests))))
+                                                          "create_sql_query")
+                            :sql-query-sent?   (str/includes? response "mbql.stage/native")}))]
+              (testing "a user who may not write SQL on any database is offered no SQL tool and sent no SQL query"
+                (let [{:keys [sql-tool-offered? sql-query-sent?]} (ask!)]
+                  (is (false? sql-tool-offered?))
+                  (is (false? sql-query-sent?))))
+              (testing "a user who may write SQL only on another database is sent no SQL query for this one"
+                (perms/set-database-permission! (perms-group/all-users) other-db
+                                                :perms/create-queries :query-builder-and-native)
+                (let [{:keys [sql-tool-offered? sql-query-sent?]} (ask!)]
+                  (is (true? sql-tool-offered?) "native permission on another database keeps the SQL tools")
+                  (is (false? sql-query-sent?))))
+              (testing "a user who may write SQL on this database is sent the SQL query"
+                (perms/set-database-permission! (perms-group/all-users) (mt/id)
+                                                :perms/create-queries :query-builder-and-native)
+                (is (true? (:sql-query-sent? (ask!))))))))))))
 
 (deftest native-agent-streaming-context-overflow-error-test
   (testing "an OpenRouter 400 for a request over the window streams the \"full\" copy and error code"
@@ -605,6 +658,12 @@
                  "finalize-assistant-turn! was called even though the client disconnected")
              (is (false? (:finished? stored-kwargs))
                  "the finalized turn is marked :finished? false — the cancel was detected")
+             (is (=? {:prompt-template          "internal.selmer"
+                      :prompt-template-hash     #"[0-9a-f]{64}"
+                      :custom-instructions-hash nil
+                      :tools-hash               #"[0-9a-f]{64}"}
+                     (:prompt-fingerprint stored-kwargs))
+                 "the aborted turn stores its prompt fingerprint")
              (is (= 2 (count (t2/select :model/MetabotMessage
                                         :conversation_id conversation-id)))
                  "start-turn! inserted exactly user + placeholder; no extra row from finalize"))))))))
@@ -764,6 +823,8 @@
                     "finalize-assistant-turn! is called from the finally even when setup threw")
                 (is (true? (:finished? @stored-kwargs))
                     "a thrown turn is :finished? true — `finished=false` is reserved for client aborts")
+                (is (nil? (:prompt-fingerprint @stored-kwargs))
+                    "a turn that failed before the agent built its prompt has no prompt fingerprint")
                 (is (=? {:message #"(?i)agent setup exploded"
                          :type    "clojure.lang.ExceptionInfo"
                          :data    {:status 503 :provider :test}}
@@ -1935,3 +1996,74 @@
         (is (not (preloaded? (llm-request-for! "embedding_next"
                                                {"x-metabase-client" "embedding-iframe-full-app"}
                                                {:user_is_viewing [native-item]}))))))))
+
+;;; ------------------------------------------- Prompt fingerprint -------------------------------------------
+
+(def ^:private fingerprint-columns
+  [:prompt_template :prompt_template_hash :custom_instructions_hash :tools_hash])
+
+(defn- fingerprint-rows
+  "The role, deletion and prompt fingerprint columns of the conversation's messages, oldest first."
+  [conversation-id]
+  (t2/select (into [:model/MetabotMessage :id :role :deleted_at :error :finished] fingerprint-columns)
+             :conversation_id conversation-id
+             {:order-by [[:created_at :asc] [:id :asc]]}))
+
+(deftest agent-streaming-stores-prompt-fingerprint-test
+  (testing "a finished web chat turn holds the four fingerprint values on its assistant row"
+    (mt/with-premium-features #{:ai-controls}
+      (mt/with-temporary-setting-values [metabot-chat-system-prompt "Answer in French."]
+        (with-mock-streaming-provider!
+          (fn []
+            (let [conversation-id (str (random-uuid))]
+              (mt/user-http-request :rasta :post 202 "metabot/agent-streaming"
+                                    (agent-request conversation-id "hello"))
+              (let [[user assistant] (fingerprint-rows conversation-id)]
+                (is (=? {:role                     :assistant
+                         :prompt_template          "internal.selmer"
+                         :prompt_template_hash     #"[0-9a-f]{64}"
+                         :custom_instructions_hash (prompt-fingerprint/sha256-hex "Answer in French.")
+                         :tools_hash               #"[0-9a-f]{64}"}
+                        assistant))
+                (testing "the user row holds NULL"
+                  (is (= :user (:role user)))
+                  (is (= {} (u/remove-nils (select-keys user fingerprint-columns)))))))))))))
+
+(deftest agent-streaming-failed-setup-stores-no-prompt-fingerprint-test
+  (testing "a turn that fails before the agent is initialized stores NULL, and the row still records the failure"
+    (with-mock-streaming-provider!
+      (fn []
+        (let [conversation-id (str (random-uuid))
+              calls           (atom 0)]
+          (mt/with-dynamic-fn-redefs [agent/init-agent (fn [_]
+                                                         (swap! calls inc)
+                                                         (throw (ex-info "profile store down" {})))]
+            (mt/with-log-level [metabase.metabot.agent.core :fatal]
+              (mt/user-http-request :rasta :post 202 "metabot/agent-streaming"
+                                    (agent-request conversation-id "hello"))))
+          (is (= 1 @calls))
+          (let [[_user assistant] (fingerprint-rows conversation-id)]
+            (is (= {} (u/remove-nils (select-keys assistant fingerprint-columns))))
+            (is (true? (:finished assistant)))
+            (is (some? (:error assistant)))))))))
+
+(deftest agent-streaming-retry-stores-the-new-prompt-fingerprint-test
+  (testing "a retry writes the fingerprint of the new turn on the new assistant row"
+    (mt/with-premium-features #{:ai-controls}
+      (with-mock-streaming-provider!
+        (fn []
+          (let [conversation-id (str (random-uuid))
+                first-response  (mt/with-temporary-setting-values [metabot-chat-system-prompt "Answer in French."]
+                                  (mt/user-http-request :rasta :post 202 "metabot/agent-streaming"
+                                                        (agent-request conversation-id "hello")))]
+            (mt/with-temporary-setting-values [metabot-chat-system-prompt "Answer in Czech."]
+              (mt/user-http-request :rasta :post 202 "metabot/agent-streaming"
+                                    (agent-request conversation-id "hello"
+                                                   :retry_message_id (streamed-user-message-id first-response))))
+            (let [[superseded retried] (filter #(= :assistant (:role %)) (fingerprint-rows conversation-id))]
+              (is (some? (:deleted_at superseded)))
+              (is (nil? (:deleted_at retried)))
+              (is (= (prompt-fingerprint/sha256-hex "Answer in French.") (:custom_instructions_hash superseded)))
+              (is (= (prompt-fingerprint/sha256-hex "Answer in Czech.") (:custom_instructions_hash retried)))
+              (is (= (select-keys superseded [:prompt_template :prompt_template_hash :tools_hash])
+                     (select-keys retried [:prompt_template :prompt_template_hash :tools_hash]))))))))))

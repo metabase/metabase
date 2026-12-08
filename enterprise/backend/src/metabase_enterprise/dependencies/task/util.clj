@@ -13,6 +13,7 @@
    [metabase.app-db.core :as mdb]
    [metabase.lib-be.core :as lib-be]
    [metabase.task.core :as task]
+   [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -139,13 +140,14 @@
   [:enum :worked :idle :disabled])
 
 (mu/defn run-batch-in-place! :- ::batch-outcome
-  "Run a batch of `job` now on [[deps.settings/dependency-job-threads]] threads, under the lock its scheduled runs
-  take."
-  [job :- Job]
+  "Run a batch of `job` with `opts` now on [[deps.settings/dependency-job-threads]] threads, under the lock its
+  scheduled runs take."
+  [job  :- Job
+   opts :- ::dependencies.schema/job-opts]
   (if (enabled? job)
     ;; a caller's metadata provider cache would still hold entities as they were before an earlier batch rewrote them
     (if (some? (lib-be/with-existing-metadata-provider-cache nil
-                 (run-batch-locked! job {:threads (deps.settings/dependency-job-threads)})))
+                 (run-batch-locked! job (merge {:threads (deps.settings/dependency-job-threads)} opts))))
       :worked
       :idle)
     :disabled))
@@ -159,11 +161,11 @@
   each in a row finds nothing to do, so neither work one leaves for a later one nor a write made meanwhile is left
   pending, until one is disabled, or until [[drain-millis]] passed."
   [run-batches :- [:sequential [:fn {:error/message "a function"} ifn?]]]
-  (let [deadline (+ (System/currentTimeMillis) drain-millis)]
+  (let [deadline (u/deadline-in drain-millis)]
     (loop [job 0, idle 0]
       (cond
-        (= idle (count run-batches))            :drained
-        (> (System/currentTimeMillis) deadline) :limited
+        (= idle (count run-batches))  :drained
+        (u/deadline-passed? deadline) :limited
         :else (case ((nth run-batches job))
                 :worked   (recur job 0)
                 :idle     (recur (rem (inc job) (count run-batches)) (inc idle))

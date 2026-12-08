@@ -65,9 +65,10 @@ export const MetabotConversationHistory = ({
           </ActionIcon>
         </Tooltip>
       </Menu.Target>
-      <Menu.Dropdown>
+      <Menu.Dropdown px={0}>
         <Box
           mah="20rem"
+          px="md"
           style={{ overflowY: "auto" }}
           data-testid="metabot-conversation-history-list"
         >
@@ -130,6 +131,7 @@ const HistoryItem = ({
     <Menu.Item
       aria-current={isActive || undefined}
       className={isActive ? S.activeItem : undefined}
+      styles={{ itemLabel: { minWidth: 0 } }}
       onClick={() => onSelect(conversation.conversation_id)}
       leftSection={<Icon c="text-secondary" name="message_circle" size={16} />}
     >

@@ -225,13 +225,8 @@ function getSidebar(
   }
 
   if (datasetEditorTab === "metadata") {
-    if (isQueryError || !props.rawSeries) {
+    if (!props.rawSeries) {
       return null;
-    }
-
-    if (!focusedField) {
-      // Returning a div, so the sidebar is visible while the data is loading.
-      return <div />;
     }
 
     return (
@@ -358,10 +353,13 @@ const DatasetEditorInnerView = (props: DatasetEditorInnerProps) => {
     );
   }, [rawSeries, datasetEditorTab, question]);
 
+  const isQueryFailed = Boolean(result?.error) || result?.status === "failed";
+
   const isShowingListViewConfig =
     isShowingListViewConfiguration &&
     question.display() === "list" &&
-    rawSeries?.[0]?.data != null;
+    rawSeries?.[0]?.data != null &&
+    !isQueryFailed;
 
   const isDirty = isModelQueryDirty || isMetadataDirty;
 
@@ -664,7 +662,7 @@ const DatasetEditorInnerView = (props: DatasetEditorInnerProps) => {
       onUpdateModelSettings: (settings) => {
         const nextQuestion = question.setDisplay(settings.display);
         const nextSettings =
-          settings.display === "list" && rawSeries != null
+          settings.display === "list" && rawSeries != null && !isQueryFailed
             ? getComputedVisualizationSettings(
                 getTempRawSeries(rawSeries, settings.display),
               ) || question.settings()

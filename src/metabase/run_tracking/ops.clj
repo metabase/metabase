@@ -3,6 +3,7 @@
   (:require
    [metabase.analytics-interface.core :as analytics]
    [metabase.run-tracking.db :as run-tracking.db]
+   [metabase.util :as u]
    [toucan2.core :as t2])
   (:import
    (java.time OffsetDateTime)))
@@ -69,7 +70,7 @@
     `(row's :latency-column + :timeout-ms)` the reap was detected (see [[detection-latency-ms]])."
   [{:keys [model active set-terminal! stale]
     {:keys [total-metric latency-metric tags latency-column timeout-ms]} :metrics}]
-  (let [detected-at-ms (System/currentTimeMillis)
+  (let [detected-at-ms (u/now-epoch-ms)
         reaped         (reap-rows! {:model model :active active :set-terminal! set-terminal! :stale stale})]
     (when (seq reaped)
       (when total-metric

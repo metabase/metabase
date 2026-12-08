@@ -11,24 +11,25 @@ interface SetupLibraryEndpointsOpts {
   library?: Partial<CollectionItem>;
 }
 
+function createLibraryItem(library?: Partial<CollectionItem>) {
+  return createMockCollectionItem({
+    id: 6464,
+    name: "Library",
+    type: "library",
+    model: "collection",
+    location: "/",
+    here: ["collection"],
+    below: ["dataset", "metric"],
+    ...library,
+  });
+}
+
 export const setupLibraryEndpoints = ({
   hasLibrary = false,
   library,
 }: SetupLibraryEndpointsOpts = {}) => {
   if (hasLibrary) {
-    fetchMock.get(
-      "path:/api/ee/library",
-      createMockCollectionItem({
-        id: 6464,
-        name: "Library",
-        type: "library",
-        model: "collection",
-        location: "/",
-        here: ["collection"],
-        below: ["dataset", "metric"],
-        ...library,
-      }),
-    );
+    fetchMock.get("path:/api/ee/library", createLibraryItem(library));
   } else {
     // yep, a 200 with a not found message
     fetchMock.get("path:/api/ee/library", {
@@ -58,6 +59,38 @@ export function setupLibrarySearchEndpoint(searchResults: SearchResult[]) {
       return { data, total: data.length, models };
     },
   });
+}
+
+/**
+ * Serves the Library from `setupLibraryEndpoints` from a store that the POST
+ * handler changes: after a POST creates the Library, GET returns it.
+ *
+ * Register it before `setupLibraryEndpoints`: fetch-mock answers with the
+ * first route that matches.
+ */
+export function setupLibraryStoreEndpoints({
+  hasLibrary = false,
+  library,
+}: SetupLibraryEndpointsOpts = {}) {
+  const libraryItem = createLibraryItem(library);
+  let isLibraryCreated = hasLibrary;
+
+  fetchMock.get(
+    "path:/api/ee/library",
+    () => (isLibraryCreated ? libraryItem : { message: "not found" }),
+    { name: "library-store" },
+  );
+  fetchMock.post(
+    "path:/api/ee/library",
+    () => {
+      isLibraryCreated = true;
+      return createMockCollection({
+        id: libraryItem.id,
+        name: libraryItem.name,
+      });
+    },
+    { name: "library-store-create" },
+  );
 }
 
 export function setupCreateLibraryEndpoint(
