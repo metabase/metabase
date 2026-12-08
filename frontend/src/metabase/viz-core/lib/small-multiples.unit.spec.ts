@@ -14,6 +14,8 @@ import {
   MAX_SMALL_MULTIPLES,
   getSmallMultiples,
   getSmallMultiplesColumn,
+  getSmallMultiplesNote,
+  withoutSplitPanels,
 } from "./small-multiples";
 
 const PLAN = createMockColumn({ name: "plan", base_type: "type/Text" });
@@ -249,5 +251,58 @@ describe("getSmallMultiples", () => {
       `Plan ${MAX_SMALL_MULTIPLES - 1}`,
     );
     expect(multiples?.groupCount).toBe(groupCount);
+  });
+
+  it("makes no more charts than a lower limit it is given", () => {
+    const [series] = [
+      createSeries({
+        rows: [
+          ["Pro", "2026-01-05", "new", 3],
+          ["Free", "2026-01-05", "new", 5],
+          ["Team", "2026-01-05", "new", 7],
+        ],
+      }),
+    ];
+
+    const multiples = getSmallMultiples(series, SETTINGS, 2);
+
+    expect(multiples?.charts.map(({ label }) => label)).toEqual([
+      "Pro",
+      "Free",
+    ]);
+    expect(multiples?.groupCount).toBe(3);
+  });
+});
+
+describe("withoutSplitPanels", () => {
+  const createSingleSeries = (settings: VisualizationSettings) => ({
+    card: createMockCard({ display: "bar", visualization_settings: settings }),
+    data: createMockDatasetData({ cols: [PLAN], rows: [["Pro"]] }),
+  });
+
+  it("turns Stack series off and keeps the other settings", () => {
+    const series = createSingleSeries({
+      ...SETTINGS,
+      "graph.split_panels": true,
+    });
+
+    expect(withoutSplitPanels(series).card.visualization_settings).toEqual({
+      ...SETTINGS,
+      "graph.split_panels": false,
+    });
+  });
+
+  it("returns a card without Stack series as it is", () => {
+    const series = createSingleSeries(SETTINGS);
+
+    expect(withoutSplitPanels(series)).toBe(series);
+  });
+});
+
+describe("getSmallMultiplesNote", () => {
+  it("says how many of the groups are drawn", () => {
+    expect(getSmallMultiplesNote(12, 30)).toBe(
+      "Showing the first 12 of 30 groups",
+    );
   });
 });
