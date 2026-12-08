@@ -22,15 +22,22 @@ const LIST_OPERATORS = ["=", "!="];
 
 const getValuePickerType = (
   query: Lib.Query,
-  { column: { value: column }, operator }: ValuePickerProps["parts"],
+  { parts, query: text }: ValuePickerProps,
 ): ValuePickerType | null => {
-  const isListColumn =
-    Lib.isColumnMetadata(column) &&
-    !Lib.isBoolean(column) &&
-    !Lib.isTemporal(column);
-  if (!isListColumn || !LIST_OPERATORS.includes(operator.operator)) {
+  const {
+    column: { value: column },
+    operator,
+  } = parts;
+
+  if (
+    !Lib.isColumnMetadata(column) ||
+    Lib.isBoolean(column) ||
+    Lib.isTemporal(column) ||
+    !LIST_OPERATORS.includes(operator.operator)
+  ) {
     return null;
   }
+
   const fieldInfo = Lib.fieldSearchInfo(query, column);
   const { fieldId, searchFieldId } = fieldInfo;
   if (fieldId == null) {
@@ -39,6 +46,9 @@ const getValuePickerType = (
 
   const canListValues = canListFieldValues(fieldInfo);
   const canSearchValues = canSearchFieldValues(fieldInfo);
+  if (!canListValues && !canSearchValues && text.trim() === "") {
+    return null;
+  }
   if (searchFieldId != null && fieldId !== searchFieldId) {
     // FIXME: Unimplemented (remapped values)
     return null;
@@ -48,7 +58,7 @@ const getValuePickerType = (
 };
 
 export const renderValuePicker = (query: Lib.Query, props: ValuePickerProps) =>
-  match(getValuePickerType(query, props.parts))
+  match(getValuePickerType(query, props))
     .with(
       { type: "field-values" },
       ({ fieldId, canListValues, canSearchValues }) => (

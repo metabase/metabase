@@ -8,6 +8,7 @@ import {
 import { match } from "ts-pattern";
 import { t } from "ttag";
 
+import type { KeyHandler } from "metabase/filter-bar";
 import {
   Box,
   Checkbox,
@@ -25,7 +26,7 @@ type CheckboxValueListProps = {
   selectedValues: readonly string[];
   query: string;
   /** key handler routed from the input */
-  keys: Ref<(event: KeyboardEvent) => boolean>;
+  keys: Ref<KeyHandler>;
   allowSelectAll: boolean;
   emptyMessage: ReactNode;
   onChange: (values: string[]) => void;

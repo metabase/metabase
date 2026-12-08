@@ -362,7 +362,7 @@ describe("QueryFilterBar", () => {
       const { getNewQuery } = await setup();
       await goToValues("password", "Is");
 
-      expect(screen.queryByText(/^Press Enter/)).not.toBeInTheDocument();
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
       await typeText("secret");
 
