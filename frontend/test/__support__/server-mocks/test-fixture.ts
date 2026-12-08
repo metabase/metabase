@@ -1,9 +1,11 @@
 import fetchMock from "fetch-mock";
 
 import type {
+  CreateTestFixtureRequest,
   TestFixture,
   TestFixtureId,
   TestFixtureTests,
+  UpdateTestFixtureRequest,
 } from "metabase-types/api";
 
 export function setupListTestFixturesEndpoint(fixtures: TestFixture[]) {
@@ -38,4 +40,42 @@ export function setupListTestFixtureTestsEndpointError(
   status: number,
 ) {
   fetchMock.get(`path:/api/ee/test-fixture/${fixtureId}/tests`, { status });
+}
+
+export function setupCreateTestFixtureEndpoint(
+  body: CreateTestFixtureRequest,
+  fixture: TestFixture,
+) {
+  fetchMock.post("path:/api/ee/test-fixture", fixture, {
+    name: "create-test-fixture",
+    body,
+    matchPartialBody: true,
+  });
+}
+
+export function setupUpdateTestFixtureEndpoint(
+  { id, ...body }: UpdateTestFixtureRequest,
+  fixture: TestFixture,
+) {
+  fetchMock.put(`path:/api/ee/test-fixture/${id}`, fixture, {
+    name: "update-test-fixture",
+    body,
+    matchPartialBody: true,
+  });
+}
+
+export function setupDeleteTestFixtureEndpoint(fixtureId: TestFixtureId) {
+  fetchMock.delete(`path:/api/ee/test-fixture/${fixtureId}`, 204, {
+    name: "delete-test-fixture",
+  });
+}
+
+export function setupDeleteTestFixtureEndpointError(
+  fixtureId: TestFixtureId,
+  message: string,
+) {
+  fetchMock.delete(`path:/api/ee/test-fixture/${fixtureId}`, {
+    status: 400,
+    body: { message },
+  });
 }

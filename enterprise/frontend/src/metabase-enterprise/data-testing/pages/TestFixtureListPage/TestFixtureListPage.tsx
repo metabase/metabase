@@ -3,17 +3,22 @@ import { useCallback, useMemo, useState } from "react";
 import { t } from "ttag";
 
 import { DateTime } from "metabase/common/components/DateTime";
+import { ForwardRefLink } from "metabase/common/components/Link";
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { DataStudioBreadcrumbs } from "metabase/common/data-studio/components/DataStudioBreadcrumbs";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import { PaneHeader } from "metabase/common/data-studio/components/PaneHeader";
+import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
 import { usePageTitle } from "metabase/hooks/use-page-title";
+import { useSelector } from "metabase/redux";
 import { useNavigate } from "metabase/router";
 import type { TreeTableColumnDef } from "metabase/ui";
 import {
+  Button,
   Card,
   Ellipsified,
+  Flex,
   Icon,
   Stack,
   TextInput,
@@ -50,6 +55,7 @@ type TestFixtureTableProps = {
 
 function TestFixtureTable({ fixtures }: TestFixtureTableProps) {
   const navigate = useNavigate();
+  const isRemoteSyncReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
   const [searchQuery, setSearchQuery] = useState("");
   const columns = useMemo(() => getColumns(), []);
 
@@ -71,13 +77,23 @@ function TestFixtureTable({ fixtures }: TestFixtureTableProps) {
 
   return (
     <Stack>
-      <TextInput
-        placeholder={t`Search...`}
-        leftSection={<Icon name="search" />}
-        bdrs="sm"
-        value={searchQuery}
-        onChange={(event) => setSearchQuery(event.target.value)}
-      />
+      <Flex gap="lg">
+        <TextInput
+          placeholder={t`Search...`}
+          leftSection={<Icon name="search" />}
+          bdrs="sm"
+          flex="1"
+          value={searchQuery}
+          onChange={(event) => setSearchQuery(event.target.value)}
+        />
+        {!isRemoteSyncReadOnly && (
+          <Button
+            component={ForwardRefLink}
+            to={Urls.newDataStudioTestFixture()}
+            leftSection={<Icon name="add" />}
+          >{t`New`}</Button>
+        )}
+      </Flex>
       <Card withBorder p={0}>
         <TreeTable
           instance={treeTableInstance}
@@ -87,7 +103,11 @@ function TestFixtureTable({ fixtures }: TestFixtureTableProps) {
             ) : (
               <ListEmptyState
                 label={t`No test fixtures yet`}
-                description={t`Create test fixtures with git integration.`}
+                description={
+                  isRemoteSyncReadOnly
+                    ? t`Create test fixtures with git integration.`
+                    : t`Create a test fixture with New, or with git integration.`
+                }
               />
             )
           }

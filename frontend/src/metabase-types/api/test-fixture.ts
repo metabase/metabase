@@ -69,3 +69,11 @@ export type TestFixtureTests = {
   tests: TestFixtureTest[];
   unreadable_test_count: number;
 };
+
+export type CreateTestFixtureRequest = Pick<
+  TestFixture,
+  "name" | "columns" | "rows"
+>;
+
+export type UpdateTestFixtureRequest = Pick<TestFixture, "id"> &
+  Partial<CreateTestFixtureRequest>;

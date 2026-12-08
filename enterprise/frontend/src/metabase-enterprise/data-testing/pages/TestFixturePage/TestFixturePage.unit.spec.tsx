@@ -3,12 +3,14 @@ import fetchMock from "fetch-mock";
 
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
+  setupDeleteTestFixtureEndpoint,
+  setupDeleteTestFixtureEndpointError,
   setupGetTestFixtureEndpoint,
   setupGetTestFixtureEndpointError,
-  setupListTestFixtureTestsEndpoint,
-  setupListTestFixtureTestsEndpointError,
+  setupUpdateTestFixtureEndpoint,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
+import { createMockState } from "__support__/state";
 import {
   mockGetBoundingClientRect,
   renderWithProviders,
@@ -19,19 +21,10 @@ import {
 import { reinitialize } from "metabase/plugins";
 import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
-import type { TestFixture, TestFixtureTests } from "metabase-types/api";
-import {
-  createMockTestFixture,
-  createMockTestFixtureActionTest,
-  createMockTestFixtureCardTest,
-  createMockTestFixtureMeasureTest,
-  createMockTestFixtureSegmentTest,
-  createMockTestFixtureTests,
-  createMockTestFixtureTransformTest,
-  createMockTokenFeatures,
-} from "metabase-types/api/mocks";
+import type { TestFixture } from "metabase-types/api";
+import { createMockTestFixture } from "metabase-types/api/mocks";
 
-import { TestFixturePage, TestFixtureTestsPage } from "./TestFixturePage";
+import { TestFixturePage } from "./TestFixturePage";
 
 const FIXTURE = createMockTestFixture({
   id: 7,
@@ -52,92 +45,53 @@ const FIXTURE_WITH_BLANKS = createMockTestFixture({
   columns: [...FIXTURE.columns, { name: "note", cast_type: "text" }],
 });
 
-const PUBLIC_TABLE = { db_id: 1, schema: "PUBLIC" };
-
-const FIXTURE_TESTS = createMockTestFixtureTests({
-  tests: [
-    createMockTestFixtureCardTest({
-      id: 3,
-      name: "Counts only paid orders",
-      subject_id: 30,
-      card_type: "metric",
-    }),
-    createMockTestFixtureMeasureTest({
-      id: 4,
-      name: "Sums the totals",
-      subject_id: 40,
-      table: { ...PUBLIC_TABLE, id: 400 },
-    }),
-    createMockTestFixtureSegmentTest({
-      id: 5,
-      name: "Keeps refunded orders",
-      subject_id: 50,
-      table: { ...PUBLIC_TABLE, id: 500 },
-    }),
-    createMockTestFixtureActionTest({
-      id: 7,
-      name: "Inserts an order",
-      subject_id: 70,
-    }),
-    createMockTestFixtureTransformTest({
-      id: 6,
-      name: "Keeps only paid orders",
-      subject_id: 60,
-    }),
-  ],
-});
-
-const UNLINKED_FIXTURE_TESTS = createMockTestFixtureTests({
-  tests: [
-    createMockTestFixtureCardTest({
-      id: 8,
-      name: "Lists paid orders",
-      subject_id: 80,
-      card_type: "question",
-    }),
-    createMockTestFixtureSegmentTest({
-      id: 9,
-      name: "Keeps orders of a deleted table",
-      subject_id: 90,
-      table: null,
-    }),
-  ],
-});
-
 type SetupOpts = {
   fixture?: TestFixture;
-  fixtureTests?: TestFixtureTests;
-  fixtureTestsStatus?: number;
   initialRoute?: string;
+  isRemoteSyncReadOnly?: boolean;
 };
 
 function setup({
   fixture = FIXTURE,
-  fixtureTests = createMockTestFixtureTests(),
-  fixtureTestsStatus,
   initialRoute = Urls.dataStudioTestFixture(FIXTURE.id),
+  isRemoteSyncReadOnly = false,
 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
   setupGetTestFixtureEndpoint(fixture);
   setupGetTestFixtureEndpointError(99, 404, "Not found.");
-  if (fixtureTestsStatus === undefined) {
-    setupListTestFixtureTestsEndpoint(fixture.id, fixtureTests);
-  } else {
-    setupListTestFixtureTestsEndpointError(fixture.id, fixtureTestsStatus);
-  }
-  return renderWithProviders(
+  renderWithProviders(
     <>
       <Route
         path="/data-studio/test-fixtures/:fixtureId"
         element={<TestFixturePage />}
       />
       <Route
-        path="/data-studio/test-fixtures/:fixtureId/tests"
-        element={<TestFixtureTestsPage />}
+        path="/data-studio/test-fixtures"
+        element={<div>Fixture list</div>}
       />
     </>,
-    { withRouter: true, initialRoute },
+    {
+      withRouter: true,
+      withUndos: true,
+      initialRoute,
+      storeInitialState: createMockState({
+        settings: mockSettings({
+          "remote-sync-enabled": isRemoteSyncReadOnly,
+          "remote-sync-type": isRemoteSyncReadOnly ? "read-only" : null,
+        }),
+      }),
+    },
   );
+}
+
+async function openDeleteModal() {
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Test fixture options" }),
+  );
+  await userEvent.click(
+    await screen.findByRole("menuitem", { name: /Delete/ }),
+  );
+  return screen.findByRole("dialog");
 }
 
 describe("TestFixturePage", () => {
@@ -211,208 +165,87 @@ describe("TestFixturePage", () => {
     ).toBe(false);
   });
 
-  describe("used by tab", () => {
-    it("opens from the rows tab", async () => {
-      const { router } = setup({ fixtureTests: FIXTURE_TESTS });
-
-      await userEvent.click(
-        await screen.findByRole("tab", { name: "Used by" }),
-      );
-
-      expect(router?.location.pathname).toBe(
-        Urls.dataStudioTestFixtureTests(FIXTURE.id),
-      );
-      expect(
-        await screen.findByText("Keeps only paid orders"),
-      ).toBeInTheDocument();
-      expect(screen.queryByRole("grid")).not.toBeInTheDocument();
-    });
-
-    it("lists the tests that use the fixture, with their type", async () => {
-      setup({
-        fixtureTests: FIXTURE_TESTS,
-        initialRoute: Urls.dataStudioTestFixtureTests(FIXTURE.id),
-      });
-
-      const table = await screen.findByRole("treegrid", {
-        name: "Tests that use this fixture",
-      });
-      const rows = within(table).getAllByRole("row");
-      expect(rows.map((row) => row.textContent)).toEqual([
-        expect.stringMatching(/Counts only paid orders.*Metric test/),
-        expect.stringMatching(/Sums the totals.*Measure test/),
-        expect.stringMatching(/Keeps refunded orders.*Segment test/),
-        expect.stringMatching(/Inserts an order.*Action test/),
-        expect.stringMatching(/Keeps only paid orders.*Transform test/),
-      ]);
-    });
-
-    it.each([
-      ["Counts only paid orders", Urls.dataStudioMetricTest(30, 3)],
-      ["Inserts an order", Urls.dataStudioActionTest(70, 7)],
-      ["Keeps only paid orders", Urls.transformTest(60, 6)],
-      [
-        "Keeps refunded orders",
-        Urls.dataTest(
-          Urls.dataStudioDataModelSegment({
-            databaseId: 1,
-            schemaName: "PUBLIC",
-            tableId: 500,
-            segmentId: 50,
-          }),
-          5,
-        ),
-      ],
-      [
-        "Sums the totals",
-        Urls.dataTest(
-          Urls.dataStudioDataModelMeasure({
-            databaseId: 1,
-            schemaName: "PUBLIC",
-            tableId: 400,
-            measureId: 40,
-          }),
-          4,
-        ),
-      ],
-    ])("opens %s", async (testName, url) => {
-      const { router } = setup({
-        fixtureTests: FIXTURE_TESTS,
-        initialRoute: Urls.dataStudioTestFixtureTests(FIXTURE.id),
-      });
-
-      await userEvent.click(await screen.findByText(testName));
-
-      expect(router?.location.pathname).toBe(url);
-    });
-
-    describe("with the library", () => {
-      beforeEach(() => {
-        mockSettings({
-          "token-features": createMockTokenFeatures({ library: true }),
-        });
-        setupEnterpriseOnlyPlugin("library");
-      });
-
-      afterEach(() => {
-        reinitialize();
-      });
-
-      it.each([
-        [
-          "Keeps refunded orders",
-          Urls.dataTest(Urls.dataStudioPublishedTableSegment(500, 50), 5),
+  it("saves an edited cell", async () => {
+    setupUpdateTestFixtureEndpoint(
+      {
+        id: FIXTURE.id,
+        name: "Two orders",
+        columns: FIXTURE.columns,
+        rows: [
+          { id: 1, total: 12.5 },
+          { id: 2, total: 25 },
         ],
-        [
-          "Sums the totals",
-          Urls.dataTest(Urls.dataStudioPublishedTableMeasure(400, 40), 4),
-        ],
-      ])("opens %s in the published table", async (testName, url) => {
-        const { router } = setup({
-          fixtureTests: FIXTURE_TESTS,
-          initialRoute: Urls.dataStudioTestFixtureTests(FIXTURE.id),
-        });
-
-        await userEvent.click(await screen.findByText(testName));
-
-        expect(router?.location.pathname).toBe(url);
-      });
-    });
-
-    it.each([
-      ["Lists paid orders", "Question test"],
-      ["Keeps orders of a deleted table", "Segment test"],
-    ])(
-      "does not open %s, which has no page in Data Studio",
-      async (testName, typeLabel) => {
-        const { router } = setup({
-          fixtureTests: UNLINKED_FIXTURE_TESTS,
-          initialRoute: Urls.dataStudioTestFixtureTests(FIXTURE.id),
-        });
-
-        const row = await screen.findByRole("row", {
-          name: new RegExp(testName),
-        });
-        expect(row).toHaveTextContent(typeLabel);
-        expect(row).toHaveAttribute("data-disabled", "true");
-
-        await userEvent.click(within(row).getByText(testName));
-
-        expect(router?.location.pathname).toBe(
-          Urls.dataStudioTestFixtureTests(FIXTURE.id),
-        );
       },
+      FIXTURE,
+    );
+    setup();
+
+    await userEvent.click(await screen.findByRole("button", { name: /Edit/ }));
+    await userEvent.clear(screen.getByLabelText("Row 1, total"));
+    await userEvent.type(screen.getByLabelText("Row 1, total"), "12.5");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("Test fixture updated")).toBeInTheDocument();
+    expect(fetchMock.callHistory.called("update-test-fixture")).toBe(true);
+    expect(screen.getByRole("button", { name: /Edit/ })).toBeInTheDocument();
+  });
+
+  it("drops the edits on cancel", async () => {
+    setup();
+
+    await userEvent.click(await screen.findByRole("button", { name: /Edit/ }));
+    await userEvent.clear(screen.getByLabelText("Row 1, total"));
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    const rows = screen.getByRole("region", { name: "Rows" });
+    expect(within(rows).getByText("10.5")).toBeInTheDocument();
+    expect(fetchMock.callHistory.called("update-test-fixture")).toBe(false);
+  });
+
+  it("deletes the fixture and goes back to the list", async () => {
+    setupDeleteTestFixtureEndpoint(FIXTURE.id);
+    setup();
+
+    const dialog = await openDeleteModal();
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Delete" }),
     );
 
-    it("loads the tests again when the tab is opened again", async () => {
-      setup({
-        fixtureTests: FIXTURE_TESTS,
-        initialRoute: Urls.dataStudioTestFixtureTests(FIXTURE.id),
-      });
-      const testsUrl = `path:/api/ee/test-fixture/${FIXTURE.id}/tests`;
+    expect(await screen.findByText("Fixture list")).toBeInTheDocument();
+    expect(fetchMock.callHistory.called("delete-test-fixture")).toBe(true);
+  });
 
-      expect(
-        await screen.findByText("Keeps only paid orders"),
-      ).toBeInTheDocument();
-      expect(fetchMock.callHistory.calls(testsUrl)).toHaveLength(1);
+  it("shows why a fixture that tests use cannot be deleted", async () => {
+    setupDeleteTestFixtureEndpointError(
+      FIXTURE.id,
+      'Test fixture "Two orders" is used by these tests: "Keeps paid orders".',
+    );
+    setup();
 
-      await userEvent.click(screen.getByRole("tab", { name: "Rows" }));
-      expect(await screen.findByRole("grid")).toBeInTheDocument();
-      await userEvent.click(screen.getByRole("tab", { name: "Used by" }));
+    const dialog = await openDeleteModal();
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Delete" }),
+    );
 
-      expect(
-        await screen.findByText("Keeps only paid orders"),
-      ).toBeInTheDocument();
-      await waitFor(() =>
-        expect(fetchMock.callHistory.calls(testsUrl)).toHaveLength(2),
-      );
-    });
+    expect(
+      await within(dialog).findByText(
+        'Test fixture "Two orders" is used by these tests: "Keeps paid orders".',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Fixture list")).not.toBeInTheDocument();
+  });
 
-    it("counts the tests that the user cannot see", async () => {
-      setup({
-        fixtureTests: { ...FIXTURE_TESTS, unreadable_test_count: 2 },
-        initialRoute: Urls.dataStudioTestFixtureTests(FIXTURE.id),
-      });
+  it("cannot be edited or deleted when synced content is read-only", async () => {
+    setup({ isRemoteSyncReadOnly: true });
 
-      expect(
-        await screen.findByText(
-          "2 tests that you can't read use this fixture.",
-        ),
-      ).toBeInTheDocument();
-      expect(screen.getByText("Keeps only paid orders")).toBeInTheDocument();
-    });
-
-    it("says when only tests the user cannot see use the fixture", async () => {
-      setup({
-        fixtureTests: createMockTestFixtureTests({ unreadable_test_count: 1 }),
-        initialRoute: Urls.dataStudioTestFixtureTests(FIXTURE.id),
-      });
-
-      expect(
-        await screen.findByText(
-          "1 test that you can't read uses this fixture.",
-        ),
-      ).toBeInTheDocument();
-      expect(
-        screen.queryByText("No tests use this fixture"),
-      ).not.toBeInTheDocument();
-    });
-
-    it("says when no test uses the fixture", async () => {
-      setup({ initialRoute: Urls.dataStudioTestFixtureTests(FIXTURE.id) });
-
-      expect(
-        await screen.findByText("No tests use this fixture"),
-      ).toBeInTheDocument();
-    });
-
-    it("shows the error when the tests cannot be loaded", async () => {
-      setup({
-        fixtureTestsStatus: 500,
-        initialRoute: Urls.dataStudioTestFixtureTests(FIXTURE.id),
-      });
-
-      expect(await screen.findByText("An error occurred")).toBeInTheDocument();
-    });
+    expect(
+      await screen.findByRole("region", { name: "Rows" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Edit/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Test fixture options" }),
+    ).not.toBeInTheDocument();
   });
 });

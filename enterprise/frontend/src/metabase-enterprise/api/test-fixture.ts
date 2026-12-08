@@ -1,11 +1,16 @@
 import type {
+  CreateTestFixtureRequest,
   TestFixture,
   TestFixtureId,
   TestFixtureTests,
+  UpdateTestFixtureRequest,
 } from "metabase-types/api";
 
 import { EnterpriseApi } from "./api";
 import {
+  idTag,
+  invalidateTags,
+  listTag,
   provideTestFixtureListTags,
   provideTestFixtureTags,
   provideTestFixtureTestsTags,
@@ -35,6 +40,38 @@ export const testFixtureApi = EnterpriseApi.injectEndpoints({
       }),
       providesTags: (_tests, _error, id) => provideTestFixtureTestsTags(id),
     }),
+    createTestFixture: builder.mutation<TestFixture, CreateTestFixtureRequest>({
+      query: (body) => ({
+        method: "POST",
+        url: "/api/ee/test-fixture",
+        body,
+      }),
+      invalidatesTags: (_, error) =>
+        invalidateTags(error, [listTag("test-fixture")]),
+    }),
+    updateTestFixture: builder.mutation<TestFixture, UpdateTestFixtureRequest>({
+      query: ({ id, ...body }) => ({
+        method: "PUT",
+        url: `/api/ee/test-fixture/${id}`,
+        body,
+      }),
+      invalidatesTags: (_, error, { id }) =>
+        invalidateTags(error, [
+          listTag("test-fixture"),
+          idTag("test-fixture", id),
+        ]),
+    }),
+    deleteTestFixture: builder.mutation<void, TestFixtureId>({
+      query: (id) => ({
+        method: "DELETE",
+        url: `/api/ee/test-fixture/${id}`,
+      }),
+      invalidatesTags: (_, error, id) =>
+        invalidateTags(error, [
+          listTag("test-fixture"),
+          idTag("test-fixture", id),
+        ]),
+    }),
   }),
 });
 
@@ -42,4 +79,7 @@ export const {
   useListTestFixturesQuery,
   useGetTestFixtureQuery,
   useListTestFixtureTestsQuery,
+  useCreateTestFixtureMutation,
+  useUpdateTestFixtureMutation,
+  useDeleteTestFixtureMutation,
 } = testFixtureApi;
