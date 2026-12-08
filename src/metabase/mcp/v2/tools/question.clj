@@ -523,7 +523,8 @@
           (:template_tags native))
     ;; An execute_sql handle can contain the default tags extracted from raw SQL. The tag ID alone
     ;; cannot tell those apart from configured tags because the SQL extractor assigns a fresh ID.
-    (let [defaults (u/index-by :name (lib/recognize-template-tags (lib/raw-native-query query)))]
+    (let [mp       (lib-be/application-database-metadata-provider (lib/database-id query))
+          defaults (u/index-by :name (lib/extract-template-tags mp (lib/raw-native-query query)))]
       (into #{}
             (keep (fn [{tag-name :name :as tag}]
                     (when (not= (dissoc tag :id) (some-> (get defaults tag-name) (dissoc :id)))
