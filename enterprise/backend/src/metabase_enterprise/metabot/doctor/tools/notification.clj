@@ -392,6 +392,31 @@
         (m/update-existing-in [:task_details :ex-data :failed-handlers]
                               (partial mapv #(m/update-existing % :message redact))))))
 
+(defn- sends-notes
+  "The notes under the list of [[notification-sends]]: what it read, and how to read its lines."
+  [oldest-complete]
+  [(str "It reads the newest " max-send-rows " sends and the newest " max-failed-rows " failed sends."
+        (when oldest-complete
+          (str " Sends of all statuses were read back to "
+               (doctor.common/format-time (:started_at oldest-complete))
+               " only. Before that, only failed sends were read.")))
+   (str "An error shows [redacted] where it quotes a whole configured value: the SMTP host, user or password, the "
+        "Slack app token, or the URL, user info or an auth info value of a webhook. A part of such a value, for "
+        "example the token in the path of a webhook URL, is not replaced.")
+   (str "A success means that Metabase handed the message to the channel, not that someone received it. With no "
+        "SMTP host or no Slack app token, Metabase skips the message and records no failure. Call "
+        "notification_channels to check.")
+   (str "An alert or subscription that did not run in the last " send-days " days is not listed, and a run that "
+        "sent to no channel, for example an alert whose question had no results, has no channel line. Call "
+        "alerts_and_subscriptions to read whether one is turned off or archived, and its schedule.")
+   (str "For the log lines of a send, call read_logs with level warn for the time of the send and the namespace "
+        "metabase.notification (\"Failed to send\", \"Error sending to channel\"), or metabase.pulse.send for a "
+        "dashboard subscription (\"Error sending to ... channel\"). An error outside one send, such as \"Error in "
+        "notification worker\", shows only in the logs.")
+   (str "When sends are late or missing for many alerts and subscriptions at once, long-running queries can block "
+        "the notification queue. Read troubleshooting-guide/notifications.md for the fix.")
+   "Call read_resource to read the question or dashboard of one."])
+
 (defn- notification-sends
   "The alerts and subscriptions that sent in the last [[send-days]] days, the ones with failed sends first, with the
   outcome of each channel and the newest error, as text for the model."
@@ -419,27 +444,7 @@
           ["- none"])
       (when (> (count groups) max-notifications)
         [(str "(" (- (count groups) max-notifications) " more notifications are not listed.)")])
-      [(str "It reads the newest " max-send-rows " sends and the newest " max-failed-rows " failed sends."
-            (when oldest-complete
-              (str " Sends of all statuses were read back to "
-                   (doctor.common/format-time (:started_at oldest-complete))
-                   " only. Before that, only failed sends were read.")))
-       (str "An error shows [redacted] where it quotes a whole configured value: the SMTP host, user or password, the "
-            "Slack app token, or the URL, user info or an auth info value of a webhook. A part of such a value, for "
-            "example the token in the path of a webhook URL, is not replaced.")
-       (str "A success means that Metabase handed the message to the channel, not that someone received it. With no "
-            "SMTP host or no Slack app token, Metabase skips the message and records no failure. Call "
-            "notification_channels to check.")
-       (str "An alert or subscription that did not run in the last " send-days " days is not listed, and a run that "
-            "sent to no channel, for example an alert whose question had no results, has no channel line. Call "
-            "alerts_and_subscriptions to read whether one is turned off or archived, and its schedule.")
-       (str "For the log lines of a send, call read_logs with level warn for the time of the send and the namespace "
-            "metabase.notification (\"Failed to send\", \"Error sending to channel\"), or metabase.pulse.send for a "
-            "dashboard subscription (\"Error sending to ... channel\"). An error outside one send, such as \"Error in "
-            "notification worker\", shows only in the logs.")
-       (str "When sends are late or missing for many alerts and subscriptions at once, long-running queries can block "
-            "the notification queue. Read troubleshooting-guide/notifications.md for the fix.")
-       "Call read_resource to read the question or dashboard of one."]))))
+      (sends-notes oldest-complete)))))
 
 (defrecord NotificationSendsTool []
   tools/Tool
