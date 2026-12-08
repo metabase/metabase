@@ -3,9 +3,11 @@
   (:require
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
+   [metabase-enterprise.data-testing.models :as data-testing.models]
    [metabase-enterprise.data-testing.models.card-test :as data-testing.models.card-test]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
+   [metabase-enterprise.data-testing.subject :as data-testing.subject]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
@@ -102,7 +104,7 @@
    body :- ::update-request]
   (let [card-test (api/read-check :model/CardTest id)]
     (api/update-check card-test body)
-    (refusing #(data-testing.models.card-test/check-edit (merge card-test body) (vec (keys body))))
+    (refusing #(data-testing.models/check-edit :model/CardTest (merge card-test body) (vec (keys body))))
     (when (seq body)
       (data-testing.models.card-test/update-card-tests! [(assoc body :id id)])))
   (data-testing.db/card-test id))
@@ -139,7 +141,7 @@
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (let [card-test (api/read-check :model/CardTest id)]
-    (refusing #(data-testing.runner/check-not-impersonated
+    (refusing #(data-testing.subject/check-not-impersonated
                 (data-testing.models.card-test/card-database-id (some-> (:card_id card-test) data-testing.db/card))))
     (api/check-403 (mi/can-query? (t2/hydrate card-test :can_query)))
     (refusing #(data-testing.runner/run-test! :card

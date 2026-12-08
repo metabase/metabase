@@ -63,10 +63,9 @@
      {:name "name" :cast_type text-type}]))
 
 (defn data-test-drivers
-  "The test drivers that run data tests: every driver with `:transforms/testing` but H2, which data tests refuse until
-  VER-182."
+  "The test drivers that run data tests."
   []
-  (disj (mt/normal-drivers-with-feature :transforms/testing) :h2))
+  (mt/normal-drivers-with-feature :transforms/testing))
 
 (def data-analyst-features
   "The premium features with which a data analyst can open transform tests."
@@ -228,6 +227,46 @@
               :name     (str (name table) "_summary")
               :database (mt/id)}}))
 
+(defn renamed-categories
+  "The rows of the real `categories` table named `category-name`. An action test that wrote the real table leaves one."
+  [category-name]
+  (mt/rows (mt/process-query (mt/native-query {:query  "SELECT id FROM categories WHERE name = ?"
+                                               :params [category-name]}))))
+
+(defn categories-input
+  "An input standing in for the `categories` table with categories 1 `Toy` and 2 `Food`."
+  []
+  {:table   (table-ref :categories)
+   :format  "rows"
+   :columns (id+name)
+   :rows    [{"id" 1 "name" "Toy"} {"id" 2 "name" "Food"}]})
+
+(defn categories-named
+  "An `empty` expectation that categories 1 and 2 are named `name-1` and `name-2`, and that there are no others."
+  [name-1 name-2]
+  {:type "empty"
+   :name (str "1 is " name-1 " and 2 is " name-2)
+   :sql  (format (str "SELECT * FROM %s WHERE (id = 1 AND name <> '%s') OR (id = 2 AND name <> '%s')"
+                      " OR id NOT IN (1, 2)")
+                 (qualified :categories) name-1 name-2)})
+
+(defn renames-category-sql
+  "SQL for a query action that renames category `id` to `<name> Shop` in `table`: three lines joined by `line-end`,
+  then `tail`."
+  [table line-end tail]
+  (str "UPDATE " table line-end
+       "SET name = concat([[{{name}}, ' ',]] 'Sh', 'op')" line-end
+       "WHERE id = {{id}}" tail))
+
+(defn query-action-with-sql
+  "What makes the default query action of the actions test helpers run `sql`, which holds its `id` and `name` tags."
+  [sql]
+  {:dataset_query {:database (mt/id)
+                   :type     :native
+                   :native   {:query         sql
+                              :template-tags {"id"   {:name "id" :display-name "ID" :type :number :required true}
+                                              "name" {:name "name" :display-name "Name" :type :text :required false}}}}})
+
 (defn add-members!
   "Make `refs`, `[test-type entity-id]` pairs, the members of the suite `suite-id`, in order."
   [suite-id refs]
@@ -249,3 +288,24 @@
     (catch clojure.lang.ExceptionInfo e
       (or (:error-type (ex-data e))
           (throw e)))))
+
+(defn do-with-writable-connection!
+  "Call `thunk` with a writable connection configured on the Database with `database-id` (by default the test
+  database): the details of its default connection, and the `:writable-connection` feature beside the features in
+  force. A test of a subject that modifies tables is refused on a database without one. A `with-premium-features`
+  inside `thunk` that leaves the feature out takes the writable connection away again."
+  ([thunk]
+   (do-with-writable-connection! (mt/id) thunk))
+  ([database-id thunk]
+   (mt/with-additional-premium-features #{:writable-connection}
+     (mt/with-temp-vals-in-db :model/Database database-id
+                              {:write_data_details (t2/select-one-fn :details :model/Database :id database-id)}
+       (thunk)))))
+
+(defmacro with-actions-test-data-and-a-writable-connection
+  "[[mt/with-actions-test-data-and-actions-enabled]], with a writable connection on that test data's database, as
+  [[do-with-writable-connection!]] configures one."
+  {:style/indent 0}
+  [& body]
+  `(mt/with-actions-test-data-and-actions-enabled
+     (do-with-writable-connection! (fn [] ~@body))))
