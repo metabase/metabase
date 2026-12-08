@@ -46,8 +46,8 @@
     :else                                              :updated-fingerprints))
 
 (defn- fingerprint-row
-  "The update row of `field` for its `fingerprint`, which came from `origin`: a failure only advances its fingerprint
-  version, a Field with no data gets none."
+  "The update row of `field` for its `fingerprint`, which came from `origin`: for a failure, a row that only advances
+  the fingerprint version; for a Field with no data, nil; otherwise a row with the fingerprint and its origin."
   [origin field fingerprint]
   (case (fingerprint-outcome fingerprint)
     :failed-fingerprints  (failed-row field)

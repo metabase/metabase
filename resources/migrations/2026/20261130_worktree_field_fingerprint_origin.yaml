@@ -1,5 +1,5 @@
-## v_worktree_field gives every column of metabase_field, so it gets fingerprint_origin too. The column is state of
-## sync, which no worktree sets in its metabase_field_user_settings, so the view gives the stored value.
+## v_worktree_field gives every column of metabase_field, so it gets fingerprint_origin too. Only sync writes the
+## column, and metabase_field_user_settings has no column for it, so the view gives the value in metabase_field.
 
 databaseChangeLog:
   - changeSet:
@@ -9,11 +9,11 @@ databaseChangeLog:
       changes:
         - sqlFile:
             dbms: postgresql,h2
-            path: ../worktree_views/field/20261130_fingerprint_origin/worktree_field_postgres_h2.sql
+            path: ../worktree_views/field/v2/worktree_field_postgres_h2.sql
             relativeToChangelogFile: true
         - sqlFile:
             dbms: mysql,mariadb
-            path: ../worktree_views/field/20261130_fingerprint_origin/worktree_field.sql
+            path: ../worktree_views/field/v2/worktree_field.sql
             relativeToChangelogFile: true
       rollback:
         - sql:
