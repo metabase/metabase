@@ -644,9 +644,9 @@
         ;; `profile->tools` keys by name; `->entries` takes the tools themselves and keys them from
         ;; their declarations, so converted and unconverted ones arrive the same way.
         ;;
-        ;; The show_chart argument does nothing unless run_query can read the query's results, so a turn where it
-        ;; can't declares the query tools without it. The notebook builder needs run_query; the SQL tools also need
-        ;; SQL execution.
+        ;; The show_chart and row_limit arguments do nothing unless run_query can read the query's results, so a turn
+        ;; where it can't declares the query tools without them. The notebook builder needs run_query; the SQL tools
+        ;; also need SQL execution.
         ;; Removing it edits the `[:=> [:cat args] out]` `:schema` that `->entries` synthesises.
         run-query?   (contains? base-tools "run_query")
         no-chart-arg (cond-> #{}

@@ -311,7 +311,8 @@
 ;;; A recoverable error becomes model-facing text in two places — a call that failed outright, and
 ;;; one item of a batched call that mostly worked. Both go through [[recoverable-text]], so the
 ;;; agent cannot tell the two apart from the wording, only from where it appears. Tool code does not
-;;; call these; the framework does.
+;;; call these; the framework does. The one exception is a query run inside a successful build
+;;; (`metabase.metabot.tools.run-query/run-failure`), whose failure is part of the build's result.
 
 (defn recovery-steps-for-tools
   "The subset of `recovery` whose steps only name tools in `tool-names`.

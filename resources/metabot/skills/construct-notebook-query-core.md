@@ -17,6 +17,7 @@ Return:
 - `description`: required — a short description of what the query returns.
 - `visualization`: optional `{"chart_type": "bar"}` (sibling of `query`, never embedded inside it).
 - `show_chart`: optional, and offered only when you can read the results with `run_query`. Pass `false` when you build the query only to read its values: the user is then shown nothing, so give them the values in your answer.
+- `row_limit`: optional, and offered only when you can read the results; it may be absent. Set it (1 to 200) when your answer needs a number or a fact from the rows: the query then runs in the same call, and its first rows follow the result. Do not set it only to repeat a chart that the user sees, and not for a dashboard.
 
 > The Slackbot variant of this tool has a different contract: `reasoning` is **required**, `title` is optional and there's no `description`; it uses `display` (a Slack-specific visualization-type enum) instead of `visualization`. See the Slackbot system prompt for its exact argument set.
 

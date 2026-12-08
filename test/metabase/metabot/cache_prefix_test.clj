@@ -10,6 +10,7 @@
   - assistant text streamed in deltas
   - text blocks that follow each other
   - a turn with one successful tool call
+  - a build that returned the rows of its query
   - a tool call that fails with a failure the runtime declares
   - a tool call that fails with a failure that no tool declared
   - text written after a tool call
@@ -349,6 +350,39 @@
                 (tool-output turn-2))))
       ;; DeepSeek turns thinking off while the open turn holds a tool call with no signed thinking, and on again in
       ;; the next turn. That is part of the thinking, which the history does not replay as sent.
+      (check-turn-edge turn-1 turn-2 {"deepseek" [:thinking]}))))
+
+(deftest build-with-rows-replays-as-sent-test
+  (mt/with-temporary-setting-values [metabot-query-execution-enabled? true]
+    (let [turns       [{:message   "How many orders do we have?"
+                        :context   {:current_time_with_timezone "2026-10-20T10:00:00+00:00"}
+                        :responses [(mut/mock-llm-response
+                                     [{:type :start :id "msg-1"}
+                                      {:type      :tool-input
+                                       :id        "call-build"
+                                       :function  "construct_notebook_query"
+                                       :arguments {:query       {:lib/type "mbql/query"
+                                                                 :stages   [{:lib/type     "mbql.stage/mbql"
+                                                                             :source-table [(:name (mt/db)) "PUBLIC" "ORDERS"]
+                                                                             :aggregation  [["count" {}]]}]}
+                                                   :title       "Order count"
+                                                   :description "The number of orders."
+                                                   :row_limit   5}}])
+                                    (answer "msg-2" "There are 18,760 orders.")]}
+                       {:message  "And last month?"
+                        :context  {:current_time_with_timezone "2026-10-20T10:05:00+00:00"}
+                        :response (answer "msg-3" "Last month there were 1,412.")}]
+          requests    (run-turns! turns)
+          [_ turn-1 turn-2] requests
+          tool-output (fn [request]
+                        (some #(when (= :tool-output (:type %)) %) (:input request)))]
+      (testing "turn 1 makes two LLM calls, the build and the answer; turn 2 makes one"
+        (is (= 3 (count requests))))
+      (testing "the build returns its rows, and turn 2 replays the same output"
+        (is (=? {:result {:output #"(?s).*<query_results query_id=\"[^\"]+\" returned=\"1\".*"}}
+                (tool-output turn-1)))
+        (is (= (get-in (tool-output turn-1) [:result :output])
+               (get-in (tool-output turn-2) [:result :output]))))
       (check-turn-edge turn-1 turn-2 {"deepseek" [:thinking]}))))
 
 (deftest later-turn-sends-its-time-and-the-viewing-context-test

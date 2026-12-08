@@ -145,6 +145,12 @@
    [:query LLMQueryArgument]
    shared/visualization-arg
    shared/show-chart-arg
+   ;; Declared only where run_query is offered: `metabase.metabot.agent.core/init-agent` drops it with `show_chart`.
+   [:row_limit {:optional    true
+                :description (str "Set it when your answer needs a number or a fact from the rows: the query then"
+                                  " runs, and you read its first rows (at most 200). Do not set it only to repeat a"
+                                  " chart that the user sees, and not for a dashboard.")}
+    [:maybe [:int {:min 1 :max tools.run-query/max-row-limit}]]]
    [:title :string]
    [:description :string]])
 
@@ -1513,9 +1519,26 @@
    "`title` is shown above the chart. `description` says in one or two sentences what the chart shows "
    "(metric, grouping, notable filter); if the chart is saved, the saved question keeps it."))
 
+(defn- values-instruction
+  "The line that tells the model how to read the values of a shown chart's query, after `run`.
+  `run` is the build's run of the query (see [[run-built-query!]]). Returns nil when the model has no way to read them."
+  [query-id run]
+  (cond
+    (:rows run)
+    (str "- The first rows of the query are below. State values only from them. Do not call `run_query` for this"
+         " query again unless you need another row limit.")
+
+    run
+    "- The query did not run, so you have none of its values. The reason is below."
+
+    (shared/tool-offered? "run_query")
+    (str "- Before you state any of its values, read them: call `run_query` with `query_id` `" query-id "`."
+         " Do this without telling the user.")))
+
 (defn- chart-instructions
-  "What to tell the model to do with the chart it just got."
-  [chart-id query-id]
+  "What to tell the model to do with the chart it just got, after `run`. With `shown-anyway?`, the model asked to hide
+  the chart, and it is shown because the run said its rows can't reach the model."
+  [chart-id query-id run shown-anyway?]
   (let [link (te/link "Chart" "metabase://chart/" chart-id)]
     (te/lines
      "Your query and chart have been created successfully."
@@ -1524,20 +1547,42 @@
      (str "- Always provide a direct link using: `" link "` where Chart is a meaningful link text")
      "- If creating multiple charts, present all chart links"
      instructions/not-saved-instruction
-     (when (shared/tool-offered? "run_query")
-       (str "- To state any of its values, call `run_query` with `query_id` `" query-id
-            "` first. Call it without telling the user you are doing so.")))))
+     (when shown-anyway? instructions/hidden-chart-shown-instruction)
+     (values-instruction query-id run))))
 
 (defn- hidden-chart-instructions
-  "What to tell the model about a query it asked not to show the user. Its chart is still made, so the model can add
-  it to a dashboard without another tool call."
-  [chart-id query-id]
+  "What to tell the model about a query it asked not to show the user, after `run`. Its chart is still made, so the
+  model can add it to a dashboard without another tool call."
+  [chart-id query-id run]
   (te/lines
    "Your query has been created."
    ""
-   (instructions/query-hidden-instructions-for query-id)
+   (if run
+     (instructions/ran-query-hidden-instructions-for query-id (some? (:rows run)))
+     (instructions/query-hidden-instructions-for query-id))
    (when (shared/tool-offered? "write_dashboard")
      (instructions/add-to-dashboard-instruction chart-id))))
+
+(defn- run-built-query!
+  "Run the query that the build `structured` holds, as `run_query` would, for at most `row-limit` rows.
+  Returns `{:rows <text>}`, or for a recoverable failure `{:failure <text> :rows-refused? <boolean>}`, with the recovery
+  steps of the tools in `tool-names`. Any other failure is thrown."
+  [{:keys [query-id query]} row-limit tool-names]
+  ;; The query is the one the agent stores under `query-id`, so a later run_query of that ID runs the same query.
+  (try
+    {:rows (:output (tools.run-query/run-for-model! query-id query {:row-limit row-limit, :allow-non-sql? true}))}
+    (catch clojure.lang.ExceptionInfo e
+      (if-let [{:keys [text rows-refused?]} (tools.run-query/run-failure e tool-names)]
+        {:failure text, :rows-refused? rows-refused?}
+        (throw e)))))
+
+(defn- run-output
+  "The text that follows the instructions of a build that ran its query: the rows, or why the query did not run.
+  It comes last and starts with the `<query_results query_id=\"` tag or the `The query did not run: ` line.
+  While query execution is off, history replay cuts a build's output there."
+  [run]
+  (or (:rows run)
+      (str "The query did not run: " (:failure run))))
 
 (defrecord ConstructNotebookQueryTool []
   tools/Tool
@@ -1547,30 +1592,39 @@
      :scope       scope/agent-notebook-create
      :args        construct-notebook-query-args-schema})
 
-  (handle [_ {:keys [query visualization show_chart title description]} _ctx]
+  (handle [_ {:keys [query visualization show_chart row_limit title description]} {:keys [tool-names]}]
     (let [chart-type (shared/visualization-chart-type visualization)
           ;; Declared pipeline errors and refusals are recoverable; anything else is `:internal`.
           structured (:structured-output (tools/with-pipeline-errors
                                            (execute-representations-query query {:preprocess-check? true})))
-          ;; A query built only to be read needs run_query to read it, so without that the chart is the one way
-          ;; the user sees anything and is always shown. Readability reads the app DB, so it is checked only when
-          ;; it can change the delivery.
-          show-chart? (not (and (false? show_chart) (tools.run-query/results-readable?)))
           ;; A hidden query gets a chart too, which the user isn't shown, so its `chart_id` can go on a dashboard.
           chart       (create-chart-tools/create-chart
                        {:query-id      (:query-id structured)
                         :chart-type    chart-type
-                        :queries-state {(:query-id structured) (:query structured)}})]
+                        :queries-state {(:query-id structured) (:query structured)}})
+          ;; Only turns that offer run_query declare `row_limit`. The runtime validates against the full declaration,
+          ;; so a model can send it in other turns. There it is ignored. A null one is not set.
+          run         (when (and (some? row_limit) (shared/tool-offered? "run_query"))
+                        (run-built-query! structured row_limit tool-names))
+          hide?       (false? show_chart)
+          ;; A query built only to be read needs run_query to read it. Without run_query, the chart is the one
+          ;; way the user sees anything, so it is always shown. It is also shown when the run says its rows
+          ;; can't reach the model. Readability reads the app DB, so it is checked only when it can change the delivery.
+          show-chart? (not (and hide? (not (:rows-refused? run)) (tools.run-query/results-readable?)))
+          output      (fn [result-xml instruction-text]
+                        (cond-> (tool-output result-xml instruction-text)
+                          run (str "\n" (run-output run))))]
       (if-not show-chart?
-        {:output            (tool-output (llm-shape/query->xml (structured->query-data structured))
-                                         (hidden-chart-instructions (:chart-id chart) (:query-id structured)))
+        {:output            (output (llm-shape/query->xml (structured->query-data structured))
+                                    (hidden-chart-instructions (:chart-id chart) (:query-id structured) run))
          :structured-output (assoc structured
                                    :result-type :query
                                    :chart-id    (:chart-id chart)
                                    :chart-type  (:chart-type chart))}
-        (let [instruction-text (chart-instructions (:chart-id chart) (:query-id structured))]
-          {:output            (tool-output (structured->chart-xml structured (:chart-id chart) chart-type)
-                                           instruction-text)
+        (let [instruction-text (chart-instructions (:chart-id chart) (:query-id structured) run
+                                                   (boolean (and hide? (:rows-refused? run))))]
+          {:output            (output (structured->chart-xml structured (:chart-id chart) chart-type)
+                                      instruction-text)
            :structured-output (assoc structured
                                      :result-type   :query
                                      :chart-id      (:chart-id chart)

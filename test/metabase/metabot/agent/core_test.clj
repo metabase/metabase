@@ -43,6 +43,7 @@
    [metabase.metabot.tools.legacy :as tools.legacy]
    [metabase.metabot.tools.search :as metabot-search]
    [metabase.metabot.tools.shared :as tools.shared]
+   [metabase.metabot.tools.slackbot-query :as slackbot-query]
    [metabase.metabot.tools.sql.create :as create-sql-query-tools]
    [metabase.metabot.util :as metabot.u]
    [metabase.native-query-snippets.core :as snippets]
@@ -377,6 +378,43 @@
           (testing "without run_query, as in a conversation someone else started, no SQL tool declares it"
             (mt/with-temporary-setting-values [metabot-sql-execution-enabled? true]
               (is (= (all-of false) (declared someone))))))))))
+
+(defn- declares-row-limit?
+  "Whether the turn's `tools` declare `row_limit` on construct_notebook_query."
+  [tools]
+  (-> (get tools "construct_notebook_query")
+      :declaration
+      deref
+      (get-in [:parameters :properties])
+      (contains? :row_limit)))
+
+(deftest construct-notebook-query-declares-row-limit-only-where-results-can-be-read-test
+  (let [rasta    (mt/user->id :rasta)
+        turn     (fn [conversation-id metabot profile-id]
+                   (let [{:keys [tools]} (init-agent-as-admin conversation-id [] metabot profile-id)]
+                     {:offered?  (contains? tools "construct_notebook_query")
+                      :declared? (declares-row-limit? tools)}))]
+    (mt/with-temp [:model/MetabotConversation {own :id}     {:user_id rasta}
+                   :model/MetabotConversation {someone :id} {:user_id (mt/user->id :crowberto)}]
+      (mt/with-current-user rasta
+        (mt/with-temporary-setting-values [metabot-query-execution-enabled? true]
+          (doseq [profile-id [:internal :nlq]]
+            (testing (str profile-id " in the user's own conversation with query execution on: declared")
+              (is (= {:offered? true, :declared? true} (turn own (internal-metabot) profile-id)))))
+          (testing "in a conversation someone else started: not declared"
+            (is (= {:offered? true, :declared? false} (turn someone (internal-metabot) :internal))))
+          (testing "for the embedded Metabot: not declared"
+            (is (= {:offered? true, :declared? false}
+                   (turn own (metabot-row metabot.config/embedded-metabot-id) :internal))))
+          (testing "in :embedding_next, which has no run_query: not declared"
+            (is (= {:offered? true, :declared? false} (turn own (internal-metabot) :embedding_next)))))
+        (testing "with query execution off: not declared, and the build tool is still offered"
+          (mt/with-temporary-setting-values [metabot-query-execution-enabled? false]
+            (is (= {:offered? true, :declared? false} (turn own (internal-metabot) :internal)))))))
+    (testing "the Slack build tool never declares it"
+      (is (not (contains? (set (map first (rest (:args (tools.legacy/declaration-of
+                                                        #'slackbot-query/slackbot-construct-notebook-query-tool)))))
+                          :row_limit))))))
 
 (deftest document-sql-chart-tool-requires-native-permission-test
   (mt/with-no-data-perms-for-all-users!

@@ -343,6 +343,16 @@
       (is (re-find #"\n\nTo read a card on the dashboard the user is viewing[^\n]*\n\n" rendered))
       (is (re-find #"or a dashboard are not applied when you run its query with `run_query`" rendered)))))
 
+(deftest ^:parallel prompt-names-row-limit-only-where-a-build-can-read-rows-test
+  (let [named? #(boolean (re-find #"pass `row_limit` to `construct_notebook_query`"
+                                  (render-internal-template all-yes-perms %)))]
+    (testing "with run_query and the notebook builder, the model is told to read the rows of its build with row_limit"
+      (is (named? ["construct_notebook_query" "run_query"])))
+    (testing "without run_query, row_limit is not named"
+      (is (not (named? ["construct_notebook_query"]))))
+    (testing "without the notebook builder, row_limit is not named"
+      (is (not (named? ["create_sql_query" "run_query"]))))))
+
 (deftest ^:parallel prompt-answers-questions-about-the-screen-from-it-test
   (let [rendered (render-internal-template all-yes-perms ["construct_notebook_query" "run_query"])]
     (testing "with run_query, a request to analyze or explain what the user is viewing is answered from that query"
@@ -430,7 +440,7 @@
           (is (re-find #"don't combine data from two databases in Metabase" rendered)))
         (testing "a profile that can read rows runs one query per database, and refuses only when a result is truncated"
           (is (= readable?
-                 (some? (re-find #"build one query for each database and run each one with `run_query`" rendered))))
+                 (some? (re-find #"build one query for each database and read each one at its largest `row_limit`" rendered))))
           (is (= readable?
                  (some? (re-find #"If a result is truncated, the rows you can't see can change the answer" rendered)))))
         (testing "a profile that can't read rows tells the user that it can't combine the data"
@@ -454,7 +464,7 @@
             (is (not (re-find #"notebook queries only" rendered)))
             (is (not (re-find #"MBQL shape rules" rendered)))
             (is (not (re-find #"Natural-language querying is your default" rendered)))
-            (is (re-find #"build one query for each database and run each one with `run_query`" rendered)))))
+            (is (re-find #"build one query for each database and read each one at its largest `row_limit`" rendered)))))
       (testing "and with SQL execution off, run_query can read nothing, so the model is told it can't see results"
         (mt/with-temporary-setting-values [metabot-sql-execution-enabled? false]
           (let [rendered (render-internal-template all-yes-perms tools)]

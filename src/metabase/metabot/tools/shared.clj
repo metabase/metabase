@@ -17,11 +17,12 @@
    [:maybe :boolean]])
 
 (defn without-show-chart
-  "Returns the tool definition `tool` with `show_chart` left out of its `:schema`, so the model is not told about the
-   argument. A tool without the argument is returned unchanged."
+  "Returns the tool definition `tool` with `show_chart` and `row_limit` left out of its `:schema`, so the model is not
+   told about the arguments. Both do something only where run_query can read the query's results. A tool without the
+   arguments is returned unchanged."
   [tool]
   (update tool :schema (fn [[arrow [cat args-schema] output]]
-                         [arrow [cat (mut/dissoc args-schema :show_chart)] output])))
+                         [arrow [cat (mut/dissoc (mut/dissoc args-schema :show_chart) :row_limit)] output])))
 
 (def chart-types
   "Display types the chart tools can produce, as model-facing strings. The main
