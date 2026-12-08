@@ -8,7 +8,7 @@ import {
   setupCardEndpoints,
   setupCardQueryMetadataEndpoint,
   setupCardStoreEndpoints,
-  setupCollectionByIdEndpoint,
+  setupRootCollectionEndpoint,
   setupTimelineStoreEndpoints,
   setupTimelinesEndpoints,
 } from "__support__/server-mocks";
@@ -1855,9 +1855,7 @@ describe("QueryBuilder > timeline events on the chart and in the events panel", 
     "offers to create the first event only to users who can write to the collection (can write: $canWrite)",
     async ({ canWrite, description }) => {
       setupTimelineBackend([]);
-      setupCollectionByIdEndpoint({
-        collections: [canWrite ? ROOT : READ_ONLY_ROOT],
-      });
+      setupRootCollectionEndpoint(canWrite ? ROOT : READ_ONLY_ROOT);
       await setup({
         card: createCountByCreatedAtCard("year"),
         dataset: YEARLY_DATASET,
@@ -1881,7 +1879,7 @@ describe("QueryBuilder > timeline events on the chart and in the events panel", 
           { name: "RC1", timestamp: "2027-10-20T00:00:00Z" },
         ]),
       ]);
-      setupCollectionByIdEndpoint({ collections: [collection] });
+      setupRootCollectionEndpoint(collection);
       await setup({
         card: createCountByCreatedAtCard("year"),
         dataset: YEARLY_DATASET,

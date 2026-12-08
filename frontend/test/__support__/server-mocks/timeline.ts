@@ -85,14 +85,13 @@ export function setupTimelineStoreEndpoints({
   fetchMock.post(
     "path:/api/timeline-event",
     (call) => {
-      const created = createMockTimelineEvent(
-        Object.assign({}, parseObjectRequestBody(call), {
-          id: getCreatedEventId(),
-        }),
-      );
-      if (!storedTimelines.some(({ id }) => id === created.timeline_id)) {
+      const body = parseObjectRequestBody(call);
+      if (!storedTimelines.some(({ id }) => id === body.timeline_id)) {
         return notFound;
       }
+      const created = createMockTimelineEvent(
+        Object.assign({}, body, { id: getCreatedEventId() }),
+      );
       storedTimelines = storedTimelines.map((timeline) =>
         timeline.id === created.timeline_id
           ? { ...timeline, events: [...(timeline.events ?? []), created] }

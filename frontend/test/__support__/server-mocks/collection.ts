@@ -591,6 +591,17 @@ export function setupUnauthorizedCollectionEndpoints(
   }
 }
 
+/**
+ * Answers `GET /api/collection/root` with `collection`. Register it before
+ * `setupCollectionsEndpoints`: fetch-mock answers with the first route that
+ * matches.
+ */
+export function setupRootCollectionEndpoint(collection: Collection) {
+  fetchMock.get("path:/api/collection/root", collection, {
+    name: "root-collection",
+  });
+}
+
 export function setupCollectionByIdEndpoint({
   collections,
   error,
