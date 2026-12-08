@@ -3,7 +3,7 @@ import type { ReactNode, Ref } from "react";
 import { P, match } from "ts-pattern";
 import { t } from "ttag";
 
-import { Flex, Icon, Kbd, Popover, Text } from "metabase/ui";
+import { Box, Flex, Icon, Kbd, Popover, Text } from "metabase/ui";
 
 import {
   type DraftPick,
@@ -131,11 +131,10 @@ export const FilterPopover = <F,>(props: FilterPopoverProps<F>) => {
       </Popover.Target>
       <Popover.Dropdown p={0}>
         {match(view)
-          .with(
-            { type: "externalEditor" },
-            { type: "valuePicker" },
-            ({ content }) => content,
-          )
+          .with({ type: "externalEditor" }, ({ content }) => content)
+          .with({ type: "valuePicker" }, ({ content }) => (
+            <Box onMouseDown={(event) => event.preventDefault()}>{content}</Box>
+          ))
           .with({ type: "suggestionList" }, ({ suggestion, listView }) => (
             <SuggestionList
               key={listView.step}

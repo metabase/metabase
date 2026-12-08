@@ -12,6 +12,7 @@ import {
 import {
   setupDatabaseEndpoints,
   setupFieldSearchValuesEndpoint,
+  setupFieldSearchValuesErrorEndpoint,
   setupFieldValuesEndpoint,
   setupFieldValuesErrorEndpoint,
 } from "__support__/server-mocks";
@@ -387,6 +388,29 @@ describe("QueryFilterBar", () => {
       ).toBeInTheDocument();
       await userEvent.keyboard("{Enter}");
       expect(getFilterValues(getNewQuery())).toEqual([["Acme"]]);
+    });
+
+    it("offers the typed text when the search fails", async () => {
+      setupFieldSearchValuesErrorEndpoint(PEOPLE.EMAIL, PEOPLE.EMAIL);
+      const { getNewQuery } = await setup();
+      await goToValues("email", "Is");
+
+      await typeText("bob");
+
+      expect(
+        await screen.findByText("Press Enter to use “bob”"),
+      ).toBeInTheDocument();
+      await userEvent.keyboard("{Enter}");
+      expect(getFilterValues(getNewQuery())).toEqual([["bob"]]);
+    });
+
+    it("keeps the picker open when its message is clicked", async () => {
+      await setup();
+      await goToValues("email", "Is");
+
+      await userEvent.click(screen.getByText(/^Search by .*Email$/));
+
+      expect(screen.getByText(/^Search by .*Email$/)).toBeInTheDocument();
     });
   });
 });

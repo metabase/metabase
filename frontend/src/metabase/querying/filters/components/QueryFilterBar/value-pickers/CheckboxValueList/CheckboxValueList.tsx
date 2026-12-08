@@ -32,8 +32,6 @@ type CheckboxValueListProps = {
   onChange: (values: string[]) => void;
 };
 
-const LIST_WIDTH = "20rem";
-
 type RowProps = {
   label: string;
   isChecked: boolean;
@@ -127,10 +125,7 @@ export const CheckboxValueList = ({
 
   return (
     <Combobox store={store}>
-      <Box
-        w={LIST_WIDTH}
-        onMouseDownCapture={(event) => event.preventDefault()}
-      >
+      <Box w="20rem">
         <ScrollArea.Autosize mah="25rem" type="auto">
           <Combobox.Options px="lg" py="md">
             {allowSelectAll && !isSearching && (

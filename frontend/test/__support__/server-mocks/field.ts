@@ -90,6 +90,15 @@ export function setupFieldsValuesEndpoints(
   fieldsValues.forEach((fieldValues) => setupFieldValuesEndpoint(fieldValues));
 }
 
+export function setupFieldSearchValuesErrorEndpoint(
+  fieldId: FieldId,
+  searchFieldId: FieldId,
+) {
+  fetchMock.get(`path:/api/field/${fieldId}/search/${searchFieldId}`, {
+    status: 500,
+  });
+}
+
 export function setupFieldSearchValuesEndpoint(
   fieldId: FieldId,
   searchFieldId: FieldId,
