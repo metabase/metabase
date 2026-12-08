@@ -13,6 +13,7 @@
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.transforms.models.transform :as transform]
+   [metabase.util.json :as json]
    [toucan2.core :as t2])
   (:import
    (org.postgresql.util PGobject)))
@@ -98,6 +99,22 @@
                       :model_created_at now
                       :model_updated_at now})
                     ingested-transform))))))))
+
+(deftest legacy-mbql-transform-rebuild-test
+  (search.tu/with-temp-index-table
+    (let [query (lib/query (mt/metadata-provider) (lib.metadata/table (mt/metadata-provider) (mt/id :venues)))]
+      (mt/with-temp [:model/Transform {transform-id :id} {:name   "Legacy MBQL transform"
+                                                          :source {:type :query, :query query}
+                                                          :target {:type     :table
+                                                                   :database (mt/id)
+                                                                   :name     "legacy_mbql_target"}}]
+        ;; An older deployment can leave both spellings of the query's type in the stored JSON.
+        (t2/query {:update :transform
+                   :set    {:source (json/encode {:type :query, :query (assoc query :lib-type "mbql/query")})}
+                   :where  [:= :id transform-id]})
+        (binding [search.ingestion/*fail-on-error* true]
+          (is (= (str transform-id)
+                 (:model_id (ingest-then-fetch! "transform" "Legacy MBQL transform")))))))))
 
 (deftest transform-query-ingestion-test
   (testing "Contents of SQL and Python transform sources are extracted and indexed for full-text search"
