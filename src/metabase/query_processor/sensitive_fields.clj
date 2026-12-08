@@ -8,6 +8,7 @@
    [metabase.api.common :as api]
    [metabase.lib.core :as lib]
    [metabase.lib.field.resolution :as lib.field.resolution]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.parameters :as lib.parameters]
    [metabase.lib.util :as lib.util]
    [metabase.lib.walk :as lib.walk]
@@ -30,10 +31,14 @@
     :source/joins                                        (join-on-table? query path (:lib/join-alias col))
     false))
 
+(defn- sensitive? [query col]
+  (or (= (:visibility-type col) :sensitive)
+      (lib.metadata/nested-in-sensitive-column? query col)))
+
 (defn- check-field-ref [query path field-ref]
   (let [col (lib.walk/apply-f-for-stage-at-path lib.field.resolution/resolve-field-ref query path field-ref)]
-    (when (and (= (:visibility-type col) :sensitive)
-               (read-from-table? query path col))
+    (when (and (read-from-table? query path col)
+               (sensitive? query col))
       (throw (ex-info (tru "This query refers to a field that is not available for querying.")
                       {:type             qp.error-type/invalid-query
                        :status-code      400
@@ -53,7 +58,8 @@
     (check-field-ref query [:stages stage-number] field-ref)))
 
 (defn check-query!
-  "Throw if `query`, a normalized MBQL 5 query, refers to a `:sensitive` column of a table."
+  "Throw if `query`, a normalized MBQL 5 query, refers to a `:sensitive` column of a table, or to a column nested in
+  one."
   [query]
   (lib.walk/walk-clauses query (fn [query _path-type path clause]
                                  (when (lib.util/field-clause? clause)
@@ -62,7 +68,8 @@
   (check-parameters query))
 
 (defn check-query-can-be-saved!
-  "Throw if the current user can't save `query` because it refers to a `:sensitive` column of a table."
+  "Throw if the current user can't save `query` because it refers to a `:sensitive` column of a table, or to a column
+  nested in one."
   [query]
   (when-not api/*is-superuser?*
     (try

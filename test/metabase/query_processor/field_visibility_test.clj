@@ -9,6 +9,7 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.test-util :as lib.tu]
    [metabase.query-processor :as qp]
+   [metabase.query-processor.sensitive-fields :as qp.sensitive-fields]
    ;; binds mock metadata providers via the ambient store, which the code under test reads
    ^{:clj-kondo/ignore [:deprecated-namespace]} [metabase.query-processor.store :as qp.store]
    [metabase.query-processor.test-util :as qp.test-util]
@@ -185,3 +186,38 @@
                 (is (not (contains? col-names "password"))))
               (testing "a normal column (EMAIL) is still returned"
                 (is (contains? col-names "email"))))))))))
+
+(defn- nested-fields-metadata-provider
+  "A metadata provider with four Fields nested in the `users` table: two in the :sensitive PASSWORD column (one by
+  `:parent-id`, one by `:nfc-path`), a retired one in PASSWORD, and one in the NAME column."
+  []
+  (let [mp0  (mt/metadata-provider)
+        base (lib.metadata/field mp0 (mt/id :users :name))]
+    (lib.tu/mock-metadata-provider
+     mp0
+     {:fields [(assoc base :id 1000001, :name "inner", :parent-id (mt/id :users :password))
+               (assoc base :id 1000002, :name "PASSWORD → inner", :nfc-path ["PASSWORD" "inner"])
+               (assoc base :id 1000003, :name "PASSWORD → old", :nfc-path ["PASSWORD" "old"]
+                      :active false, :visibility-type :retired)
+               (assoc base :id 1000004, :name "NAME → inner", :nfc-path ["NAME" "inner"])]})))
+
+(deftest sensitive-field-nested-column-test
+  (testing "a column nested in a :sensitive column is rejected, whatever its own visibility (SEC-1442)"
+    (let [mp (nested-fields-metadata-provider)]
+      (qp.store/with-metadata-provider mp
+        (mt/with-current-user (mt/user->id :rasta)
+          (doseq [[label id] {"nested by parent-id" 1000001
+                              "nested by nfc-path"  1000002
+                              "retired"             1000003}
+                  :let [field-ref [:field id nil]]
+                  [clause-label query] {":fields"   (mt/mbql-query users {:fields [field-ref], :limit 1})
+                                        ":filter"   (mt/mbql-query users {:fields [$id], :filter [:not-null field-ref], :limit 1})
+                                        ":breakout" (mt/mbql-query users {:breakout [field-ref], :aggregation [[:count]]})}]
+            (testing (str label " in " clause-label)
+              (is (thrown-with-msg?
+                   clojure.lang.ExceptionInfo
+                   #"not available for querying"
+                   (qp/process-query (lib/query mp query))))))
+          (testing "a column nested in a column that is not :sensitive is not rejected"
+            (is (nil? (qp.sensitive-fields/check-query!
+                       (lib/query mp (mt/mbql-query users {:fields [[:field 1000004 nil]], :limit 1})))))))))))
