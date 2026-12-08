@@ -43,6 +43,22 @@ describe("suggestedName", () => {
   });
 });
 
+describe("notebookSummaryAllowsStep", () => {
+  it("applies summary restrictions with negative stage indexes", () => {
+    const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          aggregations: [{ type: "operator", operator: "count" }],
+        },
+        {},
+      ],
+    });
+    expect(Lib.notebookSummaryAllowsStep(query, -2, "limit")).toBe(false);
+    expect(Lib.notebookSummaryAllowsStep(query, -1, "filters")).toBe(false);
+  });
+});
+
 describe("stageIndexes", () => {
   it("should return stage indexes for a single-stage query", () => {
     const query = Lib.createTestQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY);
