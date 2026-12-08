@@ -12,6 +12,7 @@ import type {
   SegmentId,
   SegmentTestId,
   TableId,
+  TestFixtureId,
   WritebackActionId,
 } from "metabase-types/api";
 
@@ -411,6 +412,14 @@ export function dataStudioSchemaViewer(args?: DataStudioSchemaViewerParams) {
 
 export function dataStudioGlossary() {
   return `${dataStudio()}/glossary`;
+}
+
+export function dataStudioTestFixtures() {
+  return `${dataStudio()}/test-fixtures`;
+}
+
+export function dataStudioTestFixture(fixtureId: TestFixtureId) {
+  return `${dataStudioTestFixtures()}/${fixtureId}`;
 }
 
 export function dataStudioGitSync() {
