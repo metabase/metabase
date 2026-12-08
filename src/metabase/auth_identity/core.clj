@@ -58,6 +58,7 @@
   underive!]
  [provider
   authenticate
+  login-allowed-for-user-type?
   password-reset-required?
   login!
   provider-string->keyword

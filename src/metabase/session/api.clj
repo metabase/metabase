@@ -351,29 +351,31 @@
   [email]
   (future
     (when-let [{user-id      :id
+                user-type    :type
                 sso-source   :sso_source
                 is-active?   :is_active :as user}
                (session.db/user-by-email email)]
-      (cond
-        ;; SSO-only users (see `sso/sso-only-user?`) should use their SSO provider, not password reset.
-        (sso/sso-only-user? user-id email sso-source)
-        (messages/send-password-reset-email! email (or sso-source :ldap) nil is-active?)
+      (when (auth-identity/login-allowed-for-user-type? user-type)
+        (cond
+          ;; SSO-only users (see `sso/sso-only-user?`) should use their SSO provider, not password reset.
+          (sso/sso-only-user? user-id email sso-source)
+          (messages/send-password-reset-email! email (or sso-source :ldap) nil is-active?)
 
-        ;; Support-access users get a refreshed token bound to the grant.
-        ;; If the grant has expired, refresh-support-access-token! returns nil and we silently
-        ;; do nothing (same as a nonexistent account).
-        (session.db/auth-identity-exists? user-id "support-access-grant")
-        (when-let [reset-token (refresh-support-access-token! user-id)]
-          (let [password-reset-url (str (system/site-url) "/auth/reset_password/" reset-token)]
+          ;; Support-access users get a refreshed token bound to the grant.
+          ;; If the grant has expired, refresh-support-access-token! returns nil and we silently
+          ;; do nothing (same as a nonexistent account).
+          (session.db/auth-identity-exists? user-id "support-access-grant")
+          (when-let [reset-token (refresh-support-access-token! user-id)]
+            (let [password-reset-url (str (system/site-url) "/auth/reset_password/" reset-token)]
+              (messages/send-password-reset-email! email nil password-reset-url is-active?)))
+
+          ;; Normal password reset.
+          :else
+          (let [reset-token        (auth-identity/create-password-reset! user-id)
+                password-reset-url (str (system/site-url) "/auth/reset_password/" reset-token)]
             (messages/send-password-reset-email! email nil password-reset-url is-active?)))
-
-        ;; Normal password reset.
-        :else
-        (let [reset-token        (auth-identity/create-password-reset! user-id)
-              password-reset-url (str (system/site-url) "/auth/reset_password/" reset-token)]
-          (messages/send-password-reset-email! email nil password-reset-url is-active?)))
-      (events/publish-event! :event/password-reset-initiated
-                             {:object (assoc user :token (auth-identity/reset-token-hash user-id))}))))
+        (events/publish-event! :event/password-reset-initiated
+                               {:object (assoc user :token (auth-identity/reset-token-hash user-id))})))))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint route to use kebab-case for consistency with the rest of our REST API
 ;;

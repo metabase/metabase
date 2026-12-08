@@ -1214,3 +1214,35 @@
       (let [token (auth-identity/create-password-reset! user-id)]
         (is (= {:valid false, :password_reset_required false}
                (mt/client :get 200 "session/password_reset_token_valid" :token token)))))))
+
+(deftest the-user-of-an-api-key-cannot-log-in-with-a-password-test
+  (doseq [[user-type status] {:personal 200, :api-key 401}]
+    (testing user-type
+      (mt/with-temp [:model/User {user-id :id email :email} {:type user-type}]
+        (auth-identity/set-password! user-id "Sup3r-Secret-Pw!42")
+        (mt/client :post status "session" {:username email :password "Sup3r-Secret-Pw!42"})
+        (is (= (= 200 status) (t2/exists? :model/Session :user_id user-id)))))))
+
+(deftest forgot-password-does-nothing-for-a-user-nobody-signs-in-as-test
+  (mt/with-dynamic-fn-redefs [api.session/forgot-password-impl
+                              (let [orig (mt/original-fn #'api.session/forgot-password-impl)]
+                                (fn [& args] (u/deref-with-timeout (apply orig args) 1000)))]
+    (doseq [[user-type reset?] {:personal true, :api-key false, :permission-preview false}]
+      (testing user-type
+        (mt/with-temp [:model/User {user-id :id email :email} {:type user-type}]
+          (mt/with-fake-inbox
+            (mt/client :post 204 "session/forgot_password" {:email email})
+            (is (= reset? (t2/exists? :model/AuthIdentity :user_id user-id :provider "emailed-secret-password-reset")))
+            (is (= reset? (contains? @mt/inbox email)))))))))
+
+(deftest the-user-of-an-api-key-cannot-reset-a-password-test
+  (doseq [[user-type status] {:personal 200, :api-key 400}]
+    (testing user-type
+      (mt/with-temp [:model/User {user-id :id email :email} {:type user-type}]
+        (let [token (auth-identity/create-password-reset! user-id)]
+          (mt/client :post status "session/reset_password" {:token token :password "Sup3r-Secret-Pw!42"})
+          (is (= (= 200 status) (t2/exists? :model/Session :user_id user-id)))
+          (testing "whether the new password is set"
+            (is (= (= 200 status)
+                   (true? (:success? (auth-identity/authenticate :provider/password
+                                                                 {:email email :password "Sup3r-Secret-Pw!42"})))))))))))
