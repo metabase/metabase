@@ -2,6 +2,8 @@
   "Cooperative deadlines for synchronous search rebuilds. No worker is detached or forcibly terminated."
   (:require
    [metabase.analytics-interface.core :as analytics]
+   [metabase.global-system.mutable-component :as mc]
+   [metabase.global-system.system :as system]
    [metabase.search.schema :as search.schema]
    [metabase.search.settings :as search.settings]
    [metabase.util :as u]
@@ -24,12 +26,18 @@
   "The current run's identity, monotonic deadline, worker, and terminal state; nil outside a rebuild."
   nil)
 
-(defonce ^:private active-runs (atom #{}))
+(def ^:private active-runs
+  (system/mutable-component-handle ::active-runs (constantly #{})))
 
-(defonce ^:private scheduler
-  (delay
-    (doto (ScheduledThreadPoolExecutor. 1 (u/thread-factory "search-reindex-deadline"))
-      (.setRemoveOnCancelPolicy true))))
+(def ^:private scheduler
+  (system/mutable-component-handle ::scheduler (constantly nil)))
+
+(defn- start-scheduler []
+  (doto (ScheduledThreadPoolExecutor. 1 (u/thread-factory "search-reindex-deadline"))
+    (.setRemoveOnCancelPolicy true)))
+
+(defn- stop-scheduler! [^ScheduledThreadPoolExecutor executor]
+  (.shutdownNow executor))
 
 (defn- report! [{:keys [identity run-id]} event]
   (log/errorf "Search rebuild %s: %s (%s). If it remains stuck, restart this process and verify scheduling resumes."
@@ -72,7 +80,8 @@
     (Thread/interrupted)))
 
 (defn- schedule! [delay-ms f]
-  (.schedule ^ScheduledThreadPoolExecutor @scheduler ^Runnable f (long delay-ms) TimeUnit/MILLISECONDS))
+  (let [^ScheduledThreadPoolExecutor executor (system/ensure-started! scheduler start-scheduler stop-scheduler!)]
+    (.schedule executor ^Runnable f (long delay-ms) TimeUnit/MILLISECONDS)))
 
 (mu/defn- run-context :- ::search.schema/deadline-context
   [identity :- ::search.schema/deadline-identity, timeout-ms :- :int]
@@ -130,12 +139,12 @@
   Return `{:acquired? false}` if this process is already running a rebuild for the same application database and engine.
   The local slot stays occupied until `thunk` returns or throws, including any cleanup it performs."
   [identity thunk]
-  (if (locking active-runs
+  (if (mc/with-slot-lock active-runs
         (when-not (contains? @active-runs identity)
-          (swap! active-runs conj identity)
+          (mc/swap! active-runs conj identity)
           true))
     (try
       (run-with-deadline identity thunk)
       (finally
-        (swap! active-runs disj identity)))
+        (mc/swap! active-runs disj identity)))
     {:acquired? false}))

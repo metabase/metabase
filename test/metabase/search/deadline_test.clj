@@ -53,7 +53,7 @@
              (:type
               (ex-data
                (try
-                 (deadline/do-with-run identity #(.await (CountDownLatch. 1)))
+                 (deadline/do-with-run identity #(.await (CountDownLatch. 1) 5 TimeUnit/SECONDS))
                  (catch Exception e e))))))
       (is (false? (.isInterrupted (Thread/currentThread))))
       (is (= :next (deadline/do-with-run identity (constantly :next)))))))
