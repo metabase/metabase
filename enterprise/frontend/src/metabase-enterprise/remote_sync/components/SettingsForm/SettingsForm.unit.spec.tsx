@@ -836,7 +836,7 @@ describe("SettingsForm", () => {
     ).toBeInTheDocument();
   });
 
-  it("marks turned off collections with official content", async () => {
+  it("keeps marking collections with official content when they are turned on", async () => {
     mockGetBoundingClientRect();
     setup({
       hasOfficialCollectionsFeature: true,
@@ -861,7 +861,8 @@ describe("SettingsForm", () => {
 
     await userEvent.click(marketingSwitch);
 
-    expect(screen.queryByText("Official content")).not.toBeInTheDocument();
+    expect(marketingSwitch).toBeChecked();
+    expect(screen.getByText("Official content")).toBeInTheDocument();
   });
 
   it("skips official collections request without official collections feature", async () => {

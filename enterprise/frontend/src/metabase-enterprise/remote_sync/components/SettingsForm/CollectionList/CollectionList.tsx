@@ -35,8 +35,7 @@ export function CollectionList({
         )}
         {collections.map((collection) => {
           const isChecked = value[collection.id] ?? false;
-          const hasUnsyncedOfficialContent =
-            !isChecked && officialCollectionIds.has(collection.id);
+          const hasOfficialContent = officialCollectionIds.has(collection.id);
 
           return (
             <Group key={collection.id} gap="sm" wrap="nowrap">
@@ -50,7 +49,7 @@ export function CollectionList({
                   })
                 }
               />
-              {hasUnsyncedOfficialContent && (
+              {hasOfficialContent && (
                 <Badge
                   size="sm"
                   variant="light"
