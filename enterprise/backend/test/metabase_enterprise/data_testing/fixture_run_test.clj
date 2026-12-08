@@ -59,7 +59,7 @@
 
 (deftest card-test-with-a-fixture-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Card        {card-id :id}     (native-card)
                      :model/TestFixture {fixture-eid :entity_id} {:name         "people one row"
                                                                   :columns      (people-columns)
@@ -91,7 +91,7 @@
 
 (deftest missing-fixture-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (let [missing-eid (u/generate-nano-id)]
         (mt/with-temp [:model/Card     {card-id :id} (native-card)
                        :model/CardTest {test-id :id} (card-test-body card-id [(fixture-input missing-eid)])]
@@ -107,7 +107,7 @@
 
 (deftest segment-test-with-a-fixture-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (let [[{:keys [columns rows]}] (data-testing.test-util/google-segment-inputs-of-driver)]
         (mt/with-temp [:model/Segment     {segment-id :id}         (data-testing.test-util/from-google-segment)
                        :model/TestFixture {fixture-eid :entity_id} {:name "google and twitter" :columns columns :fixture_rows rows}]
@@ -123,7 +123,7 @@
 
 (deftest measure-test-with-a-fixture-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (let [[{:keys [columns rows]}] (data-testing.test-util/google-segment-inputs-of-driver)
             measure-expectations     data-testing.test-util/google-measure-expectations]
         (mt/with-temp [:model/Measure     {measure-id :id}         (data-testing.test-util/from-google-measure)
@@ -141,7 +141,7 @@
 
 (deftest measure-test-fixture-read-access-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (let [inline-inputs            (data-testing.test-util/google-segment-inputs-of-driver)
             [{:keys [columns rows]}] inline-inputs]
         (mt/with-temp [:model/Measure     {measure-id :id}   (data-testing.test-util/from-google-measure)
@@ -185,7 +185,7 @@
 
 (deftest suite-member-with-a-fixture-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (let [missing-eid (u/generate-nano-id)]
         (mt/with-temp [:model/Card        {card-id :id}            (native-card)
                        :model/TestFixture {fixture-eid :entity_id} {:name         "people one row"
@@ -208,7 +208,7 @@
 
 (deftest fixture-read-access-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Card        {card-id :id}                      (native-card)
                      :model/TestFixture {fixture-id :id fixture-eid :entity_id} {:name         "secret people"
                                                                                  :columns      (people-columns)
@@ -238,7 +238,7 @@
             (is (= "passed" (:status (mt/user-http-request :crowberto :post 200 (str "ee/card-test/" saved-id "/run")))))))))))
 
 (deftest action-test-with-a-fixture-test
-  (mt/with-premium-features #{:transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-testing}
     (mt/test-driver :postgres
       (data-testing.test-util/with-actions-test-data-and-a-writable-connection
         (mt/with-actions [_                   {:type :model :dataset_query (data-testing.test-util/table-query :categories)}

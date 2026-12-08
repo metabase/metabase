@@ -378,18 +378,25 @@
       plan)))
 
 (mu/defn- check-own-write-connection
-  "Refuse a test of a subject that modifies tables unless `database` has a writable connection.
+  "Refuse a test unless `database` has a writable connection and database routing does not send the current user's
+  connections to another database. A workspace instance is never refused.
 
-  A data test runs on the database's default connection. An action runs on the writable connection, and falls back
-  to the default one when none is configured: the login the test runs on is then one that can write to the real
-  tables. A workspace instance is not refused: it runs no action."
+  A test runs its SQL on the database's default connection. Actions and transforms write through the writable
+  connection, and through the default one when none is configured: the login a test runs on is then one that can
+  write to the real tables. A routed user's test runs on the destination's default login, which can have no writable
+  connection beside it, so nothing vouches for it."
   [database :- ::lib.schema.metadata/database]
-  (when-not (or (workspaces/workspace-mode?)
-                (seq (driver.conn/details-for-exact-type database :write-data)))
-    (throw (data-testing.errors/ex
-            ::data-testing.errors/shared-write-login
-            (tru "A test of a query that modifies tables needs a writable connection on the database. Without one, the query writes through the connection that its tests run on.")
-            {}))))
+  (when-not (workspaces/workspace-mode?)
+    (when-not (= (:id database) (:id (driver.conn/connection-database database)))
+      (throw (data-testing.errors/ex
+              ::data-testing.errors/routed-user
+              (tru "Tests on this database are not available to you: database routing sends your queries to another database.")
+              {})))
+    (when-not (seq (driver.conn/details-for-exact-type database :write-data))
+      (throw (data-testing.errors/ex
+              ::data-testing.errors/shared-write-login
+              (tru "Tests on this database need a writable connection. Without one, Metabase writes to the database through the connection that tests run on, so a test could change real tables.")
+              {})))))
 
 (mu/defn- validated-plan :- ::plan
   "Everything a run needs, resolved and checked but not yet executed: the database and driver the subject runs
@@ -400,8 +407,8 @@
 
   Throws the run's typed refusals — an archived subject, an input that names a fixture the current user may not read
   or this instance lacks, parameter values that the subject does not take, a `now` on SQL written by hand, a current
-  user whose connection to the database is impersonated, an untestable subject or driver, a subject that modifies
-  tables on a database with no writable connection, SQL that holds a comment form the database reads differently, SQL
+  user whose connection to the database is impersonated, an untestable subject or driver, a database with no writable
+  connection, SQL that holds a comment form the database reads differently, SQL
   that will not parse, SQL that holds a statement the parser keeps as text, SQL that names one table under two
   catalogs, a table reference that cannot be replaced in the SQL's text, a test the validator rejects — so a caller
   that only wants the answer to \"could this run?\" gets it by asking for the plan and discarding it. Throws a 403
@@ -419,7 +426,7 @@
         (subject-plan subject-type subject (assoc definition :inputs inputs))
         _              (check-user (:id database))
         writes?        (boolean writes?)
-        _              (when writes? (check-own-write-connection database))
+        _              (check-own-write-connection database)
         driver         (keyword (:engine database))
         _              (data-testing.validator/check-comments driver nil (:query compiled))
         source-tables  (source-tables driver (:query compiled))

@@ -65,7 +65,7 @@
   "Call `f` with each of [[test-types]] and the id of a saved test of a new subject, in a `testing` naming the model.
   Rasta has no collection or data permissions and is not a data analyst, so may read no subject."
   [f]
-  (mt/with-premium-features #{:transforms-basic :transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-basic :transforms-testing}
     (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
       (mt/with-non-admin-groups-no-root-collection-perms
         (perms.tu/with-no-data-perms-for-all-users!
@@ -138,7 +138,7 @@
 (deftest a-batch-gives-each-test-the-answer-for-its-own-subject-test
   ;; Card tests only: a card's permissions come from its collection, so one user can be given a writable, a read-only
   ;; and a hidden subject.
-  (mt/with-premium-features #{:transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-testing}
     (mt/with-non-admin-groups-no-root-collection-perms
       (mt/with-temp [:model/Collection {writable :id}       {}
                      :model/Collection {read-only :id}      {}
@@ -203,7 +203,7 @@
 (deftest transform-tests-follow-the-read-only-rule-on-their-own-test
   ;; On a read-only instance nobody may write a transform, which alone makes its tests read-only. With the transform
   ;; made writable, what remains is the rule of the tests themselves.
-  (mt/with-premium-features #{:transforms-basic :transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-basic :transforms-testing}
     (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
       (mt/with-temp [:model/Transform     {transform-id :id} {}
                      :model/TransformTest {test-id :id}      {:transform_id transform-id :name "A test"}]
@@ -264,7 +264,7 @@
            (is (= [nil newest] (last-run-ids [never-id test-id])))))))))
 
 (deftest lifecycle-topics-and-run-cleanup-test
-  (mt/with-premium-features #{:transforms-basic :transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-basic :transforms-testing}
     (doseq [{:keys [model test-type subject-key]} test-types
             :let [topic   #(keyword "event" (str (name test-type) "-test-" %))
                   creator (mt/user->id :crowberto)]]
@@ -304,7 +304,7 @@
          (is (= [true nil false] (answers :can_query mi/can-query?))))))))
 
 (deftest hydration-statements-do-not-grow-with-tests-test
-  (mt/with-premium-features #{:transforms-basic :transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-basic :transforms-testing}
     (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
       (doseq [{:keys [model test-type subject-key subjects]} test-types]
         (testing model
@@ -381,7 +381,7 @@
                    (answers :lucky :yes :query-builder-and-native)))))))))
 
 (deftest action-test-create-update-and-run-matrix-test
-  (mt/with-premium-features #{:transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-testing}
     (mt/with-non-admin-groups-no-root-collection-perms
       (perms.tu/with-no-data-perms-for-all-users!
         (mt/with-temp [:model/Collection {coll-id :id} {}]

@@ -137,12 +137,22 @@
       (finally
         (drop!)))))
 
+(declare do-with-writable-connection!)
+
 (defn run-as-admin!
-  "Runs `saved-test` of `subject`, a subject of `subject-type`, as an admin. A run checks whether the current user's
-  connection is impersonated, so it needs a current user, as every API call has."
+  "Runs `saved-test` of `subject`, a subject of `subject-type`, as an admin, with a writable connection on the test
+  database. A run checks whether the current user's connection is impersonated, so it needs a current user, as every
+  API call has."
   [subject-type subject saved-test]
   (mt/with-test-user :crowberto
-    (data-testing.runner/run-test! subject-type subject saved-test)))
+    (do-with-writable-connection!
+     #(data-testing.runner/run-test! subject-type subject saved-test))))
+
+(defn validate-test!
+  "[[data-testing.runner/validate-test]], with a writable connection on the test database."
+  [subject-type subject definition]
+  (do-with-writable-connection!
+   #(data-testing.runner/validate-test subject-type subject definition)))
 
 (defn run-card-test!
   "Save `card`, a map of Card columns, and a CardTest of it with `inputs` and `expectations`, and run the test, started
@@ -295,7 +305,7 @@
 (defmacro with-transforms-enabled
   "Body with `features` licensed and the transforms setting on."
   [features & body]
-  `(mt/with-premium-features ~features
+  `(with-test-features ~features
      (mt/with-temporary-raw-setting-values [~'transforms-enabled "true"]
        ~@body)))
 
@@ -376,7 +386,7 @@
 (defn do-with-writable-connection!
   "Call `thunk` with a writable connection configured on the Database with `database-id` (by default the test
   database): the details of its default connection, and the `:writable-connection` feature beside the features in
-  force. A test of a subject that modifies tables is refused on a database without one. A `with-premium-features`
+  force. Every test is refused on a database without one. A `with-premium-features`
   inside `thunk` that leaves the feature out takes the writable connection away again."
   ([thunk]
    (do-with-writable-connection! (mt/id) thunk))
@@ -385,6 +395,15 @@
      (mt/with-temp-vals-in-db :model/Database database-id
                               {:write_data_details (t2/select-one-fn :details :model/Database :id database-id)}
        (thunk)))))
+
+(defmacro with-test-features
+  "Body with exactly `features` and `:writable-connection` licensed, and a writable connection configured on the test
+  database of the current driver, as [[do-with-writable-connection!]] configures one. Every test is refused on a
+  database without one."
+  {:style/indent 1}
+  [features & body]
+  `(mt/with-premium-features (conj (set ~features) :writable-connection)
+     (do-with-writable-connection! (fn [] ~@body))))
 
 (defmacro with-actions-test-data-and-a-writable-connection
   "[[mt/with-actions-test-data-and-actions-enabled]], with a writable connection on that test data's database, as

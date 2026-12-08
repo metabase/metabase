@@ -394,7 +394,7 @@
 
 (deftest segment-test-run-stores-what-its-caller-received-test
   (mt/test-driver :postgres
-    (mt/with-premium-features data-testing.test-util/data-analyst-features
+    (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
       (mt/with-temp [:model/Segment     {segment-id :id} (data-testing.test-util/from-google-segment)
                      :model/SegmentTest {passed-id :id}  {:segment_id   segment-id
                                                           :created_at   created-before-its-runs
@@ -510,7 +510,7 @@
             (is (=? hidden (mt/user-http-request :lucky :get 200 (path no-db-id))))))))))
 
 (deftest get-run-result-not-for-its-initiator-who-can-no-longer-run-the-test-test
-  (mt/with-premium-features #{:transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-testing}
     (mt/with-non-admin-groups-no-root-collection-perms
       (perms.tu/with-no-data-perms-for-all-users!
         (mt/with-temp [:model/Collection  {coll-id :id} {}
@@ -743,7 +743,7 @@
             (t2/delete! :model/DataTestRun :test_type :transform :test_id test-id)))))))
 
 (deftest get-run-result-not-for-its-initiator-who-cannot-see-every-row-of-its-database-test
-  (mt/with-premium-features #{:transforms-testing :sandboxes :advanced-permissions}
+  (data-testing.test-util/with-test-features #{:transforms-testing :sandboxes :advanced-permissions}
     (mt/with-non-admin-groups-no-root-collection-perms
       (perms.tu/with-no-data-perms-for-all-users!
         (let [mp (mt/metadata-provider)]

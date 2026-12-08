@@ -100,7 +100,7 @@
   "What lucky may do with a test of a segment on the people table when all users have `view-data` and
   `create-queries` on the database, and lucky is a data analyst iff `analyst?`."
   [view-data create-queries analyst?]
-  (mt/with-premium-features data-testing.test-util/data-analyst-features
+  (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
     (perms.tu/with-no-data-perms-for-all-users!
       (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      view-data
                                                                     :perms/create-queries create-queries}
@@ -132,7 +132,7 @@
     (is (= (data-testing.test-util/allowed :read :read-pk :update :write :write-pk) (permissions-of-lucky! :unrestricted :query-builder true)))))
 
 (deftest moving-a-segment-test-to-a-missing-segment-is-refused-test
-  (mt/with-premium-features data-testing.test-util/data-analyst-features
+  (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
     (perms.tu/with-no-data-perms-for-all-users!
       (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                     :perms/create-queries :query-builder-and-native}
@@ -146,7 +146,7 @@
                 (is (false? (boolean (mi/can-update? (t2/hydrate segment-test :can_write) {:segment_id Integer/MAX_VALUE}))))))))))))
 
 (deftest moving-segment-test-needs-native-queries-on-new-segment-database-test
-  (mt/with-premium-features data-testing.test-util/data-analyst-features
+  (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
     (perms.tu/with-no-data-perms-for-all-users!
       (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                     :perms/create-queries :query-builder-and-native}
@@ -220,7 +220,7 @@
         (is (= (conj (segment-path) {:label "A test" :key test-eid}) (test-path)))))))
 
 (deftest can-write-statements-do-not-grow-with-tests-test
-  (mt/with-premium-features data-testing.test-util/data-analyst-features
+  (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
     (perms.tu/with-no-data-perms-for-all-users!
       (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                     :perms/create-queries :query-builder-and-native}
@@ -273,7 +273,7 @@
      (f segment-ids))))
 
 (deftest can-write-statements-do-not-grow-with-databases-test
-  (mt/with-premium-features data-testing.test-util/data-analyst-features
+  (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
     (perms.tu/with-no-data-perms-for-all-users!
       (mt/with-temp [:model/Database {d1 :id} {:engine :h2 :details {:db "mem:segment-db-1"}}
                      :model/Database {d2 :id} {:engine :h2 :details {:db "mem:segment-db-2"}}

@@ -5,7 +5,6 @@
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
-   [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase.api.common :as api]
    [metabase.driver :as driver]
@@ -298,7 +297,7 @@
               refusal (fn [definition]
                         (binding [api/*current-user-id* (mt/user->id :crowberto)]
                           (data-testing.test-util/refusal-type
-                           #(data-testing.runner/validate-test :card card definition))))]
+                           #(data-testing.test-util/validate-test! :card card definition))))]
           (testing "a test is refused as it is saved, not only when it runs"
             (is (= ::data-testing.errors/now-on-native-sql (refusal (assoc definition :now (t/offset-date-time now))))))
           (testing "control: without `now` the same test is accepted"

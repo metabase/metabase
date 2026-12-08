@@ -49,12 +49,16 @@
   "An `empty` expectation of a card or segment test, which reads the output as `{{output}}`."
   {:type "empty" :name "check" :sql "SELECT * FROM {{output}} WHERE 1 = 0"})
 
+(def ^:private unreachable-details
+  {:host "127.0.0.1" :port 1 :dbname "unreachable" :user "nobody"})
+
 (defn- do-with-unreachable-postgres
-  "Calls `f` with the id of a `:postgres` Database whose details point at a closed port, holding the table
-  `public.orders` with the integer column `id` in its metadata."
+  "Calls `f` with the id of a `:postgres` Database whose details, and those of its writable connection, point at a
+  closed port, holding the table `public.orders` with the integer column `id` in its metadata."
   [f]
-  (mt/with-temp [:model/Database {db-id :id} {:engine  :postgres
-                                              :details {:host "127.0.0.1" :port 1 :dbname "unreachable" :user "nobody"}}
+  (mt/with-temp [:model/Database {db-id :id} {:engine             :postgres
+                                              :details            unreachable-details
+                                              :write_data_details unreachable-details}
                  :model/Table    {table-id :id} {:db_id db-id :schema "public" :name "orders" :active true}
                  :model/Field    _ {:table_id table-id :name "id" :base_type :type/Integer :database_type "int4"}]
     (f db-id)))
@@ -146,7 +150,7 @@
       created)))
 
 (deftest impersonated-user-cannot-save-or-run-a-data-test-test
-  (mt/with-premium-features #{:advanced-permissions :transforms-testing :transforms-basic}
+  (data-testing.test-util/with-test-features #{:advanced-permissions :transforms-testing :transforms-basic}
     (do-with-unreachable-postgres
      (fn [db-id]
        (mt/with-db (t2/select-one :model/Database :id db-id)
@@ -217,7 +221,7 @@
        " FROM {{output}} WHERE 1 = 0"))
 
 (deftest data-test-sends-sql-as-written-test
-  (mt/with-premium-features #{:transforms-testing :transforms-basic}
+  (data-testing.test-util/with-test-features #{:transforms-testing :transforms-basic}
     (do-with-unreachable-postgres
      (fn [db-id]
        (testing "the run sends input SQL as written"
@@ -346,7 +350,7 @@
                          (t2/delete! :model/Revision :model (name model) :model_id id))))))))))))))
 
 (deftest impersonated-user-cannot-run-a-data-test-in-a-suite-or-revert-one-test
-  (mt/with-premium-features #{:advanced-permissions :transforms-testing :transforms-basic}
+  (data-testing.test-util/with-test-features #{:advanced-permissions :transforms-testing :transforms-basic}
     (do-with-unreachable-postgres
      (fn [db-id]
        (mt/with-db (t2/select-one :model/Database :id db-id)
@@ -409,7 +413,7 @@
        (mapv :error)))
 
 (deftest impersonated-user-cannot-save-or-run-an-action-test-test
-  (mt/with-premium-features #{:advanced-permissions :transforms-testing :writable-connection}
+  (data-testing.test-util/with-test-features #{:advanced-permissions :transforms-testing :writable-connection}
     (do-with-unreachable-postgres
      (fn [db-id]
        ;; Actions are on, and the action has a writable connection: a test of an action is refused without one.
@@ -523,7 +527,7 @@
                  (actions.models/delete-actions! [action-id]))))))))))
 
 (deftest measure-test-impersonation-control-and-row-effects-test
-  (mt/with-premium-features #{:advanced-permissions :transforms-testing}
+  (data-testing.test-util/with-test-features #{:advanced-permissions :transforms-testing}
     (do-with-unreachable-postgres
      (fn [db-id]
        (let [table-id (t2/select-one-pk :model/Table :db_id db-id)]
@@ -718,7 +722,7 @@
                                                                     transform-test-id]])))))))))))))
 
 (deftest data-test-run-with-no-current-user-is-refused-test
-  (mt/with-premium-features #{:transforms-testing :transforms-basic}
+  (data-testing.test-util/with-test-features #{:transforms-testing :transforms-basic}
     (do-with-unreachable-postgres
      (fn [db-id]
        (mt/with-temp [:model/Card     {card-id :id} {:dataset_query (lib/native-query
@@ -753,7 +757,7 @@
     (str/includes? sql "POSITION(? IN ?)") {:string (second params) :substring (first params)}))
 
 (deftest data-test-binds-each-parameter-to-its-placeholder-test
-  (mt/with-premium-features #{:transforms-testing :transforms-basic}
+  (data-testing.test-util/with-test-features #{:transforms-testing :transforms-basic}
     (do-with-unreachable-postgres
      (fn [db-id]
        (let [mp    (lib-be/application-database-metadata-provider db-id)

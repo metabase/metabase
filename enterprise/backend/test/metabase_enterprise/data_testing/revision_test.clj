@@ -100,7 +100,7 @@
 
 (deftest transform-test-revision-revert-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-basic :transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-basic :transforms-testing}
       (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
         (mt/with-current-user (mt/user->id :crowberto)
           (mt/with-temp [:model/Transform {transform-id :id} (data-testing.test-util/id-transform :people)]
@@ -125,7 +125,7 @@
 
 (deftest transform-test-revision-revert-restores-now-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-basic :transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-basic :transforms-testing}
       (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
         (mt/with-current-user (mt/user->id :crowberto)
           (mt/with-temp [:model/Transform {transform-id :id} (data-testing.test-util/id-transform :people)]
@@ -156,7 +156,7 @@
 
 (deftest transform-test-revision-history-api-test
   (testing "GET /api/revision/transform-test/:id describes a rename"
-    (mt/with-premium-features #{:transforms-basic :transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-basic :transforms-testing}
       (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
         (mt/with-current-user (mt/user->id :crowberto)
           (mt/with-temp [:model/Transform {transform-id :id} {}]
@@ -171,7 +171,7 @@
 
 (deftest transform-test-revision-history-without-display-name-api-test
   (testing "GET /api/revision/transform-test/:id loads when the model has no display name"
-    (mt/with-premium-features #{:transforms-basic :transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-basic :transforms-testing}
       (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
         (mt/with-current-user (mt/user->id :crowberto)
           (mt/with-temp [:model/Transform {transform-id :id} {}]
@@ -242,7 +242,7 @@
 
 (deftest card-test-revision-revert-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-current-user (mt/user->id :crowberto)
         (mt/with-temp [:model/Card {card-id :id} (id-card)]
           (let [{card-test-id :id} (card-test! (merge revertible {:card_id card-id
@@ -265,7 +265,7 @@
 
 (deftest card-test-revision-revert-restores-now-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-current-user (mt/user->id :crowberto)
         (mt/with-temp [:model/Card {card-id :id} (id-card)]
           (mt/with-model-cleanup [:model/CardTest]
@@ -284,7 +284,7 @@
                        (t/instant (t2/select-one-fn :now :model/CardTest :id card-test-id))))))))))))
 
 (deftest card-test-revert-checks-the-reverted-state-test
-  (mt/with-premium-features #{:transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-testing}
     (testing "Reverting a card test to a revision about a card the user may not edit is refused"
       (mt/with-non-admin-groups-no-root-collection-perms
         (mt/with-temp [:model/Collection {writable :id}  {}
@@ -331,7 +331,7 @@
                 (t2/delete! :model/DataTestRun :id run-id)))))))))
 
 (deftest card-test-revision-history-api-test
-  (mt/with-premium-features #{:transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-testing}
     (mt/with-current-user (mt/user->id :crowberto)
       (mt/with-temp [:model/Card {card-id :id} {}]
         (let [{card-test-id :id} (card-test! {:card_id card-id
@@ -358,7 +358,7 @@
                          (mt/user-http-request :rasta :get 403 "revision" :entity "card-test" :id card-test-id))))))))))))
 
 (deftest card-test-revision-history-hides-revisions-about-unreadable-cards-test
-  (mt/with-premium-features #{:transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-testing}
     (testing "A non-admin who may read the test's current card does not see a revision about an older card they may not read"
       (mt/with-non-admin-groups-no-root-collection-perms
         (mt/with-temp [:model/Collection {readable :id}     {}
@@ -379,7 +379,7 @@
                 (is (not (re-find #"Hidden name" (pr-str history))))))))))))
 
 (deftest card-test-revision-history-after-the-old-card-is-deleted-test
-  (mt/with-premium-features #{:transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-testing}
     (testing (str "After a card test moves to another card and the old card is deleted, the history loads, and a non-admin "
                   "sees only the revision about the card that exists")
       (mt/with-temp [:model/Card {old-card :id} {}
@@ -407,7 +407,7 @@
 
 (deftest card-test-revert-by-a-user-who-may-edit-both-cards-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (testing "A non-admin who may edit the current and the reverted card reverts a card test"
         (mt/with-non-admin-groups-no-root-collection-perms
           (mt/with-temp [:model/Collection {writable :id} {}
@@ -428,7 +428,7 @@
                   (is (= old-card (t2/select-one-fn :card_id :model/CardTest :id card-test-id))))))))))))
 
 (deftest card-test-revert-without-native-queries-is-refused-test
-  (mt/with-premium-features #{:transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-testing}
     (testing "a user without native queries on the card's database may not revert a card test to another card"
       (mt/with-non-admin-groups-no-root-collection-perms
         (perms.tu/with-no-data-perms-for-all-users!
@@ -499,7 +499,7 @@
           (check-revert-requires-the-feature :model/CardTest "card-test" card-test-id #{} #{:transforms-testing}))))))
 
 (deftest card-test-revert-of-a-test-of-a-card-with-no-query-test
-  (mt/with-premium-features #{:transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-testing}
     (testing "A non-admin who may edit a card with no query may revert the name of its test"
       (mt/with-non-admin-groups-no-root-collection-perms
         (mt/with-temp [:model/Collection {coll :id}    {}
@@ -541,7 +541,7 @@
                   (is (false? (boolean (mi/can-read? (t2/hydrate (t2/select-one :model/CardTest :id card-test-id) :can_read))))))
                 (is (not (t2/exists? :model/CardTest :id missing-id))))
               (testing "with the feature, the read and write checks refuse rasta"
-                (mt/with-premium-features #{:transforms-testing}
+                (data-testing.test-util/with-test-features #{:transforms-testing}
                   (refusals #(conj (history %) (revert %)))))
               (mt/with-premium-features #{}
                 (testing "without the feature, the checks of the test still refuse rasta"
@@ -555,7 +555,7 @@
               (is (= 2 (count (revisions/revisions :model/CardTest card-test-id)))))))))))
 
 (deftest card-test-revert-to-a-revision-about-a-deleted-card-test
-  (mt/with-premium-features #{:transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-testing}
     (testing "Reverting a card test to a revision about a deleted card is refused and changes nothing"
       (mt/with-temp [:model/Card {old-card :id} {}
                      :model/Card {new-card :id} {}]
@@ -577,7 +577,7 @@
                      (t2/select-one [:model/CardTest :card_id :name] :id card-test-id))))))))))
 
 (deftest card-test-update-revision-records-the-acting-user-test
-  (mt/with-premium-features #{:transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-testing}
     (testing "An update through the API records the user who made it, not the test's creator"
       (mt/with-temp [:model/Card {card-id :id} {}]
         (let [{card-test-id :id} (mt/with-current-user (mt/user->id :rasta)
@@ -617,7 +617,7 @@
 
 (deftest action-test-revisions-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-current-user (mt/user->id :crowberto)
         (data-testing.test-util/with-actions-test-data-and-a-writable-connection
           (mt/with-actions [_                   {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
@@ -649,7 +649,7 @@
                         (t2/select-one :model/ActionTest :id action-test-id)))))))))))
 
 (deftest action-test-revision-history-hides-revisions-about-unreadable-actions-test
-  (mt/with-premium-features #{:transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-testing}
     (testing "A non-admin who may read the test's current action does not see a revision about an older action they may not read"
       (mt/with-non-admin-groups-no-root-collection-perms
         (mt/with-temp [:model/Collection {readable :id} {}
@@ -788,7 +788,7 @@
 
 (deftest segment-test-create-update-and-revert-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-current-user (mt/user->id :crowberto)
         (mt/with-temp [:model/Segment {segment-id :id} (data-testing.test-util/segment-on (mt/id :people) "A segment")]
           (mt/with-model-cleanup [:model/SegmentTest]
@@ -830,7 +830,7 @@
   ;; Not on H2, which does not run data tests: a revert that changes `now` is checked as the same edit
   ;; would be.
   (mt/test-drivers #{:postgres :mysql}
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-current-user (mt/user->id :crowberto)
         (mt/with-temp [:model/Segment {segment-id :id} (data-testing.test-util/from-google-segment)]
           (mt/with-model-cleanup [:model/SegmentTest]
@@ -854,7 +854,7 @@
                        (some-> (t2/select-one-fn :now :model/SegmentTest :id segment-test-id) t/instant)))))))))))
 
 (deftest segment-test-revision-history-after-the-old-segment-is-deleted-test
-  (mt/with-premium-features #{:transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-testing}
     (testing "After a segment test moves to another segment and the old one is deleted, the history loads and hides the revision about the deleted segment from a non-admin"
       (mt/with-temp [:model/Segment {old-segment :id} (data-testing.test-util/segment-on (mt/id :people) "A segment")
                      :model/Segment {new-segment :id} (data-testing.test-util/segment-on (mt/id :people) "A segment")]
@@ -918,7 +918,7 @@
                                                               :updated_at   :not-revisioned})))))
 
 (deftest measure-test-create-update-and-revert-test
-  (mt/with-premium-features #{:transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-testing}
     (mt/with-current-user (mt/user->id :crowberto)
       (mt/with-temp [:model/Measure {measure-id :id} (data-testing.test-util/measure-on (mt/id :people) "A measure")]
         (mt/with-model-cleanup [:model/MeasureTest]
@@ -957,7 +957,7 @@
 
 (deftest measure-test-revert-checks-the-reverted-state-test
   (mt/test-driver :postgres
-    (mt/with-premium-features data-testing.test-util/data-analyst-features
+    (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
       (testing "Reverting a measure test to a revision about a measure the user may not edit is refused"
         (perms.tu/with-no-data-perms-for-all-users!
           (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
@@ -999,7 +999,7 @@
 
 (deftest measure-test-revert-to-sql-inputs-needs-native-access-test
   (mt/test-driver :postgres
-    (mt/with-premium-features data-testing.test-util/data-analyst-features
+    (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
       (testing "A user without native query access may not revert a measure test to a revision with an SQL input"
         (mt/with-temp [:model/Measure {measure-id :id} (data-testing.test-util/from-google-measure)]
           (mt/with-model-cleanup [:model/MeasureTest]
@@ -1036,7 +1036,7 @@
                 (is (= :sql (input-format)))))))))))
 
 (deftest measure-test-revision-history-after-the-old-measure-is-deleted-test
-  (mt/with-premium-features #{:transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-testing}
     (testing "After a measure test moves to another measure and the old one is deleted, the history loads and hides the revision about the deleted measure from a non-admin"
       (mt/with-temp [:model/Measure {old-measure :id} (data-testing.test-util/measure-on (mt/id :people) "A measure")
                      :model/Measure {new-measure :id} (data-testing.test-util/measure-on (mt/id :people) "A measure")]
@@ -1054,7 +1054,7 @@
 
 (deftest measure-test-revision-revert-restores-now-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-current-user (mt/user->id :crowberto)
         (mt/with-temp [:model/Measure {measure-id :id} (data-testing.test-util/from-google-measure)]
           (mt/with-model-cleanup [:model/MeasureTest]
@@ -1081,7 +1081,7 @@
 (deftest revert-to-a-revision-without-now-clears-now-test
   (mt/test-driver :postgres
     (testing "a revision written before tests had `now` has no `:now`; reverting to it returns the test to the real clock"
-      (mt/with-premium-features #{:transforms-basic :transforms-testing}
+      (data-testing.test-util/with-test-features #{:transforms-basic :transforms-testing}
         (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
           (mt/with-current-user (mt/user->id :crowberto)
             (mt/with-temp [:model/Card          {card-id :id}           (id-card)
@@ -1121,7 +1121,7 @@
                     (is (=? {:name "Before" :now nil} (t2/select-one [model :name :now] :id id)))))))))))))
 
 (deftest card-test-history-permission-check-is-one-lookup-test
-  (mt/with-premium-features #{:transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-testing}
     (mt/with-temp [:model/Card {card-id :id}  {}
                    :model/Card {other-id :id} {}]
       (mt/with-current-user (mt/user->id :crowberto)
@@ -1162,7 +1162,7 @@
 
 (deftest transform-test-revert-to-older-snapshot-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-basic :transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-basic :transforms-testing}
       (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
         (mt/with-model-cleanup [:model/Revision]
           (mt/with-current-user (mt/user->id :crowberto)
@@ -1179,7 +1179,7 @@
 
 (deftest transform-test-revert-to-garbage-snapshot-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-basic :transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-basic :transforms-testing}
       (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
         (mt/with-model-cleanup [:model/Revision]
           (mt/with-current-user (mt/user->id :crowberto)
@@ -1192,7 +1192,7 @@
 
 (deftest card-test-revert-to-older-snapshot-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-model-cleanup [:model/Revision]
         (mt/with-current-user (mt/user->id :crowberto)
           (mt/with-temp [:model/Card     {card-id :id}      (id-card)
@@ -1208,7 +1208,7 @@
 
 (deftest card-test-revert-to-garbage-snapshot-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-model-cleanup [:model/Revision]
         (mt/with-current-user (mt/user->id :crowberto)
           (mt/with-temp [:model/Card     {card-id :id}      (id-card)
@@ -1220,7 +1220,7 @@
 
 (deftest segment-test-revert-to-older-snapshot-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-model-cleanup [:model/Revision]
         (mt/with-current-user (mt/user->id :crowberto)
           (mt/with-temp [:model/Segment     {segment-id :id}      {}
@@ -1233,7 +1233,7 @@
 
 (deftest segment-test-revert-to-garbage-snapshot-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-model-cleanup [:model/Revision]
         (mt/with-current-user (mt/user->id :crowberto)
           (mt/with-temp [:model/Segment     {segment-id :id}      {}
@@ -1245,7 +1245,7 @@
 
 (deftest measure-test-revert-to-older-snapshot-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-model-cleanup [:model/Revision]
         (mt/with-current-user (mt/user->id :crowberto)
           (mt/with-temp [:model/Measure     {measure-id :id}      (data-testing.test-util/measure-on (mt/id :people) "A measure")
@@ -1261,7 +1261,7 @@
 
 (deftest measure-test-revert-to-garbage-snapshot-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-model-cleanup [:model/Revision]
         (mt/with-current-user (mt/user->id :crowberto)
           (mt/with-temp [:model/Measure     {measure-id :id}      (data-testing.test-util/measure-on (mt/id :people) "A measure")

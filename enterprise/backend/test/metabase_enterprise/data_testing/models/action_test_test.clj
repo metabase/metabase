@@ -69,7 +69,7 @@
               (is (= [nil nil] (mapv #(t2/select-one-fn :test_id :model/DataTestRun :id %) [first-run second-run]))))))))))
 
 (deftest action-tests-belong-to-the-worktree-they-are-created-in-test
-  (mt/with-premium-features #{:transforms-testing :remote-sync}
+  (data-testing.test-util/with-test-features #{:transforms-testing :remote-sync}
     (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "action-test-branch"}]
       (mt/with-actions [_                     {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
                         {main-action :action-id} {}]
