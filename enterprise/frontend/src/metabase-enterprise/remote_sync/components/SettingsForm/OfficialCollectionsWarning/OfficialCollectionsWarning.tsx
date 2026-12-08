@@ -7,47 +7,27 @@ import {
   SettingsSection,
 } from "metabase/settings-components";
 import { Text } from "metabase/ui";
-import type {
-  Collection,
-  RegularCollectionId,
-  RemoteSyncType,
-} from "metabase-types/api";
+import type { Collection } from "metabase-types/api";
 
 import { OfficialCollectionsTable } from "./OfficialCollectionsTable";
 import { getUnsyncedCollections } from "./utils";
 
 type OfficialCollectionsWarningProps = {
-  syncType: RemoteSyncType;
-  protectMainBranch: boolean;
-  collectionIds: Record<RegularCollectionId, boolean>;
   collections: Collection[];
   tenantCollections: Collection[];
 };
 
 export function OfficialCollectionsWarning({
-  syncType,
-  protectMainBranch,
-  collectionIds,
   collections,
   tenantCollections,
 }: OfficialCollectionsWarningProps) {
   const unsyncedCollections = useMemo(
-    () =>
-      getUnsyncedCollections(collections, {
-        syncType,
-        protectMainBranch,
-        collectionIds,
-      }),
-    [collections, syncType, protectMainBranch, collectionIds],
+    () => getUnsyncedCollections(collections),
+    [collections],
   );
   const unsyncedTenantCollections = useMemo(
-    () =>
-      getUnsyncedCollections(tenantCollections, {
-        syncType,
-        protectMainBranch,
-        collectionIds,
-      }),
-    [tenantCollections, syncType, protectMainBranch, collectionIds],
+    () => getUnsyncedCollections(tenantCollections),
+    [tenantCollections],
   );
 
   if (
