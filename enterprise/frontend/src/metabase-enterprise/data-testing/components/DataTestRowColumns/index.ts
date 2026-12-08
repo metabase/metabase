@@ -1,0 +1,1 @@
+export { getDataTestRowColumns } from "./DataTestRowColumns";

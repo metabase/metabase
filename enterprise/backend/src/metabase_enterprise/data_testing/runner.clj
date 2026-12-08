@@ -342,9 +342,11 @@
           expectations)))
 
 (defn runnable-database-ids
-  "Those of `db-ids` where the current user may run native SQL and their connection is not impersonated. A run sends
-  a test's SQL outside the query processor, which is what refuses an impersonated user's SQL that could leave the
-  impersonation role."
+  "Those of `db-ids` where the current user has the permission to run native SQL and their connection is not
+  impersonated. A run sends a test's SQL outside the query processor, which is what refuses an impersonated user's
+  SQL that could leave the impersonation role. Database Routing is not checked: a router Database is returned also
+  for a user whose SQL there routing refuses, who is a non-admin whose routing attribute is missing or any user
+  whose attribute names no destination."
   [db-ids]
   (let [native (query-perms/native-query-database-ids db-ids)]
     ;; `impersonated-user?` reads the user's policies once, so a user with none costs no statement per Database.

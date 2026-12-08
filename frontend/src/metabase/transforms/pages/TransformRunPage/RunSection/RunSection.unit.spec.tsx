@@ -108,12 +108,12 @@ async function triggerUpstreamRun() {
 }
 
 describe("RunSection run button", () => {
-  it("disables run and hides run options when transform cannot be executed", () => {
+  it("disables run and hides run options when transform cannot be run", () => {
     setup({
       transform: createMockTransform({
         id: TRANSFORM_ID,
         last_run: null,
-        can_execute: false,
+        can_run: false,
       }),
     });
 
@@ -128,7 +128,7 @@ describe("RunSection run button", () => {
       transform: createMockTransform({
         id: TRANSFORM_ID,
         last_run: null,
-        can_execute: false,
+        can_run: false,
       }),
     });
 
@@ -148,7 +148,7 @@ describe("RunSection run button", () => {
       transform: createMockTransform({
         id: TRANSFORM_ID,
         last_run: null,
-        can_execute: true,
+        can_run: true,
       }),
     });
 
@@ -163,7 +163,7 @@ describe("RunSection run button", () => {
       transform: createMockTransform({
         id: TRANSFORM_ID,
         last_run: null,
-        can_execute: false,
+        can_run: false,
       }),
     });
 

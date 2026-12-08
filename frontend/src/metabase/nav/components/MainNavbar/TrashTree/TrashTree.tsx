@@ -1,19 +1,20 @@
 import { useMemo } from "react";
 
-import { skipToken, useGetCollectionQuery } from "metabase/api";
-import { getUserCanWriteToCollections } from "metabase/current-user";
 import { SidebarSection } from "metabase/nav/components/Sidebar";
 import type { NavbarCollection } from "metabase/nav/types";
-import { useSelector } from "metabase/redux";
+import type { Collection } from "metabase-types/api";
 
-import { CollectionTree } from "../CollectionTree";
+import {
+  CollectionTree,
+  type CollectionTreeSelection,
+} from "../CollectionTree";
 
-export function TrashTree() {
-  const canWriteToCollections = useSelector(getUserCanWriteToCollections);
-  const { data: trashCollection } = useGetCollectionQuery(
-    canWriteToCollections ? { id: "trash" } : skipToken,
-  );
+type TrashTreeProps = {
+  trashCollection: Collection | undefined;
+  treeSelection: CollectionTreeSelection;
+};
 
+export function TrashTree({ trashCollection, treeSelection }: TrashTreeProps) {
   const collections = useMemo<NavbarCollection[]>(
     () =>
       trashCollection
@@ -28,7 +29,7 @@ export function TrashTree() {
 
   return (
     <SidebarSection>
-      <CollectionTree collections={collections} />
+      <CollectionTree collections={collections} treeSelection={treeSelection} />
     </SidebarSection>
   );
 }

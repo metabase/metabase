@@ -1982,3 +1982,11 @@
   (testing "a SQL-injection payload in a clustering column is backtick-escaped, so it can only ever be an identifier"
     (is (= "CLUSTER BY `c\\`; DROP TABLE x; --`"
            (#'bigquery/clustering-clause [{:kind :clustering :columns [{:name "c`; DROP TABLE x; --"}]}])))))
+
+(deftest ^:parallel old-temp-dataset-names-test
+  (testing "GC takes the dataset name from each `schema_name` row, and keeps only old temp datasets"
+    (is (= ["temp_2023_02_01_00_82e897cb_ad31_4c82_a4b6_3e9e2e1dc1cb_test_data"]
+           (#'bigquery.tx/old-temp-dataset-names
+            4
+            [["temp_2023_02_01_00_82e897cb_ad31_4c82_a4b6_3e9e2e1dc1cb_test_data"]
+             ["temp_2050_02_01_00_82e897cb_ad31_4c82_a4b6_3e9e2e1dc1cb_test_data"]])))))

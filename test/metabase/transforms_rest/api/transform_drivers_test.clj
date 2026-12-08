@@ -88,7 +88,10 @@
                   (is (= user-id (:owner_user_id response))))
                 (testing "Response hydrates owner"
                   (is (map? (:owner response)))
-                  (is (= user-id (get-in response [:owner :id]))))))))))))
+                  (is (= user-id (get-in response [:owner :id]))))
+                (testing "Response includes can_run"
+                  (is (true? (:can_run response)))
+                  (is (not (contains? response :can_execute))))))))))))
 
 (deftest update-transform-without-schema-test
   (testing "Updating a transform to clear its schema is rejected on schemas-supporting databases"
@@ -718,7 +721,10 @@
                       :target    {:schema "public", :name "orders_2", :type "table"}}]
                     deps-resp))
             (testing "Dependencies response hydrates creator"
-              (is (every? #(map? (:creator %)) deps-resp)))))))))
+              (is (every? #(map? (:creator %)) deps-resp)))
+            (testing "Dependencies response includes can_run"
+              (is (every? #(true? (:can_run %)) deps-resp))
+              (is (not-any? #(contains? % :can_execute) deps-resp)))))))))
 
 (deftest put-transforms-test
   (mt/with-premium-features #{:advanced-permissions :transforms-basic :hosting}
@@ -749,7 +755,10 @@
                         (update-in put-resp [:source :query] lib/normalize)))
                 (testing "PUT response hydrates creator"
                   (is (map? (:creator put-resp)))
-                  (is (= user-id (get-in put-resp [:creator :id]))))))))))))
+                  (is (= user-id (get-in put-resp [:creator :id]))))
+                (testing "PUT response includes can_run"
+                  (is (true? (:can_run put-resp)))
+                  (is (not (contains? put-resp :can_execute))))))))))))
 
 (deftest change-target-table-test
   (mt/with-premium-features #{:advanced-permissions :transforms-basic :hosting}
