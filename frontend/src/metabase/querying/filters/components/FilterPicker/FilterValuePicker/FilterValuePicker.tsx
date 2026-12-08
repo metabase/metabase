@@ -71,7 +71,7 @@ function FilterValuePicker({
   const canListValues = canListFieldValues(fieldInfo);
   const canSearchValues = canSearchFieldValues(fieldInfo);
   const canRemapValues = canRemapFieldValues(fieldInfo);
-  const canFetchSearchValues = canFetchFieldSearchValues(fieldInfo);
+  const canSearchOnServer = canFetchFieldSearchValues(fieldInfo);
 
   const useGetFieldValues = ({ skip }: UseGetFieldValuesArgs) => {
     return useGetFieldValuesQuery(
@@ -85,7 +85,7 @@ function FilterValuePicker({
     skip,
   }: UseSearchFieldValuesArgs) => {
     return useSearchFieldValuesQuery(
-      fieldInfo.fieldId == null || fieldInfo.searchFieldId == null || skip
+      !canFetchFieldSearchValues(fieldInfo) || skip
         ? skipToken
         : {
             fieldId: fieldInfo.fieldId,
@@ -101,7 +101,7 @@ function FilterValuePicker({
     skip,
   }: UseGetRemappedFieldValueArgs) => {
     return useGetRemappedFieldValueQuery(
-      fieldInfo.fieldId == null || fieldInfo.searchFieldId == null || skip
+      !canFetchFieldSearchValues(fieldInfo) || skip
         ? skipToken
         : {
             fieldId: fieldInfo.fieldId,
@@ -127,7 +127,7 @@ function FilterValuePicker({
       canListValues={canListValues}
       canSearchValues={canSearchValues}
       canRemapValues={canRemapValues}
-      canFetchSearchValues={canFetchSearchValues}
+      canSearchOnServer={canSearchOnServer}
       comboboxProps={comboboxProps}
       parseValue={parseValue}
       useGetFieldValues={useGetFieldValues}

@@ -1124,7 +1124,7 @@ describe("NumberFilterValuePicker", () => {
       expect(checkboxes[3]).not.toBeChecked();
     });
 
-    it("should filter the stored values while typing when there are more values", async () => {
+    it("should filter the stored values while typing when the field has values that are not stored", async () => {
       const { onChange } = await setupNumberPicker({
         query,
         stageIndex,
@@ -1152,7 +1152,7 @@ describe("NumberFilterValuePicker", () => {
       expect(onChange).toHaveBeenLastCalledWith([20]);
     });
 
-    it("should allow a value that is not stored when there are more values", async () => {
+    it("should allow a value that is not stored when the field has values that are not stored", async () => {
       const { onChange } = await setupNumberPicker({
         query,
         stageIndex,
@@ -1170,7 +1170,7 @@ describe("NumberFilterValuePicker", () => {
       expect(onChange).toHaveBeenLastCalledWith([25]);
     });
 
-    it("should search on the server when there are more values and a text search field", async () => {
+    it("should search on the server when the field has values that are not stored and a text search field", async () => {
       const metadata = createMockMetadata({
         databases: [createSampleDatabase()],
         fields: [
