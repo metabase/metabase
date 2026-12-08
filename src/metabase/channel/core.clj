@@ -11,7 +11,8 @@
 (p/import-vars
  [channel.shared
   attachment-dir
-  delete-attachment-dir!])
+  delete-attachment-dir!
+  friendly-cron-description])
 
 ;; ------------------------------------------------------------------------------------------------;;
 ;;                                      Channels methods                                           ;;
