@@ -141,14 +141,8 @@ const getLegacyTableColumns = (
   columns as unknown as TableColumnOrderSetting[];
 
 /** Sets the fields of the first join of the first stage by column name */
-function withJoinFields(
-  datasetQuery: DatasetQuery,
-  {
-    columnNames,
-    sourceCards = [],
-  }: { columnNames: string[]; sourceCards?: Card[] },
-) {
-  const query = Lib.fromJsQuery(getColumnsProvider(sourceCards), datasetQuery);
+function withJoinFields(datasetQuery: DatasetQuery, columnNames: string[]) {
+  const query = Lib.fromJsQuery(PROVIDER_IN_FIELD_ORDER, datasetQuery);
   const [join] = Lib.joins(query, 0);
   const columns = Lib.joinableColumns(query, 0, join).filter((column) =>
     columnNames.includes(Lib.displayInfo(query, 0, column).name),
@@ -181,7 +175,7 @@ const ORDERS_JOIN_CATEGORY_QUERY = withJoinFields(
       },
     ],
   }),
-  { columnNames: ["CATEGORY"] },
+  ["CATEGORY"],
 );
 
 const ORDERS_SELF_JOIN_QUERY = withJoinFields(
@@ -211,7 +205,7 @@ const ORDERS_SELF_JOIN_QUERY = withJoinFields(
       },
     ],
   }),
-  { columnNames: ["ID", "TAX"] },
+  ["ID", "TAX"],
 );
 
 const ORDERS_EXPRESSION_QUERY = createQuery({
@@ -352,14 +346,6 @@ const getNestedSelfJoinQuery = (card: Card) =>
     },
     [card],
   );
-
-const getNestedSelfJoinQueryWithoutJoinedTax = (card: Card) =>
-  withJoinFields(getNestedSelfJoinQuery(card), {
-    columnNames: createOrdersTableDatasetColumns()
-      .map((column) => column.name)
-      .filter((name) => name !== "TAX"),
-    sourceCards: [card],
-  });
 
 const getOrdersJoinQuestionQuery = (card: Card) =>
   createQuery(
@@ -2003,23 +1989,13 @@ describe("QueryBuilder > table columns settings", () => {
           await assertShowingColumn(joinedTaxColumn);
         });
 
-        it("should be able to remove columns", async () => {
+        it("should be able to remove columns and add them back", async () => {
           const sourceCard = getTestQuestion(ORDERS_QUERY);
           await setupColumnsQuestion({
             card: getAdhocCard(getNestedSelfJoinQuery(sourceCard)),
             sourceCards: [sourceCard],
           });
           await assertRemovingColumn(joinedTaxColumn);
-        });
-
-        it("should be able to add columns", async () => {
-          const sourceCard = getTestQuestion(ORDERS_QUERY);
-          await setupColumnsQuestion({
-            card: getAdhocCard(
-              getNestedSelfJoinQueryWithoutJoinedTax(sourceCard),
-            ),
-            sourceCards: [sourceCard],
-          });
           await assertAddingColumn(joinedTaxColumn);
         });
       });
