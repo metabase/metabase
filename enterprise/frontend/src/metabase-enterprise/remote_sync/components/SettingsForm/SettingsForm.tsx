@@ -10,6 +10,7 @@ import {
   useListCollectionsQuery,
 } from "metabase/api";
 import { OFFICIAL_COLLECTION } from "metabase/common/collections/constants";
+import { isRootCollection } from "metabase/common/collections/utils";
 import { DelayedLoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper/DelayedLoadingAndErrorWrapper";
 import { useToast } from "metabase/common/hooks";
 import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
@@ -41,6 +42,7 @@ import {
 } from "metabase-enterprise/api";
 import type {
   Collection,
+  CollectionId,
   CollectionItem,
   GetLibraryCollectionResponse,
   ListCollectionItemsRequest,
@@ -260,6 +262,8 @@ function LoadedSettingsForm({
               <ModalFormBody
                 regularCollections={regularCollections}
                 tenantCollections={tenantCollections}
+                officialCollections={officialCollections}
+                officialTenantCollections={officialTenantCollections}
                 hasNonDefaultWorktrees={hasNonDefaultWorktrees}
                 onCancel={onCancel}
               />
@@ -331,6 +335,8 @@ function PageFormBody({
             <SyncSection
               regularCollections={regularCollections}
               tenantCollections={tenantCollections}
+              officialCollections={officialCollections}
+              officialTenantCollections={officialTenantCollections}
             />
             <ActionsSection hasNonDefaultWorktrees={hasNonDefaultWorktrees} />
           </Stack>
@@ -344,6 +350,8 @@ function PageFormBody({
 type ModalFormBodyProps = {
   regularCollections: CollectionItem[];
   tenantCollections: CollectionItem[];
+  officialCollections: Collection[];
+  officialTenantCollections: Collection[];
   hasNonDefaultWorktrees: boolean;
   onCancel?: () => void;
 };
@@ -351,6 +359,8 @@ type ModalFormBodyProps = {
 function ModalFormBody({
   regularCollections,
   tenantCollections,
+  officialCollections,
+  officialTenantCollections,
   hasNonDefaultWorktrees,
   onCancel,
 }: ModalFormBodyProps) {
@@ -365,6 +375,8 @@ function ModalFormBody({
         <SyncSection
           regularCollections={regularCollections}
           tenantCollections={tenantCollections}
+          officialCollections={officialCollections}
+          officialTenantCollections={officialTenantCollections}
         />
         <FormFooter onCancel={onCancel} />
       </Stack>
@@ -385,11 +397,15 @@ function ConnectionSection() {
 type SyncSectionProps = {
   regularCollections: CollectionItem[];
   tenantCollections: CollectionItem[];
+  officialCollections: Collection[];
+  officialTenantCollections: Collection[];
 };
 
 function SyncSection({
   regularCollections,
   tenantCollections,
+  officialCollections,
+  officialTenantCollections,
 }: SyncSectionProps) {
   const { values } = useFormikContext<SettingsFormValues>();
 
@@ -404,6 +420,8 @@ function SyncSection({
               <CollectionsSection
                 regularCollections={regularCollections}
                 tenantCollections={tenantCollections}
+                officialCollections={officialCollections}
+                officialTenantCollections={officialTenantCollections}
               />
             )}
           </>
@@ -417,22 +435,48 @@ function SyncSection({
 type CollectionsSectionProps = {
   regularCollections: CollectionItem[];
   tenantCollections: CollectionItem[];
+  officialCollections: Collection[];
+  officialTenantCollections: Collection[];
 };
 
 function CollectionsSection({
   regularCollections,
   tenantCollections,
+  officialCollections,
+  officialTenantCollections,
 }: CollectionsSectionProps) {
   const isTenantsEnabled = useSetting("use-tenants");
+  const officialCollectionIds = useMemo(
+    () =>
+      new Set(
+        [...officialCollections, ...officialTenantCollections].map(
+          getTopLevelCollectionId,
+        ),
+      ),
+    [officialCollections, officialTenantCollections],
+  );
 
   return (
     <>
-      <MainCollectionList collections={regularCollections} />
+      <MainCollectionList
+        collections={regularCollections}
+        officialCollectionIds={officialCollectionIds}
+      />
       {isTenantsEnabled && (
-        <TenantCollectionList collections={tenantCollections} />
+        <TenantCollectionList
+          collections={tenantCollections}
+          officialCollectionIds={officialCollectionIds}
+        />
       )}
     </>
   );
+}
+
+function getTopLevelCollectionId(collection: Collection): CollectionId {
+  const topLevelAncestor = collection.effective_ancestors?.find(
+    (ancestor) => !isRootCollection(ancestor),
+  );
+  return topLevelAncestor?.id ?? collection.id;
 }
 
 type ActionsSectionProps = {
