@@ -20,8 +20,8 @@
   5)
 
 (def ^:private max-hits-per-query
-  "How many hits each query of a `search_docs` call with more than one query returns. One query returns all the hits of
-  [[doctor.docs/search]]."
+  "How many hits each query of a `search_docs` call with more than one query returns. A call with one query returns
+  all the hits of [[doctor.docs/search]]."
   5)
 
 (defn- hit-ref [{:keys [path anchor]}]
@@ -37,7 +37,7 @@
        "for it."))
 
 (defn- query-block
-  "The hits of one query of several. A hit that an earlier query listed shows only its path#anchor."
+  "The hits of one query. A hit that an earlier query of the call listed shows only its path#anchor."
   [query hits listed]
   (str "Query \"" query "\":\n"
        (if (seq hits)
@@ -47,29 +47,16 @@
                             (hit-text hit))))
          "No section matched. Try fewer or other keywords.")))
 
-(defn- several-queries-text
-  [queries]
-  (loop [[query & more] queries, listed #{}, blocks []]
-    (if (nil? query)
-      (str hits-header "\n\n" (str/join "\n\n" blocks))
-      (let [hits (take max-hits-per-query (doctor.docs/search query))]
-        (recur more (into listed (map hit-ref) hits) (conj blocks (query-block query hits listed)))))))
-
 (defn- search-docs-output [queries]
-  (let [queries (distinct (map str/trim queries))]
-    (cond
-      (not (doctor.docs/available?))
+  (let [queries  (distinct (map str/trim queries))
+        max-hits (if (next queries) max-hits-per-query Long/MAX_VALUE)]
+    (if-not (doctor.docs/available?)
       no-docs
-
-      (next queries)
-      (several-queries-text queries)
-
-      :else
-      (let [[query] queries
-            hits    (doctor.docs/search query)]
-        (if (seq hits)
-          (str hits-header "\n" (str/join "\n" (map hit-text hits)))
-          (str "No section matched \"" query "\". Try fewer or other keywords."))))))
+      (loop [[query & more] queries, listed #{}, blocks []]
+        (if (nil? query)
+          (str hits-header "\n\n" (str/join "\n\n" blocks))
+          (let [hits (take max-hits (doctor.docs/search query))]
+            (recur more (into listed (map hit-ref) hits) (conj blocks (query-block query hits listed)))))))))
 
 (defn- sections-text [sections]
   (str "Sections of this page (read one with path#anchor):\n"
@@ -105,8 +92,8 @@
      :description (str "Search the Metabase docs of this instance's version. Give one query for each topic, a few "
                        "specific keywords each, for example [\"ldap group sync\", \"saml group mapping\"]. Put all "
                        "the searches that you need now in one call. Returns the best sections of each query, each as "
-                       "path#anchor with its page title, heading and a matching line. A hit with no #anchor matched "
-                       "the text before the first heading of its page. Then read the best section with read_doc.")
+                       "path#anchor with its page title, heading and a matching line. Then read the best section "
+                       "with read_doc.")
      :scope       doctor.common/agent-doctor-read
      :args        [:map {:closed true}
                    [:queries [:sequential {:min 1, :max max-queries}

@@ -46,7 +46,7 @@ D. Timeouts
 
 Trap: Metabase connects from the Metabase server, not from the admin's computer. A connection that works from their laptop doesn't prove Metabase can reach the database. `check_database_connection` tests from the Metabase server.
 
-Docs pages for this problem (read the one that you need with `read_doc`, without a search first):
+Docs pages for this problem:
 - troubleshooting-guide/db-connection.md
 - troubleshooting-guide/timeout.md
 - databases/connecting.md
