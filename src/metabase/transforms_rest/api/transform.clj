@@ -333,7 +333,7 @@
   (transforms.core/delete-transforms-folder! (api/write-check :model/Collection id) (boolean delete-tables)))
 
 (defn- check-can-run
-  "Returns `transform` after throwing a 403 unless the current user may run it, as its `:can_run` says."
+  "Returns `transform`. Throws a 403 unless its `:can_run` is true for the current user."
   [transform]
   (api/check-403 (:can_run (t2/hydrate transform :can_run)))
   transform)

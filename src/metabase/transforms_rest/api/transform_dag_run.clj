@@ -42,7 +42,7 @@
          (map transforms-base.u/present-run))))
 
 (mu/defn- check-seed-can-run :- ::transforms.schema/transform
-  "The Transform with `id`, after checking that the current user reads it and may run it, as its `:can_run` says."
+  "Returns the Transform with `id`. Throws unless the current user can read it and its `:can_run` is true."
   [model :- [:= :model/Transform]
    id    :- ms/PositiveInt]
   (let [transform (api/read-check model id)]

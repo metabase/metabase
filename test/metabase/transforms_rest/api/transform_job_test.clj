@@ -38,7 +38,9 @@
                 (is (= "Test Description" (:description response)))
                 (is (= "0 0 0 * * ?" (:schedule response)))
                 (is (= "cron/builder" (:ui_display_type response)))
-                (is (= (set [(:id tag1) (:id tag2)]) (set (:tag_ids response))))))
+                (is (= (set [(:id tag1) (:id tag2)]) (set (:tag_ids response))))
+                (is (true? (:can_run response)))
+                (is (not (contains? response :can_execute)))))
             (testing "Validates cron expression"
               (let [response (mt/user-http-request user :post 400 "transform-job"
                                                    {:name     "Bad Cron Job"
@@ -171,7 +173,9 @@
                   (is (= "Updated" (:name response)))
                   (is (= "New Description" (:description response)))
                   (is (= "0 0 */2 * * ?" (:schedule response)))
-                  (is (= (set [(:id tag1) (:id tag2)]) (set (:tag_ids response))))))
+                  (is (= (set [(:id tag1) (:id tag2)]) (set (:tag_ids response))))
+                  (is (true? (:can_run response)))
+                  (is (not (contains? response :can_execute)))))
               (testing "Validates cron expression"
                 (let [response (mt/user-http-request user :put 400 (str "transform-job/" (:id job))
                                                      {:schedule "invalid"})]

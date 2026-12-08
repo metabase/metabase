@@ -229,7 +229,8 @@
                                            (transforms-base.u/planned-target-table-exists? new)))
                                  409
                                  (deferred-tru "A table with that name already exists.")))
-                    (t2/hydrate (transforms.db/transform id) :transform_tag_ids :creator :owner :can_read :can_write :can_run))]
+                    (t2/hydrate (transforms.db/transform id)
+                                :transform_tag_ids :creator :owner :can_read :can_write :can_run))]
     (-> transform
         transforms.u/add-source-readable)))
 

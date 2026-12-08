@@ -214,7 +214,9 @@
   "Run a transform job manually. Returns a 403 unless the job's `can_run` is true: the user can read the job, it
   has tags, and the request is in the default remote sync worktree. Otherwise returns a 202 with the created
   `job_run_id`, or a nil `job_run_id` when nothing was run (the job is already running, or its tags hold no
-  transforms). By default, fresh pulled-in dependencies are skipped; pass `run_all` to force-refresh the whole plan."
+  transforms). By default, the run skips each transform that it includes only as a dependency of a tagged transform,
+  if that transform has succeeded and none of its schedules has fired since its last success. With `run_all` true, it
+  runs them all."
   [{:keys [job-id]} :- [:map {:closed true} [:job-id ms/PositiveInt]]
    _query-params
    {:keys [run_all]} :- [:map {:closed true}

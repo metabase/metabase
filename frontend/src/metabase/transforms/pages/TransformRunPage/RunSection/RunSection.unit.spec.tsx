@@ -108,7 +108,7 @@ async function triggerUpstreamRun() {
 }
 
 describe("RunSection run button", () => {
-  it("disables run and hides run options when transform cannot be executed", () => {
+  it("disables run and hides run options when transform cannot be run", () => {
     setup({
       transform: createMockTransform({
         id: TRANSFORM_ID,
