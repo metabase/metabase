@@ -255,6 +255,16 @@
   (mt/with-dynamic-fn-redefs [t2/query (fn [& _] (throw (ex-info "Unexpected query" {})))]
     (is (nil? (specialization/batch-upsert! :unused [])))))
 
+(deftest oversized-document-aborts-strict-rebuild-test
+  (let [entry {:model "card", :model_id "1"}]
+    (mt/with-dynamic-fn-redefs [search.db/mysql-batch-upsert!
+                                (fn [& _]
+                                  (throw (ex-info "MySQL rejected max_allowed_packet" {})))]
+      (is (nil? (specialization/batch-upsert! :unused [entry])))
+      (binding [search.ingestion/*fail-on-error* true]
+        (is (thrown-with-msg? Exception #"max_allowed_packet"
+                              (specialization/batch-upsert! :unused [entry])))))))
+
 (deftest fulltext-stopwords-restored-after-failure-test
   (doseq [initial [0 1]]
     (let [enabled? (atom (pos? initial))]

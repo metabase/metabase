@@ -6,6 +6,7 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
+   [metabase.models.interface :as mi]
    [metabase.queries.models.card :as card]
    [metabase.queue-listener.core :as queue-listener]
    [metabase.search.appdb.index :as search.index]
@@ -158,6 +159,18 @@
                                  (#'search.ingestion/spec-index-reducible "card" [:= :this.id card-id])))]
         (is (= "Legacy SQL card" (:name document)))
         (is (nil? (:native_query document)))))))
+
+(deftest rebuild-propagates-interruption-from-native-query-decoding-test
+  (binding [search.ingestion/*disable-updates* true
+            search.ingestion/*fail-on-error*   true]
+    (mt/with-temp [:model/Card {card-id :id} {:name "Legacy SQL card"}]
+      (t2/update! (t2/table-name :model/Card) :id card-id {:dataset_query "{}", :query_type "native"})
+      (mt/with-dynamic-fn-redefs [mi/json-out-without-keywordization
+                                  (fn [_]
+                                    (throw (ex-info "Read interrupted" {} (InterruptedException. "cancelled"))))]
+        (is (thrown-with-msg? InterruptedException #"cancelled"
+                              (into [] (#'search.ingestion/query->documents
+                                        (#'search.ingestion/spec-index-reducible "card" [:= :this.id card-id])))))))))
 
 (deftest execute-all-function-attrs-metric-reference-cycle-test
   (testing "a card whose metric references form a cycle yields a document without temporal keys, instead of throwing (#74954)"
