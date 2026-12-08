@@ -224,17 +224,16 @@ function SliceTag({ label }: { label: string }) {
 }
 
 /** A term's part in its parent's change. Arithmetic on the two cards' numbers, so it needs no query. */
-function shareNoteOf(share: number, parentChange: number): string {
-  const direction = parentChange < 0 ? "drop" : "rise";
+function shareNoteOf(share: number): string {
   const rounded = Math.round(Math.abs(share) * 100);
   const percent = rounded === 0 ? "Under 1%" : `${rounded}%`;
   if (share < 0) {
-    return `Offsets ${percent.toLowerCase()} of the ${direction}`;
+    return `Offsets ${percent.toLowerCase()} of the change`;
   }
   // Only possible when another term offsets part of it.
   return rounded > 100
-    ? `More than the whole ${direction}`
-    : `${percent} of the ${direction}`;
+    ? "More than the whole change"
+    : `${percent} of the change`;
 }
 
 /** How much of the parent's change this term explains, in the parent's units. */
@@ -313,7 +312,7 @@ function buildGraph({
         return visit(
           childId,
           depth + 1,
-          isKnown ? `· ${shareNoteOf(impact / change, change)}` : null,
+          isKnown ? `· ${shareNoteOf(impact / change)}` : null,
         );
       });
       y = (childYs[0] + childYs[childYs.length - 1]) / 2;
@@ -655,7 +654,7 @@ function NodeCard({ data }: NodeProps<CardNode>) {
         className={S.handle}
         isConnectable={false}
       />
-      <Group className={T.header} gap="sm" px="lg" py="sm" wrap="nowrap">
+      <Group gap="sm" px="lg" py="sm" wrap="nowrap">
         <FixedSizeIcon
           name={node.kind === "metric" ? "metric" : "ruler"}
           c={node.kind === "metric" ? "core-brand" : "core-summarize"}
