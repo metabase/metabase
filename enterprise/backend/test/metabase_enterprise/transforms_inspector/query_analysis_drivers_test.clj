@@ -12,7 +12,7 @@
 
 (set! *warn-on-reflection* true)
 
-(deftest analyze-mbql-query-single-stage-returns-result-test
+(deftest ^:parallel analyze-mbql-query-single-stage-returns-result-test
   (mt/test-drivers (mt/normal-drivers-with-feature :left-join)
     (testing "analyze-mbql-query returns result for single-stage queries"
       (let [mp    (mt/metadata-provider)
@@ -60,7 +60,7 @@
 
 ;;; -------------------------------------------------- Native CTE / subquery tests --------------------------------------------------
 
-(deftest analyze-native-query-cte-join-source-table-is-nil-test
+(deftest ^:parallel analyze-native-query-cte-join-source-table-is-nil-test
   (mt/test-drivers (mt/normal-driver-select {:+parent :sql
                                              :+features [:left-join]})
     (testing "join against a CTE alias produces nil :source-table"
@@ -78,7 +78,7 @@
         (is (nil? (:source-table (first (:join-structure result))))
             "CTE alias should not resolve to a real table ID")))))
 
-(deftest analyze-native-query-mixed-simple-and-cte-joins-test
+(deftest ^:parallel analyze-native-query-mixed-simple-and-cte-joins-test
   (mt/test-drivers (mt/normal-driver-select {:+parent :sql
                                              :+features [:left-join]})
     (testing "mix of simple table join and CTE join: only simple table has source-table"

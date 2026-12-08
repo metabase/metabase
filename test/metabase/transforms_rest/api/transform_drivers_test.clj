@@ -1180,7 +1180,7 @@
                         (finally
                           (t2/delete! :model/Transform :id (:id transform)))))))))))))))
 
-(deftest incremental-column-type-validated-on-create-test
+(deftest ^:parallel incremental-column-type-validated-on-create-test
   (mt/with-premium-features #{:advanced-permissions :transforms-basic :hosting}
     (testing "POST /api/transform column type validation with checkpoint-filter-field-id"
       (mt/test-drivers (mt/normal-drivers-with-feature :transforms/table)
@@ -1276,7 +1276,7 @@
                      :table-id     table-id
                      :required     true}}))
 
-(deftest incremental-table-tag-validated-on-create-test
+(deftest ^:parallel incremental-table-tag-validated-on-create-test
   (mt/with-premium-features #{:advanced-permissions :transforms-basic :hosting}
     (testing "POST /api/transform rejects a table-incremental native query with no table template tag (GDGT-2524)"
       (mt/test-drivers (mt/normal-drivers-with-feature :transforms/table)
@@ -1756,7 +1756,7 @@
                       (is (false? (t2/exists? :model/Transform :id (:id dropped))))
                       (is (false? (transforms-base.u/target-table-exists? dropped))))))))))))))
 
-(deftest transform-entity-id-test
+(deftest ^:parallel transform-entity-id-test
   (mt/with-premium-features #{:advanced-permissions :transforms-basic :hosting}
     (testing "GET and DELETE /api/transform/:id accept an entity id"
       (mt/with-temp [:model/Transform {transform-id :id entity-id :entity_id} {:name "Entity id transform"}]

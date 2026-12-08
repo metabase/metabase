@@ -26,7 +26,7 @@
 
 (set! *warn-on-reflection* true)
 
-(deftest temp-table-name-test
+(deftest ^:parallel temp-table-name-test
   (testing "temp-table-name generates valid table names respecting driver limits"
     (mt/test-drivers (mt/normal-drivers-with-feature :transforms/table)
       (let [driver driver/*driver*]
@@ -202,7 +202,7 @@
                 (is (= table-id
                        (t2/select-one-fn :target_table_id :model/Transform :id transform-id)))))))))))
 
-(deftest statement-or-prepared-statement-round-trips-query-timeout-test
+(deftest ^:parallel statement-or-prepared-statement-round-trips-query-timeout-test
   (testing "statement-or-prepared-statement creates a Statement whose .getQueryTimeout reflects the currently
             bound *query-timeout-ms*, for every SQL-JDBC driver in CI that supports `:jdbc/set-query-timeout`.
             Drivers that opt out (e.g. SparkSQL — Hive's Thrift transport breaks if setQueryTimeout is called) are
@@ -221,7 +221,7 @@
                  (is (some? stmt)
                      (str "driver " driver/*driver* " opted out of :jdbc/set-query-timeout; just confirming a Statement was returned")))))))))))
 
-(deftest compile-source-no-limit-test
+(deftest ^:parallel compile-source-no-limit-test
   (testing "compile-source produces SQL without a LIMIT clause"
     (mt/test-drivers (mt/normal-drivers-with-feature :transforms/table)
       (mt/with-premium-features #{:transforms-basic}

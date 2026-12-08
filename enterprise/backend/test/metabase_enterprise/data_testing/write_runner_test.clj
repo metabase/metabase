@@ -106,7 +106,7 @@
   [sql params]
   (data-testing.test-util/refusal #(run-write! sql params [(people-rows)] [(reading refunded-only-1)])))
 
-(deftest write-plan-is-a-subject-plan-test
+(deftest ^:parallel write-plan-is-a-subject-plan-test
   (mt/test-drivers (drivers-that-write)
     (let [plan (write-plan (mt/id) (refund-1) ["refunded" 1])]
       (testing "the plan these tests use in place of a subject's passes the write branch of the subject-plan schema"

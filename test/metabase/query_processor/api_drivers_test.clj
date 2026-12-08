@@ -61,7 +61,7 @@
                      (select-keys [:requested_timezone :results_timezone])))))))))
 
 ;; historical test: don't do this going forward
-(deftest databricks-stack-trace-test
+(deftest ^:parallel databricks-stack-trace-test
   (testing "exceptions with stacktraces should have the stacktrace removed"
     ;; [kondo-keep] suppresses a warning :redundant-ignore can't see; --audit rechecks
     #_{:clj-kondo/ignore [:metabase/disallow-hardcoded-driver-names-in-tests]}

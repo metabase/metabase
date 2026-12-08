@@ -271,7 +271,7 @@
         ;; ensure that, for any sql-jdbc driver anyway, we found *some* DB name to use in this String
         (is (not= "null" db-nm))))))
 
-(deftest c3p0-datasource-name-pool-type-suffix-test
+(deftest ^:parallel c3p0-datasource-name-pool-type-suffix-test
   (mt/test-driver :h2
     (when config/ee-available?
       (mt/with-premium-features #{:writable-connection}
@@ -471,7 +471,7 @@
 
 ;; [kondo-keep] suppresses a warning :redundant-ignore can't see; --audit rechecks
 #_{:clj-kondo/ignore [:metabase/disallow-hardcoded-driver-names-in-tests]}
-(deftest test-aws-iam-auth-provider-connection
+(deftest ^:parallel test-aws-iam-auth-provider-connection
   (mt/with-premium-features #{:database-auth-providers}
     (testing "AWS IAM authentication for Postgres"
       (mt/test-driver :postgres
