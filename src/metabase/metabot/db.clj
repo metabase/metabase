@@ -649,31 +649,66 @@
              {:limit limit}))
 
 (mu/defn active-tables-for-database
-  "The presentable columns of the active Tables in the Database with `database-id`, ordered by schema and name."
+  "The presentable columns of the active, unhidden Tables in the Database with `database-id`, ordered by schema and name."
   [database-id :- ::lib.schema.id/database]
   (t2/select [:model/Table :id :name :display_name :schema :db_id :description]
              :db_id database-id
              :active true
+             :data_layer [:not= :hidden]
              {:order-by [[[:lower :schema] :asc] [[:lower :name] :asc]]}))
 
 (mu/defn active-tables-in-schema
-  "The presentable columns of the active Tables in `schema` of the Database with `database-id`, ordered by name."
+  "The presentable columns of the active, unhidden Tables in `schema` of the Database with `database-id`, ordered by name."
   [database-id :- ::lib.schema.id/database
    schema :- [:maybe :string]]
   (t2/select [:model/Table :id :name :display_name :schema :db_id :description]
              :db_id database-id
              :schema schema
              :active true
+             :data_layer [:not= :hidden]
              {:order-by [[[:lower :name] :asc]]}))
 
-(mu/defn active-table-schema-rows
-  "Return `:id`, `:db_id`, and `:schema` for active Tables with a nonempty schema in `database-id`, ordered by schema."
-  [database-id :- ::lib.schema.id/database]
-  (t2/select [:model/Table :id :db_id :schema]
-             :db_id database-id
-             :active true
-             {:where    [:> [:length :schema] 0]
-              :order-by [[:schema :asc]]}))
+(mu/defn readable-schema-query
+  "Tables that contribute named schemas to database browsing.
+  The current user must be able to query the table or manage its metadata.
+  Curated-only browsing also requires a published Final table."
+  [database-id :- ::lib.schema.id/database
+   curated-only? :- :boolean]
+  (let [user-info (api/current-user-info)
+        visible?  #(perms/visible-tables-filter-clause :t.id user-info %
+                                                       {:active-only? false, :include-published-via-collection? true})]
+    (cond-> {:from  [[(t2/table-name :model/Table) :t]]
+             :where [:and
+                     [:= :t.db_id database-id]
+                     [:= :t.active true]
+                     [:> [:length :t.schema] 0]
+                     [:!= :t.data_layer "hidden"]
+                     [:or
+                      (visible? {:perms/view-data :unrestricted, :perms/create-queries :query-builder})
+                      (visible? {:perms/manage-table-metadata :yes})]]}
+      curated-only?
+      (assoc :join [[(t2/table-name :model/TableUserSettings) :s] [:= :s.table_id :t.id]])
+
+      curated-only?
+      (update :where conj
+              [:= :s.is_published true]
+              [:= :t.data_layer "final"]
+              [:!= :t.db_id audit-app/audit-db-id]
+              (boolean (premium-features/has-feature? :library))))))
+
+(defn schema-count
+  "Number of distinct schema names in a [[readable-schema-query]]."
+  [query]
+  (:total (t2/query-one (assoc query :select [[[:count [:distinct :t.schema]] :total]]))))
+
+(defn schema-page
+  "One ordered page of distinct schema names from a [[readable-schema-query]]."
+  [query limit offset]
+  (mapv :schema (t2/query (assoc query
+                                 :select-distinct [:t.schema]
+                                 :order-by [:t.schema]
+                                 :limit limit
+                                 :offset offset))))
 
 (def ^:private quoted-identifier-chars
   "Characters that quote a SQL identifier, making its match against a Table name/schema case-sensitive."

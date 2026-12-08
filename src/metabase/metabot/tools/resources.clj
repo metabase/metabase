@@ -317,22 +317,18 @@
 
 ;;; ------------------------------------------ Pagination ----------------------------------------------------------
 
-(defn- paginate-list
-  "Return one page of items. `page-str` is a 1-indexed string (from a URI query param), defaults to 1.
-   Page size is always `page-size`. Throws if `page-str` parses to a page number outside [1, pages]
-   rather than silently clamping, so a caller (the agent) finds out it passed a bad value."
-  [items page-str]
+(defn- page-info [total page-str]
+  (let [pages (max 1 (int (Math/ceil (/ (double total) page-size))))
+        page  (or (some-> page-str parse-long) 1)]
+    (when-not (<= 1 page pages)
+      (invalid-page! {:page page :pages pages}))
+    {:total total, :page page, :pages pages}))
+
+(defn- paginate-list [items page-str]
   (let [items (vec items)
-        total (count items)
-        pages (max 1 (int (Math/ceil (/ (double total) page-size))))
-        page  (or (some-> page-str parse-long) 1)
-        _     (when (or (< page 1) (> page pages))
-                (invalid-page! {:page page :pages pages}))
-        start (* (dec page) page-size)]
-    {:items (subvec items start (min total (+ start page-size)))
-     :total total
-     :page  page
-     :pages pages}))
+        info  (page-info (count items) page-str)
+        start (* (dec (:page info)) page-size)]
+    (assoc info :items (subvec items start (min (count items) (+ start page-size))))))
 
 (def ^:private item-type->curation-model
   "List-item `:type` -> the model [[curation/curated-ids]] judges it as, for data-bearing items that carry a
@@ -371,6 +367,9 @@
                  :else               (not (uncuratable-item-types type))))
              items)))
 
+(defn- list-page-result [list-type page]
+  {:structured-output (assoc page :result-type :metabot-list, :list-type list-type)})
+
 (defn- list-result
   "Build a structured-output map for a list of items.
    `list-type` is a keyword like :databases, :collection-items, :recents, etc.
@@ -378,15 +377,8 @@
    Under [[shared/curated-only?]], uncurated items are dropped before paginating so totals stay accurate."
   ([list-type items] (list-result list-type items nil))
   ([list-type items query-params]
-   (let [items (cond-> items (shared/curated-only?) curated-items)
-         {:keys [items total page pages]} (paginate-list items (:page query-params))]
-     {:structured-output
-      {:result-type :metabot-list
-       :list-type   list-type
-       :items       items
-       :total       total
-       :page        page
-       :pages       pages}})))
+   (let [items (cond-> items (shared/curated-only?) curated-items)]
+     (list-page-result list-type (paginate-list items (:page query-params))))))
 
 (defn- entity-result
   "Build a structured-output map for a single entity (databases, collections, etc.)."
@@ -653,20 +645,13 @@
                     (mapv present-card))]
     (list-result :database-models models query-params)))
 
-(defn- curated-tables [tables]
-  (let [table-key (fn [table] ["table" (:id table)])
-        curated   (curation/curated-ids (map table-key tables))]
-    (filterv #(contains? curated (table-key %)) tables)))
-
 (defn- fetch-database-schemas [id-str query-params]
   (let [db-id   (parse-long id-str)
         _       (warehouses/get-database db-id)
-        tables  (cond-> (mi/readable (metabot.db/active-table-schema-rows db-id))
-                  (shared/curated-only?) curated-tables)
-        schemas (into []
-                      (comp (map :schema) (distinct) (map (partial present-schema db-id)))
-                      tables)]
-    (list-result :database-schemas schemas query-params)))
+        query   (metabot.db/readable-schema-query db-id (shared/curated-only?))
+        info    (page-info (metabot.db/schema-count query) (:page query-params))
+        schemas (metabot.db/schema-page query page-size (* (dec (:page info)) page-size))]
+    (list-page-result :database-schemas (assoc info :items (mapv (partial present-schema db-id) schemas)))))
 
 (defn- fetch-database-schema-tables [id-str schema-name query-params]
   (let [db-id  (parse-long id-str)

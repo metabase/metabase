@@ -1957,6 +1957,45 @@
                    {:name "PUBLIC",  :uri (str uri "/PUBLIC/tables")}]
                   items)))))))
 
+(deftest read-database-schema-pagination-test
+  (mt/with-temp [:model/Database {db-id :id} {}
+                 :model/Table {denied :id} {:db_id db-id, :schema "00-denied", :name "denied"}
+                 :model/Table {managed :id} {:db_id db-id, :schema "schema-26", :name "managed"}
+                 :model/Table _ {:db_id db-id, :schema "00-hidden", :name "hidden", :data_layer :hidden}
+                 :model/Table _ {:db_id db-id, :schema "00-inactive", :name "inactive", :active false}
+                 :model/Table _ {:db_id db-id, :schema "schema-00", :name "duplicate"}]
+    (let [schemas (mapv #(format "schema-%02d" %) (range 26))
+          uri     (llm-shape/metabase-uri :database db-id "schemas")
+          group   (perms-group/all-users)]
+      (t2/insert! :model/Table (for [schema schemas] {:db_id db-id, :schema schema, :name "orders", :active true}))
+      (perms/set-database-permission! group db-id :perms/view-data :unrestricted)
+      (perms/set-database-permission! group db-id :perms/create-queries :query-builder)
+      (perms/set-table-permission! group denied :perms/create-queries :no)
+      (perms/set-table-permission! group managed :perms/create-queries :no)
+      (perms/set-table-permission! group managed :perms/manage-table-metadata :yes)
+      (mt/with-current-user (mt/user->id :rasta)
+        (testing "schema pages are selected without hydrating the database's tables"
+          (mt/with-dynamic-fn-redefs [mi/readable (fn [_] (throw (ex-info "Unexpected row hydration" {})))]
+            (let [[first-page second-page] (map #(get-in % [:content :structured-output])
+                                                (:resources (read-uris {:uris [uri (str uri "?page=2")]})))]
+              (is (= (subvec schemas 0 25) (mapv :name (:items first-page))))
+              (is (=? {:page 2, :pages 2, :total 27, :items [{:name "schema-25"} {:name "schema-26"}]} second-page)))))))))
+
+(deftest hidden-tables-in-database-browsing-test
+  (mt/with-current-user (mt/user->id :crowberto)
+    (mt/with-temp [:model/Database {db-id :id} {}
+                   :model/Table _ {:db_id db-id, :schema "mixed", :name "visible"}
+                   :model/Table _ {:db_id db-id, :schema "mixed", :name "hidden", :data_layer :hidden}
+                   :model/Table _ {:db_id db-id, :schema "hidden", :name "hidden", :data_layer :hidden}]
+      (let [uri  (llm-shape/metabase-uri :database db-id)
+            args {:uris (mapv #(str uri %) ["/tables" "/schemas" "/schemas/mixed/tables" "/schemas/hidden/tables"])}]
+        (tools/with-batched-entries read-resource/read-resource-tool args read-ctx nil
+          (fn [[tables schemas mixed hidden]]
+            (is (=? {:total 1, :items [{:name "visible"}]} (:structured-output tables)))
+            (is (=? {:total 1, :items [{:name "mixed"}]} (:structured-output schemas)))
+            (is (=? {:total 1, :items [{:name "visible"}]} (:structured-output mixed)))
+            (is (= ::read-resource/missing-schema (get-in hidden [:error :code])))))))))
+
 (deftest read-database-schema-tables-test
   (mt/with-current-user (mt/user->id :crowberto)
     (mt/with-temp [:model/Database {db-id :id} {}
