@@ -721,7 +721,7 @@
 
        (and more? strong-total)
        (str "Showing " shown " of " total " retrieved results ("
-            strong-total (if (= 1 strong-total) " close match)." " close matches)."))
+            strong-total " " (u/format-plural strong-total "close match" "close matches") ").")
 
        :else
        (str "Total results: " shown))

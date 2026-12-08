@@ -259,6 +259,8 @@
     vector-search-ef-search             :vector_search_ef_search
     vector-search-max-scan-tuples       :vector_search_max_scan_tuples
     vector-search-explain               :vector_search_explain
+    vector-selection                    :vector_selection
+    vector-k                            :vector_k
     search-native-query                 :search_native_query
     table-db-id                         :table_db_id
     include-metadata                    :include_metadata}]
@@ -285,6 +287,8 @@
     :vector-search-ef-search             vector-search-ef-search
     :vector-search-max-scan-tuples       vector-search-max-scan-tuples
     :vector-search-explain?              vector-search-explain
+    :vector-selection                    (some-> vector-selection keyword)
+    :vector-k                            vector-k
     :search-native-query                 search-native-query
     :search-string                       (some-> q str/trim not-empty)
     :table-db-id                         table-db-id
@@ -379,13 +383,13 @@
   (when (= "indexed-entity" expected-result-type)
     (throw (ex-info (tru "Search debug is not supported for the indexed-entity model.") {:status-code 400})))
   (letfn [(diagnose []
-            (let [context  (params->search-context query-params)
-                  metabot? (and (= :metabot (:context context)) (setting/registered? :metabot-search-vector-selection))
+            (let [metabot? (and (= :metabot (:context query-params))
+                                (setting/registered? :metabot-search-vector-selection))
                   rule     (or (keyword vector-selection) (when metabot? (setting/get :metabot-search-vector-selection)))
                   k        (or vector-k (when (and metabot? (= :floor rule)) (setting/get :metabot-search-vector-k)))]
-              (search/diagnose (cond-> context
-                                 rule (assoc :vector-selection rule)
-                                 k    (assoc :vector-k k))
+              (search/diagnose (params->search-context (cond-> query-params
+                                                         rule (assoc :vector_selection rule)
+                                                         k    (assoc :vector_k k)))
                                expected-result-type expected-result-id)))]
     (if (and for-user-id (not= for-user-id api/*current-user-id*))
       ;; Build the context and run every permission/visibility check from the target user's perspective.

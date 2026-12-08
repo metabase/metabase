@@ -1093,16 +1093,22 @@
   "How many vector hits `:floor` tops a search up to when the search context names no `:vector-k`."
   10)
 
+(defn- vector-k
+  "How many vector hits `:floor` tops `search-context` up to."
+  [search-context]
+  (or (:vector-k search-context) default-vector-k))
+
 (defn- select-vector-hits
   "Keep the vector hits of `docs` that the `:vector-selection` of `search-context` asks for, in their order.
   Mark the kept hits past [[max-cosine-distance]] with `:weak_match`.
-  The nearest `:vector-k` vector hits can include keyword hits. Every keyword hit is kept and stays strong.
+  Every keyword hit is kept and stays strong. Under `:floor`, a keyword hit among the nearest `:vector-k` vector hits
+  takes one of the `:vector-k` places.
   `docs` have passed the semantic engine's read and collection checks, so `:floor` tops up with hits the user can read.
   The search pipeline checks more after this, such as query permission on a table, so a kept hit can still be dropped
   for a user who may read it but not query it."
   [search-context docs]
   (let [rule        (or (:vector-selection search-context) :cutoff)
-        k           (or (:vector-k search-context) default-vector-k)
+        k           (vector-k search-context)
         doc-key     (juxt :model :id)
         vector-only (filter #(and (::distance %) (not (::keyword-match? %))) docs)
         strong?     #(<= (::distance %) max-cosine-distance)
@@ -1411,7 +1417,8 @@
 (defn diagnose-row
   "Engine-owned diagnostic stages for the semantic index: returns `{:type ..., :details ...}` for the first of
   `:missing-from-index` / `:filtered` / `:not-matching` that drops `(model, id)`, or `:candidate` if it survives
-  the row checks. Under `:floor`, `:needs-ranked-search` defers the verdict on a far hit to the ranked search."
+  every engine-owned stage. Under `:floor`, `:needs-ranked-search` defers the verdict on a far hit to the ranked
+  search."
   [db index search-context model id]
   (let [table (keyword (:table-name index))
         row   (jdbc/execute-one! db (sql-format-quoted
@@ -1476,7 +1483,7 @@
 
                   (and (= :floor (:vector-selection search-context)) distance (> distance max-cosine-distance))
                   {:type    :needs-ranked-search
-                   :details (assoc details :vector-k (or (:vector-k search-context) default-vector-k))}
+                   :details (assoc details :vector-k (vector-k search-context))}
 
                   :else
                   {:type :candidate, :details details})))))))))

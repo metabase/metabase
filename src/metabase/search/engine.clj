@@ -56,8 +56,9 @@
 (defmulti diagnose
   "Explain why `(expected-model, expected-id)` does not appear in the index/query stages this engine owns.
   Returns `{:type ..., :details ...}` for the first engine-owned stage that drops it
-  (`:missing-from-index`, `:filtered`, or `:not-matching`), or `{:type :candidate, :details ...}` if it passes
-  the row checks. Return `:needs-ranked-search` when only the ranked search can determine eligibility.
+  (`:missing-from-index`, `:filtered`, or `:not-matching`), or `{:type :candidate, :details ...}` if the row passes
+  every engine-owned stage. Returns `{:type :needs-ranked-search, ...}` when only the ranked search can decide, such
+  as for a far vector hit under the `:floor` vector selection.
   Engine-independent stages (`:not-searchable`, terminal `:matched`/`:ranked-out`) are handled by the caller in
   [[metabase.search.debug]].
 

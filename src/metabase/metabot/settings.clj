@@ -130,7 +130,7 @@
   The `cutoff` rule drops the hits past the distance cutoff.
   The `floor` rule keeps the hits within it and tops them up to `metabot-search-vector-k` with the nearest hits past it.
   Vector-only hits past the cutoff are weak. Keyword hits stay strong and can receive a vector score past the cutoff.
-  A keyword hit among the nearest vector hits counts toward the floor.
+  A keyword hit among the nearest vector hits counts toward `metabot-search-vector-k`.
   The `cutoff` rule is kept as a way back, and for evals to compare against."
   :type       :keyword
   :visibility :internal

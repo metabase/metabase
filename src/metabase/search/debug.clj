@@ -45,16 +45,18 @@
        boolean))
 
 (defn- terminal-result
-  "Check the returned page for a row that passed the engine's individual row checks."
-  [search-ctx expected-model expected-id candidate]
-  (if (in-results? search-ctx expected-model expected-id)
-    {:type :matched     :details (assoc (:details candidate) :would-be-candidate? true)}
-    (if (= :needs-ranked-search (:type candidate))
+  "Return `:matched` when the returned page contains the row that the engine diagnosed, and `:ranked-out` otherwise.
+  Only an engine `:candidate` gets `:would-be-candidate? true`: a `:needs-ranked-search` row qualifies only through the
+  ranked search."
+  [search-ctx expected-model expected-id {:keys [type details]}]
+  (let [candidate? (= :candidate type)
+        details    (cond-> details candidate? (assoc :would-be-candidate? true))]
+    (if (in-results? search-ctx expected-model expected-id)
+      {:type :matched, :details details}
       {:type    :ranked-out
-       :details (assoc (:details candidate) :note "Absent from the page after vector floor selection and ranking.")}
-      {:type    :ranked-out
-       :details (assoc (:details candidate) :would-be-candidate? true
-                       :note "passes all stages; ranked below the result/distance limit")})))
+       :details (assoc details :note (if candidate?
+                                       "passes all stages; ranked below the result/distance limit"
+                                       "Absent from the page after vector floor selection and ranking."))})))
 
 (mu/defn diagnose :- DiagnosisResult
   "Explain why `expected-model`/`expected-id` does not appear in the results of the search described by `search-ctx`.
@@ -72,8 +74,9 @@
   Permission checks run from `search-ctx`'s `:current-user-id` perspective, so callers can diagnose on behalf of
   another user (see the `for_user_id` parameter of the API). The engine-owned stages (`:missing-from-index`,
   `:filtered`/`:not-permitted`, `:not-matching`, `:candidate`, `:needs-ranked-search`) come from
-  [[metabase.search.engine/diagnose]]. This function decides the engine-independent stages. `:details` always carries the resolved engine. `:not-searchable`
-  reflects current spec/DB truth, so it wins even if a stale index row lingers."
+  [[metabase.search.engine/diagnose]]. This function decides the engine-independent stages. `:details` always
+  carries the resolved engine. `:not-searchable` reflects current spec/DB truth, so it wins even if a stale index row
+  lingers."
   [search-ctx        :- SearchContext
    expected-model    :- ms/NonBlankString
    expected-id       :- pos-int?]
