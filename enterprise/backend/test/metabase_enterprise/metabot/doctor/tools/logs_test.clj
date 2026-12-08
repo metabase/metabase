@@ -132,9 +132,9 @@
 
 (deftest ^:parallel log-level-presets-test
   (testing "the preset names in the output are the presets of the Log levels page"
-    (is (= (binding [i18n/*user-locale* "en"]
-             (mapv :display_name (#'logger.rest.api/presets)))
-           @#'doctor.logs/log-level-presets))))
+    (binding [i18n/*user-locale* "en"]
+      (is (= (mapv :display_name (#'logger.rest.api/presets))
+             (#'doctor.logs/log-level-presets))))))
 
 (deftest read-logs-tool-test
   (testing "the tool reads the log buffer of this node"

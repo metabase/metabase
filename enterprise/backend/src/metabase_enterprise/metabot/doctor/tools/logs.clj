@@ -13,7 +13,8 @@
    [metabase.config.core :as config]
    [metabase.logger.core :as logger]
    [metabase.metabot.tools.core :as tools]
-   [metabase.util :as u])
+   [metabase.util :as u]
+   [metabase.util.i18n :refer [tru]])
   (:import
    (org.apache.logging.log4j Level)
    (org.apache.logging.log4j.core.config LoggerConfig)))
@@ -28,10 +29,11 @@
   "How many characters of events `read_logs` returns at most. It always returns the newest match, cut to this length."
   30000)
 
-(def ^:private log-level-presets
-  "The display names of the presets of the Log levels page, as `GET /api/logger/presets` gives them in English. A test
-  checks that they match."
-  ["Sync issue troubleshooting" "Linked filters troubleshooting" "Serialization troubleshooting"])
+(defn- log-level-presets
+  "The display names of the presets of the Log levels page, in the locale of the user, as `GET /api/logger/presets`
+  gives them. They use the same msgids, so they get the same translations. A test checks that they match."
+  []
+  [(tru "Sync issue troubleshooting") (tru "Linked filters troubleshooting") (tru "Serialization troubleshooting")])
 
 (def ^:private log-levels-path
   "The path of the Log levels page, which `metabase/urls/monitor.ts` names `monitorLogLevels`."
@@ -103,7 +105,7 @@
    ;; the name of the Level object, so a custom Log4j level shows too
    (str "The metabase logger records " (.getLevel ^LoggerConfig (logger/effective-ns-logger 'metabase)) " and above. "
         "A namespace can have a level of its own. An admin sets levels on the Log levels page (" log-levels-path "), "
-        "which has the presets " (str/join ", " (map #(str "\"" % "\"") log-level-presets)) ".")])
+        "which has the presets " (str/join ", " (map #(str "\"" % "\"") (log-level-presets))) ".")])
 
 (defn- event-lines
   "An event as text: its timestamp, level, logger and message on the first line. The next lines are the other lines of
