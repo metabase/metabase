@@ -2,7 +2,7 @@
 id: troubleshoot-webhook
 title: Webhook calls of alerts do not arrive
 description: Alerts sent to a webhook do not reach the receiving system, or the webhook test fails.
-tools: [notification_channels, notification_sends]
+tools: [notification_channels, notification_sends, alerts_and_subscriptions]
 priority: 50
 ---
 Ask one question at a time, and skip any the admin has already answered.
@@ -13,7 +13,7 @@ Check first:
 - Call `notification_channels`. It lists the webhook channels with their name, whether they are active, the host they send to and their auth method, and the webhook network policy.
 - Call `notification_sends`. Look at the `webhook` lines of the alert that the admin means. If you cannot tell which one they mean, list the ones it shows with a webhook, and ask.
 - A successful webhook send means that the receiver answered with a success status. If the receiver still shows nothing, the problem is on the receiver's side.
-- If the alert is not in `notification_sends`, it did not run in the last 7 days, or its runs sent to no channel.
+- If the alert is not in `notification_sends`, call `alerts_and_subscriptions` with its name.
 
 Unless they asked for the list, ask these first, in this order, skipping any a check already answered:
 1. Does "Send a test" on the webhook in Admin > Settings > Webhooks work? If it fails, ask them to paste the exact error that it shows. Metabase does not log the result of a test, so `read_logs` cannot give it.
@@ -30,7 +30,15 @@ Metabase cannot reach the receiver (connection refused, timeout or unknown host 
 - Self-hosted: a firewall or proxy blocks the Metabase server from the receiver.
 - "URLs referring to hosts that supply internal hosting metadata are prohibited": the webhook network policy refuses the host. With `external-only`, Metabase does not call hosts on a private network or on the Metabase server.
 
+It is turned off or deleted
+- `alerts_and_subscriptions` shows it. Its output says when Metabase turns off or deletes one by itself, and whom it emails about it, so ask whether someone got such an email.
+
 The webhook channel is inactive or gone
 - An error that says that the channel no longer exists or is inactive. `notification_channels` shows whether the channel is active.
 
 Trap: Metabase calls the webhook from the Metabase server, not from the admin's computer. A call that works from their laptop does not prove that Metabase can reach the receiver.
+
+Docs pages for this problem:
+- configuring-metabase/webhooks.md
+- troubleshooting-guide/notifications.md
+- questions/alerts.md

@@ -4,15 +4,20 @@
    [clojure.test :refer :all]
    [metabase-enterprise.metabot.doctor.tools.notification :as doctor.notification]
    [metabase.metabot.tools.core :as tools.core]
+   [metabase.notification.test-util :as notification.tu]
    [metabase.task-history.core :as task-history]
    [metabase.test :as mt]
-   [metabase.util :as u]))
+   [metabase.util :as u]
+   [metabase.util.quoting :as quoting]))
 
 (set! *warn-on-reflection* true)
 
-(defn- run-tool [tool]
-  (mt/with-current-user (mt/user->id :crowberto)
-    (:output (tools.core/handle tool {} nil))))
+(defn- run-tool
+  ([tool]
+   (run-tool tool {}))
+  ([tool args]
+   (mt/with-current-user (mt/user->id :crowberto)
+     (:output (tools.core/handle tool args nil)))))
 
 (defn- channels-out []
   (run-tool doctor.notification/notification-channels-tool))
@@ -466,3 +471,90 @@
       (let [out (sends-out)]
         (is (re-find #"(?m)^  - email: 1 send, 1 failed\..*started \S+: java\.lang\.NullPointerException$" out))
         (is (not (str/includes? out "no error message")))))))
+
+;;; -------------------------------------------- alerts_and_subscriptions --------------------------------------------
+
+(defn- setup-out [query]
+  (run-tool doctor.notification/alerts-and-subscriptions-tool {:query query}))
+
+(deftest alerts-and-subscriptions-alert-test
+  (mt/with-temp [:model/User             {inactive-id :id} {:is_active false}
+                 :model/PermissionsGroup {group-id :id}    {:name "Doctor test group"}
+                 :model/Channel          {hook-id :id}     {:name "Doctor test hook" :type :channel/http
+                                                            :details hook-details}]
+    (notification.tu/with-card-notification
+      [notification {:card              {:name "Doctor test alert card"}
+                     :notification      {:active false}
+                     :notification-card {:send_condition :has_result :send_once true}
+                     :subscriptions     [{:type :notification-subscription/cron :cron_schedule "0 0 8 * * ? *"}]
+                     :handlers          [{:channel_type :channel/email
+                                          :recipients   [{:type    :notification-recipient/user
+                                                          :user_id (mt/user->id :rasta)}
+                                                         {:type :notification-recipient/user :user_id inactive-id}
+                                                         {:type    :notification-recipient/raw-value
+                                                          :details {:value "ext@example.com"}}
+                                                         {:type                 :notification-recipient/group
+                                                          :permissions_group_id group-id}]}
+                                         {:channel_type :channel/slack
+                                          :recipients   [{:type    :notification-recipient/raw-value
+                                                          :details {:value "#doctor-alerts"}}]}
+                                         {:channel_type :channel/http :channel_id hook-id}]}]
+      (let [card-id (-> notification :payload :card_id)
+            out     (setup-out "Doctor test alert card")]
+        (testing "it gives the alert's question, state, send condition and schedule"
+          (is (str/includes? out (str "- alert id " (:id notification) " on question "
+                                      (quoting/quoted "Doctor test alert card") " (id " card-id "), turned off, "
+                                      "sends when the question has results, only once, daily at 08:00 "
+                                      "(cron `0 0 8 * * ? *`)"))))
+        (testing "it gives each channel with its recipients, groups, deactivated users, Slack channel or webhook"
+          (is (str/includes? out (str "  - email, on, 2 email addresses: rasta@metabase.com, ext@example.com; groups: "
+                                      (quoting/quoted "Doctor test group")
+                                      "; 1 deactivated user, who gets nothing")))
+          (is (str/includes? out (str "  - Slack, on, Slack channel " (quoting/quoted "#doctor-alerts"))))
+          (is (str/includes? out (str "  - webhook " (quoting/quoted "Doctor test hook") " (channel id " hook-id
+                                      "), on"))))
+        (testing "an id finds the alert too"
+          (is (str/includes? (setup-out (str (:id notification))) (str "- alert id " (:id notification) " "))))))))
+
+(deftest alerts-and-subscriptions-subscription-test
+  (mt/with-temp [:model/Dashboard             {dash-id :id}     {:name "Doctor test dashboard"}
+                 :model/Pulse                 {pulse-id :id}    {:name          "Doctor test subscription"
+                                                                 :dashboard_id  dash-id
+                                                                 :skip_if_empty true}
+                 :model/PulseChannel          {email-id :id}    {:pulse_id      pulse-id
+                                                                 :channel_type  :email
+                                                                 :enabled       true
+                                                                 :schedule_type :daily
+                                                                 :schedule_hour 8
+                                                                 :details       {:emails ["ext@example.com"]}}
+                 :model/PulseChannel          _                 {:pulse_id      pulse-id
+                                                                 :channel_type  :slack
+                                                                 :enabled       false
+                                                                 :schedule_type :weekly
+                                                                 :schedule_day  "mon"
+                                                                 :schedule_hour 9
+                                                                 :details       {:channel "#doctor-subs"}}
+                 :model/PulseChannelRecipient _                 {:pulse_channel_id email-id
+                                                                 :user_id          (mt/user->id :rasta)}
+                 :model/Pulse                 {archived-id :id} {:name         "Doctor test subscription old"
+                                                                 :dashboard_id dash-id
+                                                                 :archived     true}]
+    (let [out (setup-out "Doctor test subscription")]
+      (testing "it gives the subscription, its dashboard and each channel with its state, schedule and recipients"
+        (is (str/includes? out (str "- " (quoting/quoted "Doctor test subscription") " (subscription id " pulse-id
+                                    ") on dashboard id " dash-id ", skips empty results: it leaves out the "
+                                    "questions with no results, and sends nothing when all of them have none\n"
+                                    "  - email, on, daily at 08:00, 2 email addresses: ext@example.com, "
+                                    "rasta@metabase.com\n"
+                                    "  - Slack, turned off, weekly on mon at 09:00, Slack channel "
+                                    (quoting/quoted "#doctor-subs")))))
+      (testing "an archived subscription is listed last, as archived"
+        (is (str/includes? out (str "- " (quoting/quoted "Doctor test subscription old") " (subscription id "
+                                    archived-id ") on dashboard id " dash-id ", archived\n  - no channels")))
+        (is (< (str/index-of out (str "(subscription id " pulse-id ")"))
+               (str/index-of out (str "(subscription id " archived-id ")"))))))))
+
+(deftest alerts-and-subscriptions-no-match-test
+  (testing "a query that matches nothing says so in both lists"
+    (let [out (setup-out "no such doctor test name")]
+      (is (= 2 (count (re-seq #"- none that matches" out)))))))

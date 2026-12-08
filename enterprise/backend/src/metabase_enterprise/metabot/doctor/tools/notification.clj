@@ -1,13 +1,16 @@
 (ns metabase-enterprise.metabot.doctor.tools.notification
   "The doctor tools that read how this instance sends alerts and dashboard subscriptions: `notification_channels` for
-  the email, Slack and webhook setup, and `notification_sends` for the recent sends and their errors.
+  the email, Slack and webhook setup, `notification_sends` for the recent sends and their errors, and
+  `alerts_and_subscriptions` for the alerts and subscriptions that are set up.
 
   Of the settings, an output holds whether the SMTP host, user and password and the Slack app token are set (never
   their values), the SMTP port and security, whether Metabase Cloud's custom SMTP server is in use, whether Slack
   refused the token, and the network policy of webhooks. Of a webhook channel, it holds the name, the scheme, host and
   port of its URL (never the path or query, which can hold a token) and the name of its auth method (never the auth
   info). It also holds the error text of failed sends as the channel writes it, with each of the [[secret-values]]
-  replaced. [[metabase-enterprise.metabot.doctor.redact]] tells which data is not redacted, and why."
+  replaced. Of an alert or a subscription, it holds the name of its question or dashboard, its schedule, and for each
+  channel the email addresses and group names of its recipients, its Slack channel or its webhook channel.
+  [[metabase-enterprise.metabot.doctor.redact]] tells which data is not redacted, and why."
   (:require
    [clojure.string :as str]
    [java-time.api :as t]
@@ -16,9 +19,12 @@
    [metabase.channel.models.channel :as models.channel]
    [metabase.channel.settings :as channel.settings]
    [metabase.metabot.tools.core :as tools]
+   [metabase.notification.api :as notification.api]
    [metabase.premium-features.core :as premium-features]
+   [metabase.pulse.models.pulse :as models.pulse]
    [metabase.task-history.core :as task-history]
    [metabase.util :as u]
+   [metabase.util.cron :as u.cron]
    [metabase.util.quoting :as quoting]
    [metabase.util.string :as u.str])
   (:import
@@ -422,7 +428,14 @@
             "SMTP host or no Slack app token, Metabase skips the message and records no failure. Call "
             "notification_channels to check.")
        (str "An alert or subscription that did not run in the last " send-days " days is not listed, and a run that "
-            "sent to no channel, for example an alert whose question had no results, has no channel line.")
+            "sent to no channel, for example an alert whose question had no results, has no channel line. Call "
+            "alerts_and_subscriptions to read whether one is turned off or archived, and its schedule.")
+       (str "For the log lines of a send, call read_logs with level warn for the time of the send and the namespace "
+            "metabase.notification (\"Failed to send\", \"Error sending to channel\"), or metabase.pulse.send for a "
+            "dashboard subscription (\"Error sending to ... channel\"). An error outside one send, such as \"Error in "
+            "notification worker\", shows only in the logs.")
+       (str "When sends are late or missing for many alerts and subscriptions at once, long-running queries can block "
+            "the notification queue. Read troubleshooting-guide/notifications.md for the fix.")
        "Call read_resource to read the question or dashboard of one."]))))
 
 (defrecord NotificationSendsTool []
@@ -442,3 +455,194 @@
 (def notification-sends-tool
   "The `notification_sends` tool."
   (->NotificationSendsTool))
+
+;;; -------------------------------------------- alerts_and_subscriptions --------------------------------------------
+
+(def ^:private max-listed
+  "The most subscriptions, and the most alerts, that `alerts_and_subscriptions` lists."
+  30)
+
+(def ^:private max-recipients
+  "The most email addresses of one channel that `alerts_and_subscriptions` lists."
+  10)
+
+(defn- on-off [on?]
+  (if on? "on" "turned off"))
+
+(defn- time-text [hour minute]
+  (if hour (format "%02d:%02d" (long hour) (long (or minute 0))) "an unset time"))
+
+(defn- schedule-text
+  "A schedule map (`:schedule_type`, `:schedule_hour`, `:schedule_minute`, `:schedule_day`, `:schedule_frame`) as
+  words."
+  [{:keys [schedule_type schedule_hour schedule_minute schedule_day schedule_frame]}]
+  (let [day  (some-> schedule_day name)
+        time (time-text schedule_hour schedule_minute)]
+    (case (some-> schedule_type name)
+      "hourly"  "every hour"
+      "daily"   (str "daily at " time)
+      "weekly"  (str "weekly on " (or day "an unset day") " at " time)
+      "monthly" (str "monthly on the "
+                     (case (some-> schedule_frame name)
+                       "first" (str "first " (or day "day"))
+                       "mid"   "15th"
+                       "last"  (str "last " (or day "day"))
+                       "unset day")
+                     " at " time)
+      "an unknown schedule")))
+
+(defn- cron-text
+  "The schedule of an alert: its cron string as words when it has a usual form, and the cron string."
+  [cron]
+  (str (try
+         (schedule-text (u.cron/cron-string->schedule-map cron))
+         (catch Exception _
+           "a custom schedule"))
+       " (cron `" cron "`)"))
+
+(defn- recipients-text
+  "The email addresses of a channel, at most [[max-recipients]], and the names of its groups."
+  [emails groups]
+  (let [emails (distinct emails)
+        n      (count emails)]
+    (str n " " (u/format-plural n "email address" "email addresses")
+         (when (pos? n)
+           (str ": " (str/join ", " (take max-recipients emails))))
+         (when (> n max-recipients)
+           (str " and " (- n max-recipients) " more"))
+         (when (seq groups)
+           (str "; groups: " (str/join ", " (map quoted-name groups)))))))
+
+(defn- slack-text [channel-names]
+  (str "Slack channel " (if (seq channel-names) (str/join ", " (map quoted-name channel-names)) "not set")))
+
+(defn- channel-line
+  "One channel of an alert or a subscription: its `label`, whether it is on, and the `parts` that are not nil."
+  [label on? & parts]
+  (str/join ", " (list* (str "  - " label) (on-off on?) (remove nil? parts))))
+
+(defn- channel-lines
+  "The lines of `channels`, by id, with `->line`."
+  [->line channels]
+  (or (seq (map ->line (sort-by :id channels)))
+      ["  - no channels"]))
+
+(defn- subscription-channel-line
+  "One channel of a dashboard subscription."
+  [{:keys [channel_type enabled details recipients] :as channel}]
+  (if (= :slack channel_type)
+    (channel-line "Slack" enabled (schedule-text channel) (slack-text (some-> (:channel details) vector)))
+    (channel-line (name channel_type) enabled (schedule-text channel) (recipients-text (keep :email recipients) nil))))
+
+(defn- subscription-lines
+  "A dashboard subscription and its channels."
+  [{subscription-name :name :keys [id dashboard_id archived skip_if_empty channels]}]
+  (cons (str "- " (quoted-name subscription-name) " (subscription id " id ")"
+             (if dashboard_id (str " on dashboard id " dashboard_id) ", with no dashboard")
+             (when archived ", archived")
+             (when skip_if_empty
+               (str ", skips empty results: it leaves out the questions with no results, and sends nothing when "
+                    "all of them have none")))
+        (channel-lines subscription-channel-line channels)))
+
+(def ^:private send-condition-text
+  {:has_result "when the question has results"
+   :goal_above "when the result goes above the goal"
+   :goal_below "when the result goes below the goal"})
+
+(defn- alert-channel-line
+  "One channel (handler) of an alert. A user recipient that is deactivated has no `:user`, and gets nothing."
+  [{:keys [channel_type active channel recipients]}]
+  (let [by-type     (group-by :type recipients)
+        users       (:notification-recipient/user by-type)
+        raw-values  (keep (comp :value :details) (:notification-recipient/raw-value by-type))
+        groups      (keep (comp :name :permissions_group) (:notification-recipient/group by-type))
+        deactivated (count (remove :user users))]
+    (channel-line (channel-label {(:id channel) (:name channel)} channel_type (:id channel))
+                  active
+                  (case channel_type
+                    :channel/email (str (recipients-text (concat (keep (comp :email :user) users) raw-values) groups)
+                                        (when (pos? deactivated)
+                                          (str "; " (n-of deactivated "deactivated user") ", who "
+                                               (u/format-plural deactivated "gets" "get") " nothing")))
+                    :channel/slack (slack-text raw-values)
+                    nil))))
+
+(defn- alert-lines
+  "An alert on a question and its channels."
+  [{:keys [id active payload subscriptions handlers]}]
+  (let [{:keys [card send_condition send_once]} payload
+        crons (keep :cron_schedule subscriptions)]
+    (cons (str "- alert id " id " on question "
+               (if card (str (quoted-name (:name card)) " (id " (:id card) ")") "that no longer exists")
+               ", " (on-off active)
+               ", sends " (get send-condition-text send_condition "on a condition")
+               (when send_once ", only once")
+               ", " (if (seq crons) (str/join "; " (map cron-text crons)) "with no schedule"))
+          (channel-lines alert-channel-line handlers))))
+
+(defn- matches?
+  "Whether `query` is one of the `ids`, or a part of one of the `names`, ignoring case."
+  [query ids names]
+  (let [lower (u/lower-case-en query)]
+    (or (some #(= query (str %)) ids)
+        (some #(some-> % u/lower-case-en (str/includes? lower)) names))))
+
+(defn- section
+  "The lines of a list of `items`, at most [[max-listed]] of them."
+  [title items ->lines query]
+  (concat
+   [(str title " (" (count items) "):")]
+   (if (empty? items)
+     [(str "- none" (when query (str " that matches " (quoted-name query))))]
+     (mapcat ->lines (take max-listed items)))
+   (when (> (count items) max-listed)
+     [(str "(" (- (count items) max-listed) " more are not listed. Call again with a name or an id in `query`.)")])))
+
+(defn- alerts-and-subscriptions
+  "The dashboard subscriptions and the alerts on questions, or those that match `query`, as text for the model."
+  [query]
+  (let [query         (some-> query str/trim not-empty)
+        subscriptions (cond->> (concat (models.pulse/retrieve-pulses {:archived? false})
+                                       (models.pulse/retrieve-pulses {:archived? true}))
+                        query (filter #(matches? query [(:id %) (:dashboard_id %)] [(:name %)])))
+        alerts        (cond->> (sort-by :id (notification.api/list-notifications
+                                             {:payload_type     :notification/card
+                                              :include_inactive true}))
+                        query (filter #(matches? query [(:id %) (-> % :payload :card :id)]
+                                                 [(-> % :payload :card :name)])))]
+    (str/join
+     "\n"
+     (concat
+      (section "Dashboard subscriptions, the archived ones last" subscriptions subscription-lines query)
+      (section "Alerts on questions" alerts alert-lines query)
+      [(str "A subscription, an alert or a channel that is turned off sends nothing. An alert that sends only once "
+            "turns itself off after it sends.")
+       (str "An archived subscription sends nothing. Metabase archives a subscription when a change to its dashboard "
+            "removes a filter that the subscription uses, and it emails the creators of the subscription and of the "
+            "dashboard. A subscription of a dashboard in the trash is not listed.")
+       (str "Metabase deletes the alerts of a question when the question goes to the trash, or when a change to its "
+            "display or goal no longer fits the alert, and it emails their recipients. A deleted alert is not listed.")
+       (str "Call notification_sends for the sends of the last " send-days " days.")]))))
+
+(defrecord AlertsAndSubscriptionsTool []
+  tools/Tool
+  (declaration [_]
+    {:name        "alerts_and_subscriptions"
+     :description (str "List the dashboard subscriptions and the alerts on questions that are set up, also those "
+                       "that are turned off or archived, or only those that match `query`. For each, it gives whether "
+                       "it is on, its schedule, the send condition of an alert, whether a subscription skips empty "
+                       "results, and each channel with its email "
+                       "recipients and groups, its Slack channel or its webhook. Call this when an alert or a "
+                       "subscription does not arrive, also when notification_sends does not list it.")
+     :scope       doctor.common/agent-doctor-read
+     :args        [:map {:closed true}
+                   [:query {:optional true}
+                    [:maybe [:string {:description (str "The name or the id of a subscription, an alert, a dashboard "
+                                                        "or a question. Only those that match are listed.")}]]]]})
+  (handle [_ {:keys [query]} _ctx]
+    (doctor.common/tool-output (alerts-and-subscriptions query))))
+
+(def alerts-and-subscriptions-tool
+  "The `alerts_and_subscriptions` tool."
+  (->AlertsAndSubscriptionsTool))
