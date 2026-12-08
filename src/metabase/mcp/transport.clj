@@ -422,7 +422,7 @@
                               user-id
                               {:supports-mcp-ui?        supports-mcp-ui?
                                :standard-input-schemas? (standard-input-schema-client? client-name)
-                               :declared-query-schema?  (= "declared-query"
+                               :query-json-text?        (= "query-json-text"
                                                            (get-in request [:headers "x-metabase-mcp-input-schema"]))
                                :classic-copilot-studio? (classic-copilot-studio-client? client-name)})
             init-response (handle-initialize (:id body) params capabilities instructions)]

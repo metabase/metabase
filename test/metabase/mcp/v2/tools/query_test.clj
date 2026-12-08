@@ -263,12 +263,7 @@
 
 ;; not ^:parallel: mt/with-model-cleanup on the shared query-handle table
 (deftest limited-query-ends-its-own-cursor-chain-test
-  ;; The shape "the first N rows of X, by id" should run as: a PK-only projection ordered
-  ;; ascending with a stage limit, at a page size that divides it evenly. Every page but the
-  ;; last is truncated with a cursor and steers at both affordances — follow `cursor`, or bound
-  ;; with `limit` — and the last page fills exactly yet arrives complete, with no cursor and no
-  ;; steering, because the limit spent down across the chain leaves nothing for the probe row.
-  ;; An agent that paged the same query unbounded would still hold a live cursor at row N.
+  ;; The stage limit makes the last page complete even when it fills the page size exactly.
   (mt/with-current-user (mt/user->id :rasta)
     (mt/with-model-cleanup [:model/McpQueryHandle]
       (let [sid       (str (random-uuid))
@@ -279,14 +274,14 @@
             page1     (call! sid {:query query :row_limit page-size})
             page2     (call! sid {:cursor (:next_cursor (payload page1)) :row_limit page-size})
             page3     (call! sid {:cursor (:next_cursor (payload page2)) :row_limit page-size})]
-        (testing "pages before the limit are truncated, carry a cursor, and steer at both `cursor` and `limit`"
+        (testing "pages before the limit tell callers to continue with the cursor"
           (doseq [page [page1 page2]
                   :let [body (payload page)]]
             (is (= page-size (:returned body)))
             (is (true? (:truncated body)))
             (is (string? (:next_cursor body)))
             (is (str/includes? (steering-line page) "continue with \"cursor\""))
-            (is (str/includes? (steering-line page) "`limit: N`"))))
+            (is (not (str/includes? (steering-line page) "`limit: N`")))))
         (testing "the page that exhausts the limit fills exactly and is complete: no cursor, no steering"
           (let [body (payload page3)]
             (is (= page-size (:returned body)))
@@ -1212,8 +1207,11 @@
     (mt/with-model-cleanup [:model/McpQueryHandle]
       (let [sid    (str (random-uuid))
             query  (orders-query {(keyword "limit ") 3})
-            page   (payload (call! sid {:query query, :row_limit 2}))
+            first-page (call! sid {:query (json/encode query), :row_limit 2})
+            page   (payload first-page)
             tail   (payload (call! sid {:cursor (:next_cursor page), :row_limit 2}))]
+        (is (str/includes? (steering-line first-page) "omit \"query\" and \"query_handle\""))
+        (is (not (str/includes? (steering-line first-page) "`limit: N`")))
         (is (= [2 1] (mapv :returned [page tail])))
         (is (= [true false] (mapv :truncated [page tail])))))))
 

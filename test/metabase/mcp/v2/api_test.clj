@@ -666,23 +666,18 @@
                       :properties {:row_limit {:type ["integer" "null"]}}}
                      (listed-input-schema auth client-name "run_saved_question"))))))))))
 
-(deftest tools-list-declared-query-schema-test
+(deftest tools-list-query-json-text-schema-test
   (v2.tu/do-with-bearer-token!
    v2.tu/all-scopes
    (fn [auth]
-     (let [header   {"x-metabase-mcp-input-schema" "declared-query"}
-           default  (listed-input-schema auth "opencode" "execute_query")
-           declared (listed-input-schema auth "opencode" "execute_query" header)]
-       (testing "The initialize header declares only the nested query fields"
-         (is (= default (-> declared
-                            (update-in [:properties :query] dissoc :required)
-                            (assoc-in [:properties :query :properties] {}))))
-         (is (=? {:required   ["lib/type" "stages"]
-                  :properties {:lib/type {:const "mbql/query"}
-                               :stages   {:minItems 1
-                                          :items    {:additionalProperties true
-                                                     :properties           {:limit {:type "integer"}}}}}}
-                 (get-in declared [:properties :query]))))
+     (let [header  {"x-metabase-mcp-input-schema" "query-json-text"}
+           default (listed-input-schema auth "opencode" "execute_query")
+           text    (listed-input-schema auth "opencode" "execute_query" header)]
+       (testing "The initialize header lets clients send a query string or a cursor"
+         (is (= ["object" "null"] (get-in default [:properties :query :type])))
+         (is (= "string" (get-in text [:properties :query :type])))
+         (is (= "string" (get-in text [:properties :cursor :type])))
+         (is (empty? (:required text))))
        (testing "A header on tools/list has no effect"
          (is (= default (listed-input-schema auth "opencode" "execute_query" nil header))))
        (testing "Other tools retain their schemas"
