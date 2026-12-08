@@ -1027,10 +1027,11 @@
             (is (true? (deref wrote 10000 :timeout)))
             (let [reset (future (search.engine/init! :search.engine/appdb {:force-reset? true}))]
               (try
-                (loop [tries 0]
-                  (when (and (< tries 100) (not (realized? reset)) (not (drop-waiting-on-lock?)))
-                    (Thread/sleep 100)
-                    (recur (inc tries))))
+                ;; let the reset go as far as it can: it finishes, or its drop waits on the writer
+                (u/poll {:thunk       #(or (realized? reset) (drop-waiting-on-lock?))
+                         :done?       identity
+                         :timeout-ms  10000
+                         :interval-ms 100})
                 (deliver go true)
                 (is (not= ::timeout (deref reset 30000 ::timeout)) "the reset finished")
                 (is (not= ::timeout (deref writer 10000 ::timeout)) "the incremental update finished")
