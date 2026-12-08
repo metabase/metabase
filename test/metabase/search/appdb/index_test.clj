@@ -1043,10 +1043,11 @@
                                      #(search.engine/init! :search.engine/appdb {:force-reset? true}))))]
               (try
                 ;; let the reset go as far as it can: it finishes, or its drop waits on the writer
-                (u/poll {:thunk       #(or (realized? reset) (drop-waiting-on-lock?))
-                         :done?       identity
-                         :timeout-ms  10000
-                         :interval-ms 100})
+                (is (u/poll {:thunk       #(or (realized? reset) (drop-waiting-on-lock?))
+                             :done?       identity
+                             :timeout-ms  10000
+                             :interval-ms 100})
+                    "the reset finished or reached the writer")
                 (deliver go true)
                 (is (not= ::timeout (deref reset 30000 ::timeout)) "the reset finished")
                 (is (not= ::timeout (deref writer 10000 ::timeout)) "the incremental update finished")
