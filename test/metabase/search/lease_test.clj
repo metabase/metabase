@@ -1149,16 +1149,17 @@
                 (let [response (search!)]
                   (is (= "search.engine/in-place" (:engine response)))
                   (is (= [collection-id] (mapv :id (:data response)))))
-                (is (= [collection-id]
-                       (mapv :id (search/ranked-results
-                                  (search/search-context {:search-string         title
-                                                          :search-engine         "appdb"
-                                                          :models                #{"collection"}
-                                                          :current-user-id       (mt/user->id :crowberto)
-                                                          :is-impersonated-user? false
-                                                          :is-sandboxed-user?    false
-                                                          :is-routed-user?       false
-                                                          :is-superuser?         false})))))
+                (mt/with-test-user :crowberto
+                  (is (= [collection-id]
+                         (mapv :id (search/ranked-results
+                                    (search/search-context {:search-string         title
+                                                            :search-engine         "appdb"
+                                                            :models                #{"collection"}
+                                                            :current-user-id       (mt/user->id :crowberto)
+                                                            :is-impersonated-user? false
+                                                            :is-sandboxed-user?    false
+                                                            :is-routed-user?       false
+                                                            :is-superuser?         false}))))))
                 (mt/with-dynamic-fn-redefs [search.ingestion/searchable-documents
                                             (fn []
                                               (is (nil? (search.index/active-table)))
