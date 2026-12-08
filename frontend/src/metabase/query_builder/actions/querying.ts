@@ -174,7 +174,7 @@ export const runQuestionQuery = ({
     })
       .then((queryResults) => dispatch(queryCompleted(question, queryResults)))
       .catch((error) => {
-        if (!isAbortError(error)) {
+        if (getState().qb.cancelQueryController === cancelQueryController) {
           dispatch(queryErrored(startTime, error));
         }
       });

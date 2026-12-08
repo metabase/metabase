@@ -45,7 +45,7 @@ import {
   toMetabotCardBaseline,
 } from "../store/selectors";
 
-import { queryCompleted, runQuestionQuery } from "./querying";
+import { cancelQuery, queryCompleted, runQuestionQuery } from "./querying";
 
 registerVisualizations();
 
@@ -529,5 +529,19 @@ describe("runQuestionQuery", () => {
     expect(getIsRunning(store.getState())).toBe(true);
 
     await waitFor(() => expect(getResultColumnNames()).toEqual(["LATEST"]));
+  });
+
+  it("stops running when the user cancels the query", async () => {
+    const { store, run, getPreviousCall } = setup({
+      previousDelay: 300,
+      latestDelay: 10,
+    });
+
+    run(PREVIOUS_QUERY);
+    await waitFor(() => expect(getPreviousCall()).toBeDefined());
+    store.dispatch(cancelQuery());
+
+    await waitFor(() => expect(getIsRunning(store.getState())).toBe(false));
+    expect(getPreviousCall()?.signal?.aborted).toBe(true);
   });
 });
