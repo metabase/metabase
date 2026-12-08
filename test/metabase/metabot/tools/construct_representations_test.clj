@@ -33,6 +33,7 @@
    [metabase.metabot.tools.field-stats :as field-stats]
    [metabase.metabot.tools.recovery-hints :as v1-hints]
    [metabase.metabot.tools.resources :as resources]
+   [metabase.metabot.tools.run-query :as tools.run-query]
    [metabase.metabot.tools.runtime :as tools.runtime]
    [metabase.metabot.tools.shared.content-store :as shared.content-store]
    [metabase.metabot.tools.shared.llm-shape :as llm-shape]
@@ -3612,6 +3613,20 @@
         (let [e (editor-rejection (smallest-order-query "nope"))]
           (is (=? {:agent-error? true :status-code 400} (ex-data e)))
           (is (str/includes? (ex-message e) "join \"First\" doesn't return \"nope\"")))))))
+
+(deftest hidden-join-clauses-in-model-output-test
+  (with-mp-and-stubs!
+    (fn []
+      (mt/with-dynamic-fn-redefs [tools.run-query/results-readable? (constantly true)]
+        (let [query (query-data (smallest-order-query "min"))]
+          (doseq [[tool args] [[construct/construct-notebook-query-tool {:show_chart true}]
+                               [construct/construct-notebook-query-tool {:show_chart false}]
+                               [slackbot-query/slackbot-construct-notebook-query-tool {}]]]
+            (testing (str (type tool) " " args)
+              (let [result (tools/handle tool (assoc args :query query) {})
+                    output (tools/render-text (:output result))]
+                (is (str/includes? output "stages[0].joins[0].stages[0].aggregation"))
+                (is (str/includes? output "stages[0].joins[0].stages[0].breakout"))))))))))
 
 (deftest ref-through-unknown-join-alias-explained-test
   (testing "a by-name ref through an alias no join has is explained as an unresolved reference"
