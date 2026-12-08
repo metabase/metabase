@@ -6,6 +6,7 @@
    [metabase-enterprise.remote-sync.schema :as remote-sync.schema]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as mdb]
+   [metabase.events.core :as events]
    [metabase.models.interface :as mi]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.remote-sync.core :as remote-sync]
@@ -110,11 +111,12 @@
 
 (mu/defn create-remote-sync-worktree! :- ::remote-sync.schema/worktree
   "Inserts `new-worktree` and returns it, after creating in it the built-in rows that the main app's migrations create
-  and the remote sync specs ensure."
+  and the remote sync specs ensure. Publishes `:event/remote-sync-worktree-create`."
   [new-worktree :- ::remote-sync.schema/worktree.update]
   (let [created (remote-sync.db/insert-worktree! new-worktree)]
     (mdb/with-worktree-scope (:id created)
       (remote-sync/ensure-built-ins!))
+    (events/publish-event! :event/remote-sync-worktree-create {:worktree-id (:id created)})
     created))
 
 (mu/defn delete-remote-sync-worktrees! :- :nil

@@ -11,6 +11,7 @@
    [metabase.actions.models :as action]
    [metabase.analytics-interface.core :as analytics]
    [metabase.api.open-api :as open-api]
+   [metabase.app-db.core :as mdb]
    [metabase.collections.models.collection :as collection]
    [metabase.config.core :as config]
    [metabase.content-verification.models.moderation-review :as moderation-review]
@@ -2985,28 +2986,39 @@
             (search/reindex! {:async? false :in-place? true})
             (is (=? expected (search-request-data :rasta :q description :search_engine "appdb")))))))))
 
-(deftest search-in-worktree-test
-  (when config/ee-available?
-    (worktree.tu/with-worktree [worktree-id]
-      (mt/with-model-cleanup [:model/Card]
-        (let [search-term "Worktree search endpoint card"
-              opts        (worktree.tu/worktree-request-options worktree-id)
-              mp          (mt/metadata-provider)
-              card        {:name                   search-term
-                           :display                "table"
-                           :visualization_settings {}
-                           :dataset_query          (lib/query mp (lib.metadata/table mp (mt/id :venues)))}
-              main-id     (:id (mt/user-http-request :crowberto :post 200 "card" card))
-              wt-card-id  (:id (mt/user-http-request :crowberto :post 200 "card" opts card))
-              found       (fn [& args]
-                            (->> (apply mt/user-http-request :crowberto :get 200 "search" args)
-                                 :data
-                                 (filter (comp #{search-term} :name))
-                                 (into #{} (map :id))))]
-          (testing "search in worktree finds its content and not main app's"
-            (is (= #{wt-card-id} (found opts :q search-term :models "card" :search_engine "appdb"))))
-          (testing "search in main app finds its content and not worktree's"
-            (is (= #{main-id} (found :q search-term :models "card")))))))))
+(deftest ^:synchronized search-in-worktree-test
+  (when (and config/ee-available? (search/supports-index?))
+    ;; Committed, unlike the worktree of `worktree.tu/with-worktree`, because its index metadata, which references it,
+    ;; is written on a connection of its own.
+    (let [worktree-id (t2/insert-returning-pk! :model/RemoteSyncWorktree {:branch (str "search-api-test-" (random-uuid))})]
+      (try
+        (mt/with-additional-premium-features #{:remote-sync}
+          (mdb/with-worktree-scope worktree-id
+            (remote-sync/ensure-built-ins!)
+            (search/build-worktree-index!))
+          (search.tu/with-sync-search-indexing
+            (mt/with-model-cleanup [:model/Card]
+              (let [search-term "Worktree search endpoint card"
+                    opts        (worktree.tu/worktree-request-options worktree-id)
+                    mp          (mt/metadata-provider)
+                    card        {:name                   search-term
+                                 :display                "table"
+                                 :visualization_settings {}
+                                 :dataset_query          (lib/query mp (lib.metadata/table mp (mt/id :venues)))}
+                    main-id     (:id (mt/user-http-request :crowberto :post 200 "card" card))
+                    wt-card-id  (:id (mt/user-http-request :crowberto :post 200 "card" opts card))
+                    found       (fn [& args]
+                                  (->> (apply mt/user-http-request :crowberto :get 200 "search" args)
+                                       :data
+                                       (filter (comp #{search-term} :name))
+                                       (into #{} (map :id))))]
+                (testing "search in worktree finds its content and not main app's"
+                  (is (= #{wt-card-id} (found opts :q search-term :models "card" :search_engine "appdb"))))
+                (testing "search in main app finds its content and not worktree's"
+                  (is (= #{main-id} (found :q search-term :models "card"))))))))
+        (finally
+          (t2/delete! :model/RemoteSyncWorktree :id worktree-id)
+          (search.index/delete-obsolete-tables!))))))
 
 (deftest ^:synchronized segment-created-by-filter-test
   (testing "Segments are filtered by their creator"
