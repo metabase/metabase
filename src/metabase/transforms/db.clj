@@ -980,7 +980,7 @@
 (mu/defn app-db-now
   "The current time according to the application database."
   []
-  (:now (t2/query-one {:select [[[:current-timestamp] :now]]})))
+  (mdb/current-timestamp))
 
 ;;; ----------------------------------------------- Other models -----------------------------------------------
 

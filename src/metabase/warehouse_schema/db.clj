@@ -692,19 +692,20 @@
     (t2/insert-returning-instance! :model/FieldValues row)))
 
 (mu/defn touch-field-values!
-  "Stamp `last_used_at` on the FieldValues with `field-values-id`, returning the number updated."
+  "Stamp `last_used_at` on the FieldValues with `field-values-id` at the app DB's best precision, returning the number
+  updated."
   [field-values-id :- ms/PositiveInt]
-  (t2/update! :model/FieldValues :id field-values-id {:last_used_at [:now]}))
+  (t2/update! :model/FieldValues :id field-values-id {:last_used_at [:current-timestamp]}))
 
 (mu/defn app-db-now :- ms/TemporalInstant
-  "The current time according to the application database, the clock that stamps `last_used_at`."
+  "The current time according to the application database."
   []
-  (:now (t2/query-one {:select [[[:current-timestamp] :now]]})))
+  (app-db/current-timestamp))
 
 (mu/defn stamp-full-field-values-scanned!
-  "Stamp `scanned-at`, a time of the application database, as `last_scanned_at` on the full FieldValues of the
-  ::warehouse-schema.schema/field with `field-ids`, returning the number updated. Goes by the table, not the model, so
-  `updated_at` keeps the time the values last changed."
+  "Set `last_scanned_at` to `scanned-at` on the full FieldValues of the Fields with `field-ids`, and return the number
+  of rows updated. Pass a time from the application database's clock. Writes the table, not the model, so `updated_at`
+  keeps the time the values last changed."
   [field-ids  :- [:sequential ::lib.schema.id/field]
    scanned-at :- ms/TemporalInstant]
   (app-db/sum-batched app-db/update-partition-size

@@ -1,5 +1,5 @@
-## When sync last scanned the warehouse for the values of a full FieldValues, so that a scan can tell how long ago it
-## read a list.
+## When Metabase last read the values of a full FieldValues from the warehouse, so that a scan can tell how long ago
+## a list was read.
 
 databaseChangeLog:
   - changeSet:
@@ -13,6 +13,6 @@ databaseChangeLog:
               - column:
                   name: last_scanned_at
                   type: ${timestamp_type}
-                  remarks: When sync last read the values of the field from the warehouse; null before the first scan
+                  remarks: For a full FieldValues, when its values were last read from the warehouse; null until a read. Always null for the other types
                   constraints:
                     nullable: true

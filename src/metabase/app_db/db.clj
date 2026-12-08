@@ -687,6 +687,11 @@
   (let [cast-form [:cast [:current-timestamp] (if (= db-type :mysql) :char :text)]]
     (:timestamp (t2/query-one {:select [[cast-form :timestamp]]}))))
 
+(mu/defn current-timestamp :- ms/TemporalInstant
+  "The application DB's own current time, at its best precision."
+  []
+  (:now (t2/query-one {:select [[[:current-timestamp] :now]]})))
+
 (def ^:private unmigrated-settings-where
   [:and [:= :value_with_aad nil] [:not= :value nil] [:not= :value ""]])
 
