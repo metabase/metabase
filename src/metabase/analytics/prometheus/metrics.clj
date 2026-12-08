@@ -196,6 +196,9 @@
    (prometheus/gauge :metabase-search/last-successful-reindex-timestamp-seconds
                      {:description "Stored successful completion time of the active app-db search index."
                       :labels      [:engine :locale :version]})
+   (prometheus/gauge :metabase-search/appdb-freshness-lookup-success
+                     {:description "Whether the active app-db search index completion was read successfully, even when no completion is stored."
+                      :labels      [:engine :locale :version]})
    (prometheus/gauge :metabase-search/appdb-index-size
                      {:description "Estimated number of rows in this instance's active appdb search index table."})
    (prometheus/gauge :metabase-search/semantic-index-size
