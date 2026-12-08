@@ -11,6 +11,7 @@
    [metabase.serialization.storage :as serialization.storage]
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
+   [metabase.util.i18n :refer [tru]]
    [metabase.util.string :as u.str]
    [metabase.util.yaml :as yaml])
   (:import
@@ -140,13 +141,21 @@
   (for [[path content] (sort-by key (:serdes/resources entity))]
     [(into (vec (drop-last resolved)) (serialization.storage/resource-path-segments path)) content]))
 
+(defn- parse-timestamp
+  "The value `x` of the key `k` of an entity parsed as a timestamp, throwing an error naming `k` when it is none."
+  [k x]
+  (try
+    (u.date/parse x)
+    (catch Exception e
+      (throw (ex-info (tru "The value of {0} isn''t a timestamp." (u/qualified-name k)) {:key-path [k]} e)))))
+
 (defn- read-timestamps
   "The parsed `entity` with its `:last_analyzed` and `*_at` values parsed as timestamps."
   [entity]
   (->> (keys entity)
        (filter #(or (#{:last_analyzed} %)
                     (.endsWith (name %) "_at")))
-       (reduce #(update %1 %2 u.date/parse) entity)))
+       (reduce #(update %1 %2 (partial parse-timestamp %2)) entity)))
 
 (defn- parse-key
   "Convert suitable string keys to clojure keywords, ignoring keys with whitespace, etc."
@@ -163,12 +172,16 @@
     (throw (ex-info (format "Invalid resource file path: %s" path) {:path path}))))
 
 (defn parse-entity-yaml
-  "The entity of the content `yaml` of its YAML file, without its resources: the inverse of [[entity-yaml]]."
+  "The entity of the content `yaml` of its YAML file, without its resources: the inverse of [[entity-yaml]]. Throws
+  when `yaml` is not YAML, holds no map, or holds a value that is no timestamp where one belongs, the error's ex-data
+  naming that value's `:key-path`."
   [yaml]
-  (-> yaml
-      (yaml/parse-string {:key-fn parse-key})
-      read-timestamps
-      serialization.entity/restore-identity))
+  (let [parsed (yaml/parse-string yaml {:key-fn parse-key})]
+    (when-not (or (nil? parsed) (map? parsed))
+      (throw (ex-info (tru "The file doesn''t hold a map of keys and values.") {:key-path []})))
+    (-> parsed
+        read-timestamps
+        serialization.entity/restore-identity)))
 
 (defn read-resources
   "The ingested `entity` with each of its [[serialization.storage/resource-paths]] read by `read-fn` into `:serdes/resources`."

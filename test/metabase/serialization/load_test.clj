@@ -109,6 +109,43 @@
             (finally
               (t2/delete! :model/Dashboard :entity_id [:in [(eid \v) (eid \w)]]))))))))
 
+(defn- load-problems
+  "The problems of loading `entities` with continue-on-error."
+  [entities]
+  (let [by-key (into {} (map (juxt serialization/key-of identity)) entities)]
+    (serialization/load-problems (load-all entities :continue-on-error true) by-key)))
+
+(deftest load-problems-test
+  (mt/with-temp [:model/Collection {coll-id :id} {:name "serdes problems"}
+                 :model/Card       card          {:collection_id coll-id :name "card"}]
+    (let [[exported] (export-all :model/Card [card])
+          card-like  (fn [c & kvs] (apply assoc exported :entity_id (eid c) :serdes/meta [{:model "Card"}] kvs))
+          from-card  (fn [c] (assoc-in (:dataset_query exported) [:stages 0] {:lib/type    "mbql.stage/mbql"
+                                                                              :source-card (eid c)}))]
+      (testing "a value its schema refuses is a schema problem at its key, naming a keyword as the string YAML holds"
+        (is (=? [{:key [:model/Card (eid \p)] :model "Card" :entity_id (eid \p)
+                  :kind "schema" :key_path ["display"] :message "should be a string"}]
+                (load-problems [(card-like \p :display 42)]))))
+      (testing "a missing column the app DB requires is a schema problem at its key, without the SQL of the insert"
+        (is (=? [{:kind "schema" :key_path ["name"] :message "is required"}]
+                (load-problems [(dissoc (card-like \q) :name)]))))
+      (testing "a query this instance's schema refuses is an invalid-query problem at its place in the file"
+        (is (=? [{:kind "invalid-query" :key_path ["dataset_query" "stages"]}]
+                (load-problems [(card-like \r :dataset_query {:lib/type :mbql/query :stages "not stages"})]))))
+      (testing "every unresolved reference of an entity is a problem at its place in the file"
+        (is (= #{[["collection_id"] "Collection \"nnnnnnnnnnnnnnnnnnnnn\" was not found"]
+                 [["dataset_query" "stages" 0 "source-card"] "Card \"ooooooooooooooooooooo\" was not found"]}
+               (into #{} (map (juxt :key_path :message))
+                     (load-problems [(card-like \s :collection_id (eid \n) :dataset_query (from-card \o))])))))
+      (testing "any other refusal is a problem of the whole entity with the words of its error"
+        (is (=? [{:key [:model/Database "serdes h2"] :model "Database" :entity_id nil
+                  :kind "other" :key_path [] :message "h2 is not supported for serialization import"}]
+                (load-problems [{:serdes/meta [{:model "Database"}] :name "serdes h2" :engine "h2"}]))))
+      (testing "a reference to an entity that fails too is no problem of its own"
+        (is (=? [{:entity_id (eid \t) :kind "schema" :key_path ["display"]}]
+                (load-problems [(card-like \t :display 42)
+                                (card-like \u :dataset_query (from-card \t))])))))))
+
 (deftest local-rows-test
   (testing "finds the local row each exported entity matches, without creating what it refers to"
     (mt/with-temp [:model/Collection {coll-id :id :as coll} {:name "serdes local rows"}]

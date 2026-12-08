@@ -5,14 +5,18 @@
    [clojure.walk :as walk]
    [metabase.serialization.dependencies :as serialization.dependencies]
    [metabase.serialization.entity :as serialization.entity]
+   [metabase.serialization.problems :as serialization.problems]
    [metabase.serialization.protocol :as protocol]
    [metabase.serialization.protocol.app-db :as protocol.app-db]
+   [metabase.serialization.resolve :as resolve]
    [metabase.serialization.spec :as serialization.spec]
    [metabase.serialization.util :as serialization.util]
    [metabase.serialization.writes :as serialization.writes]
+   [metabase.util :as u]
    [metabase.util.i18n :as i18n]
    [metabase.util.log :as log])
   (:import
+   (java.sql SQLException)
    (java.time OffsetDateTime ZonedDateTime)))
 
 (set! *warn-on-reflection* true)
@@ -283,6 +287,92 @@
   "Whether `e` is a [[load-error]]."
   [e]
   (= :load-error (::type (ex-data e))))
+
+(defn- value-paths
+  "The path of each place in `x` that holds `v`, but its `:serdes/meta`."
+  [x v]
+  (cond
+    (= x v)         [[]]
+    (map? x)        (for [[k child] x
+                          :when (not= k :serdes/meta)
+                          path  (value-paths child v)]
+                      (into [k] path))
+    (sequential? x) (for [[i child] (map-indexed vector x)
+                          path      (value-paths child v)]
+                      (into [i] path))
+    :else           []))
+
+(def ^:private not-null-sql-state
+  "The SQLSTATE of a not-null constraint violation."
+  "23502")
+
+(def ^:private mysql-not-null-error-code
+  "MySQL's error code of a NULL in a NOT NULL column, which it reports without [[not-null-sql-state]]."
+  1048)
+
+(defn- not-null-column
+  "The column that a not-null constraint violation in `chain`, a chain of causes, names, or nil."
+  [chain]
+  (some (fn [e]
+          (when (and (instance? SQLException e)
+                     (or (= not-null-sql-state (.getSQLState ^SQLException e))
+                         (= mysql-not-null-error-code (.getErrorCode ^SQLException e))))
+            (some-> (re-find #"(?i)column [\"'`]([^\"'`]+)[\"'`]" (ex-message e)) second u/lower-case-en keyword)))
+        chain))
+
+(defn- error-problems
+  "The problems of the [[load-error]] `error` of `entity`, each with the `:target` key of the entity an unresolved
+  reference names."
+  [error entity]
+  (let [chain    (vec (take-while some? (iterate ex-cause (ex-cause error))))
+        cause    (first chain)
+        column   (u/seek serialization.entity/column-error? chain)
+        prefix   (some-> column ex-data :key vector)
+        missing  (u/seek resolve/target-not-found? chain)
+        schema   (u/seek serialization.entity/schema-error? chain)
+        query    (u/seek #(= :serialization/query-schema-error (:type (ex-data %))) chain)
+        model    (:model (ex-data error))
+        not-null (some-> (not-null-column chain) (as-> k (get-in (serialization.spec/transforms model) [k :as] k)))
+        problem  (fn [kind path message] {:kind kind :key_path (serialization.problems/key-path path) :message message})]
+    (cond
+      missing
+      (for [{target-model :model id :id} (resolve/targets missing)
+            path (or (seq (value-paths entity id)) [[]])]
+        (assoc (problem "unresolved-reference" path (ex-message (resolve/target-not-found target-model id)))
+               :target [target-model id]))
+
+      schema
+      (or (seq (for [{:keys [key-path message]} (:errors (ex-data schema))]
+                 (problem "schema" key-path message)))
+          [(problem "schema" [] (ex-message schema))])
+
+      query
+      (or (seq (for [{:keys [key-path message]} (:errors (ex-data query))]
+                 (problem "invalid-query" (if prefix (into prefix key-path) []) message)))
+          [(problem "invalid-query" (or prefix []) (ex-message query))])
+
+      (and not-null (nil? (get entity not-null)))
+      [(problem "schema" [not-null] (i18n/tru "is required"))]
+
+      :else
+      [(problem "other" (or prefix []) (ex-message cause))])))
+
+(defn load-problems
+  "The problems (see [[metabase.serialization.problems]]) of `errors`, the [[load-error]]s of one import, each with the
+  `:key` of the entity it is of, the `:model` name and `:entity_id` of that entity, and its key path into the entity
+  `entity-of`, a fn of a key, returns for that key. An unresolved reference to an entity that failed too is left out, as
+  a consequence of that entity's problems."
+  [errors entity-of]
+  (let [error-key (fn [error] (let [{:keys [model id]} (ex-data error)] [model id]))
+        failed    (into #{} (map error-key) errors)
+        problems  (distinct
+                   (for [error errors
+                         :let  [k      (error-key error)
+                                entity (entity-of k)]
+                         problem (error-problems error entity)]
+                     (assoc problem :key k :model (name (first k)) :entity_id (:entity_id entity))))
+        causes    (remove #(failed (:target %)) problems)]
+    (mapv #(dissoc % :target) (if (seq causes) causes problems))))
 
 (defn- load-batch!
   "Loads `entities` of `model` in a savepoint; when they fail, rolls back to it and loads them one at a time, each in
