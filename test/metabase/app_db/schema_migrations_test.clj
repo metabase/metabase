@@ -4829,6 +4829,98 @@
             (t2/delete! :metabase_database :id db-id)
             (is (not (t2/exists? :table_remapping :id rm-id)))))))))
 
+(defn- deployment-boundary
+  "The id of the newest deployment the app DB recorded, to roll back to."
+  []
+  (with-open [conn (.getConnection (mdb/data-source))]
+    (liquibase/with-liquibase [liquibase conn]
+      (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase)))))))
+
+(defn- roll-back-to-deployment! [boundary]
+  (with-open [conn (.getConnection (mdb/data-source))]
+    (liquibase/with-liquibase [liquibase conn]
+      (rollback/rollback-to-deployment! conn liquibase boundary))))
+
+(deftest table-remapping-worktree-id-test
+  (testing "pvq8e1..p35ruq: a table remapping belongs to a worktree, its unique keys end with worktree_id, and the
+            rollback deletes the other worktrees' rows and restores the keys"
+    (impl/test-migrations ["pvq8e1" "p35ruq"] [migrate!]
+      (let [db-id    (t2/insert-returning-pk! :metabase_database {:name       "Remapped DB"
+                                                                  :engine     "h2"
+                                                                  :created_at [:now]
+                                                                  :updated_at [:now]
+                                                                  :details    "{}"})
+            row      (fn [from to] {:database_id     db-id
+                                    :from_schema     "public"
+                                    :from_table_name from
+                                    :to_schema       "ws"
+                                    :to_table_name   to})
+            orders   (t2/insert-returning-pk! :table_remapping (row "orders" "public__orders"))
+            people   (t2/insert-returning-pk! :table_remapping (row "people" "public__people"))
+            boundary (deployment-boundary)]
+        (migrate!)
+        (testing "the rows that were there belong to the default worktree"
+          (is (= {orders 1 people 1} (t2/select-pk->fn :worktree_id :table_remapping))))
+        (let [worktree-id (t2/insert-returning-pk! :remote_sync_worktree {:branch "remapping-branch"})
+              copy-id     (t2/insert-returning-pk! :table_remapping (assoc (row "orders" "public__orders")
+                                                                         :worktree_id worktree-id))]
+          (testing "another worktree remaps the same source table to the same target"
+            (is (pos-int? copy-id)))
+          (testing "one worktree remaps a source table once, and maps one target once"
+            (is (thrown? Exception (t2/insert! :table_remapping (assoc (row "orders" "other")
+                                                                       :worktree_id worktree-id))))
+            (is (thrown? Exception (t2/insert! :table_remapping (assoc (row "other" "public__orders")
+                                                                       :worktree_id worktree-id)))))
+          (testing "a remapping must name a worktree that exists"
+            (is (thrown? Exception (t2/insert! :table_remapping (assoc (row "other" "other")
+                                                                       :worktree_id Integer/MAX_VALUE)))))
+          (testing "deleting a worktree deletes its remappings and leaves the others"
+            (let [other-worktree (t2/insert-returning-pk! :remote_sync_worktree {:branch "remapping-branch-2"})]
+              (t2/insert! :table_remapping (assoc (row "orders" "public__orders") :worktree_id other-worktree))
+              (t2/delete! :remote_sync_worktree :id other-worktree)
+              (is (= #{orders people copy-id} (t2/select-pks-set :table_remapping)))))
+          (testing "the rollback deletes the rows of other worktrees"
+            (roll-back-to-deployment! boundary)
+            (is (= #{orders people} (t2/select-pks-set :table_remapping))))
+          (testing "and restores the unique keys without worktree_id"
+            (is (thrown? Exception (t2/insert! :table_remapping (row "orders" "other"))))
+            (is (thrown? Exception (t2/insert! :table_remapping (row "other" "public__orders"))))
+            (is (pos-int? (t2/insert-returning-pk! :table_remapping (row "other" "other"))))))))))
+
+(deftest workspace-instance-database-table-test
+  (testing "t31fay..2jqp65: workspace_instance_database holds a worktree's details for a Database, once per Database
+            and worktree, goes with either, and the rollback drops it"
+    (impl/test-migrations ["t31fay" "2jqp65"] [migrate!]
+      (let [db-id       (t2/insert-returning-pk! :metabase_database {:name       "Workspace DB"
+                                                                     :engine     "h2"
+                                                                     :created_at [:now]
+                                                                     :updated_at [:now]
+                                                                     :details    "{}"})
+            boundary    (deployment-boundary)]
+        (migrate!)
+        (let [worktree-id (t2/insert-returning-pk! :remote_sync_worktree {:branch "workspace-branch"})
+              row         {:database_id db-id :worktree_id worktree-id :output_schema "ws" :details "{}"}
+              row-id      (t2/insert-returning-pk! :workspace_instance_database row)]
+          (testing "a row is stored with its timestamps"
+            (is (=? {:output_schema "ws" :created_at some? :updated_at some?}
+                    (t2/select-one :workspace_instance_database :id row-id))))
+          (testing "a worktree has one row per Database"
+            (is (thrown? Exception (t2/insert! :workspace_instance_database (assoc row :output_schema "ws_2")))))
+          (testing "a row must name a worktree and a Database that exist"
+            (is (thrown? Exception (t2/insert! :workspace_instance_database (assoc row :worktree_id Integer/MAX_VALUE))))
+            (is (thrown? Exception (t2/insert! :workspace_instance_database (assoc row :database_id Integer/MAX_VALUE)))))
+          (testing "deleting the worktree deletes its rows"
+            (t2/delete! :remote_sync_worktree :id worktree-id)
+            (is (zero? (t2/count :workspace_instance_database))))
+          (testing "deleting the Database deletes its rows"
+            (let [worktree-id (t2/insert-returning-pk! :remote_sync_worktree {:branch "workspace-branch-2"})]
+              (t2/insert! :workspace_instance_database (assoc row :worktree_id worktree-id))
+              (t2/delete! :metabase_database :id db-id)
+              (is (zero? (t2/count :workspace_instance_database)))))
+          (roll-back-to-deployment! boundary)
+          (testing "the rollback drops workspace_instance_database"
+            (is (thrown? Exception (t2/select :workspace_instance_database)))))))))
+
 (deftest recreate-workspace-tables-test
   (testing "ucb8em..xj2pfn recreate workspace and workspace_database as 064's drop left them"
     (impl/test-migrations ["ucb8em" "xj2pfn"] [migrate!]
