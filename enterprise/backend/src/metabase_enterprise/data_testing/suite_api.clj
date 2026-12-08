@@ -112,8 +112,8 @@
 
 (api.macros/defendpoint :get "/:id/runs" :- ::data-testing.schema/test-suite-runs.response
   "List the runs of a test suite, newest first. A member's outcome has no `test_id`, `name`, or `result`. It has an
-  `error` only when the member's test exists and the caller may run it. Every member's `status` is shown, even to a
-  caller who cannot read the member's test."
+  `error` only while the member's test exists, for an admin or for the suite run's starter if they may run that test.
+  Every member's `status` is shown, even to a caller who cannot read the member's test."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (api/read-check (data-testing.db/test-suite id))
