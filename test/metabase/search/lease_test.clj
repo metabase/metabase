@@ -7,6 +7,7 @@
    [metabase.app-db.schema-migrations-test.impl :as migrations.impl]
    [metabase.global-system.mutable-component :as mc]
    [metabase.search.appdb.index :as search.index]
+   [metabase.search.appdb.specialization.api :as specialization]
    [metabase.search.core :as search]
    [metabase.search.db :as search.db]
    [metabase.search.engine :as search.engine]
@@ -1147,6 +1148,12 @@
                 (let [response (search!)]
                   (is (= "search.engine/in-place" (:engine response)))
                   (is (= [collection-id] (mapv :id (:data response)))))
+                (is (= [collection-id]
+                       (mapv :id (search/ranked-results
+                                  (search/search-context {:search-string   title
+                                                          :search-engine   "appdb"
+                                                          :models          ["collection"]
+                                                          :current-user-id (mt/user->id :crowberto)})))))
                 (mt/with-dynamic-fn-redefs [search.ingestion/searchable-documents
                                             (fn []
                                               (is (nil? (search.index/active-table)))
@@ -1154,6 +1161,10 @@
                                               (is (= "search.engine/in-place" (:engine (search!))))
                                               (throw (ex-info "First population interrupted" {})))]
                   (is (thrown-with-msg? Exception #"First population interrupted" (search/init-index!))))
+                (is (nil? (search.index/active-table)))
+                (is (= "search.engine/in-place" (:engine (search!))))
+                (mt/with-dynamic-fn-redefs [specialization/table-complete? (constantly false)]
+                  (is (thrown-with-msg? Exception #"could not be activated" (search/init-index!))))
                 (is (nil? (search.index/active-table)))
                 (is (= "search.engine/in-place" (:engine (search!))))
                 (let [abandoned (#'search.index/pending-table)]

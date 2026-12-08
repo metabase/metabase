@@ -13,26 +13,28 @@
 (set! *warn-on-reflection* true)
 
 (defn- collect-freshness! []
-  ;; Drop stale labels even if reading the new active identity fails.
-  (analytics.interface/clear! :metabase-search/last-successful-reindex-timestamp-seconds)
-  (analytics.interface/clear! :metabase-search/appdb-freshness-lookup-success)
-  (when (some #{:search.engine/appdb} (search.engine/active-engines))
-    (let [coordinate {:engine    :appdb
+  (let [coordinate (when (some #{:search.engine/appdb} (search.engine/active-engines))
+                     {:engine    :appdb
                       :lang-code (i18n/site-locale-string)
-                      :version   (search.index/index-version)}
-          labels     {:engine  "appdb"
-                      :locale  (:lang-code coordinate)
-                      :version (:version coordinate)}
-          completed  (try
-                       (search.db/active-index-completion coordinate)
+                      :version   (search.index/index-version)})
+        lookup     (when coordinate
+                     (try
+                       {:completed (search.db/active-index-completion coordinate)}
                        (catch Exception e
-                         (analytics.interface/set-gauge! :metabase-search/appdb-freshness-lookup-success labels 0)
-                         (throw e)))]
-      (when completed
-        (analytics.interface/set-gauge! :metabase-search/last-successful-reindex-timestamp-seconds
-                                        labels
-                                        (/ (.toEpochMilli ^java.time.Instant (t/instant completed)) 1000.0)))
-      (analytics.interface/set-gauge! :metabase-search/appdb-freshness-lookup-success labels 1))))
+                         {:error e})))]
+    ;; Keep the previous samples visible while the database read is in flight.
+    (analytics.interface/clear! :metabase-search/last-successful-reindex-timestamp-seconds)
+    (analytics.interface/clear! :metabase-search/appdb-freshness-lookup-success)
+    (when coordinate
+      (let [labels {:engine "appdb", :locale (:lang-code coordinate), :version (:version coordinate)}
+            {:keys [completed error]} lookup]
+        (when completed
+          (analytics.interface/set-gauge! :metabase-search/last-successful-reindex-timestamp-seconds
+                                          labels
+                                          (/ (.toEpochMilli ^java.time.Instant (t/instant completed)) 1000.0)))
+        (analytics.interface/set-gauge! :metabase-search/appdb-freshness-lookup-success labels (if error 0 1))
+        (when error
+          (throw error))))))
 
 (defmethod analytics/pull-collector ::freshness [_]
   {:f collect-freshness!, :min-interval-s 60})

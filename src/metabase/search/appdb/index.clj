@@ -204,20 +204,42 @@
    (when table
      (search.db/table-exists? conn (table-name table)))))
 
+(def ^:private late-initializations
+  (system/mutable-component-handle ::late-initializations (constantly {})))
+
+(defn- schedule-late-initialization!
+  []
+  (let [coordinate (search.lease/coordinates :search.engine/appdb)
+        key        [(mdb/unique-identifier) coordinate]
+        now-ns     (System/nanoTime)
+        [before]   (mc/swap-vals! late-initializations
+                                  (fn [attempts]
+                                    (let [recent (into {} (filter (fn [[_ retry-at]]
+                                                                    (or (nil? retry-at) (> retry-at now-ns))))
+                                                       attempts)]
+                                      (if (contains? recent key)
+                                        recent
+                                        (assoc recent key nil)))))]
+    (when-not (when-let [[_ retry-at] (find before key)]
+                (or (nil? retry-at) (> retry-at now-ns)))
+      (future
+        (try
+          (when-not (:active (sync-tracking-atoms!))
+            (log/warn "Triggering a late initialization of the appdb search index.")
+            (search.lease/do-with-lease coordinate
+                                        #(search.engine/init! :search.engine/appdb {:force-reset? false})
+                                        {:wait? false}))
+          (catch Exception e
+            (log/error e "The late initialization of the appdb search index failed"))
+          (finally
+            (mc/swap! late-initializations assoc key (+ (System/nanoTime) (* 5 1000000000)))))))))
+
 (defn- index-not-found!
   "Throw because no search index can serve queries. `index-state` is the tracking state before the last sync, and
   `cause` is the query failure that showed the index was gone, if any. In prod, also start to build the index."
   [index-state cause]
   (when config/is-prod?
-    (log/warn "Triggering a late initialization of the appdb search index.")
-    (future
-      (try
-        (search.lease/do-with-lease
-         (search.lease/coordinates :search.engine/appdb)
-         #(search.engine/init! :search.engine/appdb {:force-reset? false})
-         {:wait? false})
-        (catch Exception e
-          (log/error e "The late initialization of the appdb search index failed")))))
+    (schedule-late-initialization!))
   (throw (ex-info "Search Index not found."
                   {:search/index-not-found? true
                    :search-engine           :search.engine/appdb
@@ -226,8 +248,7 @@
                    :lang_code               (i18n/site-locale-string)
                    :forced-init?            config/is-prod?
                    :index-state-before      index-state
-                   :index-state-after       @indexes-component
-                   :index-metadata          (search.db/index-metadata-for-engine :appdb)}
+                   :index-state-after       @indexes-component}
                   cause)))
 
 (defn- synced-active-table!
@@ -264,9 +285,12 @@
   Inside a transaction, each call of `f` runs in its own savepoint on PostgreSQL, so a query of a missing table does not
   abort the caller's transaction before the sync and the retry."
   [f]
-  (let [table (or (active-table)
-                  (u/prog1 (synced-active-table! nil)
-                    (log/warn "The appdb search index was found only after a sync of the tracking state.")))]
+  (let [table (if (and config/is-prod? (nil? (:active @indexes-component)))
+                ;; The builder can hold the tracking lock across DDL and ANALYZE. Serve fallback during that work.
+                (index-not-found! @indexes-component nil)
+                (or (active-table)
+                    (u/prog1 (synced-active-table! nil)
+                      (log/warn "The appdb search index was found only after a sync of the tracking state."))))]
     (try
       (isolate-read #(f table))
       (catch Exception e
@@ -633,7 +657,7 @@
   Commits after each batch.
 
   A full reindex passes the `reindex-table` captured by [[index-docs!]] and writes only there.
-  Incremental and in-place updates pass nil and dual-write to the active and pending tables so an
+  Incremental updates pass nil and dual-write to the active and pending tables so an
   in-progress rebuild stays current."
   [reindex-table documents]
   ;; Protect against tests that nuke the appdb

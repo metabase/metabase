@@ -171,10 +171,9 @@
   [search-ctx model id]
   (appdb-diagnose search-ctx model id))
 
-(defn- populate-index!
-  [context rebuild failure-policy]
+(defn- populate-index! [rebuild failure-policy]
   (binding [search.ingestion/*fail-on-error* failure-policy]
-    (search.index/index-docs! context (search.ingestion/searchable-documents) rebuild)))
+    (search.index/index-docs! :search/reindexing (search.ingestion/searchable-documents) rebuild)))
 
 (defmethod search.engine/init! :search.engine/appdb
   [_ {:keys [force-reset? re-populate?] :as opts}]
@@ -205,7 +204,7 @@
             (search.index/invalidate-completion! rebuild)
             (when-not created?
               (search.index/clear-active-table! (:table rebuild)))
-            (u/prog1 (populate-index! :search/reindexing rebuild :except-writes)
+            (u/prog1 (populate-index! rebuild :except-writes)
               (search.index/complete-rebuild! rebuild))))))))
 
 (defmethod search.engine/sync-from-restored-db! :search.engine/appdb [_]
@@ -229,11 +228,12 @@
         (when in-place?
           (search.index/invalidate-completion! rebuild)
           (search.index/clear-active-table! table))
-        (u/prog1 (populate-index! :search/reindexing rebuild true)
+        (u/prog1 (populate-index! rebuild true)
           (if in-place?
             (search.index/complete-rebuild! rebuild)
             (do
-              (search.index/activate-table! rebuild)
+              (when-not (search.index/activate-table! rebuild)
+                (throw (ex-info "Search rebuild destination could not be activated" {:rebuild rebuild})))
               (search.index/delete-obsolete-tables!))))))
     (catch Throwable e
       (if (search.lease/expected-abort? e)
