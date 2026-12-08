@@ -102,9 +102,16 @@
    [:= :search_index.model "transform"] [:date-add [:now] -1 :day]
    :else timestamp-expr])
 
+(def ^:private recent-view-join :user_recency)
+(def ^:private recent-view-column :viewed_at)
+
+(def joined-recency-timestamp
+  "The latest-view column supplied by [[join-user-recency]]."
+  (u/qualified-key recent-view-join recent-view-column))
+
 (defn user-recency-expr
   "Expression for the current user's latest view, or yesterday for transforms.
-  The optional timestamp expression replaces the correlated lookup."
+  Supply [[joined-recency-timestamp]] instead of the correlated lookup when the query uses [[join-user-recency]]."
   ([{:keys [current-user-id]}]
    (let [views (t2/table-name :model/RecentViews)]
      ^:allow-subquery
@@ -118,19 +125,20 @@
    (last-viewed-at timestamp-expr)))
 
 (defn join-user-recency
-  "Join each candidate to its latest view by `user-id`, across view contexts."
+  "Join each candidate to its latest view by `user-id`, across view contexts.
+  Read the timestamp with [[joined-recency-timestamp]]."
   [query user-id]
   (sql.helpers/left-join
    query
    [^:allow-subquery
-    {:select   [:model [(cast-to-text :model_id) :model_id] [[:max :timestamp] :viewed_at]]
+    {:select   [:model [(cast-to-text :model_id) :model_id] [[:max :timestamp] recent-view-column]]
      :from     [(t2/table-name :model/RecentViews)]
      :where    [:= :user_id user-id]
      :group-by [:model :model_id]}
-    :user_recency]
+    recent-view-join]
    [:and
-    [:= :user_recency.model_id :search_index.model_id]
-    [:= :user_recency.model recent-view-model]]))
+    [:= (u/qualified-key recent-view-join :model_id) :search_index.model_id]
+    [:= (u/qualified-key recent-view-join :model) recent-view-model]]))
 
 (defn library-score-expr
   "Score expression: 1 when `:root_collection_type` is one of the library collection types, else 0."

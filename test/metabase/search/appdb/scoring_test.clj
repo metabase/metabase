@@ -643,50 +643,50 @@
       (is (not (re-find #"recent_views" sql))))))
 
 (deftest grouped-user-recency-score-equivalence-test
+  ;; Create the index outside the test data transaction. DDL can commit that transaction on H2 and MySQL.
   (search.tu/with-temp-index-table
-    (let [user-id     (mt/user->id :crowberto)
-          other-id    (mt/user->id :rasta)
-          now         (t/offset-date-time)
-          older       (t/minus now (t/days 12))
-          newer       (t/minus now (t/days 3))
-          view        (fn [user-id model-id model timestamp context]
-                        {:user_id   user-id
-                         :model_id  model-id
-                         :model     model
-                         :timestamp timestamp
-                         :context   context})
-          entities    [{:model "card", :id 101, :name "ibis card"}
-                       {:model "dataset", :id 101, :name "ibis model"}
-                       {:model "metric", :id 101, :name "ibis metric"}
-                       {:model "dashboard", :id 101, :name "ibis dashboard"}
-                       {:model "collection", :id 101, :name "ibis collection"}
-                       {:model "table", :id 101, :name "ibis table"}
-                       {:model "card", :id 102, :name "unseen ibis"}
-                       {:model "transform", :id 101, :name "ibis transform"}
-                       {:model "transform", :id 102, :name "unseen ibis transform"}]]
-      (mt/with-temp [:model/RecentViews _ (view user-id 101 "card" older :view)
-                     :model/RecentViews _ (view user-id 101 "card" newer :selection)
-                     :model/RecentViews _ (view user-id 101 "dataset" now :view)
-                     :model/RecentViews _ (view user-id 101 "metric" now :view)
-                     :model/RecentViews _ (view user-id 101 "dashboard" older :view)
-                     :model/RecentViews _ (view other-id 101 "table" now :view)
-                     :model/RecentViews _ (view other-id 102 "card" now :view)
-                     :model/RecentViews _ (view user-id 101 "transform" now :view)]
-        (with-index-contents entities
-          (doseq [current-user-id [user-id other-id nil]]
-            (let [ctx       {:current-user-id current-user-id, :weights {:user-recency 1}}
-                  expected  (search.scoring/inverse-duration (search.scoring/user-recency-expr ctx)
-                                                             [:now] search.config/stale-time-in-days)
-                  actual    (:user-recency (scoring/scorers ctx {}))
-                  query     (-> (scoring/with-scores ctx {:user-recency actual}
-                                  {:select [:search_index.model :search_index.model_id]
-                                   :from   [[(search.index/active-table) :search_index]]
-                                   :where  [:in :search_index.name (mapv :name entities)]})
-                                (update :select conj [expected :expected_score]))
-                  rows      (t2/query query)]
-              (is (= (count entities) (count rows)) "a view in each context must not duplicate a candidate")
-              (doseq [{:keys [model model_id expected_score total_score]} rows]
-                (is (= expected_score total_score) (str current-user-id " " model " " model_id)))
-              (when (= current-user-id user-id)
-                (is (= #{["collection" "101"] ["table" "101"] ["card" "102"]}
-                       (into #{} (comp (filter #(zero? (:total_score %))) (map (juxt :model :model_id))) rows)))))))))))
+    (mt/with-temp [:model/User {user-id :id} {}, :model/User {other-id :id} {}]
+      (let [now         (t/offset-date-time)
+            older       (t/minus now (t/days 12))
+            newer       (t/minus now (t/days 3))
+            view        (fn [user-id model-id model timestamp context]
+                          {:user_id   user-id
+                           :model_id  model-id
+                           :model     model
+                           :timestamp timestamp
+                           :context   context})
+            entities    [{:model "card", :id 101, :name "ibis card"}
+                         {:model "dataset", :id 101, :name "ibis model"}
+                         {:model "metric", :id 101, :name "ibis metric"}
+                         {:model "dashboard", :id 101, :name "ibis dashboard"}
+                         {:model "collection", :id 101, :name "ibis collection"}
+                         {:model "table", :id 101, :name "ibis table"}
+                         {:model "card", :id 102, :name "unseen ibis"}
+                         {:model "transform", :id 101, :name "ibis transform"}
+                         {:model "transform", :id 102, :name "unseen ibis transform"}]]
+        (mt/with-temp [:model/RecentViews _ (view user-id 101 "card" older :view)
+                       :model/RecentViews _ (view user-id 101 "card" newer :selection)
+                       :model/RecentViews _ (view user-id 101 "dataset" now :view)
+                       :model/RecentViews _ (view user-id 101 "metric" now :view)
+                       :model/RecentViews _ (view user-id 101 "dashboard" older :view)
+                       :model/RecentViews _ (view other-id 101 "table" now :view)
+                       :model/RecentViews _ (view other-id 102 "card" now :view)
+                       :model/RecentViews _ (view user-id 101 "transform" now :view)]
+          (with-index-contents entities
+            (doseq [current-user-id [user-id other-id nil]]
+              (let [ctx       {:current-user-id current-user-id, :weights {:user-recency 1}}
+                    expected  (search.scoring/inverse-duration (search.scoring/user-recency-expr ctx)
+                                                               [:now] search.config/stale-time-in-days)
+                    actual    (:user-recency (scoring/scorers ctx {}))
+                    query     (-> (scoring/with-scores ctx {:user-recency actual}
+                                    {:select [:search_index.model :search_index.model_id]
+                                     :from   [[(search.index/active-table) :search_index]]
+                                     :where  [:in :search_index.name (mapv :name entities)]})
+                                  (update :select conj [expected :expected_score]))
+                    rows      (t2/query query)]
+                (is (= (count entities) (count rows)) "a view in each context must not duplicate a candidate")
+                (doseq [{:keys [model model_id expected_score total_score]} rows]
+                  (is (= expected_score total_score) (str current-user-id " " model " " model_id)))
+                (when (= current-user-id user-id)
+                  (is (= #{["collection" "101"] ["table" "101"] ["card" "102"]}
+                         (into #{} (comp (filter #(zero? (:total_score %))) (map (juxt :model :model_id))) rows))))))))))))

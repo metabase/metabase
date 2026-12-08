@@ -12,6 +12,9 @@
   [[run-search-benchmark!]] — time repeated searches against a live engine.
   [[timed-search!]] — single timed search.
 
+  For paired appdb comparisons against a Git revision, use
+  [[metabase.search.recency-benchmark-test/benchmark!]] in a test REPL.
+
   ## 3. Ingestion Memory Benchmarks
   [[bench-ingestion!]] — read the full searchable-documents pipeline and measure peak/retained heap.
   [[bench-reindex!]] — full appdb reindex (read + write to index) and measure peak/retained heap.

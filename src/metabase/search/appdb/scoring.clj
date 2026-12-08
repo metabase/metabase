@@ -42,7 +42,7 @@
      :bookmarked   search.scoring/bookmark-score-expr
      :recency      (search.scoring/inverse-duration [:coalesce :last_viewed_at :model_updated_at] [:now] search.config/stale-time-in-days)
      :user-recency (search.scoring/inverse-duration
-                    (search.scoring/user-recency-expr search-ctx :user_recency.viewed_at)
+                    (search.scoring/user-recency-expr search-ctx search.scoring/joined-recency-timestamp)
                     [:now] search.config/stale-time-in-days)
      :dashboard    (search.scoring/size :dashboardcard_count search.config/dashboard-count-ceiling)
      :model        (search.scoring/model-rank-expr search-ctx)
