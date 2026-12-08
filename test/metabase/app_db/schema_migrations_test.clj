@@ -6276,9 +6276,9 @@
                  :version         "test-version"
                  :lang_code       "en"
                  :owner           (str (random-uuid))
-                 :acquired_at     :%now
-                 :last_renewed_at :%now
-                 :expires_at      :%now}]
+                 :acquired_at     [:current-timestamp 6]
+                 :last_renewed_at [:current-timestamp 6]
+                 :expires_at      [:current-timestamp 6]}]
         (is (= 1 (t2/insert! :search_index_lease row)))
         (is (thrown? Exception (t2/insert! :search_index_lease (assoc row :owner (str (random-uuid)))))
             "engine/version/locale is unique")
