@@ -2696,11 +2696,8 @@
     (with-uploads-enabled!
       (let [db-id           (mt/id)
             write-cache-key [db-id :write-data]]
-        (mt/with-dynamic-fn-redefs [driver.conn/connection-pool-type
-                                    (fn [_database]
-                                      (if (= @#'driver.conn/*connection-type* :write-data)
-                                        :write-data
-                                        :default))]
+        ;; the Database has write details (its own), so a write connection gets a pool of its own
+        (mt/with-dynamic-fn-redefs [driver.conn/database-write-data-details :details]
           (try
             (sql-jdbc.conn/invalidate-pool-for-db! (mt/id))
             (testing "write pool does not exist before upload create"
@@ -2716,11 +2713,8 @@
     (with-uploads-enabled!
       (let [db-id           (mt/id)
             write-cache-key [db-id :write-data]]
-        (mt/with-dynamic-fn-redefs [driver.conn/connection-pool-type
-                                    (fn [_database]
-                                      (if (= @#'driver.conn/*connection-type* :write-data)
-                                        :write-data
-                                        :default))]
+        ;; the Database has write details (its own), so a write connection gets a pool of its own
+        (mt/with-dynamic-fn-redefs [driver.conn/database-write-data-details :details]
           (try
             (let [table (create-upload-table!)]
               (sql-jdbc.conn/invalidate-pool-for-db! (mt/id))
