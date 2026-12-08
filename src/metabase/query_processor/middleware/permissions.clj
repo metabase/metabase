@@ -195,6 +195,19 @@
         ;; the compiled SQL of a sandboxed user's query exposes the sandbox definition
         (not (perms/sandboxed-user-for-db? database-id)))))
 
+(defn current-user-sandboxed-for-query?
+  "Whether the current user has an enforced sandbox on `query`'s database. Fails closed."
+  [{database-id :database}]
+  (boolean
+   (and *current-user-id*
+        (try
+          (if (pos-int? database-id)
+            (perms/sandboxed-user-for-db? database-id)
+            (perms/sandboxed-user?))
+          (catch Throwable e
+            (log/warnf "Treating user %d as sandboxed: sandbox check failed: %s" *current-user-id* (ex-message e))
+            true)))))
+
 (defn check-current-user-has-adhoc-native-query-perms
   "Check that the current user (if bound) has adhoc native query permissions to run `query`, or throw an
   Exception. (This is used by the `POST /api/dataset/native` endpoint to check perms before converting an MBQL query
