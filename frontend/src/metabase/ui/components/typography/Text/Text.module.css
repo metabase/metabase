@@ -10,4 +10,5 @@
 
 .root {
   font-weight: inherit;
+  color: var(--mb-color-text-primary);
 }

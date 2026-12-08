@@ -199,10 +199,10 @@ function ExtractColumnButton({
       onClick={onClick}
     >
       <Flex align="center" justify="space-between" gap="1rem">
-        <Text color="text-primary" className={styles.content} fw="bold" p={0}>
+        <Text c="text-primary" className={styles.content} fw="bold" p={0}>
           {title}
         </Text>
-        <Text color="text-secondary" size="sm" className={styles.example}>
+        <Text c="text-secondary" size="sm" className={styles.example}>
           {example}
         </Text>
       </Flex>

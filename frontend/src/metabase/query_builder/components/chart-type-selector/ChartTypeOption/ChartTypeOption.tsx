@@ -88,7 +88,7 @@ export const ChartTypeOption = ({
           ta="center"
           fw="bold"
           fz="sm"
-          color={isSelected ? "core-brand" : "text-secondary"}
+          c={isSelected ? "core-brand" : "text-secondary"}
           data-testid="chart-type-option-label"
         >
           {displayName}

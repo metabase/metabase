@@ -40,7 +40,7 @@ export const EmbedJsContent = ({
         fw="bold"
         mb="sm"
         size="lg"
-        color="text-secondary"
+        c="text-secondary"
         id="embed-js-title"
       >{t`Modular embedding`}</Text>
       <Text mb="lg">

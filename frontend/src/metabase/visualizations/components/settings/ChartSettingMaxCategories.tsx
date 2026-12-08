@@ -51,7 +51,7 @@ export const ChartSettingMaxCategories = ({
         <Text
           component="label"
           htmlFor="aggregationFunction"
-          color="text-primary"
+          c="text-primary"
           fz="sm"
           mb="sm"
         >{t`Aggregation method for Other group`}</Text>
