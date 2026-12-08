@@ -15,6 +15,7 @@
    [metabase.settings.models.setting.cache :as setting.cache]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.util :as u]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -83,7 +84,7 @@
                                      :provider "password"
                                      :purpose  "mfa-challenge"
                                      :jti      (str (random-uuid))
-                                     :exp      (- (quot (System/currentTimeMillis) 1000) 10)}
+                                     :exp      (- (u/now-epoch-seconds) 10)}
                                     (session.settings/mfa-challenge-signing-key)
                                     {:alg :hs256})]
         (mt/client :post 401 "session/mfa/verify"
@@ -141,7 +142,7 @@
       ;; the first verify consumed the current time step; use the +1 step (inside the ±1
       ;; validation window, strictly greater than the consumed step) so replay protection passes
       (let [challenge (mt/client :post 200 "session" (mt/user->credentials :rasta))
-            code      (totp/code-for-unix-time secret (+ (quot (System/currentTimeMillis) 1000) 30))
+            code      (totp/code-for-unix-time secret (+ (u/now-epoch-seconds) 30))
             response  (mt/client-real-response :post 200 "session/mfa/verify"
                                                {:challenge_token (:challenge_token challenge)
                                                 :code      code})]
@@ -150,13 +151,13 @@
 (deftest deactivated-user-cannot-verify-test
   (with-enrolled-rasta! [secret]
     (let [resp (mt/client :post 200 "session" (mt/user->credentials :rasta))]
-      (t2/update! :model/User (mt/user->id :rasta) {:is_active false})
+      (t2/update! :model/User :id (mt/user->id :rasta) {:is_active false})
       (try
         (testing "a challenge token does not outlive the account: deactivated mid-challenge gets the same 401 as a bad token"
           (mt/client :post 401 "session/mfa/verify"
                      {:challenge_token (:challenge_token resp) :code (totp/generate-code secret)}))
         (finally
-          (t2/update! :model/User (mt/user->id :rasta) {:is_active true}))))))
+          (t2/update! :model/User :id (mt/user->id :rasta) {:is_active true}))))))
 
 (deftest successful-verify-does-not-count-toward-throttle-test
   (with-enrolled-rasta! [secret]

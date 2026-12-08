@@ -2,6 +2,8 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [metabase.embedding.settings :as embedding.settings]
+   [metabase.premium-features.core :as premium-features]
    [metabase.server.routes.index :as index]
    [metabase.test :as mt]
    [metabase.test.http-client :as client]))
@@ -32,6 +34,33 @@
   (let [p (promise)]
     (index/data-app request #(deliver p %) #(deliver p %))
     @p))
+
+(deftest modular-data-app-bootstrap-test
+  (mt/with-dynamic-fn-redefs [premium-features/enable-data-apps? (constantly true)
+                              embedding.settings/enable-embedding-modular (constantly true)
+                              index/data-app-shell (fn [_ respond _] (respond {:status 200 :body "SHELL"}))]
+    (doseq [headers [{} {"x-metabase-session" "session"} {"x-api-key" "key"}]]
+      (is (= "SHELL" (:body (serve-data-app {:uri "/embed/embedded-apps/missing"
+                                             :metabase-user-id 1 :headers headers})))))
+    (mt/with-dynamic-fn-redefs [embedding.settings/enable-embedding-modular (constantly false)]
+      (is (= 403 (:status (serve-data-app {:uri "/embed/embedded-apps/sales"})))))))
+
+(deftest modular-data-app-through-routes-test
+  (mt/when-ee-evailable
+   (mt/with-premium-features #{:data-apps :embedding-simple}
+     (mt/with-temporary-setting-values [enable-embedding-modular true embedding-app-origins-sdk ""]
+       (binding [client/*url-prefix* ""]
+         (mt/with-dynamic-fn-redefs [index/data-app-shell (fn [_ respond _] (respond {:status 200 :body "SHELL"}))]
+           (doseq [path ["embed/embedded-apps/missing" "embed/embedded-apps/missing/orders?active=true"]
+                   user [nil :rasta]]
+             (let [response (if user
+                              (mt/user-http-request-full-response user :get 200 path)
+                              (client/client-full-response :get 200 path))
+                   policy (get-in response [:headers "Content-Security-Policy"])]
+               (is (= "SHELL" (:body response)))
+               (is (str/includes? policy "frame-ancestors *;"))
+               (is (not (str/includes? policy "'unsafe-eval'")))
+               (is (nil? (get-in response [:headers "X-Frame-Options"])))))))))))
 
 (deftest data-app-entrypoint-is-gated-by-the-data-apps-feature-test
   (testing "the /embed/apps/:name entrypoint is served only with :data-apps; without it it
@@ -122,3 +151,16 @@
           (let [response (get-static-asset 200 {"if-modified-since" held})]
             (is (= 200 (:status response)))
             (is (not (str/blank? (body-text (:body response)))))))))))
+
+(deftest permission-preview-content-through-routes-test
+  (mt/with-dynamic-fn-redefs [index/embed (fn [_request respond _raise] (respond {:status 200 :body "EMBED"}))]
+    (binding [client/*url-prefix* ""]
+      (testing "an admin's session gets the page with the preview's frame rules, even with the Embedding SDK off"
+        (mt/with-premium-features #{}
+          (mt/with-temporary-setting-values [enable-embedding-sdk     false
+                                             enable-embedding-modular false]
+            (let [{:keys [body headers]} (mt/user-http-request-full-response
+                                          :crowberto :get 200 "embed/permission-preview-content/question/1")]
+              (is (= "EMBED" body))
+              (is (= "SAMEORIGIN" (get headers "X-Frame-Options")))
+              (is (str/includes? (get headers "Content-Security-Policy") "frame-ancestors 'self'")))))))))

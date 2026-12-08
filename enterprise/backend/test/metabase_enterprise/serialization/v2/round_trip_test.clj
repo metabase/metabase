@@ -26,23 +26,25 @@
    [clojure.set :as set]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
-   [clojure.walk :as walk]
    [metabase-enterprise.serialization.v2.extract :as extract]
    [metabase-enterprise.serialization.v2.ingest :as ingest]
    [metabase-enterprise.serialization.v2.load :as load]
    [metabase-enterprise.serialization.v2.models :as serdes.models]
    [metabase-enterprise.serialization.v2.storage :as storage]
    [metabase-enterprise.serialization.v2.storage.files :as storage.files]
-   [metabase.models.serialization :as serdes]
    [metabase.search.core :as search]
    [metabase.search.test-util :as search.tu]
+   [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [metabase.util.log :as log]
-   [metabase.util.yaml :as yaml])
+   [metabase.util.match :as match]
+   [metabase.util.yaml :as yaml]
+   [toucan2.core :as t2])
   (:import
    (java.io File)
    (java.nio.file Files Path StandardCopyOption)
-   (java.nio.file.attribute FileAttribute)))
+   (java.nio.file.attribute FileAttribute)
+   (java.util Arrays)))
 
 (set! *warn-on-reflection* true)
 
@@ -80,35 +82,32 @@
 (defn read-yaml
   "Reads a YAML file and returns Clojure data, with ignored fields removed."
   [file]
-  (walk/postwalk
-   (fn [x]
-     (if (map? x)
-       (reduce dissoc x ignored-fields)
-       x))
-   (yaml/parse-string (slurp file))))
+  (match/replace-all (yaml/parse-string (slurp file))
+    #'map? (reduce dissoc &match ignored-fields)))
 
 (defn non-empty-diff [diff]
   (when (some identity diff)
     diff))
 
 (defn compare-files
-  "Test for differences between two YAML files. Ignores some keys and some key ordering."
-  [file1 file2]
-  (->> (data/diff (read-yaml file1)
-                  (read-yaml file2))
-       (take 2)
-       non-empty-diff))
+  "Test for differences between two YAML files. Ignores some keys and some key ordering. A resource file beside an
+  entity's YAML, such as a plugin's bundle, must match byte for byte."
+  [^File file1 ^File file2]
+  (if (str/ends-with? (.getName file1) ".yaml")
+    (->> (data/diff (read-yaml file1)
+                    (read-yaml file2))
+         (take 2)
+         non-empty-diff)
+    (when-not (Arrays/equals (Files/readAllBytes (.toPath file1)) (Files/readAllBytes (.toPath file2)))
+      [:resource-file-differs])))
 
 (defn load-extract!
   "Perform a round-trip of loading an existing serialization, then serializing it again."
   [input-dir output-dir]
   (mt/with-dynamic-fn-redefs [search/reindex! (constantly nil)]
-    (serdes/with-cache
-      (load/load-metabase! (ingest/ingest-yaml input-dir))))
-  ;; Use a separate cache to make sure there is no cross-contamination.
-  (serdes/with-cache
-    (-> (extract/extract {:include-field-values true :include-metabot true})
-        (storage/store! (storage.files/file-writer output-dir)))))
+    (load/load-metabase! (ingest/ingest-yaml input-dir)))
+  (-> (extract/extract {:include-field-values true :include-metabot true})
+      (storage/store! (storage.files/file-writer output-dir))))
 
 (defn- delete-dir-contents! [^File dir]
   (when (and dir (.exists dir))
@@ -133,19 +132,23 @@
 
 (def source-dir-path (strip-base-path (File. (System/getProperty "user.dir")) source-dir))
 
-(def ^:private internal-model?
-  #{"Schema"})
-
 (def ^:private covered-by-dedicated-round-trip-test?
   "Models that have full export/import coverage in their own round-trip test and so don't need a
   fixture in this shared baseline. OsiAiContext is covered (in-memory + on-disk) by
-  metabase-enterprise.serialization.v2.osi-ai-context-test. TransformTest is covered by
-  transform-test-round-trip-test and transform-test-expectations-round-trip-test in
-  metabase-enterprise.serialization.v2.e2e-test, and DataApp by
-  metabase-enterprise.data-apps.serialization-test; both stay out of the baseline until
-  @metabase/representations publishes a schema for them — the baseline is validated against that
-  package, which refuses a model it does not know."
-  #{"DataApp" "OsiAiContext" "TransformTest"})
+  metabase-enterprise.serialization.v2.osi-ai-context-test. The models below stay out of the baseline until
+  @metabase/representations publishes a schema for them, as the baseline is validated against that package, which
+  refuses a model it does not know:
+  - ActionTest: metabase-enterprise.data-testing.action-serialization-test;
+  - TransformTest: transform-test-round-trip-test and transform-test-expectations-round-trip-test, in
+    metabase-enterprise.serialization.v2.e2e-test;
+  - CardTest: the card-test round-trip tests, in metabase-enterprise.serialization.v2.e2e-test;
+  - SegmentTest: segment-test-round-trip-test, in metabase-enterprise.serialization.v2.e2e-test;
+  - MeasureTest: measure-test-round-trip-test, in metabase-enterprise.serialization.v2.e2e-test;
+  - DataApp: metabase-enterprise.data-apps.serialization-test;
+  - TestSuite: the push and pull tests of metabase-enterprise.data-testing.suite-remote-sync-test;
+  - TestFixture: the round-trip, push and pull tests of metabase-enterprise.data-testing.fixture-serialization-test."
+  #{:model/ActionTest :model/CardTest :model/DataApp :model/MeasureTest :model/OsiAiContext :model/SegmentTest
+    :model/TestFixture :model/TestSuite :model/TransformTest})
 
 (defn add-to-baseline!
   "Use this within v2.extract-test where relevant to add their fixtures to the baseline."
@@ -156,11 +159,11 @@
 (deftest baseline-completeness-test
   (let [ingestable (ingest/ingest-yaml source-dir)
         resources  (ingest/ingest-list ingestable)
-        baselined  (into #{} (map :model) (apply concat resources))
+        baselined  (into #{} (map first) resources)
         necessary? (set serdes.models/exported-models)]
     (doseq [m serdes.models/exported-models :when (not (covered-by-dedicated-round-trip-test? m))]
       (is (baselined m) (format "We need to add %s entries to %s" m source-dir-path)))
-    (doseq [b baselined :when (not (internal-model? b))]
+    (doseq [b baselined]
       (is (necessary? b) (format "We can remove %s files from %s" b source-dir-path)))))
 
 (deftest baseline-comparison-test
@@ -180,6 +183,15 @@
               (is (empty? missing-files)))
             (testing "No files have been added"
               (is (empty? added-files)))
+            (testing "every file of every model this version exports passes the import check of its model"
+              (let [ingestion (ingest/ingest-yaml output-dir)
+                    ks        (vec (ingest/ingest-list ingestion))]
+                (is (empty? (set/difference (into #{} (remove covered-by-dedicated-round-trip-test?)
+                                                  serdes.models/exported-models)
+                                            (into #{} (map first) ks))))
+                (doseq [[[model :as k] entity] (map vector ks (ingest/ingest-many ingestion ks))]
+                  (testing (pr-str k)
+                    (is (map? (serialization/check-entity model (serialization/external-entity model entity))))))))
             (testing "File contents\n"
               (doseq [file source-files
                       :let [ref-file (io/file source-dir file)
@@ -196,6 +208,37 @@
               (log/warn "Mismatching files have been written to /dev/serialization_deltas"))))
         (finally
           (delete-dir-contents! output-dir))))))
+
+(deftest baseline-imports-twice-test
+  (search.tu/with-index-disabled
+    (mt/with-empty-h2-app-db!
+      (mt/with-dynamic-fn-redefs [search/reindex! (constantly nil)]
+        (load/load-metabase! (ingest/ingest-yaml source-dir))
+        (testing "the Python transform, whose source names no database, keeps the one of the file"
+          (is (some? (t2/select-one-fn :source_database_id :model/Transform :entity_id "g2cRYwopfoL1BW9Y4n3wb"))))
+        (testing "the Python library of any path is imported"
+          (is (= #{"common.py" "shared.py"} (set (t2/select-fn-vec :path :model/PythonLibrary)))))
+        (testing "importing the same files again changes nothing"
+          (let [transforms (t2/select-fn-set :source_database_id :model/Transform)]
+            (load/load-metabase! (ingest/ingest-yaml source-dir))
+            (is (= transforms (t2/select-fn-set :source_database_id :model/Transform)))
+            (is (= 2 (t2/count :model/PythonLibrary)))))))))
+
+(deftest baseline-import-over-local-tag-of-same-name-fails-test
+  (search.tu/with-index-disabled
+    (mt/with-empty-h2-app-db!
+      (let [local-id (t2/insert-returning-pk! :model/TransformTag {:name "nightly-refresh"})]
+        (mt/with-dynamic-fn-redefs [search/reindex! (constantly nil)]
+          (testing "the import of a tag named like a local tag fails, naming the tag, and writes nothing"
+            (let [error (try
+                          (load/load-metabase! (ingest/ingest-yaml source-dir))
+                          nil
+                          (catch clojure.lang.ExceptionInfo e
+                            (some #(when-let [status-code (:status-code (ex-data %))] [status-code (ex-message %)])
+                                  (take-while some? (iterate ex-cause e)))))]
+              (is (= [400 "A tag with the name 'nightly-refresh' already exists."] error)))
+            (is (= [local-id] (t2/select-pks-vec :model/TransformTag :name [:like "nightly-refresh%"])))
+            (is (zero? (t2/count :model/Transform)))))))))
 
 (defn- update-baseline!
   "Run this if you've examined the output of [[directory-comparison-test]], and are happy to accept the changes."

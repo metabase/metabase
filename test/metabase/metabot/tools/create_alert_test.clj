@@ -44,7 +44,7 @@
           (let [{:keys [output error]} (create-alert (assoc (daily-alert card-id)
                                                             :send_condition "goal_above"
                                                             :send_once      true))
-                [alert]                (models.notification/notifications-for-card card-id)]
+                [alert]                (get (models.notification/notifications-for-cards [card-id]) card-id)]
             (is (nil? error))
             (testing "it posts to the conversation that asked for it, when its condition is met"
               (is (=? {:payload  {:card_id card-id :send_condition :goal_above :send_once true}
@@ -93,6 +93,23 @@
                     :user-message "Slack isn't connected to Metabase. An admin can connect it in Admin settings."}
                    (:error (create-alert (daily-alert card-id)))))))))))
 
+(deftest whitelabeled-slack-problems-name-application-test
+  (mt/with-premium-features #{:whitelabel}
+    (mt/with-temporary-setting-values [application-name "Betamase"]
+      (mt/with-temp [:model/Card {card-id :id} {}]
+        (mt/with-current-user (mt/user->id :rasta)
+          (with-slack-channels
+            (testing "a DM cannot receive alerts"
+              (is (= (str "Betamase can't send alerts or subscriptions to this conversation. "
+                          "It can send them to public channels and to private channels that the "
+                          "Betamase app has been added to. A channel created in the last few hours "
+                          "may not be available yet.")
+                     (get-in (create-alert (daily-alert card-id) "D0123") [:error :user-message]))))
+            (testing "Slack must be connected"
+              (mt/with-dynamic-fn-redefs [channel.settings/slack-configured? (constantly false)]
+                (is (= "Slack isn't connected to Betamase. An admin can connect it in Admin settings."
+                       (get-in (create-alert (daily-alert card-id)) [:error :user-message])))))))))))
+
 (deftest refused-alert-test
   (mt/with-temp [:model/Card {card-id :id} {}]
     (with-slack-channels
@@ -105,7 +122,10 @@
                     :code         ::tools.create-alert/no-alert-permission
                     :user-message "You don't have permission to create alerts."}
                    (:error (create-alert (daily-alert card-id)))))))
-        (testing "any other failure stays an internal error"
+        (testing "any other failure may have come after the alert was saved, so the user is told to check"
           (mt/with-dynamic-fn-redefs [notification.api/create-notification! (fn [_] (throw (ex-info "boom" {})))]
-            (is (= {:class :unrecoverable :code :internal}
+            (is (= {:class        :unrecoverable
+                    :code         :unconfirmed-write
+                    :user-message (str "Something went wrong. The change may have been saved, "
+                                       "so check before you try again.")}
                    (:error (create-alert (daily-alert card-id)))))))))))

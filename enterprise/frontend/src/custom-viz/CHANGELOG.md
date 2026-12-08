@@ -4,8 +4,21 @@ This changelog covers the `@metabase/custom-viz` npm package — the API and CLI
 
 ## Unreleased
 
+### ⚠ BREAKING CHANGES
+
+- The plugin icon must be an SVG file. `@metabase/custom-viz pack` fails when `metabase-plugin.json` names an icon of any other type, and Metabase refuses such a bundle at upload. Convert a PNG or JPEG icon to SVG (the scaffold's `public/assets/icon.svg` is a starting point); a plugin already uploaded with a bitmap icon keeps working but shows no icon until it is re-uploaded.
+
+### Features
+
+- `@metabase/custom-viz pack` no longer packs files listed under `assets` in `metabase-plugin.json`. Metabase only ever served the icon, so those files were dead weight in the archive; the icon is still packed from `dist/assets/`.
+- `FormatValueOptions` and `ColumnVisualizationSettings` include the duration options `duration_unit`, `duration_style` and `duration_precision`, used when `number_style` is `"duration"` ([#87151](https://github.com/metabase/metabase/pull/87151)).
+- New projects are scaffolded with React 19. A plugin bundles its own React, so existing plugins on React 18 keep working and don't need to upgrade.
+
+## 2.0.1
+
 ### Bug Fixes
 
+- **Security:** updated Vite in scaffolded projects from 8.0.16 to 8.1.6 to pick up upstream security fixes ([#85837](https://github.com/metabase/metabase/pull/85837)).
 - The scaffolded dev server no longer crashes when an asset file disappears before it's copied, which happened with editors that save through atomic writes, or when a directory is added to `public/assets`. One save now triggers a single reload. Assets deleted from `public/assets` are now removed from `dist/assets` too ([#83597](https://github.com/metabase/metabase/pull/83597)).
 
 ### Fix the asset watcher in existing projects

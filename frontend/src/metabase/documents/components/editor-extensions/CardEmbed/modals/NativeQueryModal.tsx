@@ -1,8 +1,10 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import { useElementSize } from "@mantine/hooks";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { c, t } from "ttag";
 
 import EmptyCodeResult from "assets/img/empty-states/code.svg";
+import { isAbortError } from "metabase/api/client";
 import { datasetApi } from "metabase/api/dataset";
 import { getErrorMessage as getResponseErrorMessage } from "metabase/api/utils";
 import { ErrorMessage } from "metabase/common/components/ErrorMessage";
@@ -22,7 +24,6 @@ import NoResultsView from "metabase/visualizations/components/Visualization/NoRe
 import { createRawSeries } from "metabase/viz-core";
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
-import type NativeQuery from "metabase-lib/v1/queries/NativeQuery";
 import type { Card, DatabaseId, Dataset, RawSeries } from "metabase-types/api";
 
 import S from "./NativeQueryModal.module.css";
@@ -130,8 +131,11 @@ export const NativeQueryModal = ({
 
   const [
     triggerQuery,
-    { data: queryResult, isLoading, isFetching, error: queryError, reset },
+    { data: queryResult, isLoading, isFetching, error: queryResultError },
   ] = datasetApi.useLazyGetAdhocQueryQuery();
+  const queryError = isAbortError(queryResultError)
+    ? undefined
+    : queryResultError;
 
   const [currentQueryPromise, setCurrentQueryPromise] = useState<ReturnType<
     typeof triggerQuery
@@ -181,16 +185,11 @@ export const NativeQueryModal = ({
     }
   }, [isOpen, currentQueryPromise]);
 
-  const setDatasetQuery = useCallback(
-    async (query: NativeQuery) => {
-      if (!modifiedQuestion) {
-        return modifiedQuestion;
+  const setQuery = useCallback(
+    (query: Lib.Query) => {
+      if (modifiedQuestion) {
+        setModifiedQuestion(modifiedQuestion.setQuery(query));
       }
-
-      const datasetQuery = query.datasetQuery();
-      const newQuestion = modifiedQuestion.setDatasetQuery(datasetQuery);
-      setModifiedQuestion(newQuestion);
-      return newQuestion;
     },
     [modifiedQuestion],
   );
@@ -200,13 +199,11 @@ export const NativeQueryModal = ({
       return;
     }
 
-    reset();
-
     const datasetQuery = modifiedQuestion.datasetQuery();
     const queryPromise = triggerQuery(datasetQuery);
     setCurrentQueryPromise(queryPromise);
     setHasExecutedQuery(true);
-  }, [modifiedQuestion, triggerQuery, reset]);
+  }, [modifiedQuestion, triggerQuery]);
 
   const handleCancelQuery = useCallback(() => {
     if (currentQueryPromise) {
@@ -310,10 +307,9 @@ export const NativeQueryModal = ({
     );
   }
 
-  const nativeQuery =
-    modifiedQuestion?.legacyNativeQuery() ??
-    question?.legacyNativeQuery() ??
-    null;
+  const isNative =
+    modifiedQuestion != null &&
+    Lib.queryDisplayInfo(modifiedQuestion.query()).isNative;
 
   return (
     <Modal
@@ -337,10 +333,9 @@ export const NativeQueryModal = ({
             ref={mainRef}
           >
             <Box pos="relative" className={S.editorContainer}>
-              {nativeQuery && (
+              {modifiedQuestion && isNative && (
                 <NativeQueryEditor
                   question={modifiedQuestion}
-                  query={nativeQuery}
                   isNativeEditorOpen
                   isInitiallyOpen
                   canAutoOpenDataReference={!isMetabotSidebarOpen}
@@ -352,7 +347,7 @@ export const NativeQueryModal = ({
                   isShowingDataReference={isShowingDataReference}
                   isShowingTemplateTagsEditor={isShowingTemplateTagsEditor}
                   isShowingSnippetSidebar={false}
-                  setDatasetQuery={setDatasetQuery}
+                  setQuery={setQuery}
                   runQuery={handleRunQuery}
                   cancelQuery={handleCancelQuery}
                   toggleTemplateTagsEditor={() =>

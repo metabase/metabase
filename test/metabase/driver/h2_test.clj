@@ -10,12 +10,14 @@
    [metabase.config.core :as config]
    [metabase.core.core :as mbc]
    [metabase.driver :as driver]
+   [metabase.driver.connection :as driver.conn]
    [metabase.driver.h2 :as h2]
    [metabase.driver.h2.actions :as h2.actions]
    [metabase.driver.settings :as driver.settings]
    [metabase.driver.sql :as driver.sql]
    [metabase.driver.sql-jdbc.actions :as sql-jdbc.actions]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
+   [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.sql.query-processor :as sql.qp]
    [metabase.driver.util :as driver.u]
    [metabase.lib-be.core :as lib-be]
@@ -230,7 +232,7 @@
                                                    :display-name "date"
                                                    :type         :dimension
                                                    :widget-type  :date/all-options
-                                                   :dimension    [:field (mt/id :checkins :date) nil]}}}
+                                                   :field-id     (mt/id :checkins :date)}}}
               :parameters [{:type :date/all-options
                             :target [:dimension [:template-tag "date"]]
                             :value "past30years"}]}))))))
@@ -292,23 +294,21 @@
       "select * from venues; update venues set name = 'stomp';
        CREATE ALIAS EXEC AS 'String shellexec(String cmd) throws java.io.IOException {Runtime.getRuntime().exec(cmd);return \"y4tacker\";}';"
       "CREATE ALIAS EXEC AS 'String shellexec(String cmd) throws java.io.IOException {Runtime.getRuntime().exec(cmd);return \"y4tacker\";}';")
-    (is (= nil (#'h2/check-action-commands-allowed {:database (mt/id) :native {:query nil}})))
     (is (= nil (#'h2/check-action-commands-allowed
-                {:database (mt/id)
-                 :engine :h2
-                 :native {:query (str/join "; "
-                                           ["select 1"
-                                            "update venues set name = 'bill'"
-                                            "delete venues"])}})))
+                (lib/update-query-stage (lib/native-query (mt/metadata-provider) "select 1") 0 dissoc :native))))
+    (is (= nil (#'h2/check-action-commands-allowed
+                (lib/native-query (mt/metadata-provider)
+                                  (str/join "; "
+                                            ["select 1"
+                                             "update venues set name = 'bill'"
+                                             "delete venues"])))))
     (let [trigger-creation-attempt (str/join "\n" ["DROP TRIGGER IF EXISTS MY_SPECIAL_TRIG;"
                                                    "CREATE OR REPLACE TRIGGER MY_SPECIAL_TRIG BEFORE SELECT ON INFORMATION_SCHEMA.Users AS '';"
                                                    "SELECT * FROM INFORMATION_SCHEMA.Users;"])]
-      (is (thrown? clojure.lang.ExceptionInfo
-                   #"DDL commands are not allowed to be used with h2."
-                   (#'h2/check-action-commands-allowed
-                    {:database (mt/id)
-                     :engine :h2
-                     :native {:query trigger-creation-attempt}}))))))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                            #"DDL commands are not allowed to be used with H2."
+                            (#'h2/check-action-commands-allowed
+                             (lib/native-query (mt/metadata-provider) trigger-creation-attempt)))))))
 
 (defn- check-read-only-statements [query]
   (mt/with-metadata-provider (mt/id)
@@ -322,9 +322,7 @@
     (are [query] (nil?
                   (mt/with-metadata-provider (mt/id)
                     (#'h2/check-read-only-statements
-                     {:database 1
-                      :type     :native
-                      :native   {:query query}})))
+                     (lib/native-query (mt/metadata-provider) query))))
       "select * from orders"
       "select 1; select 2;"
       "explain select * from orders"
@@ -336,16 +334,16 @@
       "update venues set name = 'bill'; some query that can't be parsed;")))
 
 (deftest ^:parallel check-read-only-test-2
-  (testing "not read only statements should fail"
-    (are [query] (thrown?
-                  clojure.lang.ExceptionInfo
-                  #"Only SELECT statements are allowed in a native query."
-                  (mt/with-metadata-provider (mt/id)
-                    (#'h2/check-read-only-statements
-                     {:database 1
-                      :type     :native
-                      :native   {:query query}}))
-                  "update venues set name = 'bill'")
+  (testing "not read only statements are refused as :invalid-query, so callers report a query error, not an internal one"
+    (are [query] (=? {:message "Only SELECT statements are allowed in a native query."
+                      :data    {:type :invalid-query}}
+                     (try
+                       (mt/with-metadata-provider (mt/id)
+                         (#'h2/check-read-only-statements
+                          (lib/native-query (mt/metadata-provider) query)))
+                       (catch clojure.lang.ExceptionInfo e
+                         {:message (ex-message e), :data (ex-data e)})))
+      "update venues set name = 'bill'"
       "insert into venues (name) values ('bill')"
       "delete venues"
       "select 1; update venues set name = 'bill'; delete venues;"
@@ -382,12 +380,25 @@
                   #"not supported in native queries"
                   (mt/with-metadata-provider (mt/id)
                     (#'h2/check-read-only-statements
-                     {:database 1
-                      :type     :native
-                      :native   {:query query}})))
+                     (lib/native-query (mt/metadata-provider) query))))
       "SELECT FILE_READ('a','UTF-8')"
       "CALL CSVREAD('a')"
       "CALL LINK_SCHEMA('LK','org.h2.Driver','jdbc:h2:mem:t','sa','','PUBLIC')")))
+
+(deftest check-read-only-sql!-test
+  (mt/test-driver :h2
+    (sql-jdbc.execute/do-with-connection-with-options
+     :h2 (mt/id) nil
+     (fn [conn]
+       (testing "a single SELECT passes"
+         (is (nil? (h2/check-read-only-sql! conn "SELECT 1"))))
+       (testing "anything else throws"
+         (are [sql] (thrown? clojure.lang.ExceptionInfo (h2/check-read-only-sql! conn sql))
+           "CREATE TABLE SEC_1459 (ID INT)"
+           "SELECT 1; CREATE TABLE SEC_1459 (ID INT)"
+           "SELECT 1; DROP TABLE SEC_1459"
+           "SELECT FILE_WRITE('x', '/tmp/sec-1459')"
+           "not sql at all"))))))
 
 (deftest disallowed-commands-in-action-test
   (mt/test-driver :h2
@@ -524,3 +535,15 @@
   (testing "ordinary values still read normally"
     (let [spec (mdb/spec :h2 {:db "mem:h2_read_test"})]
       (is (= [{:x 1}] (jdbc/query spec ["SELECT 1 AS x"]))))))
+
+(deftest workspace-isolation-details-uses-admin-overlay-test
+  (mt/test-driver :h2
+    (mt/when-ee-evailable
+     (mt/with-premium-features #{:workspaces}
+       (testing "a Toucan Database row's admin overlay supplies the connection string the workspace user's is built off"
+         (let [database (assoc (mt/db) :admin_details {:db "mem:ws_admin_overlay;USER=ADMIN;PASSWORD=admin"})]
+           (driver.conn/with-admin-connection
+             (is (str/starts-with? (-> (driver/workspace-isolation-details :h2 database {:id 1 :name "ws"})
+                                       :database_details
+                                       :db)
+                                   "mem:ws_admin_overlay")))))))))

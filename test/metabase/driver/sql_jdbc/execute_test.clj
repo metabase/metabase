@@ -1,6 +1,7 @@
 (ns ^:mb/driver-tests metabase.driver.sql-jdbc.execute-test
   (:require
    [clojure.core.async :as a]
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [malli.error :as me]
    [metabase.config.core :as config]
@@ -12,13 +13,15 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.query-processor :as qp]
+   [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.pipeline :as qp.pipeline]
    [metabase.test :as mt]
    [metabase.test.data.interface :as tx]
+   [metabase.util :as u]
    [metabase.util.malli.registry :as mr])
   (:import
    (java.sql Connection DatabaseMetaData ResultSet SQLException SQLNonTransientConnectionException SQLRecoverableException
-             SQLTimeoutException SQLTransientConnectionException)
+             SQLTimeoutException SQLTransientConnectionException Statement)
    (javax.sql DataSource)
    (org.sqlite SQLiteErrorCode SQLiteException)))
 
@@ -98,7 +101,8 @@
     (mt/test-drivers (disj (descendants driver/hierarchy :sql-jdbc)
                            ;; too tricky to stub the connection
                            :presto-jdbc :databricks :starburst :clickhouse)
-      (let [connection-option-calls (volatile! [])
+      (let [test-db-id              (mt/id)
+            connection-option-calls (volatile! [])
             is-default-options
             (identical? (get-method sql-jdbc.execute/do-with-connection-with-options :sql-jdbc)
                         (get-method sql-jdbc.execute/do-with-connection-with-options driver/*driver*))
@@ -142,7 +146,7 @@
                                           (vswap! connection-option-calls conj [:recursive-connection-check ret])
                                           ret)))]
           (driver/do-with-resilient-connection
-           driver/*driver* (mt/id)
+           driver/*driver* test-db-id
            (fn [driver _db]
              (let [result (sql-jdbc.execute/try-ensure-open-conn! driver closed-conn)]
                ;; Should return the new connection
@@ -288,11 +292,11 @@
             data-source (reify com.mchange.v2.c3p0.PooledDataSource
                           (getConnection [_]
                             (throw (java.sql.SQLException. "password authentication failed")))
-                          (getNumConnectionsDefaultUser [_] num-connections))
+                          (getNumConnectionsDefaultUser [_] num-connections)
+                          (getIdentityToken [_] "fake-pool"))
             pool-spec   {:datasource data-source}
-            destroyed   (atom [])
-            pool-cache  @#'sql-jdbc.conn/pool-cache-key->connection-pool]
-        (swap! pool-cache assoc cache-key pool-spec)
+            destroyed   (atom [])]
+        (#'sql-jdbc.conn/swap-pools-state! assoc-in [:pools cache-key] pool-spec)
         (try
           (mt/with-dynamic-fn-redefs [sql-jdbc.execute/do-with-resolved-connection-data-source
                                       (fn [_driver _db-or-id-or-spec _options] data-source)
@@ -305,9 +309,76 @@
             (is (= (if destroyed? [[db-id pool-spec]] [])
                    @destroyed))
             (is (= (not destroyed?)
-                   (contains? @pool-cache cache-key))))
+                   (contains? (#'sql-jdbc.conn/pool-cache-key->connection-pool) cache-key))))
           (finally
-            (swap! pool-cache dissoc cache-key)))))))
+            (#'sql-jdbc.conn/swap-pools-state! update :pools dissoc cache-key)))))))
+
+(deftest failed-checkout-destroys-empty-swapped-pool-test
+  (testing "When a checkout fails, do-with-resolved-connection also destroys an empty swapped pool (#84206)"
+    (doseq [[num-connections destroyed?] [[0 true] [1 false]]]
+      (let [db-id       Integer/MAX_VALUE
+            cache-key   [db-id 12345]
+            data-source (reify com.mchange.v2.c3p0.PooledDataSource
+                          (getConnection [_]
+                            (throw (java.sql.SQLException. "password authentication failed")))
+                          (getNumConnectionsDefaultUser [_] num-connections))
+            pool-spec   {:datasource data-source}
+            destroyed   (atom [])
+            cache       ^com.google.common.cache.Cache (#'sql-jdbc.conn/swapped-connection-pools)]
+        (mt/with-dynamic-fn-redefs [sql-jdbc.execute/do-with-resolved-connection-data-source
+                                    (fn [_driver _db-or-id-or-spec _options] data-source)
+                                    sql-jdbc.conn/destroy-pool!
+                                    (fn [id spec] (swap! destroyed conj [id spec]))]
+          (.put cache cache-key pool-spec)
+          (try
+            (is (thrown-with-msg?
+                 clojure.lang.ExceptionInfo
+                 #"Unable to connect to the database"
+                 (sql-jdbc.execute/do-with-resolved-connection :h2 db-id {} (fn [_conn] nil))))
+            (is (= (if destroyed? [[db-id pool-spec]] [])
+                   @destroyed))
+            (is (= (not destroyed?)
+                   (some? (.getIfPresent cache cache-key))))
+            (finally
+              (.invalidate cache cache-key))))))))
+
+(deftest failed-checkout-keeps-newer-swapped-pool-test
+  (testing "A failed checkout does not remove a newer swapped pool that another thread put under the same key"
+    (let [db-id       Integer/MAX_VALUE
+          cache-key   [db-id 12345]
+          data-source (reify com.mchange.v2.c3p0.PooledDataSource
+                        (getConnection [_]
+                          (throw (java.sql.SQLException. "password authentication failed")))
+                        (getNumConnectionsDefaultUser [_] 0))
+          newer-spec  {:datasource (reify com.mchange.v2.c3p0.PooledDataSource)}
+          cache       ^com.google.common.cache.Cache (#'sql-jdbc.conn/swapped-connection-pools)
+          ;; simulate the race: another thread replaces the cache entry after `invalidate-empty-pool!` read it
+          ;; but before it removes it. The first `:datasource` lookup runs in that window. Only the first lookup
+          ;; replaces the entry: a second `put` of the newer pool would evict that pool itself.
+          replaced?   (atom false)
+          old-spec    (reify clojure.lang.ILookup
+                        (valAt [this k] (.valAt this k nil))
+                        (valAt [_ k not-found]
+                          (if (= k :datasource)
+                            (do (when (compare-and-set! replaced? false true)
+                                  (.put cache cache-key newer-spec))
+                                data-source)
+                            not-found)))
+          destroyed   (atom [])]
+      (mt/with-dynamic-fn-redefs [sql-jdbc.execute/do-with-resolved-connection-data-source
+                                  (fn [_driver _db-or-id-or-spec _options] data-source)
+                                  sql-jdbc.conn/destroy-pool!
+                                  (fn [id spec] (swap! destroyed conj [id spec]))]
+        (.put cache cache-key old-spec)
+        (try
+          (is (thrown-with-msg?
+               clojure.lang.ExceptionInfo
+               #"Unable to connect to the database"
+               (sql-jdbc.execute/do-with-resolved-connection :h2 db-id {} (fn [_conn] nil))))
+          (is (identical? newer-spec (.getIfPresent cache cache-key)))
+          (is (not-any? (fn [[_ spec]] (identical? spec newer-spec)) @destroyed))
+          (finally
+            (.invalidate cache cache-key)))))))
 
 (deftest connection-pool-full-checkout-queue-returns-503-test
   (testing "When the checkout queue is full, additional queries fail fast with a retriable HTTP 503"
@@ -358,6 +429,123 @@
             (reset! cancels 0)
             (is (= 4 (count (venues-rows 4))))
             (is (pos? @cancels))))))))
+
+(defn- venues-sql
+  "The SQL and params of an unaggregated venues query, for [[sql-jdbc.execute/reducible-query]]."
+  []
+  (let [mp                     (mt/metadata-provider)
+        {:keys [query params]} (qp.compile/compile (lib/query mp (lib.metadata/table mp (mt/id :venues))))]
+    (into [query] params)))
+
+(defn- counting-cancel-stub
+  "A stand-in for [[sql-jdbc.execute/cancel-statement!]] that issues no cancelation, counts its calls in `cancels`, and
+  records in `open-at-cancel` whether each Statement was still open, since canceling a closed Statement does nothing."
+  [cancels open-at-cancel]
+  (fn [_driver ^Statement stmt]
+    (swap! cancels inc)
+    (swap! open-at-cancel conj (not (.isClosed stmt)))
+    false))
+
+(deftest reducible-query-cancels-statement-when-rows-remain-test
+  (testing "reducible-query cancels the open statement only when reduction stopped before the ResultSet ran out of rows"
+    (mt/test-drivers (mt/normal-driver-select
+                      {:+parent :sql-jdbc
+                       :-fns    [#'sql-jdbc.execute/drivers-exempt-from-cancelation]})
+      (let [database       (lib.metadata/database (mt/metadata-provider))
+            rows           (sql-jdbc.execute/reducible-query database (venues-sql))
+            cancels        (atom 0)
+            open-at-cancel (atom [])]
+        (mt/with-dynamic-fn-redefs [sql-jdbc.execute/cancel-statement! (counting-cancel-stub cancels open-at-cancel)]
+          (testing "rows ran out, so there is nothing left to cancel"
+            (reset! cancels 0)
+            (is (= 100 (count (into [] rows))))
+            (is (zero? @cancels)))
+          (testing "reduction stopped with `reduced`"
+            (reset! cancels 0)
+            (reset! open-at-cancel [])
+            (is (= 4 (count (into [] (take 4) rows))))
+            (is (= 1 @cancels))
+            (is (= [true] @open-at-cancel)))
+          (testing "reduction stopped with an exception"
+            (reset! cancels 0)
+            (reset! open-at-cancel [])
+            (is (thrown-with-msg? clojure.lang.ExceptionInfo #"stop here"
+                                  (reduce (fn [_ _] (throw (ex-info "stop here" {}))) nil rows)))
+            (is (= 1 @cancels))
+            (is (= [true] @open-at-cancel))))))))
+
+(deftest reducible-query-pool-reads-every-row-after-cancel-test
+  (testing "after cancelations, the pool's Connections still read every row"
+    (mt/test-drivers (mt/normal-driver-select
+                      {:+parent :sql-jdbc
+                       :-fns    [#'sql-jdbc.execute/drivers-exempt-from-cancelation]})
+      ;; a fetch size below the row count leaves rows on the server when the reduction stops, so drivers that only
+      ;; cancel a statement with rows outstanding really cancel it. The setting applies only to drivers that use the
+      ;; default `statement` and `prepared-statement` methods, not to SQL Server, Oracle, Presto, Starburst, Spark SQL
+      ;; or SQLite. On H2 and Postgres the cancel does nothing once the query has returned its ResultSet. A full read
+      ;; follows each early stop, so it is likely to get the Connection that was just canceled back from the pool
+      (let [database (lib.metadata/database (mt/metadata-provider))
+            rows     (sql-jdbc.execute/reducible-query database (venues-sql))
+            cancels  (atom 0)
+            cancel!  (mt/original-fn #'sql-jdbc.execute/cancel-statement!)]
+        (mt/with-temporary-setting-values [sql-jdbc-fetch-size 10]
+          (mt/with-dynamic-fn-redefs [sql-jdbc.execute/cancel-statement! (fn [driver stmt]
+                                                                           (swap! cancels inc)
+                                                                           (cancel! driver stmt))]
+            (dotimes [_ 5]
+              (testing "stopped with `reduced`"
+                (is (= 4 (count (into [] (take 4) rows))))
+                (is (= 100 (count (into [] rows)))))
+              (testing "stopped with an exception, which the cancel and the closes that follow it do not replace"
+                (is (thrown-with-msg? clojure.lang.ExceptionInfo #"stop here"
+                                      (reduce (fn [_ _] (throw (ex-info "stop here" {}))) nil rows)))
+                (is (= 100 (count (into [] rows))))))
+            (is (= 10 @cancels))))))))
+
+(deftest reducible-query-discards-connection-poisoned-by-cancel-test
+  (testing "a Connection that a cancelation poisons is discarded after its Statement closes, as for a QP query"
+    (mt/test-driver :h2
+      (let [database          (lib.metadata/database (mt/metadata-provider))
+            canceled-stmt     (atom nil)
+            closed-at-discard (atom [])]
+        ;; `with-redefs`, since a multimethod can't be proxied by `with-dynamic-fn-redefs`
+        (with-redefs [sql-jdbc.execute/cancelation-poisons-connection? (constantly true)]
+          (mt/with-dynamic-fn-redefs [sql-jdbc.execute/cancel-statement!       (fn [_driver stmt]
+                                                                                 (reset! canceled-stmt stmt)
+                                                                                 true)
+                                      sql-jdbc.conn/discard-pooled-connection! (fn [_conn]
+                                                                                 (swap! closed-at-discard conj
+                                                                                        (.isClosed ^Statement @canceled-stmt)))]
+            (testing "stopped with `reduced`"
+              (is (= 4 (count (into [] (take 4) (sql-jdbc.execute/reducible-query database (venues-sql))))))
+              (is (= [true] @closed-at-discard)))
+            (testing "stopped with an exception"
+              (reset! closed-at-discard [])
+              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"stop here"
+                                    (reduce (fn [_ _] (throw (ex-info "stop here" {})))
+                                            nil
+                                            (sql-jdbc.execute/reducible-query database (venues-sql)))))
+              (is (= [true] @closed-at-discard)))
+            (testing "rows ran out"
+              (reset! closed-at-discard [])
+              (is (= 100 (count (into [] (sql-jdbc.execute/reducible-query database (venues-sql))))))
+              (is (empty? @closed-at-discard)))))))))
+
+(deftest reducible-query-never-cancels-caller-connection-test
+  (testing "reducible-query never cancels on a Connection that the caller owns, whether or not canceling poisons it"
+    (mt/test-driver :h2
+      (doseq [poisons? [true false]]
+        (testing (str "cancelation-poisons-connection? " poisons?)
+          (let [cancels (atom 0)]
+            (sql-jdbc.execute/do-with-connection-with-options
+             :h2 (mt/id) nil
+             (fn [^Connection conn]
+               ;; `with-redefs`, since a multimethod can't be proxied by `with-dynamic-fn-redefs`
+               (with-redefs [sql-jdbc.execute/cancelation-poisons-connection? (constantly poisons?)]
+                 (mt/with-dynamic-fn-redefs [sql-jdbc.execute/cancel-statement! (counting-cancel-stub cancels (atom []))]
+                   (is (= 4 (count (into [] (take 4) (sql-jdbc.execute/reducible-query {:engine :h2 :connection conn}
+                                                                                       (venues-sql))))))
+                   (is (zero? @cancels))))))))))))
 
 (deftest error-while-reading-rows-test
   (mt/test-drivers (mt/normal-driver-select {:+parent :sql-jdbc})
@@ -421,5 +609,45 @@
 
 (deftest ^:parallel default-query-error-evidence-test
   (let [classify (get-method sql-jdbc.execute/impl-error-in-query? :sql-jdbc)]
-    (doseq [state ["21000" "22012" "23505" "42S22"]]
+    (doseq [^String state ["21000" "22012" "23505" "42S22"]]
       (is (true? (classify nil (SQLException. "Query error" state)))))))
+
+(deftest ^:parallel failed-query-error-keeps-sql-as-written-test
+  (mt/test-driver :h2
+    (testing "A failed query's error carries its SQL unformatted, as formatting takes time that grows faster than the SQL (#80261)"
+      (let [mp     (mt/metadata-provider)
+            sql    (str "SELECT 1 AS x FROM no_such_table WHERE x IN (" (str/join ", " (range 40000)) ")")
+            sql-of (fn [thunk]
+                     (try
+                       (thunk)
+                       nil
+                       (catch Exception e
+                         (some (comp :sql ex-data) (u/full-exception-chain e)))))]
+        (testing "when running the query fails"
+          (is (=? [#"-- Metabase.*" sql]
+                  (sql-of #(qp/process-query (lib/native-query mp sql))))))
+        (testing "when preparing the statement fails"
+          (is (= [sql]
+                 (sql-of #(into [] (sql-jdbc.execute/reducible-query (lib.metadata/database mp) [sql 1]))))))
+        (testing "when running a query outside the query processor fails"
+          (is (= [sql]
+                 (sql-of #(into [] (sql-jdbc.execute/reducible-query (lib.metadata/database mp) [sql]))))))))))
+
+(deftest notification-queries-stream-results-test
+  (mt/test-driver :h2
+    (testing "alert and dashboard subscription queries open their connection with the options of a download (#74447)"
+      (let [mp      (mt/metadata-provider)
+            options (atom [])
+            orig    sql-jdbc.execute/do-with-connection-with-options]
+        (with-redefs [sql-jdbc.execute/do-with-connection-with-options (fn [driver db opts f]
+                                                                         (swap! options conj opts)
+                                                                         (orig driver db opts f))]
+          (doseq [context [:pulse :dashboard-subscription]]
+            (testing context
+              (reset! options [])
+              (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                  (lib/limit 1)
+                  (assoc :info {:context context})
+                  qp/process-query)
+              (is (=? [{:download? true, :stream? true}]
+                      @options)))))))))

@@ -1,6 +1,4 @@
 import type {
-  ListTransformTestRunsRequest,
-  ListTransformTestRunsResponse,
   ListTransformTestsRequest,
   RunTransformTestResponse,
   TransformTest,
@@ -10,10 +8,8 @@ import type {
 import { EnterpriseApi } from "./api";
 import {
   idTag,
-  invalidateTags,
   listTag,
   provideTransformTestListTags,
-  provideTransformTestRunListTags,
   provideTransformTestTags,
 } from "./tags";
 
@@ -37,18 +33,6 @@ export const transformTestApi = EnterpriseApi.injectEndpoints({
       }),
       providesTags: (test) => (test ? provideTransformTestTags(test) : []),
     }),
-    listTransformTestRuns: builder.query<
-      ListTransformTestRunsResponse,
-      ListTransformTestRunsRequest
-    >({
-      query: ({ id, ...params }) => ({
-        method: "GET",
-        url: `/api/ee/transform-test/${id}/run`,
-        params,
-      }),
-      providesTags: (response) =>
-        provideTransformTestRunListTags(response?.data ?? []),
-    }),
     runTransformTest: builder.mutation<
       RunTransformTestResponse,
       TransformTestId
@@ -57,12 +41,11 @@ export const transformTestApi = EnterpriseApi.injectEndpoints({
         method: "POST",
         url: `/api/ee/transform-test/${id}/run`,
       }),
-      invalidatesTags: (_, error, id) =>
-        invalidateTags(error, [
-          listTag("transform-test"),
-          idTag("transform-test", id),
-          listTag("transform-test-run"),
-        ]),
+      invalidatesTags: (_, _error, id) => [
+        listTag("transform-test"),
+        idTag("transform-test", id),
+        listTag("data-test-run"),
+      ],
     }),
   }),
 });
@@ -70,6 +53,5 @@ export const transformTestApi = EnterpriseApi.injectEndpoints({
 export const {
   useListTransformTestsQuery,
   useGetTransformTestQuery,
-  useListTransformTestRunsQuery,
   useRunTransformTestMutation,
 } = transformTestApi;

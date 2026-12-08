@@ -18,6 +18,7 @@
    [metabase.driver.mongo.util :as mongo.util]
    [metabase.driver.settings :as driver.settings]
    [metabase.driver.util :as driver.u]
+   [metabase.lib.core :as lib]
    [metabase.lib.schema :as lib.schema]
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
@@ -29,7 +30,6 @@
   (:import
    (com.mongodb ConnectionString MongoCommandException MongoSecurityException)
    (com.mongodb.client MongoClient MongoDatabase)
-   (com.mongodb.spi.dns DnsClient)
    (javax.naming.directory Attribute Attributes InitialDirContext)
    (org.bson.types Binary ObjectId)))
 
@@ -52,12 +52,15 @@
 
 (driver/register! :mongo)
 
-(def ^DnsClient ^:private no-op-dns-client
-  ;; `ConnectionString` resolves TXT records while parsing an SRV URI. Host extraction must be deterministic and
-  ;; side-effect free. The actual client performs TXT/SRV discovery later, and every discovered server address
-  ;; ultimately goes through the guarded transport resolver.
-  (reify DnsClient
-    (getResourceRecordData [_ _ _] [])))
+(defmethod driver/disallowed-connection-parameters :mongo
+  [_driver]
+  ;; in a `:conn-uri` these are refused when a client is built, not when a Database is saved: see
+  ;; `metabase.driver.mongo.connection/check-connection-parameters`
+  [;; Sends every connection through a chosen SOCKS5 proxy, which skips the checks on the addresses connected to
+   "proxyHost"
+   ;; The `authMechanism` that sends the host's own service-account token to the server. A value rather than a
+   ;; parameter name, caught because the whole options string is searched
+   "MONGODB-OIDC"])
 
 (defn- srv-target-hosts
   "Resolve the `_mongodb._tcp.<host>` SRV record that a `mongodb+srv://` connection string expands to, returning the
@@ -103,11 +106,15 @@
     ;; fallback would have us validate a host the driver may never use. Better to report that we cannot say what the
     ;; hosts are, which [[metabase.driver.util/validate-connection-hosts!]] turns into a refusal.
     (let [conn-string (mongo.connection/db-details->connection-string details)
-          hosts       (vec (.getHosts (ConnectionString. conn-string no-op-dns-client)))
+          hosts       (vec (.getHosts (ConnectionString. conn-string mongo.db/no-op-dns-client)))
           hosts       (cond-> hosts
                         (str/starts-with? conn-string "mongodb+srv://")
                         (into (mapcat srv-target-hosts hosts)))]
       (driver/hosts-from-details {:host (str/join "," hosts)} [:host]))))
+
+(defmethod driver/validate-db-details! :mongo
+  [_driver details]
+  (mongo.db/validate-db-details! details))
 
 (defmethod driver/can-connect? :mongo
   [_ db-details]
@@ -521,6 +528,7 @@
                               :index-info                           false ; Index sync is turned off across the application as it is not used ATM.
                               :inner-join                           true
                               :left-join                            true
+                              :mbql-5-native-query-execution        true
                               :metadata/key-constraints             false
                               :native-parameter-card-reference      false
                               :native-parameters                    true
@@ -529,7 +537,6 @@
                               :native-requires-specified-collection true
                               :nested-fields                        true
                               :nested-queries                       true
-                              :python-transforms                    true
                               :rename                               true
                               :saved-question-sandboxing            false
                               :schemas                              false
@@ -537,7 +544,8 @@
                               :standard-deviation-aggregations      true
                               :test/create-table-without-data       false
                               :test/jvm-timezone-setting            false
-                              :transforms/python                    true}]
+                              :transforms/python                    true
+                              :workspace                            false}]
   (defmethod driver/database-supports? [:mongo feature] [_driver _feature _db] supported?))
 
 (defn- dbms-version [database]
@@ -584,10 +592,13 @@
    query   :- ::lib.schema/query]
   (mongo.qp/mbql->native query))
 
-(defmethod driver/execute-reducible-query :mongo
-  [_driver query _context respond]
-  (assert (string? (get-in query [:native :collection])) "Cannot execute MongoDB query without a :collection name")
-  (mongo.connection/with-mongo-client [_ (driver-api/database (driver-api/metadata-provider))]
+(mu/defmethod driver/execute-reducible-query :mongo
+  [_driver  :- :keyword
+   query    :- ::lib.schema/native-only-query
+   _context :- ::driver/execute-reducible-query.context
+   respond  :- ::driver/execute-reducible-query.respond-fn]
+  (assert (string? (:collection (lib/query-stage query 0))) "Cannot execute MongoDB query without a :collection name")
+  (mongo.connection/with-mongo-client [_ (driver-api/database query)]
     (mongo.execute/execute-reducible-query query respond)))
 
 (defmethod driver/substitute-native-parameters-in-stage-method :mongo

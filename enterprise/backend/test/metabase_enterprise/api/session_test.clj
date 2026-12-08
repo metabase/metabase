@@ -2,14 +2,12 @@
   ;; TODO (Cam 10/30/25) -- Move this somewhere better
   (:require
    [clojure.test :refer :all]
-   [metabase.app-db.core :as mdb]
    [metabase.initialization-status.core :as init-status]
    [metabase.server.middleware.session :as mw.session]
    [metabase.session.core :as session]
    [metabase.session.task.session-cleanup :as session-cleanup]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
-   [metabase.util.honey-sql-2 :as h2x]
    [toucan2.core :as t2]))
 
 (use-fixtures :once (fixtures/initialize :db))
@@ -134,6 +132,7 @@
             :etl_connections_pg             false
             :dependencies                   false
             :schema-viewer                  false
+            :workspaces                     false
             :writable_connection            true}
            (mt/with-temporary-setting-values [csp-img-enabled true
                                               custom-viz-enabled true]
@@ -157,17 +156,17 @@
               key-hashed  (session/hash-session-key session-key)]
           (testing "Session with recent last_active_at should be valid"
             (t2/insert! (t2/table-name :model/Session)
-                        {:id session-id :key_hashed key-hashed :user_id user-id :created_at :%now
-                         :last_active_at :%now})
+                        {:id session-id :key_hashed key-hashed :user_id user-id :created_at [:now]
+                         :last_active_at [:now]})
             (is (some? (#'mw.session/current-user-info-for-session session-key nil))))
           (testing "Session with last_active_at older than timeout should be expired"
             (t2/query-one {:update (t2/table-name :model/Session)
-                           :set    {:last_active_at (h2x/add-interval-honeysql-form (mdb/db-type) :%now -301 :second)}
+                           :set    {:last_active_at [:date-add [:now] -301 :second]}
                            :where  [:= :key_hashed key-hashed]})
             (is (nil? (#'mw.session/current-user-info-for-session session-key nil))))
           (testing "Session with last_active_at just within timeout should be valid"
             (t2/query-one {:update (t2/table-name :model/Session)
-                           :set    {:last_active_at (h2x/add-interval-honeysql-form (mdb/db-type) :%now -299 :second)}
+                           :set    {:last_active_at [:date-add [:now] -299 :second]}
                            :where  [:= :key_hashed key-hashed]})
             (is (some? (#'mw.session/current-user-info-for-session session-key nil)))))))))
 
@@ -181,11 +180,11 @@
               key-hashed  (session/hash-session-key session-key)]
           (testing "newly created session (NULL last_active_at) should be valid"
             (t2/insert! (t2/table-name :model/Session)
-                        {:id session-id :key_hashed key-hashed :user_id user-id :created_at :%now})
+                        {:id session-id :key_hashed key-hashed :user_id user-id :created_at [:now]})
             (is (some? (#'mw.session/current-user-info-for-session session-key nil))))
           (testing "old session with NULL last_active_at should be expired"
             (t2/query-one {:update (t2/table-name :model/Session)
-                           :set    {:created_at (h2x/add-interval-honeysql-form (mdb/db-type) :%now -301 :second)}
+                           :set    {:created_at [:date-add [:now] -301 :second]}
                            :where  [:= :key_hashed key-hashed]})
             (is (nil? (#'mw.session/current-user-info-for-session session-key nil)))))))))
 
@@ -200,7 +199,7 @@
                 key-hashed  (session/hash-session-key session-key)]
             (session/clear-session-activity-cache!)
             (t2/insert! (t2/table-name :model/Session)
-                        {:id session-id :key_hashed key-hashed :user_id user-id :created_at :%now})
+                        {:id session-id :key_hashed key-hashed :user_id user-id :created_at [:now]})
             (testing "first call should update last_active_at"
               (#'mw.session/maybe-update-session-activity! key-hashed)
               (is (some? (t2/select-one-fn :last_active_at (t2/table-name :model/Session) :key_hashed key-hashed))))
@@ -227,16 +226,16 @@
             ;; Active session: last_active_at = now
             (t2/insert! (t2/table-name :model/Session)
                         {:id active-id :key_hashed active-key :user_id user-id
-                         :created_at :%now :last_active_at :%now})
+                         :created_at [:now] :last_active_at [:now]})
             ;; Idle session: last_active_at = 10 minutes ago
             (t2/insert! (t2/table-name :model/Session)
                         {:id idle-id :key_hashed idle-key :user_id user-id
-                         :created_at :%now
-                         :last_active_at (h2x/add-interval-honeysql-form (mdb/db-type) :%now -600 :second)})
+                         :created_at [:now]
+                         :last_active_at [:date-add [:now] -600 :second]})
             ;; Session with no activity tracking (NULL last_active_at), created recently
             (t2/insert! (t2/table-name :model/Session)
                         {:id no-activity-id :key_hashed no-activity-key :user_id user-id
-                         :created_at :%now})
+                         :created_at [:now]})
             (#'session-cleanup/cleanup-sessions!)
             (testing "active session is kept live"
               (is (nil? (t2/select-one-fn :ended_at :model/Session :id active-id))))
@@ -262,26 +261,26 @@
                                          {:id         id
                                           :key_hashed (session/hash-session-key (str (random-uuid)))
                                           :user_id    user-id
-                                          :created_at :%now})
+                                          :created_at [:now]})
                              id))
                 ended    (fn [session-id]
                            (select-keys (t2/select-one :model/Session :id session-id)
                                         [:end_reason :ended_by_user_id :key_hashed]))
                 external-session (session! external)
                 internal-session (session! internal)]
-            (t2/update! (t2/table-name :model/Tenant) tenant-id {:is_active false})
+            (t2/update! (t2/table-name :model/Tenant) :id tenant-id {:is_active false})
             (#'session-cleanup/cleanup-sessions!)
             (is (= {:end_reason "tenant-deactivated", :ended_by_user_id nil, :key_hashed nil}
                    (ended external-session)))
             (is (nil? (:end_reason (ended internal-session)))
                 "a user without a tenant is unaffected")
             (testing "with tenants switched off, a user with any tenant at all is not live"
-              (t2/update! (t2/table-name :model/Tenant) tenant-id {:is_active true})
+              (t2/update! (t2/table-name :model/Tenant) :id tenant-id {:is_active true})
               (mt/with-temporary-setting-values [use-tenants false]
                 ;; switching tenants off deactivates their users, and that deactivation ends their sessions on the
                 ;; spot; reactivate through the raw table and start a fresh session, so that the tenant predicate
                 ;; is the only thing rejecting it
-                (t2/update! (t2/table-name :model/User) external {:is_active true})
+                (t2/update! (t2/table-name :model/User) :id external {:is_active true})
                 (let [another (session! external)]
                   (#'session-cleanup/cleanup-sessions!)
                   (is (= "tenant-deactivated" (:end_reason (ended another)))))))))))))

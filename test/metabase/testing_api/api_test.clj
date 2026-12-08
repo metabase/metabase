@@ -3,17 +3,25 @@
    [clojure.java.io :as io]
    [clojure.java.jdbc :as jdbc]
    [clojure.test :refer :all]
+   [honey.sql :as sql]
    [java-time.api :as t]
    [java-time.clock]
    [metabase.app-db.core :as mdb]
+   [metabase.global-system.mutable-component :as mc]
    [metabase.llm.settings :as llm.settings]
+   [metabase.metabot.tools.search :as metabot.search]
    [metabase.search.appdb.index :as search.index]
    [metabase.search.core :as search]
+   [metabase.search.ingestion :as search.ingestion]
+   [metabase.server.settings :as server.settings]
    [metabase.session.api :as session.api]
+   [metabase.settings.core :as setting]
    [metabase.test :as mt]
    [metabase.testing-api.api :as testing]
    [metabase.util :as u]
-   [metabase.util.date-2 :as u.date]))
+   [metabase.util.date-2 :as u.date]
+   [metabase.util.queue :as queue]
+   [metabase.util.throttle :as u.throttle]))
 
 (set! *warn-on-reflection* true)
 
@@ -32,9 +40,42 @@
 
 (deftest restore-test
   (when (= (mdb/db-type) :h2)
-    (testing "Should throw Exception if file does not exist"
-      (is (= "Not found."
-             (mt/user-http-request :rasta :post 404 (format "testing/restore/%s" (mt/random-name))))))))
+    (let [path (format "testing/restore/%s" (mt/random-name))]
+      (testing "Should throw Exception if file does not exist"
+        (is (= "Not found."
+               (mt/user-http-request :rasta :post 404 path))))
+      (testing "An indexing timeout prevents reaching the missing snapshot"
+        (mt/with-dynamic-fn-redefs [search.ingestion/await-pending-updates! (constantly false)]
+          (is (=? {:message "Timed out waiting for search indexing before restoring a snapshot."}
+                  (mt/user-http-request :rasta :post 500 path))))))))
+
+(deftest restore-waits-for-in-flight-indexing-test
+  (mt/initialize-if-needed! :db :test-users :web-server)
+  (let [test-queue    (queue/delay-queue)
+        pending       (atom 2)
+        queue-cleared (promise)
+        restored      (promise)]
+    (queue/put-with-delay! test-queue 60000 ["card" [:= :this.id 1]])
+    (add-watch pending ::queue-cleared
+               (fn [_key _ref _old new]
+                 (when (= new 1)
+                   (deliver queue-cleared true))))
+    (with-redefs [search.ingestion/queue           test-queue
+                  search.ingestion/pending-updates pending]
+      (mt/with-dynamic-fn-redefs [testing/restore-snapshot!     (fn [_name] (deliver restored @pending))
+                                  search/sync-from-restored-db! (constantly nil)]
+        (let [request (future (mt/user-http-request :rasta :post 204 "testing/restore/in-flight-indexing"))]
+          (try
+            (is (true? (deref queue-cleared 2000 ::timeout)))
+            (is (empty? test-queue))
+            (is (= ::waiting (deref restored 100 ::waiting))
+                "Restoration cannot start while the remaining batch is still being indexed")
+            (reset! pending 0)
+            (is (nil? (deref request 2000 ::timeout)))
+            (is (= 0 (deref restored 2000 ::timeout)))
+            (finally
+              (reset! pending 0)
+              (future-cancel request))))))))
 
 (deftest e2e-test
   (when (= (mdb/db-type) :h2)
@@ -74,7 +115,8 @@
           ;; Snapshot with a valid search index in place
           (mt/user-http-request :rasta :post 204 (format "testing/snapshot/%s" snapshot-name))
           ;; Clear the tracking atoms so we can verify they get restored
-          (reset! @#'search.index/*indexes* {:active nil, :pending nil})
+          ;; keeps the time of the next sync, so the read below does not sync the tables back
+          (mc/swap! (search.index/indexes-handle) assoc :active nil, :pending nil)
           (is (nil? (search.index/active-table))
               "Precondition: tracking atoms should be cleared before restore")
           ;; Restore should call sync-from-restored-db! and refresh the atoms
@@ -90,13 +132,13 @@
   (let [snapshot-name (str (random-uuid))]
     (mt/with-temp-empty-app-db [_conn :h2]
       (jdbc/execute! {:datasource (mdb/app-db)} ["create table test_table (a int)"])
-      (jdbc/execute! {:datasource (mdb/app-db)} ["insert into test_table (a) values (1)"])
+      (jdbc/execute! {:datasource (mdb/app-db)} (sql/format {:insert-into :test_table :columns [:a] :values [[1]]} {:quoted false}))
       (jdbc/execute! {:datasource (mdb/app-db)} ["create or replace view test_view as select a from test_table"])
       (jdbc/execute! {:datasource (mdb/app-db)} ["alter table test_table add column b int"])
       (#'testing/save-snapshot! snapshot-name))
     (mt/with-temp-empty-app-db [_conn :h2]
       (#'testing/restore-snapshot! snapshot-name)
-      (is (= [{:a 1}] (jdbc/query {:datasource (mdb/app-db)} ["select a from test_view"]))))))
+      (is (= [{:a 1}] (jdbc/query {:datasource (mdb/app-db)} (sql/format {:select [:a] :from [:test_view]} {:quoted false})))))))
 
 (deftest set-time-test
   (try
@@ -121,7 +163,7 @@
 (deftest reset-throttlers-test
   (let [throttler (:username @#'session.api/login-throttlers)]
     (try
-      (reset! (:attempts throttler) (list ["someone@metabase.test" (System/currentTimeMillis)]))
+      (reset! (:attempts throttler) (list ["someone@metabase.test" (u.throttle/now-ms)]))
       (testing "POST /api/testing/reset-throttlers clears accumulated throttle state"
         (is (= {:success true}
                (mt/user-http-request :rasta :post 200 "testing/reset-throttlers")))
@@ -154,3 +196,107 @@
                                 :model-reasoning "true"}}]]
             (is (nil? (mt/user-http-request :rasta :put 204 "testing/llm-providers" {:value vllm})))
             (is (= vllm (vec (llm.settings/llm-providers))))))))))
+
+(deftest set-isolated-origin-test
+  (mt/with-temporary-setting-values [site-url        "http://localhost:4000"
+                                     isolated-origin nil]
+    (is (nil? (mt/user-http-request :rasta :put 204 "testing/isolated-origin" {:value "http://127.0.0.1:4000"})))
+    (is (= "http://127.0.0.1:4000" (server.settings/isolated-origin)))
+    (testing "a nil value unsets it"
+      (is (nil? (mt/user-http-request :rasta :put 204 "testing/isolated-origin" {:value nil})))
+      (is (nil? (server.settings/isolated-origin))))))
+
+(deftest ^:parallel metabot-retrieve-is-for-admins-test
+  (is (= "You don't have permissions to do that."
+         (mt/user-http-request :rasta :post 403 "testing/metabot/retrieve"
+                               {:retriever "general", :arguments {:keyword_queries ["orders"]}}))))
+
+(deftest metabot-retrieve-runs-the-named-tool-test
+  (doseq [[retriever types arguments] [["general"
+                                        ["dashboard" "document" "measure" "metric" "model" "question" "segment" "table"]
+                                        {:keyword_queries ["orders"]}]
+                                       ["nlq"
+                                        ["metric" "measure" "segment" "model" "question" "table"]
+                                        {:keyword_queries ["orders"]}]
+                                       ["sql"
+                                        ["model" "table"]
+                                        {:keyword_queries ["orders"], :database_id (mt/id)}]]]
+    (testing retriever
+      (let [opts (atom nil)]
+        (mt/with-dynamic-fn-redefs [metabot.search/search (fn [search-opts] (reset! opts search-opts) [])]
+          (is (string? (:output (mt/user-http-request :crowberto :post 200 "testing/metabot/retrieve"
+                                                      {:retriever retriever, :arguments arguments})))))
+        (is (= types (vec (:entity-types @opts))))
+        (is (= ["orders"] (:term-queries @opts)))))))
+
+(deftest metabot-retrieve-rejects-bad-arguments-test
+  (testing "an unknown retriever is rejected by the route's schema"
+    (is (some? (:errors (mt/user-http-request :crowberto :post 400 "testing/metabot/retrieve"
+                                              {:retriever "run_sql", :arguments {}})))))
+  (testing "arguments the tool rejects are the caller's mistake"
+    (doseq [[retriever arguments] [["sql"     {:keyword_queries ["orders"]}]
+                                   ["general" {:keyword_queries ["orders"], :entity_typo ["table"]}]]]
+      (is (=? {:error-class "validation"}
+              (mt/user-http-request :crowberto :post 400 "testing/metabot/retrieve"
+                                    {:retriever retriever, :arguments arguments})))))
+  (testing "arguments that pass the tool's schema but name nothing to search are the caller's mistake too"
+    (doseq [[retriever arguments code] [["general" {:keyword_queries [" "]}
+                                         "metabase.metabot.tools.search/missing-query"]
+                                        ["library" {:user_search_prompt " "}
+                                         "metabase.metabot.tools.entity-retrieval/blank-search-prompt"]
+                                        ["sql"     {:keyword_queries ["orders"], :database_id Integer/MAX_VALUE}
+                                         "metabase.metabot.tools.search/unavailable-database"]]]
+      (is (=? {:error-code code, :error-class "recoverable"}
+              (mt/user-http-request :crowberto :post 400 "testing/metabot/retrieve"
+                                    {:retriever retriever, :arguments arguments}))))))
+
+(deftest metabot-retrieve-passes-arguments-through-test
+  (testing "a null the tool accepts reaches the tool"
+    (mt/with-dynamic-fn-redefs [metabot.search/search (constantly [])]
+      (is (string? (:output (mt/user-http-request :crowberto :post 200 "testing/metabot/retrieve"
+                                                  {:retriever "general"
+                                                   :arguments {:keyword_queries ["orders"], :limit nil}})))))))
+
+(deftest metabot-retrieve-reports-a-failed-call-test
+  (mt/with-premium-features #{}
+    (is (=? {:error-code  "metabase.metabot.tools.entity-retrieval/library-search-unavailable"
+             :error-class "recoverable"}
+            (mt/user-http-request :crowberto :post 502 "testing/metabot/retrieve"
+                                  {:retriever "library"
+                                   :arguments {:user_search_prompt "Where are the orders?"}})))))
+
+(deftest metabot-retrieve-reports-failed-queries-test
+  (testing "a search that lost some of its queries is a failure, not a smaller result"
+    (mt/with-dynamic-fn-redefs [metabot.search/search (fn [_] (with-meta [] {:failed-queries ["people"]}))]
+      (is (=? {:failed-queries ["people"]
+               :output         #"(?s).*Total results: 0.*"}
+              (mt/user-http-request :crowberto :post 502 "testing/metabot/retrieve"
+                                    {:retriever "general", :arguments {:keyword_queries ["orders" "people"]}}))))))
+
+(deftest metabot-search-config-test
+  (testing "Only an admin can inspect the effective search configuration"
+    (is (= "You don't have permissions to do that."
+           (mt/user-http-request :rasta :get 403 "testing/metabot/search-config"))))
+  (doseq [[settings expected] [[{} {:vector_selection "cutoff", :vector_k nil}]
+                               [{:metabot-search-vector-selection :cutoff
+                                 :metabot-search-vector-k         20}
+                                {:vector_selection "cutoff", :vector_k nil}]
+                               [{:metabot-search-vector-selection :floor
+                                 :metabot-search-vector-k         10}
+                                {:vector_selection "floor", :vector_k 10}]
+                               [{:metabot-search-vector-selection :floor
+                                 :metabot-search-vector-k         20}
+                                {:vector_selection "floor", :vector_k 20}]]]
+    (testing (str "Capture the getter values " settings)
+      (let [get-setting (mt/original-fn #'setting/get)
+            registered? (mt/original-fn #'setting/registered?)]
+        (mt/with-dynamic-fn-redefs [setting/registered? (fn [key]
+                                                          (if (#{:metabot-search-vector-selection :metabot-search-vector-k} key)
+                                                            (contains? settings key)
+                                                            (registered? key)))
+                                    setting/get         (fn [key]
+                                                          (if (contains? settings key)
+                                                            (get settings key)
+                                                            (get-setting key)))]
+          (is (= expected
+                 (mt/user-http-request :crowberto :get 200 "testing/metabot/search-config"))))))))

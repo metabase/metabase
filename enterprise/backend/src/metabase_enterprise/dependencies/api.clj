@@ -7,6 +7,7 @@
    [metabase-enterprise.dependencies.models.dependency :as dependency]
    [metabase-enterprise.dependencies.models.dependency-status :as deps.dependency-status]
    [metabase-enterprise.dependencies.schema :as deps.schema]
+   [metabase-enterprise.dependencies.task.dependency :as task.dependency]
    [metabase-enterprise.sandbox.schema]
    [metabase.actions.schema :as actions.schema]
    [metabase.api.common :as api]
@@ -53,17 +54,16 @@
    :segment   [:name :description :created_at :creator :creator_id :table :table_id]
    :measure   [:name :description :created_at :creator :creator_id :table :table_id]
    :action    [:name :description :type :model_id :parameters :created_at :creator :creator_id :collection :collection_id]
-   :data-app  [:name :display_name :description :created_at]})
+   :data-app  [:slug :name :description :created_at]})
 
 (mr/def ::data-value
-  [:schema {::mr/deliberately-open true, :description "any column or hydrated value of a dependency-tracked entity"}
-   :any])
+  :metabase.util.malli/value)
 
 (mu/defn- format-subentity :- ::data-value
   "`entity` slimmed to the keys the response shows when it is a hydrated Collection, Dashboard, or Document."
   [entity :- ::data-value]
   (case (t2/model entity)
-    :model/Collection (select-keys entity [:id :name :authority_level :is_personal :namespace :location])
+    :model/Collection (select-keys entity [:id :name :authority_level :is_personal :namespace :location :type])
     :model/Dashboard  (select-keys entity [:id :name])
     :model/Document   (select-keys entity [:id :name])
     entity))
@@ -240,7 +240,7 @@
    :metabase.segments.schema/segment
    :metabase.measures.schema/measure
    ::actions.schema/action
-   :metabase-enterprise.data-apps.schema/data-app])
+   :metabase.data-apps.schema/data-app])
 
 (mu/defn- entity-value :- ::entity
   [entity-type :- ::deps.dependency-types/dependency-types
@@ -272,7 +272,7 @@
    :dashboard [:id :name :description :created_at :creator_id :collection_id :view_count]
    :document  [:id :name :created_at :creator_id :collection_id :view_count]
    :table     [:id :name :description :display_name :db_id :schema
-               :owner_user_id :owner_email :transform_id]
+               :owner_user_id :owner_email]
    :transform [:id :name :description :creator_id
                ;; :source has to be selected otherwise the BE won't know what DB it belongs to
                :source
@@ -282,7 +282,7 @@
    :segment   [:id :name :description :created_at :creator_id :table_id]
    :measure   [:id :name :description :created_at :creator_id :table_id]
    :action    [:id :name :description :type :model_id :parameters :created_at :creator_id :collection_id]
-   :data-app  [:id :name :display_name :description :created_at]})
+   :data-app  [:id :slug :name :description :created_at]})
 
 (mr/def ::include-archived-items
   [:enum :exclude :all :only])
@@ -389,6 +389,13 @@
          (into {} (mapcat errors-by-entity-type-and-id))
          not-empty)))
 
+(defn- hydrate-root-collections
+  "`entities` with the root collection of `collection-namespace`, hydrated once, as the `:collection` of those at the
+  root."
+  [entities collection-namespace]
+  (let [root (collection.root/hydrated-root-collection collection-namespace)]
+    (map #(collection.root/hydrate-root-collection % root) entities)))
+
 (mu/defn- hydrate-entities :- [:sequential Entity]
   "`entities` of the entity type `entity-type`, hydrated with what the dependency graph responses show."
   [entity-type :- ::deps.dependency-types/dependency-types
@@ -396,24 +403,24 @@
   (case entity-type
     :card (-> entities
               (t2/hydrate :creator :dashboard :document [:collection :is_personal])
-              (->> (map collection.root/hydrate-root-collection))
+              (hydrate-root-collections nil)
               (revisions/with-last-edit-info :card))
-    :table (t2/hydrate entities :fields :db :transform :owner)
+    :table (t2/hydrate entities :fields [:db :json_access] :transform :owner)
     :transform (-> entities
                    (t2/hydrate :creator :table-with-db-and-fields :last_run :collection :owner)
-                   (->> (map #(collection.root/hydrate-root-collection % (collection.root/hydrated-root-collection :transforms)))))
+                   (hydrate-root-collections :transforms))
     :dashboard (-> entities
                    (t2/hydrate :creator [:collection :is_personal])
-                   (->> (map collection.root/hydrate-root-collection))
+                   (hydrate-root-collections nil)
                    (revisions/with-last-edit-info :dashboard))
     :document (-> entities
                   (t2/hydrate :creator [:collection :is_personal])
-                  (->> (map collection.root/hydrate-root-collection)))
-    :sandbox (t2/hydrate entities [:table :db :fields])
+                  (hydrate-root-collections nil))
+    :sandbox (t2/hydrate entities [:table [:db :json_access] :fields])
     :snippet (-> entities
                  (t2/hydrate :creator :collection)
-                 (->> (map #(collection.root/hydrate-root-collection % (collection.root/hydrated-root-collection :snippets)))))
-    (:segment :measure) (t2/hydrate entities :creator [:table :db])
+                 (hydrate-root-collections :snippets))
+    (:segment :measure) (t2/hydrate entities :creator [:table [:db :json_access]])
     :action (->> (t2/hydrate entities :creator [:collection :is_personal])
                  (map #(collection.root/hydrate-root-collection
                         %
@@ -421,7 +428,7 @@
                          (dependencies.db/action-root-namespace (nil? (:model_id %)))))))
     ;; Like the data-app API, which gives a non-admin only an app's names.
     :data-app (cond->> entities
-                (not api/*is-superuser?*) (map #(select-keys % [:id :name :display_name])))))
+                (not api/*is-superuser?*) (map #(select-keys % [:id :slug :name])))))
 
 (mu/defn- fetch-and-hydrate-nodes :- [:map-of ::deps.schema/node Entity]
   "Fetches and hydrates entities for the given nodes.
@@ -469,12 +476,14 @@
 (api.macros/defendpoint :get "/graph" :- ::graph-response
   "This endpoint takes an :id and a supported entity :type, and returns a graph of all its upstream dependencies.
   The graph is represented by a list of :nodes and a list of :edges. Each node has an :id, :type, :data (which
-  depends on the node type), and a map of :dependent_counts per entity type. Each edge is a :model/Dependency."
+  depends on the node type), and a map of :dependent_counts per entity type. Each edge is a :model/Dependency. On a
+  node whose scheduler is disabled, the dependencies awaiting computation are computed first."
   [_route-params
    {:keys [id type]} :- [:map {:closed true}
                          [:id {:optional true} ms/PositiveInt]
                          [:type {:optional true} ::deps.dependency-types/dependency-types]]]
   (api/read-check (dependencies.db/entity type id))
+  (task.dependency/drain-unless-scheduled!)
   (let [starting-nodes [[type id]]
         upstream-graph (readable-graph-dependencies {:include-archived-items :all})
         downstream-graph (graph/cached-graph (readable-graph-dependents))
@@ -498,7 +507,7 @@
   [entity :- ::entity-node]
   (let [data (:data entity)]
     (case (:type entity)
-      (:table :data-app) (:display_name data)
+      :table             (:display_name data)
       :sandbox           nil
       (:name data))))
 
@@ -583,7 +592,9 @@
    - `query`: Search string to filter results by name or location (case-insensitive)
    - `include-personal-collections`: Include items in personal collections (default: false)
    - `sort-column`: Column to sort by - name, location, or view-count (default: name)
-   - `sort-direction`: Sort direction - asc or desc (default: asc)"
+   - `sort-direction`: Sort direction - asc or desc (default: asc)
+
+   On a node whose scheduler is disabled, the dependencies awaiting computation are computed first."
   [_route-params
    {:keys [id type dependent-types dependent-card-types broken
            query include-personal-collections sort-column sort-direction]
@@ -591,6 +602,7 @@
          sort-column :name
          sort-direction :asc}} :- dependents-args]
   (api/read-check (dependencies.db/entity type id))
+  (task.dependency/drain-unless-scheduled!)
   (let [downstream-graph (graph/cached-graph (readable-graph-dependents {:broken broken}))
         nodes (vec (-> (graph/children-of downstream-graph [[type id]])
                        (get [type id])))
@@ -654,9 +666,7 @@
   (let [types (or types (case query-type
                           :unreferenced (vec deps.dependency-types/dependency-types)
                           :breaking [:card :table]))
-        selected-types (cond->> (if (sequential? types) types [types])
-                         ;; Sandboxes have no name or location to search.
-                         query (remove #{:sandbox}))]
+        selected-types (if (sequential? types) types [types])]
     (merge (current-user-visibility nil)
            {:query-type query-type
             :entity-types selected-types
@@ -793,14 +803,11 @@
         downstream-errors (node-downstream-errors nodes-by-type)
         total (dependencies.db/dependency-item-count item-params)
         usages (node-usages downstream-graph all-ids)
-        fetch-entity (fn [entity-type entity-id]
-                       (let [fields (entity-select-fields entity-type)]
-                         (dependencies.db/entity-with-columns entity-type fields entity-id)))
+        node->entity (fetch-and-hydrate-nodes nodes-by-type)
         data (into []
-                   (keep (fn [[entity-type entity-id]]
-                           (when-let [entity (fetch-entity entity-type entity-id)]
-                             (let [hydrated (first (hydrate-entities entity-type [entity]))]
-                               (entity-value entity-type hydrated usages downstream-errors)))))
+                   (keep (fn [[entity-type :as node]]
+                           (when-let [entity (node->entity node)]
+                             (entity-value entity-type entity usages downstream-errors))))
                    all-ids)]
     {:data   data
      :offset offset
@@ -878,11 +885,19 @@
         (sort-dependents sort-column sort-direction))))
 
 (api.macros/defendpoint :get "/backfill-status" :- [:map
-                                                    [:complete :boolean]]
-  "Whether no entity awaits the computation of its dependencies, as `complete`, for superusers."
+                                                    [:complete :boolean]
+                                                    [:failed [:sequential [:map
+                                                                           [:type ::deps.dependency-types/dependency-types]
+                                                                           [:id   ms/PositiveInt]]]]]
+  "Whether no entity awaits the computation of its dependencies, as `complete`, and the entities whose dependencies
+  the job gave up computing until they change, as `failed`, for superusers. Those don't count as awaiting, so the
+  graph is only whole when `complete` is true and `failed` is empty."
   [_route-params _query-params]
   (api/check-superuser)
-  {:complete (not (deps.dependency-status/has-pending-entities?))})
+  ;; Unpaged, assuming the job gives up on few entities. Page `failed` if instances with many show up.
+  {:complete (not (deps.dependency-status/has-pending-entities?))
+   :failed   (mapv (fn [{:keys [entity_type entity_id]}] {:type entity_type :id entity_id})
+                   (dependencies.db/given-up-dependency-statuses))})
 
 (def ^{:arglists '([request respond raise])} routes
   "`/api/ee/dependencies` routes."

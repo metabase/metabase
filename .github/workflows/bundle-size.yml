@@ -7,12 +7,26 @@ name: Bundle Size
 
 on:
   workflow_call:
+    inputs:
+      runner-map:
+        description: The caller's runners map. When set, this workflow makes no runner-select request of its own.
+        required: false
+        type: string
+        default: ""
 
 concurrency:
   group: bundle-size-${{ github.workflow }}-${{ github.head_ref && github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: bundle-size.yml
+      map: ${{ inputs.runner-map }}
+
   gate:
     uses: ./.github/workflows/test.gate.yml
     with:
@@ -20,18 +34,18 @@ jobs:
 
   bundle-size-check:
     name: "Bundle size check"
-    needs: gate
+    needs: [gate, runners]
     # There is no base uberjar to compare against outside a pull request.
     if: >-
       ${{ github.event_name == 'pull_request'
       && contains(fromJSON(needs.gate.outputs.matched), 'frontend_sources') }}
     continue-on-error: true
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['bundle-size - bundle-size-check'] }}
     timeout-minutes: 20
     env:
       BUNDLE_SIZE_THRESHOLD_PERCENT: 2
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
       - uses: ./.github/actions/bundle-size-check
         id: compare
         with:

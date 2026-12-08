@@ -2,6 +2,7 @@ import type { Store } from "@reduxjs/toolkit";
 import { type ComponentProps, Fragment, createElement } from "react";
 
 import { EditUserModal } from "metabase/admin/people/containers/EditUserModal";
+import { EveryoneForcePasswordResetModal } from "metabase/admin/people/containers/ForcePasswordResetModal";
 import { NewUserModal } from "metabase/admin/people/containers/NewUserModal";
 import { UserActivationModal } from "metabase/admin/people/containers/UserActivationModal";
 import { UserPasswordResetModal } from "metabase/admin/people/containers/UserPasswordResetModal";
@@ -259,17 +260,18 @@ export const getRoutes = (
             </Route>
 
             <Route path="" lazy={peopleListing}>
-              {modalRoute("new", NewUserModal, { noWrap: true })}
+              {modalRoute("new", NewUserModal)}
+              {modalRoute("force-reset", EveryoneForcePasswordResetModal)}
               {PLUGIN_TENANTS.userStrategyRoute}
             </Route>
 
             <Route path=":userId" lazy={peopleListing}>
               <Route index element={redirect("/admin/people")} />
-              {modalRoute("edit", EditUserModal, { noWrap: true })}
-              {modalRoute("success", UserSuccessModal, { noWrap: true })}
-              {modalRoute("reset", UserPasswordResetModal, { noWrap: true })}
-              {modalRoute("deactivate", UserActivationModal, { noWrap: true })}
-              {modalRoute("reactivate", UserActivationModal, { noWrap: true })}
+              {modalRoute("edit", EditUserModal)}
+              {modalRoute("success", UserSuccessModal)}
+              {modalRoute("reset", UserPasswordResetModal)}
+              {modalRoute("deactivate", UserActivationModal)}
+              {modalRoute("reactivate", UserActivationModal)}
               {PLUGIN_ADMIN_USER_MENU_ROUTES.map((getRoutes, index) => (
                 <Fragment key={index}>{getRoutes()}</Fragment>
               ))}
@@ -415,7 +417,17 @@ export const getRoutes = (
             <Route
               path="security-center"
               lazy={PLUGIN_SECURITY_CENTER.securityCenterPage}
-            />
+            >
+              <Route index element={redirect("advisories")} />
+              <Route
+                path="advisories"
+                lazy={PLUGIN_SECURITY_CENTER.securityCenterAdvisoriesPage}
+              />
+              <Route
+                path="health-checks"
+                lazy={PLUGIN_SECURITY_CENTER.securityCenterHealthChecksPage}
+              />
+            </Route>
           </Route>
         )}
 

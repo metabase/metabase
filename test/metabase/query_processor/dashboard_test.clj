@@ -33,11 +33,15 @@
                             (qp/process-query (assoc query :info info))))
            options)))
 
-(defn- resolve-params-for-query [dashboard-id card-id dashcard-id params]
-  (#'qp.dashboard/resolve-params-for-query (t2/select-one :model/Dashboard :id dashboard-id)
-                                           (t2/select-one :model/DashboardCard :id dashcard-id)
-                                           card-id
-                                           params))
+(defn- resolve-params-for-query
+  ([dashboard-id card-id dashcard-id params]
+   (resolve-params-for-query dashboard-id card-id dashcard-id params true))
+  ([dashboard-id card-id dashcard-id params save-last-used?]
+   (#'qp.dashboard/resolve-params-for-query (t2/select-one :model/Dashboard :id dashboard-id)
+                                            (t2/select-one :model/DashboardCard :id dashcard-id)
+                                            card-id
+                                            params
+                                            save-last-used?)))
 
 (defn- count-of-orders-by-created-at-query []
   (let [mp         (mt/metadata-provider)
@@ -48,7 +52,7 @@
         (lib/breakout (lib/with-temporal-bucket created-at :month)))))
 
 (defn- set-default-metric-dimension! [metric-id display-name]
-  (metrics/sync-dimensions! :metadata/metric metric-id)
+  (metrics/sync-dimensions! :metadata/metric [metric-id])
   (let [metric    (t2/select-one :model/Card :id metric-id)
         dimension (some #(when (= display-name (:display-name %)) %) (:dimensions metric))
         dimensions (mapv #(if (= (:id dimension) (:id %))
@@ -57,7 +61,7 @@
                          (:dimensions metric))]
     (is (some? dimension) (str "Missing metric dimension " display-name))
     (when dimension
-      (t2/update! :model/Card metric-id {:dimensions dimensions}))))
+      (t2/update! :model/Card :id metric-id {:dimensions dimensions}))))
 
 (defn- default-metric-dimension [metric]
   (let [provider (lib-metric/metadata-provider)]
@@ -110,6 +114,20 @@
             (testing "known ids are still stored"
               (reset! stored [])
               (resolve-params-for-query dashboard-id card-id dashcard-id [{:id "_PRICE_", :value 4}])
+              (is (= ["_PRICE_"] (map :id @stored))))))))))
+
+(deftest save-last-used-parameters-opt-out-test
+  (testing "parameters resolved with saving off still resolve, and aren't stored as the user's last-used values"
+    (api.dashboard-test/with-chain-filter-fixtures [{{dashboard-id :id} :dashboard
+                                                     {card-id :id}      :card
+                                                     {dashcard-id :id}  :dashcard}]
+      (let [stored  (atom [])
+            resolve #(resolve-params-for-query dashboard-id card-id dashcard-id [{:id "_PRICE_", :value 4}] %)]
+        (mt/with-dynamic-fn-redefs [user-parameter-value/store! (fn [_user-id _dashboard-id params]
+                                                                  (swap! stored into params))]
+          (mt/with-current-user (mt/user->id :rasta)
+            (is (= (resolve true) (resolve false)))
+            (testing "only the resolution with saving on stored its value"
               (is (= ["_PRICE_"] (map :id @stored))))))))))
 
 (deftest ^:parallel resolve-parameters-validation-test-2
@@ -202,7 +220,7 @@
                 dimensions (mapv #(cond-> %
                                     (:default %) (dissoc :sources))
                                  (:dimensions metric))]
-            (t2/update! :model/Card metric-id {:dimensions dimensions}))
+            (t2/update! :model/Card :id metric-id {:dimensions dimensions}))
           (testing "missing dimension sources are derived from the mapping"
             (let [metric    (t2/select-one :model/Card :id metric-id)
                   dimension (mt/as-admin (default-metric-dimension metric))]
@@ -219,7 +237,7 @@
                                     (:default %)
                                     (assoc :sources [{:type :field, :field-id (mt/id :orders :tax)}]))
                                  (:dimensions metric))]
-            (t2/update! :model/Card metric-id {:dimensions dimensions}))
+            (t2/update! :model/Card :id metric-id {:dimensions dimensions}))
           (testing "a curated default hidden from the current user is ignored"
             (mt/with-temp-vals-in-db :model/Field (mt/id :orders :product_id) {:visibility_type :sensitive}
               (mt/with-test-user :rasta
@@ -255,7 +273,7 @@
                 dimensions (mapv #(cond-> %
                                     (:default %) (assoc :status :status/orphaned))
                                  (:dimensions metric))]
-            (t2/update! :model/Card metric-id {:dimensions dimensions}))
+            (t2/update! :model/Card :id metric-id {:dimensions dimensions}))
           (testing "an orphaned curated default falls back to the saved breakout"
             (let [result (run-query-for-dashcard dashboard-id metric-id dashcard-id)]
               (is (= "CREATED_AT" (-> result mt/cols first :name))))))))))
@@ -300,7 +318,7 @@
                                        :name         "filter"
                                        :display-name "Filter"
                                        :type         :dimension
-                                       :dimension    [:field (mt/id :products :category) nil]
+                                       :field-id     (mt/id :products :category)
                                        :widget-type  :category
                                        :default      ["Gizmo" "Gadget"]
                                        :required     false}}}}}
@@ -480,7 +498,7 @@
                                                            :name         "cat"
                                                            :display-name "Cat"
                                                            :type         :dimension
-                                                           :dimension    [:field (mt/id :products :category) nil]
+                                                           :field-id     (mt/id :products :category)
                                                            :widget-type  :string/=
                                                            :default      nil}}})]
         (mt/with-native-query-testing-context query
@@ -529,7 +547,7 @@
                                                            :name         "cat"
                                                            :display-name "Cat"
                                                            :type         :dimension
-                                                           :dimension    [:field (mt/id :products :category) nil]
+                                                           :field-id     (mt/id :products :category)
                                                            :widget-type  :string/=
                                                            :default      ["Gizmo"]}}})]
         (mt/with-native-query-testing-context query
@@ -626,7 +644,7 @@
                                                                  :template-tags {}})}
                      :model/DashboardCard {dashcard-id :id} {:card_id card-id
                                                              :dashboard_id dashboard-id}]
-        (let [original-last-viewed-at (t2/select-one-fn :last_viewed_at :model/Dashboard dashboard-id)]
+        (let [original-last-viewed-at (t2/select-one-fn :last_viewed_at :model/Dashboard :id dashboard-id)]
           (mt/with-temporary-setting-values [synchronous-batch-updates true]
             (run-query-for-dashcard dashboard-id card-id dashcard-id)
             (is (not= original-last-viewed-at (t2/select-one-fn :last_viewed_at :model/Dashboard :id dashboard-id)))))))))
@@ -687,7 +705,7 @@
   (testing "param mapped to a native model is ignored, but applied to a sibling MBQL card (#44288)"
     (mt/dataset test-data
       (let [mp         (mt/metadata-provider)
-            cat-target [:dimension (lib.convert/->legacy-MBQL
+            cat-target [:dimension (lib.convert/->legacy-MBQL-ref
                                     (lib/ref (lib.metadata/field mp (mt/id :products :category))))]]
         (mt/with-temp
           [:model/Card {mbql-card-id :id} {:dataset_query (lib/query mp (lib.metadata/table mp (mt/id :products)))}
@@ -766,7 +784,7 @@
                          cnt (first (filter #(= (:name %) "count") (lib/visible-columns q1)))
                          q2  (lib/expression q1 "5xCount" (lib/* 5 cnt))]
                      (lib/with-fields q2 [(lib/expression-ref q2 "5xCount")]))
-            cc-ref (lib.convert/->legacy-MBQL (lib/expression-ref query "5xCount"))]
+            cc-ref (lib.convert/->legacy-MBQL-ref (lib/expression-ref query "5xCount"))]
         (mt/with-temp
           [:model/Card {card-id :id}
            {:dataset_query query}
@@ -798,7 +816,7 @@
           :card_id            nested-id
           :parameter_mappings [{:parameter_id "_ID_"
                                 :card_id      nested-id
-                                :target       [:dimension (lib.convert/->legacy-MBQL
+                                :target       [:dimension (lib.convert/->legacy-MBQL-ref
                                                            (lib/ref (lib.metadata/field (mt/metadata-provider) (mt/id :products :id))))]}]}]
         (is (= 1
                (count (mt/rows (run-query-for-dashcard dashboard-id nested-id dashcard-id

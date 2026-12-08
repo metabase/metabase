@@ -1262,6 +1262,10 @@
   "Dynamically generated dataset with 60 checkins spaced 24 hours apart, from 30 days ago to 29 days in the future."
   (dataset-def-with-timestamps (* 24 (u/minutes->seconds 60)) 60))
 
+(def ^:private checkins:1-per-10-days
+  "Dynamically generated dataset with 240 checkins spaced 10 days apart, from 1200 days ago to 1190 days in the future."
+  (dataset-def-with-timestamps (* 10 24 (u/minutes->seconds 60)) 240))
+
 (defn- checkins-db-is-old?
   "Determine whether we need to recreate one of the dynamically-generated datasets above, if the data has grown a little
   stale."
@@ -1408,6 +1412,31 @@
           (is (= 7
                  (ffirst
                   (mt/formatted-rows [int] (qp/process-query query))))))))))
+
+(deftest ^:parallel relative-time-interval-per-unit-test
+  (mt/test-drivers
+    (mt/normal-drivers-with-feature :date-arithmetics :test/dynamic-dataset-loading)
+    (testing "\"Previous/Next 1 unit, starting 1 unit ago/from now\" returns the rows of the bucket 2 units away"
+      (let [check-units (fn [units]
+                          (doseq [unit units
+                                  n    [-1 1]]
+                            (testing (format "%s %s" n unit)
+                              (let [timestamp [:field (mt/id :checkins :timestamp) nil]
+                                    ;; Count, first and last timestamp: windows of the same size can have the same count.
+                                    summary   (fn [filter-clause]
+                                                (mt/first-row
+                                                 (mt/run-mbql-query checkins
+                                                   {:aggregation [[:count] [:min timestamp] [:max timestamp]]
+                                                    :filter      filter-clause})))
+                                    expected  (summary [:= (assoc timestamp 2 {:temporal-unit unit})
+                                                        [:relative-datetime (* 2 n) unit]])]
+                                (is (pos? (first expected)))
+                                (is (= expected
+                                       (summary [:relative-time-interval timestamp n unit n unit])))))))]
+        (mt/dataset checkins:1-per-day:60
+          (check-units [:day :week]))
+        (mt/dataset checkins:1-per-10-days
+          (check-units [:month :quarter :year]))))))
 
 ;; Make sure that when referencing the same field multiple times with different units we return the one that actually
 ;; reflects the units the results are in. eg when we breakout by one unit and filter by another, make sure the results
@@ -1589,61 +1618,60 @@
                   str/split-lines))))))
 
 (deftest ^:parallel native-query-datetime-filter-test
-  (testing "Field Filters with datetime values should behave like gui questions (#33492)"
-    (are [native-type native-value mbql-filter expected-row-count]
-         (let [mbql-rows (-> (mt/mbql-query orders {:fields [$created_at]
-                                                    :filter mbql-filter
-                                                    :order-by [[:asc $created_at]]})
-                             qp/process-query
-                             mt/rows)
-               native-rows (-> (mt/native-query {:query (str "SELECT created_at "
-                                                             "FROM orders "
-                                                             "WHERE {{date}} "
-                                                             "ORDER BY created_at")
-                                                 :template-tags {"date"
-                                                                 {:name "date"
-                                                                  :display-name "Date"
-                                                                  :type :dimension
-                                                                  :widget-type native-type
-                                                                  :dimension (mt/$ids !minute.orders.created_at)}}
-                                                 :parameters [{:type native-type
-                                                               :name "date"
-                                                               :target [:dimension [:template-tag "date"]]
-                                                               :value native-value}]})
-                               qp/process-query
-                               mt/rows)]
-           (is (= expected-row-count (count native-rows)))
-           (is (= mbql-rows native-rows)))
+  (mt/test-drivers (mt/normal-drivers-with-feature :native-parameters)
+    (testing "Field Filters with datetime values should behave like gui questions (#33492)"
+      (are [native-type native-value mbql-filter expected-row-count]
+           (let [mbql-count   (->> (mt/mbql-query orders {:aggregation [[:count]]
+                                                          :filter      mbql-filter})
+                                   qp/process-query
+                                   (mt/formatted-rows [int]))
+                 native-count (->> {:database   (mt/id)
+                                    :type       :native
+                                    :native     (assoc (mt/count-with-field-filter-query driver/*driver* :orders :created_at)
+                                                       :template-tags {"created_at"
+                                                                       {:name         "created_at"
+                                                                        :display-name "Created At"
+                                                                        :type         :dimension
+                                                                        :widget-type  native-type
+                                                                        :field-id     (mt/id :orders :created_at)}})
+                                    :parameters [{:type   native-type
+                                                  :name   "created_at"
+                                                  :target [:dimension [:template-tag "created_at"]]
+                                                  :value  native-value}]}
+                                   qp/process-query
+                                   (mt/formatted-rows [int]))]
+             (is (= [[expected-row-count]] native-count))
+             (is (= mbql-count native-count)))
 
-      :date/range
-      "2020-03-04~2020-03-04"
-      [:between !day.created_at "2020-03-04" "2020-03-04"]
-      13
+        :date/range
+        "2020-03-04~2020-03-04"
+        [:between !day.created_at "2020-03-04" "2020-03-04"]
+        13
 
-      :date/range
-      "2020-03-04T07:19:00~2020-03-04T07:20:00"
-      [:between !minute.created_at "2020-03-04T07:19:00" "2020-03-04T07:20:00"]
-      2
+        :date/range
+        "2020-03-04T07:19:00~2020-03-04T07:20:00"
+        [:between !minute.created_at "2020-03-04T07:19:00" "2020-03-04T07:20:00"]
+        2
 
-      :date/all-options
-      "2020-03-04~2020-03-04"
-      [:between !day.created_at "2020-03-04" "2020-03-04"]
-      13
+        :date/all-options
+        "2020-03-04~2020-03-04"
+        [:between !day.created_at "2020-03-04" "2020-03-04"]
+        13
 
-      :date/all-options
-      "2020-03-04T07:19:00~2020-03-04T07:20:00"
-      [:between !minute.created_at "2020-03-04T07:19:00" "2020-03-04T07:20:00"]
-      2
+        :date/all-options
+        "2020-03-04T07:19:00~2020-03-04T07:20:00"
+        [:between !minute.created_at "2020-03-04T07:19:00" "2020-03-04T07:20:00"]
+        2
 
-      :date/single
-      "2020-03-04"
-      [:= !day.created_at "2020-03-04"]
-      13
+        :date/single
+        "2020-03-04"
+        [:= !day.created_at "2020-03-04"]
+        13
 
-      :date/single
-      "2020-03-04T07:20:00"
-      [:= !minute.created_at "2020-03-04T07:20"]
-      2)))
+        :date/single
+        "2020-03-04T07:20:00"
+        [:= !minute.created_at "2020-03-04T07:20"]
+        2))))
 
 (deftest field-filter-start-of-week-test
   (testing "Field Filters with relative date ranges should respect the custom start of week setting (#14294)"
@@ -1658,7 +1686,7 @@
                                                      :display-name "Date Range"
                                                      :type :dimension
                                                      :widget-type :date/all-options
-                                                     :dimension (mt/$ids $checkins.timestamp)}}
+                                                     :field-id  (mt/$ids %checkins.timestamp)}}
                                     :parameters [{:type :date/range
                                                   :name "created_at"
                                                   :target [:dimension [:template-tag "date_range"]]

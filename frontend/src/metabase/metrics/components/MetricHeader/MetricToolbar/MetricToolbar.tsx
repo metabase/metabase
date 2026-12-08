@@ -7,18 +7,21 @@ import {
   useListBookmarksQuery,
   useListNotificationsQuery,
 } from "metabase/api";
+import { isLibraryRootOrSubCollection } from "metabase/common/collections/utils";
 import { AddToDashSelectDashModal } from "metabase/common/components/Pickers/AddToDashSelectDashModal";
 import { MoreMenuButton } from "metabase/common/data-studio/components/MoreMenuButton";
 import { canAccessDataStudio as canAccessDataStudioSelector } from "metabase/common/data-studio/selectors";
 import type { MetricUrls } from "metabase/common/metrics/types";
 import { canManageSubscriptions as canManageSubscriptionsSelector } from "metabase/current-user";
-import { useMetadataProvider } from "metabase/metadata-store";
+import {
+  useMetadataProvider,
+  useQuestionFromCard,
+} from "metabase/metadata-store";
 import { QuestionAlertListModal } from "metabase/notifications/modals/QuestionAlertListModal";
 import {
   PLUGIN_AUDIT,
   PLUGIN_CACHING,
-  PLUGIN_LIBRARY,
-  PLUGIN_MODERATION,
+  PLUGIN_CONTENT_VERIFICATION,
 } from "metabase/plugins";
 import { ArchiveCardModal } from "metabase/questions/components/ArchiveCardModal";
 import { CardCopyModal } from "metabase/questions/components/CardCopyModal";
@@ -29,7 +32,6 @@ import { useNavigate } from "metabase/router";
 import { Icon, Menu } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import * as Lib from "metabase-lib";
-import Question from "metabase-lib/v1/Question";
 import type { Card } from "metabase-types/api";
 
 type MetricModalType =
@@ -84,6 +86,7 @@ function MetricToolbarButtons({
   onOpenModal,
 }: MetricToolbarButtonsProps) {
   const metadataProvider = useMetadataProvider(card.dataset_query.database);
+  const question = useQuestionFromCard(card);
   const canManageSubscriptions = useSelector(canManageSubscriptionsSelector);
   const { data: bookmarks = [] } = useListBookmarksQuery();
   const { data: questionNotifications, isLoading: isNotificationsLoading } =
@@ -93,7 +96,8 @@ function MetricToolbarButtons({
     });
   const [createBookmark] = useCreateBookmarkMutation();
   const [deleteBookmark] = useDeleteBookmarkMutation();
-  const moderationMenuItems = PLUGIN_MODERATION.useCardMenuItems(card);
+  const moderationMenuItems =
+    PLUGIN_CONTENT_VERIFICATION.useCardMenuItems(card);
   const query = Lib.fromJsQuery(metadataProvider, card.dataset_query);
   const queryInfo = Lib.queryDisplayInfo(query);
 
@@ -107,13 +111,13 @@ function MetricToolbarButtons({
 
   const showDataStudioLink =
     showDataStudioLinkProp &&
-    PLUGIN_LIBRARY.isLibraryCollectionType(card.collection?.type) &&
+    isLibraryRootOrSubCollection({ type: card.collection?.type }) &&
     canAccessDataStudio;
 
   const isCacheableQuestion =
     card.can_write &&
     PLUGIN_CACHING.isGranularCachingEnabled() &&
-    PLUGIN_CACHING.hasQuestionCacheSection(new Question(card));
+    PLUGIN_CACHING.hasQuestionCacheSection(question);
 
   return (
     <Menu>
@@ -226,6 +230,7 @@ interface MetricModalProps {
 
 function MetricModal({ card, urls, modalType, onClose }: MetricModalProps) {
   const navigate = useNavigate();
+  const question = useQuestionFromCard(card);
 
   const handleCopy = (newCard: Card) => {
     navigate(urls.about(newCard.id));
@@ -249,12 +254,7 @@ function MetricModal({ card, urls, modalType, onClose }: MetricModalProps) {
         />
       );
     case "alert":
-      return (
-        <QuestionAlertListModal
-          question={new Question(card)}
-          onClose={onClose}
-        />
-      );
+      return <QuestionAlertListModal question={question} onClose={onClose} />;
     case "caching":
       return (
         <PLUGIN_CACHING.MetricCachingModal

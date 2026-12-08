@@ -80,13 +80,13 @@
       ;; Another field review.email => you set it up so that it's a FK to user.email
       ;; And the desired behavior is you can search for review.email, where the query
       ;; should query for email from user.email
-      (t2/update! :model/Field (mt/id :categories :name) {:semantic_type :type/PK})
-      (t2/update! :model/Field (mt/id :users :name) {:semantic_type      :type/FK
-                                                     :has_field_values   "search"
-                                                     :fk_target_field_id (mt/id :categories :name)})
+      (t2/update! :model/Field :id (mt/id :categories :name) {:semantic_type :type/PK})
+      (t2/update! :model/Field :id (mt/id :users :name) {:semantic_type      :type/FK
+                                                         :has_field_values   "search"
+                                                         :fk_target_field_id (mt/id :categories :name)})
       (is (= [["African"]]
-             (parameters.field/search-values (t2/select-one :model/Field (mt/id :users :name))
-                                             (t2/select-one :model/Field (mt/id :users :name))
+             (parameters.field/search-values (t2/select-one :model/Field :id (mt/id :users :name))
+                                             (t2/select-one :model/Field :id (mt/id :users :name))
                                              "African"
                                              nil))))))
 
@@ -106,3 +106,16 @@
                                        {:query/query-canceled? true})))))
       (is (= [:error]
              (search (ex-info "Error executing query: Code: 47. DB::Exception: Identifier cannot be resolved" {})))))))
+
+(deftest search-values-from-field-id-reports-more-values-at-cap-test
+  (mt/test-driver :h2
+    (testing "fetch without query that fills field-search cap reports more values (#76143)"
+      (mt/with-test-user :rasta
+        (let [{:keys [values has_more_values]} (parameters.field/search-values-from-field-id (mt/id :people :name) nil)]
+          (is (= 1000 (count values)))
+          (is (true? has_more_values)))))
+    (testing "fetch without query below field-search cap reports no more values"
+      (mt/with-test-user :rasta
+        (let [{:keys [values has_more_values]} (parameters.field/search-values-from-field-id (mt/id :categories :name) nil)]
+          (is (< (count values) 1000))
+          (is (false? has_more_values)))))))

@@ -12,6 +12,7 @@
 .DS_Store
 .\#*
 .cpcache
+.eastwood
 .bot
 .idea/
 .nrepl-port
@@ -68,9 +69,8 @@ cypress.env.json
 
 /lein-plugins/*/target
 /local
+/locales/metabase-i18n/
 /locales/metabase-*.pot
-# Pseudo-locale generated at build time
-/locales/en-ZZ.po
 /logs
 /modules/drivers/*/resources/namespaces.edn
 /modules/drivers/*/target
@@ -217,3 +217,11 @@ dependency-graph.json
 
 # mage modules-tree --html output
 /modules.html
+
+# @metabase/ui package build output
+/frontend/ui-package/dist/
+/frontend/ui-package/.pack/
+/frontend/ui-package/LICENSE.txt
+/frontend/ui-package/smoke-app/dist/
+/frontend/ui-package/smoke-app/test-results/
+/frontend/ui-package/smoke-app/playwright-report/

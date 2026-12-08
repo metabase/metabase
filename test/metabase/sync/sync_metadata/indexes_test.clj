@@ -20,8 +20,8 @@
                                          [{:field-name "indexed" :indexed? true :base-type :type/Integer}
                                           {:field-name "not-indexed" :indexed? false :base-type :type/Integer}]
                                          [[1 2]]]])
-      (is (true? (t2/select-one-fn :database_indexed :model/Field (mt/id :table :indexed))))
-      (is (not= true (t2/select-one-fn :database_indexed :model/Field (mt/id :table :not-indexed)))))))
+      (is (true? (t2/select-one-fn :database_indexed :model/Field :id (mt/id :table :indexed))))
+      (is (not= true (t2/select-one-fn :database_indexed :model/Field :id (mt/id :table :not-indexed)))))))
 
 (deftest sync-composite-indexed-columns-test
   (mt/test-drivers
@@ -34,8 +34,8 @@
         (jdbc/execute! (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))
                        (sql.tx/create-index-sql driver/*driver* "table" ["first" "second"]))
         (sync/sync-database! (mt/id))
-        (is (true? (t2/select-one-fn :database_indexed :model/Field (mt/id :table :first))))
-        (is (not= true (t2/select-one-fn :database_indexed :model/Field (mt/id :table :second))))))))
+        (is (true? (t2/select-one-fn :database_indexed :model/Field :id (mt/id :table :first))))
+        (is (not= true (t2/select-one-fn :database_indexed :model/Field :id (mt/id :table :second))))))))
 
 (driver/register! ::not-support-index-test :abstract? true)
 
@@ -44,7 +44,8 @@
     (mt/with-temp [:model/Database db    {:engine ::not-support-index-test}
                    :model/Table    table {:db_id (:id db)}]
       (is (= @#'sync.indexes/empty-stats (sync.indexes/maybe-sync-indexes! (driver.u/lib-database (:id db)))))
-      (is (= @#'sync.indexes/empty-stats (sync.indexes/maybe-sync-indexes-for-table! (driver.u/lib-database (:id db)) table))))))
+      (is (= @#'sync.indexes/empty-stats
+             (sync.indexes/maybe-sync-indexes-for-table! (driver.u/lib-database (:id db)) table (constantly nil)))))))
 
 (deftest all-indexes->fields-ids-many-indexes-test
   (testing "no exception is thrown when there are very many indexes"
@@ -85,8 +86,7 @@
           (doseq [field ["first" "second" "third"]
                   :let [sql (sql.tx/create-index-sql driver/*driver* "first_table" [field])]]
             (jdbc/execute! (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider))) sql))
-          (binding [sync.indexes/*update-partition-size* 2]
-            (#'sync.indexes/sync-all-indexes! (lib.metadata/database (mt/metadata-provider))))
+          (#'sync.indexes/sync-all-indexes! (lib.metadata/database (mt/metadata-provider)))
           (is (every? :database_indexed
                       (t2/select :model/Field
                                  {:where [:in :table_id (t2/select-fn-vec :id :model/Table :db_id (mt/id))]}))))
@@ -95,8 +95,7 @@
                   :let [sql (format "DROP INDEX %s;" (sql.u/quote-name
                                                       driver/*driver* :index (str "idx_first_table_" field)))]]
             (jdbc/execute! (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider))) sql))
-          (binding [sync.indexes/*update-partition-size* 2]
-            (#'sync.indexes/sync-all-indexes! (lib.metadata/database (mt/metadata-provider))))
+          (#'sync.indexes/sync-all-indexes! (lib.metadata/database (mt/metadata-provider)))
           (is (every? (complement :database_indexed)
                       (t2/select :model/Field
                                  {:where [:and

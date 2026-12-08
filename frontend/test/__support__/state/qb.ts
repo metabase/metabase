@@ -13,6 +13,7 @@ export const createMockQueryBuilderUIControlsState = (
   isShowingNewbModal: false,
   isRunning: false,
   isShowingSummarySidebar: false,
+  summaryGeneratedExpressions: [],
   isShowingChartTypeSidebar: false,
   isShowingChartSettingsSidebar: false,
   isShowingQuestionDetailsSidebar: false,
@@ -53,6 +54,8 @@ export const createMockQueryBuilderState = (
   opts?: Partial<QueryBuilderState>,
 ): QueryBuilderState => ({
   uiControls: createMockQueryBuilderUIControlsState(),
+  pendingMetabotCard: null,
+  metabotCardBaselines: [],
   loadingControls: {
     showLoadCompleteFavicon: false,
     documentTitle: "",

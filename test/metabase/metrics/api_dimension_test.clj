@@ -55,7 +55,7 @@
                                        :database_id   (mt/id)
                                        :table_id      (mt/id :venues)
                                        :dataset_query (metric-query)}]
-      (metrics/sync-dimensions! :metadata/metric (:id metric))
+      (metrics/sync-dimensions! :metadata/metric [(:id metric)])
       (let [hydrated-metric (t2/select-one :model/Card :id (:id metric))
             dim-id          (get-dimension-id hydrated-metric "PRICE")]
         (is (some? dim-id) "PRICE dimension should exist")
@@ -78,7 +78,7 @@
                                        :database_id   (mt/id)
                                        :table_id      (mt/id :venues)
                                        :dataset_query (metric-query)}]
-      (metrics/sync-dimensions! :metadata/metric (:id metric))
+      (metrics/sync-dimensions! :metadata/metric [(:id metric)])
       (let [response (mt/user-http-request :rasta :get 400
                                            (str "metric/" (:id metric) "/dimension/" fake-dimension-id "/values"))]
         (is (re-find #"Dimension not found" response))))))
@@ -94,7 +94,7 @@
                                        :database_id   (mt/id)
                                        :table_id      (mt/id :venues)
                                        :dataset_query (metric-query)}]
-      (metrics/sync-dimensions! :metadata/metric (:id metric))
+      (metrics/sync-dimensions! :metadata/metric [(:id metric)])
       (let [hydrated-metric (t2/select-one :model/Card :id (:id metric))
             dim-id          (get-dimension-id hydrated-metric "NAME")]
         (is (some? dim-id) "NAME dimension should exist")
@@ -117,7 +117,7 @@
                                        :database_id   (mt/id)
                                        :table_id      (mt/id :venues)
                                        :dataset_query (metric-query)}]
-      (metrics/sync-dimensions! :metadata/metric (:id metric))
+      (metrics/sync-dimensions! :metadata/metric [(:id metric)])
       (let [response (mt/user-http-request :rasta :get 400
                                            (str "metric/" (:id metric) "/dimension/" fake-dimension-id "/search")
                                            :query "test")]
@@ -134,7 +134,7 @@
                                        :database_id   (mt/id)
                                        :table_id      (mt/id :venues)
                                        :dataset_query (metric-query)}]
-      (metrics/sync-dimensions! :metadata/metric (:id metric))
+      (metrics/sync-dimensions! :metadata/metric [(:id metric)])
       (let [hydrated-metric (t2/select-one :model/Card :id (:id metric))
             dim-id          (get-dimension-id hydrated-metric "PRICE")]
         (is (some? dim-id) "PRICE dimension should exist")
@@ -157,7 +157,7 @@
                                        :database_id   (mt/id)
                                        :table_id      (mt/id :venues)
                                        :dataset_query (metric-query)}]
-      (metrics/sync-dimensions! :metadata/metric (:id metric))
+      (metrics/sync-dimensions! :metadata/metric [(:id metric)])
       (let [response (mt/user-http-request :rasta :get 400
                                            (str "metric/" (:id metric) "/dimension/" fake-dimension-id "/remapping")
                                            :value "1")]
@@ -170,7 +170,7 @@
                                        :database_id   (mt/id)
                                        :table_id      (mt/id :venues)
                                        :dataset_query (metric-query)}]
-      (metrics/sync-dimensions! :metadata/metric (:id metric))
+      (metrics/sync-dimensions! :metadata/metric [(:id metric)])
       (let [hydrated-metric (t2/select-one :model/Card :id (:id metric))
             dim-id          (get-dimension-id hydrated-metric "PRICE")]
         (is (some? dim-id) "PRICE dimension should exist")
@@ -235,7 +235,7 @@
                                        :database_id   (mt/id)
                                        :table_id      (mt/id :venues)
                                        :dataset_query (metric-query)}]
-     (metrics/sync-dimensions! :metadata/metric (:id metric#))
+     (metrics/sync-dimensions! :metadata/metric [(:id metric#)])
      (let [~binding metric#]
        ~@body)))
 
@@ -274,7 +274,7 @@
                                (assoc-in % [:target 2] (mt/id :users :name))
                                %)
                             dimension_mappings)]
-        (t2/update! :model/Card (:id metric) {:dimension_mappings mappings})
+        (t2/update! :model/Card :id (:id metric) {:dimension_mappings mappings})
         (let [response (mt/user-http-request :crowberto :get 200
                                              (str "metric/" (:id metric) "/dimension"))]
           (is (not (some #(= orphan-id (:id %)) (:added response)))))
@@ -343,6 +343,72 @@
           (is (= [default-id] (mapv :id (filter :default resp)))
               "the existing default is preserved"))))))
 
+(defn- do-with-removed-model-expression-dimension!
+  "Create a metric on a model with the custom column \"Is Cheap\", remove that column's dimension so it becomes
+   addable, and call `f` with the metric's id and the addable entry from GET."
+  [f]
+  (let [mp    (mt/metadata-provider)
+        price (lib.metadata/field mp (mt/id :venues :price))
+        query (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                  (lib/expression "Is Cheap" (lib/case [[(lib/< price 2) true]] false)))]
+    (mt/with-temp [:model/Card model  {:name          "Venues Model"
+                                       :type          :model
+                                       :database_id   (mt/id)
+                                       :table_id      (mt/id :venues)
+                                       :dataset_query query}
+                   :model/Card metric {:name          "Model Metric"
+                                       :type          :metric
+                                       :database_id   (mt/id)
+                                       :table_id      (mt/id :venues)
+                                       :dataset_query (-> (lib/query mp (lib.metadata/card mp (:id model)))
+                                                          (lib/aggregate (lib/count)))}]
+      (metrics/sync-dimensions! :metadata/metric [(:id metric)])
+      (mt/user-http-request :crowberto :post 200 (str "metric/" (:id metric) "/dimension/remove")
+                            {:dimension_ids [(get-dimension-id (t2/select-one :model/Card :id (:id metric))
+                                                               "Is Cheap")]})
+      (let [addable (->> (mt/user-http-request :crowberto :get 200 (str "metric/" (:id metric) "/dimension")
+                                               :with-addable true)
+                         :addable
+                         (mapcat :dimensions)
+                         (m/find-first #(= "Is Cheap" (:name %))))]
+        (is (some? addable))
+        (when (some? addable)
+          (f (:id metric) addable))))))
+
+(defn- add-dimensions! [metric-id status dimensions]
+  (mt/user-http-request :crowberto :post status (str "metric/" metric-id "/dimension/add") {:dimensions dimensions}))
+
+(defn- added-dimensions-named [dimension-name dimensions]
+  (filter #(= dimension-name (:name %)) dimensions))
+
+(deftest add-model-expression-dimension-echoed-from-addable-test
+  (testing "POST /api/metric/:id/dimension/add accepts an addable model custom column (#85634)"
+    (do-with-removed-model-expression-dimension!
+     (fn [metric-id addable]
+       (is (= ["field" {} "Is Cheap"] (:mapping_target addable))
+           "the addable mapping target is the type-less target key")
+       (is (=? [{:id (:id addable)
+                 :name "Is Cheap"
+                 :effective_type "type/Boolean"}]
+               (added-dimensions-named "Is Cheap" (add-dimensions! metric-id 200 [addable]))))))))
+
+(deftest add-model-expression-dimension-with-typed-target-test
+  (testing "POST /api/metric/:id/dimension/add still accepts a full field ref carrying type options"
+    (do-with-removed-model-expression-dimension!
+     (fn [metric-id addable]
+       (let [typed (assoc addable :mapping_target ["field"
+                                                   {:base-type "type/Boolean" :effective-type "type/Boolean"}
+                                                   "Is Cheap"])]
+         (is (=? [{:id (:id addable)
+                   :name "Is Cheap"}]
+                 (added-dimensions-named "Is Cheap" (add-dimensions! metric-id 200 [typed])))))))))
+
+(deftest add-dimension-rejects-non-field-target-test
+  (testing "POST /api/metric/:id/dimension/add rejects a mapping target that isn't a :field target key"
+    (do-with-removed-model-expression-dimension!
+     (fn [metric-id addable]
+       (add-dimensions! metric-id 400 [(assoc addable :mapping_target ["expression" {} "Is Cheap"])])))))
+
 (deftest add-dimension-validation-test
   (testing "POST /api/metric/:id/dimension/add validates names and descriptions"
     (with-seeded-metric [metric]
@@ -368,7 +434,7 @@
                                            :database_id   (mt/id)
                                            :table_id      (mt/id :orders)
                                            :dataset_query (orders-metric-query)}]
-          (metrics/sync-dimensions! :metadata/metric (:id metric))
+          (metrics/sync-dimensions! :metadata/metric [(:id metric)])
           (let [response (mt/user-http-request :crowberto :get 200
                                                (str "metric/" (:id metric) "/dimension")
                                                :with-addable true)
@@ -418,7 +484,7 @@
                                        :database_id   (mt/id)
                                        :table_id      (mt/id :orders)
                                        :dataset_query (orders-metric-query)}]
-      (metrics/sync-dimensions! :metadata/metric (:id metric))
+      (metrics/sync-dimensions! :metadata/metric [(:id metric)])
       (let [created-at-id (get-dimension-id (t2/select-one :model/Card :id (:id metric)) "CREATED_AT")
             path          (str "metric/" (:id metric) "/dimension/" created-at-id)
             topics        (atom [])
@@ -451,7 +517,7 @@
                                        :database_id   (mt/id)
                                        :table_id      (mt/id :orders)
                                        :dataset_query (orders-metric-query)}]
-      (metrics/sync-dimensions! :metadata/metric (:id metric))
+      (metrics/sync-dimensions! :metadata/metric [(:id metric)])
       (let [created-at-id (get-dimension-id (t2/select-one :model/Card :id (:id metric)) "CREATED_AT")
             path          (str "metric/" (:id metric) "/dimension/" created-at-id)]
         (doseq [unit ["default" "millisecond" "not-a-unit"]]
@@ -462,7 +528,7 @@
                                        :database_id   (mt/id)
                                        :table_id      (mt/id :people)
                                        :dataset_query (people-metric-query)}]
-      (metrics/sync-dimensions! :metadata/metric (:id metric))
+      (metrics/sync-dimensions! :metadata/metric [(:id metric)])
       (let [birth-date-id (get-dimension-id (t2/select-one :model/Card :id (:id metric)) "BIRTH_DATE")
             path          (str "metric/" (:id metric) "/dimension/" birth-date-id)]
         (doseq [unit ["hour" "year-of-era"]]
@@ -518,7 +584,7 @@
             a        (:id (first added))
             b        (:id (second added))
             defaults (fn [resp] (into #{} (comp (filter :default) (map :id)) resp))]
-        (t2/update! :model/Card (:id metric)
+        (t2/update! :model/Card :id (:id metric)
                     {:dimensions (mapv #(assoc % :default true)
                                        (t2/select-one-fn :dimensions :model/Card :id (:id metric)))})
         (is (= #{a} (defaults (mt/user-http-request :crowberto :post 200
@@ -633,7 +699,7 @@
       ;; Force the previous release's card_schema (23) and clear the dimensions the insert hook
       ;; seeded, so the row looks like a metric created before curated dimensions shipped.
       ;; Done with a raw UPDATE to bypass before-update, so nothing bumps the schema back up.
-      (t2/query-one {:update :report_card
+      (t2/query-one {:update (t2/table-name :model/Card)
                      :set    {:card_schema        23
                               :dimensions         nil
                               :dimension_mappings nil}
@@ -743,7 +809,7 @@
                                        :dataset_query orders-q}]
       (let [{:keys [dimensions dimension-mappings]} (legacy-dimension-set (:entity_id metric) orders-q)]
         ;; Raw UPDATE so nothing bumps the schema back up or re-modernizes on the way in.
-        (t2/query-one {:update :report_card
+        (t2/query-one {:update (t2/table-name :model/Card)
                        :set    {:card_schema        23
                                 :dimensions         (json/encode dimensions)
                                 :dimension_mappings (json/encode dimension-mappings)}
@@ -756,7 +822,7 @@
    would report the modernized value whether or not it ever reached the database."
   [card-id]
   (let [row (t2/query-one {:select [:card_schema :dimensions]
-                           :from   [:report_card]
+                           :from   [(t2/table-name :model/Card)]
                            :where  [:= :id card-id]})]
     (update row :dimensions #(some-> % (json/decode true)))))
 
@@ -790,7 +856,7 @@
                 "would become permanent.")
     (legacy-curated-metric!
      (fn [metric-id]
-       (t2/update! :model/Card metric-id {:name "Renamed"})
+       (t2/update! :model/Card :id metric-id {:name "Renamed"})
        (let [{:keys [card_schema dimensions]} (stored-card metric-id)
              stored-names (display-name-by-field-id dimensions)]
          (is (= "Renamed" (t2/select-one-fn :name :model/Card :id metric-id))
@@ -812,7 +878,7 @@
     (legacy-curated-metric!
      (fn [metric-id]
        ;; `:dataset_query` is a migration trigger: upgrade 24 derives a metric's dimensions from it.
-       (t2/update! :model/Card metric-id {:dataset_query (people-metric-query)})
+       (card/update-cards! [{:id metric-id :dataset_query (people-metric-query)}])
        (let [{:keys [card_schema dimensions]} (stored-card metric-id)
              stored-names (display-name-by-field-id dimensions)]
          (is (= card/current-card-schema-version card_schema)
@@ -829,7 +895,7 @@
     (legacy-curated-metric!
      (fn [metric-id]
        (let [modernized (:dimensions (t2/select-one :model/Card :id metric-id))]
-         (t2/update! :model/Card metric-id {:dimensions modernized})
+         (card/update-cards! [{:id metric-id :dimensions modernized}])
          (let [{:keys [card_schema dimensions]} (stored-card metric-id)
                stored-names (display-name-by-field-id dimensions)]
            (is (= card/current-card-schema-version card_schema))
@@ -845,7 +911,7 @@
                 "produce `User - User - ID`.")
     (legacy-curated-metric!
      (fn [metric-id]
-       (metrics/sync-dimensions! :metadata/metric metric-id)
+       (metrics/sync-dimensions! :metadata/metric [metric-id])
        (let [names (display-name-by-field-id
                     (:dimensions (t2/select-one :model/Card :id metric-id)))]
          (is (= "User - ID" (names (mt/id :people :id)))

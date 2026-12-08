@@ -7,12 +7,15 @@
    [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
    [metabase.metabot.agent.links :as links]
+   [metabase.metabot.query-repair-test :as query-repair-test]
    [metabase.metabot.test-util :as test-util]
    [metabase.metabot.tools.charts :as charts]
    [metabase.metabot.tools.shared :as shared]
    [metabase.test :as mt]
    [metabase.util :as u]
-   [metabase.util.json :as json]))
+   [metabase.util.json :as json]
+   [metabase.util.malli.registry :as mr]
+   [toucan2.core :as t2]))
 
 (defn- decode-question-url
   "Decode a `/question#<base64>` URL into its JSON-decoded pseudo-card map."
@@ -22,70 +25,22 @@
       u/decode-base64
       (json/decode+kw)))
 
-(deftest ^:parallel ->legacy-mbql-rehydrated-query-test
-  (testing "normalizes enum values stringified by JSON persistence before conversion"
-    (let [query      {:lib/type :mbql/query
-                      :database 1
-                      :stages   [{:lib/type    :mbql.stage/mbql
-                                  :source-table 6
-                                  :aggregation [[:count {}]]
-                                  :breakout    [[:field
-                                                 {:temporal-unit :day
-                                                  :base-type     :type/DateTime}
-                                                 31]]}]}
-          rehydrated (json/decode+kw (json/encode query))]
-      (is (= {:database 1
-              :type     :query
-              :query    {:source-table 6
-                         :aggregation [[:count]]
-                         :breakout    [[:field 31 {:temporal-unit :day
-                                                   :base-type     :type/DateTime}]]}}
-             (links/->legacy-mbql rehydrated))))))
+(def ^:private strip-lib-keys query-repair-test/strip-lib-keys)
+(def ^:private stripped-aggregated-query query-repair-test/stripped-aggregated-query)
 
-(defn- strip-lib-keys
-  "Recursively remove all namespaced `:lib/*` keys from a query, mimicking how a
-  pMBQL query that round-trips through the frontend's viewing context comes back:
-  structurally pMBQL (`:stages`, pMBQL-order field clauses, `:effective-type`s)
-  but stripped of its internal `:lib/type`, `:lib/uuid`, and `:lib/metadata`."
-  [x]
-  (cond
-    (map? x)        (into {} (keep (fn [[k v]]
-                                     (when-not (and (keyword? k) (= "lib" (namespace k)))
-                                       [k (strip-lib-keys v)])))
-                          x)
-    (sequential? x) (mapv strip-lib-keys x)
-    :else           x))
-
-(deftest ^:parallel ->legacy-mbql-lib-type-less-pmbql-test
-  (testing "converts pMBQL stripped of :lib/* keys (frontend viewing-context round-trip) to legacy MBQL"
-    ;; Regression for the BOT-1604 follow-up: a query that round-trips through the
-    ;; frontend's `user_is_viewing` / `chart_configs` context comes back as pMBQL
-    ;; without `:lib/type`. The old guard keyed only on `:lib/type`, so such a query
-    ;; fell through unchanged and the raw pMBQL (`:stages`, pMBQL-order field clauses)
-    ;; leaked into the `/question#<base64>` hash — the frontend then crashed with
-    ;; "Error calculating display info for query: Stage 0 does not exist".
-    (let [fe-query (strip-lib-keys (lib.tu/venues-query))
-          legacy   (links/->legacy-mbql fe-query)]
-      (is (not (contains? fe-query :lib/type)))
-      (is (contains? fe-query :stages))
-      (testing "is normalized + converted to legacy MBQL, not passed through as raw pMBQL"
-        (is (= :query (:type legacy)))
-        (is (not (contains? legacy :stages)))
-        (is (map? (:query legacy)))
-        (is (some? (:database legacy)))))))
-
-(deftest ^:parallel ->legacy-mbql-stripped-query-with-aggregation-ref-falls-back-test
-  (testing "falls back to the raw query instead of throwing when the stripped query's positional aggregation ref can't be resolved after normalize"
-    ;; Regression: `strip-lib-keys` drops the aggregation's `:lib/uuid`, but an
-    ;; `[:aggregation {} <uuid>]` ref elsewhere in the query (e.g. an order-by on the
-    ;; query's own aggregation) still points at the old uuid. `normalize` mints a fresh
-    ;; uuid, the ref lookup misses, and conversion throws — this used to take down the
-    ;; whole agent turn instead of just producing a broken link.
-    (let [q        (-> (lib.tu/venues-query) (lib/aggregate (lib/count)))
-          q2       (lib/order-by q (lib/aggregation-ref q 0) :desc)
-          stripped (strip-lib-keys q2)]
-      (is (not (contains? stripped :lib/type)))
-      (is (= stripped (links/->legacy-mbql stripped))))))
+(deftest ^:parallel ->frontend-query-json-rehydrated-query-test
+  (testing "a structured query read back from JSON, its keywords now strings, goes out as valid MBQL 5"
+    (let [query      (-> (lib/query meta/metadata-provider (meta/table-metadata :checkins))
+                         (lib/aggregate (lib/count))
+                         (lib/breakout (lib/with-temporal-bucket (meta/field-metadata :checkins :date) :day)))
+          serialized (lib/prepare-for-serialization query)
+          rehydrated (-> serialized json/encode json/decode+kw)
+          sent       (links/->frontend-query rehydrated)]
+      (is (= "day" (-> rehydrated :stages first :breakout first second :temporal-unit)))
+      (is (= :mbql/query (:lib/type sent)))
+      (is (mr/validate :metabase.lib.schema/query sent))
+      (is (= (lib/aggregations serialized) (lib/aggregations sent)))
+      (is (= (lib/breakouts serialized) (lib/breakouts sent))))))
 
 (deftest ^:parallel pseudo-card->link-keeps-mbql5-temporal-filters-test
   (testing "temporal filters survive JSON serialization in the /question# hash (BOT-1972)"
@@ -115,31 +70,86 @@
               (is (= (strip (lib/filters query))
                      (strip (-> dataset-query lib/normalize :stages first :filters)))))))))))
 
-(deftest ^:parallel ->frontend-query-stripped-query-with-aggregation-ref-goes-out-raw-test
-  (testing "a query without :lib/* keys goes out as the raw MBQL 5 query when normalization invalidates its aggregation ref"
-    ;; Normalization assigns a new UUID to the aggregation, so the aggregation ref no longer resolves,
-    ;; and ->legacy-mbql cannot convert the query either.
-    (let [q        (-> (lib.tu/venues-query) (lib/aggregate (lib/count)))
-          stripped (strip-lib-keys (lib/order-by q (lib/aggregation-ref q 0) :desc))]
+(deftest ^:parallel ->frontend-query-stripped-query-with-aggregation-ref-test
+  (testing "a query without :lib/* keys goes out as valid MBQL 5 with its aggregation ref pointed at the stage's only aggregation (BOT-2410)"
+    (let [sent  (links/->frontend-query (stripped-aggregated-query (lib/count)))
+          stage (-> sent :stages first)]
+      (is (= :mbql/query (:lib/type sent)))
+      (is (mr/validate :metabase.lib.schema/query sent))
+      (is (= (-> stage :aggregation first second :lib/uuid)
+             (-> stage :order-by first (nth 2) (nth 2))))))
+  (testing "a dangling ref in the stage of a join is repaired the same way"
+    (let [sent       (links/->frontend-query (query-repair-test/stripped-query-with-aggregated-join))
+          join-stage (-> sent :stages first :joins first :stages first)]
+      (is (= :mbql/query (:lib/type sent)))
+      (is (mr/validate :metabase.lib.schema/query sent))
+      (is (= (-> join-stage :aggregation first second :lib/uuid)
+             (-> join-stage :order-by first (nth 2) (nth 2))))))
+  (testing "goes out as the raw MBQL 5 query when the ref could mean any of several aggregations"
+    ;; Normalization gives each aggregation a new uuid and the ref resolves to none of them, so the normalized query
+    ;; is not valid.
+    (let [stripped (stripped-aggregated-query (lib/count) (lib/sum (meta/field-metadata :venues :price)))]
       (is (= stripped (links/->frontend-query stripped))))))
 
-(deftest ^:parallel ->frontend-query-sends-native-queries-as-legacy-test
-  (let [native     (lib/native-query meta/metadata-provider "SELECT * FROM CHECKINS")
+(deftest ->frontend-query-logs-a-query-that-does-not-validate-test
+  (testing "a query that normalizes but does not validate goes out as it came in, with a warning"
+    (let [stripped (stripped-aggregated-query (lib/count) (lib/sum (meta/field-metadata :venues :price)))]
+      (mt/with-log-messages-for-level [messages [metabase.metabot.agent.links :warn]]
+        (is (= stripped (links/->frontend-query stripped)))
+        (is (=? [{:level :warn :message (re-pattern (str "(?s).*not valid.*\\{:stages " (count (:stages stripped)) "\\}.*"))}]
+                (messages)))))))
+
+(deftest ^:parallel ->frontend-query-sends-queries-as-mbql-5-test
+  (let [sql        "SELECT * FROM CHECKINS"
+        native     (lib/native-query (mt/metadata-provider) sql)
+        serialized (-> native lib/prepare-for-serialization json/encode json/decode+kw)
+        ;; Conversation state JSON-encodes a query as a tool built it.
+        persisted  (-> native json/encode json/decode+kw)
         structured (-> (lib/query meta/metadata-provider (meta/table-metadata :checkins))
                        (lib/filter (lib/between (meta/field-metadata :checkins :date)
                                                 (lib/absolute-datetime "2025-01-01" :day)
                                                 (lib/absolute-datetime "2025-12-31" :day))))]
-    (testing "the SDK receives a native query as legacy MBQL and opens it in its SQL editor"
-      (doseq [[desc sent] {"MBQL 5"                             native
-                           "MBQL 5 stripped of its :lib/* keys" (strip-lib-keys native)
-                           "MBQL 5 after a JSON round trip"     (-> native lib/prepare-for-serialization json/encode json/decode+kw)}]
+    (testing "a query JSON-encoded as it was built carries its metadata provider as null"
+      (is (= [:lib/metadata nil] (find persisted :lib/metadata))))
+    (testing "a native query goes out as normalized MBQL 5 in each form conversation state can hold it"
+      (doseq [[desc sent] {"in memory"                                      native
+                           "stripped of its :lib/* keys"                    (strip-lib-keys native)
+                           "after a JSON round trip of its serialized form" serialized
+                           "JSON-encoded as it was built"                   persisted}]
         (testing desc
-          (is (= (lib/->legacy-MBQL native)
-                 (links/->frontend-query sent))))))
+          (let [frontend-query (links/->frontend-query sent)]
+            (is (= :mbql/query (:lib/type frontend-query)))
+            (is (lib/native-only-query? frontend-query))
+            ;; A query without `:lib/type` that does not validate goes out as it came in, so check validity itself.
+            (is (mr/validate :metabase.lib.schema/query frontend-query))
+            (is (= sql (lib/raw-native-query frontend-query)))
+            (is (not (contains? frontend-query :lib/metadata)))))))
     (testing "a structured query with a date filter stays MBQL 5"
       (let [sent (links/->frontend-query structured)]
         (is (= :mbql/query (:lib/type sent)))
         (is (= (lib/filters structured) (-> sent :stages first :filters)))))))
+
+(deftest ^:parallel ->frontend-query-returns-legacy-queries-unchanged-test
+  (testing "a legacy query, from a conversation older than Metabot's MBQL 5 queries, goes out as it came in"
+    (doseq [legacy [{:database (meta/id) :type :native :native {:query "SELECT 1"}}
+                    {:database (meta/id) :type "native" :native {:query "SELECT 1"}}]]
+      (is (= legacy (links/->frontend-query legacy))))))
+
+(deftest ^:parallel ->frontend-query-native-query-keeps-parameters-and-template-tags-test
+  (let [sql    "SELECT * FROM CHECKINS WHERE USER_ID = {{user_id}}"
+        native (lib/native-query meta/metadata-provider sql)]
+    (testing "a native query keeps its :parameters"
+      (let [parameters [{:id     "user-id"
+                         :type   :category
+                         :target [:variable [:template-tag "user_id"]]
+                         :value  [5]}]]
+        (is (= parameters
+               (:parameters (links/->frontend-query (assoc native :parameters parameters)))))))
+    (testing "a native query keeps its template tags through a JSON round trip"
+      (let [sent (links/->frontend-query (-> native lib/prepare-for-serialization json/encode json/decode+kw))]
+        (is (= ["user_id"] (map :name (lib/template-tags sent))))
+        (is (= (lib/template-tags native) (lib/template-tags sent)))
+        (is (= sql (lib/raw-native-query sent)))))))
 
 (deftest ^:parallel ->frontend-query-keeps-parameters-test
   (testing "a structured query keeps its :parameters in the /question# link and in the chart data part"
@@ -222,6 +232,42 @@
     (is (= "/question/101" (links/resolve-metabase-uri "metabase://question/101" {} {})))
     (is (= "/data-studio/transforms/202" (links/resolve-metabase-uri "metabase://transform/202" {} {})))))
 
+(deftest ^:parallel resolve-links-unknown-question-id-shows-link-text-test
+  (testing "an unknown ID that is no card ID leaves only the link text, so no dead or wrong link reaches the user"
+    (is (= "Failed charges"
+           (links/resolve-links "[Failed charges](metabase://question/TQVDPycvL8DIo3fryAgS0)" {} {} (atom {}))))))
+
+(deftest ^:parallel resolve-metabase-uri-every-entity-type-test
+  (let [query {:database 1 :lib/type :mbql.stage/native}
+        chart {:queries [query] :visualization_settings {:chart_type "bar"}}]
+    (doseq [[entity-type path] [["question" "/question"]
+                                ["model" "/model"]
+                                ["metric" "/metric"]
+                                ["dashboard" "/dashboard"]
+                                ["document" "/document"]
+                                ["table" "/table"]
+                                ["transform" "/data-studio/transforms"]]
+            :let [resolve-id (fn [id & [queries charts]]
+                               (links/resolve-metabase-uri (str "metabase://" entity-type "/" id) queries charts))]]
+      (testing entity-type
+        (testing "a numeric ID stays an entity link, also when a chart seeded from that entity has the ID"
+          (is (= (str path "/157") (resolve-id "157")))
+          (is (= (str path "/157") (resolve-id "157" {} {"157" chart}))))
+        (testing "a slug, a sub-path, or a query string resolves to the page of the numeric ID"
+          (doseq [id ["157-orders-by-month" "157/fields" "157/sources?page=2" "157?page=2" "157#tab"]]
+            (is (= (str path "/157") (resolve-id id)) id)))
+        (testing "the ID of a query or a chart from this conversation opens it"
+          (doseq [id ["TQVDPycvL8DIo3fryAgS0" "3QVDPycvL8DIo3fryAgS0" "12-abcdefghijklmnopq"
+                      "12345678-9abc-def0-1234-56789abcdef0"]]
+            (is (str/starts-with? (resolve-id id {id query}) "/question#") id)
+            (is (str/starts-with? (resolve-id id {} {id chart}) "/question#") id)))
+        (testing "an unknown ID that is not numeric does not resolve, because the frontend reads a leading digit as the ID"
+          (doseq [id ["TQVDPycvL8DIo3fryAgS0" "3QVDPycvL8DIo3fryAgS0" "12-VDPycvL8DIo3fryAg" "card__157"
+                      "12345678-9abc-def0-1234-56789abcdef0"]]
+            (is (nil? (resolve-id id)) id)))
+        (testing "a slug made only of hex groups that do not form a canonical UUID stays a slug"
+          (is (= (str path "/157") (resolve-id "157-bad-cafe-dead-beef"))))))))
+
 (deftest ^:parallel resolve-metabase-uri-table-link-test
   (testing "resolves table links to the table page"
     (is (= (str "/table/" (mt/id :venues))
@@ -230,7 +276,6 @@
 (deftest resolve-metabase-uri-measure-link-test
   (let [mp (mt/metadata-provider)]
     (mt/with-temp [:model/Measure {measure-id :id} {:name       "Venue Count"
-                                                    :table_id   (mt/id :venues)
                                                     :definition (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
                                                                     (lib/aggregate (lib/count)))}]
       (testing "resolves measure links to the measure's Data Studio page"
@@ -243,7 +288,6 @@
 (deftest resolve-metabase-uri-segment-link-test
   (let [mp (mt/metadata-provider)]
     (mt/with-temp [:model/Segment {segment-id :id} {:name       "Cheap Venues"
-                                                    :table_id   (mt/id :venues)
                                                     :definition (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
                                                                     (lib/filter (lib/< (lib.metadata/field mp (mt/id :venues :price)) 2)))}]
       (testing "resolves segment links to an ad-hoc question filtered by the segment"
@@ -252,9 +296,76 @@
   (testing "returns nil for non-existent segment"
     (is (nil? (links/resolve-metabase-uri "metabase://segment/999999999" {} {})))))
 
+(defn- insert-measures-and-segments!
+  "Insert `n` measures and `n` segments over the venues and checkins tables and return their IDs."
+  [n]
+  (let [mp     (mt/metadata-provider)
+        tables (take n (cycle [(mt/id :venues) (mt/id :checkins)]))
+        query  #(lib/query mp (lib.metadata/table mp %))]
+    {:measure-ids (vec (for [table-id tables]
+                         (first (t2/insert-returning-pks! :model/Measure
+                                                          {:name       "Count"
+                                                           :creator_id (mt/user->id :rasta)
+                                                           :definition (lib/aggregate (query table-id) (lib/count))}))))
+     :segment-ids (vec (for [table-id tables]
+                         (first (t2/insert-returning-pks! :model/Segment
+                                                          {:name       "All"
+                                                           :creator_id (mt/user->id :rasta)
+                                                           :definition (lib/filter (query table-id) (lib/= 1 1))}))))}))
+
+(defn- measure-and-segment-links-text
+  "A markdown text with a link to each of `measure-ids` and `segment-ids`."
+  [measure-ids segment-ids]
+  (str/join " " (concat (map #(str "[m" % "](metabase://measure/" % ")") measure-ids)
+                        (map #(str "[s" % "](metabase://segment/" % ")") segment-ids))))
+
+(deftest resolve-links-reads-measures-and-segments-once-test
+  (mt/with-model-cleanup [:model/Measure :model/Segment]
+    (let [{:keys [measure-ids segment-ids]} (insert-measures-and-segments! 6)
+          text-count  (fn [n]
+                        (let [text (measure-and-segment-links-text (take n measure-ids) (take n segment-ids))]
+                          (t2/with-call-count [calls]
+                            (links/resolve-links text {} {} (atom {}))
+                            (links/resolve-slack-links (str/replace text #"\[([^\]]*)\]\(([^)]*)\)" "<$2|$1>")
+                                                       {} {} (atom {}))
+                            (calls))))]
+      (text-count 2)
+      (let [two-count (text-count 2)]
+        (is (pos? two-count))
+        (is (= two-count (text-count 6)))))))
+
+(deftest resolve-links-measure-and-segment-urls-test
+  (mt/with-model-cleanup [:model/Measure :model/Segment]
+    (let [{[m1 m2] :measure-ids [s1 s2] :segment-ids} (insert-measures-and-segments! 2)
+          links [[(str "metabase://measure/" m1) (str "/data-studio/library/tables/" (mt/id :venues) "/measures/" m1)]
+                 [(str "metabase://measure/" m2) (str "/data-studio/library/tables/" (mt/id :checkins) "/measures/" m2)]
+                 [(str "metabase://segment/" s1) (str "/question#?db=" (mt/id) "&table=" (mt/id :venues) "&segment=" s1)]
+                 [(str "metabase://segment/" s2) (str "/question#?db=" (mt/id) "&table=" (mt/id :checkins) "&segment=" s2)]
+                 ["metabase://measure/999999999" nil]
+                 ["metabase://segment/999999999" nil]
+                 ["metabase://measure/abc" nil]
+                 [(str "metabase://measure/" m1 "-count") nil]
+                 [(str "metabase://table/" (mt/id :venues)) (str "/table/" (mt/id :venues))]
+                 ["metabase://question/12" "/question/12"]]]
+      (testing "markdown links"
+        (is (= (str/join "\n" (concat (map-indexed (fn [i [_ url]] (if url (str "[l" i "](" url ")") (str "l" i))) links)
+                                      ["[x](https://example.com)"]))
+               (links/resolve-links (str/join "\n" (concat (map-indexed (fn [i [uri]] (str "[l" i "](" uri ")")) links)
+                                                           ["[x](https://example.com)"]))
+                                    {} {} (atom {})))))
+      (testing "Slack links"
+        (mt/with-temporary-setting-values [site-url "https://metabase.example.com"]
+          (is (= (str/join " " (map (fn [[_ url]] (if url (str "<https://metabase.example.com" url "|x>") "x")) links))
+                 (links/resolve-slack-links (str/join " " (map (fn [[uri]] (str "<" uri "|x>")) links))
+                                            {} {} (atom {})))))))))
+
 (deftest ^:parallel resolve-metabase-uri-unknown-entity-type-test
   (testing "returns nil for unknown entity types"
-    (is (nil? (links/resolve-metabase-uri "metabase://unknown/123" {} {})))))
+    (is (nil? (links/resolve-metabase-uri "metabase://unknown/123" {} {}))))
+  (testing "an unknown entity type does not open a query from this conversation"
+    (is (nil? (links/resolve-metabase-uri "metabase://collection/q1"
+                                          {"q1" {:database 1 :lib/type :mbql.stage/native}}
+                                          {})))))
 
 (deftest ^:parallel resolve-metabase-uri-non-metabase-uris-test
   (testing "returns nil for non-metabase URIs"

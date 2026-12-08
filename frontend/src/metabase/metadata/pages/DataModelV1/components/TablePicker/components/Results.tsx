@@ -239,7 +239,7 @@ export function Results({
                       <Icon
                         name="chevronright"
                         size={10}
-                        c="text-disabled"
+                        c="text-secondary"
                         className={cx(S.chevron, {
                           [S.expanded]: isExpanded,
                         })}
@@ -293,7 +293,7 @@ export function Results({
                 !disabled && (
                   <TableVisibilityToggle
                     className={cx(S.visibilityToggle, {
-                      [S.hidden]: item.table.visibility_type == null,
+                      [S.hidden]: item.table.data_layer !== "hidden",
                     })}
                     table={item.table}
                     onUpdate={() => reload?.(value)}
@@ -316,7 +316,7 @@ function ItemLabel({ item, isActive }: { item: FlatItem; isActive: boolean }) {
     return (
       <Box
         className={S.label}
-        c="text-disabled"
+        c="text-secondary"
         data-testid="empty-placeholder"
         pl="1.25rem"
       >
@@ -328,7 +328,7 @@ function ItemLabel({ item, isActive }: { item: FlatItem; isActive: boolean }) {
   const isMutedTable =
     item.type === "table" &&
     item.table != null &&
-    item.table.visibility_type != null &&
+    item.table.data_layer === "hidden" &&
     !isActive;
 
   return (

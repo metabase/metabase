@@ -4,7 +4,6 @@
    [clj-http.fake :as fake]
    [clojure.string :as str]
    [clojure.test :refer :all]
-   [clojure.walk :as walk]
    [clojure.zip :as zip]
    [hiccup.core :refer [html]]
    [hickory.select :as hik.s]
@@ -15,12 +14,14 @@
    [metabase.channel.render.style :as style]
    [metabase.config.core :as config]
    [metabase.formatter.core :as formatter]
+   [metabase.lib.core :as lib]
    [metabase.notification.payload.execute :as notification.execute]
    [metabase.pulse.render.test-util :as render.tu]
    [metabase.query-processor.test :as qp]
    [metabase.test :as mt]
    [metabase.test.data.interface :as tx]
-   [metabase.util :as u]))
+   [metabase.util :as u]
+   [metabase.util.match :as match]))
 
 (set! *warn-on-reflection* true)
 
@@ -236,10 +237,10 @@
 
 (def ^:private header-alignment-table-columns
   "Viz settings naming every column, in result order. Their presence masked the bug (#71069)."
-  {:metabase.models.visualization-settings/table-columns
+  {:table.columns
    (vec (for [col-name (map :name header-alignment-cols)]
-          {:metabase.models.visualization-settings/table-column-name    col-name
-           :metabase.models.visualization-settings/table-column-enabled true}))})
+          {:name    col-name
+           :enabled true}))})
 
 (defn- rendered-table-headers
   "The titles actually rendered into the <th> cells of a `:table` part."
@@ -358,6 +359,69 @@
                                          :base_type    :type/DateTime
                                          :semantic_type nil}]
                                  :rows [["2014-04-01T08:30:00.0000"]]})))))
+
+(defn- scalar-style [results]
+  (-> (body/render :scalar nil pacific-tz nil nil results)
+      :content
+      second
+      :style))
+
+(def ^:private segment-color "#84BB4C")
+
+(defn- scalar-results
+  ([segments] (scalar-results segments 42))
+  ([segments value]
+   {:cols         [{:name "count" :display_name "Count" :base_type :type/Integer}
+                   {:name "target" :display_name "Target" :base_type :type/Integer}]
+    :rows         [[value 80]]
+    :viz-settings {:scalar.segments segments}}))
+
+(deftest ^:parallel scalar-segment-color-test
+  (testing "the value takes the color of the first segment whose range contains it"
+    (are [segments] (str/includes? (scalar-style (scalar-results segments)) segment-color)
+      [{:min 0 :max 100 :color segment-color}]
+      [{:min 0 :max 10 :color "#FF0000"} {:min 10 :max 100 :color segment-color}]
+      [{:min 40 :color segment-color}]
+      [{:max 50 :color segment-color}]
+      [{:min nil :max 50 :color segment-color}]))
+  (testing "a bound naming another column of the same result resolves to that column's value"
+    (are [segments] (str/includes? (scalar-style (scalar-results segments)) segment-color)
+      [{:min 0 :max "target" :color segment-color}]
+      [{:min "count" :max "target" :color segment-color}])
+    (is (not (str/includes? (scalar-style (scalar-results [{:min "target" :color segment-color}])) segment-color))))
+  (testing "no matching segment falls back to the default color"
+    (are [segments] (not (str/includes? (scalar-style (scalar-results segments)) segment-color))
+      nil
+      []
+      [{:min 0 :max 10 :color segment-color}]
+      [{:min 50 :color segment-color}]
+      [{:min nil :max nil :color segment-color}]))
+  (testing "a matching segment without a color gets the same fallback as in the app"
+    (are [segments] (str/includes? (scalar-style (scalar-results segments)) style/color-text-secondary)
+      [{:min 0 :max 100}]
+      [{:min 0 :max 100 :color nil}]
+      [{:min 0 :max 100} {:min 0 :max 100 :color segment-color}]))
+  (testing "a numeric string is colored by its number, like in the app"
+    (is (str/includes? (scalar-style (scalar-results [{:min 0 :max 100 :color segment-color}] "42")) segment-color))
+    (is (not (str/includes? (scalar-style (scalar-results [{:min 0 :max 10 :color segment-color}] "42")) segment-color))))
+  (testing "a non-numeric value is never colored (#82820)"
+    (are [value] (not (str/includes? (scalar-style (scalar-results [{:min 0 :color segment-color}] value)) segment-color))
+      "foo"
+      "42%"
+      ""
+      nil))
+  (testing "a bound that can't resolve counts as unset, leaving the range open-ended on that side"
+    (are [segments] (str/includes? (scalar-style (scalar-results segments)) segment-color)
+      [{:min 0 :max "nope" :color segment-color}]
+      [{:min 0 :max {:id 1 :type "card" :column "count"} :color segment-color}])
+    (is (str/includes? (scalar-style (assoc (scalar-results [{:min 0 :max "target" :color segment-color}])
+                                            :rows [[42 nil]]))
+                       segment-color)))
+  (testing "a segment left with no bounds colors nothing"
+    (are [results] (not (str/includes? (scalar-style results) segment-color))
+      (scalar-results [{:min "nope" :color segment-color}])
+      (scalar-results [{:min "count" :color segment-color}] nil)
+      (assoc (scalar-results [{:min "count" :color segment-color}]) :rows []))))
 
 (deftest ^:parallel scalar-test-5
   (testing "Includes raw text"
@@ -482,15 +546,9 @@
       (testing "the placeholder is styled in the secondary/muted color, not left blank"
         (is (str/includes? html-str style/color-gray-3))))))
 
-(defn- replace-style-maps [hiccup-map]
-  (walk/postwalk (fn [maybe-map]
-                   (if (and (map? maybe-map)
-                            (contains? maybe-map :style))
-                     :style-map
-                     maybe-map)) hiccup-map))
-
-(def ^:private render-truncation-warning'
-  (comp replace-style-maps #'body/render-truncation-warning))
+(defn render-truncation-warning' [row-limit row-count]
+  (match/replace-all (#'body/render-truncation-warning row-limit row-count)
+    {:style _} :style-map))
 
 (deftest no-truncation-warnig-for-style
   (is (nil? (render-truncation-warning' 10 5))))
@@ -590,11 +648,11 @@
                              :display_name "DIMENSION"}],
                            :columnValuesMapping
                            {:COLUMN_1
-                            [{:sourceId "card:abc", :originalName "count", :name "COLUMN_1"}
-                             {:sourceId "card:def", :originalName "count", :name "COLUMN_2"}
-                             {:sourceId "card:ghi", :originalName "count", :name "COLUMN_3"}],
+                            [{:sourceId "card:192", :originalName "count", :name "COLUMN_1"}
+                             {:sourceId "card:191", :originalName "count", :name "COLUMN_2"}
+                             {:sourceId "card:190", :originalName "count", :name "COLUMN_3"}],
                             :DIMENSION
-                            ["$_card:abc_name" "$_card:def_name" "$_card:ghi_name"]},
+                            ["$_card:192_name" "$_card:191_name" "$_card:190_name"]},
                            :settings
                            {:card.title "My new visualization",
                             :funnel.metric "COLUMN_1",
@@ -644,6 +702,62 @@
                             doc)]
             (is (not (render-error? pulse-body)))))))))
 
+(deftest render-gauge-with-dynamic-goals-test
+  (testing "Static-viz Gauge resolves a bound naming another column of the same query and fills a legacy colorless
+            segment with a default color instead of failing"
+    (mt/dataset test-data
+      (mt/with-temp [:model/Card {card-id :id} {:display                :gauge
+                                                :dataset_query          (mt/mbql-query venues
+                                                                          {:aggregation [[:count] [:sum $price]]})
+                                                :visualization_settings {:gauge.segments
+                                                                         [{:min 0 :max "sum" :color "#84BB4C"}
+                                                                          {:min 0 :max "count"}]}}]
+        (let [doc        (render.tu/render-card-as-hickory! card-id)
+              pulse-body (hik.s/select (hik.s/class "pulse-body") doc)
+              arc-paths  (hik.s/select (hik.s/descendant (hik.s/class "visx-pie-arcs-group") (hik.s/tag :path))
+                                       doc)
+              arc-fills  (->> arc-paths
+                              (map (comp :fill :attrs))
+                              ;; the first arc is the full-range background arc
+                              rest)]
+          (is (not (render-error? pulse-body)))
+          (is (= 2 (count arc-fills)))
+          (is (some #{"#84BB4C"} arc-fills))
+          (is (every? #(re-matches #"#[0-9A-Fa-f]{6}" %) arc-fills)
+              "the colorless segment gets a resolved hex fill"))))))
+
+(deftest render-scalar-with-self-column-segment-test
+  (testing "Static-viz Scalar colors its value by a segment whose bound names another column of the same query"
+    (mt/dataset test-data
+      (mt/with-temp [:model/Card {card-id :id} {:display                :scalar
+                                                :dataset_query          (mt/mbql-query venues
+                                                                          {:aggregation [[:count] [:sum $price]]})
+                                                :visualization_settings {:scalar.field    "count"
+                                                                         :scalar.segments [{:min 0 :max "sum" :color "#84BB4C"}]}}]
+        (let [doc        (render.tu/render-card-as-hickory! card-id)
+              pulse-body (hik.s/select (hik.s/class "pulse-body") doc)
+              colored    (hik.s/select (hik.s/attr :style #(str/includes? % "#84BB4C")) doc)]
+          (is (not (render-error? pulse-body)))
+          (is (= ["100"] (mapcat :content colored))))))))
+
+(deftest render-scalar-with-referenced-segment-test
+  (testing "Static-viz Scalar colors its value by a segment whose bound is another card's value"
+    ;; venues count is 100, checkins count is 1000: the value is below the goal, so only the `:max` segment may match
+    (mt/with-temp [:model/Card {goal-id :id} {:dataset_query (mt/mbql-query checkins {:aggregation [[:count]]})}
+                   :model/Card card          {:display                :scalar
+                                              :dataset_query          (mt/mbql-query venues {:aggregation [[:count]]})
+                                              :visualization_settings {:scalar.segments
+                                                                       [{:min   {:id goal-id :type "card" :column "count"}
+                                                                         :color "#FF0000"}
+                                                                        {:max   {:id goal-id :type "card" :column "count"}
+                                                                         :color "#84BB4C"}]}}]
+      (let [{:keys [result goal-values]} (notification.execute/execute-card (mt/user->id :crowberto) (:id card))
+            content (html (:content (channel.render/render-pulse-card :inline "UTC" card nil result
+                                                                      {:channel.render/goal-values goal-values})))]
+        (is (= 1000 (get-in goal-values ["card" (str goal-id) :data :rows 0 0])))
+        (is (str/includes? content "#84BB4C"))
+        (is (not (str/includes? content "#FF0000")))))))
+
 (def ^:private funnel-rows
   [["cart" 1500]
    ["checkout" 450]
@@ -687,6 +801,102 @@
                                     (filter row-names))]
             (is (= (map :key (get-in funnel-card [:visualization_settings :funnel.rows]))
                    section-labels))))))))
+
+(deftest render-funnel-with-null-step-test
+  (testing "Static-viz Funnel Chart shows a null step as (empty) with its value, like the interactive funnel (#45261)"
+    (let [query (lib/native-query (mt/metadata-provider)
+                                  (str "select 'foo' as step, 10 as v"
+                                       " union all select 'baz', 8"
+                                       " union all select null, 6"
+                                       " union all select 'bar', 4"))
+          steps #{"foo" "baz" "(empty)" "bar"}]
+      (doseq [[desc viz-settings expected-steps]
+              [["in the order of the query's rows"
+                {}
+                ["foo" "baz" "(empty)" "bar"]]
+               ["in the order of saved funnel.rows"
+                {:funnel.rows [{:key "foo" :name "foo" :enabled true}
+                               {:key "(empty)" :name "(empty)" :enabled true}
+                               {:key "baz" :name "baz" :enabled true}
+                               {:key "bar" :name "bar" :enabled true}]}
+                ["foo" "(empty)" "baz" "bar"]]
+               ["after the steps of saved funnel.rows that lack it"
+                {:funnel.rows [{:key "foo" :name "foo" :enabled true}
+                               {:key "baz" :name "baz" :enabled true}
+                               {:key "bar" :name "bar" :enabled true}]}
+                ["foo" "baz" "bar" "(empty)"]]]]
+        (testing desc
+          (mt/with-temp [:model/Card {card-id :id} {:display                :funnel
+                                                    :dataset_query          query
+                                                    :visualization_settings viz-settings}]
+            (let [texts (->> (render.tu/render-card-as-hickory! card-id)
+                             (hik.s/select (hik.s/tag :tspan))
+                             (mapv (comp first :content)))]
+              (is (= expected-steps (filter steps texts)))
+              (is (some #{"60.00 %"} texts)))))))))
+
+(deftest render-funnel-with-numeric-steps-in-saved-order-test
+  (testing "Static-viz Funnel Chart matches steps to the keys of saved funnel.rows by value and type, like the interactive funnel"
+    (doseq [[desc sql saved-steps expected-texts]
+            [["in a saved order that differs from the query's rows"
+              "select 1 as step, 10 as v union all select 2, 8 union all select 3, 4"
+              [[3 true] [1 true] [2 true]]
+              ["3" "4" "STEP" "1" "250.00 %" "10" "2" "200.00 %" "8"]]
+             ["leaving out a hidden step"
+              "select 1 as step, 10 as v union all select 2, 8 union all select 3, 4"
+              [[1 true] [2 false] [3 true]]
+              ["1" "10" "STEP" "3" "40.00 %" "4"]]
+             ["with a step that saved funnel.rows lack last"
+              "select 1 as step, 10 as v union all select 2, 8 union all select 3, 4"
+              [[2 true] [1 true]]
+              ["2" "8" "STEP" "1" "125.00 %" "10" "3" "50.00 %" "4"]]
+             ["with a null step saved as (empty)"
+              "select 1 as step, 10 as v union all select 2, 8 union all select null, 6 union all select 3, 4"
+              [["(empty)" true] [3 true] [1 true] [2 true]]
+              ["(empty)" "6" "STEP" "3" "66.67 %" "4" "1" "166.67 %" "10" "2" "133.33 %" "8"]]
+             ["with boolean steps and a null step"
+              "select false as step, 6 as v union all select true, 10 union all select null, 3"
+              [[false true] [true true] ["(empty)" true]]
+              ["false" "6" "STEP" "true" "166.67 %" "10" "(empty)" "50.00 %" "3"]]
+             ["with boolean steps in a saved order that differs from the query's rows"
+              "select true as step, 10 as v union all select false, 6"
+              [[false true] [true true]]
+              ["false" "6" "STEP" "true" "166.67 %" "10"]]
+             ["keeping the query's order for text steps whose saved keys are numbers"
+              "select '1' as step, 10 as v union all select '2', 8 union all select '3', 4"
+              [[3 true] [1 true] [2 true]]
+              ["1" "10" "STEP" "2" "80.00 %" "8" "3" "40.00 %" "4"]]
+             ["keeping the query's order for boolean steps whose saved keys are their text"
+              "select true as step, 10 as v union all select false, 6"
+              [["false" true] ["true" true]]
+              ["true" "10" "STEP" "false" "60.00 %" "6"]]
+             ["keeping the query's order for boolean steps after a null step, whose saved keys are their text"
+              "select null as step, 3 as v union all select true, 10 union all select false, 6"
+              [["false" true] ["null" true] ["true" true]]
+              ["(empty)" "3" "STEP" "true" "333.33 %" "10" "false" "200.00 %" "6"]]]]
+      (testing desc
+        (mt/with-temp [:model/Card {card-id :id} {:display                :funnel
+                                                  :dataset_query          (lib/native-query (mt/metadata-provider) sql)
+                                                  :visualization_settings
+                                                  {:funnel.rows (for [[k enabled?] saved-steps]
+                                                                  {:key k :name k :enabled enabled?})}}]
+          (is (= expected-texts
+                 (->> (render.tu/render-card-as-hickory! card-id)
+                      (hik.s/select (hik.s/tag :tspan))
+                      (mapv (comp first :content))))))))))
+
+(deftest render-funnel-leaves-out-false-values-test
+  (testing "Static-viz Funnel Chart leaves out a step whose value is false"
+    (mt/with-temp [:model/Card {card-id :id} {:display       :funnel
+                                              :dataset_query (lib/native-query
+                                                              (mt/metadata-provider)
+                                                              (str "select 'a' as step, true as v"
+                                                                   " union all select 'b', false"
+                                                                   " union all select 'c', true"))}]
+      (is (= ["a" "1" "STEP" "c" "100 %" "1"]
+             (->> (render.tu/render-card-as-hickory! card-id)
+                  (hik.s/select (hik.s/tag :tspan))
+                  (mapv (comp first :content))))))))
 
 ;; Test data with numeric first column and text second column
 ;; This matches the bug scenario: SELECT 100 as val, 'step 1' as step
@@ -1402,13 +1612,13 @@
           test-rows [[1 "Alice"] [2 "Bob"]]
           test-data {:cols test-cols :rows test-rows}
           ;; Simulate duplicated table columns viz settings
-          viz-settings {:metabase.models.visualization-settings/table-columns
-                        [{:metabase.models.visualization-settings/table-column-name "ID"
-                          :metabase.models.visualization-settings/table-column-enabled true}
-                         {:metabase.models.visualization-settings/table-column-name "ID" ; duplicate
-                          :metabase.models.visualization-settings/table-column-enabled true}
-                         {:metabase.models.visualization-settings/table-column-name "NAME"
-                          :metabase.models.visualization-settings/table-column-enabled true}]}
+          viz-settings {:table.columns
+                        [{:name "ID"
+                          :enabled true}
+                         {:name "ID" ; duplicate
+                          :enabled true}
+                         {:name "NAME"
+                          :enabled true}]}
           [ordered-cols ordered-rows] (#'body/order-data test-data viz-settings)]
       (testing "should return cols without errors"
         (is (= 2 (count ordered-cols)))
@@ -1429,10 +1639,10 @@
           test-rows [[1 "Alice" "alice@example.com" "555-1234" "123 Main St" "Boston" "MA" "02101" "USA" "2024-01-01"]]
           test-data {:cols test-cols :rows test-rows}
           reordered-names ["EMAIL" "NAME" "CITY" "STATE" "ZIP" "ID" "PHONE" "ADDRESS" "COUNTRY" "CREATED_AT"]
-          viz-settings {:metabase.models.visualization-settings/table-columns
+          viz-settings {:table.columns
                         (vec (for [col-name reordered-names]
-                               {:metabase.models.visualization-settings/table-column-name col-name
-                                :metabase.models.visualization-settings/table-column-enabled true}))}
+                               {:name col-name
+                                :enabled true}))}
           [ordered-cols ordered-rows] (#'body/order-data test-data viz-settings)]
       (testing "cols should follow table-columns order"
         (is (= reordered-names (map :name ordered-cols))))
@@ -1444,10 +1654,10 @@
   (mt/with-column-remappings [orders.product_id products.title]
     (testing "order-data respect table-columns order from viz-settings and keep remapped columns (#62053)"
       (mt/with-temp [:model/Card card {:dataset_query          (mt/mbql-query orders {:limit 1})
-                                       :visualization_settings {:metabase.models.visualization-settings/table-columns
+                                       :visualization_settings {:table.columns
                                                                 (vec (for [col-name ["QUANTITY" "CREATED_AT" "DISCOUNT" "TOTAL" "TAX" "SUBTOTAL" "USER_ID" "ID" "PRODUCT_ID"]]
-                                                                       {:metabase.models.visualization-settings/table-column-name col-name
-                                                                        :metabase.models.visualization-settings/table-column-enabled true}))}}]
+                                                                       {:name col-name
+                                                                        :enabled true}))}}]
         ;; trigger render to gather prep-data for rendering
         (let [table (body/render :table nil "UTC" card nil  (:data (:result (notification.execute/execute-card (mt/user->id :crowberto) (:id card)))))]
           (is (=  ["Quantity"
@@ -1535,6 +1745,45 @@
       (testing "no conditional formatting means no cell background colors"
         (is (not (str/includes? (render-with nil) "background-color")))))))
 
+(deftest render-pivot-empty-cell-conditional-formatting-test
+  (testing "is-null rule colors pivot cells without data (#41708)"
+    (let [settings {:pivot_table.column_split pivot-test-split
+                    :pivot.show_row_totals    false
+                    :pivot.show_column_totals false
+                    :table.column_formatting  [{:type     "single"
+                                                :columns  ["m"]
+                                                :color    "#ff0000"
+                                                :operator "is-null"
+                                                :value    ""}]}
+          data     (update pivot-test-data :rows pop)
+          h        (html (:content (body/render :pivot :inline "UTC"
+                                                {:display :pivot :visualization_settings settings}
+                                                nil data)))]
+      (is (= 1 (count (re-seq #"background-color" h)))))))
+
+(deftest render-pivot-null-column-header-conditional-formatting-test
+  (testing "is-null rule leaves null numeric column headers uncolored (#41708)"
+    (let [settings {:pivot_table.column_split {:rows ["R"] :columns ["C1" "C2"] :values ["m"]}
+                    :pivot.show_row_totals    false
+                    :pivot.show_column_totals false
+                    :table.column_formatting  [{:type     "single"
+                                                :columns  ["m"]
+                                                :color    "#ff0000"
+                                                :operator "is-null"
+                                                :value    ""}]}
+          data     {:cols                 [{:name "R" :display_name "R" :base_type :type/Text}
+                                           {:name "C1" :display_name "C1" :base_type :type/Integer}
+                                           {:name "C2" :display_name "C2" :base_type :type/Integer}
+                                           {:name "pivot-grouping" :display_name "pivot-grouping" :base_type :type/Integer}
+                                           {:name "m" :display_name "m" :base_type :type/Integer}]
+                    :rows                 [["a" 1 nil 0 10] ["a" 1 5 0 20] ["b" 1 5 0 30]]
+                    :format-rows?         true
+                    :pivot-export-options {:pivot-rows [0] :pivot-cols [1 2] :pivot-measures [3]}}
+          h        (html (:content (body/render :pivot :inline "UTC"
+                                                {:display :pivot :visualization_settings settings}
+                                                nil data)))]
+      (is (= 1 (count (re-seq #"background-color" h)))))))
+
 (deftest render-pivot-multi-measure-conditional-formatting-test
   (testing "with multiple measures, conditional formatting maps to the correct measure column"
     ;; Two measures: m1 values are all < 50, m2 values all > 50, and the rule targets m2 (> 50). If cell-bg's
@@ -1619,15 +1868,33 @@
                                  ["pivot and cell alike" (assoc simple-pivot-settings :table.cell_column "SOURCE")]]]
         (testing reason
           (is (= flat (html (:content (render-simple-pivot settings)))))))))
-  (testing "a result with four columns stays flat"
-    (let [cols (conj simple-pivot-cols {:name "extra" :display_name "Extra" :base_type :type/Text})
-          rows (mapv #(conj % "x") simple-pivot-rows)]
-      (is (= [["Category" "Source"    "Count" "Extra"]
-              ["Gizmo"    "Google"    "1"     "x"]
-              ["Gizmo"    "Organic"   "2"     "x"]
-              ["Widget"   "Affiliate" "3"     "x"]
-              ["Widget"   "Google"    "4"     "x"]]
-             (rendered-grid (render-simple-pivot simple-pivot-settings cols rows)))))))
+  (testing "a result with fewer than three columns stays flat"
+    (let [cols [{:name "SOURCE" :display_name "Source" :base_type :type/Text}
+                {:name "count"  :display_name "Count"  :base_type :type/Integer}]
+          rows [["Google" 1] ["Organic" 2]]]
+      (is (= [["Source" "Count"] ["Google" "1"] ["Organic" "2"]]
+             (rendered-grid (render-simple-pivot simple-pivot-settings cols rows))))))
+  (testing "a result with more than three columns pivots, ignoring the extra columns (#84401)"
+    (let [cols (into [(first simple-pivot-cols)
+                      (second simple-pivot-cols)
+                      {:name "extra" :display_name "Extra" :base_type :type/Text}]
+                     (drop 2 simple-pivot-cols))
+          rows (mapv (fn [[category source cnt]] [category source "x" cnt]) simple-pivot-rows)]
+      (is (= [["Category" "Affiliate" "Google" "Organic"]
+              ["Gizmo"    ""          "1"      "2"]
+              ["Widget"   "3"         "4"      ""]]
+             (rendered-grid (render-simple-pivot simple-pivot-settings cols rows))))))
+  (testing "the first column that is neither the pivot nor the cell column holds the row labels"
+    (let [cols (into [{:name "extra" :display_name "Extra" :base_type :type/Text}] simple-pivot-cols)
+          rows (mapv #(into ["x"] %) simple-pivot-rows)]
+      (is (= [["Extra" "Google" "Organic" "Affiliate"]
+              ["x"     "4"      "2"       "3"]]
+             (rendered-grid (render-simple-pivot simple-pivot-settings cols rows))))))
+  (testing "a repeated (normal, pivot) pair shows the last row's value, as in the browser"
+    (is (= [["Category" "Google"]
+            ["Gizmo"    "2"]]
+           (rendered-grid (render-simple-pivot simple-pivot-settings simple-pivot-cols
+                                               [["Gizmo" "Google" 1] ["Gizmo" "Google" 2]]))))))
 
 (deftest simple-pivot-row-limit-test
   (testing "the grid is built from every row, not only the first attachment-table-row-limit rows"

@@ -11,7 +11,7 @@ import {
   useMetabotAgent,
   useUserMetabotPermissions,
 } from "metabase/metabot/hooks";
-import { Sidebar } from "metabase/nav/containers/MainNavbar/Sidebar";
+import { Sidebar } from "metabase/nav/components/Sidebar";
 import { useDispatch, useSelector } from "metabase/redux";
 import type { SuggestionModel } from "metabase/rich_text_editing/tiptap/extensions/shared/types";
 import {
@@ -44,7 +44,7 @@ const MetabotErrorFallback = ({ onRetry }: { onRetry: () => void }) => {
         data-testid="metabot-error-fallback"
       >
         <Box component={MetabotFailure} w="6rem" />
-        <Text c="text-disabled" maw="12rem" ta="center">
+        <Text c="text-secondary" maw="12rem" ta="center">
           {t`Something went wrong.`}
         </Text>
         <Button

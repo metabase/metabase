@@ -18,7 +18,7 @@
    [metabase.test.data.sql :as sql.tx]
    [metabase.test.mock.toucanery :as toucanery]
    [metabase.util :as u]
-   [metabase.warehouse-schema.models.table :as table]
+   [metabase.warehouses.models.database :as database]
    [next.jdbc :as next.jdbc]
    [toucan2.core :as t2]))
 
@@ -37,11 +37,11 @@
      ["main" "0002_add_toucans"]]]])
 
 (deftest crufty-tables-test
-  (testing "south_migrationhistory, being a CRUFTY table, should still be synced, but marked as such"
+  (testing "south_migrationhistory, being a CRUFTY table, should still be synced, but hidden"
     (mt/dataset metabase.sync.sync-metadata.tables-test/db-with-a-crufty-table
-      (is (= #{{:name "SOUTH_MIGRATIONHISTORY" :visibility_type :cruft :initial_sync_status "complete"}
-               {:name "ACQUIRED_TOUCANS"       :visibility_type nil :initial_sync_status "complete"}}
-             (set (for [table (t2/select [:model/Table :name :visibility_type :initial_sync_status] :db_id (mt/id))]
+      (is (= #{{:name "SOUTH_MIGRATIONHISTORY" :data_layer :hidden :initial_sync_status "complete"}
+               {:name "ACQUIRED_TOUCANS"       :data_layer :internal :initial_sync_status "complete"}}
+             (set (for [table (t2/select [:model/Table :name :data_layer :initial_sync_status] :db_id (mt/id))]
                     (into {} table))))))))
 
 (deftest transform-temp-tables-are-skipped-without-premium-features
@@ -73,7 +73,7 @@
     (let [dbdef (mt/dataset-definition "sync-retired-table"
                                        [["user" [{:field-name "name" :base-type :type/Text}] [["Ngoc"]]]])]
       (mt/dataset dbdef
-        (t2/update! :model/Table (mt/id :user) {:active false})
+        (t2/update! :model/Table :id (mt/id :user) {:active false})
         ;; table description is changed
         (jdbc/execute! (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))
                        [(sql.tx/standalone-table-comment-sql
@@ -83,7 +83,7 @@
         (sync/sync-database! (mt/id) {:scan :schema})
         (is (=? {:active true
                  :description "added comment"}
-                (t2/select-one :model/Table (mt/id :user))))))))
+                (t2/select-one :model/Table :id (mt/id :user))))))))
 
 (deftest sync-estimated-row-count-test
   (mt/test-driver :postgres
@@ -98,7 +98,7 @@
            (next.jdbc/execute! conn ["VACUUM;"])))
         (sync/sync-database! (mt/id) {:scan :schema})
         (is (= 100
-               (t2/select-one-fn :estimated_row_count :model/Table (mt/id :venues))))))))
+               (t2/select-one-fn :estimated_row_count :model/Table :id (mt/id :venues))))))))
 
 (defmacro ^:private run-twice
   "Run body twice. In this case, we are checking that creating and updating syncs the tables correctly w.r.t.
@@ -107,77 +107,89 @@
   `(do ~@body ~@body))
 
 (deftest auto-cruft-all-tables-test
-  (testing "Make sure a db's settings.auto-cruft-tables actually mark tables as crufty"
+  (testing "Make sure a db's settings.auto-cruft-tables actually hide tables"
     (mt/with-temp [:model/Database db {:engine ::toucanery/toucanery
                                        :settings {:auto-cruft-tables [".*"]}}]
       (run-twice
        (sync-metadata/sync-db-metadata! (:id db))
-       (is (= #{:cruft}
-              (t2/select-fn-set :visibility_type
+       (is (= #{:hidden}
+              (t2/select-fn-set :data_layer
                                 :model/Table
                                 :db_id
                                 (u/the-id db))))))))
 
 (deftest cruft-does-not-happen-during-update-test
-  (testing "Make sure a db's settings.auto-cruft-tables actually mark tables as crufty"
+  (testing "Make sure a db's settings.auto-cruft-tables actually hide tables"
     (mt/with-temp [:model/Database db {:engine ::toucanery/toucanery
                                        :settings {:auto-cruft-tables [".*"]}}]
-      (let [->tables-info #(t2/select-fn-set (juxt :name :visibility_type) :model/Table :db_id (u/the-id db))]
+      (let [->tables-info #(t2/select-fn-set (juxt :name :data_layer) :model/Table :db_id (u/the-id db))]
         (sync-metadata/sync-db-metadata! (:id db))
-        (testing "Observe: the tables are marked as crufty"
-          (is (= #{["employees" :cruft] ["transactions" :cruft]} (->tables-info))))
+        (testing "Observe: the tables are hidden"
+          (is (= #{["employees" :hidden] ["transactions" :hidden]} (->tables-info))))
         ;; make employees visible:
-        (t2/update! :model/Table :db_id (u/the-id db) :name "employees" {:visibility_type nil})
-        (testing "Observe: employees is visible, but transactions is still crufty"
-          (is (= #{["employees" nil] ["transactions" :cruft]} (->tables-info))))
+        (t2/update! :model/Table :db_id (u/the-id db) :name "employees" {:data_layer :internal})
+        (testing "Observe: employees is visible, but transactions is still hidden"
+          (is (= #{["employees" :internal] ["transactions" :hidden]} (->tables-info))))
         (sync-metadata/sync-db-metadata! (:id db))
         (testing "tables are unchanged after sync"
-          (is (= #{["employees" nil] ["transactions" :cruft]} (->tables-info))))))))
+          (is (= #{["employees" :internal] ["transactions" :hidden]} (->tables-info))))))))
 
-(defn run-auto-cruft-hidden-test! [original-vis-type]
-  (testing (str "Make sure a db's settings.auto-cruft-tables do not unhide " original-vis-type " tables")
+(deftest empty-auto-cruft-keeps-hidden-tables-test
+  (testing "Make sure a db's settings.auto-cruft-tables do not unhide hidden tables"
     (mt/with-temp [:model/Database db {:engine ::toucanery/toucanery
                                        :settings {:auto-cruft-tables []}}]
-      (sync-metadata/sync-db-metadata! (:id db))
-      (t2/update! :model/Table :db_id (u/the-id db) {:visibility_type original-vis-type})
-      (sync-metadata/sync-db-metadata! (:id db))
-      (is (= #{["employees" original-vis-type]
-               ["transactions" original-vis-type]}
-             (t2/select-fn-set (juxt :name :visibility_type) :model/Table :db_id (u/the-id db)))))))
-
-(deftest auto-cruft-no-tables-hidden-test
-  (doseq [vis-type (sort table/visibility-types)]
-    (run-auto-cruft-hidden-test! vis-type)))
+      (try
+        (sync-metadata/sync-db-metadata! (:id db))
+        (t2/update! :model/Table :db_id (u/the-id db) {:data_layer :hidden})
+        (sync-metadata/sync-db-metadata! (:id db))
+        (is (= #{["employees" :hidden]
+                 ["transactions" :hidden]}
+               (t2/select-fn-set (juxt :name :data_layer) :model/Table :db_id (u/the-id db))))
+        (finally
+          (testing "removes the nested Fields it synced through delete-databases!, since on MySQL a plain delete cannot: their parent reference is ON DELETE RESTRICT"
+            (database/delete-databases! [(:id db)])))))))
 
 (deftest auto-cruft-employee-table-test
-  (testing "Make sure a db's settings.auto-cruft-tables actually mark tables as crufty"
+  (testing "Make sure a db's settings.auto-cruft-tables actually hide tables"
     (mt/with-temp [:model/Database db {:engine ::toucanery/toucanery
                                        :settings {:auto-cruft-tables ["employees"]}}]
-      (run-twice
-       (sync-metadata/sync-db-metadata! (:id db))
-       (is (= #{["employees" :cruft]
-                ["transactions" nil]}
-              (t2/select-fn-set (juxt :name :visibility_type) :model/Table :db_id (u/the-id db))))))))
+      (try
+        (run-twice
+         (sync-metadata/sync-db-metadata! (:id db))
+         (is (= #{["employees" :hidden]
+                  ["transactions" :internal]}
+                (t2/select-fn-set (juxt :name :data_layer) :model/Table :db_id (u/the-id db)))))
+        (finally
+          (testing "removes the nested Fields it synced through delete-databases!, since on MySQL a plain delete cannot: their parent reference is ON DELETE RESTRICT"
+            (database/delete-databases! [(:id db)])))))))
 
 (deftest auto-cruft-tables-with-an-l-test
-  (testing "Make sure a db's settings.auto-cruft-tables actually mark tables as crufty"
+  (testing "Make sure a db's settings.auto-cruft-tables actually hide tables"
     (mt/with-temp [:model/Database db {:engine ::toucanery/toucanery
                                        :settings {:auto-cruft-tables ["l"]}}]
-      (run-twice
-       (sync-metadata/sync-db-metadata! (:id db))
-       (is (= #{["employees" :cruft]
-                ["transactions" nil]}
-              (t2/select-fn-set (juxt :name :visibility_type) :model/Table :db_id (u/the-id db))))))))
+      (try
+        (run-twice
+         (sync-metadata/sync-db-metadata! (:id db))
+         (is (= #{["employees" :hidden]
+                  ["transactions" :internal]}
+                (t2/select-fn-set (juxt :name :data_layer) :model/Table :db_id (u/the-id db)))))
+        (finally
+          (testing "removes the nested Fields it synced through delete-databases!, since on MySQL a plain delete cannot: their parent reference is ON DELETE RESTRICT"
+            (database/delete-databases! [(:id db)])))))))
 
 (deftest auto-cruft-tables-with-an-l-or-a-y-test
-  (testing "Make sure a db's settings.auto-cruft-tables actually mark tables as crufty"
+  (testing "Make sure a db's settings.auto-cruft-tables actually hide tables"
     (mt/with-temp [:model/Database db {:engine ::toucanery/toucanery
                                        :settings {:auto-cruft-tables ["l" "y"]}}]
-      (run-twice
-       (sync-metadata/sync-db-metadata! (:id db))
-       (is (= #{["employees" :cruft]
-                ["transactions" nil]}
-              (t2/select-fn-set (juxt :name :visibility_type) :model/Table :db_id (u/the-id db))))))))
+      (try
+        (run-twice
+         (sync-metadata/sync-db-metadata! (:id db))
+         (is (= #{["employees" :hidden]
+                  ["transactions" :internal]}
+                (t2/select-fn-set (juxt :name :data_layer) :model/Table :db_id (u/the-id db)))))
+        (finally
+          (testing "removes the nested Fields it synced through delete-databases!, since on MySQL a plain delete cannot: their parent reference is ON DELETE RESTRICT"
+            (database/delete-databases! [(:id db)])))))))
 
 (deftest archive-tables-test
   (testing "Tables deactivated for more than 14 days should be archived"
@@ -195,15 +207,15 @@
                                          :active true}]
       (#'sync-tables/archive-tables! (driver.u/lib-database (:id db)))
       (testing "Old deactivated table is archived with suffix"
-        (let [archived-table (t2/select-one :model/Table (:id table-1))]
+        (let [archived-table (t2/select-one :model/Table :id (:id table-1))]
           (is (some? (:archived_at archived-table)))
           (is (str/starts-with? (:name archived-table) "old_table__mbarchiv__"))))
       (testing "Recently deactivated table is not archived"
-        (let [recent-table (t2/select-one :model/Table (:id table-2))]
+        (let [recent-table (t2/select-one :model/Table :id (:id table-2))]
           (is (nil? (:archived_at recent-table)))
           (is (= "recent_table" (:name recent-table)))))
       (testing "Active table is not affected"
-        (let [active-table (t2/select-one :model/Table (:id table-3))]
+        (let [active-table (t2/select-one :model/Table :id (:id table-3))]
           (is (nil? (:archived_at active-table)))
           (is (= "active_table" (:name active-table)))
           (is (true? (:active active-table))))))))
@@ -223,11 +235,11 @@
                                             :deactivated_at   (t/minus (t/offset-date-time) (t/days 30))}]
       (#'sync-tables/archive-tables! (driver.u/lib-database (:id db)))
       (testing "Transform target table is not archived or renamed"
-        (let [table (t2/select-one :model/Table (:id provisional))]
+        (let [table (t2/select-one :model/Table :id (:id provisional))]
           (is (nil? (:archived_at table)))
           (is (= "transform_output" (:name table)))))
       (testing "Normal table is archived as usual"
-        (let [table (t2/select-one :model/Table (:id normal))]
+        (let [table (t2/select-one :model/Table :id (:id normal))]
           (is (some? (:archived_at table)))
           (is (str/starts-with? (:name table) "old_table__mbarchiv__")))))))
 
@@ -242,7 +254,7 @@
       (let [original-name (:name table)
             original-archived-at (:archived_at table)]
         (#'sync-tables/archive-tables! (driver.u/lib-database (:id db)))
-        (let [updated-table (t2/select-one :model/Table (:id table))]
+        (let [updated-table (t2/select-one :model/Table :id (:id table))]
           (is (= original-name (:name updated-table)))
           (is (= original-archived-at (:archived_at updated-table))))))))
 
@@ -253,16 +265,16 @@
                                        :db_id (u/the-id db)
                                        :active true}]
       (testing "Initially active table has no deactivated_at"
-        (is (nil? (:deactivated_at (t2/select-one :model/Table (:id table))))))
+        (is (nil? (:deactivated_at (t2/select-one :model/Table :id (:id table))))))
       (testing "Setting active to false sets deactivated_at"
-        (t2/update! :model/Table (:id table) {:active false})
-        (let [updated-table (t2/select-one :model/Table (:id table))]
+        (t2/update! :model/Table :id (:id table) {:active false})
+        (let [updated-table (t2/select-one :model/Table :id (:id table))]
           (is (some? (:deactivated_at updated-table)))
           (is (false? (:active updated-table)))))
       (testing "Reactivating table clears deactivated_at and archived_at"
-        (t2/update! :model/Table (:id table) {:archived_at (t/offset-date-time)})
-        (t2/update! :model/Table (:id table) {:active true})
-        (let [reactivated-table (t2/select-one :model/Table (:id table))]
+        (t2/update! :model/Table :id (:id table) {:archived_at (t/offset-date-time)})
+        (t2/update! :model/Table :id (:id table) {:active true})
+        (let [reactivated-table (t2/select-one :model/Table :id (:id table))]
           (is (nil? (:deactivated_at reactivated-table)))
           (is (nil? (:archived_at reactivated-table)))
           (is (true? (:active reactivated-table))))))))
@@ -276,7 +288,7 @@
                                                 :deactivated_at (t/minus (t/offset-date-time) (t/days 20))}]
       (#'sync-tables/archive-tables! (driver.u/lib-database (:id db)))
       (testing "the original table was archived and renamed"
-        (let [archived-table (t2/select-one :model/Table (:id original-table))]
+        (let [archived-table (t2/select-one :model/Table :id (:id original-table))]
           (is (some? (:archived_at archived-table)))
           (is (str/starts-with? (:name archived-table) "sensitive_table__mbarchiv__"))))
       (mt/with-temp [:model/Table new-table {:name "sensitive_table"
@@ -300,21 +312,21 @@
                                                 :is_writable    false}]
       ;; Simulate what happens during sync: the driver reports both tables as writable
       (let [select-cols (into [:model/Table :id :name :schema :data_authority] @#'sync-tables/keys-to-update)]
-        (#'sync-tables/update-table-metadata-if-needed!
-         {:name "computed_table" :schema nil :is_writable true}
-         (t2/select-one select-cols (:id computed-table))
+        (#'sync-tables/update-tables-metadata-if-needed!
+         #{{:name "computed_table" :schema nil :is_writable true}}
+         #{(t2/select-one select-cols :id (:id computed-table))}
          (driver.u/lib-database (:id db)))
-        (#'sync-tables/update-table-metadata-if-needed!
-         {:name "normal_table" :schema nil :is_writable true}
-         (t2/select-one select-cols (:id normal-table))
+        (#'sync-tables/update-tables-metadata-if-needed!
+         #{{:name "normal_table" :schema nil :is_writable true}}
+         #{(t2/select-one select-cols :id (:id normal-table))}
          (driver.u/lib-database (:id db))))
       (testing "computed table should remain non-writable"
-        (is (false? (t2/select-one-fn :is_writable :model/Table (:id computed-table)))))
+        (is (false? (t2/select-one-fn :is_writable :model/Table :id (:id computed-table)))))
       (testing "normal table should be updated to writable"
-        (is (true? (t2/select-one-fn :is_writable :model/Table (:id normal-table))))))))
+        (is (true? (t2/select-one-fn :is_writable :model/Table :id (:id normal-table))))))))
 
 (deftest no-spurious-update-when-metadata-unchanged-test
-  (testing (str "update-table-metadata-if-needed! should not issue an UPDATE (which would bump updated_at) "
+  (testing (str "update-tables-metadata-if-needed! should not issue an UPDATE (which would bump updated_at) "
                 "when none of the tracked metadata fields have changed. Regression test for GHY-3272 — "
                 "a customer with a trigger on metabase_table.updated_at was seeing it fire on every sync.")
     (mt/with-temp [:model/Database db {:engine ::toucanery/toucanery}
@@ -324,7 +336,6 @@
                                         :database_require_filter nil
                                         :estimated_row_count     100
                                         :initial_sync_status     "complete"
-                                        :visibility_type         nil
                                         :is_writable             false
                                         :data_authority          :unconfigured}]
       (let [select-cols        (into [:model/Table :id :name :schema :data_authority]
@@ -335,23 +346,23 @@
                                 :database_require_filter nil
                                 :estimated_row_count     100
                                 :is_writable             false}
-            initial-updated-at (t2/select-one-fn :updated_at :model/Table (:id tbl))]
+            initial-updated-at (t2/select-one-fn :updated_at :model/Table :id (:id tbl))]
         (testing "no-op sync does not bump updated_at"
-          (#'sync-tables/update-table-metadata-if-needed!
-           matching-metadata
-           (t2/select-one select-cols (:id tbl))
+          (#'sync-tables/update-tables-metadata-if-needed!
+           #{matching-metadata}
+           #{(t2/select-one select-cols :id (:id tbl))}
            (driver.u/lib-database (:id db)))
           (is (= initial-updated-at
-                 (t2/select-one-fn :updated_at :model/Table (:id tbl)))))
+                 (t2/select-one-fn :updated_at :model/Table :id (:id tbl)))))
         (testing "a real change still bumps updated_at"
-          (#'sync-tables/update-table-metadata-if-needed!
-           (assoc matching-metadata :estimated_row_count 999)
-           (t2/select-one select-cols (:id tbl))
+          (#'sync-tables/update-tables-metadata-if-needed!
+           #{(assoc matching-metadata :estimated_row_count 999)}
+           #{(t2/select-one select-cols :id (:id tbl))}
            (driver.u/lib-database (:id db)))
           (is (not= initial-updated-at
-                    (t2/select-one-fn :updated_at :model/Table (:id tbl))))
+                    (t2/select-one-fn :updated_at :model/Table :id (:id tbl))))
           (is (= 999
-                 (t2/select-one-fn :estimated_row_count :model/Table (:id tbl)))))))))
+                 (t2/select-one-fn :estimated_row_count :model/Table :id (:id tbl)))))))))
 
 (deftest create-or-reactivate-tables-deterministic-id-order-test
   (testing "new tables are inserted sorted by [schema name] so auto-increment ids are assigned deterministically"
@@ -384,7 +395,7 @@
                                                       :active         false
                                                       :data_authority :computed}]
             (sync-tables/create-or-reactivate-table! (driver.u/lib-database (:id sample-db)) {:name "existing_sample_table"})
-            (let [updated-table (t2/select-one :model/Table (:id existing-table))]
+            (let [updated-table (t2/select-one :model/Table :id (:id existing-table))]
               (is (= :ingested (:data_authority updated-table)))
               (is (:active updated-table)))))))))
 

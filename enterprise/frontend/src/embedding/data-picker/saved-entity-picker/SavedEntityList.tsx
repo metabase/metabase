@@ -6,11 +6,13 @@ import { PERSONAL_COLLECTIONS } from "metabase/common/collections/constants";
 import { EmptyState } from "metabase/common/components/EmptyState";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { SelectList } from "metabase/common/components/SelectList";
+import { getVisibleStatusIcon } from "metabase/common/moderation/utils";
 import { useTranslateContent } from "metabase/content-translation/hooks";
-import { PLUGIN_MODERATION } from "metabase/plugins";
+import type { DataSource } from "metabase/embedding-sdk/types/components/data-picker";
+import { useSelector } from "metabase/redux";
+import { getIsRemoteSyncEnabled } from "metabase/settings";
 import { Box } from "metabase/ui";
-import { getQuestionVirtualTableId } from "metabase-lib/v1/metadata/utils/saved-questions";
-import type { CollectionId, DatabaseId, TableId } from "metabase-types/api";
+import type { CollectionId, DatabaseId } from "metabase-types/api";
 
 import type { SavedEntityType } from "../types";
 
@@ -19,20 +21,21 @@ import { CARD_INFO } from "./constants";
 
 interface SavedEntityListProps {
   type: SavedEntityType;
-  selectedId?: TableId;
+  selectedSource?: DataSource;
   databaseId?: DatabaseId | null;
   collectionId?: CollectionId;
-  onSelect: (tableOrModelId: string) => void;
+  onSelect: (source: DataSource) => void;
 }
 
 export const SavedEntityList = ({
   type,
-  selectedId,
+  selectedSource,
   databaseId,
   collectionId,
   onSelect,
 }: SavedEntityListProps): JSX.Element => {
   const tc = useTranslateContent();
+  const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
   const emptyState = (
     <Box m="7.5rem 0">
       <EmptyState message={t`Nothing here`} />
@@ -68,7 +71,8 @@ export const SavedEntityList = ({
           <Fragment>
             {filteredList.map((collectionItem) => {
               const { id, name, moderated_status } = collectionItem;
-              const virtualTableId = getQuestionVirtualTableId(id);
+              const source: DataSource =
+                type === "table" ? { type: "table", id } : { type: "card", id };
 
               return (
                 <SelectList.Item
@@ -78,16 +82,20 @@ export const SavedEntityList = ({
                   }}
                   key={id}
                   id={id}
-                  isSelected={selectedId === virtualTableId}
+                  isSelected={
+                    selectedSource?.type === source.type &&
+                    selectedSource.id === source.id
+                  }
                   size="small"
                   name={tc(name)}
                   icon={{
                     name: CARD_INFO[type].icon,
                     size: 16,
                   }}
-                  onSelect={() => onSelect(virtualTableId)}
-                  rightIcon={PLUGIN_MODERATION.getStatusIcon(
+                  onSelect={() => onSelect(source)}
+                  rightIcon={getVisibleStatusIcon(
                     moderated_status ?? undefined,
+                    { isRemoteSyncEnabled },
                   )}
                 />
               );

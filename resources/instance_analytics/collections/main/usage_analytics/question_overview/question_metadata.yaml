@@ -53,6 +53,8 @@ dataset_query:
         - {base-type: type/Text, effective-type: type/Text}
         - [Internal Metabase Database, public, v_content, entity_type]
       - question
+      - model
+      - metric
     source-card: AxSackBiyXVRUzM_TyyQY
     lib/type: mbql.stage/mbql
   lib/type: mbql/query

@@ -98,23 +98,25 @@ The Conversations page lists every Metabot conversation Metabase has on file, ne
 
 Each row shows:
 
+- **Title**: the conversation's title, or **Untitled**.
 - **User**: who started the conversation.
 - **Profile**: which Metabot persona answered.
 - **Date**: when the conversation started.
 - **Messages**: total messages, including both sides.
-- **Tokens**: total LLM tokens spent.
+- **Tokens**: input and output tokens, without cached tokens. The **Tokens** metric in [Usage stats](#metrics) includes cached tokens, so its totals can be higher.
+- **Cached tokens**: input tokens that the AI provider read from its prompt cache.
 - **Queries**: how many queries (SQL or query-builder) Metabot generated during the conversation.
 - **Searches**: how many search-tool calls Metabot made.
 - **IP**: the IP address the request came from.
 
-You can sort by Date, Messages, or Tokens. Click any row to open the [conversation detail](#conversation-detail).
+You can sort by every column except Queries and Searches. Click any row to open the [conversation detail](#conversation-detail).
 
 ## Conversation detail
 
 The detail view is a full audit of a single conversation. It includes:
 
 - **Header**: start date, the person who chatted with Metabot, the profile Metabot used, the person's groups (including whether they're an admin), and tenant if applicable. From the **...** menu next to the person's name you can jump to all of their conversations, or to their account details.
-- **Stat tiles**: Messages, Total tokens, Queries run, Searches.
+- **Stat tiles**: Messages, Queries run, Searches, Tokens, Cached tokens, and Time worked (the total time the server spent on Metabot's replies). Time worked only shows up when Metabase recorded how long at least one reply took. **Tokens** and **Cached tokens** count the same way as the [conversation columns](#columns).
 - **Feedback** (if any): thumbs-up or thumbs-down and comments. The agent response that triggered the feedback is shown alongside.
 - **Conversation transcript**: the full message-by-message exchange. Tool calls (search calls, query construction, etc.) are inlined. You can click "View" to open a modal with the info.
 - **Queries generated**: every SQL or [query builder](../questions/query-builder/editor.md) (MBQL) query Metabot wrote during the conversation, with the referenced tables listed underneath. Hit **Visit** on a query to open the item in a new tab and run it yourself.

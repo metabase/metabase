@@ -8,6 +8,8 @@
    [metabase.driver.util :as driver.u]
    [metabase.sync.core :as sync]
    [metabase.test :as mt]
+   [metabase.warehouse-schema.models.table :as table]
+   [metabase.warehouses.models.database :as database]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -25,11 +27,11 @@
                           :scope  {:table-id table-id}
                           :inputs rows})))
 
-(defn update-rows!
+(defn update-grouped!
   ([table-id rows]
-   (update-rows! table-id :crowberto 200 rows))
+   (update-grouped! table-id :crowberto 200 rows))
   ([table-id rows params]
-   (update-rows! table-id :crowberto 200 rows params))
+   (update-grouped! table-id :crowberto 200 rows params))
   ([table-id user response-code rows & [params]]
    (mt/user-http-request user :post response-code execute-bulk-url
                          (cond->
@@ -68,8 +70,8 @@
     (sync-new-table! db table-name)))
 
 (defn toggle-data-editing-enabled! [db-id on-or-off]
-  (let [current-settings (t2/select-one-fn :settings :model/Database db-id)]
-    (t2/update! :model/Database db-id {:settings (assoc current-settings :database-enable-table-editing (boolean on-or-off))})))
+  (let [current-settings (t2/select-one-fn :settings :model/Database :id db-id)]
+    (database/update-databases! [{:id db-id :settings (assoc current-settings :database-enable-table-editing (boolean on-or-off))}])))
 
 (defmacro with-data-editing-enabled! [on-or-off & body]
   `(mt/with-temp-vals-in-db :model/Database (mt/id) {:settings {:database-enable-table-editing ~on-or-off}}
@@ -85,14 +87,14 @@
 (defn do-with-test-tables!
   "Impl of [[with-test-tables!]]."
   [[column-map create-table-opts] thunk]
-  (let [db            (t2/select-one :model/Database (mt/id))
+  (let [db            (t2/select-one :model/Database :id (mt/id))
         driver        (:engine db)
         auto-inc-type (driver/upload-type->database-type driver :metabase.upload/auto-incrementing-int-pk)
         column-map    (walk/postwalk-replace {'auto-inc-type auto-inc-type} column-map)
         table-name    (str "temp_table_" (str/replace (random-uuid) "-" "_"))
         cleanup       (fn []
                         (driver/drop-table! driver (mt/id) table-name)
-                        (t2/delete! :model/Table :name table-name))]
+                        (table/delete-tables! (vec (t2/select-pks-set :model/Table :name table-name))))]
     (try
       (thunk (create-test-table! db table-name column-map create-table-opts))
       (catch Exception e
@@ -122,8 +124,8 @@
       ...)"
   [[table-binding table-spec & more] & body]
   `(mt/with-empty-db
-     (t2/update! :model/Database (mt/id) {:settings {:database-enable-table-editing true
-                                                     :database-enable-actions       true}})
+     (database/update-databases! [{:id (mt/id) :settings {:database-enable-table-editing true
+                                                          :database-enable-actions       true}}])
      (do-with-test-tables!
       ~table-spec
       (fn [~table-binding]
@@ -144,6 +146,6 @@
   "Like [[actions.tu/with-actions-temp-db]] but with table editing enabled"
   [dataset-definition & body]
   `(actions.tu/with-actions-temp-db ~dataset-definition
-     (t2/update! :model/Database (mt/id) {:settings {:database-enable-table-editing true
-                                                     :database-enable-actions       true}})
+     (database/update-databases! [{:id (mt/id) :settings {:database-enable-table-editing true
+                                                          :database-enable-actions       true}}])
      ~@body))

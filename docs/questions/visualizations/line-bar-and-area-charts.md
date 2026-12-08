@@ -1,5 +1,6 @@
 ---
 title: Line charts, bar charts, and area charts
+summary: Pick between line, bar, area, and combo charts to show change over time or compare values across categories, and learn the settings for each.
 redirect_from:
   - /docs/latest/questions/visualizations/line-bar-and-area-charts
   - /docs/latest/questions/sharing/visualizations/combo-chart
@@ -108,6 +109,7 @@ For each series, you can set:
 - [Display type](#change-the-display-type-for-a-series)
 - Y-axis position: Auto, Left, or Right
 - Whether to show a trend line for the series
+- Trend line color and style, when the series shows a trend line
 - Whether to show values for the series
 
 For line and area series, you can also set:
@@ -176,6 +178,11 @@ To add a trend line, group your question by a time field and enable the **Trend 
 You can also turn the trend line on or off for individual series. In the **Data** tab, click the three-dot menu (**...**) next to a series and use the **Show trend line for this series** toggle.
 
 Trend lines work with multiple metrics, but they don't work if your question has more than one grouping.
+
+By default, a trend line is solid, and its color is a darker shade of the series color. To change a trend line's color or style, use the **Trend line color** and **Trend line style** settings. The style options are **Solid**, **Dashed**, and **Dotted**.
+
+- **If your chart has one series**, the settings are in the **Display** tab when the **Trend line** toggle is on.
+- **If your chart has multiple series**, set the color and style for each series. In the **Data** tab, click the three-dot menu (**...**) next to a series. The settings appear when the **Trend line** toggle in the **Display** tab and **Show trend line for this series** are both on.
 
 ![Trend lines](../images/trend-lines.png)
 

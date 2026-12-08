@@ -1,9 +1,11 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call -- FIXME: any-typed values */
 import type {
   CreateCustomVisualizationProps,
   CustomVisualization,
   CustomVisualizationProps,
   CustomVisualizationSettingDefinition,
 } from "custom-viz";
+import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { t } from "ttag";
 
@@ -599,7 +601,8 @@ function createCustomVizWrapper(
     fontFamily,
     onVisualizationClick,
     onHoverChange,
-  }: VisualizationProps) {
+    style,
+  }: VisualizationProps & { style?: CSSProperties }) {
     const browserRenderingContext = useBrowserRenderingContext({ fontFamily });
 
     const renderingContext = useMemo<GenericVizPluginProps["renderingContext"]>(
@@ -646,7 +649,11 @@ function createCustomVizWrapper(
       <div
         ref={containerRef}
         data-plugin-sandbox={plugin.id}
-        style={{ width: "100%", height: "100%" }}
+        style={{
+          ...style,
+          width: style?.width ?? "100%",
+          height: style?.height ?? "100%",
+        }}
       />
     );
   };

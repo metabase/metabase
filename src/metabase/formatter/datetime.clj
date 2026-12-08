@@ -3,7 +3,6 @@
   (:require
    [clojure.string :as str]
    [java-time.api :as t]
-   [metabase.models.visualization-settings :as mb.viz]
    [metabase.query-processor.streaming.common :as streaming.common]
    [metabase.util.date-2 :as u.date]
    [metabase.util.formatting.constants :as constants]
@@ -57,20 +56,6 @@
         ts (u.date/parse "2022-01-01-00:00:00")]
     (u.date/format time-style (t/plus ts (t/hours n)) *formatting-locale*)))
 
-(defn- viz-settings-for-col
-  "Get the column-settings map for the given column from the viz-settings."
-  [{column-name :name :keys [field_ref]} viz-settings]
-  (let [[_ field-id-or-name] field_ref
-        all-cols-settings (-> viz-settings
-                              ::mb.viz/column-settings
-                              ;; update the keys so that they will have only the :field-id or :column-name
-                              ;; and not have any metadata. Since we don't know the metadata, we can never
-                              ;; match a key with metadata, even if we do have the correct name or id
-                              (update-keys #(select-keys % [::mb.viz/field-id ::mb.viz/column-name])))]
-    (merge (all-cols-settings {::mb.viz/field-id field-id-or-name})
-           (or (all-cols-settings {::mb.viz/column-name field-id-or-name})
-               (all-cols-settings {::mb.viz/column-name column-name})))))
-
 (defn- determine-time-format
   "Given viz-settings with a time-style and possible time-enabled (precision) entry, create the format string.
   Note that if the `:time-enabled` key is present but the value is nil, we explicitly do not show the time."
@@ -116,15 +101,10 @@
         ;; https://stackoverflow.com/a/46395342 provides an explanation.
         (str/replace #"YYYY" "yyyy"))))
 
-(def ^:private col-type
-  "The dispatch function logic for format format-timestring.
-  Find the first of the unit or highest type of the object."
-  (some-fn :unit :semantic_type :effective_type :base_type))
-
 (defmulti format-timestring
   "Reformat a temporal literal string to the desired format based on column `:unit`, if provided, then on the column type.
 
-  The type is the highest present of semantic, effective, or base type. This is currently expected to be one of:
+  The type is the effective type, else the base type. This is currently expected to be one of:
 
   - `:type/Time` - The hour, minute, second, etc. portion of a day, not anchored to a date
 
@@ -135,7 +115,7 @@
   If neither a unit nor a temporal type is provided, just bottom out by assuming a date. "
   {:arglists '([timezone-id temporal-str col viz-settings])}
   (fn [_timezone-id _temporal-str col _viz-settings]
-    (col-type col)))
+    (or (:unit col) (streaming.common/data-type col))))
 
 (defmethod format-timestring :minute [timezone-id temporal-str _col {:keys [date-style time-style] :as viz-settings}]
   (reformat-temporal-str timezone-id temporal-str

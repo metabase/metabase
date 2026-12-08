@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import { useField, useFormikContext } from "formik";
 import type { HTMLAttributes } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -32,6 +33,8 @@ import {
 import { SnippetCollectionName } from "metabase/common/components/SnippetCollectionName";
 import { useUniqueId } from "metabase/common/hooks/use-unique-id";
 import { FormField } from "metabase/forms";
+import { useSelector } from "metabase/redux";
+import { getIsRemoteSyncEnabled } from "metabase/settings";
 import { Button, Flex, Icon } from "metabase/ui";
 import type { CollectionId, DashboardId } from "metabase-types/api";
 
@@ -48,6 +51,7 @@ function ItemName({
     { id: collectionId },
     { skip: !collectionId || dashboardId != null },
   );
+  const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
 
   if (dashboardId) {
     return (
@@ -59,7 +63,7 @@ function ItemName({
   }
 
   const collectionIcon = collection
-    ? getCollectionIcon(collection)
+    ? getCollectionIcon(collection, { isRemoteSyncEnabled })
     : { name: "collection" as const };
 
   return (
@@ -252,9 +256,8 @@ export function FormCollectionAndDashboardPicker({
           ref={buttonRef}
           id={id}
           onClick={() => setIsPickerOpen(true)}
-          size="lg"
           fullWidth
-          rightSection={<Icon name="ellipsis" />}
+          rightSection={<Icon name="chevronright" size={12} />}
           styles={{
             inner: {
               justifyContent: "space-between",

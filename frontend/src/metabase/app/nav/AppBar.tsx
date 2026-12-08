@@ -17,7 +17,7 @@ import { getIsSidebarOpen } from "metabase/documents/selectors";
 import { getMetabotVisible } from "metabase/metabot/state";
 import { AppBar as AppBarView } from "metabase/nav/components/AppBar";
 import { CollectionBreadcrumbs } from "metabase/nav/containers/CollectionBreadcrumbs";
-import { isQuestionPath } from "metabase/nav/containers/MainNavbar/getSelectedItems";
+import { isQuestionPath } from "metabase/nav/utils";
 import { getOriginalQuestion, getQuestion } from "metabase/query_builder";
 import { useDispatch, useSelector } from "metabase/redux";
 import { closeNavbar, openNavbar, toggleNavbar } from "metabase/redux/app";
@@ -139,6 +139,7 @@ export function AppBarContainer() {
         <CollectionBreadcrumbs
           dashboard={dashboardId != null ? dashboard : undefined}
           collectionId={breadcrumbCollectionId ?? undefined}
+          truncateLongestFirst
         />
       }
       questionLineage={

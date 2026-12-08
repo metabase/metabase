@@ -5,8 +5,19 @@ on:
   workflow_dispatch:
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: cut-release-branch.yml
+
   cut:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    permissions:
+      contents: read
+      id-token: write
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['cut-release-branch - cut'] }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -15,6 +26,7 @@ jobs:
           sparse-checkout: |
             release
             .github
+            locales
           token: ${{ secrets.METABASE_AUTOMATION_USER_TOKEN }}
 
       - name: Prepare release scripts
@@ -56,9 +68,14 @@ jobs:
             core.setOutput('nextMilestone', String(next + 1));
             core.setOutput('needsRequirementsUpdate', String(needsRequirementsUpdate));
 
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@d979d5b3a71173a29b74b5b88418bfda9437d885 # v6.1.1
+        with:
+          role-to-assume: ${{ secrets.CI_INFRA_IAM_ROLE }}
+          aws-region: ${{ vars.AWS_REGION }}
+
       # Pushing the new branch triggers set-milestone.yml, which does the
-      # full milestone backfill and then dispatches release-notes-preview
-      # to upload the markdown to #writing.
+      # full milestone backfill.
       #
       # Kondo ignore ratchets apply only to master. The cut commit replaces the
       # budgets in both ratchet files with an explicit opt-out so future budget
@@ -76,24 +93,14 @@ jobs:
           source .github/actions/create-backport/kondo-ratchets.sh
           write_disabled_ratchets .clj-kondo/ratchets.edn
           write_disabled_ratchets .clj-kondo/ratchets-test.edn
-          git add --sparse .clj-kondo/ratchets.edn .clj-kondo/ratchets-test.edn
+          PIN=$(cat locales/translations.pin)
+          RELEASE_PIN="v${{ steps.preflight.outputs.next }}/${PIN#*/}"
+          aws s3 cp "s3://metabase-ci-infra/translations/$PIN.tar.gz" "s3://metabase-ci-infra/translations/$RELEASE_PIN.tar.gz"
+          echo "$RELEASE_PIN" > locales/translations.pin
+          git add --sparse .clj-kondo/ratchets.edn .clj-kondo/ratchets-test.edn locales/translations.pin
           git commit --allow-empty --no-verify -m "Cut $BRANCH branch"
           git push -u origin "$BRANCH"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-
-      # CURRENT_VERSION is an org-level variable — that's the canonical one,
-      # shared across repos. A repo-level variable of the same name would
-      # shadow it (repo vars override org vars), so we deliberately update
-      # the org-level value here and rely on no repo-level override existing.
-      - name: Bump vars.CURRENT_VERSION
-        id: bump
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ secrets.METABASE_AUTOMATION_USER_TOKEN }}
-        run: |
-          gh variable set CURRENT_VERSION \
-            --body "${{ steps.preflight.outputs.next }}" \
-            --org "${{ github.repository_owner }}"
 
       # Pre-create the milestone for the version AFTER this cut, so it's
       # already open when next time's backfill needs somewhere to assign
@@ -153,6 +160,16 @@ jobs:
               throw err;
             }
 
+      - name: Configure Tailscale
+        continue-on-error: true
+        uses: tailscale/github-action@306e68a486fd2350f2bfc3b19fcd143891a4a2d8 # v4.1.2
+        with:
+          oauth-client-id: ${{ secrets.PR_ENV_TAILSCALE_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.PR_ENV_TAILSCALE_OAUTH_SECRET }}
+          tags: tag:ci
+          version: 1.50.1
+          sha256sum: d9fe6b480fb5078f0aa57dace686898dda7e2a768884271159faa74846bfb576
+
       # Log the cut on stats.metabase.com so the release timeline picks it up.
       # timeline_id 14 = the major releases timeline.
       - name: Create stats Timeline event
@@ -203,7 +220,6 @@ jobs:
             const branch = '${{ steps.preflight.outputs.branch }}';
             const next = '${{ steps.preflight.outputs.next }}';
             const sha = '${{ steps.cut.outputs.sha }}';
-            const bumpFailed = '${{ steps.bump.outcome }}' === 'failure';
             const milestoneFailed = '${{ steps.milestone.outcome }}' === 'failure';
             const labelFailed = '${{ steps.label.outcome }}' === 'failure';
             const timelineFailed = '${{ steps.timeline.outcome }}' === 'failure';
@@ -218,9 +234,6 @@ jobs:
             const embeddingChecklist = 'https://www.notion.so/metabase/Embedding-Checklist-What-to-do-after-cutting-a-new-release-branch-20269354c90180808329eab86e59f20d';
 
             const notes = [
-              bumpFailed
-                ? `:warning: Auto-bump of \`CURRENT_VERSION\` to *${next}* failed — please update it manually: <https://github.com/organizations/${owner}/settings/variables/actions|Org Actions variables>`
-                : `\`CURRENT_VERSION\` bumped to *${next}*.`,
               milestoneFailed
                 ? `:warning: Pre-creating milestone \`0.${{ steps.preflight.outputs.nextMilestone }}\` (for the next cut) failed — please create it manually: <https://github.com/${owner}/${repo}/milestones|Repository milestones>`
                 : null,
@@ -271,9 +284,9 @@ jobs:
 
       # `failure()` fires when any previous step without continue-on-error
       # fails — preflight, the cut itself, or the surrounding setup steps.
-      # The post-cut steps (bump, milestone, label, timeline) set
-      # continue-on-error and surface their own failures as warnings in
-      # the happy-path message above.
+      # The post-cut steps (milestone, label, Tailscale, timeline) set
+      # continue-on-error. Milestone, label and timeline failures show as
+      # warnings in the happy-path message above.
       - name: Notify Slack on cut failure
         if: failure()
         uses: actions/github-script@v9

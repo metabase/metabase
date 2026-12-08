@@ -12,6 +12,11 @@ on:
         required: false
         type: string
         default: ""
+      shard-runner:
+        description: "Runner label for every shard in the matrix. The caller passes ci-conductor's runner for its shard job."
+        required: false
+        type: string
+        default: ${{ vars.DEFAULT_RUNNER_KEY }}
     outputs:
       matrix:
         value: ${{ jobs.build-matrix.outputs.matrix }}
@@ -33,16 +38,16 @@ jobs:
       hasTests: ${{ steps.matrix.outputs.hasTests }}
       test-plan-artifact-id: ${{ steps.selection.outputs.paths-file && inputs.test-plan-artifact-id || '' }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           sparse-checkout: |
             .github
             /.nvmrc
             /package.json
             e2e/runner/read-spec-paths.js
+            e2e/support/timings.json
           sparse-checkout-cone-mode: false
       - name: Prepare Node + Bun environment
-        if: ${{ inputs.test-plan-artifact-id != '' }}
         uses: ./.github/actions/prepare-node-bun
       - name: Prepare E2E spec selection
         id: selection
@@ -52,28 +57,11 @@ jobs:
           suite: e2e
           test-plan-artifact-id: ${{ inputs.test-plan-artifact-id }}
       - name: Build e2e matrix
-        uses: actions/github-script@v9
         id: matrix
         env:
-          chunks: ${{ inputs.chunks }}
+          JAVA_VERSION: 25
+          DEFAULT_RUNNER: ${{ inputs.shard-runner || vars.DEFAULT_RUNNER_KEY }}
+          E2E_MAX_JOBS: ${{ inputs.chunks }}
           E2E_SPEC_PATHS_FILE: ${{ steps.selection.outputs.paths-file }}
-        with:
-          script: | # js
-            const { buildMatrix } = require('${{ github.workspace }}/.github/scripts/build-e2e-matrix.js');
-            const { readSpecPaths } = require('${{ github.workspace }}/e2e/runner/read-spec-paths.js');
-            const specFiles = readSpecPaths(process.env.E2E_SPEC_PATHS_FILE);
-            const inputChunks = Number(process.env.chunks);
-            const java = 25;
-            const defaultRunner = "${{ vars.DEFAULT_RUNNER_KEY }}";
-            const options = {
-              java,
-              defaultRunner,
-            };
-            const { config, regularChunks } = buildMatrix(options, specFiles, inputChunks);
-
-            core.setOutput("regularChunks", JSON.stringify(regularChunks));
-            core.setOutput("config", JSON.stringify({ include: config }));
-            core.setOutput("hasTests", config.length > 0);
-
-            console.log({ regularChunks });
-            console.log("matrix config", config);
+          E2E_TARGET_RUNNER_MINUTES: ${{ vars.E2E_TARGET_RUNNER_MINUTES || 8 }}
+        run: bun .github/scripts/build-e2e-matrix.ts

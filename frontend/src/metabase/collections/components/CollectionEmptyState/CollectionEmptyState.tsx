@@ -1,14 +1,17 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import type { JSX, PropsWithChildren } from "react";
 import { t } from "ttag";
 
 import EmptyStateIcon from "assets/img/empty-states/collection.svg";
 import {
-  isLibraryCollection,
+  isLibraryDataCollection,
+  isLibraryRootOrSubCollection,
+  isLibrarySubCollection,
   isRootTrashCollection,
 } from "metabase/common/collections/utils";
 import { canAccessDataStudio } from "metabase/common/data-studio/selectors";
 import { NewItemMenu } from "metabase/nav/components/NewItemMenu";
-import { PLUGIN_LIBRARY } from "metabase/plugins";
+import type { LibrarySubCollectionType } from "metabase/plugins/oss/library";
 import { useSelector } from "metabase/redux";
 import { Box, Button, Icon, Stack, Text, Title } from "metabase/ui";
 import type { Collection } from "metabase-types/api";
@@ -27,10 +30,8 @@ const CollectionEmptyState = ({
 
   // The library-data description is a "publish tables" CTA; hide it from users who can't publish.
   const canPublish = useSelector(canAccessDataStudio);
-  const isLibraryDataCollection = PLUGIN_LIBRARY.isLibraryDataCollectionType(
-    collection?.type,
-  );
-  const showDescription = !isLibraryDataCollection || canPublish;
+  const showDescription =
+    !isLibraryDataCollection({ type: collection?.type }) || canPublish;
 
   if (isTrashCollection) {
     return <TrashEmptyState />;
@@ -73,7 +74,8 @@ const DefaultCollectionEmptyState = ({
 }: CollectionEmptyStateProps & { showDescription: boolean }) => {
   const { title, description } = getDefaultEmptyStateMessages(collection);
   const canWrite = !!collection?.can_write;
-  const isSemanticLayer = collection != null && isLibraryCollection(collection);
+  const isSemanticLayer =
+    collection != null && isLibraryRootOrSubCollection(collection);
   const showAddButton = canWrite && !isSemanticLayer;
 
   return (
@@ -102,15 +104,36 @@ const DefaultCollectionEmptyState = ({
 };
 
 function getDefaultEmptyStateMessages(collection: Collection | undefined) {
-  if (PLUGIN_LIBRARY.isLibrarySubCollectionType(collection?.type)) {
-    return PLUGIN_LIBRARY.getLibraryCollectionEmptyStateMessages(
-      collection.type,
-    );
+  if (collection != null && isLibrarySubCollection(collection)) {
+    return getLibraryCollectionEmptyStateMessages(collection.type);
   }
 
   return {
     title: t`This collection is empty`,
     description: t`Use collections to organize questions, dashboards, models, and other collections.`,
+  };
+}
+
+function getLibraryCollectionEmptyStateMessages(
+  type: LibrarySubCollectionType,
+) {
+  if (type === "library-data") {
+    return {
+      title: t`No published tables yet`,
+      description: t`Publish tables in the semantic layer to see them here.`,
+    };
+  }
+
+  if (type === "library-dashboards") {
+    return {
+      title: t`No dashboards yet`,
+      description: t`Put dashboards in the semantic layer to see them here.`,
+    };
+  }
+
+  return {
+    title: t`No metrics yet`,
+    description: t`Put metrics in the semantic layer to see them here.`,
   };
 }
 

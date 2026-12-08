@@ -1,0 +1,126 @@
+(ns metabase-enterprise.data-testing.run-api
+  (:require
+   [metabase-enterprise.data-testing.db :as data-testing.db]
+   [metabase-enterprise.data-testing.fixture :as data-testing.fixture]
+   [metabase-enterprise.data-testing.schema :as data-testing.schema]
+   [metabase-enterprise.data-testing.test-type :as data-testing.test-type]
+   [metabase.api.common :as api]
+   [metabase.api.macros :as api.macros]
+   [metabase.api.routes.common :refer [+auth]]
+   [metabase.models.interface :as mi]
+   [metabase.permissions.core :as perms]
+   [metabase.query-processor.parameters.dates :as params.dates]
+   [metabase.request.core :as request]
+   [metabase.util.date-2 :as u.date]
+   [metabase.util.i18n :refer [tru]]
+   [metabase.util.malli :as mu]
+   [metabase.util.malli.schema :as ms]
+   [toucan2.core :as t2]))
+
+(set! *warn-on-reflection* true)
+
+(mu/defn- readable-test-ids :- [:set ms/PositiveInt]
+  "The ids of the `test-type` tests the current user can read."
+  [test-type :- ::data-testing.schema/test-type]
+  (into #{}
+        (map :id)
+        (mi/readable (data-testing.db/saved-tests (:model (data-testing.test-type/spec test-type))))))
+
+(mu/defn- timestamp-range :- [:maybe [:tuple [:maybe ms/TemporalInstant] [:maybe ms/TemporalInstant]]]
+  "The `[start end]` instants of the date filter `date-string`, or nil when it is nil."
+  [date-string :- [:maybe :string]]
+  (when date-string
+    (let [{:keys [start end]} (try
+                                (params.dates/date-string->range date-string {:inclusive-end? false})
+                                (catch Exception e
+                                  (throw (ex-info (tru "Failed to parse datetime value: {0}" date-string)
+                                                  {:status-code 400}
+                                                  e))))]
+      [(some-> start u.date/parse) (some-> end u.date/parse)])))
+
+(api.macros/defendpoint :get "/" :- ::data-testing.schema/data-test-runs.response
+  "List the runs of the tests of `test-type` that the caller can read, newest first. With `test-id`, only the runs of
+  that test. Without it, the caller needs Data Studio access. The runs of a test that was deleted are not listed."
+  [_route-params
+   {:keys [test-type test-id statuses start-time end-time]}
+   :- [:map {:closed true}
+       [:test-type  ::data-testing.schema/test-type]
+       [:test-id    {:optional true} [:maybe ms/PositiveInt]]
+       [:statuses   {:optional true} [:maybe (ms/QueryVectorOf ::data-testing.schema/run-status)]]
+       [:start-time {:optional true} [:maybe ms/NonBlankString]]
+       [:end-time   {:optional true} [:maybe ms/NonBlankString]]]]
+  (let [test-ids                          (if test-id
+                                            (do (api/read-check (:model (data-testing.test-type/spec test-type)) test-id)
+                                                #{test-id})
+                                            (do (api/check-data-studio-access)
+                                                (readable-test-ids test-type)))
+        [started-at-start started-at-end] (timestamp-range start-time)
+        [ended-at-start ended-at-end]     (timestamp-range end-time)
+        filters                           {:test-type        test-type
+                                           :test-ids         test-ids
+                                           :statuses         statuses
+                                           :started-at-start started-at-start
+                                           :started-at-end   started-at-end
+                                           :ended-at-start   ended-at-start
+                                           :ended-at-end     ended-at-end}
+        limit                             (or (request/limit) 20)
+        offset                            (or (request/offset) 0)]
+    {:data   (t2/hydrate (data-testing.db/test-runs filters limit offset) :initiated_by_user)
+     :limit  limit
+     :offset offset
+     :total  (data-testing.db/test-run-count filters)}))
+
+(defn- can-read-rows-of-database?
+  "Whether the current user sees every row of the Database `database-id`: unrestricted view-data, no sandbox, no
+  connection impersonation."
+  [database-id]
+  (and (perms/at-least-as-permissive? :perms/view-data
+                                      (get (perms/every-table-in-database-permissions-for-user
+                                            (perms/user-info api/*current-user-id*) :perms/view-data [database-id])
+                                           database-id)
+                                      :unrestricted)
+       (not (perms/sandboxed-user-for-db? database-id))
+       (not (perms/impersonation-enforced-for-db? database-id))))
+
+(mu/defn- has-run-permissions? :- :boolean
+  "Whether the current user has the permissions that a run of `saved-test` needs: its `:can_query` holds, and they may
+  read test fixtures when an input of it names one. It does not depend on whether the subject is archived."
+  [saved-test :- ::data-testing.schema/saved-test]
+  (boolean (and (mi/can-query? (t2/hydrate saved-test :can_query))
+                (data-testing.fixture/readable-inputs? (:inputs saved-test)))))
+
+(mu/defn- can-read-result? :- :boolean
+  "Whether the current user may read the stored result of `run`, a run of `saved-test`.
+
+  The result can hold rows that no data permission limited. So it goes to an admin, and to the user who started the
+  run while they still have the permissions that a run of the test needs and see every row of the Database the run
+  recorded, its `:database_id`. Archiving the subject does not take the result away. A run with no `:database_id` is
+  admin-only."
+  [run        :- ::data-testing.schema/stored-data-test-run
+   saved-test :- ::data-testing.schema/saved-test]
+  (boolean
+   (or (mi/superuser?)
+       (and (some? (:initiated_by run))
+            (= (:initiated_by run) api/*current-user-id*)
+            (has-run-permissions? saved-test)
+            (some-> (:database_id run) can-read-rows-of-database?)))))
+
+(api.macros/defendpoint :get "/:id" :- ::data-testing.schema/data-test-run.detail
+  "Get a run with the user who started it and its stored result. The caller needs read access to the run's test. The
+  run of a deleted test is not found.
+
+  `:result` is nil and `:can_read_result` false unless the caller may see the result."
+  [{:keys [id]} :- [:map {:closed true}
+                    [:id ms/PositiveInt]]]
+  (let [{test-type :test_type, test-id :test_id, :as run} (api/check-404 (data-testing.db/test-run id))
+        model                                             (:model (data-testing.test-type/spec test-type))]
+    (api/check-404 (and model test-id))
+    (let [readable? (can-read-result? run (api/read-check model test-id))]
+      (-> (api/check-404 (data-testing.db/test-run-detail test-type test-id id readable?))
+          (t2/hydrate :initiated_by_user)
+          (cond-> (not readable?) (assoc :result nil))
+          (assoc :can_read_result readable?)))))
+
+(def ^{:arglists '([request respond raise])} routes
+  "`/api/ee/data-test-run` routes."
+  (api.macros/ns-handler *ns* +auth))

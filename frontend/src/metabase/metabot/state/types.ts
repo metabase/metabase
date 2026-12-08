@@ -5,6 +5,7 @@ import type {
 import type { FinishReason } from "metabase/api/ai-streaming/sse-types";
 import type { MetabotProfileId } from "metabase/metabot/constants";
 import type {
+  DashboardId,
   MetabotCodeEdit,
   MetabotCodeEditorBufferContext,
   MetabotStateContext,
@@ -45,6 +46,8 @@ export type MetabotAgentTextChatMessage = {
   role: "agent";
   type: "text";
   message: string;
+  // the id of the streamed text block, so the next block starts a new part
+  blockId?: string;
 };
 
 export type MetabotAgentDataPartMessage = {
@@ -81,8 +84,6 @@ export type MetabotAgentChainOfThoughtMessage = {
   type: "chain_of_thought";
   steps: MetabotChainStep[];
   finished: boolean;
-  startedAtMs?: number;
-  endedAtMs?: number;
 };
 
 export type MetabotUserChatMessage = MetabotUserTextChatMessage;
@@ -147,6 +148,15 @@ export type MetabotMessage = {
   parts: MetabotMessagePart[];
   status: MetabotMessageStatus;
   contextTokens?: number;
+  /**
+   * True for a message that came with a loaded conversation, absent for one
+   * that this session streamed. A chart of a loaded message runs its query
+   * again; the run is recorded as a rerun.
+   */
+  fromSnapshot?: boolean;
+  // how long the server worked on an agent reply; absent while the reply runs,
+  // on a stopped reply, and on replies the server has no end time for
+  elapsedMs?: number;
 };
 
 export type MetabotToolCall = {
@@ -157,7 +167,7 @@ export type MetabotToolCall = {
 };
 
 export type MetabotChainStep =
-  | { kind: "reasoning"; text: string; startedAtMs?: number }
+  | { kind: "reasoning"; text: string }
   | {
       kind: "tool";
       id: string;
@@ -165,11 +175,18 @@ export type MetabotChainStep =
       title?: string;
       searchResults?: MetabotSearchResults;
       status: "started" | "ended" | "errored";
-      startedAtMs?: number;
     };
+
+// A dashboard Metabot saved. `saveId` tells two saves of the same dashboard apart.
+export type MetabotSavedDashboard = {
+  dashboardId: DashboardId;
+  saveId: string;
+};
 
 export type MetabotReactionsState = {
   navigateToPath: string | null;
+  // The latest save of each dashboard Metabot saved, by dashboard
+  dashboardSaveIds: Partial<Record<DashboardId, string>>;
   suggestedCodeEdits: Partial<
     Record<MetabotCodeEdit["buffer_id"], MetabotCodeEdit>
   >;

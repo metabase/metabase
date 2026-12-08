@@ -19,7 +19,6 @@
    [toucan2.core :as t2])
   (:import
    (java.util.concurrent ArrayBlockingQueue Callable Executors ThreadPoolExecutor)
-   (org.apache.commons.lang3.concurrent BasicThreadFactory$Builder)
    (org.quartz CronExpression)))
 
 (set! *warn-on-reflection* true)
@@ -226,18 +225,13 @@
                                 (:payload_id notification-info))]
           (when-not (notification.db/notification-card-exists? payload-id)
             (log/warnf "Payload for notification %d no longer exists, deleting" id)
-            (notification.db/delete-notification! id)
+            (models.notification/delete-notifications! [id])
             (throw (ex-info "Card no longer exists, notification deleted"
                             {:notification-id id}))))
-        (let [hydrated-notification (hydrate-notification notification-info)
+        (let [hydrated-notification (-> (hydrate-notification notification-info)
+                                        (update :handlers models.notification/remove-disallowed-email-recipients))
               handlers              (:handlers hydrated-notification)
               failures              (volatile! [])]
-          (try
-            (models.notification/validate-email-handlers! handlers)
-            (catch clojure.lang.ExceptionInfo _e
-              (throw (ex-info "A subscription recipient is not permitted by subscription-allowed-domains"
-                              {:status-code     403
-                               :notification-id id}))))
           (task-history/with-task-history {:task          "notification-send"
                                            :task_details {:notification_id       id
                                                           :notification_handlers (map #(select-keys % [:id :channel_type :channel_id :template_id]) handlers)}}
@@ -251,7 +245,8 @@
                 (log/info "Skipping" {:skip-reason skip-reason})
                 (do
                   (log/debugf "Found %d handlers" (count handlers))
-                  (doseq [handler handlers]
+                  (doseq [handler handlers
+                          :let  [attachment-dir (channel/attachment-dir)]]
                     (log/with-context {:handler_id   (:id handler)
                                        :channel_type (:channel_type handler)}
                       (try
@@ -259,7 +254,7 @@
                               messages     (channel/render-notification
                                             channel-type
                                             notification-payload
-                                            handler)]
+                                            (assoc handler :attachment_dir attachment-dir))]
                           (log/debugf "Got %d messages for channel %s with template %d"
                                       (count messages)
                                       (handler->channel-name handler)
@@ -269,11 +264,17 @@
                               (vswap! failures conj (handler-failure handler error)))))
                         (catch Exception e
                           (log/errorf "Error sending to channel %s: %s" (handler->channel-name handler) (failure-message e))
-                          (vswap! failures conj (handler-failure handler (failure-error e)))))))
+                          (vswap! failures conj (handler-failure handler (failure-error e))))
+                        (finally
+                          (channel/delete-attachment-dir! attachment-dir)))))
                   (log/info "Done processing notification")))
               (do-after-notification-sent hydrated-notification notification-payload (some? skip-reason))
               (throw-when-handlers-failed id @failures)
-              (analytics/inc! :metabase-notification/send-ok {:payload-type payload_type}))))
+              (analytics/inc! :metabase-notification/send-ok {:payload-type payload_type})
+              (if skip-reason
+                {:status :skipped
+                 :skip_reason (str (skip-reason notification.payload/skip-reason->message (name skip-reason)))}
+                {:status :sent}))))
         (catch Exception e
           (let [undelivered? (delivery-failure? e)]
             ;; a delivery failure is already logged per channel, and the caller or the notification worker logs it
@@ -288,8 +289,7 @@
           ;; observed here so a send that throws is counted too
           (analytics/observe! :metabase-notification/send-duration-ms {:payload-type payload_type} (duration-ms-fn))
           (when-let [total-time (since-trigger-ms notification-info)]
-            (analytics/observe! :metabase-notification/total-duration-ms {:payload-type payload_type} total-time))))
-      nil)))
+            (analytics/observe! :metabase-notification/total-duration-ms {:payload-type payload_type} total-time)))))))
 
 (defn- cron->next-execution-times
   "Returns the next n fired times for a given cron schedule.
@@ -481,9 +481,7 @@
   [pool-size queue]
   (let [executor (Executors/newFixedThreadPool
                   pool-size
-                  (.build
-                   (doto (BasicThreadFactory$Builder.)
-                     (.namingPattern "send-notification-thread-pool-%d"))))
+                  (u/thread-factory "send-notification-thread-pool-%d" :daemon? false))
         shutdown-flag (java.util.concurrent.atomic.AtomicBoolean. false)
         start-worker! (fn []
                         (.submit ^ThreadPoolExecutor executor

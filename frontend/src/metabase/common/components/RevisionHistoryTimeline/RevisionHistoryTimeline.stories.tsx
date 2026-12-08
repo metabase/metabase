@@ -1,10 +1,10 @@
 import { action } from "@storybook/addon-actions";
 import type { Meta } from "@storybook/react";
 
-import type { RevisionOrModerationEvent } from "metabase/plugins";
 import { createMockRevision } from "metabase-types/api/mocks";
 
 import { RevisionHistoryTimeline } from "./RevisionHistoryTimeline";
+import type { RevisionOrModerationEvent } from "./types";
 
 const revert = action("revert");
 
@@ -75,7 +75,7 @@ const cardModerationVerified: RevisionOrModerationEvent = {
 const cardModerationRemoved: RevisionOrModerationEvent = {
   title: "Bob Jones removed verification.",
   timestamp: "2026-03-17T13:00:00.000Z",
-  icon: { name: "close", color: "text-disabled" },
+  icon: { name: "close", color: "text-secondary" },
 };
 
 const cardEvents: RevisionOrModerationEvent[] = [

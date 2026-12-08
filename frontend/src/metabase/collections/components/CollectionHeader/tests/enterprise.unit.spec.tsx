@@ -1,7 +1,13 @@
 import userEvent from "@testing-library/user-event";
+import fetchMock from "fetch-mock";
 
+import {
+  setupStaleItemsEndpoint,
+  setupUserKeyValueEndpoints,
+} from "__support__/server-mocks";
 import { getIcon, queryIcon, screen, within } from "__support__/ui";
-import type { CollectionType } from "metabase-types/api";
+import { delay } from "__support__/utils";
+import type { Collection, CollectionType } from "metabase-types/api";
 import { createMockEntityId } from "metabase-types/api/mocks/entity-id";
 
 import { setup } from "./setup";
@@ -14,7 +20,7 @@ describe("Instance Analytics Collection Header", () => {
       type: "instance-analytics" as CollectionType,
       can_write: false,
     },
-    enterprisePlugins: ["audit_app" as const, "collections" as const],
+    enterprisePlugins: ["audit_app" as const, "official_collections" as const],
     // 😬 this test needs the official_collections feature flag so that it
     // doesn't cause the following test block to fail
     tokenFeatures: { audit_app: true, official_collections: true },
@@ -94,14 +100,15 @@ describe("instance analytics custom reports collection", () => {
     expect(screen.queryByText("Move")).not.toBeInTheDocument();
   });
 
-  it("should not show archive button", async () => {
+  it("should not show the move to trash button", async () => {
     setup(defaultOptions);
     await userEvent.click(getIcon("ellipsis"));
     await screen.findByRole("menu");
 
     expect(getIcon("lock")).toBeInTheDocument();
-    expect(queryIcon("archive")).not.toBeInTheDocument();
-    expect(screen.queryByText("Archive")).not.toBeInTheDocument();
+    expect(screen.getByText("Edit permissions")).toBeInTheDocument();
+    expect(queryIcon("trash")).not.toBeInTheDocument();
+    expect(screen.queryByText("Move to trash")).not.toBeInTheDocument();
   });
 });
 
@@ -112,7 +119,7 @@ describe("Official Collections Header", () => {
       name: "Rock Collection",
       can_write: true,
     },
-    enterprisePlugins: ["collections" as const, "audit_app" as const],
+    enterprisePlugins: ["official_collections" as const, "audit_app" as const],
     tokenFeatures: { official_collections: true },
     isAdmin: true,
   };
@@ -151,5 +158,72 @@ describe("Official Collections Header", () => {
       screen.queryByText("Make collection official"),
     ).not.toBeInTheDocument();
     expect(queryIcon("official_collection")).not.toBeInTheDocument();
+  });
+});
+
+describe("collection cleanup", () => {
+  const setupCleanup = ({
+    collection,
+    isAdmin,
+  }: {
+    collection: Partial<Collection>;
+    isAdmin: boolean;
+  }) => {
+    fetchMock.get(`path:/api/collection/${collection.id}/items`, {
+      data: [],
+      total: 10,
+    });
+    setupStaleItemsEndpoint(10);
+    setupUserKeyValueEndpoints({
+      key: "clean-stale-items",
+      namespace: "user_acknowledgement",
+      value: false,
+    });
+    setup({
+      collection,
+      isAdmin,
+      enterprisePlugins: ["collection_cleanup"],
+      tokenFeatures: { collection_cleanup: true },
+    });
+  };
+
+  it("should show the collection menu to users with write access", async () => {
+    setupCleanup({
+      collection: { id: 5, can_write: true },
+      isAdmin: false,
+    });
+
+    expect(screen.getByTestId("collection-menu")).toBeVisible();
+    await userEvent.click(getIcon("ellipsis"));
+    expect(
+      await screen.findByRole("menuitem", { name: /Clear out unused items/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("should not show the collection menu to users without write access", async () => {
+    setupCleanup({
+      collection: { id: 5, can_write: false },
+      isAdmin: false,
+    });
+
+    expect(screen.getByTestId("collection-menu")).toBeVisible();
+    // no request is expected here, so let any request the menu would make start
+    // and settle before asserting that the menu stays hidden
+    await delay(0);
+    await fetchMock.callHistory.flush(true);
+    expect(
+      fetchMock.callHistory.calls("path:/api/collection/5/items"),
+    ).toHaveLength(0);
+    expect(queryIcon("ellipsis")).not.toBeInTheDocument();
+  });
+
+  it("should not show the collection actions in a trashed collection", () => {
+    setupCleanup({
+      collection: { id: 5, can_write: true, archived: true },
+      isAdmin: true,
+    });
+
+    expect(screen.queryByTestId("collection-menu")).not.toBeInTheDocument();
+    expect(queryIcon("ellipsis")).not.toBeInTheDocument();
   });
 });

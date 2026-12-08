@@ -15,10 +15,12 @@
    [metabase.driver.settings :as driver.settings]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
+   [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.test-util :as lib.tu]
    [metabase.permissions.core :as perms]
    [metabase.queries.models.query :as query]
+   [metabase.query-processor.middleware.add-remaps :as qp.add-remaps]
    [metabase.query-processor.middleware.cache :as cache]
    [metabase.query-processor.middleware.cache-backend.db :as backend.db]
    [metabase.query-processor.middleware.cache-backend.interface :as i]
@@ -457,6 +459,17 @@
       (is (= :not-cached
              (run-query {:cache-strategy nil}))))))
 
+(deftest cache-skip-warn-log-test
+  (testing "when results are too large to cache, a WARN-level log is emitted (not just INFO)"
+    (with-mock-cache! [save-chan]
+      (mt/with-log-messages-for-level [messages [metabase.query-processor.middleware.cache.impl :warn]]
+        (mt/with-temporary-setting-values [query-caching-max-kb 0]
+          (run-query)
+          (mt/wait-for-result save-chan))
+        (is (some #(re-find #"(?i)too large" (str (:message %)))
+                  (messages))
+            "Expected a WARN-level log message when results exceed cache size limit")))))
+
 (deftest max-kb-test
   (testing "check that `query-caching-max-kb` is respected and queries aren't cached if they're past the threshold"
     (with-mock-cache! [save-chan]
@@ -522,10 +535,9 @@
   (testing (str "a fast query is not cached when a stored `:ttl` config sets `min_duration_ms` above its runtime "
                 "(regression for #78340)")
     (mt/with-model-cleanup [:model/CacheConfig]
-      (cache-config/store! (mt/user->id :crowberto)
-                           {:model    "root"
-                            :model_id 0
-                            :strategy {:type :ttl :multiplier 60 :min_duration_ms 20000}})
+      (cache-config/save-cache-config! {:model    "root"
+                                        :model_id 0
+                                        :strategy {:type :ttl :multiplier 60 :min_duration_ms 20000}})
       (with-mock-cache! [save-chan]
         (let [strategy (-> (cache-config/root-strategy)
                            cache-config/row->config
@@ -680,9 +692,9 @@
       ;; the QP pipeline on worker threads that don't inherit *local-redefs* — use with-redefs.
       ;; [kondo-keep] suppresses a warning :redundant-ignore can't see; --audit rechecks
       #_{:clj-kondo/ignore [:metabase/prefer-with-dynamic-fn-redefs]}
-      (with-redefs [process-userland-query/save-execution-metadata!*          (fn [& args]
+      (with-redefs [process-userland-query/save-execution-metadata!*          (fn [query-executions]
                                                                                 (swap! save-execution-metadata-count inc)
-                                                                                (apply save-execution-metadata-original args)
+                                                                                (save-execution-metadata-original query-executions)
                                                                                 (deliver called-promise true))
                     query/save-queries-and-update-average-execution-times! (fn [entries]
                                                                              (swap! update-avg-execution-count + (count entries))
@@ -965,7 +977,7 @@
                                      (repeat 10000 [1]))))))
     (testing "Make sure we don't block somewhere if we decide not to save results"
       (is (= 10000 (count (transduce identity
-                                     (#'cache/save-results-xform (System/currentTimeMillis) {} (byte 0) (ttl-strategy) conj)
+                                     (#'cache/save-results-xform (u/start-timer) {} (byte 0) (ttl-strategy) conj)
                                      (repeat 10000 [1]))))))
     (testing "Make sure we properly handle situations where we abort serialization (e.g. due to result being too big)"
       (let [max-bytes (* (metabase.cache.core/query-caching-max-kb) 1024)]
@@ -1034,6 +1046,35 @@
                            :data          {:rows [[1000]]}}
                           result))
                   (is (nil? (get-in result [:data :native_form]))))))))))))
+
+(deftest cached-results-strip-remap-dictionaries-test
+  (testing "Cached results don't carry the remap dictionaries, even from an entry cached before they were stripped"
+    (let [mp    (-> (mt/metadata-provider)
+                    (lib.tu/remap-metadata-provider (mt/id :venues :category_id) {4 "Foo", 11 "Bar"})
+                    (lib.tu/remap-metadata-provider (mt/id :venues :price) (mt/id :categories :name)))
+          field #(lib.metadata/field mp (mt/id :venues %))
+          query (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                    (lib/with-fields [(field :id) (field :category_id) (field :price)])
+                    (lib/order-by (field :id))
+                    (lib/limit 2)
+                    (assoc :cache-strategy (ttl-strategy)))]
+      (with-mock-cache! [save-chan]
+        (letfn [(remap-keys [result]
+                  (->> (tree-seq coll? seq result)
+                       (filter map?)
+                       (mapcat keys)
+                       (filter #{:lib/internal-remap :lib/external-remap})))]
+          (testing "Populate the cache with results that still carry the dictionaries"
+            (mt/with-dynamic-fn-redefs [qp.add-remaps/strip-remap-dictionaries (fn [_query rff] rff)]
+              (is (= #{:lib/internal-remap :lib/external-remap}
+                     (set (remap-keys (qp/process-query query))))))
+            (mt/wait-for-result save-chan))
+          (let [result (qp/process-query query)]
+            (is (=? {:cache/details {:cached true}
+                     :data          {:rows [[1 4 3 "Foo"]
+                                            [2 11 2 "Bar"]]}}
+                    result))
+            (is (empty? (remap-keys result)))))))))
 
 (deftest ^:parallel cached-results-rff-preserves-fresh-accumulator-test
   (testing "On cache hit, the rff chain's accumulator (with any modifications from middlewares

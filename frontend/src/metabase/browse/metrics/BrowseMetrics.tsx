@@ -1,17 +1,23 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import { useMemo, useState } from "react";
 import { t } from "ttag";
 import _ from "underscore";
 
 import NoResults from "assets/img/metrics_bot.svg";
 import { skipToken } from "metabase/api";
+import { useGetLibraryChildCollectionByType } from "metabase/common/collections/hooks";
 import { EmptyState } from "metabase/common/components/EmptyState";
 import { ExternalLink } from "metabase/common/components/ExternalLink";
 import { ForwardRefLink, Link } from "metabase/common/components/Link";
 import { DelayedLoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper/DelayedLoadingAndErrorWrapper";
 import { trackMetricCreateStarted } from "metabase/common/data-studio/analytics";
 import { useDocsUrl } from "metabase/common/hooks";
+import { getIsContentVerificationEnabled } from "metabase/common/moderation/selectors";
 import { canUserCreateQueries } from "metabase/current-user";
-import { PLUGIN_CONTENT_VERIFICATION, PLUGIN_LIBRARY } from "metabase/plugins";
+import {
+  type MetricFilterSettings,
+  PLUGIN_CONTENT_VERIFICATION,
+} from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import {
   ActionIcon,
@@ -32,14 +38,9 @@ import S from "../components/BrowseContainer.module.css";
 
 import { MetricsTable } from "./MetricsTable";
 import { trackNewMetricInitiated } from "./analytics";
-import type { MetricFilterSettings, MetricResult } from "./types";
+import { getDefaultMetricFilters } from "./selectors";
+import type { MetricResult } from "./types";
 import { useFetchMetrics } from "./use-fetch-metrics";
-
-const {
-  contentVerificationEnabled,
-  MetricFilterControls,
-  getDefaultMetricFilters,
-} = PLUGIN_CONTENT_VERIFICATION;
 
 export function BrowseMetrics() {
   const [metricFilters, setMetricFilters] = useMetricFilterSettings();
@@ -49,10 +50,9 @@ export function BrowseMetrics() {
   const isEmpty = !isLoading && !error && !metrics?.length;
   const titleId = useMemo(() => _.uniqueId("browse-metrics"), []);
 
-  const { data: libraryMetricCollection } =
-    PLUGIN_LIBRARY.useGetLibraryChildCollectionByType({
-      type: "library-metrics",
-    });
+  const { data: libraryMetricCollection } = useGetLibraryChildCollectionByType({
+    type: "library-metrics",
+  });
 
   const newMetricLink = Urls.newMetric({
     collectionId: libraryMetricCollection?.id,
@@ -110,7 +110,7 @@ export function BrowseMetrics() {
                 </Tooltip>
               )}
               {hasVerifiedMetrics && (
-                <MetricFilterControls
+                <PLUGIN_CONTENT_VERIFICATION.MetricFilterControls
                   metricFilters={metricFilters}
                   setMetricFilters={setMetricFilters}
                 />
@@ -197,6 +197,9 @@ function useMetricFilterSettings() {
 }
 
 function useHasVerifiedMetrics() {
+  const contentVerificationEnabled = useSelector(
+    getIsContentVerificationEnabled,
+  );
   const result = useFetchMetrics(
     contentVerificationEnabled
       ? {

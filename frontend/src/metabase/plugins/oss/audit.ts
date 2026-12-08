@@ -1,10 +1,12 @@
 import type { ComponentType, ReactNode } from "react";
 
-import type { LinkProps } from "metabase/common/components/Link";
 import { PluginPlaceholder } from "metabase/plugins/components/PluginPlaceholder";
+import type { IconProps } from "metabase/ui";
 import type Question from "metabase-lib/v1/Question";
 import type {
   Card,
+  Collection,
+  CollectionId,
   Dashboard,
   Database as DatabaseType,
   IconName,
@@ -12,7 +14,7 @@ import type {
 
 import { definePluginSlot } from "../slot";
 
-export type InsightsLinkProps = (
+export type InsightsLinkProps =
   | {
       question: Pick<Question, "id" | "collection">;
       dashboard?: never;
@@ -20,9 +22,7 @@ export type InsightsLinkProps = (
   | {
       question?: never;
       dashboard: Pick<Dashboard, "id" | "collection">;
-    }
-) &
-  Omit<LinkProps, "to">;
+    };
 
 export interface InsightsMenuItemProps {
   card: Pick<Card, "id" | "collection">;
@@ -30,6 +30,19 @@ export interface InsightsMenuItemProps {
   iconName?: IconName;
   withDivider?: boolean;
 }
+
+export type CollectionInstanceAnalyticsIconProps = Omit<
+  IconProps,
+  "name" | "tooltip"
+> & {
+  collection: Collection;
+  entity: "collection" | "question" | "model" | "dashboard" | "metric";
+};
+
+type UseGetDefaultCollectionId = (
+  sourceCollectionId?: CollectionId | null,
+  options?: { disabled?: boolean },
+) => CollectionId | null;
 
 type AuditPlugin = {
   isEnabled: boolean;
@@ -40,6 +53,8 @@ type AuditPlugin = {
   CollectionExportAnalytics: ComponentType;
   isAiAuditingEnabled: boolean;
   getAiAuditingRoutes: () => ReactNode;
+  CollectionInstanceAnalyticsIcon: ComponentType<CollectionInstanceAnalyticsIconProps>;
+  useGetDefaultCollectionId: UseGetDefaultCollectionId | null;
 };
 
 const getDefaultPluginAudit = (): AuditPlugin => ({
@@ -51,6 +66,8 @@ const getDefaultPluginAudit = (): AuditPlugin => ({
   CollectionExportAnalytics: PluginPlaceholder,
   isAiAuditingEnabled: false,
   getAiAuditingRoutes: () => null,
+  CollectionInstanceAnalyticsIcon: PluginPlaceholder,
+  useGetDefaultCollectionId: null,
 });
 
 export const PLUGIN_AUDIT = definePluginSlot(getDefaultPluginAudit);

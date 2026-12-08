@@ -12,6 +12,7 @@
   (:require
    [clojure.string :as str]
    [metabase.api.common :as api]
+   [metabase.driver :as driver]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.parameters.parse.types :as params.types]
@@ -21,10 +22,13 @@
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.schema.parameter :as lib.schema.parameter]
    [metabase.lib.schema.template-tag :as lib.schema.template-tag]
+   [metabase.model-persistence.core :as model-persistence]
    [metabase.permissions.core :as perms]
    [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.core :as qp]
    [metabase.query-processor.error-type :as qp.error-type]
+   ;; per-run cache of referenced card compiles, the same legacy usage as the impersonation lookups
+   ^{:clj-kondo/ignore [:deprecated-namespace]} [metabase.query-processor.store :as qp.store]
    [metabase.query-processor.util.persisted-cache :as qp.persistence]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
@@ -34,6 +38,7 @@
    [metabase.util.performance :refer [every? get-in mapv not-empty some]])
   (:import
    (clojure.lang ExceptionInfo)
+   (java.sql SQLException)
    (java.util UUID)))
 
 (set! *warn-on-reflection* true)
@@ -139,10 +144,6 @@
                 param-display-name)
            {:type qp.error-type/multiple-conflicting-default-values}))
 
-(mu/defn- field-ref->field-id :- ::lib.schema.id/field
-  [field-ref :- :mbql.clause/field]
-  (last field-ref))
-
 (mu/defn- field-filter-value
   "Get parameter value(s) for a Field filter. Returns map if there is a normal single value, or a vector of maps for
   multiple values."
@@ -178,9 +179,9 @@
     (cond
       ;; if we have matching parameter(s) with at least one actual value, return them.
       (and (seq matching-params)
-           (some :value matching-params)
+           (some (comp some? :value) matching-params)
            (not nil-value?))
-      (normalize-params (filter :value matching-params))
+      (normalize-params (filter (comp some? :value) matching-params))
       ;; If a FieldFilter has value=nil, return a [[lib/parsed-param-no-value-placeholder]]
       ;; so that this filter can be substituted with "1 = 1" regardless of whether or not this tag has default value
       (and (not (:required tag)) nil-value?)
@@ -212,10 +213,9 @@
 
 (mu/defmethod parse-tag :dimension :- ::params.types/field-filter
   [metadata-providerable              :- ::lib.schema.metadata/metadata-providerable
-   {:keys [dimension alias], :as tag} :- ::lib.schema.template-tag/template-tag
-   params                             :- [:maybe [:sequential ::lib.schema.parameter/parameter]]]
-  (let [field-id (field-ref->field-id dimension)
-        field    (or (lib.metadata/field metadata-providerable field-id)
+   {:keys [field-id alias], :as tag} :- ::lib.schema.template-tag/template-tag
+   params                            :- [:maybe [:sequential ::lib.schema.parameter/parameter]]]
+  (let [field    (or (some->> field-id (lib.metadata/field metadata-providerable))
                      (throw (ex-info (tru "Can''t find field with ID: {0}" field-id)
                                      {:field-id field-id, :type qp.error-type/invalid-parameter})))
         value    (field-filter-value tag params)]
@@ -234,6 +234,48 @@
                 (perms/impersonation-enforced-for-db? database-id)
                 (perms/routing-token-for-db database-id)))))
 
+(defn- param-error-type
+  "Return the error `:type` for the failure `e` while Metabase resolves a parameter.
+
+    (ex-info \"x\" {:type :missing-required-parameter})  ;; -> :missing-required-parameter
+    (ex-info \"x\" {} (SQLException. \"no such column\")) ;; -> :qp
+    (NumberFormatException. \"abc\")                     ;; -> :invalid-parameter
+
+  If the failure has a `:type`, return it. If the failure has no `:type` and a `SQLException` is in its cause
+  chain, return `:qp`. Return `:invalid-parameter` for all other failures."
+  [e]
+  (or (:type (ex-data e))
+      ;; The other parameter steps read only the app DB. The compile of a referenced question adds a `:type` to
+      ;; its own failures, warehouse errors too. So an untyped `SQLException` here comes from the app DB or a
+      ;; connection.
+      (when (some #(instance? SQLException %) (u/full-exception-chain e))
+        qp.error-type/qp)
+      qp.error-type/invalid-parameter))
+
+(defn- with-referenced-card-cache
+  "Calls `thunk` once per referenced Card within a query processor run, or every time outside one. Questions that
+  reference the same Card through several paths, such as `A -> {B, C} -> D`, would otherwise compile `D` once per
+  path, and each compile repeats its app DB work.
+
+  The cache is the QP store, which holds one run including the compiles of the Cards it references, so the result
+  never outlives the permissions it was compiled under. A caller that binds the store itself can run several queries
+  in it, so the key also holds the bindings that change the compiled query: the user, whose sandboxes and impersonation
+  shape the query and which [[metabase.request.core/as-admin]] can change, whether persisted models may be
+  substituted, and whether parameters are inlined."
+  [card-id thunk]
+  (if (qp.store/initialized?)
+    ;; the store is the cache whose lifetime is one run
+    #_{:clj-kondo/ignore [:deprecated-var]}
+    (qp.store/cached-fn [::referenced-card-query
+                         card-id
+                         ;; the store's keys hold no nil or booleans
+                         (or api/*current-user-id* :no-user)
+                         (if api/*is-superuser?* :superuser :not-superuser)
+                         (if (model-persistence/allow-persisted-substitution?) :persisted-allowed :persisted-disabled)
+                         (if driver/*compile-with-inline-parameters* :inline-parameters :prepared-parameters)]
+                        thunk)
+    (thunk)))
+
 (mu/defmethod parse-tag :card :- ::params.types/referenced-card-query
   [metadata-providerable      :- ::lib.schema.metadata/metadata-providerable
    {:keys [card-id], :as tag} :- ::lib.schema.template-tag/template-tag
@@ -251,10 +293,14 @@
       (log/tracef "Compiling referenced query for Card %d" card-id)
       (let [query                  (assoc query :info {:card-id card-id})
             database-id            (u/the-id (lib.metadata/database metadata-providerable))
-            {:keys [query params]} (or (when (and (qp.persistence/can-substitute? card persisted-info)
-                                                  (persisted-cache-allowed-for-current-user? database-id))
-                                         {:query (qp.persistence/persisted-info-native-query database-id persisted-info)})
-                                       (qp.compile/compile (qp/disable-max-results query)))]
+            {:keys [query params]} (with-referenced-card-cache
+                                     card-id
+                                     #(or (when (and (qp.persistence/can-substitute? card persisted-info)
+                                                     (persisted-cache-allowed-for-current-user? database-id))
+                                            {:query (qp.persistence/persisted-info-native-query database-id persisted-info)})
+                                          (qp.compile/compile (-> query
+                                                                  qp/disable-max-results
+                                                                  (assoc-in [:middleware :card-reference?] true)))))]
         (lib/parsed-referenced-card-query-param card-id query params))
       (catch ExceptionInfo e
         (throw (ex-info
@@ -263,7 +309,7 @@
                 {:card-query-error? true
                  :card-id           card-id
                  :tag               tag
-                 :type              qp.error-type/invalid-parameter}
+                 :type              (param-error-type e)}
                 e))))))
 
 (mu/defmethod parse-tag :table :- ::params.types/referenced-table-query
@@ -297,8 +343,8 @@
 
 (mu/defmethod parse-tag :temporal-unit :- ::params.types/temporal-unit
   [metadata-providerable                      :- ::lib.schema.metadata/metadata-providerable
-   {:keys [required dimension alias] :as tag} :- ::lib.schema.template-tag/template-tag
-   params                                     :- [:maybe [:sequential ::lib.schema.parameter/parameter]]]
+   {:keys [required field-id alias] :as tag} :- ::lib.schema.template-tag/template-tag
+   params                                    :- [:maybe [:sequential ::lib.schema.parameter/parameter]]]
   (let [matching-param       (when-let [matching-params (not-empty (tag-params tag params))]
                                (when (> (count matching-params) 1)
                                  (throw (ex-info (tru "Error: multiple values specified for parameter; non-Field Filter parameters can only have one value.")
@@ -317,10 +363,9 @@
       (throw (ex-info (tru "Error: invalid value specified for temporal-unit parameter.")
                       {:value param-value
                        :expected valid-temporal-units})))
-    (let [field (let [field-id (field-ref->field-id dimension)]
-                  (or (lib.metadata/field metadata-providerable field-id)
-                      (throw (ex-info (tru "Can''t find field with ID: {0}" field-id)
-                                      {:field-id field-id, :type qp.error-type/invalid-parameter}))))
+    (let [field (or (some->> field-id (lib.metadata/field metadata-providerable))
+                    (throw (ex-info (tru "Can''t find field with ID: {0}" field-id)
+                                    {:field-id field-id, :type qp.error-type/invalid-parameter})))
           value (or (:value matching-param)
                     (when (and nil-value? (not required))
                       lib/parsed-param-no-value-placeholder)
@@ -479,7 +524,7 @@
                            (pr-str (:name tag))
                            (ex-message e))
                       {:tag    tag
-                       :type   (or (:type (ex-data e)) qp.error-type/invalid-parameter)
+                       :type   (param-error-type e)
                        :params params}
                       e)))))
 
@@ -505,7 +550,7 @@
                    [k' v]))))
     (catch Throwable e
       (throw (ex-info (tru "Error building query parameter map: {0}" (ex-message e))
-                      {:type   (or (:type (ex-data e)) qp.error-type/invalid-parameter)
+                      {:type   (param-error-type e)
                        :tags   tags
                        :params params}
                       e)))))

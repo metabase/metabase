@@ -3,6 +3,8 @@ import { memo, useCallback, useMemo, useRef, useState } from "react";
 import { useMount, useUpdateEffect } from "react-use";
 
 import { isActionCard } from "metabase/actions/utils";
+import { OFFICIAL_COLLECTION } from "metabase/common/collections/constants";
+import { isOfficialCollection } from "metabase/common/collections/utils";
 import ErrorBoundary from "metabase/common/components/ErrorBoundary";
 import CS from "metabase/css/core/index.css";
 import DashboardS from "metabase/css/dashboard.module.css";
@@ -15,6 +17,7 @@ import { DASHBOARD_SLOW_TIMEOUT } from "metabase/dashboard/constants";
 import { useDashboardContext } from "metabase/dashboard/context";
 import { getDashcardData, getDashcardHref } from "metabase/dashboard/selectors";
 import {
+  getDashcardGoalSourcesScope,
   getDashcardResultsError,
   isDashcardLoading,
 } from "metabase/dashboard/utils";
@@ -22,12 +25,13 @@ import { isEmbeddingSdk } from "metabase/embedding-sdk/config";
 import EmbedFrameS from "metabase/embedding/theme.module.css";
 import { useQuestionFromCard } from "metabase/metadata-store";
 import type { NewParameterOpts } from "metabase/parameters/utils/dashboards";
-import { PLUGIN_COLLECTIONS } from "metabase/plugins";
 import { useDispatch, useSelector, useStore } from "metabase/redux";
 import type { StoreDashcard } from "metabase/redux/store";
 import type { VisualizerVizDefinitionWithColumns } from "metabase/redux/store/visualizer";
+import { getIsRemoteSyncEnabled } from "metabase/settings";
 import { Box } from "metabase/ui";
 import { isQuestionCard, isQuestionDashCard } from "metabase/utils/dashboard";
+import { GoalSourcesScopeProvider } from "metabase/visualizations/components/GoalSourcesScope";
 import type { CardSlownessStatus } from "metabase/visualizations/types";
 import {
   getInitialStateForCardDataSource,
@@ -227,6 +231,11 @@ function DashCardInner({
   );
   const hasError = !!error;
 
+  const goalSourcesScope = useMemo(
+    () => getDashcardGoalSourcesScope(dashcard),
+    [dashcard],
+  );
+
   const gridSize = useMemo(
     () => ({ width: dashcard.size_x, height: dashcard.size_y }),
     [dashcard],
@@ -257,29 +266,30 @@ function DashCardInner({
     );
   }, [isEditing, isAction, mainCard]);
 
+  const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
+
   const headerIcon = useMemo(() => {
-    const { isRegularCollection } = PLUGIN_COLLECTIONS;
-    const isRegularQuestion = isRegularCollection({
-      authority_level: dashcard.collection_authority_level,
-    });
-    const isRegularDashboard = isRegularCollection({
-      authority_level: dashboard?.collection_authority_level,
-    });
-    const authorityLevel = dashcard.collection_authority_level;
-    if (isRegularDashboard && !isRegularQuestion && authorityLevel) {
-      const opts = PLUGIN_COLLECTIONS.AUTHORITY_LEVEL[authorityLevel];
+    const isOfficialQuestion = isOfficialCollection(
+      { authority_level: dashcard.collection_authority_level },
+      { isRemoteSyncEnabled },
+    );
+    const isOfficialDashboard = isOfficialCollection(
+      { authority_level: dashboard?.collection_authority_level },
+      { isRemoteSyncEnabled },
+    );
+    if (isOfficialQuestion && !isOfficialDashboard) {
       const iconSize = 16;
       return {
-        name: opts.icon,
-        color: opts.color,
-        tooltip: opts.tooltips?.belonging,
+        name: OFFICIAL_COLLECTION.icon,
+        color: OFFICIAL_COLLECTION.color,
+        tooltip: OFFICIAL_COLLECTION.tooltips?.belonging,
         size: iconSize,
 
         // Workaround: headerIcon on cards in a first column have incorrect offset out of the box
         targetOffsetX: dashcard.col === 0 ? iconSize : 0,
       };
     }
-  }, [dashcard, dashboard?.collection_authority_level]);
+  }, [dashcard, dashboard?.collection_authority_level, isRemoteSyncEnabled]);
 
   const { supportPreviewing } = getVisualizationRaw(series) ?? {};
   const isEditingCardContent = supportPreviewing && !isPreviewingCard;
@@ -356,92 +366,96 @@ function DashCardInner({
 
   return (
     <ErrorBoundary>
-      <Box
-        data-testid="dashcard"
-        data-dashcard-key={dashcard.id}
-        className={cx(
-          S.DashboardCardRoot,
-          S.DashCardRoot,
-          DashboardS.Card,
-          EmbedFrameS.Card,
-          CS.relative,
-          CS.flex,
-          CS.flexColumn,
-          CS.hoverParent,
-          CS.hoverVisibility,
-          {
-            [S.hasHiddenBackground]: hasHiddenBackground,
-            [S.shouldForceHiddenBackground]: shouldForceHiddenBackground,
-            [S.isEmbeddingSdk]: isEmbeddingSdk(),
-            [S.isAction]: isAction,
-          },
-          className,
-        )}
-        style={(theme) => {
-          const { border } = theme.other.dashboard.card;
-          if (border) {
-            return { border };
-          }
-        }}
-        ref={cardRootRef}
-      >
-        {isEditingDashboardLayout && (
-          <DashCardActionsPanel
-            className={S.DashCardActionsPanel}
-            onMouseDown={preventDragging}
-            onLeftEdge={dashcard.col === 0}
-            series={series}
+      <GoalSourcesScopeProvider scope={goalSourcesScope}>
+        <Box
+          data-testid="dashcard"
+          data-dashcard-key={dashcard.id}
+          className={cx(
+            S.DashboardCardRoot,
+            S.DashCardRoot,
+            DashboardS.Card,
+            EmbedFrameS.Card,
+            CS.relative,
+            CS.flex,
+            CS.flexColumn,
+            CS.hoverParent,
+            CS.hoverVisibility,
+            {
+              [S.hasHiddenBackground]: hasHiddenBackground,
+              [S.shouldForceHiddenBackground]: shouldForceHiddenBackground,
+              [S.isEmbeddingSdk]: isEmbeddingSdk(),
+              [S.isAction]: isAction,
+            },
+            className,
+          )}
+          style={(theme) => {
+            const { border } = theme.other.dashboard.card;
+            if (border) {
+              return { border };
+            }
+          }}
+          ref={cardRootRef}
+        >
+          {isEditingDashboardLayout && (
+            <DashCardActionsPanel
+              className={S.DashCardActionsPanel}
+              onMouseDown={preventDragging}
+              onLeftEdge={dashcard.col === 0}
+              series={series}
+              dashcard={dashcard}
+              question={question}
+              isLoading={isLoading}
+              isPreviewing={isPreviewingCard}
+              hasError={hasError}
+              onDuplicate={handleDuplicateDashcard}
+              onRemove={onRemove}
+              onReplaceCard={onReplaceCard}
+              onUpdateVisualizationSettings={onUpdateVisualizationSettings}
+              onReplaceAllDashCardVisualizationSettings={
+                onReplaceAllDashCardVisualizationSettings
+              }
+              showClickBehaviorSidebar={handleShowClickBehaviorSidebar}
+              onPreviewToggle={handlePreviewToggle}
+              isTrashedOnRemove={isTrashedOnRemove}
+              onAddParameter={handleAddParameter}
+              onEditVisualization={handleEditVisualization}
+            />
+          )}
+          <DashCardVisualization
             dashcard={dashcard}
             question={question}
-            isLoading={isLoading}
-            isPreviewing={isPreviewingCard}
-            hasError={hasError}
-            onDuplicate={handleDuplicateDashcard}
-            onRemove={onRemove}
-            onReplaceCard={onReplaceCard}
-            onUpdateVisualizationSettings={onUpdateVisualizationSettings}
-            onReplaceAllDashCardVisualizationSettings={
-              onReplaceAllDashCardVisualizationSettings
+            series={series}
+            gridSize={gridSize}
+            gridItemWidth={gridItemWidth}
+            totalNumGridCols={totalNumGridCols}
+            headerIcon={headerIcon}
+            expectedDuration={expectedDuration}
+            error={error}
+            getHref={navigateToNewCardFromDashboard ? getHref : undefined}
+            getCardHref={
+              navigateToNewCardFromDashboard ? getCardHref : undefined
             }
-            showClickBehaviorSidebar={handleShowClickBehaviorSidebar}
-            onPreviewToggle={handlePreviewToggle}
-            isTrashedOnRemove={isTrashedOnRemove}
-            onAddParameter={handleAddParameter}
-            onEditVisualization={handleEditVisualization}
+            isAction={isAction}
+            isEditingDashCardClickBehavior={isEditingDashCardClickBehavior}
+            isEditingDashboardLayout={isEditingDashboardLayout}
+            isClickBehaviorSidebarOpen={isClickBehaviorSidebarOpen}
+            isSlow={isSlow}
+            isPreviewing={isPreviewingCard}
+            isMobile={isMobile}
+            showClickBehaviorSidebar={showClickBehaviorSidebar}
+            onUpdateVisualizationSettings={onUpdateVisualizationSettings}
+            onChangeCardAndRun={
+              navigateToNewCardFromDashboard ? changeCardAndRunHandler : null
+            }
+            onTogglePreviewing={handlePreviewToggle}
+            onEditVisualization={
+              isVisualizerDashboardCard(dashcard)
+                ? handleEditVisualization
+                : undefined
+            }
           />
-        )}
-        <DashCardVisualization
-          dashcard={dashcard}
-          question={question}
-          series={series}
-          gridSize={gridSize}
-          gridItemWidth={gridItemWidth}
-          totalNumGridCols={totalNumGridCols}
-          headerIcon={headerIcon}
-          expectedDuration={expectedDuration}
-          error={error}
-          getHref={navigateToNewCardFromDashboard ? getHref : undefined}
-          getCardHref={navigateToNewCardFromDashboard ? getCardHref : undefined}
-          isAction={isAction}
-          isEditingDashCardClickBehavior={isEditingDashCardClickBehavior}
-          isEditingDashboardLayout={isEditingDashboardLayout}
-          isClickBehaviorSidebarOpen={isClickBehaviorSidebarOpen}
-          isSlow={isSlow}
-          isPreviewing={isPreviewingCard}
-          isMobile={isMobile}
-          showClickBehaviorSidebar={showClickBehaviorSidebar}
-          onUpdateVisualizationSettings={onUpdateVisualizationSettings}
-          onChangeCardAndRun={
-            navigateToNewCardFromDashboard ? changeCardAndRunHandler : null
-          }
-          onTogglePreviewing={handlePreviewToggle}
-          onEditVisualization={
-            isVisualizerDashboardCard(dashcard)
-              ? handleEditVisualization
-              : undefined
-          }
-        />
-      </Box>
+        </Box>
+      </GoalSourcesScopeProvider>
     </ErrorBoundary>
   );
 }

@@ -13,6 +13,11 @@ on:
         required: true
   workflow_call:
     inputs:
+      runner-map:
+        description: The caller's runners map. When set, this workflow makes no runner-select request of its own.
+        required: false
+        type: string
+        default: ""
       version:
         description: 'Metabase version (e.g. v0.46.3)'
         type: string
@@ -30,8 +35,17 @@ permissions:
   actions: read
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: release.yml
+      map: ${{ inputs.runner-map }}
+
   check-version:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release - check-version'] }}
     timeout-minutes: 10
     outputs:
       ee: ${{ fromJson(steps.canonical_version.outputs.result).ee }}
@@ -94,22 +108,16 @@ jobs:
       env:
         VERSION: ${{ inputs.version }}
         COMMIT: ${{ inputs.commit }}
-        SLACK_RELEASE_CHANNEL: ${{ vars.SLACK_RELEASE_CHANNEL }}
-        SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
       with:
         script: | # js
           const {
             checkReleaseArtifacts,
             buildReleaseArtifactMismatchMessage,
-            sendPublishFailureMessage,
-            slackLink,
           } = require('${{ github.workspace }}/release/dist/index.cjs');
 
           const { VERSION: version, COMMIT: commit } = process.env;
           const { owner, repo } = context.repo;
 
-          let error;
-          let slackError;
           try {
             const result = await checkReleaseArtifacts({ github, owner, repo, version, commit });
 
@@ -118,27 +126,14 @@ jobs:
               return;
             }
 
-            error = buildReleaseArtifactMismatchMessage(result);
-            slackError = buildReleaseArtifactMismatchMessage(result, slackLink);
+            core.setFailed(buildReleaseArtifactMismatchMessage(result));
           } catch (err) {
-            // e.g. a short SHA: still worth telling the release thread
-            error = slackError = err.message;
+            core.setFailed(err.message);
           }
 
-          await sendPublishFailureMessage({
-            owner,
-            repo,
-            version,
-            runId: context.runId,
-            channelName: process.env.SLACK_RELEASE_CHANNEL,
-            details: slackError,
-          }).catch(console.error);
-
-          core.setFailed(error);
-
   publish-start-message:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
-    needs: [check-version]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release - publish-start-message'] }}
+    needs: [check-version, runners]
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -167,8 +162,8 @@ jobs:
 
 
   download-uberjar:
-    needs: check-version
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: [check-version, runners]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release - download-uberjar'] }}
     timeout-minutes: 10
     strategy:
       matrix:
@@ -237,8 +232,8 @@ jobs:
           ./version.properties
 
   upload-to-s3:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
-    needs: download-uberjar
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release - upload-to-s3'] }}
+    needs: [download-uberjar, runners]
     timeout-minutes: 15
     strategy:
       matrix:
@@ -288,8 +283,8 @@ jobs:
         --paths "/${{ steps.version_path.outputs.result }}/*"
 
   verify-s3-download:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
-    needs: upload-to-s3
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release - verify-s3-download'] }}
+    needs: [upload-to-s3, runners]
     timeout-minutes: 15
     strategy:
       matrix:
@@ -321,10 +316,11 @@ jobs:
       run: grep -q "$(sha256sum ./metabase-downloaded.jar | cut -d ' ' -f 1)" SHA256.sum && echo "checksums match" || exit 1
 
   containerize-oss:
-    needs: check-version
+    needs: [check-version, runners]
     uses: ./.github/workflows/containerize-jar.yml
     secrets: inherit
     with:
+      runner-map: ${{ needs.runners.outputs.map }}
       edition: oss
       commit: ${{ inputs.commit }}
       repo: ${{ vars.DOCKERHUB_REPO }}
@@ -332,10 +328,11 @@ jobs:
       release: true
 
   containerize-ee:
-    needs: check-version
+    needs: [check-version, runners]
     uses: ./.github/workflows/containerize-jar.yml
     secrets: inherit
     with:
+      runner-map: ${{ needs.runners.outputs.map }}
       edition: ee
       commit: ${{ inputs.commit }}
       repo: ${{ vars.DOCKERHUB_REPO }}-enterprise
@@ -343,8 +340,8 @@ jobs:
       release: true
 
   push-tags:
-    needs: [verify-s3-download, containerize-oss, containerize-ee, check-version]
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: [verify-s3-download, containerize-oss, containerize-ee, check-version, runners]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release - push-tags'] }}
     timeout-minutes: 10
     steps:
     - uses: actions/checkout@v7
@@ -376,8 +373,8 @@ jobs:
           });
 
   get-extra-tags:
-    needs: [ check-version ]
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: [ check-version, runners]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release - get-extra-tags'] }}
     timeout-minutes: 10
     outputs:
       extra_tags: ${{ steps.taglist.outputs.extra_tags }}
@@ -410,6 +407,7 @@ jobs:
 
   add-extra-tags:
     needs:
+      - runners
       - get-extra-tags
       - push-tags
       - containerize-ee
@@ -421,6 +419,7 @@ jobs:
     uses: ./.github/workflows/release-tag.yml
     secrets: inherit
     with:
+      runner-map: ${{ needs.runners.outputs.map }}
       version: ${{ inputs.version }}
       tag_name: ${{ matrix.tag }}
       # For version tags (v0.x, v1.x), apply to matching edition only
@@ -429,11 +428,68 @@ jobs:
       tag_oss: ${{ contains(matrix.tag, 'v0') || !startsWith(matrix.tag, 'v') }}
       dot-x-tag: ${{ startsWith(matrix.tag, 'v') }}
 
+  update-docker-readme:
+    needs: [add-extra-tags, runners]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release - update-docker-readme'] }}
+    continue-on-error: true
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        include:
+          - edition: oss
+            repository: ${{ vars.DOCKERHUB_REPO }}
+            template: bin/docker/README.md
+          - edition: ee
+            repository: ${{ vars.DOCKERHUB_REPO }}-enterprise
+            template: bin/docker/README-enterprise.md
+    concurrency:
+      group: update-docker-readme-${{ matrix.edition }}
+      cancel-in-progress: false
+    env:
+      AWS_S3_STATIC_BUCKET: ${{ vars.AWS_S3_STATIC_BUCKET }}
+      AWS_REGION: ${{ vars.AWS_REGION }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            release
+            .github
+            bin/docker
+      - name: Prepare release scripts
+        uses: ./.github/actions/prepare-release-scripts
+      - name: Update Docker Hub README (${{ matrix.edition }})
+        working-directory: release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_OWNER: ${{ github.repository_owner }}
+          GITHUB_REPO: ${{ github.event.repository.name }}
+          LATEST_MAJOR_VERSION: ${{ vars.LATEST_MAJOR_VERSION }}
+          DOCKERHUB_RELEASE_USERNAME: ${{ secrets.DOCKERHUB_RELEASE_USERNAME }}
+          DOCKERHUB_RELEASE_TOKEN: ${{ secrets.DOCKERHUB_RELEASE_TOKEN }}
+          EDITION: ${{ matrix.edition }}
+          TEMPLATE: ${{ github.workspace }}/${{ matrix.template }}
+          REPOSITORY: ${{ vars.DOCKERHUB_OWNER }}/${{ matrix.repository }}
+        run: |
+          bun run docker-readme \
+            --edition "$EDITION" \
+            --template "$TEMPLATE" \
+            --repository "$REPOSITORY" \
+            --publish
+      - name: Send warning message
+        if: failure() || cancelled()
+        uses: ./.github/actions/notify-release-failure
+        with:
+          title: Updating the ${{ matrix.edition }} Docker Hub README for
+          version: ${{ inputs.version }}
+          level: warning
+          slack-channel: ${{ vars.SLACK_RELEASE_CHANNEL }}
+          slack-bot-token: ${{ secrets.SLACK_BOT_TOKEN }}
+
   trigger-cloud-issues:
     # Only create issues in the cloud ops repository if this release happens in https://github.com/metabase/metabase.
     if: ${{ github.repository == 'metabase/metabase' && (needs.check-version.outputs.kind == 'minor' || needs.check-version.outputs.kind == 'major') }}
-    needs: [push-tags, check-version]
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: [push-tags, check-version, runners]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release - trigger-cloud-issues'] }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -483,9 +539,10 @@ jobs:
 
   trigger-ee-extra-pr:
     needs:
+      - runners
       - containerize-ee
       - verify-s3-download
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release - trigger-ee-extra-pr'] }}
     timeout-minutes: 10
     steps:
       - uses: actions/github-script@v9
@@ -508,8 +565,8 @@ jobs:
   draft-release-notes:
     # Only create release notes if this release happens in https://github.com/metabase/metabase.
     if: ${{ github.repository == 'metabase/metabase' && (needs.check-version.outputs.kind == 'minor' || needs.check-version.outputs.kind == 'major') }}
-    needs: [add-extra-tags, check-version]
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: [add-extra-tags, check-version, runners]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release - draft-release-notes'] }}
     timeout-minutes: 15
     env:
       AWS_S3_DOWNLOADS_BUCKET: ${{ vars.AWS_S3_DOWNLOADS_BUCKET }}
@@ -525,62 +582,36 @@ jobs:
         uses: ./.github/actions/prepare-release-scripts
       - name: Publish draft release notes to github
         uses: actions/github-script@v9
-        env:
-          # required by getMilestoneIssues to configure GraphQL client
-          GITHUB_TOKEN: ${{ secrets.METABASE_AUTOMATION_USER_TOKEN }}
         with:
           github-token: ${{ secrets.METABASE_AUTOMATION_USER_TOKEN }}
           result-encoding: string
           script: | # js
-            const {
-              publishRelease,
-              getCanonicalVersion,
-              getGenericVersion,
-              getMilestoneIssues,
-              getWebsiteChangelog,
-              getMajorVersion
-            } = require('${{ github.workspace }}/release/dist/index.cjs');
+            const { publishRelease } = require('${{ github.workspace }}/release/dist/index.cjs');
 
-            const version = '${{ inputs.version }}';
-
-            const issues = await getMilestoneIssues({
-              version,
-              github,
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-            });
-
-            // github releases page
             await publishRelease({
               github,
               owner: context.repo.owner,
               repo: context.repo.repo,
-              version,
+              version: '${{ inputs.version }}',
             }).then(() => {
               console.log('Successfully published release notes', '${{ inputs.version }}');
             }).catch((err) => {
               console.error('Failed to publish release notes', '${{ inputs.version }}', err);
               process.exit(1);
             });
-
-            // website changelog
-            const changelogText = getWebsiteChangelog({ version, issues });
-
-            await github.rest.repos.createDispatchEvent({
-              owner: context.repo.owner,
-              repo: '${{ vars.WEBSITE_REPO }}',
-              event_type: 'update-changelog',
-              client_payload: {
-                version: getGenericVersion(version),
-                majorVersion: getMajorVersion(version),
-                text: changelogText,
-              }
-            }).catch(console.warn);
+      - name: Send release failure message
+        if: failure() || cancelled()
+        uses: ./.github/actions/notify-release-failure
+        with:
+          title: Drafting release notes for
+          version: ${{ inputs.version }}
+          slack-channel: ${{ vars.SLACK_RELEASE_CHANNEL }}
+          slack-bot-token: ${{ secrets.SLACK_BOT_TOKEN }}
 
   publish-version-info:
     if: ${{ needs.check-version.outputs.kind == 'minor' || needs.check-version.outputs.kind == 'major' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
-    needs: [push-tags, check-version]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release - publish-version-info'] }}
+    needs: [push-tags, check-version, runners]
     timeout-minutes: 15
     strategy:
       matrix:
@@ -638,8 +669,8 @@ jobs:
         --paths "/version-info.json" "/version-info-ee.json"
 
   publish-complete-message:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
-    needs: [add-extra-tags]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release - publish-complete-message'] }}
+    needs: [add-extra-tags, runners]
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -665,3 +696,44 @@ jobs:
               runId: '${{ github.run_id }}',
               channelName: '${{ vars.SLACK_RELEASE_CHANNEL }}',
             }).catch(console.error);
+      - name: Send release failure message
+        if: failure() || cancelled()
+        uses: ./.github/actions/notify-release-failure
+        with:
+          title: Sending the publish complete message for
+          version: ${{ inputs.version }}
+          slack-channel: ${{ vars.SLACK_RELEASE_CHANNEL }}
+          slack-bot-token: ${{ secrets.SLACK_BOT_TOKEN }}
+
+  notify-failure:
+    needs:
+      - runners
+      - check-version
+      - publish-start-message
+      - download-uberjar
+      - upload-to-s3
+      - verify-s3-download
+      - containerize-oss
+      - containerize-ee
+      - push-tags
+      - get-extra-tags
+      - trigger-cloud-issues
+      - trigger-ee-extra-pr
+      - publish-version-info
+    if: ${{ always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release - notify-failure'] }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            release
+            .github
+      - name: Send release failure message
+        uses: ./.github/actions/notify-release-failure
+        with:
+          title: Publishing
+          version: ${{ inputs.version }}
+          needs: ${{ toJSON(needs) }}
+          slack-channel: ${{ vars.SLACK_RELEASE_CHANNEL }}
+          slack-bot-token: ${{ secrets.SLACK_BOT_TOKEN }}

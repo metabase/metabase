@@ -1,8 +1,10 @@
 import { c, msgid, ngettext, t } from "ttag";
 
+import { getCollectionLocationUrl } from "metabase/common/collections/urls";
 import {
   getCollectionPathAsArray,
   isDataAppCollection,
+  isLibraryRootOrSubCollection,
   isRootCollection,
 } from "metabase/common/collections/utils";
 import * as Urls from "metabase/urls";
@@ -13,8 +15,11 @@ import type {
   ActionDependencyNodeData,
   AnalysisFindingError,
   AnalysisFindingErrorType,
+  CardDependencyNodeData,
+  CardId,
   CardType,
   Collection,
+  DatasetColumn,
   DependencyEntry,
   DependencyGroupType,
   DependencyId,
@@ -57,7 +62,6 @@ export function getNodeId(
 export function getNodeLabel(node: DependencyNode): string {
   switch (node.type) {
     case "table":
-    case "data-app":
       return node.data.display_name;
     case "sandbox":
       return node.data.table?.display_name ?? t`Row and column security rule`;
@@ -150,6 +154,19 @@ function isInDataAppCollection(collection: Collection | null | undefined) {
   );
 }
 
+function getCardLinkUrl(
+  id: CardId,
+  { name, type, collection }: CardDependencyNodeData,
+): string {
+  const isLibraryMetric =
+    type === "metric" &&
+    collection != null &&
+    isLibraryRootOrSubCollection(collection);
+  return isLibraryMetric
+    ? Urls.dataStudioMetric(id)
+    : Urls.card({ id, name, type });
+}
+
 export function getNodeLink(node: DependencyNode): NodeLink | null {
   switch (node.type) {
     case "card":
@@ -158,11 +175,7 @@ export function getNodeLink(node: DependencyNode): NodeLink | null {
       }
       return {
         label: getCardLinkLabel(node.data.type),
-        url: Urls.card({
-          id: node.id,
-          name: node.data.name,
-          type: node.data.type,
-        }),
+        url: getCardLinkUrl(node.id, node.data),
       };
     case "table":
       return {
@@ -239,7 +252,7 @@ export function getNodeLink(node: DependencyNode): NodeLink | null {
     case "data-app":
       return {
         label: t`View this data app`,
-        url: Urls.dataApp(node.data.name),
+        url: Urls.dataApp(node.data.slug),
       };
   }
 }
@@ -277,7 +290,7 @@ export function getNodeLocationInfo(
           links: [
             {
               label: node.data.collection.name,
-              url: Urls.collection(node.data.collection),
+              url: getCollectionLocationUrl(node.data.collection),
             },
           ],
         };
@@ -292,13 +305,17 @@ export function getNodeLocationInfo(
               label: node.data.db.name,
               url: Urls.dataStudioData({ databaseId: node.data.db_id }),
             },
-            {
-              label: node.data.schema,
-              url: Urls.dataStudioData({
-                databaseId: node.data.db_id,
-                schemaName: node.data.schema,
-              }),
-            },
+            ...(node.data.schema
+              ? [
+                  {
+                    label: node.data.schema,
+                    url: Urls.dataStudioData({
+                      databaseId: node.data.db_id,
+                      schemaName: node.data.schema,
+                    }),
+                  },
+                ]
+              : []),
           ],
         };
       }
@@ -518,15 +535,19 @@ export function getNodeTransform(node: DependencyNode): Transform | null {
   return null;
 }
 
-export function getNodeFields(node: DependencyNode): Field[] | null {
+export type DependencyNodeField = Field | DatasetColumn;
+
+export function getNodeFields(
+  node: DependencyNode,
+): DependencyNodeField[] | null {
   switch (node.type) {
     case "card":
       return node.data.result_metadata ?? [];
     case "table":
       return node.data.fields ?? [];
-    case "transform":
     case "sandbox":
       return node.data.table?.fields ?? [];
+    case "transform":
     case "snippet":
     case "dashboard":
     case "document":

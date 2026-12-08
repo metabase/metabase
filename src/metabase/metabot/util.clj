@@ -1,9 +1,18 @@
 (ns metabase.metabot.util
   (:require
-   [clojure.walk :as walk]
+   [clojure.string :as str]
+   [metabase.appearance.core :as appearance]
    [metabase.util :as u]))
 
 (set! *warn-on-reflection* true)
+
+(defn apply-application-name
+  "`text` that Metabase ships to the model, with each Metabase that starts a word, inflected forms included, replaced
+  by `application-name`, by default the instance's."
+  ([text]
+   (apply-application-name text (appearance/application-name)))
+  ([text application-name]
+   (str/replace text #"\bMetabase" (str/re-quote-replacement application-name))))
 
 (defn- safe-case-updater
   [f]
@@ -16,13 +25,6 @@
 (def safe->snake_case_en
   "Convert strings or keywords to snake_case"
   (safe-case-updater u/->snake_case_en))
-
-(defn recursive-update-keys
-  "Recursively convert map keys in `form` with `f`."
-  [form f]
-  (walk/walk #(cond-> % (coll? %) (recursive-update-keys f))
-             #(cond-> % (map? %) (update-keys f))
-             form))
 
 ;;; MBQL utils (needed until we erradicate legacy from Metabot module)
 

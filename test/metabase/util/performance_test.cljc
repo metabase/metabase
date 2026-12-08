@@ -199,6 +199,23 @@
                   (is (= (.comparator ^clojure.lang.Sorted c)
                          (.comparator ^clojure.lang.Sorted walked)))))))))
 
+(deftest ^:parallel walk-sets-test
+  (testing "a set whose elements all come back identical is returned as is"
+    (let [s #{[:a] [:b] 1}]
+      (is (identical? s (perf/walk identity identity s)))
+      (is (identical? s (perf/postwalk identity s)))))
+  (testing "every element is kept when one in the middle changes"
+    (let [s (set (range 20))]
+      (is (= (-> s (disj 10) (conj 100))
+             (perf/walk #(if (= % 10) 100 %) identity s)))))
+  (testing "a new element can equal an old one that changes later"
+    (is (= #{2 3 4}
+           (perf/walk inc identity #{1 2 3}))))
+  (testing "a changed set keeps its comparator and metadata"
+    (let [walked (perf/walk #(if (= % 2) 20 %) identity (with-meta (sorted-set-by > 1 2 3) {:x 1}))]
+      (is (= [20 3 1] (seq walked)))
+      (is (= {:x 1} (meta walked))))))
+
 (deftest test-select-keys
   (are [keys result] (= result (perf/select-keys {:a 1 :b 2 :c 3 :d 4 :e 5} keys))
     [] {}
@@ -362,3 +379,19 @@
              c2 (vec (range n))]
          (= (mapv + c1 c2)
             (perf/mapv + c1 c2))))))
+
+(deftest ^:parallel mapv-mostly-unchanged-test
+  (testing "returns the very same vector when `f` changes nothing"
+    (let [v [1 :a "b" [2]]]
+      (is (identical? v (perf/mapv-mostly-unchanged identity v))))
+    (is (= [] (perf/mapv-mostly-unchanged inc []))))
+  (testing "replaces only the elements `f` changed"
+    (let [inner [2]
+          v     [1 inner 3]
+          v'    (perf/mapv-mostly-unchanged #(if (= 3 %) 30 %) v)]
+      (is (= [1 [2] 30] v'))
+      (is (vector? v'))
+      (is (identical? inner (second v')))))
+  (testing "works on vectors that are not editable"
+    (is (= [9 2 3] (perf/mapv-mostly-unchanged #(if (= 1 %) 9 %) (subvec [0 1 2 3] 1))))
+    (is (= [:k 2] (perf/mapv-mostly-unchanged #(if (= 1 %) 2 %) (first {:k 1}))))))

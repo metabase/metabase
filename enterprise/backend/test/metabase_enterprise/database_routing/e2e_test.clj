@@ -12,18 +12,24 @@
    [metabase-enterprise.test :as met]
    [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
+   [metabase.database-routing.core :as database-routing]
    [metabase.driver :as driver]
    [metabase.driver.settings :as driver.settings]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.util :as driver.u]
+   [metabase.lib-be.metadata.jvm :as lib.metadata.jvm]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.query-processor.test :as qp]
+   [metabase.session.test-util :as session.tu]
    [metabase.sync.core :as sync]
    [metabase.sync.task.sync-databases :as task.sync-databases]
    [metabase.test :as mt]
    [metabase.test.data :as data]
    [metabase.test.data.interface :as tx]
    [metabase.test.data.one-off-dbs :as one-off-dbs]
+   [metabase.test.http-client :as client]
    [metabase.util :as u]
    [toucan2.core :as t2]))
 
@@ -124,6 +130,31 @@
                 (let [response (mt/user-http-request :crowberto :post 202 (str "card/" (u/the-id card) "/query"))]
                   (is (= [["router"]] (mt/rows response))))))))))))
 
+(deftest a-previews-query-goes-to-the-persons-destination-database-test
+  (testing "a preview's query reads the destination of the person previewed, not the admin's who started it"
+    (mt/with-premium-features #{:database-routing :advanced-permissions}
+      (binding [driver.settings/*allow-testing-h2-connections* true]
+        (met/with-user-attributes! :crowberto {"db_name" "admin-destination-db"}
+          (met/with-user-attributes! :rasta {"db_name" "person-destination-db"}
+            (with-routing-setup! [router-db [[admin-destination-db "admin-destination-db"]
+                                             [person-destination-db "person-destination-db"]]]
+              (mt/with-temp [:model/DatabaseRouter _ {:database_id    (u/the-id router-db)
+                                                      :user_attribute "db_name"}]
+                (execute-statement! admin-destination-db "INSERT INTO \"my_database_name\" (str) VALUES ('admin-rows')")
+                (execute-statement! person-destination-db
+                                    "INSERT INTO \"my_database_name\" (str) VALUES ('person-rows')")
+                (mt/with-model-cleanup [:model/Session]
+                  (let [admin-session (session.tu/insert-session! (mt/user->id :crowberto))
+                        {:keys [token]} (session.tu/start-preview-through-endpoint! admin-session (mt/user->id :rasta))
+                        mp            (lib.metadata.jvm/application-database-metadata-provider (u/the-id router-db))
+                        table-id      (t2/select-one-pk :model/Table :db_id (u/the-id router-db))
+                        query         (dissoc (lib/query mp (lib.metadata/table mp table-id)) :lib/metadata)]
+                    (testing "guard: the admin's own query goes to the admin's destination"
+                      (is (= [["admin-rows"]] (mt/rows (client/client admin-session :post 202 "dataset" query)))))
+                    (testing "the preview's query goes to the person's destination"
+                      (is (= [["person-rows"]]
+                             (mt/rows (session.tu/as-preview token :post 202 "dataset" query)))))))))))))))
+
 ;; The reported exploit, verbatim: POST /api/dataset with a destination's id and a native query.
 ;; Before the fix this returned the destination's rows (a cross-tenant leak); it must be rejected,
 ;; in production too. Exercises the real HTTP surface, above the QP-level test below.
@@ -183,7 +214,7 @@
                   ;; Grant the destination perms via a raw insert that bypasses the model hook.
                   ;; Normally impossible: destinations never carry data_permissions rows.
                   ;; Proves a non-superuser's perms don't matter — only the routing guard rejects the query.
-                  (t2/query {:insert-into :data_permissions
+                  (t2/query {:insert-into (t2/table-name :model/DataPermissions)
                              :values      [{:group_id   (:id (perms-group/all-users))
                                             :perm_type  "perms/view-data"
                                             :perm_value "unrestricted"
@@ -224,11 +255,19 @@
         (with-routing-setup! [router-db [[_destination-db "my database name"]]]
           (mt/with-temp [:model/DatabaseRouter _ {:database_id (u/the-id router-db)
                                                   :user_attribute "db_name"}]
-            (testing "Anonymous access is prohibited"
+            (testing "Anonymous access outside a public link is prohibited"
               (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Anonymous users cannot access a database with routing enabled."
                                     (qp/process-query {:database (u/the-id router-db)
                                                        :type :query
                                                        :query {:source-table (t2/select-one-pk :model/Table :db_id (u/the-id router-db))}}))))
+            (testing "Through a public link the grant decides, and this router has none"
+              (let [mp    (lib.metadata.jvm/application-database-metadata-provider (u/the-id router-db))
+                    query (lib/query mp (lib.metadata/table mp (t2/select-one-pk :model/Table
+                                                                                 :db_id (u/the-id router-db))))]
+                (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                                      #"This database does not allow anonymous access."
+                                      (database-routing/with-database-routing-off-if-granted
+                                        (qp/process-query query))))))
             (testing "No destination database matches"
               (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Database Routing error: No Destination Database with slug `nonexistent_database_name` found."
                                     (mt/with-test-user :crowberto
@@ -421,7 +460,7 @@
       ;; Router: a normal synced DB that owns the Table/Field rows (matches prod + the H2 `with-routing-setup!`).
       (mt/dataset (router-dataset driver/*driver*)
         (let [router (mt/db)]
-          (t2/update! :model/Database (u/the-id router)
+          (t2/update! :model/Database :id (u/the-id router)
                       {:details (merge (:details router)
                                        (router-dataset-details driver/*driver*))})
           (let [router (t2/select-one :model/Database :id (u/the-id router))]
@@ -480,7 +519,7 @@
                                            [["us-east-1-foo"]
                                             ["us-east-1-bar"]]]])
         (let [router (mt/db)]
-          (t2/update! :model/Database (u/the-id router)
+          (t2/update! :model/Database :id (u/the-id router)
                       {:details (assoc (:details router) :dbname nil)})
           (let [router (t2/select-one :model/Database :id (u/the-id router))]
             (sync/sync-database! (:id router) {:scan :schema})

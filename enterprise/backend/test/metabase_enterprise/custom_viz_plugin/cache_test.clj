@@ -3,6 +3,8 @@
    [clj-http.client :as http]
    [clojure.test :refer :all]
    [metabase-enterprise.custom-viz-plugin.cache :as cache]
+   [metabase-enterprise.custom-viz-plugin.db :as custom-viz-plugin.db]
+   [metabase-enterprise.custom-viz-plugin.models.custom-viz-plugin :as custom-viz-plugin]
    [metabase-enterprise.custom-viz-plugin.settings :as custom-viz.settings]
    [metabase-enterprise.custom-viz-plugin.test-util :as cvp.tu]
    [metabase.config.core :as config]
@@ -32,6 +34,13 @@
       (testing "hash is deterministic"
         (is (= (:hash res) (:hash (cache/validate-bundle! bytes))))))))
 
+(deftest validate-bundle-keeps-only-served-files-test
+  (testing "the validated bundle holds only the served files, packed the same however they were archived"
+    (let [files (cache/bundle->files (cvp.tu/valid-bundle-bytes "my-viz" {:icon "icon.svg"}))
+          res   (cache/validate-bundle! (cvp.tu/make-tgz-bytes (assoc files "dist/index.js.map" (.getBytes "{}" "UTF-8"))))]
+      (is (= (set (keys files)) (set (keys (cache/bundle->files (:bytes res))))))
+      (is (= (:hash res) (:hash (cache/validate-bundle! (cvp.tu/make-tgz-bytes (reverse files)))))))))
+
 (deftest validate-bundle-captures-version-test
   (testing "metabase.version from the manifest is echoed as :version-str"
     (with-redefs [config/mb-version-info {:tag "v1.60.0"}
@@ -56,6 +65,14 @@
       (is (thrown-with-msg? Exception #"metabase-plugin\.json"
                             (cache/validate-bundle! bytes))))))
 
+(deftest validate-bundle-rejects-entry-paths-an-export-cannot-unpack-test
+  (doseq [path ["dist//index.js" "dist/icons/../index.js"]]
+    (testing path
+      (let [bytes (cvp.tu/make-tgz-bytes [["metabase-plugin.json" (json/encode {:name "my-viz"})]
+                                          [path "console.log('hi')"]])]
+        (is (thrown-with-msg? Exception #"invalid path"
+                              (cache/validate-bundle! bytes)))))))
+
 (deftest validate-bundle-requires-index-js-test
   (testing "archive without dist/index.js is rejected"
     (let [bytes (cvp.tu/make-tgz-bytes
@@ -78,6 +95,38 @@
                   ["dist/index.js" "console.log('hi')"]])]
       (is (thrown-with-msg? Exception #"must not contain \":\""
                             (cache/validate-bundle! bytes))))))
+
+(deftest validate-bundle-accepts-a-non-svg-icon-test
+  (testing "a bitmap icon doesn't invalidate a bundle -- an imported plugin keeps working, the icon just isn't served"
+    (is (=? {:manifest {:icon "icon.png"}}
+            (cache/validate-bundle! (cvp.tu/valid-bundle-bytes "thumbs" {:icon "icon.png"}))))))
+
+(deftest validate-bundle-requires-the-declared-icon-test
+  (testing "an SVG icon the manifest declares must be in the archive"
+    (doseq [icon ["icon.svg" "./icon.svg"]]
+      (testing icon
+        (is (thrown-with-msg? Exception #"^dist/assets/icon\.svg not found in bundle$"
+                              (cache/validate-bundle!
+                               (cvp.tu/make-tgz-bytes
+                                [["metabase-plugin.json" (json/encode {:name "thumbs" :icon icon})]
+                                 ["dist/index.js" "console.log('hi')"]]))))))))
+
+(deftest check-bundle-icon-test
+  (testing "an SVG icon, or none, passes through"
+    (doseq [manifest [{:name "thumbs" :icon "icon.svg"} {:name "thumbs"}]]
+      (is (= {:manifest manifest} (cache/check-bundle-icon! {:manifest manifest})))))
+  (testing "any other icon is a 400"
+    (let [e (is (thrown-with-msg? Exception #"Plugin icon \"icon.png\" must be an SVG file"
+                                  (cache/check-bundle-icon! {:manifest {:name "thumbs" :icon "icon.png"}})))]
+      (is (= 400 (:status-code (ex-data e)))))))
+
+(deftest validate-bundle-accepts-name-that-cannot-name-a-directory-test
+  (testing "a name a repository can't use as a directory still validates: registration refuses it, a replacement of a
+            plugin registered before the rule does not"
+    (let [bytes (cvp.tu/make-tgz-bytes
+                 [["metabase-plugin.json" (json/encode {:name "a b"})]
+                  ["dist/index.js" "console.log('hi')"]])]
+      (is (= "a b" (get-in (cache/validate-bundle! bytes) [:manifest :name]))))))
 
 (deftest validate-bundle-rejects-invalid-json-manifest-test
   (testing "non-JSON manifest is rejected"
@@ -165,7 +214,13 @@
     (with-redefs [http/get (constantly {:headers {:content-type "application/json"}
                                         :body    (json/encode {:name 123})})]
       (is (thrown-with-msg? Exception #"is invalid"
-                            (cache/fetch-dev-manifest "http://localhost:5174"))))))
+                            (cache/fetch-dev-manifest "http://localhost:5174")))))
+  (testing "rejects a non-SVG icon while developing, same as the upload path"
+    (with-redefs [http/get (constantly {:headers {:content-type "application/json"}
+                                        :body    (json/encode {:name "dev-viz" :icon "icon.png"})})]
+      (let [e (is (thrown-with-msg? Exception #"Plugin icon \"icon.png\" must be an SVG file"
+                                    (cache/fetch-dev-manifest "http://localhost:5174")))]
+        (is (= 400 (:status-code (ex-data e))))))))
 
 (deftest dev-fetch-surfaces-validation-errors-test
   (testing "a URL that fails validation surfaces as a 400, not as a silently-down dev server --
@@ -204,19 +259,19 @@
                                                     :display_name "test-viz"
                                                     :status       :active}]
       (testing "sets a valid http URL"
-        (cache/set-or-clear-dev-bundle! id "http://localhost:5174")
+        (custom-viz-plugin/set-or-clear-dev-bundle! id "http://localhost:5174")
         (is (= "http://localhost:5174"
                (t2/select-one-fn :dev_bundle_url :model/CustomVizPlugin :id id))))
       (testing "clears the URL with nil"
-        (cache/set-or-clear-dev-bundle! id nil)
+        (custom-viz-plugin/set-or-clear-dev-bundle! id nil)
         (is (nil? (t2/select-one-fn :dev_bundle_url :model/CustomVizPlugin :id id))))
       (testing "clears the URL with empty string"
-        (cache/set-or-clear-dev-bundle! id "http://localhost:5174")
-        (cache/set-or-clear-dev-bundle! id "")
+        (custom-viz-plugin/set-or-clear-dev-bundle! id "http://localhost:5174")
+        (custom-viz-plugin/set-or-clear-dev-bundle! id "")
         (is (nil? (t2/select-one-fn :dev_bundle_url :model/CustomVizPlugin :id id))))
       (testing "SECURITY: rejects file:// URLs"
         (is (thrown-with-msg? Exception #"http or https"
-                              (cache/set-or-clear-dev-bundle! id "file:///etc/passwd")))))))
+                              (custom-viz-plugin/set-or-clear-dev-bundle! id "file:///etc/passwd")))))))
 
 ;;; ------------------------------------------------ Asset Whitelist ------------------------------------------------
 
@@ -249,7 +304,7 @@
     (mt/with-premium-features #{:custom-viz}
       (mt/with-model-cleanup [:model/CustomVizPlugin]
         (let [validated (cache/validate-bundle! (cvp.tu/valid-bundle-bytes "new-viz" {:icon "icon.svg"}))
-              row       (cache/insert-bundle! "new-viz" validated)]
+              row       (custom-viz-plugin/insert-bundle! "new-viz" validated)]
           (is (some? (:id row)))
           (is (= :active (:status row)))
           (is (= "new-viz" (:identifier row)))
@@ -268,7 +323,7 @@
                                                       :bundle        (.getBytes "old" "UTF-8")
                                                       :bundle_hash   "oldhash"}]
         (let [validated (cache/validate-bundle! (cvp.tu/valid-bundle-bytes "save-viz" {:icon "new.svg"}))
-              row       (cache/save-bundle! {:id id} validated)]
+              row       (custom-viz-plugin/save-bundle! {:id id} validated)]
           (is (= :active (:status row))
               "plugin should be active after a successful save")
           (is (nil? (:error_message row))
@@ -285,9 +340,9 @@
       (mt/with-temp [:model/CustomVizPlugin plugin {:identifier   "tampered-viz"
                                                     :display_name "tampered-viz"
                                                     :status       :active
-                                                    :bundle       (cvp.tu/valid-bundle-bytes "tampered-viz")
-                                                    :bundle_hash  "deadbeef"}]
-        (is (nil? (cache/get-bundle plugin))
+                                                    :bundle       (cvp.tu/valid-bundle-bytes "tampered-viz")}]
+        (t2/update! (t2/table-name :model/CustomVizPlugin) :id (:id plugin) {:bundle_hash "deadbeef"})
+        (is (nil? (cache/get-bundle (assoc plugin :bundle_hash "deadbeef")))
             "mismatch between bundle bytes and bundle_hash must not be served")))))
 
 ;;; ------------------------------------------------ resolve-bundle precedence ------------------------------------------------
@@ -309,3 +364,13 @@
                 (is (true? @dev-called?) "dev bundle fetch should be called")
                 (is (false? @fs-called?) "filesystem bundle should not be called when dev URL is set")
                 (is (= "dev-js" (:content result)))))))))))
+
+(deftest check-new-identifiers-free-test
+  (testing "an identifier listed twice isn't reported as differing in case from itself"
+    (mt/with-dynamic-fn-redefs [custom-viz-plugin.db/plugin-identifiers-ignoring-case (constantly [])]
+      (is (nil? (cache/check-new-identifiers-free! ["thumbs" "thumbs"])))))
+  (testing "an existing plugin the app DB matches more loosely than case is named without a missing identifier"
+    (mt/with-dynamic-fn-redefs [custom-viz-plugin.db/plugin-identifiers-ignoring-case (constantly ["thumbs"])]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                            #"^A new custom viz plugin identifier can't be told apart from the existing plugin \"thumbs\"$"
+                            (cache/check-new-identifiers-free! ["thumbs "]))))))

@@ -17,19 +17,16 @@
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
    [metabase.driver.sql-jdbc.sync.describe-table :as sql-jdbc.describe-table]
-   [metabase.driver.sql.parameters.substitution :as sql.params.substitution]
    [metabase.driver.sql.query-processor :as sql.qp]
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
    [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.i18n :refer [tru]]
-   [metabase.util.malli :as mu]
    [metabase.util.performance :refer [mapv some]])
   (:import
    (java.net MalformedURLException URL)
    (java.sql Connection ResultSet SQLException Types)
    (java.time LocalDate LocalDateTime LocalTime OffsetDateTime OffsetTime ZonedDateTime)
-   (java.time.temporal Temporal)
    (org.sqlite SQLiteErrorCode)))
 
 (set! *warn-on-reflection* true)
@@ -71,7 +68,8 @@
                               :database-routing                       true
                               :describe-default-expr                  true
                               :describe-is-nullable                   true
-                              :describe-is-generated                  true}]
+                              :describe-is-generated                  true
+                              :stage-ctes                             true}]
   (defmethod driver/database-supports? [:sqlite feature] [_driver _feature _db] supported?))
 
 ;; Every SQLite3 file starts with "SQLite Format 3"
@@ -176,6 +174,11 @@
                  (sample-database? details))
     (check-db-file! details))
   nil)
+
+;; `:db` is a file path, not part of a URL
+(defmethod driver/url-building-detail-keys :sqlite
+  [driver]
+  (remove #{:db} ((get-method driver/url-building-detail-keys :default) driver)))
 
 (defmethod driver/can-connect? :sqlite
   [driver details]
@@ -308,18 +311,23 @@
                                   :limit  1}))
 
 (defmethod sql-jdbc.sync/current-user-table-privileges :sqlite
-  [_driver conn-spec & _options]
-  ;; SQLite has no per-user privileges; allow SELECT on all tables and views
-  (let [rows (jdbc/query conn-spec ["SELECT name AS \"table\" FROM sqlite_master WHERE type IN ('table','view')"])]
-    (map (fn [{:keys [table]}]
-           {:role   nil
-            :schema nil
-            :table  table
-            :select true
-            :insert true
-            :update true
-            :delete true})
-         rows)))
+  [driver conn-spec & _options]
+  ;; SQLite has no per-user privileges. Every table and view is readable, and a write works or fails for the whole
+  ;; file, by the mode the connection was opened in.
+  (sql-jdbc.execute/do-with-connection-with-options
+   driver conn-spec nil
+   (fn [^Connection conn]
+     (let [writable? (not (.isReadOnly conn))]
+       (mapv (fn [{:keys [table]}]
+               {:role   nil
+                :schema nil
+                :table  table
+                :select true
+                :insert writable?
+                :update writable?
+                :delete writable?})
+             (jdbc/query {:connection conn}
+                         ["SELECT name AS \"table\" FROM sqlite_master WHERE type IN ('table','view')"]))))))
 
 (defn- ->date [& args]
   (-> (into [:date] args)
@@ -337,10 +345,6 @@
   [:strftime (h2x/literal format-str) expr])
 
 ;; See also the [SQLite Date and Time Functions Reference](http://www.sqlite.org/lang_datefunc.html).
-
-(defmethod sql.qp/use-ctes-for-stages? :sqlite
-  [_driver]
-  true)
 
 ;; SQLite stores datetimes as text and the QP wraps datetime literals in `DATETIME(...)` (space-separated),
 ;; so raw column reads (T-separated) don't compare equal to those literals. Wrap only when we can
@@ -411,12 +415,8 @@
     (sql.qp/adjust-start-of-week :sqlite week-extract-fn expr)))
 
 (defmethod sql.qp/date [:sqlite :week-of-year-iso]
-  [driver _ expr]
-  ;; Maybe we can follow the algorithm here https://en.wikipedia.org/wiki/ISO_week_date#Algorithms
-  (throw (ex-info (tru "Sqlite doesn''t support extract isoweek")
-                  {:driver driver
-                   :form   expr
-                   :type   driver-api/qp.error-type.invalid-query})))
+  [_driver _ expr]
+  (h2x/->integer (strftime "%V" expr)))
 
 (defmethod sql.qp/date [:sqlite :month]
   [_driver _ expr]
@@ -467,8 +467,11 @@
                                    :week    [7 "days"]
                                    :month   [1 "months"]
                                    :quarter [3 "months"]
-                                   :year    [1 "years"])]
-    (->datetime hsql-form (h2x/literal (format "%+d %s" (* amount multiplier) sqlite-unit)))))
+                                   :year    [1 "years"])
+        modifier                 (h2x/literal (format "%+d %s" (* amount multiplier) sqlite-unit))]
+    (if (#{:month :quarter :year} unit)
+      (->datetime hsql-form modifier (h2x/literal "floor"))
+      (->datetime hsql-form modifier))))
 
 (defmethod sql.qp/unix-timestamp->honeysql [:sqlite :seconds]
   [_driver _precision expr]
@@ -530,21 +533,6 @@
   [_driver value]
   (->date value))
 
-;; SQLite doesn't like Temporal values getting passed in as prepared statement args, so we need to convert them to
-;; date literal strings instead to get things to work
-;;
-;; TODO - not sure why this doesn't need to be done in `->honeysql` as well? I think it's because the MBQL date values
-;; are funneled through the `date` family of functions above
-;;
-;; TIMESTAMP FIXME — this doesn't seem like the correct thing to do for non-Dates. I think params only support dates
-;; rn however
-(mu/defmethod driver.sql/->prepared-substitution [:sqlite Temporal] :- driver.sql/PreparedStatementSubstitution
-  [_driver date]
-  ;; for anything that's a Temporal value convert it to a yyyy-MM-dd formatted date literal
-  ;; string For whatever reason the SQL generated from parameters ends up looking like `WHERE date(some_field) = ?`
-  ;; sometimes so we need to use just the date rather than a full ISO-8601 string
-  (sql.params.substitution/make-stmt-subs "?" [(t/format "yyyy-MM-dd" date)]))
-
 ;; SQLite doesn't support `TRUE`/`FALSE`; it uses `1`/`0`, respectively; convert these booleans to numbers.
 (defmethod sql.qp/->honeysql [:sqlite Boolean]
   [_ bool]
@@ -561,10 +549,6 @@
   (into
    [:||]
    (mapv (partial sql.qp/->honeysql driver) args)))
-
-(defmethod sql.qp/->honeysql [:sqlite :floor]
-  [driver [_ _opts arg]]
-  [:round (h2x/- (sql.qp/->honeysql driver arg) 0.5)])
 
 (defmethod sql.qp/->honeysql [:sqlite :ceil]
   [driver [_ _opts arg]]
