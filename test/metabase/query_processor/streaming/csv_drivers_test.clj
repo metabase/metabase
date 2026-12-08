@@ -34,7 +34,7 @@
                                                :format_rows true})]
              (take 5 (csv-test/parse-and-sort-csv result)))))))
 
-(deftest datetime-fields-are-untouched-when-exported
+(deftest ^:parallel datetime-fields-are-untouched-when-exported
   (mt/test-drivers (mt/normal-drivers)
     (let [result (mt/user-http-request :crowberto :post 200 "dataset/csv"
                                        {:query       (mt/mbql-query users {:order-by [[:asc $id]], :limit 5})

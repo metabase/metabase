@@ -61,7 +61,7 @@
                      (select-keys [:requested_timezone :results_timezone])))))))))
 
 ;; historical test: don't do this going forward
-(deftest databricks-stack-trace-test
+(deftest ^:parallel databricks-stack-trace-test
   (testing "exceptions with stacktraces should have the stacktrace removed"
     ;; [kondo-keep] suppresses a warning :redundant-ignore can't see; --audit rechecks
     #_{:clj-kondo/ignore [:metabase/disallow-hardcoded-driver-names-in-tests]}
@@ -176,7 +176,7 @@
             (is (= ["VA" nil 2 29] (nth rows 130)))
             (is (= [nil nil 3 2009] (last rows)))))))))
 
-(deftest legacy-absolute-datetime-filter-applied-test
+(deftest ^:parallel legacy-absolute-datetime-filter-applied-test
   (testing "POST /api/dataset applies legacy between filter with absolute-datetime bounds (#85072)"
     (mt/test-drivers (mt/normal-drivers)
       (let [mp       (mt/metadata-provider)

@@ -19,7 +19,7 @@
 
 (set! *warn-on-reflection* true)
 
-(deftest empty-query-card-is-handed-to-the-runner-test
+(deftest ^:parallel empty-query-card-is-handed-to-the-runner-test
   (testing "a Card without a query is handed to the `:make-run` runner instead of being rejected as not found"
     (mt/test-driver :h2
       (mt/with-temp [:model/Card card {}]

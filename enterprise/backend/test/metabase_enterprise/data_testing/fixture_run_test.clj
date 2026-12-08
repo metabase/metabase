@@ -89,7 +89,7 @@
                    (:error-code (mt/user-http-request :crowberto :post 400 "ee/card-test"
                                                       (card-test-body card-id [(fixture-input narrow-eid)])))))))))))
 
-(deftest missing-fixture-test
+(deftest ^:parallel missing-fixture-test
   (mt/test-driver :postgres
     (mt/with-premium-features #{:transforms-testing}
       (let [missing-eid (u/generate-nano-id)]

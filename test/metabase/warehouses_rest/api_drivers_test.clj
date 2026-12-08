@@ -87,7 +87,7 @@
         (is (true? @connections-stay-open?))
         (tx/destroy-db! driver/*driver* empty-dbdef)))))
 
-(deftest db-metadata-tables-have-non-nil-schemas
+(deftest ^:parallel db-metadata-tables-have-non-nil-schemas
   (mt/test-drivers (mt/normal-drivers)
     (is (every? some?
                 (->> (mt/user-http-request :crowberto :get 200

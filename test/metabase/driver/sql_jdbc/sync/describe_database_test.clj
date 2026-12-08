@@ -98,7 +98,7 @@
                                 (map :name)
                                 (sql-jdbc.describe-database/fast-active-tables driver/*driver* conn nil nil)))))))))
 
-(deftest post-filtered-active-tables-test
+(deftest ^:parallel post-filtered-active-tables-test
   (is (set/subset? #{"CATEGORIES" "CHECKINS" "ORDERS" "PEOPLE" "PRODUCTS"
                      "REVIEWS" "USERS" "VENUES"}
                    (sql-jdbc.execute/do-with-connection-with-options
@@ -111,7 +111,7 @@
                            (map :name)
                            set))))))
 
-(deftest describe-database-test
+(deftest ^:parallel describe-database-test
   (is (set/subset? #{{:name "USERS", :schema "PUBLIC", :description nil, :is_writable true}
                      {:name "VENUES", :schema "PUBLIC", :description nil, :is_writable true}
                      {:name "CATEGORIES", :schema "PUBLIC", :description nil, :is_writable true}

@@ -31,7 +31,7 @@
 
 (set! *warn-on-reflection* true)
 
-(deftest unsupported-db-forms-test
+(deftest ^:parallel unsupported-db-forms-test
   ;; Only a plain file path or a local `file:` URI, without a `?` in either, names a database. Everything else SQLite
   ;; or sqlite-jdbc accepts -- in-memory names, `:resource:` downloads, other URL schemes, parameters -- is refused.
   (mt/with-premium-features #{}
@@ -310,7 +310,7 @@
                                          #"Reading from path is disallowed|SQLite is not available as a data warehouse"
                                          (native-rows writable "INSERT INTO t VALUES (1)")))))))))))))
 
-(deftest default-schema-test
+(deftest ^:parallel default-schema-test
   (mt/test-driver :sqlite
     (is (nil? (driver.sql/default-schema :sqlite (lib.metadata/database (mt/metadata-provider)))))))
 
@@ -711,7 +711,7 @@
             (is (thrown-with-msg? clojure.lang.ExceptionInfo #"SQLite database must be a file path or a file: URI"
                                   (sql-jdbc.conn/connection-details->spec :sqlite {:db db})))))))))
 
-(deftest protected-connection-properties-cannot-be-overridden-test
+(deftest ^:parallel protected-connection-properties-cannot-be-overridden-test
   (mt/with-premium-features #{}
     (testing "properties the driver sets for safety survive a namespaced or differently-cased detail key"
       (doseq [[k v] [[:foo/limit_attached "10"]

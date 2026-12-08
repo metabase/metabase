@@ -126,7 +126,7 @@
               (is (=? (nth expected i)
                       (nth actual i))))))))))
 
-(deftest ^:mb/driver-tests pivot-with-expression-referencing-breakout-e2e-test
+(deftest ^:parallel ^:mb/driver-tests pivot-with-expression-referencing-breakout-e2e-test
   (testing "pivot with a breakout that references an expression"
     (mt/test-drivers (conj (mt/normal-drivers-with-feature :native-pivot-tables) :h2)
       (mt/dataset test-data
