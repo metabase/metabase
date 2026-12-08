@@ -1053,7 +1053,8 @@
 
   `cause` stays out of the message. It can name a table that the current user cannot view."
   [card cause]
-  (throw (ex-info (format "Metabase cannot prepare the query of %s, so no query on it can run."
+  (throw (ex-info (format "%s cannot prepare the query of %s, so no query on it can run."
+                          (appearance/application-name)
                           (quoting/quoted (:name card)))
                   {:agent-error? true
                    :status-code  400
