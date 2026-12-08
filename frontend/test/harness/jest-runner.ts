@@ -6,6 +6,7 @@ import path from "node:path";
 
 import { root } from "./jest-config.ts";
 import { createPool } from "./pool.ts";
+import { runOrder } from "./run-order.ts";
 import type {
   ConsoleEntry,
   ConsoleOutputDetail,
@@ -25,6 +26,7 @@ type GlobalConfig = {
   collectCoverage: boolean;
   noStackTrace: boolean;
   testTimeout: number;
+  testSequencer: string;
   silent?: boolean;
 };
 
@@ -121,12 +123,6 @@ type OnTestSuccess = (test: Test, result: TestResult) => Promise<void>;
 type OnTestFailure = (test: Test, error: SerializableError) => Promise<void>;
 
 const DEFAULT_SLOW_TEST_THRESHOLD_S = 5;
-// jest runs the files that failed last time first, then the slowest. On a
-// large run that starts the heaviest files together in workers that have not
-// warmed up, and path order is faster. On a smaller run jest's order is
-// faster, because no slow file starts last.
-const PATH_ORDER_MIN_FILES_PER_WORKER = 100;
-
 // jest formats a file's failures with jest-message-util, which is not a
 // dependency of the repository, so it is loaded from where jest loads it.
 const requireFromJestCore = createRequire(
@@ -179,6 +175,7 @@ export default class HarnessRunner {
     const testsByFile = new Map(tests.map((test) => [test.path, test]));
     const startedAt = new Map<string, number>();
     const callbacks: Promise<void>[] = [];
+    const failedFiles: FileDone[] = [];
 
     const pool = createPool({
       workers: this.#globalConfig.maxWorkers,
@@ -188,6 +185,11 @@ export default class HarnessRunner {
         callbacks.push(onStart(testOf(testsByFile, file)));
       },
       onFileDone: (done) => {
+        const isFailed =
+          done.result.failed > 0 || done.result.suiteErrors.length > 0;
+        if (process.env.CI && isFailed) {
+          failedFiles.push(done);
+        }
         const test = testOf(testsByFile, done.file);
         const start = startedAt.get(done.file) ?? Date.now() - done.durationMs;
         const brokenFile = fileError(done.result.failures);
@@ -205,13 +207,12 @@ export default class HarnessRunner {
       },
     });
     try {
-      await pool.run(
-        runOrder([...testsByFile.keys()], this.#globalConfig.maxWorkers),
-      );
+      await pool.run(runOrder([...testsByFile.keys()], this.#globalConfig));
     } finally {
       pool.close();
     }
     await Promise.all(callbacks);
+    failedFiles.forEach(printEarlierFiles);
   }
 
   #workerEnvironment(): NodeJS.ProcessEnv {
@@ -231,10 +232,21 @@ export default class HarnessRunner {
   }
 }
 
-function runOrder(files: string[], workers: number): string[] {
-  return files.length > PATH_ORDER_MIN_FILES_PER_WORKER * workers
-    ? [...files].sort()
-    : files;
+// A failure can come from a file that ran earlier in the same worker. The
+// list shows the files that ran before it, in order.
+function printEarlierFiles({ file, earlierFiles }: FileDone): void {
+  if (earlierFiles.length === 0) {
+    return;
+  }
+  const paths = earlierFiles.map((earlier) => path.relative(root, earlier));
+  process.stderr.write(
+    [
+      `::group::${path.relative(root, file)} ran after ${paths.length} ${paths.length === 1 ? "file" : "files"} in its worker`,
+      ...paths,
+      "::endgroup::",
+      "",
+    ].join("\n"),
+  );
 }
 
 function testOf(testsByFile: Map<string, Test>, file: string): Test {

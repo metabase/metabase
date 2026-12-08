@@ -454,7 +454,7 @@
 (def ^:private activation-days 3)
 
 (defn- sufficient-users?
-  "Returns a Boolean indicating whether the number of non-internal users created within `activation-days` is greater
+  "Returns a Boolean indicating whether the number of personal users created within `activation-days` is greater
   than or equal to `num-users`"
   [num-users]
   (let [users-in-activation-period
@@ -513,14 +513,14 @@
   :- [:map [:ok :int] [:not-found :int] [:invalid-format :int] [:total :int]]
   "Get and clear the entity-id translation counter. This is meant to be called during the daily stats collection process."
   []
-  (let [counter (setting/get-value-of-type :json :entity-id-translation-counter)]
+  (let [counter (eid-translation/entity-id-translation-counter)]
     (merge counter {:total (apply + (vals counter))})))
 
 (mu/defn- clear-translation-count!
   "We want to reset the eid translation count on every stat ping, so we do it here."
   []
   (u/prog1 eid-translation/default-counter
-    (setting/set-value-of-type! :json :entity-id-translation-counter <>)))
+    (eid-translation/entity-id-translation-counter! <>)))
 
 (defn- ->one-day-ago []
   (t/minus (t/offset-date-time) (t/days 1)))
@@ -766,6 +766,7 @@
                    [:remote_sync_action_count {:optional true} :int]
                    [:remote_sync_card_count {:optional true} :int]
                    [:remote_sync_content_count {:optional true} :int]
+                   [:remote_sync_custom_viz_plugin_count {:optional true} :int]
                    [:remote_sync_dashboard_count {:optional true} :int]
                    [:remote_sync_data_app_count {:optional true} :int]
                    [:remote_sync_dimension_count {:optional true} :int]
@@ -820,6 +821,7 @@
     [:remote_sync_action_count        (:remote_sync_action_count metric-info 0)                       #{"remote_sync"}]
     [:remote_sync_card_count          (:remote_sync_card_count metric-info 0)                         #{"remote_sync"}]
     [:remote_sync_content_count       (:remote_sync_content_count metric-info 0)                      #{"remote_sync"}]
+    [:remote_sync_custom_viz_plugin_count (:remote_sync_custom_viz_plugin_count metric-info 0)        #{"remote_sync"}]
     [:remote_sync_dashboard_count     (:remote_sync_dashboard_count metric-info 0)                    #{"remote_sync"}]
     [:remote_sync_data_app_count      (:remote_sync_data_app_count metric-info 0)                     #{"remote_sync"}]
     [:remote_sync_dimension_count     (:remote_sync_dimension_count metric-info 0)                    #{"remote_sync"}]
@@ -1130,10 +1132,9 @@
   "Collect usage stats and phone them home"
   []
   (when (analytics.settings/anon-tracking-enabled)
-    (let [start-time-ms                  (System/currentTimeMillis)
+    (let [timer                          (u/start-timer)
           {:keys [stats snowplow-stats]} (generate-instance-stats!)
-          end-time-ms                    (System/currentTimeMillis)
-          elapsed-secs                   (quot (- end-time-ms start-time-ms) 1000)
+          elapsed-secs                   (quot (long (u/since-ms timer)) 1000)
           snowplow-data                  (-> snowplow-stats
                                              (assoc "metadata" [{"key"   "stats_export_time_seconds"
                                                                  "value" elapsed-secs}])

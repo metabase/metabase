@@ -5,8 +5,10 @@
    [buddy.core.hash :as buddy-hash]
    [clojure.java.io :as io]
    [clojure.string :as str]
+   [flatland.ordered.map :as ordered-map]
    [metabase-enterprise.remote-sync.protocol :as protocol]
    [metabase.settings.core :as setting]
+   [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log])
   (:import
@@ -80,6 +82,31 @@
   [branch]
   (str "refs/heads/" branch))
 
+(defn- check-branch-name
+  "Throws unless `branch` can name a new branch: `git check-ref-format --branch` accepts it, git does not read it as
+  HEAD, a commit or another ref, it has no invisible characters, and it is at most 250 bytes, so it fits a file name
+  with `.lock` appended."
+  [^String branch]
+  (when-let [message (cond
+                       (or (not (Repository/isValidRefName (branch-ref branch)))
+                           (some #(str/ends-with? % ".lock") (str/split branch #"/"))
+                           (str/starts-with? branch "-")
+                           (= "HEAD" branch))
+                       (tru "{0} isn''t a valid branch name in git." branch)
+
+                       (or (= "@" branch) (re-matches #"(?i)[0-9a-f]{40}|[0-9a-f]{64}" branch))
+                       (tru "Git reads {0} as a commit rather than a branch. Choose another name." branch)
+
+                       (re-find #"(?i)^(?:origin|refs|heads|remotes|tags)/" branch)
+                       (tru "Git reads {0} as another branch or tag. Choose another name." branch)
+
+                       (re-find #"[\p{Cc}\p{Cf}\p{Z}]" branch)
+                       (tru "Branch names can''t have invisible characters like zero-width spaces or direction marks.")
+
+                       (> (count (.getBytes branch "UTF-8")) 250)
+                       (tru "Branch names can be at most 250 bytes long."))]
+    (throw (ex-info message {:branch branch}))))
+
 (defn- clone!
   "Clones the remote at `url` bare into `dir`."
   ^Git [^File dir url token]
@@ -145,28 +172,47 @@
                         (tru "The repository refused the push to {0}. Check that the access token can write to it." branch))
                       {:statuses refused})))))
 
+(defn- conflicting-branch
+  "A branch of `repo` that git can't store beside a new branch `branch`, comparing names ignoring case: the same name,
+  or a name that continues the other with a `/`."
+  [^Repository repo branch]
+  (let [new-name (u/lower-case-en branch)]
+    (some (fn [^Ref ref]
+            (let [existing (subs (.getName ref) (count (branch-ref "")))
+                  lower    (u/lower-case-en existing)]
+              (when (or (= lower new-name)
+                        (str/starts-with? lower (str new-name "/"))
+                        (str/starts-with? new-name (str lower "/")))
+                existing)))
+          (.getRefsByPrefix (.getRefDatabase repo) ^String (branch-ref "")))))
+
 (defrecord GitRepository [^Git git url token]
-  protocol/Source
+  java.io.Closeable
+  (close [_]
+    (.close git))
+
+  protocol/Repository
   (has-version? [_ version]
     (some? (object-id (.getRepository git) version)))
 
-  (list-files [_ version]
+  (file-ids [_ version]
     (let [repo (.getRepository git)]
       (with-open [walk      (RevWalk. repo)
                   tree-walk (TreeWalk. repo)]
         (.addTree tree-walk (.getTree (.parseCommit walk (object-id repo version))))
         (.setRecursive tree-walk true)
-        (loop [paths []]
+        (loop [ids (ordered-map/ordered-map)]
           (if (.next tree-walk)
-            (recur (conj paths (.getPathString tree-walk)))
-            paths)))))
+            (recur (assoc ids (.getPathString tree-walk) (.name (.getObjectId tree-walk 0))))
+            ids)))))
 
-  (read-file [_ version path]
-    (let [repo (.getRepository git)]
-      (when-let [id (.resolve repo (str version ":" path))]
-        (String. (.getBytes (.open repo id)) "UTF-8"))))
+  (read-blobs [_ ids]
+    (with-open [reader (.newObjectReader (.getRepository git))]
+      (into {}
+            (map (fn [^String id]
+                   [id (String. (.getBytes (.open reader (ObjectId/fromString id))) "UTF-8")]))
+            (distinct ids))))
 
-  protocol/Repository
   (fetch! [_]
     (call-remote (-> (.fetch git) (.setRemoveDeletedRefs true) (.setRefSpecs ^"[Lorg.eclipse.jgit.transport.RefSpec;" (into-array RefSpec [(RefSpec. "+refs/heads/*:refs/heads/*")])))
                  url token)
@@ -221,14 +267,19 @@
             (.name commit-id))))))
 
   (create-branch! [_ branch version]
+    (check-branch-name branch)
     (let [repo (.getRepository git)]
       (when (.exactRef repo (branch-ref branch))
         (throw (ex-info (tru "The branch {0} already exists. Choose another name." branch) {:branch branch})))
+      (when-let [existing (conflicting-branch repo branch)]
+        (throw (ex-info (tru "The branch {0} conflicts with the existing branch {1}. Choose another name."
+                             branch existing)
+                        {:branch branch})))
       (update-ref! repo branch (ObjectId/zeroId) (object-id repo version)))
     (push! git branch url token)
     nil))
 
 (defn repository
-  "The repository of the remote at `url`, authenticated with `token`."
-  [url token]
+  "The repository of the remote at `url`, authenticated with `token`, which the caller must close."
+  ^java.io.Closeable [url token]
   (->GitRepository (open url token) url token))

@@ -8,6 +8,7 @@
    [metabase.test :as mt]
    [metabase.test.data.interface :as tx]
    [metabase.test.http-client :as client]
+   [metabase.util :as u]
    [metabase.util.http :as u.http]
    [metabase.util.json :as json])
   (:import
@@ -97,7 +98,7 @@
       (is (= oauth-response (auth-provider/fetch-auth :oauth nil provider-details)))
       (is (=? (merge provider-details
                      {:password "foobar"
-                      :password-expiry-timestamp #(and (int? %) (> % (System/currentTimeMillis)))})
+                      :password-expiry-timestamp #(and (int? %) (> % (u/now-epoch-ms)))})
               (driver.u/fetch-and-incorporate-auth-provider-details
                (tx/driver)
                provider-details))))))

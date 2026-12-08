@@ -80,6 +80,7 @@ describe("SummarySidebar", () => {
       expect(getChipLabels("rows")).toEqual(["Product → Category"]);
       expect(getChipLabels("columns")).toEqual([]);
 
+      await userEvent.click(screen.getByLabelText("Add a grouping by name"));
       fireEvent.click(getFieldButton("Product", "Vendor"), { altKey: true });
 
       expect(getChipLabels("rows")).toEqual(["Product → Category"]);
@@ -92,12 +93,119 @@ describe("SummarySidebar", () => {
         screen.getByRole("button", { name: "Pivot into rows and columns" }),
       );
       await pickInRows("categ", "Category");
+      await userEvent.click(screen.getByLabelText("Add a grouping by name"));
 
       await userEvent.click(getFieldButton("Product", "Vendor"));
       await userEvent.click(getFieldButton("Orders", "Created At"));
 
       expect(getChipLabels("rows")).toEqual(["Product → Category"]);
       expect(getChipLabels("columns")).toEqual(["Created At: Month"]);
+    });
+
+    describe("field list click", () => {
+      async function setupWithColumn() {
+        setup({ query: createQueryWithMetric() });
+        await userEvent.click(
+          screen.getByRole("button", { name: "Pivot into rows and columns" }),
+        );
+        await userEvent.click(screen.getByLabelText("Add a grouping by name"));
+        await userEvent.click(getFieldButton("Orders", "Created At"));
+      }
+
+      it("puts a column in Rows while the Rows well has the focus", async () => {
+        await setupWithColumn();
+
+        await userEvent.click(screen.getByLabelText("Add a row by name"));
+        await userEvent.click(getFieldButton("Product", "Category"));
+
+        expect(getChipLabels("columns")).toEqual(["Created At: Month"]);
+        expect(getChipLabels("rows")).toEqual(["Product → Category"]);
+        expect(screen.getByLabelText("Add a row by name")).toHaveFocus();
+
+        fireEvent.click(getFieldButton("Product", "Vendor"), { altKey: true });
+
+        expect(getChipLabels("columns")).toEqual(["Created At: Month"]);
+        expect(getChipLabels("rows")).toEqual([
+          "Product → Category",
+          "Product → Vendor",
+        ]);
+      });
+
+      it("replaces the Columns while the Columns well has the focus, also when Rows is empty", async () => {
+        await setupWithColumn();
+
+        await userEvent.click(getFieldButton("Product", "Category"));
+
+        expect(getChipLabels("columns")).toEqual(["Product → Category"]);
+        expect(getChipLabels("rows")).toEqual([]);
+      });
+
+      it("keeps the focused well while the field list is searched", async () => {
+        await setupWithColumn();
+        await userEvent.click(screen.getByLabelText("Add a row by name"));
+        await userEvent.click(getFieldButton("Product", "Vendor"));
+
+        await userEvent.click(screen.getByLabelText("Add a row by name"));
+        await userEvent.type(screen.getByLabelText("Search fields"), "categ");
+        await userEvent.click(getFieldButton("Product", "Category"));
+
+        expect(getChipLabels("columns")).toEqual(["Created At: Month"]);
+        expect(getChipLabels("rows")).toEqual(["Product → Category"]);
+      });
+
+      it("forgets the focused well when the focus leaves the field list", async () => {
+        await setupWithColumn();
+        await userEvent.click(screen.getByLabelText("Add a row by name"));
+        await userEvent.click(getFieldButton("Product", "Vendor"));
+
+        await userEvent.click(screen.getByLabelText("Add a row by name"));
+        await userEvent.click(screen.getByLabelText("Search fields"));
+        await userEvent.click(document.body);
+        await userEvent.click(getFieldButton("Product", "Category"));
+
+        expect(getChipLabels("columns")).toEqual(["Product → Category"]);
+        expect(getChipLabels("rows")).toEqual(["Product → Vendor"]);
+      });
+
+      it("puts a column in the empty Rows well when no dimension well has the focus", async () => {
+        await setupWithColumn();
+
+        await userEvent.click(screen.getByLabelText("Add a value by name"));
+        await userEvent.click(getFieldButton("Product", "Category"));
+
+        expect(getChipLabels("columns")).toEqual(["Created At: Month"]);
+        expect(getChipLabels("rows")).toEqual(["Product → Category"]);
+
+        await userEvent.click(getFieldButton("Product", "Vendor"));
+
+        expect(getChipLabels("columns")).toEqual(["Product → Vendor"]);
+        expect(getChipLabels("rows")).toEqual(["Product → Category"]);
+      });
+
+      it("puts a column in the empty Columns well when no dimension well has the focus", async () => {
+        setup();
+        await userEvent.click(
+          screen.getByRole("button", { name: "Pivot into rows and columns" }),
+        );
+        await pickInRows("categ", "Category");
+        await userEvent.click(screen.getByLabelText("Add a value by name"));
+
+        await userEvent.click(getFieldButton("Product", "Vendor"));
+
+        expect(getChipLabels("columns")).toEqual(["Product → Vendor"]);
+        expect(getChipLabels("rows")).toEqual(["Product → Category"]);
+      });
+
+      it("puts a metric in Values while the Rows well has the focus", async () => {
+        await setupWithColumn();
+
+        await userEvent.click(screen.getByLabelText("Add a row by name"));
+        await userEvent.click(getFieldButton("Metrics", "Revenue"));
+
+        expect(getChipLabels("values")).toEqual(["Revenue"]);
+        expect(getChipLabels("columns")).toEqual(["Created At: Month"]);
+        expect(getChipLabels("rows")).toEqual([]);
+      });
     });
 
     it("clears all the wells when Clear all is clicked", async () => {
@@ -194,7 +302,7 @@ describe("SummarySidebar", () => {
         expect(screen.queryByText("Create pivot")).not.toBeInTheDocument();
       });
 
-      it("starts the pivot mode on a drop below the wells and ends it when Rows is empty", async () => {
+      it("starts the pivot mode on a drop below the wells and keeps it when Rows is empty", async () => {
         setup({ query });
 
         drop({ kind: "dimension", item: createdAt, wellId: "columns" }, "rows");
@@ -209,10 +317,8 @@ describe("SummarySidebar", () => {
           screen.getByRole("button", { name: "Remove Created At: Month" }),
         );
 
-        expect(
-          screen.queryByTestId("summary-well-rows"),
-        ).not.toBeInTheDocument();
-        expect(getWell("columns").getByText("Group by")).toBeInTheDocument();
+        expect(getChipLabels("rows")).toEqual([]);
+        expect(getWell("columns").getByText("Columns")).toBeInTheDocument();
       });
 
       it("keeps the pivot mode that the toggle started when Rows is empty", async () => {
@@ -228,6 +334,25 @@ describe("SummarySidebar", () => {
 
         expect(getChipLabels("rows")).toEqual([]);
         expect(getWell("columns").getByText("Columns")).toBeInTheDocument();
+      });
+
+      it("moves a Rows grouping to Columns when a change outside the wells gives the query a value", async () => {
+        setup({ query });
+        await userEvent.click(
+          screen.getByRole("button", { name: "Pivot into rows and columns" }),
+        );
+        await userEvent.click(
+          screen.getByRole("button", { name: "Remove Count" }),
+        );
+        drop({ kind: "dimension", item: createdAt, wellId: "columns" }, "rows");
+        expect(getChipLabels("rows")).toEqual(["Created At: Month"]);
+
+        await userEvent.click(
+          screen.getByRole("button", { name: "Go back to the first query" }),
+        );
+
+        expect(getChipLabels("rows")).toEqual([]);
+        expect(getChipLabels("columns")).toEqual(["Created At: Month"]);
       });
     });
 

@@ -172,6 +172,8 @@
                                ["truncate"     "{:truncate :core_user}"]
                                ["drop-table"   "{:drop-table :core_user}"]
                                ["no-select"    "{:from [:core_user]}"]
+                               ["raw"          "{:select [[[:raw \"1; DROP TABLE core_user\"]]]}"]
+                               ["nested-raw"   "{:select [1] :from [:core_user] :where [:= :id [:raw \"1\"]]}"]
                                ["not-a-map"    "[:select 1]"]]]
       (testing label
         (let [advisory (make-json-advisory (str "SC-BAD-" label)

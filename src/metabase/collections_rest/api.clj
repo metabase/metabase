@@ -73,14 +73,19 @@
   By default, admin users will see all collections. To hide other user's collections pass in
   `?exclude-other-user-collections=true`.
 
-  If personal-only is `true`, then return only personal collections where `personal_owner_id` is not `nil`."
+  If personal-only is `true`, then return only personal collections where `personal_owner_id` is not `nil`.
+
+  If `authority-level` is given, return only the Collections with that authority level, each with its
+  `effective_ancestors`; the list then leaves out the Root Collection."
   {:scope api-scope/data-app}
   [_route-params
-   {:keys [archived exclude-other-user-collections namespace personal-only]} :- [:map {:closed true}
-                                                                                 [:archived                       {:default false} [:maybe ms/BooleanValue]]
-                                                                                 [:exclude-other-user-collections {:default false} [:maybe ms/BooleanValue]]
-                                                                                 [:namespace                      {:optional true} [:maybe ms/NonBlankString]]
-                                                                                 [:personal-only                  {:default false} [:maybe ms/BooleanValue]]]]
+   {:keys [archived authority-level exclude-other-user-collections namespace personal-only]}
+   :- [:map {:closed true}
+       [:archived                       {:default false} [:maybe ms/BooleanValue]]
+       [:authority-level                {:optional true} [:maybe collection/AuthorityLevel]]
+       [:exclude-other-user-collections {:default false} [:maybe ms/BooleanValue]]
+       [:namespace                      {:optional true} [:maybe ms/NonBlankString]]
+       [:personal-only                  {:default false} [:maybe ms/BooleanValue]]]]
   (as->
    (collections.children/select-collections {:archived                       (boolean archived)
                                              :exclude-other-user-collections exclude-other-user-collections
@@ -91,11 +96,12 @@
                                                                                #{nil})
                                              :shallow                        false
                                              :personal-only                  personal-only
+                                             :authority-level                authority-level
                                              :include-library?               true}) collections
-    ;; include Root Collection at beginning or results if archived or personal-only isn't `true`
     (t2/hydrate collections :can_write :is_personal :can_delete :is_remote_synced :parent_id)
-    ;; include Root Collection at beginning or results if archived or personal-only isn't `true`
-    (if (or archived personal-only)
+    (cond-> collections
+      authority-level (t2/hydrate :effective_ancestors))
+    (if (or archived personal-only authority-level)
       collections
       (let [root (root-collection namespace)]
         (cond->> collections
@@ -391,6 +397,7 @@
   `snippets`, you can pass the `?namespace=` parameter.
 
   By default, library collections are excluded from the results; to include them, pass `?include-library=true`.
+  Personal collections are excluded too; pass `?include-personal-collection=true` to include the current user's own.
 
   Pass `?q=` to filter items by name or last editor. Pass `?include-available-models=true` to include the models that
   have at least one visible item in the requested scope.
@@ -400,13 +407,14 @@
   {:scope api-scope/data-app}
   [_route-params
    {:keys [models archived namespace pinned-state sort-column sort-direction official-collections-first
-           include-library collection-type show-dashboard-questions
+           include-library include-personal-collection collection-type show-dashboard-questions
            q include-available-models show-exploration-documents]} :- [:map {:closed true}
                                                                        [:models                      {:optional true} [:maybe collection-items/Models]]
                                                                        [:collection-type             {:optional true} collection-items/CollectionType]
                                                                        [:archived                    {:default false} [:maybe ms/BooleanValue]]
                                                                        [:namespace                   {:optional true} [:maybe ms/NonBlankString]]
                                                                        [:include-library             {:default false} [:maybe ms/BooleanValue]]
+                                                                       [:include-personal-collection {:default false} [:maybe ms/BooleanValue]]
                                                                        [:pinned-state                {:optional true} [:maybe (into [:enum] collection-items/valid-pinned-state-values)]]
                                                                        [:sort-column                 {:optional true} [:maybe (into [:enum] collection-items/valid-sort-columns)]]
                                                                        [:sort-direction              {:optional true} [:maybe (into [:enum] collection-items/valid-sort-directions)]]
@@ -428,6 +436,7 @@
                          :show-exploration-documents? (boolean show-exploration-documents)
                          :collection-types            (some-> collection-type hash-set)
                          :include-library?            include-library
+                         :include-personal-collection? include-personal-collection
                          :models                      (if-not (contains? collection-items/namespaces-holding-non-collection-types namespace)
                                                         #{:collection}
                                                         model-kwds)
@@ -448,8 +457,9 @@
 
 (api.macros/defendpoint :get "/root/items/metadata" :- ::ItemsMetadata
   "Metadata about the Root Collection's items list: the models with at least one visible item plus the item count.
-  Unlike `GET /api/collection/root/items`, the result does not depend on search text; pass that endpoint's other
-  scope params so the metadata describes the list being shown."
+  Unlike `GET /api/collection/root/items`, the result does not depend on search text, and it never counts the current
+  user's personal collection, which that endpoint includes with `?include-personal-collection=true`; pass that
+  endpoint's other scope params so the metadata describes the list being shown."
   [_route-params
    {:keys [models archived namespace pinned-state collection-type include-library
            show-dashboard-questions show-exploration-documents]} :- [:map {:closed true}
@@ -596,14 +606,15 @@
   "Fetch a specific Collection with standard details added"
   {:scope api-scope/data-app}
   [{:keys [id]} :- [:map {:closed true}
-                    [:id [:or ms/PositiveInt ms/NanoIdString]]]]
-  (let [resolved-id (eid-translation/->id-or-404 :collection id)]
+                    [:id ms/IdOrEntityId]]]
+  (let [resolved-id (eid-translation/->id-or-404 :model/Collection id)]
     (collection-detail (api/read-check :model/Collection resolved-id))))
 
 (api.macros/defendpoint :put "/:id" :- ::Collection
-  "Modify an existing Collection, including archiving or unarchiving it, or moving it."
+  "Modify an existing Collection, including archiving or unarchiving it, or moving it. `id` is a numeric id or an
+  entity id."
   [{:keys [id]} :- [:map {:closed true}
-                    [:id ms/PositiveInt]]
+                    [:id ms/IdOrEntityId]]
    _query-params
    collection-updates :- [:map {:closed true}
                           [:name             {:optional true} [:maybe ::collections.schema/collection.name]]
@@ -611,15 +622,16 @@
                           [:archived         {:optional true} [:maybe ms/BooleanValue]]
                           [:parent_id        {:optional true} [:maybe ms/PositiveInt]]
                           [:authority_level  {:optional true} [:maybe collection/AuthorityLevel]]]]
-  (collection-detail (collections/update-collection! id collection-updates)))
+  (collection-detail (collections/update-collection! (eid-translation/->id-or-404 :model/Collection id) collection-updates)))
 
 ;; Returns the number of Collection rows deleted, which `t2/delete!` hands back -- 1 whenever the checks above pass.
 (api.macros/defendpoint :delete "/:id" :- ms/IntGreaterThanOrEqualToZero
-  "Deletes a collection permanently"
-  [{:keys [id]} :- [:map {:closed true}
-                    [:id ms/PositiveInt]]]
+  "Deletes a collection permanently. `id` is a numeric id or an entity id."
+  [{id-or-entity-id :id} :- [:map {:closed true}
+                             [:id ms/IdOrEntityId]]]
   (api/check-403 api/*is-superuser?*)
-  (let [collection (collections-rest.db/collection id)
+  (let [id         (eid-translation/->id-or-404 :model/Collection id-or-entity-id)
+        collection (collections-rest.db/collection id)
         old-children-location (collection/children-location collection)
         new-children-location (:location collection)]
     (api/check-400 (:archived collection)
@@ -651,7 +663,7 @@
   changed, that should too."
   {:scope api-scope/data-app}
   [{:keys [id]} :- [:map {:closed true}
-                    [:id [:or ms/PositiveInt ms/NanoIdString]]]
+                    [:id ms/IdOrEntityId]]
    {:keys [models archived pinned-state sort-column sort-direction official-collections-first
            show-dashboard-questions show-exploration-documents
            q include-available-models]} :- [:map {:closed true}
@@ -665,7 +677,7 @@
                                             [:show-exploration-documents  {:default false} [:maybe ms/BooleanValue]]
                                             [:q                           {:optional true} [:maybe :string]]
                                             [:include-available-models    {:default false} [:maybe ms/BooleanValue]]]]
-  (let [resolved-id (eid-translation/->id-or-404 :collection id)
+  (let [resolved-id (eid-translation/->id-or-404 :model/Collection id)
         model-kwds  (set (map keyword (u/one-or-many models)))
         collection  (api/read-check :model/Collection resolved-id)
         options     {:show-dashboard-questions?   show-dashboard-questions
@@ -695,7 +707,7 @@
   params -- `models`, `archived`, `pinned-state`, `show-dashboard-questions`, `show-exploration-documents` -- so the
   metadata describes the list being shown."
   [{:keys [id]} :- [:map {:closed true}
-                    [:id [:or ms/PositiveInt ms/NanoIdString]]]
+                    [:id ms/IdOrEntityId]]
    {:keys [models archived pinned-state
            show-dashboard-questions show-exploration-documents]} :- [:map {:closed true}
                                                                      [:models                     {:optional true} [:maybe collection-items/Models]]
@@ -703,7 +715,7 @@
                                                                      [:pinned-state               {:optional true} [:maybe (into [:enum] collection-items/valid-pinned-state-values)]]
                                                                      [:show-dashboard-questions   {:default false} [:maybe ms/BooleanValue]]
                                                                      [:show-exploration-documents {:default false} [:maybe ms/BooleanValue]]]]
-  (let [resolved-id (eid-translation/->id-or-404 :collection id)
+  (let [resolved-id (eid-translation/->id-or-404 :model/Collection id)
         collection  (api/read-check :model/Collection resolved-id)]
     (collection-items-metadata collection (set (map keyword (u/one-or-many models)))
                                {:archived?                   (boolean (or archived

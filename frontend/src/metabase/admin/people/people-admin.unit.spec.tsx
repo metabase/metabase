@@ -1,10 +1,13 @@
 import userEvent from "@testing-library/user-event";
-import fetchMock, { type CallLog } from "fetch-mock";
+import fetchMock from "fetch-mock";
 
 import { setupEnterprisePlugins } from "__support__/enterprise";
 import {
+  parseRequestBody,
+  setupApiKeyEndpoints,
   setupDatabaseListEndpoint,
   setupEnginesEndpoint,
+  setupPeopleStoreEndpoints,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import {
@@ -13,14 +16,12 @@ import {
 } from "__support__/state";
 import { renderRoutes, screen, waitFor, within } from "__support__/ui";
 import { getRoutes } from "metabase/admin/routes";
+import { reinitialize } from "metabase/plugins";
 import { Outlet, toRouteObjects } from "metabase/router";
 import type {
   ApiKey,
   EnterpriseSettings,
-  Group,
   GroupInfo,
-  ListUserMembershipsResponse,
-  Member,
   Membership,
   TokenFeatures,
   User,
@@ -125,40 +126,10 @@ const PRO_SELF_HOSTED_FEATURES = Object.fromEntries(
 const getFullName = ({ first_name, last_name }: UserSeed) =>
   [first_name, last_name].filter(Boolean).join(" ");
 
-const parseBody = (call: CallLog): unknown =>
-  JSON.parse(String(call.options.body ?? "{}"));
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null;
-
-const getString = (value: unknown, key: string) => {
-  const field = isRecord(value) ? value[key] : undefined;
-  return typeof field === "string" ? field : undefined;
-};
-
-const getNumber = (value: unknown, key: string) => {
-  const field = isRecord(value) ? value[key] : undefined;
-  return typeof field === "number" ? field : undefined;
-};
-
-const getGroupIds = (value: unknown) => {
-  const field = isRecord(value) ? value.user_group_memberships : undefined;
-  return Array.isArray(field)
-    ? field.map((membership) => getNumber(membership, "id"))
-    : [];
-};
-
-const getId = (call: CallLog) => Number(call.expressParams?.id);
-
-/**
- * An in-memory stand-in for the users and groups endpoints. Every handler
- * branches on the request and mutates the stored data itself, so the UI only
- * shows a change after the request that makes it.
- */
 function setupPeopleBackend({
-  users: userSeeds = DEFAULT_USERS,
-  groups: groupSeeds = DEFAULT_GROUPS,
-  memberships: membershipSeeds = DEFAULT_MEMBERSHIPS,
+  users = DEFAULT_USERS,
+  groups = DEFAULT_GROUPS,
+  memberships = DEFAULT_MEMBERSHIPS,
   apiKeys = [],
 }: {
   users?: UserSeed[];
@@ -166,272 +137,20 @@ function setupPeopleBackend({
   memberships?: Pick<Membership, "user_id" | "group_id">[];
   apiKeys?: ApiKey[];
 } = {}) {
-  let users: User[] = userSeeds.map((seed) =>
-    createMockUser({
-      ...seed,
-      common_name: getFullName(seed) || seed.email,
-    }),
-  );
-  let groups = [...groupSeeds];
-  let nextMembershipId = 1;
-  let memberships: Membership[] = [
-    ...users.map((user) => ({
-      user_id: user.id,
-      group_id: ALL_USERS_GROUP_ID,
-    })),
-    ...membershipSeeds,
-  ].map((membership) => ({
-    ...membership,
-    membership_id: nextMembershipId++,
-    is_group_manager: false,
-  }));
-
-  const activeUserIds = () =>
-    new Set(users.filter((user) => user.is_active).map((user) => user.id));
-
-  const getMembers = (groupId: number): Member[] =>
-    memberships
-      .filter(
-        (membership) =>
-          membership.group_id === groupId &&
-          activeUserIds().has(membership.user_id),
-      )
-      .flatMap((membership) => {
-        const user = users.find(({ id }) => id === membership.user_id);
-        return user
-          ? [
-              {
-                ...membership,
-                email: user.email,
-                first_name: user.first_name ?? "",
-                last_name: user.last_name ?? "",
-                is_superuser: user.is_superuser,
-              },
-            ]
-          : [];
-      });
-
-  const isGroupNameTooLong = (name: string | undefined) =>
-    (name?.length ?? 0) > 255;
-
-  fetchMock.get("path:/api/user", (call) => {
-    const params = new URL(call.url).searchParams;
-    const query = params.get("query")?.toLowerCase() ?? "";
-    const status = params.get("status");
-    const includeDeactivated = params.get("include_deactivated") === "true";
-    const limit = params.get("limit");
-    const offset = Number(params.get("offset") ?? 0);
-
-    const matches = users
-      .filter((user) => {
-        if (status === "deactivated") {
-          return !user.is_active;
-        }
-        return includeDeactivated || user.is_active;
-      })
-      .filter(
-        (user) =>
-          user.common_name.toLowerCase().includes(query) ||
-          user.email.toLowerCase().includes(query),
-      );
-
-    return {
-      data:
-        limit == null ? matches : matches.slice(offset, offset + Number(limit)),
-      total: matches.length,
-    };
-  });
-
-  fetchMock.get("express:/api/user/:id", (call) => {
-    const user = users.find(({ id }) => id === getId(call));
-    return user ?? 404;
-  });
-
-  fetchMock.post("path:/api/user", (call) => {
-    const body = parseBody(call);
-    const email = getString(body, "email") ?? "";
-    const isEmailInUse = users.some(
-      (user) => user.email.toLowerCase() === email.toLowerCase(),
-    );
-    if (isEmailInUse) {
-      return {
-        status: 400,
-        body: { errors: { email: "Email address already in use." } },
-      };
-    }
-
-    const seed: UserSeed = {
-      id: Math.max(...users.map(({ id }) => id)) + 1,
-      first_name: getString(body, "first_name") ?? null,
-      last_name: getString(body, "last_name") ?? null,
-      email,
-    };
-    const groupIds = getGroupIds(body);
-    const user = createMockUser({
-      ...seed,
-      common_name: getFullName(seed) || email,
-      is_superuser: groupIds.includes(ADMIN_GROUP_ID),
-    });
-    users = [...users, user];
-    memberships = [
-      ...memberships,
-      ...groupIds.flatMap((groupId) =>
-        groupId == null
-          ? []
-          : [
-              {
-                user_id: user.id,
-                group_id: groupId,
-                membership_id: nextMembershipId++,
-                is_group_manager: false,
-              },
-            ],
-      ),
-    ];
-    return user;
-  });
-
-  fetchMock.put("express:/api/user/:id", (call) => {
-    const body = parseBody(call);
-    const firstName = getString(body, "first_name");
-    if (firstName != null && firstName.trim() === "") {
-      return {
-        status: 400,
-        body: {
-          errors: { first_name: "value must be a non-blank string." },
-        },
-      };
-    }
-    users = users.map((user) => {
-      if (user.id !== getId(call)) {
-        return user;
-      }
-      const updated = {
-        ...user,
-        first_name: firstName ?? null,
-        last_name: getString(body, "last_name") ?? null,
-        email: getString(body, "email") ?? user.email,
-      };
-      return { ...updated, common_name: getFullName(updated) };
-    });
-    return users.find(({ id }) => id === getId(call)) ?? 404;
-  });
-
-  fetchMock.delete("express:/api/user/:id", (call) => {
-    users = users.map((user) =>
-      user.id === getId(call) ? { ...user, is_active: false } : user,
-    );
-    return { success: true };
-  });
-
-  fetchMock.put("express:/api/user/:id/reactivate", (call) => {
-    users = users.map((user) =>
-      user.id === getId(call) ? { ...user, is_active: true } : user,
-    );
-    return users.find(({ id }) => id === getId(call)) ?? 404;
-  });
-
-  fetchMock.get("path:/api/permissions/group", (call) => {
-    const params = new URL(call.url).searchParams;
-    const limit = params.get("limit");
-    const offset = Number(params.get("offset") ?? 0);
-    const result = groups.map((group) => ({
-      ...group,
-      member_count: getMembers(group.id).length,
-    }));
-    // The backend pages the list as soon as `limit` or `offset` is sent.
-    const isPaged = limit != null || params.has("offset");
-    return isPaged
-      ? result.slice(offset, offset + Number(limit ?? 50))
-      : result;
-  });
-
-  fetchMock.get("express:/api/permissions/group/:id", (call): Group | 404 => {
-    const group = groups.find(({ id }) => id === getId(call));
-    return group ? { ...group, members: getMembers(group.id) } : 404;
-  });
-
-  fetchMock.post("path:/api/permissions/group", (call) => {
-    const name = getString(parseBody(call), "name") ?? "";
-    if (isGroupNameTooLong(name)) {
-      return { status: 400, body: { message: GROUP_NAME_TOO_LONG } };
-    }
-    const group: GroupInfo = {
-      id: Math.max(...groups.map(({ id }) => id)) + 1,
-      name,
-      magic_group_type: null,
-    };
-    groups = [...groups, group];
-    return group;
-  });
-
-  fetchMock.put("express:/api/permissions/group/:id", (call) => {
-    const name = getString(parseBody(call), "name");
-    if (isGroupNameTooLong(name)) {
-      return { status: 400, body: { message: GROUP_NAME_TOO_LONG } };
-    }
-    groups = groups.map((group) =>
-      group.id === getId(call) && name != null ? { ...group, name } : group,
-    );
-    return groups.find(({ id }) => id === getId(call)) ?? 404;
-  });
-
-  fetchMock.delete("express:/api/permissions/group/:id", (call) => {
-    groups = groups.filter(({ id }) => id !== getId(call));
-    return 204;
-  });
-
-  fetchMock.get("path:/api/permissions/membership", () =>
-    memberships.reduce<ListUserMembershipsResponse>(
-      (byUser, membership) => ({
-        ...byUser,
-        [membership.user_id]: [
-          ...(byUser[membership.user_id] ?? []),
-          membership,
-        ],
+  const store = setupPeopleStoreEndpoints({
+    users: users.map((seed) =>
+      createMockUser({
+        ...seed,
+        common_name: getFullName(seed) || seed.email,
       }),
-      {},
     ),
-  );
-
-  fetchMock.post("path:/api/permissions/membership", (call) => {
-    const body = parseBody(call);
-    const userId = getNumber(body, "user_id");
-    const groupId = getNumber(body, "group_id");
-    if (userId == null || groupId == null) {
-      return 400;
-    }
-    memberships = [
-      ...memberships,
-      {
-        user_id: userId,
-        group_id: groupId,
-        membership_id: nextMembershipId++,
-        is_group_manager: false,
-      },
-    ];
-    return getMembers(groupId);
+    groups,
+    memberships,
   });
-
-  fetchMock.delete("express:/api/permissions/membership/:id", (call) => {
-    memberships = memberships.filter(
-      ({ membership_id }) => membership_id !== getId(call),
-    );
-    return 204;
-  });
-
-  fetchMock.get("path:/api/api-key", apiKeys);
-
+  setupApiKeyEndpoints(apiKeys);
   setupDatabaseListEndpoint([]);
   setupEnginesEndpoint({});
-
-  return {
-    getMembershipId: (userId: number, groupId: number) =>
-      memberships.find(
-        (membership) =>
-          membership.user_id === userId && membership.group_id === groupId,
-      )?.membership_id,
-  };
+  return store;
 }
 
 interface SetupOpts {
@@ -457,6 +176,12 @@ function setup({
 }: SetupOpts = {}) {
   const backend = setupPeopleBackend({ users, groups, memberships, apiKeys });
 
+  // The EE plugins read the token features when they initialize.
+  const settingsState = mockSettings({
+    "token-features": createMockTokenFeatures(tokenFeatures),
+    ...settings,
+  });
+
   if (hasEnterprisePlugins) {
     setupEnterprisePlugins();
   }
@@ -474,10 +199,7 @@ function setup({
           email: "admin@metabase.test",
           is_superuser: true,
         }),
-        settings: mockSettings({
-          "token-features": createMockTokenFeatures(tokenFeatures),
-          ...settings,
-        }),
+        settings: settingsState,
         admin: createMockAdminState({
           app: createMockAdminAppState({
             paths: [
@@ -532,7 +254,7 @@ const getRequestBody = async (
   method: "POST" | "PUT",
 ): Promise<unknown> => {
   const call = fetchMock.callHistory.lastCall(path, { method });
-  return call ? parseBody(call) : undefined;
+  return call ? parseRequestBody(call) : undefined;
 };
 
 async function openUserMenu(name: string) {
@@ -557,7 +279,22 @@ async function openInviteModal() {
   return screen.findByRole("dialog", { name: "Create user" });
 }
 
+async function addLoginAttribute(
+  modal: HTMLElement,
+  { key, value }: { key: string; value: string },
+) {
+  await userEvent.click(await within(modal).findByText("Attributes"));
+  await userEvent.click(
+    await within(modal).findByRole("button", { name: /Add an attribute/ }),
+  );
+  await userEvent.type(within(modal).getByPlaceholderText("Key"), key);
+  await userEvent.type(within(modal).getByPlaceholderText("Value"), value);
+}
+
 describe("admin > people", () => {
+  // Each test that sets up the EE plugins registers their slots again.
+  afterEach(reinitialize);
+
   describe("people list", () => {
     it("searches people by name or email (metabase#12693)", async () => {
       setup();
@@ -930,9 +667,9 @@ describe("admin > people", () => {
       expect(
         await within(modal).findByText("Email address already in use."),
       ).toBeInTheDocument();
-      expect(
-        getString(await getRequestBody("path:/api/user", "POST"), "email"),
-      ).toBe("NORMAL@METABASE.TEST");
+      expect(await getRequestBody("path:/api/user", "POST")).toMatchObject({
+        email: "NORMAL@METABASE.TEST",
+      });
       expect(getPathname()).toBe("/admin/people/new");
     });
 
@@ -1030,6 +767,40 @@ describe("admin > people", () => {
       expect(
         screen.queryByRole("menuitem", { name: "Reset password" }),
       ).not.toBeInTheDocument();
+    });
+
+    it("creates a user with a login attribute", async () => {
+      setup({
+        hasEnterprisePlugins: true,
+        tokenFeatures: PRO_SELF_HOSTED_FEATURES,
+      });
+
+      const modal = await openInviteModal();
+      await userEvent.type(within(modal).getByLabelText("First name"), "John");
+      await userEvent.type(within(modal).getByLabelText("Last name"), "Smith");
+      await userEvent.type(
+        within(modal).getByLabelText(/Email/),
+        "john@smith.test",
+      );
+      await addLoginAttribute(modal, { key: "User ID", value: "1" });
+      await userEvent.click(
+        within(modal).getByRole("button", { name: "Create" }),
+      );
+
+      const successModal = await screen.findByRole("dialog", {
+        name: "John Smith has been added",
+      });
+      expect(await getRequestBody("path:/api/user", "POST")).toMatchObject({
+        first_name: "John",
+        last_name: "Smith",
+        email: "john@smith.test",
+        login_attributes: { "User ID": "1" },
+      });
+
+      await userEvent.click(
+        within(successModal).getByRole("button", { name: "Done" }),
+      );
+      expect(await findPeopleRow("John Smith")).toBeInTheDocument();
     });
   });
 
@@ -1157,6 +928,50 @@ describe("admin > people", () => {
         last_name: "Tableton",
         email: "normal@metabase.test",
       });
+    });
+
+    it("adds a login attribute to an existing user", async () => {
+      setup({
+        hasEnterprisePlugins: true,
+        tokenFeatures: PRO_SELF_HOSTED_FEATURES,
+      });
+
+      await openUserMenu(NORMAL_NAME);
+      await userEvent.click(
+        await screen.findByRole("menuitem", { name: "Edit user" }),
+      );
+      const modal = await screen.findByRole("dialog", { name: "Edit user" });
+      await addLoginAttribute(modal, { key: "User ID", value: "3" });
+      await userEvent.click(
+        within(modal).getByRole("button", { name: "Update" }),
+      );
+
+      await waitFor(() =>
+        expect(
+          screen.queryByRole("dialog", { name: "Edit user" }),
+        ).not.toBeInTheDocument(),
+      );
+      expect(getRequestUrl("express:/api/user/:id", "PUT")?.pathname).toBe(
+        `/api/user/${NORMAL_USER_ID}`,
+      );
+      expect(
+        await getRequestBody("express:/api/user/:id", "PUT"),
+      ).toMatchObject({ login_attributes: { "User ID": "3" } });
+
+      await openUserMenu(NORMAL_NAME);
+      await userEvent.click(
+        await screen.findByRole("menuitem", { name: "Edit user" }),
+      );
+      const reopenedModal = await screen.findByRole("dialog", {
+        name: "Edit user",
+      });
+      await userEvent.click(
+        await within(reopenedModal).findByText("Attributes"),
+      );
+      expect(
+        await within(reopenedModal).findByDisplayValue("User ID"),
+      ).toBeInTheDocument();
+      expect(within(reopenedModal).getByDisplayValue("3")).toBeInTheDocument();
     });
   });
 

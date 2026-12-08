@@ -40,7 +40,7 @@ describe("getActivityTimelineEvents", () => {
     mockSettings({
       "token-features": createMockTokenFeatures({ content_verification: true }),
     });
-    setupEnterpriseOnlyPlugin("moderation");
+    setupEnterpriseOnlyPlugin("content_verification");
   });
 
   it("merges revisions and moderation reviews newest first", () => {
@@ -48,6 +48,7 @@ describe("getActivityTimelineEvents", () => {
       revisions: [CREATED, RENAMED],
       moderationReviews: [VERIFIED],
       currentUser: CURRENT_USER,
+      isRemoteSyncEnabled: false,
     });
 
     expect(events.map((event) => event.title)).toEqual([
@@ -57,10 +58,25 @@ describe("getActivityTimelineEvents", () => {
     ]);
   });
 
+  it("leaves moderation reviews out when remote sync is enabled", () => {
+    const events = getActivityTimelineEvents({
+      revisions: [CREATED, RENAMED],
+      moderationReviews: [VERIFIED],
+      currentUser: CURRENT_USER,
+      isRemoteSyncEnabled: true,
+    });
+
+    expect(events.map((event) => event.title)).toEqual([
+      "Bobby Tables renamed it",
+      "You created this",
+    ]);
+  });
+
   it("lists revisions alone when there are no reviews", () => {
     const events = getActivityTimelineEvents({
       revisions: [CREATED],
       currentUser: CURRENT_USER,
+      isRemoteSyncEnabled: false,
     });
 
     expect(events.map((event) => event.title)).toEqual(["You created this"]);

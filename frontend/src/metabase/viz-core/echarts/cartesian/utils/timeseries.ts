@@ -4,6 +4,7 @@ import { type Dayjs, dayjs } from "metabase/dayjs";
 import { parseTimestamp } from "metabase/utils/time-dayjs";
 import { isNotNull } from "metabase/utils/types";
 import type {
+  DatasetColumn,
   DateTimeAbsoluteUnit,
   RawSeries,
   RowValue,
@@ -520,11 +521,14 @@ export const DEFAULT_TIMEZONE = "Etc/UTC";
 export function getTimezoneOrOffset(
   series: RawSeries,
   showWarning?: ShowWarning,
+  dimensionColumns?: DatasetColumn[],
 ): { timezone?: string; offsetMinutes?: number } {
   // Dashboard multiseries cards might have series with different timezones.
-  const timezones = Array.from(
-    new Set(series.map((s) => s.data.results_timezone)),
+  const valuesTimezones = series.map(
+    (s, index) =>
+      dimensionColumns?.[index]?.converted_timezone ?? s.data.results_timezone,
   );
+  const timezones = Array.from(new Set(valuesTimezones));
   if (timezones.length > 1) {
     showWarning?.(multipleTimezoneWarning(timezones).text);
   }
@@ -536,13 +540,12 @@ export function getTimezoneOrOffset(
     );
   }
 
+  const valuesTimezone = valuesTimezones[0];
   const offsetMinutes =
-    results_timezone != null
-      ? tryParseOffsetMinutes(results_timezone)
-      : undefined;
+    valuesTimezone != null ? tryParseOffsetMinutes(valuesTimezone) : undefined;
 
   const timezone =
-    offsetMinutes == null ? results_timezone || DEFAULT_TIMEZONE : undefined;
+    offsetMinutes == null ? valuesTimezone || DEFAULT_TIMEZONE : undefined;
 
   return {
     timezone,

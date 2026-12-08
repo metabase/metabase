@@ -1,5 +1,7 @@
+import type { WritebackAction, WritebackActionId } from "./actions";
 import type { Card, CardId } from "./card";
 import type { DataTestRun } from "./data-test-run";
+import type { Measure, MeasureId } from "./measure";
 import type { Segment, SegmentId } from "./segment";
 import type { Transform, TransformId } from "./transform";
 import type { UserId } from "./user";
@@ -28,11 +30,18 @@ export type DataTestSqlData = {
   sql: string;
 };
 
+export type DataTestFixtureData = {
+  format: "fixture";
+  fixture_id: string;
+};
+
 export type DataTestData = DataTestRowsData | DataTestSqlData;
+
+export type DataTestInputData = DataTestData | DataTestFixtureData;
 
 export type DataTestInput = {
   table: DataTestTable;
-} & DataTestData;
+} & DataTestInputData;
 
 export type DataTestEqualsExpectation = {
   type: "equals";
@@ -101,6 +110,23 @@ export type CardTest = {
   card?: Card;
 };
 
+export type ActionTestId = number;
+
+export type ActionTest = {
+  id: ActionTestId;
+  entity_id: string;
+  action_id: WritebackActionId;
+  creator_id: UserId;
+  name: string;
+  description: string | null;
+  parameters: Record<string, string | number | boolean | null> | null;
+  inputs: DataTestInput[];
+  expectations: DataTestExpectation[];
+  created_at: string;
+  updated_at: string;
+  action?: WritebackAction;
+};
+
 export type SegmentTestId = number;
 
 export type SegmentTest = {
@@ -115,4 +141,21 @@ export type SegmentTest = {
   created_at: string;
   updated_at: string;
   segment?: Segment;
+};
+
+export type MeasureTestId = number;
+
+export type MeasureTest = {
+  id: MeasureTestId;
+  entity_id: string;
+  measure_id: MeasureId;
+  creator_id: UserId;
+  name: string;
+  description: string | null;
+  now: string | null;
+  inputs: DataTestInput[];
+  expectations: DataTestExpectation[];
+  created_at: string;
+  updated_at: string;
+  measure?: Measure;
 };

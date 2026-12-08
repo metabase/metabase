@@ -10,6 +10,7 @@ import {
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import {
+  act,
   renderWithProviders,
   screen,
   waitFor,
@@ -33,6 +34,7 @@ import {
 } from "metabase-types/api/mocks/security-center";
 
 import * as analytics from "../../analytics";
+import { REFRESH_POLLING_INTERVAL_MS } from "../hooks/use-health-checks";
 
 import { HealthChecksPage } from "./HealthChecksPage";
 
@@ -71,11 +73,16 @@ const PASSING_CHECK = createMockHealthCheck({
 
 interface SetupOpts {
   checks: HealthCheck[];
+  refreshing?: boolean;
   showMetabaseLinks?: boolean;
 }
 
-const setup = async ({ checks, showMetabaseLinks = true }: SetupOpts) => {
-  setupHealthChecksEndpoint(checks);
+const setup = async ({
+  checks,
+  refreshing = false,
+  showMetabaseLinks = true,
+}: SetupOpts) => {
+  setupHealthChecksEndpoint(checks, { refreshing });
 
   const settings = mockSettings({
     version: createMockVersion({ tag: "v1.59.3" }),
@@ -120,6 +127,7 @@ const showDetails = async (checkId: HealthCheckId) => {
 
 describe("HealthChecksPage", () => {
   afterEach(() => {
+    jest.useRealTimers();
     jest.restoreAllMocks();
   });
 
@@ -412,6 +420,10 @@ describe("HealthChecksPage", () => {
     { checkId: "scim-provisioning", href: "/admin/settings/authentication" },
     { checkId: "mfa-required", href: "/admin/settings/authentication" },
     { checkId: "supported-version", href: "/admin/settings/updates" },
+    {
+      checkId: "notification-channels",
+      href: "/admin/security-center/advisories?open=notifications",
+    },
   ])("links $checkId to its settings", async ({ checkId, href }) => {
     await setup({ checks: [{ ...FAILING_CHECK, id: checkId }] });
 
@@ -506,6 +518,41 @@ describe("HealthChecksPage", () => {
         "path:/api/ee/security-center/health-checks/recheck",
       ),
     ).toHaveLength(1);
+  });
+
+  it("shows the background refresh running and picks up its result", async () => {
+    jest.useFakeTimers({ advanceTimers: true });
+    setupRecheckHealthChecksEndpoint([FAILING_CHECK], { refreshing: true });
+    await setup({ checks: [FAILING_CHECK] });
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "sync icon Refresh" }),
+    );
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "sync icon Refresh" }),
+      ).toBeDisabled(),
+    );
+    expect(screen.getByText("0 of 1 health checks pass")).toBeInTheDocument();
+
+    setupHealthChecksEndpoint([PASSING_CHECK]);
+    act(() => jest.advanceTimersByTime(REFRESH_POLLING_INTERVAL_MS));
+
+    expect(
+      await screen.findByText("All health checks pass"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "sync icon Refresh" }),
+    ).toBeEnabled();
+  });
+
+  it("shows a refresh that is already running when the page opens", async () => {
+    await setup({ checks: [FAILING_CHECK], refreshing: true });
+
+    expect(
+      screen.getByRole("button", { name: "sync icon Refresh" }),
+    ).toBeDisabled();
   });
 
   it("tracks the refresh click", async () => {

@@ -11,6 +11,7 @@
    [metabase.collections.models.collection :as collection]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
+   [metabase.lib.schema.common :as lib.schema.common]
    [metabase.mcp.db :as mcp.db]
    [metabase.mcp.scope :as mcp.scope]
    [metabase.mcp.v2.common :as common]
@@ -25,6 +26,9 @@
    [metabase.queries.models.card :as queries.card]
    [metabase.queries.schema :as queries.schema]
    [metabase.util :as u]
+   [metabase.util.malli.humanize :as mu.humanize]
+   [metabase.util.malli.registry :as mr]
+   [metabase.util.match :as match]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -143,6 +147,62 @@
      metabot.scope/agent-sql-run))
   (v2.queries/check-execute-sql-enabled! (message/raw "Saving a native (SQL) query")))
 
+(defn- needs-by-name-field-types?
+  "Whether a structured MBQL 5 query contains a by-name field reference without a base type."
+  [query]
+  (and (not (:type query))
+       (not (query-guards/native-query? query))
+       (match/match-one (:stages query)
+         [(_tag :guard #{:field "field"})
+          (opts :guard (and (map? opts)
+                            (not (contains? (lib.schema.common/normalize-map opts) :base-type))))
+          #'string?] true)))
+
+(defn- can-show-repair-details?
+  "Whether the token and group policy allow the caller to use `execute_query`."
+  [token-scopes]
+  (and (mcp.scope/matches? token-scopes metabot.scope/agent-query-run)
+       (nil? (registry/tool-denial "execute_query" (message/raw "Showing query repair details")))))
+
+(defn- repair-inline-query
+  "Return the repaired query in the input database.
+   Include repair details in teaching errors only for callers who can use `execute_query`."
+  [query token-scopes]
+  (let [repaired (try
+                   (get-in (v2.queries/execute-representations-query query) [:structured-output :query])
+                   (catch clojure.lang.ExceptionInfo e
+                     ;; execute_query uses the same pipeline, including diagnostics about indirect sources.
+                     (if (and (:agent-error? (ex-data e))
+                              (not (can-show-repair-details? token-scopes)))
+                       (common/throw-teaching-error
+                        (message/msg ["Could not resolve the inline query. Check its column names and types."]))
+                       (throw e))))]
+    (when-not (= (:database query) (:database repaired))
+      (common/throw-teaching-error
+       (message/msg ["The inline query's database must match the first stage's source."])))
+    repaired))
+
+(defn- resolve-inline-query
+  "Return normalized, schema-valid MBQL 5 for an inline query.
+   Throw a teaching error for invalid input."
+  [query token-scopes]
+  (let [typed    (ensure-pmbql-type query)
+        ;; Skip agent repairs for stored definitions so they round-trip without rewrites.
+        resolved (if (needs-by-name-field-types? typed)
+                   (repair-inline-query typed token-scopes)
+                   (try
+                     (lib-be/normalize-query nil typed {:strict? true})
+                     (catch clojure.lang.ExceptionInfo e
+                       (common/throw-teaching-error
+                        (if-let [text (common/exception-message e)]
+                          (message/msg ["Invalid inline query. %s"] text)
+                          (message/msg ["Invalid inline query."]))))))]
+    (when-let [error (mr/explain :metabase.lib.schema/query resolved)]
+      (common/throw-teaching-error
+       (message/msg ["Invalid inline query. %s"]
+                    (common/ellipsize (common/mu-humanize-detail (mu.humanize/humanize error)) 500))))
+    resolved))
+
 (defn- resolve-query-source
   "Resolve exactly one query source to a `dataset_query` map. `query_handle` re-runs the
    save-path guards (native allowed); `query` is inline MBQL 5; `native` is built from raw SQL
@@ -172,13 +232,7 @@
         resolved)
 
       query
-      (let [resolved (try
-                       (lib-be/normalize-query nil (ensure-pmbql-type query) {:strict? true})
-                       (catch clojure.lang.ExceptionInfo e
-                         (common/throw-teaching-error
-                          (if-let [text (common/exception-message e)]
-                            (message/msg ["Invalid inline query — see learn(\"query-dialect\"). %s"] text)
-                            (message/msg ["Invalid inline query — see learn(\"query-dialect\")."])))))]
+      (let [resolved (resolve-inline-query query token-scopes)]
         ;; `native` on the source arg is not the same thing as native in the resolved query: an inline
         ;; `query` can carry a native stage (`ensure-pmbql-type` stamps `:mbql.stage/native` on any stage
         ;; with `:native`), and that stored card is raw SQL a later run_saved_question executes. Gate on
@@ -573,13 +627,14 @@
 
 (registry/deftool question-write-tool
   "Create, update, or archive a saved question or model. method: \"create\" | \"update\". On create, pass a name and exactly one query source: query_handle (from an execute tool — MBQL or native SQL), query (an inline query — numeric ids and a top-level database id, learn(\"query-dialect\"); prefer query_handle, which saves exactly the query execute_query validated), or native ({database_id, sql, template_tags?} — the template_tags shape is MCP-specific and not guessable: before first passing it, call learn(\"native-parameters\") unless already read; on create or update, native additionally requires the agent:sql:run scope, the instance-level mcp-execute-sql-enabled setting, and the execute_sql tool enabled for your groups, since the saved card is raw SQL). Optional: card_type (\"question\" default, or \"model\"), description, collection_id (omit = your personal collection; \"root\" = the root collection) or dashboard_id (saves the question inside that dashboard, whose collection it inherits — passing both is an error), display, visualization_settings (learn(\"visualization-settings\") covers display choice and settings keys), cache_ttl, column_metadata (list of {name, display_name?, description?, semantic_type?, visibility_type?} — sets result_metadata; typically used with card_type \"model\"). On update, pass id and the fields to change; archived: true trashes, false restores; dashboard_id moves the card into that dashboard (collection follows; a question saved in another dashboard can't move to a different one; moving a card OUT of a dashboard isn't supported yet). Updating a card that is a metric is refused rather than retyping it — use metric_write."
-  {:name           "question_write"
-   :default-access :allowed
-   :scope          metabot.scope/agent-content-write
+  {:name                    "question_write"
+   :default-access          :allowed
+   :scope                   metabot.scope/agent-content-write
    ;; `archived: true` trashes the card, so this is not the additive-only update
    ;; `destructiveHint false` would assert.
-   :annotations    {:readOnlyHint false :destructiveHint true}
-   :args           question-write-args-schema}
+   :annotations             {:readOnlyHint false :destructiveHint true}
+   :json-string-object-args #{:query}
+   :args                    question-write-args-schema}
   [args {:keys [token-scopes session-id]}]
   (let [[op a b] (v2.write/dispatch-write
                   {:create-required [:name]

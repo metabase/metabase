@@ -1,0 +1,25 @@
+/* `:not([data-css-specificity-hack])` beats the unstyled button's own color rules whatever the stylesheet order */
+.row:not([data-css-specificity-hack="🦑"]) {
+  color: var(--mb-color-text-secondary);
+}
+
+/* The list's scroll container would clip a ring drawn outside the full-width row */
+.row:focus-visible {
+  outline-offset: -2px;
+}
+
+.row:not([data-css-specificity-hack="🦑"]):hover {
+  background-color: var(--mb-color-navbar-admin-secondary);
+}
+
+.selected:not([data-css-specificity-hack="🦑"]),
+.selected:not([data-css-specificity-hack="🦑"]):hover {
+  color: var(--mb-color-core-white_constant);
+  background-color: var(--mb-color-navbar-admin);
+}
+
+/* The three tabs stay on one row, and "Tenant users" never breaks onto two lines */
+.tabList {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}

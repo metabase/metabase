@@ -3,6 +3,11 @@
    [clojure.test :refer :all]
    [metabase.metabot.util :as metabot.u]))
 
+(deftest ^:parallel apply-application-name-inflected-form-test
+  (testing "a word that starts with Metabase and goes on with a case ending gets the name"
+    (is (= "Slack ei ole yhdistetty Betamaseen."
+           (metabot.u/apply-application-name "Slack ei ole yhdistetty Metabaseen." "Betamase")))))
+
 (deftest ^:parallel extract-sql-content-native-test
   (testing "extracts SQL from normalized MBQL 5 and legacy query shapes"
     (are [expected query] (= expected (metabot.u/extract-sql-content query))

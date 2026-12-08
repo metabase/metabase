@@ -1,6 +1,7 @@
 (ns metabase.remote-sync.worktrees
   "Remote sync worktrees, which the enterprise remote sync module keeps."
   (:require
+   [metabase.app-db.core :as mdb]
    [metabase.premium-features.defenterprise :refer [defenterprise]]
    [metabase.remote-sync.spec :as remote-sync.spec]
    [methodical.core :as methodical]
@@ -10,27 +11,38 @@
 
 (defenterprise worktrees-enabled?
   "Whether a request can work in a worktree other than the default one, which none can without the enterprise code."
-  metabase-enterprise.remote-sync.models.remote-sync-worktree
+  metabase-enterprise.remote-sync.settings
   []
   false)
 
-(defenterprise non-default-worktrees
-  "Every worktree but the default one, of which there are none without the enterprise code."
+(def ^:private default-worktree
+  "The default worktree, the only one without the enterprise code, which keeps no times for it."
+  {:id         mdb/default-worktree-id
+   :branch     ""
+   :is_default true
+   :creator_id nil
+   :created_at java.time.Instant/EPOCH
+   :updated_at java.time.Instant/EPOCH})
+
+(defenterprise worktrees
+  "Every worktree, the default one first, which is the only one without the enterprise code."
   metabase-enterprise.remote-sync.models.remote-sync-worktree
   []
-  [])
+  [default-worktree])
 
-(defenterprise non-default-worktree
-  "The worktree other than the default one with `worktree-id`, or nil."
+(defenterprise worktree
+  "The worktree with `worktree-id`, or nil."
   metabase-enterprise.remote-sync.models.remote-sync-worktree
-  [_worktree-id]
-  nil)
+  [worktree-id]
+  (when (= mdb/default-worktree-id worktree-id)
+    default-worktree))
 
-(defenterprise user-non-default-worktree-id
-  "The id of the worktree other than the default one the user with `user-id` checked out, or nil."
+(defenterprise user-worktree-id
+  "The id of the worktree the user with `user-id` works in: the one they checked out, or the default one, the only one
+  without the enterprise code."
   metabase-enterprise.remote-sync.models.remote-sync-worktree
   [_user-id]
-  nil)
+  mdb/default-worktree-id)
 
 (defenterprise delete-checkouts!
   "Delete the checkouts of the users with `user-ids`, who then work in the default worktree; there are none without the
@@ -40,9 +52,12 @@
   nil)
 
 (methodical/defmethod t2/simple-hydrate [:model/User :worktree]
-  "The worktree other than the default one the user checked out, or nil when they work in the default worktree."
+  "The worktree the user works in: the one they checked out, or the default one, where everyone works while worktrees
+  are not enabled."
   [_model k user]
-  (assoc user k (some-> (user-non-default-worktree-id (:id user)) non-default-worktree)))
+  (assoc user k (worktree (if (worktrees-enabled?)
+                            (user-worktree-id (:id user))
+                            mdb/default-worktree-id))))
 
 (defn ensure-built-ins!
   "Creates the built-in rows the remote sync worktree this thread works in lacks, of every model whose spec has
