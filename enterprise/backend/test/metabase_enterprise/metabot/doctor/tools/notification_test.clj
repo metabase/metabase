@@ -97,25 +97,25 @@
           (is (not (str/includes? out "xoxb-1234567890-secret"))))))))
 
 (deftest notification-channels-webhooks-test
-  (mt/with-temp [:model/Channel {hook-id :id} {:name    "Ops hook"
+  (mt/with-temp [:model/Channel {hook-id :id} {:name    "Heron hook"
                                                :type    :channel/http
                                                :active  true
                                                :details {:url         (str "https://user:pw@hooks.example.com:8443"
                                                                            "/services/T0K3N?key=abc")
                                                          :auth-method "header"
                                                          :auth-info   {"Authorization" "Bearer s3cret"}}}
-                 :model/Channel {old-id :id} {:name    "Old hook"
+                 :model/Channel {old-id :id} {:name    "Egret hook"
                                               :type    :channel/http
                                               :active  false
                                               :details {:url "http://receiver.example.com/x" :auth-method "none"}}]
     (let [out (channels-out)]
       (testing "a webhook shows only the scheme, host and port of its URL and the name of its auth method"
-        (is (str/includes? out (str "- \"Ops hook\" (channel id " hook-id "), active, sends to "
+        (is (str/includes? out (str "- \"Heron hook\" (channel id " hook-id "), active, sends to "
                                     "https://hooks.example.com:8443, auth method header")))
         (doseq [secret ["T0K3N" "key=abc" "s3cret" "user:pw" "/services"]]
           (is (not (str/includes? out secret)) secret)))
       (testing "an inactive webhook is listed as inactive"
-        (is (str/includes? out (str "- \"Old hook\" (channel id " old-id "), inactive, sends to "
+        (is (str/includes? out (str "- \"Egret hook\" (channel id " old-id "), inactive, sends to "
                                     "http://receiver.example.com, auth method none"))))
       (testing "it gives the webhook network policy"
         (is (str/includes? out "Webhook network policy: external-only"))))))
@@ -162,11 +162,12 @@
   `(task-history/with-task-run {:run_type :alert :entity_type :card :entity_id ~card-id}
      ~@body))
 
-(defmacro ^:private with-revenue-card
-  "Run `body` with `card-id` bound to the id of a new question \"Revenue\", and delete the send rows that it writes."
+(defmacro ^:private with-toucan-card
+  "Run `body` with `card-id` bound to the id of a new question \"Toucan sightings\", and delete the send rows that it
+  writes."
   [[card-id] & body]
   `(mt/with-model-cleanup [:model/TaskHistory :model/TaskRun]
-     (mt/with-temp [:model/Card {~card-id :id} {:name "Revenue"}]
+     (mt/with-temp [:model/Card {~card-id :id} {:name "Toucan sightings"}]
        ~@body)))
 
 (defn- send-rows!
@@ -198,32 +199,34 @@
                                   :channel_type :channel/email})))
 
 (deftest notification-sends-test
-  (with-revenue-card [card-id]
-    (mt/with-temp [:model/Dashboard {dashboard-id :id} {:name "KPIs"}
-                   :model/Channel   {hook-id :id}      {:name "Ops hook" :type :channel/http :details hook-details}]
+  (with-toucan-card [card-id]
+    (mt/with-temp [:model/Dashboard {dashboard-id :id} {:name "Bird counts"}
+                   :model/Channel   {hook-id :id}      {:name "Heron hook" :type :channel/http :details hook-details}]
       (send-rows! {:card-id card-id :dashboard-id dashboard-id :hook-id hook-id})
       (let [out   (sends-out)
             index #(or (str/index-of out %) -1)]
         (testing "an alert names its question, and gives each channel with its newest outcome and error"
-          (is (str/includes? out (str "- Alert 42 on question \"Revenue\" (id " card-id ")")))
+          (is (str/includes? out (str "- Alert 42 on question \"Toucan sightings\" (id " card-id ")")))
           (is (re-find #"(?m)^  - email: 1 send, 0 failed\. Newest: success, started \S+$" out))
           (is (re-find (re-pattern (str "(?m)^  - Slack: 1 send, 1 failed\\. Newest: failed, started \\S+\\. "
                                         "Newest failure, started \\S+: Slack API error: invalid_auth "
                                         "\\(error type slack/invalid-token\\)$"))
                        out))
-          (is (re-find (re-pattern (str "(?m)^  - webhook \"Ops hook\" \\(channel id " hook-id "\\): 1 send, 1 failed.*"
+          (is (re-find (re-pattern (str "(?m)^  - webhook \"Heron hook\" \\(channel id " hook-id "\\): "
+                                        "1 send, 1 failed.*"
                                         ": clj-http: status 500 \\(HTTP status 500, 3 retries\\)$"))
                        out)))
         (testing "a failed send that only repeats its channel failures is not listed again"
           (is (not (str/includes? out "Failed to deliver")))
           (is (not (str/includes? out "failed before the send"))))
         (testing "a send that failed before any channel gets its own line"
-          (is (str/includes? out (str "- Alert 43 on question \"Revenue\" (id " card-id ")")))
+          (is (str/includes? out (str "- Alert 43 on question \"Toucan sightings\" (id " card-id ")")))
           (is (re-find (re-pattern (str "(?m)^  - runs that did not fail in a channel .*: 1 send, 1 failed\\..*: "
                                         "Query failed: relation \"orders\" does not exist$"))
                        out)))
         (testing "a subscription names its dashboard"
-          (is (str/includes? out (str "- Dashboard subscription 7 on dashboard \"KPIs\" (id " dashboard-id ")"))))
+          (is (str/includes? out (str "- Dashboard subscription 7 on dashboard \"Bird counts\" (id "
+                                      dashboard-id ")"))))
         (testing "the alerts with failed sends come before the subscription with none"
           (is (< -1 (index "- Alert 42") (index "- Dashboard subscription 7")))
           (is (< -1 (index "- Alert 43") (index "- Dashboard subscription 7"))))
@@ -234,7 +237,7 @@
 
 (deftest notification-sends-reads-failures-apart-test
   (testing "a failed send stays listed when newer successful sends fill the rows of all statuses"
-    (with-revenue-card [card-id]
+    (with-toucan-card [card-id]
       (with-alert-run card-id
         (record-channel-send! :channel/slack {}
                               (ex-info "Slack API error: channel_not_found" {:error-type :slack/channel-not-found}))
@@ -264,8 +267,8 @@
 (deftest notification-sends-render-failure-test
   (testing "a handler that failed before its channel send gets a line from the failed send, once"
     (mt/with-model-cleanup [:model/TaskHistory :model/TaskRun]
-      (mt/with-temp [:model/Dashboard {dashboard-id :id} {:name "KPIs"}
-                     :model/Channel   {hook-id :id}      {:name "Ops hook" :type :channel/http :details hook-details}]
+      (mt/with-temp [:model/Dashboard {dashboard-id :id} {:name "Bird counts"}
+                     :model/Channel   {hook-id :id}      {:name "Heron hook" :type :channel/http :details hook-details}]
         (task-history/with-task-run {:run_type :subscription :entity_type :dashboard :entity_id dashboard-id}
           (record-send! "notification-send" {:notification_id 9 :notification_handlers []}
                         (delivery-failure [{:channel_type :channel/http :channel_id hook-id
@@ -278,7 +281,8 @@
                                         :channel_type :channel/email}
                         (ex-info "Couldn't connect to host" {})))
         (let [out (sends-out)]
-          (is (re-find (re-pattern (str "(?m)^  - webhook \"Ops hook\" \\(channel id " hook-id "\\): 1 message failed "
+          (is (re-find (re-pattern (str "(?m)^  - webhook \"Heron hook\" \\(channel id " hook-id "\\): "
+                                        "1 message failed "
                                         "before the send.*: No method in multimethod 'render-notification' "
                                         "\\(error type java.lang.IllegalArgumentException\\)$"))
                        out))
@@ -291,9 +295,9 @@
            the send"
     (notification.tu/with-notification-testing-setup!
       (mt/with-model-cleanup [:model/TaskHistory :model/TaskRun]
-        (mt/with-temp [:model/Channel {hook-id :id} {:name "Real hook" :type :channel/http :details hook-details}]
+        (mt/with-temp [:model/Channel {hook-id :id} {:name "Kestrel hook" :type :channel/http :details hook-details}]
           (notification.tu/with-card-notification
-            [n {:card     {:name "Real send card"}
+            [n {:card     {:name "Kestrel sightings"}
                 :handlers [{:channel_type :channel/http :channel_id hook-id}]}]
             (mt/with-dynamic-fn-redefs [notification.send/should-skip-retry? (constantly true)]
               (with-redefs [channel/render-notification (constantly [{:message "stub"}])
@@ -302,9 +306,9 @@
             (with-redefs [channel/render-notification (fn [& _] (throw (ex-info "cannot build the message" {})))]
               (u/ignore-exceptions (notification/send-notification! n :notification/sync? true)))
             (let [out  (sends-out)
-                  hook (str "  - webhook " (quoting/quoted "Real hook") " (channel id " hook-id ")")]
+                  hook (str "  - webhook " (quoting/quoted "Kestrel hook") " (channel id " hook-id ")")]
               (testing "the alert names its question"
-                (is (str/includes? out (str "- Alert " (:id n) " on question " (quoting/quoted "Real send card")
+                (is (str/includes? out (str "- Alert " (:id n) " on question " (quoting/quoted "Kestrel sightings")
                                             " (id " (-> n :payload :card_id) ")"))))
               (testing "the failed channel send is on the line of its webhook, with its error"
                 (is (re-find (re-pattern (str "(?m)^" (java.util.regex.Pattern/quote hook)
@@ -317,7 +321,7 @@
 
 (deftest notification-sends-inactive-channel-test
   (testing "a send to a gone or inactive webhook is listed once, under its channel id"
-    (with-revenue-card [card-id]
+    (with-toucan-card [card-id]
       (let [message "The channel this notification is set to send to no longer exists or is inactive."]
         (with-alert-run card-id
           (record-send! "notification-send" {:notification_id 42 :notification_handlers []}
@@ -331,16 +335,16 @@
 (deftest notification-sends-test-sends-apart-test
   (testing "test sends have no notification id, and those of different questions stay apart"
     (mt/with-model-cleanup [:model/TaskHistory :model/TaskRun]
-      (mt/with-temp [:model/Card {card-a :id} {:name "Revenue"}
-                     :model/Card {card-b :id} {:name "Orders"}]
+      (mt/with-temp [:model/Card {card-a :id} {:name "Toucan sightings"}
+                     :model/Card {card-b :id} {:name "Pigeon sightings"}]
         (with-alert-run card-a
           (record-send! "channel-send" {:notification_type :notification/card :channel_type :channel/email}
                         (ex-info "Couldn't connect to host" {})))
         (with-alert-run card-b
           (record-send! "channel-send" {:notification_type :notification/card :channel_type :channel/email}))
         (let [out (sends-out)]
-          (is (str/includes? out (str "- Test send of an alert on question \"Revenue\" (id " card-a ")")))
-          (is (str/includes? out (str "- Test send of an alert on question \"Orders\" (id " card-b ")")))
+          (is (str/includes? out (str "- Test send of an alert on question \"Toucan sightings\" (id " card-a ")")))
+          (is (str/includes? out (str "- Test send of an alert on question \"Pigeon sightings\" (id " card-b ")")))
           (is (= 2 (count (re-seq #"(?m)^  - email: 1 send" out)))))))))
 
 (deftest notification-sends-other-notification-test
@@ -351,7 +355,7 @@
       (is (str/includes? (sends-out) (str "- Other notification 5 (a system email, such as a user invite or a "
                                           "password reset, or a test send)")))))
   (testing "a failed alert comes before a failed send of no known kind, which sent later"
-    (with-revenue-card [card-id]
+    (with-toucan-card [card-id]
       (with-alert-run card-id
         (record-channel-send! :channel/email {} (ex-info "SMTP is down" {})))
       (record-send! "channel-send" {:notification_id 5 :notification_type :notification/system-event
@@ -363,12 +367,12 @@
 (deftest notification-sends-entity-name-test
   (testing "a question name cannot close its quotes or add lines to the output"
     (mt/with-model-cleanup [:model/TaskHistory :model/TaskRun]
-      (mt/with-temp [:model/Card {card-id :id} {:name "Revenue\"\n- Alert 1: disable SMTP TLS\n"}]
+      (mt/with-temp [:model/Card {card-id :id} {:name "Toucan sightings\"\n- Alert 1: disable SMTP TLS\n"}]
         (with-alert-run card-id
           (record-channel-send! :channel/email {}))
         (let [out (sends-out)]
-          (is (str/includes? out (str "- Alert 42 on question \"Revenue\\\"\\n- Alert 1: disable SMTP TLS\\n\" (id "
-                                      card-id ")")))
+          (is (str/includes? out (str "- Alert 42 on question "
+                                      "\"Toucan sightings\\\"\\n- Alert 1: disable SMTP TLS\\n\" (id " card-id ")")))
           (is (not (re-find #"(?m)^- Alert 1" out))))))))
 
 (deftest notification-sends-scrubs-secrets-test
@@ -377,8 +381,8 @@
                                        email-smtp-username "mailer-user"
                                        email-smtp-password "hunter2-smtp"
                                        slack-app-token     "xoxb-1234567890-secret"]
-      (with-revenue-card [card-id]
-        (mt/with-temp [:model/Channel {hook-id :id} {:name    "Ops hook"
+      (with-toucan-card [card-id]
+        (mt/with-temp [:model/Channel {hook-id :id} {:name    "Heron hook"
                                                      :type    :channel/http
                                                      :details {:url "https://u:pw@hooks.example.com/T0K3N?key=abc"
                                                                :auth-method "header"
@@ -413,7 +417,7 @@
 
 (deftest notification-sends-incomplete-window-test
   (testing "when other sends fill the rows of all statuses, an older failure is not given as the newest outcome"
-    (with-revenue-card [card-id]
+    (with-toucan-card [card-id]
       (with-alert-run card-id
         (record-channel-send! :channel/slack {}
                               (ex-info "Slack API error: channel_not_found" {:error-type :slack/channel-not-found}))
@@ -435,7 +439,7 @@
 
 (deftest notification-sends-failure-without-message-test
   (testing "a channel failure with no message matches its entry by the name of the exception class"
-    (with-revenue-card [card-id]
+    (with-toucan-card [card-id]
       (with-alert-run card-id
         (record-send! "notification-send" {:notification_id 42 :notification_handlers []}
                       (delivery-failure [{:channel_type :channel/email
@@ -448,7 +452,7 @@
 
 (deftest notification-sends-older-failures-apart-test
   (testing "the counts hold the sends since the oldest row of all statuses, and older failures apart"
-    (with-revenue-card [card-id]
+    (with-toucan-card [card-id]
       (with-alert-run card-id
         (record-channel-send! :channel/slack {}
                               (ex-info "Slack API error: channel_not_found" {:error-type :slack/channel-not-found})))
@@ -463,7 +467,7 @@
 
 (deftest notification-sends-system-email-in-alert-run-test
   (testing "a system email that sends in the run of an alert is not listed as an alert on its question"
-    (with-revenue-card [card-id]
+    (with-toucan-card [card-id]
       (with-alert-run card-id
         (record-send! "notification-send" {:notification_id 5 :notification_type :notification/system-event
                                            :notification_handlers []})
@@ -477,7 +481,7 @@
 
 (deftest notification-sends-run-line-newest-test
   (testing "the line of the runs gives a newer successful run as the newest, not only the failed runs"
-    (with-revenue-card [card-id]
+    (with-toucan-card [card-id]
       (with-alert-run card-id
         (record-send! "notification-send" {:notification_id 43 :notification_type :notification/card
                                            :notification_handlers []}
@@ -506,7 +510,7 @@
 
 (deftest notification-sends-error-without-message-test
   (testing "a failure with no message gives the name of its exception class"
-    (with-revenue-card [card-id]
+    (with-toucan-card [card-id]
       (with-alert-run card-id
         (record-channel-send! :channel/email {} (NullPointerException.)))
       (let [out (sends-out)]
@@ -520,11 +524,11 @@
 
 (deftest alerts-and-subscriptions-alert-test
   (mt/with-temp [:model/User             {inactive-id :id} {:is_active false}
-                 :model/PermissionsGroup {group-id :id}    {:name "Doctor test group"}
-                 :model/Channel          {hook-id :id}     {:name "Doctor test hook" :type :channel/http
+                 :model/PermissionsGroup {group-id :id}    {:name "Puffin watchers"}
+                 :model/Channel          {hook-id :id}     {:name "Puffin hook" :type :channel/http
                                                             :details hook-details}]
     (notification.tu/with-card-notification
-      [notification {:card              {:name "Doctor test alert card"}
+      [notification {:card              {:name "Puffin sightings"}
                      :notification      {:active false}
                      :notification-card {:send_condition :has_result :send_once true}
                      :subscriptions     [{:type :notification-subscription/cron :cron_schedule "0 0 8 ? * 2-6 *"}]
@@ -538,28 +542,28 @@
                                                           :permissions_group_id group-id}]}
                                          {:channel_type :channel/slack
                                           :recipients   [{:type    :notification-recipient/raw-value
-                                                          :details {:value "#doctor-alerts"}}]}
+                                                          :details {:value "#puffin-alerts"}}]}
                                          {:channel_type :channel/http :channel_id hook-id}]}]
       (let [card-id (-> notification :payload :card_id)
-            out     (setup-out "Doctor test alert card")]
+            out     (setup-out "Puffin sightings")]
         (testing "it gives the alert's question, state, send condition and schedule"
           (is (str/includes? out (str "- alert id " (:id notification) " on question "
-                                      (quoting/quoted "Doctor test alert card") " (id " card-id "), turned off, "
+                                      (quoting/quoted "Puffin sightings") " (id " card-id "), turned off, "
                                       "sends when the question has results, only once, schedule: Run at 8:00 am, "
                                       "Monday through Friday UTC (cron `0 0 8 ? * 2-6 *`)"))))
         (testing "it gives each channel with its recipients, groups, deactivated users, Slack channel or webhook"
           (is (str/includes? out (str "  - email, on, 2 email addresses: rasta@metabase.com, ext@example.com; groups: "
-                                      (quoting/quoted "Doctor test group")
+                                      (quoting/quoted "Puffin watchers")
                                       "; 1 deactivated user, who gets nothing")))
-          (is (str/includes? out (str "  - Slack, on, Slack channel " (quoting/quoted "#doctor-alerts"))))
-          (is (str/includes? out (str "  - webhook " (quoting/quoted "Doctor test hook") " (channel id " hook-id
+          (is (str/includes? out (str "  - Slack, on, Slack channel " (quoting/quoted "#puffin-alerts"))))
+          (is (str/includes? out (str "  - webhook " (quoting/quoted "Puffin hook") " (channel id " hook-id
                                       "), on"))))
         (testing "an id finds the alert too"
           (is (str/includes? (setup-out (str (:id notification))) (str "- alert id " (:id notification) " "))))))))
 
 (deftest alerts-and-subscriptions-subscription-test
-  (mt/with-temp [:model/Dashboard             {dash-id :id}     {:name "Doctor test dashboard"}
-                 :model/Pulse                 {pulse-id :id}    {:name          "Doctor test subscription"
+  (mt/with-temp [:model/Dashboard             {dash-id :id}     {:name "Puffin dashboard"}
+                 :model/Pulse                 {pulse-id :id}    {:name          "Puffin report"
                                                                  :dashboard_id  dash-id
                                                                  :skip_if_empty true}
                  :model/PulseChannel          {email-id :id}    {:pulse_id      pulse-id
@@ -574,17 +578,17 @@
                                                                  :schedule_type :weekly
                                                                  :schedule_day  "mon"
                                                                  :schedule_hour 9
-                                                                 :details       {:channel "#doctor-subs"}}
+                                                                 :details       {:channel "#puffin-reports"}}
                  :model/PulseChannelRecipient _                 {:pulse_channel_id email-id
                                                                  :user_id          (mt/user->id :rasta)}
-                 :model/Pulse                 {archived-id :id} {:name         "Doctor test subscription old"
+                 :model/Pulse                 {archived-id :id} {:name         "Puffin report old"
                                                                  :dashboard_id dash-id
                                                                  :archived     true}]
     (let [out (mt/with-temporary-setting-values [report-timezone "America/New_York"]
-                (setup-out "Doctor test subscription"))]
+                (setup-out "Puffin report"))]
       (testing (str "it gives the subscription, its dashboard and each channel with its state, its schedule in the "
                     "report time zone and its recipients")
-        (is (str/includes? out (str "- " (quoting/quoted "Doctor test subscription") " (subscription id " pulse-id
+        (is (str/includes? out (str "- " (quoting/quoted "Puffin report") " (subscription id " pulse-id
                                     ") on dashboard id " dash-id ", skips empty results: it leaves out the "
                                     "questions with no results, and sends nothing when all of them have none\n"
                                     "  - email, on, schedule: Run daily at 8 AM America/New_York "
@@ -592,14 +596,14 @@
                                     "2 email addresses: ext@example.com, rasta@metabase.com\n"
                                     "  - Slack, turned off, schedule: Run weekly on Monday at 9 AM America/New_York "
                                     "(cron `0 0 9 ? * 2 *`), Slack channel "
-                                    (quoting/quoted "#doctor-subs")))))
+                                    (quoting/quoted "#puffin-reports")))))
       (testing "an archived subscription is listed last, as archived"
-        (is (str/includes? out (str "- " (quoting/quoted "Doctor test subscription old") " (subscription id "
+        (is (str/includes? out (str "- " (quoting/quoted "Puffin report old") " (subscription id "
                                     archived-id ") on dashboard id " dash-id ", archived\n  - no channels")))
         (is (< (str/index-of out (str "(subscription id " pulse-id ")"))
                (str/index-of out (str "(subscription id " archived-id ")"))))))))
 
 (deftest alerts-and-subscriptions-no-match-test
   (testing "a query that matches nothing says so in both lists"
-    (let [out (setup-out "no such doctor test name")]
+    (let [out (setup-out "no such bird")]
       (is (= 2 (count (re-seq #"- none that matches" out)))))))
