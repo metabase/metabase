@@ -42,7 +42,7 @@ To view usage analytics for a question, dashboard, or model:
 
 - Visit the item.
 - Click on the info button in the upper right.
-- Click **Insights**.
+- Click the **Insights** icon at the top of the info panel.
 
 Metabase will take you to the relevant usage dashboard and plug in the item's ID.
 
