@@ -927,6 +927,46 @@
         (.await take-latch)
         (is (= {:id 42 :payload_type :notification/testing :test-value "X"} @result))))))
 
+(deftest notification-dispatcher-graceful-shutdown-test
+  (testing "dispatcher gracefully processes all notifications in queue before shutting down"
+    (let [processed-notifications (atom [])
+          processing-latch        (java.util.concurrent.CountDownLatch. 1)
+          queue                   (#'notification.send/create-dedup-priority-queue)
+          dispatcher              (#'notification.send/create-notification-dispatcher 2 queue)
+          dispatch-fn             (:dispatch-fn dispatcher)
+          shutdown-fn             (:shutdown-fn dispatcher)]
+      ;; dispatcher spawns worker threads without our dynamic binding
+      ;; [kondo-keep] suppresses a warning :redundant-ignore can't see; --audit rechecks
+      #_{:clj-kondo/ignore [:metabase/prefer-with-dynamic-fn-redefs]}
+      (with-redefs [notification.send/send-notification-sync!
+                    (fn [notification]
+                      ;; Wait for the latch to be released before processing
+                      (.await processing-latch)
+                      (swap! processed-notifications conj notification))]
+        (testing "notifications are queued and processed during shutdown"
+          (dispatch-fn {:id 1 :payload_type :notification/testing :test-value "A"})
+          (dispatch-fn {:id 2 :payload_type :notification/testing :test-value "B"})
+          (dispatch-fn {:id 3 :payload_type :notification/testing :test-value "C"})
+          (dispatch-fn {:id 4 :payload_type :notification/testing :test-value "D"})
+          ;; why "at least 2"? because popping items off the queue is in another thread, it may not have happened yet.
+          (testing "there are at least 2 notifications waiting in the queue"
+            (is (<= 2 (notification.send/queue-size queue))))
+          (testing "sanity check that notifications were not processed"
+            (is (= 0 (count @processed-notifications))
+                "No notifications should be processed before latch is released"))
+          (let [shutdown-fut (future (shutdown-fn 1000))]
+            (.countDown processing-latch)
+            @shutdown-fut
+            (testing "all notifications were processed during shutdown"
+              (is (= 0 (notification.send/queue-size queue)))
+              (is (= 4 (count @processed-notifications)))
+              (is (= #{"A" "B" "C" "D"}
+                     (into #{} (map :test-value @processed-notifications)))))
+            (testing "shutdown dispatcher won't accept new items"
+              (is (= ::notification.send/shutdown
+                     (dispatch-fn {:id 5 :payload_type :notification/testing :test-value "E"})))
+              (is (= 0 (notification.send/queue-size queue))))))))))
+
 (defn- products-by-category-query
   "The number of products per category, which renders as a bar chart."
   []
@@ -992,46 +1032,6 @@
         (is (= 1 (count @dirs)))
         (is (not-any? #(.exists ^java.io.File %) @dirs))))))
 
-(deftest notification-dispatcher-graceful-shutdown-test
-  (testing "dispatcher gracefully processes all notifications in queue before shutting down"
-    (let [processed-notifications (atom [])
-          processing-latch        (java.util.concurrent.CountDownLatch. 1)
-          queue                   (#'notification.send/create-dedup-priority-queue)
-          dispatcher              (#'notification.send/create-notification-dispatcher 2 queue)
-          dispatch-fn             (:dispatch-fn dispatcher)
-          shutdown-fn             (:shutdown-fn dispatcher)]
-      ;; dispatcher spawns worker threads without our dynamic binding
-      ;; [kondo-keep] suppresses a warning :redundant-ignore can't see; --audit rechecks
-      #_{:clj-kondo/ignore [:metabase/prefer-with-dynamic-fn-redefs]}
-      (with-redefs [notification.send/send-notification-sync!
-                    (fn [notification]
-                      ;; Wait for the latch to be released before processing
-                      (.await processing-latch)
-                      (swap! processed-notifications conj notification))]
-        (testing "notifications are queued and processed during shutdown"
-          (dispatch-fn {:id 1 :payload_type :notification/testing :test-value "A"})
-          (dispatch-fn {:id 2 :payload_type :notification/testing :test-value "B"})
-          (dispatch-fn {:id 3 :payload_type :notification/testing :test-value "C"})
-          (dispatch-fn {:id 4 :payload_type :notification/testing :test-value "D"})
-          ;; why "at least 2"? because popping items off the queue is in another thread, it may not have happened yet.
-          (testing "there are at least 2 notifications waiting in the queue"
-            (is (<= 2 (notification.send/queue-size queue))))
-          (testing "sanity check that notifications were not processed"
-            (is (= 0 (count @processed-notifications))
-                "No notifications should be processed before latch is released"))
-          (let [shutdown-fut (future (shutdown-fn 1000))]
-            (.countDown processing-latch)
-            @shutdown-fut
-            (testing "all notifications were processed during shutdown"
-              (is (= 0 (notification.send/queue-size queue)))
-              (is (= 4 (count @processed-notifications)))
-              (is (= #{"A" "B" "C" "D"}
-                     (into #{} (map :test-value @processed-notifications)))))
-            (testing "shutdown dispatcher won't accept new items"
-              (is (= ::notification.send/shutdown
-                     (dispatch-fn {:id 5 :payload_type :notification/testing :test-value "E"})))
-              (is (= 0 (notification.send/queue-size queue))))))))))
-
 (deftest notification-dispatcher-shutdown-timeout-test
   (testing "a dispatcher that cannot empty its queue in time stops sending, even when a send swallows the interrupt"
     (let [sending     (java.util.concurrent.CountDownLatch. 1)
@@ -1065,20 +1065,23 @@
                 :sent-later   (deref sent-later 1000 nil)
                 :refused      (dispatch-fn {:id 3 :payload_type :notification/testing})}))))))
 
+(defn- shutdown-test-queue [remaining take-next!]
+  (reify notification.send/NotificationQueueProtocol
+    (put-notification! [_ _] nil)
+    (take-notification-with-timeout! [_ _] (take-next!))
+    (queue-size [_] remaining)))
+
 (deftest notification-dispatcher-sends-nothing-taken-after-the-deadline-test
   (testing "a notification a worker takes after the drain deadline is not sent"
     (let [taking     (java.util.concurrent.CountDownLatch. 1)
           release    (promise)
           sent       (promise)
           ;; a take that ignores interrupts and returns only once released, after the deadline
-          queue      (reify notification.send/NotificationQueueProtocol
-                       (put-notification! [_ _] nil)
-                       (take-notification-with-timeout! [_ _]
-                         (.countDown taking)
-                         (while (not (realized? release))
-                           (Thread/onSpinWait))
-                         {:id 1, :payload_type :notification/testing})
-                       (queue-size [_] 0))
+          queue      (shutdown-test-queue 0 (fn []
+                                              (.countDown taking)
+                                              (while (not (realized? release))
+                                                (Thread/onSpinWait))
+                                              {:id 1, :payload_type :notification/testing}))
           dispatcher (#'notification.send/create-notification-dispatcher 1 queue)]
       ;; dispatcher spawns worker threads without our dynamic binding
       #_{:clj-kondo/ignore [:metabase/prefer-with-dynamic-fn-redefs]}
@@ -1092,10 +1095,7 @@
 
 (deftest notification-dispatcher-counts-work-left-at-the-deadline-test
   (testing "workers that stop at a deadline with notifications still queued do not count as a drain"
-    (let [queue      (reify notification.send/NotificationQueueProtocol
-                       (put-notification! [_ _] nil)
-                       (take-notification-with-timeout! [_ _] (Thread/sleep 10) nil)
-                       (queue-size [_] 1))
+    (let [queue      (shutdown-test-queue 1 (fn [] (Thread/sleep 10) nil))
           dispatcher (#'notification.send/create-notification-dispatcher 1 queue)]
       ;; a deadline already passed, as a later dispatcher gets one in shutdown!, so the workers stop at once
       ((:close-fn dispatcher) (System/nanoTime))
@@ -1106,24 +1106,21 @@
     (let [taking     (java.util.concurrent.CountDownLatch. 1)
           release    (promise)
           sent       (promise)
-          queue      (reify notification.send/NotificationQueueProtocol
-                       (put-notification! [_ _] nil)
-                       (take-notification-with-timeout! [_ _]
-                         (.countDown taking)
-                         @release
-                         {:id 1, :payload_type :notification/testing})
-                       (queue-size [_] 0))
+          queue      (shutdown-test-queue 0 (fn []
+                                              (.countDown taking)
+                                              @release
+                                              {:id 1, :payload_type :notification/testing}))
           dispatcher (#'notification.send/create-notification-dispatcher 1 queue)]
       ;; dispatcher spawns worker threads without our dynamic binding
       #_{:clj-kondo/ignore [:metabase/prefer-with-dynamic-fn-redefs]}
       (with-redefs [notification.send/send-notification-sync! (fn [{:keys [id]}] (deliver sent id))]
         (is (.await taking 5 java.util.concurrent.TimeUnit/SECONDS))
-        ;; the deadline passes 100 ms in, the take returns at 300 ms, and the wait allows 5 seconds
-        ((:close-fn dispatcher) (+ (System/nanoTime) (* 100 1000000)))
-        (future (Thread/sleep 300) (deliver release true))
-        (is (= {:drained? false, :sent nil}
-               {:drained? ((:shutdown-fn dispatcher) 5000)
-                :sent     (deref sent 100 nil)}))))))
+        ((:close-fn dispatcher) (System/nanoTime))
+        (deliver release true)
+        (mt/with-log-messages-for-level [messages :warn]
+          (is (false? ((:shutdown-fn dispatcher) 5000)))
+          (is (not (realized? sent)))
+          (is (some #{"Notifications abandoned at shutdown: 1"} (map :message (messages)))))))))
 
 (deftest shutdown-closes-dispatchers-when-another-cannot-be-created-test
   (testing "a dispatcher that cannot be created does not keep the other from closing"
