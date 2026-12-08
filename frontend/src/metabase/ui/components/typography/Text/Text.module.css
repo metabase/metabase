@@ -13,9 +13,10 @@
 }
 
 /*
- * Zero specificity, so any class that sets a color (Anchor, utility classes)
- * still wins regardless of stylesheet order. Mantine 8 sets `color:
- * var(--text-color)` on Text, hence the variable; Mantine 9 drops that rule.
+ * Default color. :where() gives it zero specificity, so any class that sets
+ * a color on Text (Anchor, utility classes) wins, whatever the stylesheet
+ * order. --text-color is for Mantine 8, whose Text rule is
+ * `color: var(--text-color)`; remove it when upgrading to Mantine 9.
  */
 :where(.root) {
   --text-color: var(--mb-color-text-primary);
