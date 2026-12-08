@@ -44,3 +44,10 @@ export function setupRunSegmentTestEndpoint(
 ) {
   fetchMock.post(`path:/api/ee/segment-test/${testId}/run`, response);
 }
+
+export function setupRunSegmentTestEndpointError(
+  testId: SegmentTestId,
+  { status, body }: { status: number; body: Record<string, unknown> },
+) {
+  fetchMock.post(`path:/api/ee/segment-test/${testId}/run`, { status, body });
+}

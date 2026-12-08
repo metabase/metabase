@@ -7,6 +7,7 @@ import {
   setupGetSegmentTestEndpoint,
   setupGetSegmentTestEndpointError,
   setupRunSegmentTestEndpoint,
+  setupRunSegmentTestEndpointError,
   setupSchemaEndpoints,
   setupSegmentStoreEndpoints,
   setupTableEndpoints,
@@ -36,6 +37,10 @@ import {
 } from "metabase-types/api/mocks";
 
 import { SegmentTestOverviewPage } from "./SegmentTestOverviewPage";
+
+const { trackSimpleEvent } = jest.requireMock<{
+  trackSimpleEvent: jest.Mock;
+}>("metabase/analytics");
 
 const DATABASE_ID = 1;
 const TABLE_ID = 42;
@@ -123,7 +128,7 @@ function setup({
     { delay: SLOW_RESPONSE_DELAY },
   );
   if (runError) {
-    fetchMock.post(`path:/api/ee/segment-test/${test.id}/run`, runError);
+    setupRunSegmentTestEndpointError(test.id, runError);
   } else {
     setupRunSegmentTestEndpoint(test.id, {
       status: "passed",
@@ -314,6 +319,12 @@ describe("SegmentTestOverviewPage", () => {
     await userEvent.click(
       await screen.findByRole("button", { name: /Run now/ }),
     );
+    expect(trackSimpleEvent).toHaveBeenCalledWith({
+      event: "data_test_trigger_manual_run",
+      event_detail: "segment",
+      target_id: TEST_ID,
+      triggered_from: "test_overview",
+    });
 
     await waitFor(() => {
       expect(

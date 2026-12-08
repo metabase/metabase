@@ -154,6 +154,7 @@ export type SegmentTest = {
 
 export type ListSegmentTestsRequest = {
   "segment-id"?: SegmentId;
+  "include-archived"?: boolean;
 };
 
 export type RunSegmentTestResponse = RunTransformTestResponse;

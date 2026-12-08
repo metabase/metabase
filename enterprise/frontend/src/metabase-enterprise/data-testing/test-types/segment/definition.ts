@@ -25,7 +25,9 @@ function useListSegmentTestsBySubjectQuery(
   segmentId: SegmentId | typeof skipToken,
 ) {
   return useListSegmentTestsQuery(
-    segmentId === skipToken ? skipToken : { "segment-id": segmentId },
+    segmentId === skipToken
+      ? skipToken
+      : { "segment-id": segmentId, "include-archived": true },
   );
 }
 

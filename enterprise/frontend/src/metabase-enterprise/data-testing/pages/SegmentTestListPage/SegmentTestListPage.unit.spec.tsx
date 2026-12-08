@@ -179,14 +179,17 @@ describe("SegmentTestListPage", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("asks only for the tests of this segment", async () => {
+  it("asks for the tests of this segment, also when it is archived", async () => {
     setup();
 
     expect(await screen.findByText("No tests yet")).toBeInTheDocument();
     expect(
       fetchMock.callHistory.called("path:/api/ee/segment-test", {
         method: "GET",
-        query: { "segment-id": String(SEGMENT_ID) },
+        query: {
+          "segment-id": String(SEGMENT_ID),
+          "include-archived": "true",
+        },
       }),
     ).toBe(true);
   });
