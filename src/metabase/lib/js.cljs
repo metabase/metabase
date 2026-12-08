@@ -2554,13 +2554,13 @@
   [a-query]
   (lib.core/stage-count a-query))
 
-(defn ^:export notebook-summary-allows-step
-  "Whether the current and previous notebook summaries allow a step of this type."
+(defn ^:export notebook-allows-step
+  "Whether the notebook allows this step at the given stage."
   [{:keys [stages] :as a-query} stage-number clause-type]
   (let [index (lib.util/canonical-stage-index a-query stage-number)]
-    (nil? (lib.core/summary-restriction (get stages (dec index))
-                                        (get stages index)
-                                        (keyword clause-type)))))
+    (nil? (lib.core/step-restriction (get stages (dec index))
+                                     (get stages index)
+                                     (keyword clause-type)))))
 
 (defn ^:export filter-args-display-name
   "Provides a reasonable display name for `a-filter-clause`, excluding the column name.

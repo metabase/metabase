@@ -37,7 +37,7 @@ const STEPS: NotebookStepDef[] = [
   {
     type: "data",
     clauseType: "data",
-    valid: (_query, stageIndex) => stageIndex === 0,
+    valid: () => true, // Lib limits the Data step to the first stage.
     active: () => true,
     revert: (query) => query,
     canRevert: () => false,
@@ -248,7 +248,7 @@ function getStageSteps(
     const active = STEP.active(query, stageIndex, itemIndex ?? undefined);
     const valid =
       STEP.valid(query, stageIndex, database) &&
-      Lib.notebookSummaryAllowsStep(query, stageIndex, STEP.clauseType);
+      Lib.notebookAllowsStep(query, stageIndex, STEP.clauseType);
     const step: NotebookStep = {
       id,
       type: STEP.type,
