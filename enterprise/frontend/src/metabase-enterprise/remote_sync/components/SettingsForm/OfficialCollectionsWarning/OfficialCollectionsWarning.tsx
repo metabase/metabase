@@ -1,4 +1,3 @@
-import { useMemo } from "react";
 import { t } from "ttag";
 
 import {
@@ -10,7 +9,6 @@ import { Text } from "metabase/ui";
 import type { Collection } from "metabase-types/api";
 
 import { OfficialCollectionsTable } from "./OfficialCollectionsTable";
-import { getUnsyncedCollections } from "./utils";
 
 type OfficialCollectionsWarningProps = {
   collections: Collection[];
@@ -21,19 +19,7 @@ export function OfficialCollectionsWarning({
   collections,
   tenantCollections,
 }: OfficialCollectionsWarningProps) {
-  const unsyncedCollections = useMemo(
-    () => getUnsyncedCollections(collections),
-    [collections],
-  );
-  const unsyncedTenantCollections = useMemo(
-    () => getUnsyncedCollections(tenantCollections),
-    [tenantCollections],
-  );
-
-  if (
-    unsyncedCollections.length === 0 &&
-    unsyncedTenantCollections.length === 0
-  ) {
+  if (collections.length === 0 && tenantCollections.length === 0) {
     return null;
   }
 
@@ -47,18 +33,18 @@ export function OfficialCollectionsWarning({
         {t`Git integration replaces the old Official collections and content verification features. Synced content is what's official now. When git integration is enabled, the old features are hidden, including their badges. Metabot's "Only use verified or curated content" setting stays while it's on.`}
       </Text>
       <Text>
-        {t`To keep their content official, turn on the collections that hold them in the Advanced section below, where they're marked as "Official content". Each collection you turn on goes into git with all of its contents and sub-collections. Here's every collection that was marked as official and isn't synced yet, under its parent collections.`}
+        {t`To keep their content official, turn on the collections that hold them in the Advanced section below, where they're marked as "Official content". Each collection you turn on goes into git with all of its contents and sub-collections. Here's every collection that's still marked as official, under its parent collections.`}
       </Text>
-      {unsyncedCollections.length > 0 && (
+      {collections.length > 0 && (
         <OfficialCollectionsTable
           title={t`Collections`}
-          collections={unsyncedCollections}
+          collections={collections}
         />
       )}
-      {unsyncedTenantCollections.length > 0 && (
+      {tenantCollections.length > 0 && (
         <OfficialCollectionsTable
           title={t`Shared tenant collections`}
-          collections={unsyncedTenantCollections}
+          collections={tenantCollections}
         />
       )}
     </SettingsSection>
