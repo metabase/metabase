@@ -359,19 +359,69 @@ describe("SettingsForm", () => {
     ).toBeChecked();
   });
 
-  it("allows publishing from git and protecting main branch while changes aren't pushed", async () => {
+  it("warns about unpushed changes without blocking protecting main branch", async () => {
     setup({
       isEnabled: true,
       dirty: [createMockRemoteSyncDirtyItem({ model: "card" })],
     });
 
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Advanced" }),
+    );
     expect(
-      await screen.findByRole("radio", { name: /Publish from Git/ }),
-    ).toBeEnabled();
-    await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
-    expect(
+      screen.queryByText("You have changes that aren't pushed yet"),
+    ).not.toBeInTheDocument();
+    await userEvent.click(
       await screen.findByRole("switch", { name: /Protect the main branch/ }),
-    ).toBeEnabled();
+    );
+
+    expect(
+      screen.getByText("You have changes that aren't pushed yet"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /Once the main branch is protected, they can't be pushed/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
+  });
+
+  it("warns about unpushed changes without blocking publishing from git", async () => {
+    setup({
+      isEnabled: true,
+      dirty: [createMockRemoteSyncDirtyItem({ model: "card" })],
+    });
+
+    await userEvent.click(
+      await screen.findByRole("radio", { name: /Publish from Git/ }),
+    );
+
+    expect(
+      screen.getByText("You have changes that aren't pushed yet"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Publishing from git discards them when you save/),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
+  });
+
+  it("does not warn about unpushed changes when every change is pushed", async () => {
+    setup({ isEnabled: true });
+
+    await userEvent.click(
+      await screen.findByRole("radio", { name: /Publish from Git/ }),
+    );
+    await userEvent.click(
+      screen.getByRole("radio", { name: /Use git-backed version control/ }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
+    await userEvent.click(
+      await screen.findByRole("switch", { name: /Protect the main branch/ }),
+    );
+
+    expect(
+      screen.queryByText("You have changes that aren't pushed yet"),
+    ).not.toBeInTheDocument();
   });
 
   it("sets up read-write sync by default while sync is off, whatever type is saved", async () => {
@@ -806,7 +856,7 @@ describe("SettingsForm", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("hides official collections when their top-level collection is turned on", async () => {
+  it("keeps listing official collections when their top-level collection is turned on", async () => {
     mockGetBoundingClientRect();
     setup({
       hasOfficialCollectionsFeature: true,
@@ -822,61 +872,48 @@ describe("SettingsForm", () => {
       ],
     });
 
-    expect(await screen.findByText("Official reports")).toBeInTheDocument();
+    await screen.findByRole("treegrid", { name: "Collections" });
     await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
     await userEvent.click(
       await screen.findByRole("switch", { name: "Marketing" }),
     );
 
     expect(
-      screen.queryByText("Move your old Official collections to git"),
-    ).not.toBeInTheDocument();
+      within(screen.getByRole("treegrid", { name: "Collections" })).getByRole(
+        "row",
+        { name: /Marketing/ },
+      ),
+    ).toBeInTheDocument();
   });
 
-  it.each([
-    {
-      name: "read-only sync",
-      changeSyncSettings: () =>
-        userEvent.click(
-          screen.getByRole("radio", { name: /Publish from Git/ }),
-        ),
-    },
-    {
-      name: "protected main branch",
-      changeSyncSettings: () =>
-        userEvent.click(
-          screen.getByRole("switch", { name: /Protect the main branch/ }),
-        ),
-    },
-  ])(
-    "lists official collections again after switching to $name",
-    async ({ changeSyncSettings }) => {
-      mockGetBoundingClientRect();
-      setup({
-        hasOfficialCollectionsFeature: true,
-        officialCollections: [
-          createMockCollection({
-            id: 60,
-            name: "Official reports",
-            authority_level: "official",
-            effective_ancestors: [
-              createMockCollection({ id: MARKETING.id, name: MARKETING.name }),
-            ],
-          }),
-        ],
-      });
+  it("keeps marking collections with official content when they are turned on", async () => {
+    mockGetBoundingClientRect();
+    setup({
+      hasOfficialCollectionsFeature: true,
+      officialCollections: [
+        createMockCollection({
+          id: 60,
+          name: "Official reports",
+          authority_level: "official",
+          effective_ancestors: [
+            createMockCollection({ id: MARKETING.id, name: MARKETING.name }),
+          ],
+        }),
+      ],
+    });
 
-      expect(await screen.findByText("Official reports")).toBeInTheDocument();
-      await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
-      await userEvent.click(
-        await screen.findByRole("switch", { name: "Marketing" }),
-      );
-      expect(screen.queryByText("Official reports")).not.toBeInTheDocument();
-      await changeSyncSettings();
+    await screen.findByRole("treegrid", { name: "Collections" });
+    await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
+    const marketingSwitch = await screen.findByRole("switch", {
+      name: "Marketing",
+    });
+    expect(screen.getByText("Official content")).toBeInTheDocument();
 
-      expect(screen.getByText("Official reports")).toBeInTheDocument();
-    },
-  );
+    await userEvent.click(marketingSwitch);
+
+    expect(marketingSwitch).toBeChecked();
+    expect(screen.getByText("Official content")).toBeInTheDocument();
+  });
 
   it("skips official collections request without official collections feature", async () => {
     setup({

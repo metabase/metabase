@@ -7,7 +7,7 @@ import { ROOT_COLLECTION } from "metabase/common/collections/constants";
 import {
   getCollectionIcon,
   isInstanceAnalyticsCollection,
-  isLibraryCollection,
+  isLibraryRootOrSubCollection,
   nonPersonalOrArchivedCollection,
 } from "metabase/common/collections/utils";
 import {
@@ -97,9 +97,9 @@ const getCollections = (state: State) => {
 const getCollectionsTree = createSelector(
   [getCollections, getIsRemoteSyncEnabled],
   (collections, isRemoteSyncEnabled) => {
-    const libraryCollections = collections.filter(isLibraryCollection);
+    const libraryCollections = collections.filter(isLibraryRootOrSubCollection);
     const nonLibraryCollections = collections.filter(
-      (collection: Collection) => !isLibraryCollection(collection),
+      (collection: Collection) => !isLibraryRootOrSubCollection(collection),
     );
 
     return [
@@ -333,7 +333,7 @@ export const getCollectionsPermissionEditor = createSelector(
         const isTenantGroup = PLUGIN_TENANTS.isTenantGroup(group);
         const isExternal = isExternalUsersGroup || isTenantGroup;
         const groupType = getSpecialGroupType(group, isExternal);
-        const isLibrary = isLibraryCollection(collection);
+        const isLibrary = isLibraryRootOrSubCollection(collection);
         const defaultGroup = _.find(
           groups,
           isExternalUsersGroup

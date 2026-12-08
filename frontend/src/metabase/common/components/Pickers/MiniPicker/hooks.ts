@@ -1,17 +1,17 @@
 import { match } from "ts-pattern";
 
 import { skipToken, useListCollectionItemsQuery } from "metabase/api";
+import { PLUGIN_LIBRARY } from "metabase/plugins";
+import type { CollectionItem, LibraryCollection } from "metabase-types/api";
 
-import { useGetLibraryCollection } from "../use-get-library-collection";
+export type UseGetResolvedLibraryCollectionResult = {
+  data: LibraryCollection | CollectionItem | undefined;
+  isLoading: boolean;
+};
 
-// This hook will return the library collection if there are both metrics and models in the library,
-// the library-metrics collection if the library has no models, or the library-data collection
-// if the library has no metrics
-export const useGetResolvedLibraryCollection = ({
-  skip = false,
-}: { skip?: boolean } = {}) => {
+export function useGetResolvedLibraryCollection(): UseGetResolvedLibraryCollectionResult {
   const { data: libraryCollection, isLoading: isLoadingCollection } =
-    useGetLibraryCollection({ skip });
+    PLUGIN_LIBRARY.useGetLibraryQuery({ skip: !PLUGIN_LIBRARY.isEnabled });
 
   const hasStuff = Boolean(
     libraryCollection &&
@@ -22,7 +22,6 @@ export const useGetResolvedLibraryCollection = ({
       libraryCollection && hasStuff ? { id: libraryCollection.id } : skipToken,
     );
 
-  // The Dashboards section never holds data sources
   const subcollectionsWithStuff =
     libraryItems?.data.filter(
       (item) =>
@@ -33,7 +32,6 @@ export const useGetResolvedLibraryCollection = ({
 
   const showableLibrary = match({ subcollectionsWithStuff, hasStuff })
     .when(
-      // if there's only one subcollection with stuff, we want to go straight into it
       ({ subcollectionsWithStuff }) => subcollectionsWithStuff?.length === 1,
       () => subcollectionsWithStuff[0],
     )
@@ -47,4 +45,4 @@ export const useGetResolvedLibraryCollection = ({
     isLoading: isLoadingCollection || isLoadingItems,
     data: showableLibrary,
   };
-};
+}

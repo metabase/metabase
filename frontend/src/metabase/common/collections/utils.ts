@@ -11,6 +11,10 @@ import {
   PLUGIN_OFFICIAL_COLLECTIONS,
   PLUGIN_REMOTE_SYNC,
 } from "metabase/plugins";
+import type {
+  CollectionTypeInfo,
+  LibrarySubCollectionType,
+} from "metabase/plugins/oss/library";
 import type { State } from "metabase/redux/store";
 import type { RemoteSyncOpts } from "metabase/settings";
 import type { IconProps } from "metabase/ui";
@@ -125,7 +129,7 @@ export function isEditableCollection(
     !isRootCollection(collection) &&
     !isRootPersonalCollection(collection) &&
     !isTrashedCollection(collection) &&
-    !isLibraryCollection(collection) &&
+    !isLibraryRootOrSubCollection(collection) &&
     !isDedicatedTenantCollectionOfUser({ user: currentUser, collection })
   );
 }
@@ -220,10 +224,33 @@ export function isSyncedCollection(
   );
 }
 
-export function isLibraryCollection(
-  collection: Pick<Collection, "type"> | Pick<CollectionItem, "type">,
+export function isLibraryRootOrSubCollection(
+  collection: CollectionTypeInfo,
 ): boolean {
-  return PLUGIN_LIBRARY.isLibraryCollectionType(collection.type);
+  return (
+    PLUGIN_LIBRARY.isEnabled &&
+    (collection.type === "library" ||
+      collection.type === "library-data" ||
+      collection.type === "library-metrics" ||
+      collection.type === "library-dashboards")
+  );
+}
+
+export function isLibrarySubCollection(
+  collection: CollectionTypeInfo,
+): collection is { type: LibrarySubCollectionType } {
+  return (
+    PLUGIN_LIBRARY.isEnabled &&
+    (collection.type === "library-data" ||
+      collection.type === "library-metrics" ||
+      collection.type === "library-dashboards")
+  );
+}
+
+export function isLibraryDataCollection(
+  collection: CollectionTypeInfo,
+): boolean {
+  return PLUGIN_LIBRARY.isEnabled && collection.type === "library-data";
 }
 
 export function isExamplesCollection(
@@ -374,7 +401,7 @@ export function canBookmarkItem({ model, type, archived }: CollectionItem) {
     case "action":
       return false;
     case "collection":
-      return !isLibraryCollection({ type });
+      return !isLibraryRootOrSubCollection({ type });
     default:
       return true;
   }
@@ -389,7 +416,7 @@ export function canArchiveItem(item: CollectionItem, collection?: Collection) {
       (isRootPersonalCollection(item) || isDedicatedTenantCollectionRoot(item))
     ) &&
     // Unjustified type cast. FIXME
-    !isLibraryCollection(item as Pick<Collection, "type">) &&
+    !isLibraryRootOrSubCollection(item as Pick<Collection, "type">) &&
     item.model !== "table" &&
     !item.archived
   );
@@ -564,10 +591,7 @@ export function getCollectionIcon(
     return { name: "synced_collection" };
   }
 
-  if (
-    collection.is_library_root &&
-    PLUGIN_LIBRARY.isLibraryCollectionType(collection.type)
-  ) {
+  if (collection.is_library_root && isLibraryRootOrSubCollection(collection)) {
     switch (collection.type) {
       case "library":
         return { name: "repository" };
