@@ -1282,6 +1282,27 @@
                                          :email            email
                                          :login_attributes {"@foo" "bar"}}))))))))
 
+(deftest login-attributes-must-be-scalar-test
+  (doseq [attr-value [["50" "1"] []]]
+    (testing (format "login attribute value %s" (pr-str attr-value))
+      (testing "PUT /api/user/:id"
+        (mt/with-temp [:model/User {user-id :id} {}]
+          (is (=? {:errors {:login_attributes some?}}
+                  (mt/user-http-request :crowberto :put 400 (str "user/" user-id)
+                                        {:login_attributes {"cat" attr-value}})))
+          (is (nil? (t2/select-one-fn :login_attributes :model/User :id user-id)))))
+      (testing "POST /api/user"
+        (mt/with-model-cleanup [:model/User]
+          (mt/with-fake-inbox
+            (let [email (mt/random-email)]
+              (is (=? {:errors {:login_attributes some?}}
+                      (mt/user-http-request :crowberto :post 400 "user"
+                                            {:first_name       "Test"
+                                             :last_name        "User"
+                                             :email            email
+                                             :login_attributes {"cat" attr-value}})))
+              (is (not (t2/exists? :model/User :email email))))))))))
+
 (deftest ^:parallel updated-user-name-test
   (testing "Test that `metabase.users-rest.api/updated-user-name` works as intended."
     (let [names {:first_name "Test" :last_name "User"} ;; in a real user map, `:first_name` and `:last_name` will always be present
