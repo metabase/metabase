@@ -1572,19 +1572,69 @@
                    (catch clojure.lang.ExceptionInfo e
                      (ex-data e))))))))
 
-(tx/defdataset bit-values
-  [["flags"
-    [{:field-name "flag", :base-type {:native "BIT(1)"}}]
-    [[true] [false] [true] [nil]]]])
+(tx/defdataset bird-flags
+  [["birds"
+    [{:field-name "flies", :base-type {:native "BIT(1)"}}
+     {:field-name "sings", :base-type {:native "TINYINT(1)"}}]
+    [[true true] [false false] [true true] [nil nil]]]])
 
 (deftest value-list-scan-of-bit-column-test
   (mt/test-driver :mysql
-    (mt/dataset bit-values
-      (testing "the batched value-list scan keeps both values of a BIT(1) column"
-        (let [table (t2/select-one :model/Table :id (mt/id :flags))
-              field (t2/select-one :model/Field :id (mt/id :flags :flag))]
-          (is (= :type/Boolean (:base_type field)))
-          (is (= #{true false nil}
-                 (mt/with-test-user :crowberto
-                   (set (get-in (distinct-batch/run-distinct-batch :mysql table [field])
-                                [(:id field) :values]))))))))))
+    (mt/dataset bird-flags
+      (let [table (t2/select-one :model/Table :id (mt/id :birds))
+            scan  (fn [field-name]
+                    (let [field (t2/select-one :model/Field :id (mt/id :birds field-name))]
+                      (is (=? {:base_type :type/Boolean, :database_type "BIT"} field))
+                      (set (get-in (distinct-batch/run-distinct-batch :mysql table [field])
+                                   [(:id field) :values]))))]
+        (testing "the batched value-list scan keeps both values of a BIT(1) column"
+          (is (= #{true false nil} (scan :flies))))
+        (testing "a TINYINT(1) column, which sync also records as BIT, keeps both values"
+          (is (= #{true false nil} (scan :sings))))))))
+
+(deftest ^:parallel cast-to-text-adds-zero-only-for-bit-columns-test
+  (let [cast-sql (fn [opts expr]
+                   (first (sql.qp/format-honeysql
+                           :mysql
+                           {:select [[(sql.qp/->honeysql :mysql [::sql.qp/cast-to-text opts expr]) :x]]})))
+        column   (h2x/identifier :field "t" "c")]
+    (testing "a BIT column (sync also records TINYINT(1) as BIT) is cast through a number"
+      (is (= "SELECT CAST(`t`.`c` + 0 AS char) AS `x`" (cast-sql {:database-type "BIT"} column))))
+    (testing "a column whose compiled form carries the BIT type is cast through a number"
+      (is (= "SELECT CAST(`t`.`c` + 0 AS char) AS `x`"
+             (cast-sql {} (sql.qp/compiled (h2x/with-database-type-info column "bit"))))))
+    (testing "another column type keeps the plain cast"
+      (is (= "SELECT CAST(`t`.`c` AS char) AS `x`" (cast-sql {:database-type "VARCHAR"} column)))
+      (is (= "SELECT CAST(`t`.`c` AS char) AS `x`"
+             (cast-sql {} (sql.qp/compiled (h2x/with-database-type-info column "varchar"))))))
+    (testing "an untyped column with empty options keeps the plain cast"
+      (is (= "SELECT CAST(`t`.`c` AS char) AS `x`" (cast-sql {} column))))))
+
+(deftest text-of-bit-column-keeps-true-and-false-apart-test
+  (mt/test-driver :mysql
+    (mt/dataset bird-flags
+      (let [mp           (mt/metadata-provider)
+            flies        (lib.metadata/field mp (mt/id :birds :flies))
+            base         (lib/query mp (lib.metadata/table mp (mt/id :birds)))
+            group-counts (fn [query]
+                           (->> (mt/rows (qp/process-query query)) (map second) sort))]
+        (testing "a breakout on the BIT(1) column itself has one group per value"
+          (is (= [1 1 2]
+                 (group-counts (-> base (lib/breakout flies) (lib/aggregate (lib/count)))))))
+        (testing "a breakout on text() of the BIT(1) column has one group per value"
+          (let [query (lib/expression base "flies_text" (lib/text flies))
+                col   (m/find-first #(= "flies_text" (:name %)) (lib/breakoutable-columns query))]
+            (is (= [1 1 2]
+                   (group-counts (-> query (lib/breakout col) (lib/aggregate (lib/count))))))))))))
+
+(deftest on-demand-value-scan-of-bit-column-test
+  (mt/test-driver :mysql
+    (mt/dataset bird-flags
+      (let [field-id (mt/id :birds :flies)]
+        (is (=? {:base_type :type/Boolean, :database_type "BIT"} (t2/select-one :model/Field :id field-id)))
+        (testing "the on-demand value scan stores both values of a BIT(1) column"
+          (mt/with-temp-vals-in-db :model/Database (mt/id) {:is_on_demand true}
+            (t2/delete! :model/FieldValues :field_id field-id)
+            (sync/update-field-values-for-on-demand-dbs! #{field-id})
+            (is (= #{true false nil}
+                   (set (t2/select-one-fn :values :model/FieldValues :field_id field-id :type :full))))))))))

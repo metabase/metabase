@@ -481,20 +481,20 @@
       [:substring_index text div pos]
       div -1]]))
 
-(defmethod sql.qp/->honeysql [:mysql :text]
-  [driver [_ _opts value]]
-  (h2x/maybe-cast "CHAR" (sql.qp/->honeysql driver value)))
-
 ;; MySQL/MariaDB `CAST` does not accept `TEXT` as a target type — the string cast target is
-;; `CHAR`.
+;; `CHAR`. The generic `:text` method reaches this one, so `text()` of a `BIT` column gets the `+ 0` too.
 ;;
-;; A `BIT` value cast to `CHAR` is its raw byte, and the collation compares the bytes 0x00 and 0x01 as equal,
-;; so `GROUP BY CAST(bit_col AS CHAR)` puts true and false into one group. Adding 0 makes the value a number
-;; first, which casts to "0" or "1". The caller gives the column's type in `:database-type`.
+;; Cast to `CHAR`, a `BIT` value gives its raw bytes, not digits. Under some collations (`utf8mb4_0900_ai_ci`,
+;; `utf8mb4_unicode_ci`) the bytes 0x00 and 0x01 also compare equal, so `GROUP BY CAST(bit_col AS CHAR)` merges
+;; true and false. Adding 0 first makes the value a number, which casts to its decimal digits ("0", "1", "255").
+;; The `+ 0` applies when the options carry `:database-type` "BIT" or the compiled expression has the type `bit`;
+;; sync stores the type "BIT" for `BIT(n)` and `TINYINT(1)` columns. Otherwise the cast is the plain
+;; `CAST(expr AS char)`.
 (defmethod sql.qp/->honeysql [:mysql ::sql.qp/cast-to-text]
   [driver [_ {:keys [database-type]} expr]]
   (let [expr (sql.qp/->honeysql driver expr)]
-    (h2x/maybe-cast "char" (if (= "bit" (some-> database-type u/lower-case-en))
+    (h2x/maybe-cast "char" (if (or (= "bit" (some-> database-type u/lower-case-en))
+                                   (h2x/is-of-type? expr "bit"))
                              [:+ expr [:inline 0]]
                              expr))))
 
