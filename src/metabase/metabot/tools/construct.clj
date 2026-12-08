@@ -136,9 +136,12 @@
   `lib.normalize/normalize ::lib.schema/query`); the args schema here only asserts `:query`
   is map-shaped so the LLM-input forgiveness layer in repair has a chance to fix common
   shortcuts (missing `{}` options, etc.). Per `repr-plan.md` step 13, this schema deliberately
-  omits `:source_entity` and `:referenced_entities` — the query body is self-describing."
+  omits `:source_entity` and `:referenced_entities` — the query body is self-describing.
+
+  `:reasoning` is not published, and no code reads it. The schema still accepts it, so stored and new calls that send
+  it pass the closed-map check."
   [:map {:closed true}
-   [:reasoning {:optional true} :string]
+   [:reasoning {:optional true :metabot/unpublished true} :string]
    [:query LLMQueryArgument]
    shared/visualization-arg
    shared/show-chart-arg
@@ -1516,11 +1519,8 @@
   (str
    "Construct and visualize a notebook query from a metric, model, or table.\n"
    "\n"
-   "Accepts an MBQL 5 query as a JSON object matching `::lib.schema/external-query`, plus a\n"
-   "short, human-friendly `title` shown above the resulting chart. Also provide a concise\n"
-   "one- or two-sentence `description` of what the chart shows (the metric, the grouping, and\n"
-   "any notable filter); if the chart is saved, it becomes the description of the saved question. See\n"
-   "`resources/metabot/prompts/tools/construct_notebook_query.md` for the prompt contract."))
+   "`title` is shown above the chart. `description` says in one or two sentences what the chart shows "
+   "(metric, grouping, notable filter); if the chart is saved, the saved question keeps it."))
 
 (defn- chart-instructions
   "What to tell the model to do with the chart it just got."
