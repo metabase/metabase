@@ -6,37 +6,81 @@ import type {
   DataTestColumn,
   DataTestRow,
   DataTestRowValue,
+  TestFixture,
 } from "metabase-types/api";
-import { isObject } from "metabase-types/guards";
+import {
+  isDataTestColumn,
+  isDataTestRowValue,
+  isObject,
+} from "metabase-types/guards";
+
+export type TestFixtureValues = Pick<TestFixture, "columns" | "rows">;
 
 export type TestFixtureDraft = {
   columns: DataTestColumn[];
-  rows: DataTestRow[];
+  rows: DataTestRowValue[][];
 };
 
 export type TestFixtureParseResult =
   | { draft: TestFixtureDraft; error?: undefined }
   | { draft?: undefined; error: string };
 
-export const CAST_TYPE_SUGGESTIONS = [
-  "integer",
+type CsvField = string | null;
+
+const TEXT_CAST_TYPE = "text";
+const INTEGER_CAST_TYPE = "integer";
+const NUMERIC_CAST_TYPE = "numeric";
+const BOOLEAN_CAST_TYPE = "boolean";
+
+export const CAST_TYPE_SUGGESTIONS: readonly string[] = [
+  INTEGER_CAST_TYPE,
   "bigint",
-  "numeric",
+  NUMERIC_CAST_TYPE,
   "decimal(10,2)",
   "double precision",
-  "boolean",
-  "text",
+  BOOLEAN_CAST_TYPE,
+  TEXT_CAST_TYPE,
   "varchar(255)",
   "date",
   "timestamp",
 ];
 
-const NUMERIC_CAST_TYPE =
+const NUMERIC_CAST_TYPE_PATTERN =
   /^(int|integer|bigint|smallint|tinyint|signed|unsigned|numeric|decimal|float|double|real|number)\b/i;
-const BOOLEAN_CAST_TYPE = /^(bool|boolean)\b/i;
+const BOOLEAN_CAST_TYPE_PATTERN = /^(bool|boolean)\b/i;
 const INTEGER_TEXT = /^-?\d+$/;
 const NUMBER_TEXT = /^-?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/;
 const BOOLEAN_TEXT = /^(true|false)$/i;
+const EMPTY_TEXT = /^$/;
+const CSV_FIELD_COUNT_ERROR = "CSV_RECORD_INCONSISTENT_FIELDS_LENGTH";
+
+export function getFixtureDraft({
+  columns,
+  rows,
+}: TestFixtureValues): TestFixtureDraft {
+  return {
+    columns,
+    rows: rows.map((row) =>
+      columns.map(({ name }) =>
+        Object.hasOwn(row, name) ? (row[name] ?? null) : null,
+      ),
+    ),
+  };
+}
+
+export function getFixtureValues({
+  columns,
+  rows,
+}: TestFixtureDraft): TestFixtureValues {
+  return {
+    columns,
+    rows: rows.map((cells) =>
+      Object.fromEntries(
+        columns.map(({ name }, index) => [name, cells[index] ?? null]),
+      ),
+    ),
+  };
+}
 
 export function parseCellText(
   text: string,
@@ -45,10 +89,13 @@ export function parseCellText(
   if (text === "") {
     return null;
   }
-  if (NUMERIC_CAST_TYPE.test(castType) && String(Number(text)) === text) {
+  if (
+    NUMERIC_CAST_TYPE_PATTERN.test(castType) &&
+    String(Number(text)) === text
+  ) {
     return Number(text);
   }
-  if (BOOLEAN_CAST_TYPE.test(castType) && BOOLEAN_TEXT.test(text)) {
+  if (BOOLEAN_CAST_TYPE_PATTERN.test(castType) && BOOLEAN_TEXT.test(text)) {
     return text.toLowerCase() === "true";
   }
   return text;
@@ -61,18 +108,18 @@ export function formatCellText(value: DataTestRowValue | undefined): string {
 export function inferCastType(texts: string[]): string {
   const values = texts.filter((text) => text !== "");
   if (values.length === 0) {
-    return "text";
+    return TEXT_CAST_TYPE;
   }
   if (values.every((text) => INTEGER_TEXT.test(text))) {
-    return "integer";
+    return INTEGER_CAST_TYPE;
   }
   if (values.every((text) => NUMBER_TEXT.test(text))) {
-    return "numeric";
+    return NUMERIC_CAST_TYPE;
   }
   if (values.every((text) => BOOLEAN_TEXT.test(text))) {
-    return "boolean";
+    return BOOLEAN_CAST_TYPE;
   }
-  return "text";
+  return TEXT_CAST_TYPE;
 }
 
 export function getDraftError({ columns }: TestFixtureDraft) {
@@ -93,46 +140,94 @@ export function getDraftError({ columns }: TestFixtureDraft) {
 }
 
 export function formatDraftAsCsv({ columns, rows }: TestFixtureDraft) {
-  return stringify([
-    columns.map(({ name }) => name),
-    ...rows.map((row) => columns.map(({ name }) => formatCellText(row[name]))),
-  ]);
+  return stringify(
+    [
+      columns.map(({ name }) => name),
+      ...rows.map((cells) =>
+        columns.map((_, index) => formatCsvField(cells[index] ?? null)),
+      ),
+    ],
+    { quoted_match: EMPTY_TEXT },
+  );
+}
+
+function formatCsvField(value: DataTestRowValue): CsvField {
+  return value === null ? null : String(value);
 }
 
 export function parseCsvDraft(
   text: string,
-  currentColumns: DataTestColumn[],
+  knownColumns: DataTestColumn[],
 ): TestFixtureParseResult {
-  let records: string[][];
-  try {
-    records = parse(text, {
-      skip_empty_lines: true,
-      trim: true,
-    });
-  } catch (error) {
-    return {
-      error: error instanceof Error ? error.message : t`This is not valid CSV.`,
-    };
+  const records = parseCsvRecords(text);
+  if (!Array.isArray(records)) {
+    return records;
   }
   const [header = [], ...body] = records;
-  const columns = header.map((name, index) => ({
-    name,
-    cast_type:
-      currentColumns.find((column) => column.name === name)?.cast_type ??
-      inferCastType(body.map((record) => record[index] ?? "")),
-  }));
+  const columns = header.map((field, index) => {
+    const name = field ?? "";
+    return {
+      name,
+      cast_type:
+        knownColumns.find((column) => column.name === name)?.cast_type ??
+        inferCastType(body.map((record) => record[index] ?? "")),
+    };
+  });
   const rows = body.map((record) =>
-    Object.fromEntries(
-      columns.map(({ name, cast_type }, index) => [
-        name,
-        parseCellText(record[index] ?? "", cast_type),
-      ]),
+    columns.map(({ cast_type }, index) =>
+      parseCsvField(record[index] ?? null, cast_type),
     ),
   );
   return { draft: { columns, rows } };
 }
 
-export function formatDraftAsJson({ columns, rows }: TestFixtureDraft) {
+function parseCsvRecords(text: string): CsvField[][] | { error: string } {
+  try {
+    const firstLine: unknown = parse(text, { to_line: 1 });
+    const columnCount = isCsvRecordList(firstLine)
+      ? (firstLine[0]?.length ?? 0)
+      : 0;
+    const records: unknown = parse(text, {
+      cast: (value, context) =>
+        value === "" && !context.quoting ? null : value,
+      skip_empty_lines: columnCount > 1,
+    });
+    return isCsvRecordList(records) ? records : [];
+  } catch (error) {
+    return { error: getCsvErrorMessage(error) };
+  }
+}
+
+function isCsvRecordList(value: unknown): value is CsvField[][] {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (record) =>
+        Array.isArray(record) &&
+        record.every((field) => field === null || typeof field === "string"),
+    )
+  );
+}
+
+function getCsvErrorMessage(error: unknown) {
+  if (!isObject(error) || typeof error.lines !== "number") {
+    return t`This is not valid CSV.`;
+  }
+  const line = error.lines;
+  return error.code === CSV_FIELD_COUNT_ERROR
+    ? t`Line ${line} has a different number of values than the first line.`
+    : t`Line ${line} is not valid CSV.`;
+}
+
+function parseCsvField(field: CsvField, castType: string): DataTestRowValue {
+  if (field === null) {
+    return null;
+  }
+  return field === "" ? "" : parseCellText(field, castType);
+}
+
+export function formatDraftAsJson(draft: TestFixtureDraft) {
+  const { columns, rows } = getFixtureValues(draft);
   const formatList = (items: unknown[]) =>
     items.length === 0
       ? "[]"
@@ -144,11 +239,8 @@ export function parseJsonDraft(text: string): TestFixtureParseResult {
   let value: unknown;
   try {
     value = JSON.parse(text);
-  } catch (error) {
-    return {
-      error:
-        error instanceof Error ? error.message : t`This is not valid JSON.`,
-    };
+  } catch {
+    return { error: t`This is not valid JSON.` };
   }
   if (!isObject(value) || !Array.isArray(value.columns)) {
     return { error: t`Give the columns as a "columns" list.` };
@@ -156,41 +248,58 @@ export function parseJsonDraft(text: string): TestFixtureParseResult {
   if (!Array.isArray(value.rows)) {
     return { error: t`Give the rows as a "rows" list.` };
   }
-  const columns = value.columns.filter(isColumn);
+  const columns = value.columns.filter(isDataTestColumn);
   if (columns.length !== value.columns.length) {
-    return { error: t`Give each column a "name" and a "cast_type".` };
+    return { error: t`Give each column a "name" and a "cast_type" as text.` };
   }
-  const rows = value.rows.filter(isRow);
+  const rows = value.rows.filter(isPlainObject);
   if (rows.length !== value.rows.length) {
     return {
       error: t`Give each row as an object of column names to values.`,
     };
   }
-  return { draft: { columns, rows } };
+  const rowError = getJsonRowsError(columns, rows);
+  if (rowError !== undefined) {
+    return { error: rowError };
+  }
+  return { draft: getFixtureDraft({ columns, rows: rows.filter(isRow) }) };
 }
 
-function isColumn(value: unknown): value is DataTestColumn {
-  return (
-    isObject(value) &&
-    typeof value.name === "string" &&
-    typeof value.cast_type === "string"
-  );
+function getJsonRowsError(
+  columns: DataTestColumn[],
+  rows: Record<string, unknown>[],
+) {
+  const names = new Set(columns.map(({ name }) => name));
+  const hasExactlyTheColumns = (row: Record<string, unknown>) =>
+    Object.keys(row).length === names.size &&
+    [...names].every((name) => Object.hasOwn(row, name));
+  if (!rows.every(hasExactlyTheColumns)) {
+    return t`Give each row a value for every column, and no other keys.`;
+  }
+  const values = rows.flatMap((row) => Object.values(row));
+  if (!values.every(isDataTestRowValue)) {
+    return t`Give each value as text, a number, true, false or null.`;
+  }
+  if (values.some(isUnsafeInteger)) {
+    const maxInteger = Number.MAX_SAFE_INTEGER;
+    return t`Write integers larger than ${maxInteger} as text, in quotes.`;
+  }
+  return undefined;
 }
 
-function isRowValue(value: unknown): value is DataTestRowValue {
-  return (
-    value === null ||
-    typeof value === "string" ||
-    typeof value === "number" ||
-    typeof value === "boolean"
-  );
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return isObject(value) && !Array.isArray(value);
 }
 
-function isRow(value: unknown): value is DataTestRow {
+function isRow(value: Record<string, unknown>): value is DataTestRow {
+  return Object.values(value).every(isDataTestRowValue);
+}
+
+function isUnsafeInteger(value: DataTestRowValue) {
   return (
-    isObject(value) &&
-    !Array.isArray(value) &&
-    Object.values(value).every(isRowValue)
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    !Number.isSafeInteger(value)
   );
 }
 
@@ -199,18 +308,11 @@ export function renameColumn(
   index: number,
   name: string,
 ): TestFixtureDraft {
-  const oldName = draft.columns[index]?.name;
-  if (oldName === undefined) {
-    return draft;
-  }
   return {
+    ...draft,
     columns: draft.columns.map((column, columnIndex) =>
       columnIndex === index ? { ...column, name } : column,
     ),
-    rows: draft.rows.map((row) => {
-      const { [oldName]: value = null, ...rest } = row;
-      return { ...rest, [name]: value };
-    }),
   };
 }
 
@@ -228,10 +330,12 @@ export function setColumnCastType(
 }
 
 export function addColumn(draft: TestFixtureDraft): TestFixtureDraft {
-  const name = getUnusedColumnName(draft.columns);
   return {
-    columns: [...draft.columns, { name, cast_type: "text" }],
-    rows: draft.rows.map((row) => ({ ...row, [name]: null })),
+    columns: [
+      ...draft.columns,
+      { name: getUnusedColumnName(draft.columns), cast_type: TEXT_CAST_TYPE },
+    ],
+    rows: draft.rows.map((cells) => [...cells, null]),
   };
 }
 
@@ -239,18 +343,18 @@ export function removeColumn(
   draft: TestFixtureDraft,
   index: number,
 ): TestFixtureDraft {
-  const name = draft.columns[index]?.name;
+  const isKept = (_: unknown, columnIndex: number) => columnIndex !== index;
   return {
-    columns: draft.columns.filter((_, columnIndex) => columnIndex !== index),
-    rows: draft.rows.map((row) =>
-      Object.fromEntries(Object.entries(row).filter(([key]) => key !== name)),
-    ),
+    columns: draft.columns.filter(isKept),
+    rows: draft.rows.map((cells) => cells.filter(isKept)),
   };
 }
 
 export function addRow(draft: TestFixtureDraft): TestFixtureDraft {
-  const row = Object.fromEntries(draft.columns.map(({ name }) => [name, null]));
-  return { ...draft, rows: [...draft.rows, row] };
+  return {
+    ...draft,
+    rows: [...draft.rows, draft.columns.map(() => null)],
+  };
 }
 
 export function removeRow(
@@ -266,24 +370,30 @@ export function removeRow(
 export function setCell(
   draft: TestFixtureDraft,
   rowIndex: number,
-  column: DataTestColumn,
+  columnIndex: number,
   text: string,
 ): TestFixtureDraft {
+  const castType = draft.columns[columnIndex]?.cast_type ?? TEXT_CAST_TYPE;
   return {
     ...draft,
-    rows: draft.rows.map((row, index) =>
+    rows: draft.rows.map((cells, index) =>
       index === rowIndex
-        ? { ...row, [column.name]: parseCellText(text, column.cast_type) }
-        : row,
+        ? cells.map((value, cellIndex) =>
+            cellIndex === columnIndex ? parseCellText(text, castType) : value,
+          )
+        : cells,
     ),
   };
 }
 
 function getUnusedColumnName(columns: DataTestColumn[]) {
   const names = new Set(columns.map(({ name }) => name));
-  let index = columns.length + 1;
-  while (names.has(`column_${index}`)) {
-    index += 1;
-  }
-  return `column_${index}`;
+  const candidates = Array.from(
+    { length: columns.length + 1 },
+    (_, index) => `column_${columns.length + 1 + index}`,
+  );
+  return (
+    candidates.find((candidate) => !names.has(candidate)) ??
+    `column_${2 * columns.length + 2}`
+  );
 }

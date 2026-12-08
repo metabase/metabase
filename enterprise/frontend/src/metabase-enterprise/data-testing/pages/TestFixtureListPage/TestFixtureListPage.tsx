@@ -98,24 +98,36 @@ function TestFixtureTable({ fixtures }: TestFixtureTableProps) {
         <TreeTable
           instance={treeTableInstance}
           emptyState={
-            searchQuery ? (
-              <ListEmptyState label={t`No test fixtures found`} />
-            ) : (
-              <ListEmptyState
-                label={t`No test fixtures yet`}
-                description={
-                  isRemoteSyncReadOnly
-                    ? t`Create test fixtures with git integration.`
-                    : t`Create a test fixture with New, or with git integration.`
-                }
-              />
-            )
+            <TestFixtureListEmptyState
+              hasSearchQuery={searchQuery !== ""}
+              isRemoteSyncReadOnly={isRemoteSyncReadOnly}
+            />
           }
           ariaLabel={t`Test fixtures`}
           onRowClick={handleRowActivate}
         />
       </Card>
     </Stack>
+  );
+}
+
+type TestFixtureListEmptyStateProps = {
+  hasSearchQuery: boolean;
+  isRemoteSyncReadOnly: boolean;
+};
+
+function TestFixtureListEmptyState({
+  hasSearchQuery,
+  isRemoteSyncReadOnly,
+}: TestFixtureListEmptyStateProps) {
+  if (hasSearchQuery) {
+    return <ListEmptyState label={t`No test fixtures found`} />;
+  }
+  const description = isRemoteSyncReadOnly
+    ? t`Create test fixtures with git integration.`
+    : t`Create a test fixture with New, or with git integration.`;
+  return (
+    <ListEmptyState label={t`No test fixtures yet`} description={description} />
   );
 }
 

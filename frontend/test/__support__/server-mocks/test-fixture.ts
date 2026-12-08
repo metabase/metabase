@@ -49,7 +49,13 @@ export function setupCreateTestFixtureEndpoint(
   fetchMock.post("path:/api/ee/test-fixture", fixture, {
     name: "create-test-fixture",
     body,
-    matchPartialBody: true,
+  });
+}
+
+export function setupCreateTestFixtureEndpointError(message: string) {
+  fetchMock.post("path:/api/ee/test-fixture", {
+    status: 400,
+    body: { message },
   });
 }
 
@@ -60,7 +66,16 @@ export function setupUpdateTestFixtureEndpoint(
   fetchMock.put(`path:/api/ee/test-fixture/${id}`, fixture, {
     name: "update-test-fixture",
     body,
-    matchPartialBody: true,
+  });
+}
+
+export function setupUpdateTestFixtureEndpointError(
+  fixtureId: TestFixtureId,
+  message: string,
+) {
+  fetchMock.put(`path:/api/ee/test-fixture/${fixtureId}`, {
+    status: 400,
+    body: { message },
   });
 }
 

@@ -241,13 +241,18 @@ describe("test fixture routes", () => {
 
   it.each([
     { url: Urls.dataStudioTestFixtures(), path: "test-fixtures" },
+    { url: Urls.newDataStudioTestFixture(), path: "test-fixtures/new" },
     { url: Urls.dataStudioTestFixture(7), path: "test-fixtures/:fixtureId" },
     {
       url: Urls.dataStudioTestFixtureTests(7),
       path: "test-fixtures/:fixtureId/tests",
     },
   ])("has a page for $url", ({ url, path }) => {
-    expect(getFixturePagesForUrl(url).map((page) => page.path)).toEqual([path]);
+    expect(
+      fixturePagePaths.filter(
+        (pagePath) => matchPath(`/data-studio/${pagePath}`, url) !== null,
+      ),
+    ).toContain(path);
   });
 
   it.each([

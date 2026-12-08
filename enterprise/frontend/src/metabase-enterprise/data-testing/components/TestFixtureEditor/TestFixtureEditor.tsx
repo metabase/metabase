@@ -39,13 +39,24 @@ import {
 
 type EditorMode = "table" | "csv" | "json";
 
-type TestFixtureEditorProps = {
+type TestFixtureDraftProps = {
   draft: TestFixtureDraft;
   onChange: (draft: TestFixtureDraft) => void;
 };
 
-export function TestFixtureEditor({ draft, onChange }: TestFixtureEditorProps) {
+type TestFixtureEditorProps = TestFixtureDraftProps & {
+  textError: string | undefined;
+  onTextErrorChange: (error: string | undefined) => void;
+};
+
+export function TestFixtureEditor({
+  draft,
+  textError,
+  onChange,
+  onTextErrorChange,
+}: TestFixtureEditorProps) {
   const [mode, setMode] = useState<EditorMode>("table");
+  const isSwitchDisabled = textError !== undefined;
 
   return (
     <Stack gap="md">
@@ -54,19 +65,29 @@ export function TestFixtureEditor({ draft, onChange }: TestFixtureEditorProps) {
         value={mode}
         onChange={(value) => setMode(getEditorMode(value))}
         data={[
-          { value: "table", label: t`Table` },
-          { value: "csv", label: t`CSV` },
-          { value: "json", label: t`JSON` },
+          { value: "table", label: t`Table`, disabled: isSwitchDisabled },
+          { value: "csv", label: t`CSV`, disabled: isSwitchDisabled },
+          { value: "json", label: t`JSON`, disabled: isSwitchDisabled },
         ]}
       />
       {mode === "table" && (
         <TestFixtureTableEditor draft={draft} onChange={onChange} />
       )}
       {mode === "csv" && (
-        <TestFixtureCsvEditor draft={draft} onChange={onChange} />
+        <TestFixtureCsvEditor
+          draft={draft}
+          error={textError}
+          onChange={onChange}
+          onErrorChange={onTextErrorChange}
+        />
       )}
       {mode === "json" && (
-        <TestFixtureJsonEditor draft={draft} onChange={onChange} />
+        <TestFixtureJsonEditor
+          draft={draft}
+          error={textError}
+          onChange={onChange}
+          onErrorChange={onTextErrorChange}
+        />
       )}
     </Stack>
   );
@@ -76,7 +97,7 @@ function getEditorMode(value: string): EditorMode {
   return value === "csv" || value === "json" ? value : "table";
 }
 
-function TestFixtureTableEditor({ draft, onChange }: TestFixtureEditorProps) {
+function TestFixtureTableEditor({ draft, onChange }: TestFixtureDraftProps) {
   const typeListId = useId();
 
   return (
@@ -120,7 +141,7 @@ function TestFixtureTableEditor({ draft, onChange }: TestFixtureEditorProps) {
             </tr>
           </thead>
           <tbody>
-            {draft.rows.map((row, rowIndex) => (
+            {draft.rows.map((cells, rowIndex) => (
               <tr key={rowIndex} className={S.row}>
                 <td className={S.rowNumber}>
                   <span className={S.rowNumberLabel}>{rowIndex + 1}</span>
@@ -138,12 +159,17 @@ function TestFixtureTableEditor({ draft, onChange }: TestFixtureEditorProps) {
                   <td key={columnIndex}>
                     <input
                       className={S.cellInput}
-                      value={formatCellText(row[column.name])}
+                      value={formatCellText(cells[columnIndex])}
                       placeholder="null"
                       aria-label={t`Row ${rowIndex + 1}, ${column.name}`}
                       onChange={(event) =>
                         onChange(
-                          setCell(draft, rowIndex, column, event.target.value),
+                          setCell(
+                            draft,
+                            rowIndex,
+                            columnIndex,
+                            event.target.value,
+                          ),
                         )
                       }
                     />
@@ -216,7 +242,12 @@ function ColumnHeaderEditor({
   );
 }
 
-type TextDraftEditorProps = TestFixtureEditorProps & {
+type TextEditorProps = TestFixtureDraftProps & {
+  error: string | undefined;
+  onErrorChange: (error: string | undefined) => void;
+};
+
+type TextDraftOpts = TextEditorProps & {
   formatDraft: (draft: TestFixtureDraft) => string;
   parseText: (text: string) => TestFixtureParseResult;
 };
@@ -224,30 +255,31 @@ type TextDraftEditorProps = TestFixtureEditorProps & {
 function useTextDraft({
   draft,
   onChange,
+  onErrorChange,
   formatDraft,
   parseText,
-}: TextDraftEditorProps) {
+}: TextDraftOpts) {
   const [text, setText] = useState(() => formatDraft(draft));
-  const [error, setError] = useState<string>();
 
   const handleTextChange = (newText: string) => {
     setText(newText);
     const result = parseText(newText);
-    setError(result.error);
+    onErrorChange(result.error);
     if (result.draft !== undefined) {
       onChange(result.draft);
     }
   };
 
-  return { text, error, handleTextChange };
+  return { text, handleTextChange };
 }
 
-function TestFixtureCsvEditor({ draft, onChange }: TestFixtureEditorProps) {
-  const { text, error, handleTextChange } = useTextDraft({
-    draft,
-    onChange,
+function TestFixtureCsvEditor(props: TextEditorProps) {
+  const { draft, error } = props;
+  const [knownColumns] = useState(draft.columns);
+  const { text, handleTextChange } = useTextDraft({
+    ...props,
     formatDraft: formatDraftAsCsv,
-    parseText: (newText) => parseCsvDraft(newText, draft.columns),
+    parseText: (newText) => parseCsvDraft(newText, knownColumns),
   });
 
   const handleFileChange = async (file: File | null) => {
@@ -268,6 +300,7 @@ function TestFixtureCsvEditor({ draft, onChange }: TestFixtureEditorProps) {
           placeholder={t`Upload a CSV file`}
           leftSection={<Icon name="upload" />}
           aria-label={t`Upload a CSV file`}
+          fileInputProps={{ "aria-label": t`CSV file` }}
           onChange={handleFileChange}
         />
       </Group>
@@ -289,10 +322,9 @@ function TestFixtureCsvEditor({ draft, onChange }: TestFixtureEditorProps) {
   );
 }
 
-function TestFixtureJsonEditor({ draft, onChange }: TestFixtureEditorProps) {
-  const { text, error, handleTextChange } = useTextDraft({
-    draft,
-    onChange,
+function TestFixtureJsonEditor(props: TextEditorProps) {
+  const { text, handleTextChange } = useTextDraft({
+    ...props,
     formatDraft: formatDraftAsJson,
     parseText: parseJsonDraft,
   });
@@ -300,7 +332,7 @@ function TestFixtureJsonEditor({ draft, onChange }: TestFixtureEditorProps) {
   return (
     <TextDraftInput
       text={text}
-      error={error}
+      error={props.error}
       ariaLabel={t`Columns and rows as JSON`}
       onChange={handleTextChange}
     />

@@ -1,3 +1,3 @@
 export * from "./TestFixtureEditor";
-export type { TestFixtureDraft } from "./utils";
-export { getDraftError } from "./utils";
+export type { TestFixtureValues } from "./utils";
+export { getDraftError, getFixtureDraft, getFixtureValues } from "./utils";

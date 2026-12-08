@@ -5,18 +5,14 @@ import { t } from "ttag";
 import { skipToken } from "metabase/api";
 import { getErrorMessage } from "metabase/api/utils";
 import { ConfirmModal } from "metabase/common/components/ConfirmModal";
-import { Link } from "metabase/common/components/Link";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
-import { DataStudioBreadcrumbs } from "metabase/common/data-studio/components/DataStudioBreadcrumbs";
 import { MoreMenuButton } from "metabase/common/data-studio/components/MoreMenuButton";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import {
   PaneHeader,
-  PaneHeaderActions,
-  PaneHeaderInput,
   PanelHeaderTitle,
 } from "metabase/common/data-studio/components/PaneHeader";
-import { useToast } from "metabase/common/hooks";
+import { useMetadataToasts } from "metabase/common/hooks";
 import { useNumberFormatter } from "metabase/common/hooks/use-number-formatter";
 import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
 import { formatRowCount } from "metabase/common/utils/format-row-count";
@@ -41,14 +37,16 @@ import {
   useGetTestFixtureQuery,
   useUpdateTestFixtureMutation,
 } from "metabase-enterprise/api";
-import type { DataTestColumn, TestFixture } from "metabase-types/api";
+import type {
+  CreateTestFixtureRequest,
+  DataTestColumn,
+  TestFixture,
+} from "metabase-types/api";
 
 import { DataTestDataCard } from "../../components/DataTestDataCard";
 import { DataTestSection } from "../../components/DataTestSection";
-import {
-  TestFixtureEditor,
-  getDraftError,
-} from "../../components/TestFixtureEditor";
+import { TestFixtureBreadcrumbs } from "../../components/TestFixtureBreadcrumbs";
+import { TestFixtureForm } from "../../components/TestFixtureForm";
 
 type TestFixtureRouteParams = {
   fixtureId: string;
@@ -87,7 +85,7 @@ function TestFixtureContent({ fixture }: TestFixtureContentProps) {
   const [isEditing, { open: startEditing, close: stopEditing }] =
     useDisclosure(false);
 
-  if (isEditing) {
+  if (isEditing && !isRemoteSyncReadOnly) {
     return <TestFixtureEditView fixture={fixture} onDone={stopEditing} />;
   }
 
@@ -109,19 +107,6 @@ function TestFixtureContent({ fixture }: TestFixtureContentProps) {
   );
 }
 
-type TestFixtureBreadcrumbsProps = {
-  fixtureName: string;
-};
-
-function TestFixtureBreadcrumbs({ fixtureName }: TestFixtureBreadcrumbsProps) {
-  return (
-    <DataStudioBreadcrumbs>
-      <Link to={Urls.dataStudioTestFixtures()}>{t`Test fixtures`}</Link>
-      {fixtureName}
-    </DataStudioBreadcrumbs>
-  );
-}
-
 type TestFixtureViewProps = {
   fixture: TestFixture;
   actions: ReactNode;
@@ -135,7 +120,9 @@ function TestFixtureView({ fixture, actions }: TestFixtureViewProps) {
       <PaneHeader
         title={<PanelHeaderTitle>{fixture.name}</PanelHeaderTitle>}
         icon="table2"
-        breadcrumbs={<TestFixtureBreadcrumbs fixtureName={fixture.name} />}
+        breadcrumbs={
+          <TestFixtureBreadcrumbs>{fixture.name}</TestFixtureBreadcrumbs>
+        }
         actions={actions}
       />
       <TestFixtureGrid columns={columns} rows={rows} />
@@ -149,61 +136,35 @@ type TestFixtureEditViewProps = {
 };
 
 function TestFixtureEditView({ fixture, onDone }: TestFixtureEditViewProps) {
-  const [sendToast] = useToast();
-  const [name, setName] = useState(fixture.name);
-  const [draft, setDraft] = useState({
-    columns: fixture.columns,
-    rows: fixture.rows,
-  });
+  const { sendErrorToast, sendSuccessToast } = useMetadataToasts();
   const [updateTestFixture, { isLoading: isSaving }] =
     useUpdateTestFixtureMutation();
 
-  const nameError =
-    name.trim() === "" ? t`Give the test fixture a name.` : undefined;
-  const errorMessage = nameError ?? getDraftError(draft);
-
-  const handleSave = async () => {
-    const { error } = await updateTestFixture({
-      id: fixture.id,
-      name: name.trim(),
-      ...draft,
-    });
+  const handleSave = async (request: CreateTestFixtureRequest) => {
+    const { error } = await updateTestFixture({ id: fixture.id, ...request });
     if (error) {
-      sendToast({
-        message: getErrorMessage(error, t`Failed to update the test fixture`),
-        variant: "negative",
-      });
+      sendErrorToast(
+        getErrorMessage(error, t`Failed to update the test fixture`),
+      );
     } else {
-      sendToast({ message: t`Test fixture updated`, icon: "check" });
+      sendSuccessToast(t`Test fixture updated`);
       onDone();
     }
   };
 
   return (
     <PageContainer data-testid="test-fixture-page">
-      <PaneHeader
-        title={
-          <PaneHeaderInput
-            initialValue={fixture.name}
-            placeholder={t`Name`}
-            onContentChange={setName}
-          />
+      <TestFixtureForm
+        initialName={fixture.name}
+        initialValues={fixture}
+        namePlaceholder={t`Name`}
+        breadcrumbs={
+          <TestFixtureBreadcrumbs>{fixture.name}</TestFixtureBreadcrumbs>
         }
-        icon="table2"
-        breadcrumbs={<TestFixtureBreadcrumbs fixtureName={fixture.name} />}
-        actions={
-          <PaneHeaderActions
-            errorMessage={errorMessage}
-            isValid={errorMessage === undefined}
-            isDirty
-            isSaving={isSaving}
-            alwaysVisible
-            onSave={handleSave}
-            onCancel={onDone}
-          />
-        }
+        isSaving={isSaving}
+        onSave={handleSave}
+        onCancel={onDone}
       />
-      <TestFixtureEditor draft={draft} onChange={setDraft} />
     </PageContainer>
   );
 }
@@ -214,7 +175,7 @@ type TestFixtureMenuProps = {
 
 function TestFixtureMenu({ fixture }: TestFixtureMenuProps) {
   const navigate = useNavigate();
-  const [sendToast] = useToast();
+  const { sendSuccessToast } = useMetadataToasts();
   const [isDeleting, { open: openDeleteModal, close: closeDeleteModal }] =
     useDisclosure(false);
   const [deleteError, setDeleteError] = useState<string>();
@@ -232,7 +193,7 @@ function TestFixtureMenu({ fixture }: TestFixtureMenuProps) {
         getErrorMessage(error, t`Failed to delete the test fixture`),
       );
     } else {
-      sendToast({ message: t`Test fixture deleted`, icon: "check" });
+      sendSuccessToast(t`Test fixture deleted`);
       navigate(Urls.dataStudioTestFixtures());
     }
   };
@@ -253,7 +214,7 @@ function TestFixtureMenu({ fixture }: TestFixtureMenuProps) {
       <ConfirmModal
         opened={isDeleting}
         title={t`Delete ${fixture.name}?`}
-        message={t`Tests can't use a test fixture after it's deleted. A test fixture that a test uses can't be deleted.`}
+        message={t`You can't delete a test fixture while a test uses it.`}
         confirmButtonText={t`Delete`}
         errorMessage={deleteError}
         onConfirm={handleDelete}
