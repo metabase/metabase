@@ -1,7 +1,13 @@
 import userEvent from "@testing-library/user-event";
-import { type ReactNode, createRef, useImperativeHandle } from "react";
+import {
+  type ReactNode,
+  createRef,
+  useImperativeHandle,
+  useState,
+} from "react";
 
 import {
+  editPill,
   focusBar,
   getEditor,
   getPillTexts,
@@ -68,6 +74,27 @@ const MockValuePicker = ({ keys, onKeyDown }: MockValuePickerProps) => {
   return <div data-testid="value-picker" />;
 };
 
+const FOCUSED_PICKER_COLUMN = "created-at";
+
+const MockFocusedValuePicker = ({ parts, onChange }: ValuePickerProps) => {
+  const [text, setText] = useState(parts.values.map(String).join(""));
+  return (
+    <>
+      <input
+        aria-label="Range"
+        value={text}
+        onChange={(event) => setText(event.target.value)}
+      />
+      <button
+        type="button"
+        onClick={() => onChange({ values: [text], shouldCommit: true })}
+      >
+        Pick
+      </button>
+    </>
+  );
+};
+
 const createAdapter = (
   renderValuePicker: (props: ValuePickerProps) => ReactNode,
 ): FilterBarAdapter<MockFilter> => ({
@@ -112,11 +139,16 @@ const setup = async ({
   onPickerKeyDown = () => false,
 }: SetupOpts = {}) => {
   const onChange = jest.fn<void, [Trees]>();
-  const renderValuePicker = jest.fn<ReactNode, [ValuePickerProps]>((props) =>
-    props.parts.column.value === PICKER_COLUMN ? (
-      <MockValuePicker {...props} onKeyDown={onPickerKeyDown} />
-    ) : null,
-  );
+  const renderValuePicker = jest.fn<ReactNode, [ValuePickerProps]>((props) => {
+    switch (props.parts.column.value) {
+      case PICKER_COLUMN:
+        return <MockValuePicker {...props} onKeyDown={onPickerKeyDown} />;
+      case FOCUSED_PICKER_COLUMN:
+        return <MockFocusedValuePicker {...props} />;
+      default:
+        return null;
+    }
+  });
   const ref = createRef<FilterBarHandle<MockFilter>>();
   renderWithProviders(
     <FilterBar
@@ -419,6 +451,30 @@ describe("FilterBar", () => {
       ).not.toBeInTheDocument();
     });
 
+    it("closes on a click in the bar", async () => {
+      const { onChange } = await setup();
+      await openExternalEditor();
+
+      await click(getEditor());
+
+      expect(
+        screen.queryByText("Editor for custom-expression"),
+      ).not.toBeInTheDocument();
+      expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it("closes on a click outside the bar", async () => {
+      const { onChange } = await setup();
+      await openExternalEditor();
+
+      await blur();
+
+      expect(
+        screen.queryByText("Editor for custom-expression"),
+      ).not.toBeInTheDocument();
+      expect(onChange).not.toHaveBeenCalled();
+    });
+
     it("closes without a change", async () => {
       const { onChange } = await setup();
       await openExternalEditor();
@@ -704,6 +760,119 @@ describe("FilterBar", () => {
       await blur();
 
       expect(screen.queryByTestId("value-picker")).not.toBeInTheDocument();
+    });
+  });
+
+  describe("value picker with the focus", () => {
+    const openPicker = async () => {
+      await focusBar();
+      await typeText("created");
+      await userEvent.keyboard("{Enter}");
+      await click(screen.getByText("Relative date range…"));
+      await waitFor(() => expect(getRangeInput()).toHaveFocus());
+    };
+
+    const getRangeInput = () => screen.getByRole("textbox", { name: "Range" });
+
+    const queryRangeInput = () =>
+      screen.queryByRole("textbox", { name: "Range" });
+
+    const isBarFocused = () => getTiptapEditor()?.isFocused;
+
+    it("takes the focus and keeps the draft while its input is used", async () => {
+      const { onChange } = await setup();
+      await openPicker();
+
+      await userEvent.type(getRangeInput(), "previous 3 days");
+
+      expect(getRangeInput()).toHaveFocus();
+      expect(getRangeInput()).toHaveValue("previous 3 days");
+      expect(getEditor()).toHaveTextContent("Created At");
+      expect(isBarFocused()).toBe(false);
+      expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it("shows … for the value in the draft", async () => {
+      await setup();
+      await openPicker();
+
+      expect(
+        within(getEditor()).getByText(
+          (_, element) => element?.getAttribute("data-placeholder") === "…",
+        ),
+      ).toBeInTheDocument();
+    });
+
+    it("commits the picked value and gives the focus back to the bar", async () => {
+      const { onChange } = await setup();
+      await openPicker();
+
+      await userEvent.type(getRangeInput(), "previous 3 days");
+      await click(screen.getByRole("button", { name: "Pick" }));
+
+      expect(onChange).toHaveBeenLastCalledWith([
+        leaf(mockFilter(FOCUSED_PICKER_COLUMN, "relative", "previous 3 days")),
+      ]);
+      expect(getPillTexts()).toEqual(["Created Atinprevious 3 days"]);
+      expect(queryRangeInput()).not.toBeInTheDocument();
+      await waitFor(() => expect(isBarFocused()).toBe(true));
+    });
+
+    it("removes a new draft and gives the focus back to the bar on Escape", async () => {
+      const { onChange } = await setup();
+      await openPicker();
+
+      await userEvent.keyboard("{Escape}");
+
+      expect(queryRangeInput()).not.toBeInTheDocument();
+      expect(getEditor()).not.toHaveTextContent("Created At");
+      expect(onChange).not.toHaveBeenCalled();
+      await waitFor(() => expect(isBarFocused()).toBe(true));
+    });
+
+    it("restores an edited pill on Escape", async () => {
+      const { onChange } = await setup({
+        value: [
+          leaf(
+            mockFilter(FOCUSED_PICKER_COLUMN, "relative", "previous 3 days"),
+          ),
+        ],
+      });
+
+      await editPill(0);
+      await waitFor(() => expect(getRangeInput()).toHaveFocus());
+      expect(getRangeInput()).toHaveValue("previous 3 days");
+
+      await userEvent.keyboard("{Escape}");
+
+      expect(queryRangeInput()).not.toBeInTheDocument();
+      expect(getPillTexts()).toEqual(["Created Atinprevious 3 days"]);
+      expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it("removes the draft on a click outside the bar", async () => {
+      const { onChange } = await setup();
+      await openPicker();
+
+      await blur();
+
+      expect(queryRangeInput()).not.toBeInTheDocument();
+      expect(getEditor()).not.toHaveTextContent("Created At");
+      expect(isBarFocused()).toBe(false);
+      expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it("leaves a click in the draft to the bar", async () => {
+      await setup();
+      await openPicker();
+
+      await click(within(getEditor()).getByText("in"));
+
+      expect(queryRangeInput()).not.toBeInTheDocument();
+      expect(getEditor()).toHaveTextContent("Created At");
+      expect(
+        screen.getByRole("option", { name: "Relative date range…" }),
+      ).toBeInTheDocument();
     });
   });
 

@@ -12,7 +12,11 @@ export type FilterColumn = {
   icon: IconName;
 };
 
-export type ValueKind = "none" | "single" | "range" | "multi";
+/**
+ * - none, single, range, multi: typed in the Bar, optionally helped by the value picker
+ * - picker: entered only in the value picker, which steals focus from the Bar while open
+ */
+export type ValueKind = "none" | "single" | "range" | "multi" | "picker";
 
 export type FilterOperator = {
   operator: string;

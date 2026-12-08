@@ -95,7 +95,7 @@ export const getDateOperatorGroups = (): FilterOperator[][] => [
     operator: type,
     displayName: getTypeDisplayName(type),
     menuLabel: label,
-    valueKind: "single",
+    valueKind: "picker",
   })),
 ];
 

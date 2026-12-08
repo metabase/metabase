@@ -22,6 +22,7 @@ const getPlaceholders = (draft: DraftPos): (string | null)[] => {
     .with("range", () => [t`Min`, t`Max`])
     .with("multi", () => [valuesPart ? t`Add more` : t`Value`])
     .with("single", () => [t`Value`])
+    .with("picker", () => (valuesPart ? [] : ["…"]))
     .otherwise(() => []);
 };
 

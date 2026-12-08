@@ -40,7 +40,7 @@ const toFilter = (
 const hasValueCount = (valueKind: ValueKind, valueCount: number) =>
   match(valueKind)
     .with("none", () => valueCount === 0)
-    .with("single", () => valueCount === 1)
+    .with("single", "picker", () => valueCount === 1)
     .with("range", () => valueCount === 2)
     .with("multi", () => valueCount > 0)
     .exhaustive();

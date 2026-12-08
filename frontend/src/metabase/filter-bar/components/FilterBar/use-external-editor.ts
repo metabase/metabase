@@ -14,10 +14,15 @@ export const useExternalEditor = <F>(adapter: FilterBarAdapter<F>) => {
     editor.commands.focus();
   };
 
-  const dismiss = (editor: Editor) => {
-    if (request) {
-      close(editor);
+  const dismiss = (editor: Editor, refocus: boolean) => {
+    if (!request) {
+      return false;
     }
+    setRequest(null);
+    if (refocus) {
+      editor.commands.focus();
+    }
+    return true;
   };
 
   const render = (editor: Editor): ExternalEditorView | null =>

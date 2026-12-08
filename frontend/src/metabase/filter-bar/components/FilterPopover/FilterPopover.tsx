@@ -1,5 +1,6 @@
+import { useClickOutside } from "@mantine/hooks";
 import type { Editor } from "@tiptap/core";
-import type { ReactNode, Ref } from "react";
+import { type MouseEvent, type ReactNode, type Ref, useState } from "react";
 import { P, match } from "ts-pattern";
 import { t } from "ttag";
 
@@ -22,11 +23,11 @@ import type { SuggestionGroup } from "./SuggestionList/utils";
 import { getCaretAnchorRect, getPillRectAt } from "./anchoring";
 import { getColumnSuggestions } from "./columns";
 import { getOperatorSuggestions } from "./operators";
-import type { ExternalEditorView } from "./types";
+import type { ExternalEditorView, ValuePickerView } from "./types";
 
 type PopoverView<F> =
   | { type: "externalEditor"; pos: number; content: ReactNode }
-  | { type: "valuePicker"; content: ReactNode }
+  | ({ type: "valuePicker" } & ValuePickerView)
   | {
       type: "suggestionList";
       suggestion: DraftSuggestion<F>;
@@ -44,7 +45,7 @@ const getPopoverView = <F,>({
   if (externalEditor?.content) {
     return { type: "externalEditor", ...externalEditor };
   } else if (valuePicker) {
-    return { type: "valuePicker", content: valuePicker };
+    return { type: "valuePicker", ...valuePicker };
   }
 
   if (!suggestion) {
@@ -81,23 +82,46 @@ type FilterPopoverProps<F> = {
   adapter: FilterBarAdapter<F>;
   suggestion: DraftSuggestion<F> | null;
   externalEditor: ExternalEditorView | null;
-  valuePicker: ReactNode;
+  valuePicker: ValuePickerView | null;
   keyHandlerRef: Ref<KeyHandler>;
-  onDismiss: () => void;
+  /** Closes the external editor or the focused value picker; refocus: give the focus back to the Bar */
+  onDismiss: (options: { refocus: boolean }) => void;
 };
 
 export const FilterPopover = <F,>(props: FilterPopoverProps<F>) => {
   const { editor, keyHandlerRef, onDismiss } = props;
   const view = getPopoverView(props);
+  const isFocusedPicker = view?.type === "valuePicker" && view.ownsFocus;
+  const [dropdown, setDropdown] = useState<HTMLDivElement | null>(null);
+
+  // we can't use Popover's onClickOutside here
+  useClickOutside(
+    (event: Event) => {
+      const isInBar = event.composedPath().includes(editor.view.dom);
+      if (view?.type === "externalEditor" || (isFocusedPicker && !isInBar)) {
+        onDismiss({ refocus: false });
+      }
+    },
+    null,
+    [dropdown],
+  );
+
+  const handlePickerMouseDown = (event: MouseEvent) => {
+    if (!isFocusedPicker) {
+      event.preventDefault();
+    }
+  };
 
   return (
     <Popover
       opened={view !== null}
       position="bottom-start"
       offset={{ mainAxis: 8, crossAxis: -8 }}
-      trapFocus={false}
+      trapFocus={isFocusedPicker}
       returnFocus={false}
-      onDismiss={onDismiss}
+      closeOnClickOutside={false}
+      // only Escape, as clicks outside are handled above
+      onDismiss={() => onDismiss({ refocus: true })}
     >
       <Popover.Target>
         <AnchorTarget
@@ -114,11 +138,11 @@ export const FilterPopover = <F,>(props: FilterPopoverProps<F>) => {
           }
         />
       </Popover.Target>
-      <Popover.Dropdown p={0}>
+      <Popover.Dropdown ref={setDropdown} p={0}>
         {match(view)
           .with({ type: "externalEditor" }, ({ content }) => content)
           .with({ type: "valuePicker" }, ({ content }) => (
-            <Box onMouseDown={(event) => event.preventDefault()}>{content}</Box>
+            <Box onMouseDown={handlePickerMouseDown}>{content}</Box>
           ))
           .with(
             { type: "suggestionList" },

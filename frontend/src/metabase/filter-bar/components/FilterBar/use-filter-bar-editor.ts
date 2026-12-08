@@ -1,3 +1,4 @@
+import type { Editor } from "@tiptap/core";
 import { useEditor, useEditorState } from "@tiptap/react";
 import { useImperativeHandle, useMemo, useRef, useState } from "react";
 import { useLatest } from "react-use";
@@ -5,6 +6,8 @@ import { useLatest } from "react-use";
 import {
   type DraftSuggestion,
   type ExtensionContext,
+  dismissValuePicker,
+  hasFocusedValuePicker,
   normalizeDocument,
   readTokens,
 } from "../../editor";
@@ -55,6 +58,11 @@ export const useFilterBarEditor = <F>({
     [extensionContext],
   );
 
+  const settleDocument = (editor: Editor) => {
+    normalizeDocument<F>(editor);
+    settleErrors(editor);
+  };
+
   const editor = useEditor({
     extensions,
     content: initialContent,
@@ -65,8 +73,9 @@ export const useFilterBarEditor = <F>({
       showError(editor);
     },
     onBlur: ({ editor }) => {
-      normalizeDocument<F>(editor);
-      settleErrors(editor);
+      if (!hasFocusedValuePicker(editor)) {
+        settleDocument(editor);
+      }
     },
   });
 
@@ -103,7 +112,20 @@ export const useFilterBarEditor = <F>({
     },
     suggestion,
     popoverKeyHandlerRef,
-    dismissExternalEditor: () => externalEditor.dismiss(editor),
+    dismissPopover: ({ refocus }: { refocus: boolean }) => {
+      const isDismissed =
+        externalEditor.dismiss(editor, refocus) ||
+        !hasFocusedValuePicker(editor);
+      if (isDismissed) {
+        return;
+      }
+      dismissValuePicker(editor);
+      if (refocus) {
+        editor.commands.focus();
+      } else {
+        settleDocument(editor);
+      }
+    },
     externalEditor: externalEditor.render(editor),
     valuePicker: valuePicker.render(editor, extensionContext),
     context,

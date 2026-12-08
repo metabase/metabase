@@ -38,6 +38,11 @@ const BETWEEN: FilterOperator = {
   displayName: "is between",
   valueKind: "range",
 };
+const PICKER: FilterOperator = {
+  operator: "specific",
+  displayName: "is",
+  valueKind: "picker",
+};
 const COLUMN_PART: ColumnPart = {
   type: "column",
   column: COLUMN,
@@ -438,6 +443,8 @@ describe("draft", () => {
       { operator: BETWEEN, values: [], expected: ["Min", "Max"] },
       { operator: LIST, values: [], expected: ["Value"] },
       { operator: LIST, values: ["a"], expected: ["Add more"] },
+      { operator: PICKER, values: [], expected: ["…"] },
+      { operator: PICKER, values: ["a"], expected: [] },
     ])(
       "shows $expected for $operator.operator with $values",
       ({ operator, values, expected }) => {
