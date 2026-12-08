@@ -57,6 +57,23 @@
         (delete-coordinate! coordinate-a)
         (delete-coordinate! coordinate-b)))))
 
+(deftest lease-survives-ddl-test
+  (let [coordinate (coordinate)
+        table      (keyword (str "search_lease_ddl_" (random-uuid)))]
+    (try
+      (is (:acquired?
+           (lease/do-with-lease
+            coordinate
+            (fn []
+              (lease/do-with-ddl-connection
+               (fn [conn]
+                 (t2/query conn {:create-table [table], :with-columns [[:id :integer]]})))
+              (is (zero? (t2/count table)) "the DDL is visible outside the lifecycle connection")
+              (is (nil? (lease/try-acquire! coordinate)) "DDL leaves the live lease in place")))))
+      (finally
+        (t2/query {:drop-table [:if-exists table]})
+        (delete-coordinate! coordinate)))))
+
 (deftest expired-lease-can-be-reclaimed-test
   (let [coordinate (coordinate)]
     (try
