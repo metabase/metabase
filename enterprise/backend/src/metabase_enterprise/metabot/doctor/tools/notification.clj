@@ -16,6 +16,7 @@
    [java-time.api :as t]
    [medley.core :as m]
    [metabase-enterprise.metabot.doctor.tools.common :as doctor.common]
+   [metabase.channel.core :as channel]
    [metabase.channel.models.channel :as models.channel]
    [metabase.channel.settings :as channel.settings]
    [metabase.metabot.tools.core :as tools]
@@ -469,36 +470,21 @@
 (defn- on-off [on?]
   (if on? "on" "turned off"))
 
-(defn- time-text [hour minute]
-  (if hour (format "%02d:%02d" (long hour) (long (or minute 0))) "an unset time"))
-
-(defn- schedule-text
-  "A schedule map (`:schedule_type`, `:schedule_hour`, `:schedule_minute`, `:schedule_day`, `:schedule_frame`) as
-  words."
-  [{:keys [schedule_type schedule_hour schedule_minute schedule_day schedule_frame]}]
-  (let [day  (some-> schedule_day name)
-        time (time-text schedule_hour schedule_minute)]
-    (case (some-> schedule_type name)
-      "hourly"  "every hour"
-      "daily"   (str "daily at " time)
-      "weekly"  (str "weekly on " (or day "an unset day") " at " time)
-      "monthly" (str "monthly on the "
-                     (case (some-> schedule_frame name)
-                       "first" (str "first " (or day "day"))
-                       "mid"   "15th"
-                       "last"  (str "last " (or day "day"))
-                       "unset day")
-                     " at " time)
-      "an unknown schedule")))
-
 (defn- cron-text
-  "The schedule of an alert: its cron string as words when it has a usual form, and the cron string."
+  "A cron schedule as the words of the alert email, with the time zone that it runs in, and the cron string."
   [cron]
-  (str (try
-         (schedule-text (u.cron/cron-string->schedule-map cron))
-         (catch Exception _
-           "a custom schedule"))
+  (str "schedule: " (or (try (channel/friendly-cron-description cron) (catch Exception _ nil))
+                        "a custom schedule")
        " (cron `" cron "`)"))
+
+(defn- subscription-cron-text
+  "The schedule of a subscription channel, from its schedule map, as [[cron-text]] gives it."
+  [channel]
+  (try
+    (cron-text (u.cron/schedule-map->cron-string
+                (update-vals (select-keys channel u.cron/schedule-keys) #(cond-> % (keyword? %) name))))
+    (catch Exception _
+      "schedule: an unknown schedule")))
 
 (defn- recipients-text
   "The email addresses of a channel, at most [[max-recipients]], and the names of its groups."
@@ -531,8 +517,9 @@
   "One channel of a dashboard subscription."
   [{:keys [channel_type enabled details recipients] :as channel}]
   (if (= :slack channel_type)
-    (channel-line "Slack" enabled (schedule-text channel) (slack-text (some-> (:channel details) vector)))
-    (channel-line (name channel_type) enabled (schedule-text channel) (recipients-text (keep :email recipients) nil))))
+    (channel-line "Slack" enabled (subscription-cron-text channel) (slack-text (some-> (:channel details) vector)))
+    (channel-line (name channel_type) enabled (subscription-cron-text channel)
+                  (recipients-text (keep :email recipients) nil))))
 
 (defn- subscription-lines
   "A dashboard subscription and its channels."
