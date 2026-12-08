@@ -10,25 +10,14 @@ import {
   Input,
   Modal,
   PillsInput,
-  Popover,
   Stack,
   TextInput,
-  Tooltip,
-  UnstyledButton,
 } from "metabase/ui";
-
-import F from "../pill_filters_v3/AddFilterPopover.module.css";
 
 import M from "./CreateModal.module.css";
 import { CreateModalTitle } from "./CreateModalTitle";
 import S from "./Explorer.module.css";
-import {
-  type BarItem,
-  DRAFT_PREFIX,
-  SuggestionList,
-  TokenBar,
-  matchesItem,
-} from "./TokenBar";
+import { type BarItem, TokenBar, matchesItem } from "./TokenBar";
 import { fakeConditions } from "./fakeAi";
 import { type WhereToken, newKey } from "./formula";
 import type { Segment } from "./segments";
@@ -236,15 +225,6 @@ export function NewSegmentModal({
               <Box flex={1} miw={0}>
                 {conditionsBar}
               </Box>
-              <AddConditionButton
-                getItems={(query) =>
-                  getItems(
-                    query,
-                    filters.map(({ filter }) => filter),
-                  )
-                }
-                onPick={(filter) => insert(filter, conditions.length)}
-              />
             </Group>
           </Input.Wrapper>
         ) : (
@@ -267,58 +247,5 @@ export function NewSegmentModal({
         </Button>
       </Modal.Footer>
     </Modal>
-  );
-}
-
-/** V5: the filter button on the right of the bar, like the definition's. */
-function AddConditionButton({
-  getItems,
-  onPick,
-}: {
-  getItems: (query: string) => BarItem[];
-  onPick: (filter: string) => void;
-}) {
-  const [opened, setOpened] = useState(false);
-  const [query, setQuery] = useState("");
-  const close = () => {
-    setOpened(false);
-    setQuery("");
-  };
-  return (
-    <Popover
-      opened={opened}
-      onChange={(next) => (next ? setOpened(true) : close())}
-      position="bottom-end"
-      shadow="md"
-    >
-      <Popover.Target>
-        <Tooltip label="Add condition" disabled={opened}>
-          <UnstyledButton
-            className={cx(F.trigger, { [F.active]: opened })}
-            aria-label="Add condition"
-            onClick={() => (opened ? close() : setOpened(true))}
-          >
-            <Icon name="filter_plus" />
-          </UnstyledButton>
-        </Tooltip>
-      </Popover.Target>
-      <Popover.Dropdown p={0} w={360} className={S.dropdown}>
-        <SuggestionList
-          title="Filter by"
-          items={getItems(query)}
-          highlight={-1}
-          isSearching={false}
-          onHover={() => undefined}
-          onPick={(item) => {
-            if (item.id.startsWith(DRAFT_PREFIX)) {
-              setQuery(item.id.slice(DRAFT_PREFIX.length));
-              return;
-            }
-            onPick(item.id);
-            close();
-          }}
-        />
-      </Popover.Dropdown>
-    </Popover>
   );
 }
