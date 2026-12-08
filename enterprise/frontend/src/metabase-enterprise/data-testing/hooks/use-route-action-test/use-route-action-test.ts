@@ -1,43 +1,31 @@
-import { t } from "ttag";
-
-import { skipToken, useGetActionQuery } from "metabase/api";
+import { useRouteAction } from "metabase/data-studio/actions/hooks/use-route-action";
 import { useParams } from "metabase/router";
 import * as Urls from "metabase/urls";
-import { useGetActionTestQuery } from "metabase-enterprise/api";
+
+import { useRouteDataTest } from "../use-route-data-test";
 
 type ActionTestRouteParams = {
   actionId: string;
-  testId: string;
 };
 
 export function useRouteActionTest() {
   const params = useParams<ActionTestRouteParams>();
   const actionId = Urls.extractEntityId(params.actionId);
-  const testId = Urls.extractEntityId(params.testId);
   const {
-    data: action,
+    action,
     isLoading: isLoadingAction,
     error: actionError,
-  } = useGetActionQuery(actionId !== undefined ? { id: actionId } : skipToken);
+  } = useRouteAction();
   const {
-    data: test,
+    test,
     isLoading: isLoadingTest,
     error: testError,
-  } = useGetActionTestQuery(
-    actionId !== undefined && testId !== undefined ? testId : skipToken,
-  );
-
-  const isLoading = isLoadingAction || isLoadingTest;
-  const isMissing =
-    actionId === undefined ||
-    testId === undefined ||
-    (test !== undefined && test.action_id !== actionId);
-  const notFoundError = !isLoading && isMissing ? t`Not found.` : undefined;
+  } = useRouteDataTest("action", actionId);
 
   return {
     action,
-    test: isMissing ? undefined : test,
-    isLoading,
-    error: actionError ?? testError ?? notFoundError,
+    test,
+    isLoading: isLoadingAction || isLoadingTest,
+    error: actionError ?? testError,
   };
 }
