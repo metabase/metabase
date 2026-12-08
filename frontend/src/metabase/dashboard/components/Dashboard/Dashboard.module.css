@@ -96,6 +96,17 @@
   background: transparent;
 }
 
+/* PROTOTYPE: the canvas of a dashboard that is edited: it takes the room left and scrolls */
+.CanvasScrollArea {
+  flex: auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.CanvasViewport {
+  scroll-behavior: smooth;
+}
+
 /*
  * PROTOTYPE: the header and the cards (MainColumn), and in the card builder the side panel to their
  * right, as tall as both. Without that side panel the two boxes are not laid out at all.

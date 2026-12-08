@@ -12,15 +12,19 @@ import { GRID_MARGINS, GRID_WIDTH } from "metabase/utils/dashboard_grid";
 import { getRegisteredDefaultSize } from "metabase/viz-core";
 import type { CardDisplayType } from "metabase-types/api";
 
-import { addDroppedCardSeries } from "../CardQuerySidebar/actions";
+import {
+  addDroppedCardSeries,
+  addMeasureCard,
+} from "../CardQuerySidebar/actions";
 
 import { canCombineWithDashCard } from "./DashCardDropTarget";
 import S from "./QuestionDrag.module.css";
 import {
   DASHBOARD_GRID_DROP_ID,
+  type DraggedItem,
   type DraggedQuestion,
   getDashCardDropData,
-  getDraggedQuestion,
+  getDraggedItem,
 } from "./types";
 
 export type GridCell = { col: number; row: number };
@@ -76,6 +80,10 @@ const FALLBACK_CARD_SIZE: CardSize = { width: 4, height: 4 };
 const getCardSize = (display: CardDisplayType): CardSize =>
   getRegisteredDefaultSize(display) ?? FALLBACK_CARD_SIZE;
 
+// A measure has no chart of its own: its card starts as a number
+const getDroppedCardSize = (item: DraggedItem) =>
+  getCardSize(item.kind === "measure" ? "scalar" : item.display);
+
 type Point = { x: number; y: number };
 
 // The pointer, from the latest mouse or touch move. The drag's delta can't
@@ -105,9 +113,9 @@ function usePointer() {
 }
 
 /**
- * PROTOTYPE: the dashboard grid as a drop target for questions from the
- * "Add questions" sidebar. A drop on an empty part of the grid adds a card
- * there. A drop on a card that can take more series combines the two. While a
+ * PROTOTYPE: the dashboard grid as a drop target for questions and measures
+ * from the "Add" side panel. A drop on an empty part of the grid adds a card
+ * there; a measure's card shows it as a number. A drop on a card that can take more series combines the two. While a
  * question is over the grid, a dashed box shows where the card will go.
  */
 export function QuestionGridDropZone({
@@ -183,13 +191,13 @@ export function QuestionGridDropZone({
   };
 
   const updateGhost = (event: DragMoveEvent) => {
-    const question = getDraggedQuestion(event.active.data.current);
+    const item = getDraggedItem(event.active.data.current);
     const pointer = pointerRef.current;
-    if (!question || !pointer || event.over?.id !== DASHBOARD_GRID_DROP_ID) {
+    if (!item || !pointer || event.over?.id !== DASHBOARD_GRID_DROP_ID) {
       setGhost(null);
       return;
     }
-    const size = getCardSize(question.display);
+    const size = getDroppedCardSize(item);
     const cell = getCell(pointer, size);
     const origin = getGridRect()?.origin;
     setGhost(cell && origin ? { ...cell, size, origin } : null);
@@ -197,8 +205,8 @@ export function QuestionGridDropZone({
 
   const handleDragEnd = (event: DragEndEvent) => {
     setGhost(null);
-    const question = getDraggedQuestion(event.active.data.current);
-    if (!question || !event.over) {
+    const item = getDraggedItem(event.active.data.current);
+    if (!item || !event.over) {
       return;
     }
     const target = getDashCardDropData(event.over.data.current);
@@ -207,20 +215,24 @@ export function QuestionGridDropZone({
       if (!canCombineWithDashCard(target.dashcardId)) {
         return;
       }
-      // the question becomes a series of the card, in the card's side panel
-      dispatch(
-        addDroppedCardSeries({
-          dashcardId: target.dashcardId,
-          cardId: question.cardId,
-        }),
-      );
+      // it becomes a series of the card, in the card's side panel
+      dispatch(addDroppedCardSeries({ dashcardId: target.dashcardId, item }));
       return;
     }
     const pointer = pointerRef.current;
     if (event.over.id === DASHBOARD_GRID_DROP_ID && pointer) {
-      const cell = getCell(pointer, getCardSize(question.display));
-      if (cell) {
-        onAddCard(question, cell);
+      const size = getDroppedCardSize(item);
+      const cell = getCell(pointer, size);
+      if (cell && item.kind === "measure") {
+        dispatch(
+          addMeasureCard({
+            measureId: item.measureId,
+            tableId: item.tableId,
+            position: { ...cell, size_x: size.width, size_y: size.height },
+          }),
+        );
+      } else if (cell && item.kind === "question") {
+        onAddCard(item, cell);
       }
     }
   };

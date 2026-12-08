@@ -99,11 +99,8 @@
 }
 
 .listScroll {
-  display: flex;
   flex: 1;
-  flex-direction: column;
   min-height: 0;
-  overflow-y: auto;
   margin-inline: calc(-1 * var(--list-gutter));
 }
 
@@ -129,7 +126,7 @@
 
 /* The loader in the middle of the list */
 .listLoader {
-  flex: 1;
+  padding: var(--mantine-spacing-xl) 0;
 }
 
 .sectionToggle {
@@ -306,7 +303,7 @@
 }
 
 /* A section: its name, then its items, with a line below it */
-.isFlat .listScroll > section {
+.isFlat .listScroll section {
   display: flex;
   flex: none;
   flex-direction: column;
@@ -314,7 +311,7 @@
   padding: var(--mantine-spacing-lg);
 }
 
-.isFlat .listScroll > section:not(:last-child) {
+.isFlat .listScroll section:not(:last-child) {
   border-bottom: 1px solid var(--mb-color-border-neutral);
 }
 

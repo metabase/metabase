@@ -22,6 +22,7 @@ import type {
   CardDisplayType,
   CardId,
   DashCardId,
+  DashboardCard,
   SeriesSettings,
   TableId,
 } from "metabase-types/api";
@@ -51,6 +52,8 @@ import {
   type CardDraft,
   EMPTY_DRAFT,
   type SeriesDraft,
+  addMetricSeries,
+  addQuestionSeries,
   addSeries,
   createDraftId,
   findMeasureValue,
@@ -61,11 +64,12 @@ import {
   isBuiltSeries,
 } from "./card-draft";
 import { getRememberedCardDraft, rememberCardDraft } from "./card-drafts";
-import { restoreCardDraft } from "./restore-session";
+import { getMetricDefaultGrouping } from "./metric-default-grouping";
+import { readQuestionSeries, restoreCardDraft } from "./restore-session";
 import { getSummaryBase } from "./summary/utils";
 
 type EditCardQueryOptions = {
-  /** Open the panel on a new query in the notebook, not on the series picker */
+  /** Open the panel on a new query in the notebook, not on the card's data */
   isNewQuery?: boolean;
 };
 
@@ -80,9 +84,15 @@ export const editCardQuery =
       }),
     );
 
-/** Adds an empty card and opens the side panel on it, ready to pick its data. */
-export const addEmptyCard =
-  (options: EditCardQueryOptions = {}) =>
+/** Where a card dropped on the grid goes, and how large it is */
+type DroppedCardPosition = Pick<
+  DashboardCard,
+  "col" | "row" | "size_x" | "size_y"
+>;
+
+/** Adds an empty card, at the first free place unless `position` says where. */
+const addPlaceholderCard =
+  (position?: DroppedCardPosition) =>
   (dispatch: Dispatch, getState: GetState) => {
     const dashId = getDashboardId(getState());
     const tabId = getSelectedTabId(getState());
@@ -99,19 +109,45 @@ export const addEmptyCard =
           id: dashcardId,
           card,
           visualization_settings: { virtual_card: card },
+          ...position,
         },
       }),
     );
-    dispatch(editCardQuery(dashcardId, options));
     return dashcardId;
   };
 
-/** Adds a card that measures a measure, and opens the side panel on it. */
+/**
+ * Adds an empty card and opens the side panel on it: on the notebook to write its query, or
+ * ready to pick its data.
+ */
+export const addEmptyCard =
+  (options: EditCardQueryOptions = {}) =>
+  (dispatch: Dispatch, getState: GetState) => {
+    // run directly, to get the new card's id back
+    const dashcardId = addPlaceholderCard()(dispatch, getState);
+    if (dashcardId != null) {
+      dispatch(editCardQuery(dashcardId, options));
+    }
+    return dashcardId;
+  };
+
+/**
+ * Adds a card that shows a measure as a number, and opens the side panel on it. `position` is
+ * where the measure was dropped on the grid.
+ */
 export const addMeasureCard =
-  ({ measureId, tableId }: { measureId: number; tableId: TableId }) =>
+  ({
+    measureId,
+    tableId,
+    position,
+  }: {
+    measureId: number;
+    tableId: TableId;
+    position?: DroppedCardPosition;
+  }) =>
   async (dispatch: Dispatch, getState: GetState) => {
     // run directly, to get the new card's id back
-    const dashcardId = addEmptyCard()(dispatch, getState);
+    const dashcardId = addPlaceholderCard(position)(dispatch, getState);
     if (dashcardId != null) {
       await dispatch(
         addCardSeries({
@@ -121,6 +157,8 @@ export const addMeasureCard =
           measureId,
         }),
       );
+      // only now: the panel offers data to pick when it opens on a card with none
+      dispatch(editCardQuery(dashcardId));
     }
   };
 
@@ -246,7 +284,7 @@ export const applyCardDraft =
 
 type PickedSource =
   | { kind: "table"; tableId: SourceId }
-  | { kind: "metric"; tableId: SourceId; metricId: number }
+  | { kind: "metric"; tableId: SourceId; card: Card }
   | { kind: "measure"; tableId: SourceId; measureId: number }
   | { kind: "question"; card: Card };
 
@@ -279,9 +317,7 @@ async function resolveSource(
   }
   const metricQuestion = selectQuestionFromCardBuilder(getState())(card);
   const tableId = getSourceTableOrCardId(metricQuestion.query());
-  return tableId == null
-    ? null
-    : { kind: "metric", tableId, metricId: card.id };
+  return tableId == null ? null : { kind: "metric", tableId, card };
 }
 
 /** A new series on a table. It counts the table's rows until something else is picked. */
@@ -323,6 +359,48 @@ async function buildTableSeries(
 }
 
 /**
+ * The draft with a saved question added. What the question measures becomes series of the card's
+ * own, and what it groups by is merged into the card's groupings: the saved question itself
+ * doesn't change. A question that measures nothing, or is written in SQL, has nothing to merge,
+ * so it is linked and shown as it is.
+ */
+function addQuestion(draft: CardDraft, card: Card, getState: GetState) {
+  const question = selectQuestionFromCardBuilder(getState())(card);
+  const { isNative } = Lib.queryDisplayInfo(question.query());
+  const read = isNative
+    ? null
+    : readQuestionSeries(question, {
+        fallbackName: card.name,
+        getSeriesId: () => createDraftId("series"),
+        getCardId: () => generateAdhocCardId(),
+      });
+  if (read == null || read.series.some((series) => series.value == null)) {
+    const linked: SeriesDraft = {
+      kind: "linked",
+      id: createDraftId("series"),
+      cardId: card.id,
+      card,
+    };
+    return addSeries(draft, linked);
+  }
+  const merged = addQuestionSeries(
+    draft,
+    read.series,
+    read.columns.filter((column) => column != null),
+  );
+  // the first thing on a card brings its time unit and the dates it shows
+  return draft.series.length > 0
+    ? merged
+    : {
+        ...merged,
+        view: {
+          unit: read.unit ?? draft.view.unit,
+          range: read.range ?? draft.view.range,
+        },
+      };
+}
+
+/**
  * Adds a series to a card from a pick in the series picker. `sourceId` is a table's id, or a
  * `card__` id for a metric, a model or a question. A measure is the id of its table and
  * `measureId`.
@@ -350,14 +428,11 @@ export const addCardSeries =
     // several series can be added in a row: each goes on top of the ones added while it loaded
     const getDraft = () => getRememberedCardDraft(dashcardId) ?? draft;
     if (source.kind === "question") {
-      const series: SeriesDraft = {
-        kind: "linked",
-        id: createDraftId("series"),
-        cardId: source.card.id,
-        card: source.card,
-      };
       dispatch(
-        applyCardDraft({ dashcardId, draft: addSeries(getDraft(), series) }),
+        applyCardDraft({
+          dashcardId,
+          draft: addQuestion(getDraft(), source.card, getState),
+        }),
       );
       return;
     }
@@ -373,7 +448,7 @@ export const addCardSeries =
       source.kind === "metric"
         ? {
             ...tableSeries,
-            value: findMetricValue(tableSeries.base, source.metricId),
+            value: findMetricValue(tableSeries.base, source.card.id),
           }
         : source.kind === "measure"
           ? {
@@ -382,16 +457,34 @@ export const addCardSeries =
             }
           : tableSeries;
     dispatch(
-      applyCardDraft({ dashcardId, draft: addSeries(getDraft(), series) }),
+      applyCardDraft({
+        dashcardId,
+        draft:
+          source.kind === "metric"
+            ? addMetricSeries(
+                getDraft(),
+                series,
+                getMetricDefaultGrouping(source.card, series),
+              )
+            : addSeries(getDraft(), series),
+      }),
     );
   };
 
 /**
- * Adds a question or a metric, dragged from the side panel onto a card, to that card as a series,
- * and opens the panel on the card.
+ * Adds a question, a metric or a measure, dragged from the side panel onto a card, to that card
+ * as a series, and opens the panel on the card.
  */
 export const addDroppedCardSeries =
-  ({ dashcardId, cardId }: { dashcardId: DashCardId; cardId: CardId }) =>
+  ({
+    dashcardId,
+    item,
+  }: {
+    dashcardId: DashCardId;
+    item:
+      | { kind: "question"; cardId: CardId }
+      | { kind: "measure"; measureId: number; tableId: TableId };
+  }) =>
   async (dispatch: Dispatch, getState: GetState) => {
     const dashcard = getDashCardById(getState(), dashcardId);
     if (dashcard == null || !isQuestionDashCard(dashcard)) {
@@ -411,7 +504,9 @@ export const addDroppedCardSeries =
       addCardSeries({
         dashcardId,
         draft,
-        sourceId: getQuestionVirtualTableId(cardId),
+        ...(item.kind === "measure"
+          ? { sourceId: item.tableId, measureId: item.measureId }
+          : { sourceId: getQuestionVirtualTableId(item.cardId) }),
       }),
     );
   };

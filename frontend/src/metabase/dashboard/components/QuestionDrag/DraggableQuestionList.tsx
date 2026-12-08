@@ -14,6 +14,7 @@ import {
   Icon,
   Input,
   Loader,
+  ScrollArea,
   Text,
   TextInput,
   UnstyledButton,
@@ -30,7 +31,7 @@ import type {
 } from "metabase-types/api";
 
 import S from "./QuestionDrag.module.css";
-import type { DraggedQuestion } from "./types";
+import type { DraggedMeasure, DraggedQuestion } from "./types";
 
 const SEARCH_DEBOUNCE_MS = 300;
 
@@ -112,8 +113,9 @@ function ItemIcon({ name }: { name: IconName }) {
 
 /**
  * PROTOTYPE: the questions in the "Add" side panel, in the style of the field
- * list of the Summarize sidebar. Drag a question onto the dashboard to add a
- * card, or onto a card to add it as a series. A click adds a card.
+ * list of the Summarize sidebar. Drag a question or a measure onto the
+ * dashboard to add a card, or onto a card to add it as a series. A click adds
+ * a card.
  */
 export function DraggableQuestionList({
   dashboardId,
@@ -249,7 +251,7 @@ export function DraggableQuestionList({
           }
         }}
       />
-      <Box className={S.listScroll}>
+      <ScrollArea className={S.listScroll}>
         {isFetching && !data ? (
           <Center className={S.listLoader}>
             <Loader size="xl" />
@@ -278,6 +280,8 @@ export function DraggableQuestionList({
                 {measures.map((measure) => (
                   <MeasureListItem
                     key={measure.id}
+                    measureId={measure.id}
+                    tableId={measure.table_id}
                     name={measure.name}
                     searchText={searchText}
                     onClick={() =>
@@ -293,7 +297,7 @@ export function DraggableQuestionList({
             {sectionsAfterMeasures.map(renderSection)}
           </>
         )}
-      </Box>
+      </ScrollArea>
     </Card>
   );
 }
@@ -373,23 +377,40 @@ function QuestionListItem({
 }
 
 /**
- * PROTOTYPE: a measure isn't a question, so it can't be dragged onto a card
- * yet. A click adds a new card that measures it.
+ * PROTOTYPE: a measure isn't a question: a click, or a drop on the dashboard,
+ * adds a new card that shows it as a number. A drop on a card adds it there.
  */
 function MeasureListItem({
+  measureId,
+  tableId,
   name,
   searchText,
   onClick,
 }: {
+  measureId: MeasureId;
+  tableId: TableId;
   name: string;
   searchText: string;
   onClick: () => void;
 }) {
+  const data: DraggedMeasure = { kind: "measure", measureId, tableId, name };
+  const { listeners, setNodeRef, isDragging } = useDraggable({
+    id: `measure:${measureId}`,
+    data,
+  });
+
   return (
     <li>
-      <UnstyledButton className={S.item} aria-label={name} onClick={onClick}>
+      <UnstyledButton
+        ref={setNodeRef}
+        className={cx(S.item, { [S.isDragging]: isDragging })}
+        aria-label={name}
+        {...listeners}
+        onClick={onClick}
+      >
         <PrototypeIcon className={S.itemIcon} name="measure" />
         <MatchedLabel label={name} searchText={searchText} />
+        <Icon name="grabber" className={S.grabber} aria-hidden />
       </UnstyledButton>
     </li>
   );

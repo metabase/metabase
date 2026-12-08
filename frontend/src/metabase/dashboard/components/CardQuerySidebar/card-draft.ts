@@ -319,12 +319,19 @@ export function canUseOperator(
 
 // ── columns and matching ──
 
-/** A column's name with the table it comes from, e.g. "Product → Category". */
+/**
+ * A column's name with the table it comes from, e.g. "Product → Category". A date has no time
+ * unit in its name ("Created At", not "Created At: Month"): the unit is the card's.
+ */
 export function getColumnName(
   { query, stageIndex }: SummaryBase,
   column: Lib.ColumnMetadata,
 ) {
-  const info = Lib.displayInfo(query, stageIndex, column);
+  const info = Lib.displayInfo(
+    query,
+    stageIndex,
+    Lib.withTemporalBucket(column, null),
+  );
   return info.longDisplayName || info.displayName;
 }
 
@@ -336,10 +343,62 @@ function getSourceId(series: BuiltSeries) {
   return getSourceTableOrCardId(series.base.query);
 }
 
+// ── what kind of column a grouping is ──
+
+/**
+ * The kinds of column a grouping can be about, as in the metrics viewer (see
+ * `metabase/common/metrics/utils/dimension-types`), with its "geo" split into what it holds.
+ * "other" is a column that is none of them, e.g. an id.
+ */
+export type DimensionType =
+  | "time"
+  | "country"
+  | "state"
+  | "category"
+  | "boolean"
+  | "number"
+  | "other";
+
+export function getDimensionType(column: Lib.ColumnMetadata): DimensionType {
+  if (Lib.isDateOrDateTime(column)) {
+    return "time";
+  }
+  if (Lib.isCountry(column)) {
+    return "country";
+  }
+  if (Lib.isState(column)) {
+    return "state";
+  }
+  const isText = Lib.isCategory(column) || Lib.isStringOrStringLike(column);
+  if (isText && !Lib.isBoolean(column) && !Lib.isID(column)) {
+    return "category";
+  }
+  if (Lib.isBoolean(column)) {
+    return "boolean";
+  }
+  if (Lib.isNumeric(column) && !Lib.isID(column) && !Lib.isCoordinate(column)) {
+    return "number";
+  }
+  return "other";
+}
+
+/** The columns of a series that a grouping about `type` of column can use. */
+export function getColumnsOfType(series: BuiltSeries, type: DimensionType) {
+  return getGroupingColumns(series.base).filter(
+    (column) => getDimensionType(column) === type,
+  );
+}
+
+const getShortColumnName = (
+  { query, stageIndex }: SummaryBase,
+  column: Lib.ColumnMetadata,
+) => Lib.displayInfo(query, stageIndex, column).displayName;
+
 /**
  * The column of `series` that most likely means the same as `column` of `reference`. The same
- * table gives the same column. Another table gives a column with the same name and, for dates,
- * else its first date column. `null` when nothing fits: the user picks.
+ * table gives the same column. Another table gives a column of the same kind: the one with the
+ * same name, with or without the table it's joined from; else its first date column for dates;
+ * else its only column of that kind. `null` when nothing fits: the user picks.
  */
 export function guessColumn(
   series: BuiltSeries,
@@ -347,19 +406,40 @@ export function guessColumn(
   column: Lib.ColumnMetadata,
 ): Lib.ColumnMetadata | null {
   const { query, stageIndex } = series.base;
-  const candidates = getGroupingColumns(series.base);
   if (getSourceId(series) === getSourceId(reference)) {
-    return Lib.findMatchingColumn(query, stageIndex, column, candidates);
+    return Lib.findMatchingColumn(
+      query,
+      stageIndex,
+      column,
+      getGroupingColumns(series.base),
+    );
   }
-  const isDate = Lib.isTemporal(column);
-  const sameKind = candidates.filter(
-    (candidate) => Lib.isTemporal(candidate) === isDate,
-  );
+  const type = getDimensionType(column);
+  const sameKind = getColumnsOfType(series, type);
   const name = getColumnName(reference.base, column);
-  const sameName = sameKind.find(
-    (candidate) => getColumnName(series.base, candidate) === name,
-  );
-  return sameName ?? (isDate ? (sameKind[0] ?? null) : null);
+  const shortName = getShortColumnName(reference.base, column);
+  const sameName =
+    sameKind.find(
+      (candidate) => getColumnName(series.base, candidate) === name,
+    ) ??
+    sameKind.find(
+      (candidate) => getShortColumnName(series.base, candidate) === shortName,
+    );
+  if (sameName != null) {
+    return sameName;
+  }
+  if (type === "time") {
+    return sameKind[0] ?? null;
+  }
+  if (type === "other") {
+    return null;
+  }
+  // a text column is a likelier match when it's marked as a category
+  const likely =
+    type === "category"
+      ? sameKind.filter((candidate) => Lib.isCategory(candidate))
+      : sameKind;
+  return likely.length === 1 ? likely[0] : null;
 }
 
 // ── a series as a query ──
@@ -533,18 +613,45 @@ export function getUnmatchedBreakouts(
   return breakouts.filter((breakout) => breakout.columns[series.id] == null);
 }
 
+/** The kind of column a grouping is about: the kind of the first series' column. */
+export function getBreakoutType(
+  draft: CardDraft,
+  breakout: BreakoutDraft,
+): DimensionType {
+  const reference = findReference(draft, breakout);
+  return reference == null ? "other" : getDimensionType(reference.column);
+}
+
+function getDimensionTypeLabel(type: Exclude<DimensionType, "other">) {
+  switch (type) {
+    case "time":
+      return t`Time`;
+    case "country":
+      return t`Country`;
+    case "state":
+      return t`State`;
+    case "category":
+      return t`Category`;
+    case "boolean":
+      return t`Boolean`;
+    case "number":
+      return t`Number`;
+  }
+}
+
 /**
- * A grouping's name. Dates are "Time" whatever each series calls its column; anything else is
- * named after the column of the first series that has one.
+ * A grouping's name: the kind of its columns ("Time", "Category"), whatever each series calls its
+ * own. A grouping by any other column is named after the column of the first series that has one.
  */
 export function getBreakoutLabel(draft: CardDraft, breakout: BreakoutDraft) {
   const reference = findReference(draft, breakout);
   if (reference == null) {
     return t`Grouping`;
   }
-  return Lib.isTemporal(reference.column)
-    ? t`Time`
-    : getColumnName(reference.series.base, reference.column);
+  const type = getDimensionType(reference.column);
+  return type === "other"
+    ? getColumnName(reference.series.base, reference.column)
+    : getDimensionTypeLabel(type);
 }
 
 export function hasTimeBreakout(draft: CardDraft) {
@@ -588,15 +695,136 @@ export function addSeries(draft: CardDraft, series: SeriesDraft): CardDraft {
   };
 }
 
+/** What a metric is grouped by when nothing else says so, with the time unit when it is a date. */
+export type DefaultGrouping = {
+  column: Lib.ColumnMetadata;
+  unit: TimeUnit | undefined;
+};
+
+/**
+ * Adds a metric. The first thing on a card comes grouped as the metric is by default; a card
+ * that shows something already keeps its groupings.
+ */
+export function addMetricSeries(
+  draft: CardDraft,
+  series: BuiltSeries,
+  defaultGrouping: DefaultGrouping | null,
+): CardDraft {
+  const added = addSeries(draft, series);
+  const isFirst = draft.series.length === 0 && draft.breakouts.length === 0;
+  if (!isFirst || defaultGrouping == null) {
+    return added;
+  }
+  const grouped = addBreakout(added, series, defaultGrouping.column);
+  return {
+    ...grouped,
+    view: { ...grouped.view, unit: defaultGrouping.unit ?? grouped.view.unit },
+  };
+}
+
 export function removeSeries(draft: CardDraft, seriesId: string): CardDraft {
   return {
     ...draft,
     series: draft.series.filter((series) => series.id !== seriesId),
-    breakouts: draft.breakouts.map((breakout) => {
-      const { [seriesId]: _removed, ...columns } = breakout.columns;
-      return { ...breakout, columns };
-    }),
+    // a grouping that no series uses any more goes away
+    breakouts: draft.breakouts
+      .map((breakout) => {
+        const { [seriesId]: _removed, ...columns } = breakout.columns;
+        return { ...breakout, columns };
+      })
+      .filter(hasColumn),
   };
+}
+
+const hasColumn = (breakout: BreakoutDraft) =>
+  Object.values(breakout.columns).some((column) => column != null);
+
+/**
+ * Adds the series that a saved question measures, with the columns the question groups by. Each
+ * of those columns joins the card's grouping of the same kind, and one that has none becomes a new
+ * grouping, matched against the other series. For the card's other groupings, the question's
+ * series are matched as in [[addSeries]].
+ */
+export function addQuestionSeries(
+  draft: CardDraft,
+  added: BuiltSeries[],
+  questionColumns: Lib.ColumnMetadata[],
+): CardDraft {
+  const [first] = added;
+  if (first == null) {
+    return draft;
+  }
+  const forAdded = (column: Lib.ColumnMetadata | null) =>
+    Object.fromEntries(added.map((series) => [series.id, column]));
+  const unplaced = [...questionColumns];
+  const takeColumnOfType = (type: DimensionType) => {
+    const index =
+      type === "other"
+        ? -1
+        : unplaced.findIndex((column) => getDimensionType(column) === type);
+    return index < 0 ? null : unplaced.splice(index, 1)[0];
+  };
+
+  const breakouts = draft.breakouts.map((breakout) => {
+    const reference = findReference(draft, breakout);
+    const column =
+      reference == null
+        ? null
+        : (takeColumnOfType(getDimensionType(reference.column)) ??
+          guessColumn(first, reference.series, reference.column));
+    return {
+      ...breakout,
+      columns: { ...breakout.columns, ...forAdded(column) },
+    };
+  });
+  const newBreakouts = unplaced.map((column) => ({
+    id: createDraftId("breakout"),
+    columns: {
+      ...Object.fromEntries(
+        draft.series
+          .filter(isBuiltSeries)
+          .map((series) => [series.id, guessColumn(series, first, column)]),
+      ),
+      ...forAdded(column),
+    },
+  }));
+
+  return {
+    ...draft,
+    series: [...draft.series, ...added],
+    breakouts: [...breakouts, ...newBreakouts],
+  };
+}
+
+export type GroupingChoice = {
+  key: string;
+  label: string;
+  type: DimensionType;
+  series: BuiltSeries;
+  column: Lib.ColumnMetadata;
+};
+
+/**
+ * The columns a new grouping can start from: the columns of every series, where columns with the
+ * same name are one choice, the one of the first series that has it.
+ */
+export function getGroupingChoices(draft: CardDraft): GroupingChoice[] {
+  const choices = new Map<string, GroupingChoice>();
+  draft.series.filter(isBuiltSeries).forEach((series) =>
+    getGroupingColumns(series.base).forEach((column) => {
+      const label = getColumnName(series.base, column);
+      if (!choices.has(label)) {
+        choices.set(label, {
+          key: label,
+          label,
+          type: getDimensionType(column),
+          series,
+          column,
+        });
+      }
+    }),
+  );
+  return [...choices.values()];
 }
 
 export function setSeriesValue(

@@ -22,6 +22,7 @@ import {
   guessColumn,
   isTimeUnit,
 } from "./card-draft";
+import { getMetricDefaultGrouping } from "./metric-default-grouping";
 import {
   type SummarySession,
   getSummarySession,
@@ -234,7 +235,7 @@ type QuestionSeries = {
  * the card's, not the series': it is taken out of the query and given back as `range`, so that
  * another range replaces it and doesn't add a filter.
  */
-function readQuestionSeries(
+export function readQuestionSeries(
   question: Question,
   {
     fallbackName,
@@ -347,12 +348,20 @@ export function restoreCardDraft(
         valueIndex === 0 && keepsId ? card.id : generateAdhocCardId(),
       restoredFromCardId: keepsId ? undefined : card.id,
     });
+    // a saved metric runs grouped by its default dimension, whatever its own query groups by
+    const [metricSeries] = read.series;
+    const defaultGrouping =
+      isMetric && metricSeries != null
+        ? getMetricDefaultGrouping(card, metricSeries)
+        : null;
+    const columns =
+      defaultGrouping != null ? [defaultGrouping.column] : read.columns;
     // the card's time unit and dates are the ones of the first question that has them
-    unit ??= read.unit;
+    unit ??= defaultGrouping?.unit ?? read.unit;
     range ??= read.range;
     read.series.forEach((readSeries) => {
       series.push(readSeries);
-      read.columns.forEach((column, columnIndex) => {
+      columns.forEach((column, columnIndex) => {
         const breakout = breakouts[columnIndex] ?? {
           id: `breakout-${columnIndex}`,
           columns: {},

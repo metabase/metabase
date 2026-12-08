@@ -11,7 +11,7 @@ import { isEmbeddingSdk } from "metabase/embedding-sdk/config";
 import EmbedFrameS from "metabase/embedding/theme.module.css";
 import { useSelector } from "metabase/redux";
 import { FullWidthContainer } from "metabase/styled-components/layout/FullWidthContainer";
-import { Box, Flex } from "metabase/ui";
+import { Box, Flex, ScrollArea } from "metabase/ui";
 import { DASHBOARD_PDF_EXPORT_ROOT_ID } from "metabase/visualizations/lib/save-dashboard-pdf";
 import type { DashboardCard } from "metabase-types/api";
 
@@ -138,24 +138,27 @@ const DashboardDefaultView = ({ className }: { className?: string }) => {
               [S.isEmbeddingSdk]: isEmbeddingSdk(),
             })}
           >
-            <Box
-              className={cx(S.ParametersAndCardsContainer, {
-                [S.shouldMakeDashboardHeaderStickyAfterScrolling]:
-                  !isFullscreen && (isEditing || hasDockedSidebar),
-                [S.notEmpty]: !isEmpty,
-              })}
-              id={DASHBOARD_PDF_EXPORT_ROOT_ID}
-              data-element-id="dashboard-parameters-and-cards"
-              data-testid="dashboard-parameters-and-cards"
-            >
-              <DashboardParameterPanel />
-              <FullWidthContainer
-                className={S.CardsContainer}
-                data-element-id="dashboard-cards-container"
+            <CanvasScrollArea isEnabled={isEditing}>
+              <Box
+                className={cx(S.ParametersAndCardsContainer, {
+                  // while editing, the scroll area around this box scrolls it
+                  [S.shouldMakeDashboardHeaderStickyAfterScrolling]:
+                    !isFullscreen && !isEditing && hasDockedSidebar,
+                  [S.notEmpty]: !isEmpty && !isEditing,
+                })}
+                id={DASHBOARD_PDF_EXPORT_ROOT_ID}
+                data-element-id="dashboard-parameters-and-cards"
+                data-testid="dashboard-parameters-and-cards"
               >
-                <Dashboard.Grid />
-              </FullWidthContainer>
-            </Box>
+                <DashboardParameterPanel />
+                <FullWidthContainer
+                  className={S.CardsContainer}
+                  data-element-id="dashboard-cards-container"
+                >
+                  <Dashboard.Grid />
+                </FullWidthContainer>
+              </Box>
+            </CanvasScrollArea>
 
             {!hasFullHeightSidebar && <DashboardSidebars />}
           </Flex>
@@ -166,6 +169,29 @@ const DashboardDefaultView = ({ className }: { className?: string }) => {
     </Flex>
   );
 };
+
+/**
+ * PROTOTYPE: while the dashboard is edited, its canvas scrolls in a scroll area, for the
+ * scrollbar that the side panels have too.
+ */
+function CanvasScrollArea({
+  isEnabled,
+  children,
+}: {
+  isEnabled: boolean;
+  children: ReactNode;
+}) {
+  return isEnabled ? (
+    <ScrollArea
+      className={S.CanvasScrollArea}
+      classNames={{ viewport: S.CanvasViewport }}
+    >
+      {children}
+    </ScrollArea>
+  ) : (
+    <>{children}</>
+  );
+}
 
 /**
  * PROTOTYPE: the header and the cards. In the card builder they are a column with the side panel to

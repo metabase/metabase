@@ -14,7 +14,7 @@ import { Box, Icon } from "metabase/ui";
 import { getIconForVisualizationType } from "metabase/viz-core";
 
 import S from "./QuestionDrag.module.css";
-import { type DraggedQuestion, getDraggedQuestion } from "./types";
+import { type DraggedItem, getDraggedItem } from "./types";
 
 const DRAG_ACTIVATION_DISTANCE_PX = 5;
 
@@ -26,29 +26,29 @@ const collisionDetection: CollisionDetection = (args) =>
   pointerWithin(args).sort((a, b) => getCollisionRank(b) - getCollisionRank(a));
 
 /**
- * PROTOTYPE: lets questions from the "Add" side panel be dragged onto
+ * PROTOTYPE: lets questions and measures from the "Add" side panel be dragged onto
  * the dashboard grid and its cards. It holds both, so they share one drag.
  * The grid handles the drop (see QuestionGridDropZone).
  */
 export function QuestionDndProvider({ children }: { children: ReactNode }) {
   const sensors = useDndSensors({ distance: DRAG_ACTIVATION_DISTANCE_PX });
-  const [question, setQuestion] = useState<DraggedQuestion | null>(null);
+  const [item, setItem] = useState<DraggedItem | null>(null);
 
   return (
     <DndContext
       sensors={sensors}
       collisionDetection={collisionDetection}
       onDragStart={({ active }: DragStartEvent) =>
-        setQuestion(getDraggedQuestion(active.data.current))
+        setItem(getDraggedItem(active.data.current))
       }
-      onDragEnd={() => setQuestion(null)}
-      onDragCancel={() => setQuestion(null)}
+      onDragEnd={() => setItem(null)}
+      onDragCancel={() => setItem(null)}
     >
       {children}
       {/* in the body, so the sidebar's clipping doesn't cut the preview off */}
       {createPortal(
         <DragOverlay dropAnimation={null}>
-          {question && <DragPreview question={question} />}
+          {item && <DragPreview item={item} />}
         </DragOverlay>,
         document.body,
       )}
@@ -56,20 +56,24 @@ export function QuestionDndProvider({ children }: { children: ReactNode }) {
   );
 }
 
-function DragPreview({ question }: { question: DraggedQuestion }) {
-  const iconName = question.isMetric
-    ? "metric"
-    : getIconForVisualizationType(question.display).name;
+function DragPreview({ item }: { item: DraggedItem }) {
+  // a measure has only a new icon; a question has the app's, or the new one for it
+  const iconName =
+    item.kind === "measure"
+      ? null
+      : item.isMetric
+        ? "metric"
+        : getIconForVisualizationType(item.display).name;
+  const prototypeIconName =
+    iconName == null ? "measure" : getPrototypeIconName(iconName);
   // the list item itself, lifted
-  const prototypeIconName = getPrototypeIconName(iconName);
   return (
     <Box className={S.dragPreviewItem}>
-      {prototypeIconName ? (
-        <PrototypeIcon name={prototypeIconName} />
-      ) : (
+      {prototypeIconName && <PrototypeIcon name={prototypeIconName} />}
+      {!prototypeIconName && iconName && (
         <Icon name={iconName} c="text-secondary" />
       )}
-      <span className={S.dragPreviewLabel}>{question.name}</span>
+      <span className={S.dragPreviewLabel}>{item.name}</span>
       <Icon name="grabber" className={S.grabber} />
     </Box>
   );

@@ -183,7 +183,9 @@ export function GridLayout<T extends { id: number | null }>(
     // Once `localLayout` is set, use it instead of the prop layout.
     // The prop layout includes all cards (visible and hidden), causing
     // incorrect y/height calculations. `localLayout` only includes visible cards.
+    // 0 for a grid with no cards: `Math.max()` of nothing is -Infinity
     let lowestLayoutCellPoint = Math.max(
+      0,
       ...(localLayout ?? layout).map((l) => l.y + l.h),
     );
     if (isEditing) {

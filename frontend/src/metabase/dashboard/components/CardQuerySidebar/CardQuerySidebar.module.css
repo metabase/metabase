@@ -1,6 +1,6 @@
 /*
  * PROTOTYPE: the side panel that builds a dashboard card's query.
- * Figma: "Replace the visualizer", nodes 63:5004 (pick data), 63:5043 (wells) and 64:6448 (display).
+ * Figma: "Replace the visualizer", nodes 151:18466 (the panel) and 64:6448 (display).
  */
 
 /* The panel: a fixed-width column on the right of the dashboard */
@@ -14,7 +14,7 @@
   background-color: var(--mb-color-background_surface-primary);
 }
 
-/* Wider while a series' query is open in the notebook, which needs the room */
+/* Wider while a new query is written in the notebook, which needs the room */
 .Sidebar.isWide {
   width: 36rem;
 }
@@ -24,18 +24,26 @@
   padding: 0 var(--mantine-spacing-lg) var(--mantine-spacing-lg);
 }
 
-/* The top bar: the title on the left, close on the right */
+/* The top bar: the title on the left, "…" and close on the right */
 .Header {
   flex: none;
   align-items: center;
   justify-content: space-between;
-  padding: var(--mantine-spacing-md) var(--mantine-spacing-lg);
+  padding: var(--mantine-spacing-lg);
 }
 
-/* The title ("New card") */
+/* The title ("Card") */
 .Title {
   font-size: var(--mantine-font-size-md);
   font-weight: bold;
+  line-height: 1rem;
+  color: var(--mb-color-text-primary);
+}
+
+/* "…" and close, in the top bar */
+.HeaderButton {
+  width: 2rem;
+  height: 2rem;
   color: var(--mb-color-text-primary);
 }
 

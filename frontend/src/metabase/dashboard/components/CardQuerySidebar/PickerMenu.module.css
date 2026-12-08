@@ -1,0 +1,71 @@
+/*
+ * PROTOTYPE: the searchable menu of the card panel.
+ * Figma: "Replace the visualizer", nodes 151:21685, 151:22225 and 151:23333.
+ */
+
+/* The search field on top of the menu, with a line under it */
+.Search {
+  display: block;
+  width: 100%;
+  padding: var(--mantine-spacing-md) var(--mantine-spacing-lg);
+  border: none;
+  border-bottom: 0.5px solid var(--mb-color-border-neutral-strong);
+  outline: none;
+  background: none;
+  font-family: inherit;
+  font-size: var(--mantine-font-size-md);
+  line-height: 1.22;
+  color: var(--mb-color-text-primary);
+
+  &::placeholder {
+    color: var(--mb-color-text-disabled);
+  }
+}
+
+/* A run of items; `gap` is the space between two items. A line separates two runs */
+.Section {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: var(--mantine-spacing-sm);
+
+  & + & {
+    border-top: 0.5px solid var(--mb-color-border-neutral-strong);
+  }
+}
+
+/* One thing to pick: its icon, then its name; `gap` is the space between them */
+.Item {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--mantine-spacing-sm);
+  height: 2rem;
+  padding: 0 var(--mantine-spacing-sm);
+  border-radius: var(--mantine-radius-xs);
+  font-size: var(--mantine-font-size-md);
+  line-height: 1.22;
+  color: var(--mb-color-text-primary);
+
+  /* The item under the pointer, and the one picked now */
+  &:hover,
+  &:focus-visible,
+  &[aria-selected="true"] {
+    background-color: var(--mb-color-background_surface-selected);
+  }
+}
+
+/* An item's name; a long one is cut with "…" */
+.ItemLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The message when the search finds nothing */
+.Empty {
+  padding: var(--mantine-spacing-md) var(--mantine-spacing-lg);
+  font-size: var(--mantine-font-size-md);
+  color: var(--mb-color-text-secondary);
+}

@@ -1,6 +1,8 @@
 import {
   type CardDisplayType,
   type CardId,
+  type MeasureId,
+  type TableId,
   isCardDisplayType,
 } from "metabase-types/api";
 
@@ -38,6 +40,40 @@ export function getDraggedQuestion(data: unknown): DraggedQuestion | null {
       }
     : null;
 }
+
+/** The data of a measure that is dragged from the "Add" side panel. */
+export type DraggedMeasure = {
+  kind: "measure";
+  measureId: MeasureId;
+  tableId: TableId;
+  name: string;
+};
+
+export function getDraggedMeasure(data: unknown): DraggedMeasure | null {
+  return typeof data === "object" &&
+    data != null &&
+    "kind" in data &&
+    data.kind === "measure" &&
+    "measureId" in data &&
+    typeof data.measureId === "number" &&
+    "tableId" in data &&
+    typeof data.tableId === "number" &&
+    "name" in data &&
+    typeof data.name === "string"
+    ? {
+        kind: "measure",
+        measureId: data.measureId,
+        tableId: data.tableId,
+        name: data.name,
+      }
+    : null;
+}
+
+/** What can be dragged from the "Add" side panel */
+export type DraggedItem = DraggedQuestion | DraggedMeasure;
+
+export const getDraggedItem = (data: unknown): DraggedItem | null =>
+  getDraggedQuestion(data) ?? getDraggedMeasure(data);
 
 /** The data of a card's drop target */
 export type DashCardDropData = { kind: "dashcard"; dashcardId: number };

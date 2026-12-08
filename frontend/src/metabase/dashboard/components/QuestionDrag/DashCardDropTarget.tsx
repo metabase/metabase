@@ -6,7 +6,7 @@ import type { CardId, DashCardId } from "metabase-types/api";
 import {
   type DashCardDropData,
   getDashCardDropId,
-  getDraggedQuestion,
+  getDraggedItem,
 } from "./types";
 
 // The cards that can take the question that is dragged now, by dashcard id
@@ -36,11 +36,13 @@ export function useDashCardQuestionDrop({
     data,
     disabled: !isEnabled,
   });
-  const draggedQuestion = getDraggedQuestion(active?.data.current);
+  const draggedItem = getDraggedItem(active?.data.current);
+  // a measure isn't a question of the card: it is always something to add
   const canTake =
     isEnabled &&
-    draggedQuestion != null &&
-    !usedCardIds.includes(draggedQuestion.cardId);
+    draggedItem != null &&
+    (draggedItem.kind === "measure" ||
+      !usedCardIds.includes(draggedItem.cardId));
   const canCombine = isOver && canTake;
 
   useEffect(() => {
@@ -53,7 +55,7 @@ export function useDashCardQuestionDrop({
 
   return {
     setNodeRef,
-    isDimmed: draggedQuestion != null && !canTake,
+    isDimmed: draggedItem != null && !canTake,
     isDropTarget: canCombine,
   };
 }

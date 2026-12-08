@@ -8,15 +8,20 @@ import {
   type BuiltSeries,
   EMPTY_DRAFT,
   addBreakout,
+  addMetricSeries,
+  addQuestionSeries,
   addSeries,
   getBreakoutLabel,
   getColumnName,
+  getColumnsOfType,
+  getGroupingChoices,
   getGroupingColumns,
   getSeriesLabel,
   getSeriesQuestion,
   getUnmatchedBreakouts,
   getValueChoices,
   hasTimeBreakout,
+  removeSeries,
   setBreakoutColumn,
   setView,
 } from "./card-draft";
@@ -127,14 +132,110 @@ describe("card draft", () => {
     });
   });
 
-  it("names a grouping that isn't a date after its column", () => {
-    const draft = addBreakout(
+  it.each([
+    { columnName: "Quantity", label: "Number" },
+    { columnName: "Product → Category", label: "Category" },
+    { columnName: "User → State", label: "State" },
+    { columnName: "Product ID", label: "Product ID" },
+  ])(
+    "names a grouping by $columnName after the kind of its column: $label",
+    ({ columnName, label }) => {
+      const draft = addBreakout(
+        addSeries(EMPTY_DRAFT, orders),
+        orders,
+        findColumn(orders, columnName),
+      );
+      expect(getBreakoutLabel(draft, draft.breakouts[0])).toBe(label);
+      expect(hasTimeBreakout(draft)).toBe(false);
+    },
+  );
+
+  it("offers a grouping only the columns of its kind", () => {
+    const names = getColumnsOfType(people, "time").map((column) =>
+      getColumnName(people.base, column),
+    );
+    expect(names).toEqual(expect.arrayContaining(["Created At", "Birth Date"]));
+    expect(names).not.toContain("State");
+  });
+
+  it("matches a column joined from another table by its own name", () => {
+    const twoSeries = addSeries(addSeries(EMPTY_DRAFT, orders), people);
+    const draft = addBreakout(twoSeries, people, findColumn(people, "State"));
+    const column = draft.breakouts[0].columns[orders.id];
+
+    expect(column == null ? null : getColumnName(orders.base, column)).toBe(
+      "User → State",
+    );
+  });
+
+  it("lists the columns of every series once to start a grouping from", () => {
+    const draft = addSeries(addSeries(EMPTY_DRAFT, orders), people);
+    const labels = getGroupingChoices(draft).map((choice) => choice.label);
+
+    expect(labels.filter((label) => label === "Created At")).toHaveLength(1);
+    expect(labels).toEqual(expect.arrayContaining(["Total", "Birth Date"]));
+    expect(new Set(labels).size).toBe(labels.length);
+  });
+
+  it("merges the groupings of an added question into the card's by kind", () => {
+    const card = addBreakout(
       addSeries(EMPTY_DRAFT, orders),
       orders,
-      findColumn(orders, "Quantity"),
+      findColumn(orders, "Created At"),
     );
-    expect(getBreakoutLabel(draft, draft.breakouts[0])).toBe("Quantity");
-    expect(hasTimeBreakout(draft)).toBe(false);
+    const draft = addQuestionSeries(
+      card,
+      [people],
+      [findColumn(people, "Birth Date"), findColumn(people, "State")],
+    );
+    const getNames = (series: BuiltSeries) =>
+      draft.breakouts.map((breakout) => {
+        const column = breakout.columns[series.id];
+        return column == null ? null : getColumnName(series.base, column);
+      });
+
+    expect(draft.series).toEqual([orders, people]);
+    expect(
+      draft.breakouts.map((breakout) => getBreakoutLabel(draft, breakout)),
+    ).toEqual(["Time", "State"]);
+    // the question's own date column, not the one of the same name as the card's
+    expect(getNames(people)).toEqual(["Birth Date", "State"]);
+    expect(getNames(orders)).toEqual(["Created At", "User → State"]);
+  });
+
+  it("groups the first metric on a card as the metric is by default, and later ones as the card is", () => {
+    const createdAt = {
+      column: findColumn(orders, "Created At"),
+      unit: "week" as const,
+    };
+    const first = addMetricSeries(EMPTY_DRAFT, orders, createdAt);
+    expect(first.breakouts.map((b) => getBreakoutLabel(first, b))).toEqual([
+      "Time",
+    ]);
+    expect(first.view.unit).toBe("week");
+
+    expect(addMetricSeries(EMPTY_DRAFT, orders, null).breakouts).toHaveLength(
+      0,
+    );
+
+    const ungrouped = addSeries(EMPTY_DRAFT, orders);
+    const second = addMetricSeries(ungrouped, people, {
+      column: findColumn(people, "Created At"),
+      unit: undefined,
+    });
+    expect(second.series).toHaveLength(2);
+    expect(second.breakouts).toHaveLength(0);
+  });
+
+  it("drops a grouping when the only series that used it is removed", () => {
+    const twoSeries = addSeries(addSeries(EMPTY_DRAFT, orders), people);
+    const draft = addBreakout(
+      twoSeries,
+      orders,
+      findColumn(orders, "Product ID"),
+    );
+    expect(getUnmatchedBreakouts(people, draft.breakouts)).toHaveLength(1);
+    expect(removeSeries(draft, orders.id).breakouts).toEqual([]);
   });
 
   it("leaves a series off the chart when a grouping has no column for it", () => {

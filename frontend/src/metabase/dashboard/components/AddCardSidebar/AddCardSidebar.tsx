@@ -43,7 +43,7 @@ export function AddCardSidebar() {
           {canCreateQueries && (
             <Button
               rightSection={<Icon name="add" />}
-              // a new card whose query is built here, in the notebook
+              // a new card whose query is written here, in the notebook
               onClick={() => dispatch(addEmptyCard({ isNewQuery: true }))}
             >{t`New`}</Button>
           )}
