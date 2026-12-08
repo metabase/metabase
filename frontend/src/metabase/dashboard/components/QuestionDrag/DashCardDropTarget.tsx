@@ -18,7 +18,8 @@ export const canCombineWithDashCard = (dashcardId: DashCardId) =>
 /**
  * PROTOTYPE: makes a card a drop target for questions from the "Add" side
  * panel. The card takes any question it doesn't have yet, as a series. Cards
- * that can't take the dragged question are dimmed for the whole drag.
+ * that can't take the dragged question are dimmed for the whole drag. The one
+ * under the pointer that can take it has `isDropTarget`.
  */
 export function useDashCardQuestionDrop({
   dashcardId,
@@ -55,6 +56,8 @@ export function useDashCardQuestionDrop({
 
   return {
     setNodeRef,
+    /** Something from the "Add" side panel is being dragged, over this card or not */
+    isDragging: draggedItem != null,
     isDimmed: draggedItem != null && !canTake,
     isDropTarget: canCombine,
   };

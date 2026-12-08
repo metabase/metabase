@@ -119,6 +119,15 @@
     0 0 0 3px var(--mb-color-core-brand);
 }
 
+/* PROTOTYPE: while something is dragged from the side panel, a card under the
+   pointer doesn't show its buttons: the drag is not a hover */
+.isDraggedOver .DashCardActionsPanel,
+.isDraggedOver:hover .DashCardActionsPanel,
+.isDraggedOver:focus-within .DashCardActionsPanel {
+  opacity: 0;
+  pointer-events: none;
+}
+
 /* PROTOTYPE: in "Card builder", a card that can't take the item being dragged
    from the side panel */
 .isDimmed {

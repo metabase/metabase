@@ -83,6 +83,39 @@
   }
 }
 
+/* A button that opens a menu and names what is picked in it: the name, then a chevron */
+.BuilderToolbarButton.isSelect {
+  gap: var(--mantine-spacing-xs);
+  width: auto;
+  padding: 0 var(--mantine-spacing-sm) 0 var(--mantine-spacing-md);
+  font-size: var(--mantine-font-size-sm);
+  font-weight: 700;
+  line-height: 1.22;
+  white-space: nowrap;
+  color: var(--mb-color-text-primary-inverse);
+}
+
+/* The chevron of such a button, drawn as a mask of the icon file */
+.BuilderToolbarSelectIcon {
+  flex: none;
+  width: 0.75rem;
+  height: 0.75rem;
+  background-color: var(--mb-color-icon-secondary-inverse);
+  mask-repeat: no-repeat;
+  mask-position: center;
+  mask-size: contain;
+}
+
+/* An icon of the app, not from the new icon files: it takes the text color */
+.BuilderToolbarAppIcon {
+  color: var(--mb-color-text-primary-inverse);
+}
+
+/* In a menu of the toolbar, the item picked now */
+.MenuItemSelected {
+  background-color: var(--mb-color-background_surface-selected);
+}
+
 /* the icon files are dark, and the toolbar needs them white */
 .BuilderToolbarIcon {
   filter: brightness(0) invert(1);

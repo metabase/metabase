@@ -1,7 +1,14 @@
 import cx from "classnames";
-import { type ReactNode, useEffect, useMemo } from "react";
+import {
+  type MouseEvent,
+  type ReactNode,
+  useEffect,
+  useMemo,
+  useRef,
+} from "react";
 
 import DashboardS from "metabase/css/dashboard.module.css";
+import { openAddQuestionSidebar } from "metabase/dashboard/actions";
 import { DashboardHeader } from "metabase/dashboard/components/DashboardHeader";
 import { SIDEBAR_NAME } from "metabase/dashboard/constants";
 import { useDashboardContext } from "metabase/dashboard/context";
@@ -9,7 +16,7 @@ import { getIsHeaderVisible } from "metabase/dashboard/selectors";
 import { useDashboardTimelines } from "metabase/dashboard/timeline-events";
 import { isEmbeddingSdk } from "metabase/embedding-sdk/config";
 import EmbedFrameS from "metabase/embedding/theme.module.css";
-import { useSelector } from "metabase/redux";
+import { useDispatch, useSelector } from "metabase/redux";
 import { FullWidthContainer } from "metabase/styled-components/layout/FullWidthContainer";
 import { Box, Flex, ScrollArea } from "metabase/ui";
 import { DASHBOARD_PDF_EXPORT_ROOT_ID } from "metabase/visualizations/lib/save-dashboard-pdf";
@@ -138,7 +145,10 @@ const DashboardDefaultView = ({ className }: { className?: string }) => {
               [S.isEmbeddingSdk]: isEmbeddingSdk(),
             })}
           >
-            <CanvasScrollArea isEnabled={isEditing}>
+            <CanvasScrollArea
+              isEnabled={isEditing}
+              hasSelectedCard={sidebar.name === SIDEBAR_NAME.cardQuery}
+            >
               <Box
                 className={cx(S.ParametersAndCardsContainer, {
                   // while editing, the scroll area around this box scrolls it
@@ -170,21 +180,45 @@ const DashboardDefaultView = ({ className }: { className?: string }) => {
   );
 };
 
+const DASHCARD_SELECTOR = '[data-testid="dashcard"]';
+
 /**
  * PROTOTYPE: while the dashboard is edited, its canvas scrolls in a scroll area, for the
  * scrollbar that the side panels have too.
  */
 function CanvasScrollArea({
   isEnabled,
+  hasSelectedCard,
   children,
 }: {
   isEnabled: boolean;
+  /** The card panel is open on a card */
+  hasSelectedCard: boolean;
   children: ReactNode;
 }) {
+  const dispatch = useDispatch();
+  // A drag that starts on a card and ends on the canvas, e.g. a resize, also ends in a click on
+  // the canvas. Only a click that starts on the canvas too deselects.
+  const didPressCanvasRef = useRef(false);
+  const isOnCanvas = (event: MouseEvent<HTMLElement>) =>
+    event.target instanceof Element &&
+    // a menu opened from a card isn't in the canvas, but its clicks come here too
+    event.currentTarget.contains(event.target) &&
+    event.target.closest(DASHCARD_SELECTOR) == null;
+
   return isEnabled ? (
     <ScrollArea
       className={S.CanvasScrollArea}
       classNames={{ viewport: S.CanvasViewport }}
+      onMouseDown={(event) => {
+        didPressCanvasRef.current = isOnCanvas(event);
+      }}
+      // a click on the canvas, outside the cards, deselects the card: "Add" replaces its panel
+      onClick={(event) => {
+        if (hasSelectedCard && didPressCanvasRef.current && isOnCanvas(event)) {
+          dispatch(openAddQuestionSidebar());
+        }
+      }}
     >
       {children}
     </ScrollArea>

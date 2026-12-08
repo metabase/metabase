@@ -421,6 +421,7 @@ function DashCardInner({
   // its series
   const {
     setNodeRef: setQuestionDropRef,
+    isDragging: isDraggingFromPanel,
     isDimmed,
     isDropTarget,
   } = useDashCardQuestionDrop({
@@ -465,6 +466,7 @@ function DashCardInner({
               [S.isBuilderCard]: isEditingDashboardLayout,
               [S.isBuildingQuery]: isBuildingQuery || isDropTarget,
               [S.isDimmed]: isDimmed,
+              [S.isDraggedOver]: isDraggingFromPanel,
             },
             className,
           )}

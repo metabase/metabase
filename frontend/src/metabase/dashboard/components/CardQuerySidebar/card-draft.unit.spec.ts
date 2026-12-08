@@ -120,7 +120,7 @@ describe("card draft", () => {
     const twoSeries = addSeries(addSeries(EMPTY_DRAFT, orders), people);
     const draft = setView(
       addBreakout(twoSeries, orders, findColumn(orders, "Created At")),
-      { unit: "week", range: "past-30-days" },
+      { unit: "week", range: "previous-30-days" },
     );
 
     [orders, people].forEach((series) => {

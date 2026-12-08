@@ -77,6 +77,10 @@ export function BuilderToolbar({ children, onMouseDown }: Props) {
     }
     const handleMouseMove = (event: globalThis.MouseEvent) => {
       const toolbar = refs.floating.current;
+      // a menu of the toolbar is open: the pointer leaves the card to reach it
+      if (toolbar?.querySelector('[aria-expanded="true"]') != null) {
+        return;
+      }
       const point = { x: event.clientX, y: event.clientY };
       const isOnCard = isInRect(point, card.getBoundingClientRect());
       const isOnToolbarOrGap =

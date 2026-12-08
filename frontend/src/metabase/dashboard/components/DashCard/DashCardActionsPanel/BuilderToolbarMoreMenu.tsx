@@ -1,0 +1,165 @@
+import { t } from "ttag";
+
+import { supportsInlineParameters } from "metabase/dashboard/utils";
+import type { NewParameterOpts } from "metabase/parameters/utils/dashboards";
+import { Icon, Menu, UnstyledButton } from "metabase/ui";
+import * as Urls from "metabase/urls";
+import {
+  isQuestionDashCard,
+  isVirtualDashCard,
+} from "metabase/utils/dashboard";
+import { getVisualizationRaw } from "metabase/viz-core";
+import type Question from "metabase-lib/v1/Question";
+import type { DashCardSeries, DashboardCard } from "metabase-types/api";
+
+import {
+  getDashboardParameterSections,
+  getDefaultOptionForParameterSectionMap,
+} from "../../../utils/dashboard-options";
+import type { CardDraft } from "../../CardQuerySidebar/card-draft";
+import { getSavedAggregationId } from "../../CardQuerySidebar/summary/utils";
+import { useCardDraft } from "../../CardQuerySidebar/use-card-draft";
+import { canEditQuestion } from "../DashCardMenu/utils";
+
+import S from "./DashCardActionsPanel.module.css";
+
+type GoToLink = { label: string; url: string };
+
+/**
+ * Where the one saved thing on the card lives: its metric, measure or question. `null` for a
+ * card that mixes several, and for one with nothing saved, like a count of a table's rows.
+ */
+function getGoToLink(draft: CardDraft): GoToLink | null {
+  const [series] = draft.series;
+  if (series == null || draft.series.length > 1) {
+    return null;
+  }
+  if (series.kind === "linked") {
+    return { label: t`Go to question`, url: Urls.card(series.card) };
+  }
+  const { base, value } = series;
+  if (value?.type === "metric") {
+    const metricId = getSavedAggregationId(base, value.metric);
+    return metricId == null
+      ? null
+      : { label: t`Go to metric home page`, url: Urls.metricAbout(metricId) };
+  }
+  if (value?.type === "measure") {
+    const measureId = getSavedAggregationId(base, value.measure);
+    return measureId == null
+      ? null
+      : { label: t`Go to measure`, url: Urls.exploreMeasure(measureId) };
+  }
+  return null;
+}
+
+interface Props {
+  series: DashCardSeries;
+  dashcard: DashboardCard;
+  question: Question | null;
+  onAddClickBehavior: () => void;
+  onAddParameter: (options: NewParameterOpts) => void;
+}
+
+/**
+ * PROTOTYPE: the "…" menu of the card's toolbar, with the actions that have no button of their own.
+ * Figma: "Replace the visualizer", node 156:24942.
+ */
+export function BuilderToolbarMoreMenu({
+  series,
+  dashcard,
+  question,
+  onAddClickBehavior,
+  onAddParameter,
+}: Props) {
+  const draft = useCardDraft(dashcard);
+  const goToLink = getGoToLink(draft);
+
+  // the same rules as the buttons of the panel this toolbar replaces
+  const canAddClickBehavior =
+    !isVirtualDashCard(dashcard) &&
+    getVisualizationRaw(series)?.disableClickBehavior !== true;
+  const canAddFilter =
+    supportsInlineParameters(dashcard) &&
+    isQuestionDashCard(dashcard) &&
+    question != null &&
+    canEditQuestion(question);
+  const hasActions = canAddClickBehavior || canAddFilter;
+
+  if (!hasActions && goToLink == null) {
+    return null;
+  }
+
+  return (
+    <Menu position="bottom-end">
+      <Menu.Target>
+        <UnstyledButton
+          className={S.BuilderToolbarButton}
+          aria-label={t`More actions`}
+        >
+          <Icon name="ellipsis" className={S.BuilderToolbarAppIcon} />
+        </UnstyledButton>
+      </Menu.Target>
+      <Menu.Dropdown miw="13rem">
+        {canAddClickBehavior && (
+          <Menu.Item
+            leftSection={<Icon name="click" />}
+            onClick={onAddClickBehavior}
+          >{t`Add click behavior`}</Menu.Item>
+        )}
+        {canAddFilter && <AddFilterSubMenu onAdd={onAddParameter} />}
+        {hasActions && goToLink != null && <Menu.Divider />}
+        {goToLink != null && (
+          <Menu.Item
+            component="a"
+            href={goToLink.url}
+            target="_blank"
+            rel="noreferrer"
+            leftSection={<Icon name="external" />}
+          >
+            {goToLink.label}
+          </Menu.Item>
+        )}
+      </Menu.Dropdown>
+    </Menu>
+  );
+}
+
+/** "Add a filter", which opens the kinds of filter to pick from. */
+function AddFilterSubMenu({
+  onAdd,
+}: {
+  onAdd: (options: NewParameterOpts) => void;
+}) {
+  const defaultOptions = getDefaultOptionForParameterSectionMap();
+  return (
+    <Menu.Sub>
+      <Menu.Sub.Target>
+        <Menu.Sub.Item
+          leftSection={<Icon name="filter" />}
+        >{t`Add a filter`}</Menu.Sub.Item>
+      </Menu.Sub.Target>
+      <Menu.Sub.Dropdown>
+        {getDashboardParameterSections().map((section) => {
+          const option = defaultOptions[section.id];
+          return (
+            option != null && (
+              <Menu.Item
+                key={section.id}
+                onClick={() =>
+                  onAdd({
+                    name: option.combinedName || option.name,
+                    type: option.type,
+                    sectionId: option.sectionId,
+                  })
+                }
+              >
+                {section.name}
+              </Menu.Item>
+            )
+          );
+        })}
+      </Menu.Sub.Dropdown>
+    </Menu.Sub>
+  );
+}

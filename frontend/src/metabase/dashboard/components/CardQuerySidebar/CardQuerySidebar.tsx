@@ -1,8 +1,7 @@
 import cx from "classnames";
-import { useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { t } from "ttag";
 
-import { useQuestionFromCardBuilder } from "metabase/metadata-store";
 import { useDispatch, useSelector } from "metabase/redux";
 import {
   ActionIcon,
@@ -18,6 +17,7 @@ import { isQuestionDashCard } from "metabase/utils/dashboard";
 import { isCartesianChart } from "metabase/viz-core";
 import type { DashboardCard, QuestionDashboardCard } from "metabase-types/api";
 
+import { openAddQuestionSidebar } from "../../actions/ui";
 import { useDashboardContext } from "../../context";
 import { getDashCardById } from "../../selectors";
 import { useDashboardMode } from "../DashboardMode";
@@ -26,10 +26,9 @@ import { CardDataEditor } from "./CardDataEditor";
 import S from "./CardQuerySidebar.module.css";
 import { DisplayTab, type StyleSection, isStyleSection } from "./DisplayTab";
 import { SeriesQueryEditor } from "./SeriesQueryEditor";
-import { LINKED_CARD_IDS_SETTING, applyCardDraft } from "./actions";
-import { type CardDraft, EMPTY_DRAFT } from "./card-draft";
-import { useRememberedCardDraft } from "./card-drafts";
-import { restoreCardDraft } from "./restore-session";
+import { applyCardDraft } from "./actions";
+import type { CardDraft } from "./card-draft";
+import { useCardDraft } from "./use-card-draft";
 
 /**
  * PROTOTYPE: builds a dashboard card without leaving the dashboard. What the panel shows follows
@@ -44,7 +43,16 @@ export function CardQuerySidebar() {
     dashcardId == null ? undefined : getDashCardById(state, dashcardId),
   );
 
-  if (dashcard == null) {
+  // a card that was removed has nothing to show: "Add" takes the panel's place
+  const dispatch = useDispatch();
+  const isGone = dashcard == null || dashcard.isRemoved === true;
+  useEffect(() => {
+    if (isGone) {
+      dispatch(openAddQuestionSidebar());
+    }
+  }, [isGone, dispatch]);
+
+  if (dashcard == null || isGone) {
     return null;
   }
 
@@ -58,28 +66,6 @@ export function CardQuerySidebar() {
       onClose={closeSidebar}
     />
   );
-}
-
-/**
- * The card's series and groupings: the ones edited in this session or, e.g. after a reload, read
- * back from the questions on the card; again once their tables' fields have loaded.
- */
-function useCardDraft(dashcard: DashboardCard): CardDraft {
-  const buildQuestion = useQuestionFromCardBuilder();
-  const rememberedDraft = useRememberedCardDraft(dashcard.id);
-  const restoredDraft = useMemo(() => {
-    if (!isQuestionDashCard(dashcard)) {
-      return EMPTY_DRAFT;
-    }
-    const linkedCardIds =
-      dashcard.visualization_settings?.[LINKED_CARD_IDS_SETTING];
-    return restoreCardDraft(
-      [dashcard.card, ...(dashcard.series ?? [])],
-      Array.isArray(linkedCardIds) ? linkedCardIds : [],
-      buildQuestion,
-    );
-  }, [buildQuestion, dashcard]);
-  return rememberedDraft ?? restoredDraft;
 }
 
 function CardPanel({

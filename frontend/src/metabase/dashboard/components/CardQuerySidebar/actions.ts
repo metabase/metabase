@@ -473,7 +473,7 @@ export const addCardSeries =
 
 /**
  * Adds a question, a metric or a measure, dragged from the side panel onto a card, to that card
- * as a series, and opens the panel on the card.
+ * as a series. The "Add" panel stays open and the card isn't selected, so more can be dragged.
  */
 export const addDroppedCardSeries =
   ({
@@ -490,7 +490,6 @@ export const addDroppedCardSeries =
     if (dashcard == null || !isQuestionDashCard(dashcard)) {
       return;
     }
-    dispatch(editCardQuery(dashcardId));
     const linkedCardIds =
       dashcard.visualization_settings?.[LINKED_CARD_IDS_SETTING];
     const draft =

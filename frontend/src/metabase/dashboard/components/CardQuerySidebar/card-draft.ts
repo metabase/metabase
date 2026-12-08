@@ -73,15 +73,27 @@ export type BreakoutDraft = {
   columns: Record<string, Lib.ColumnMetadata | null>;
 };
 
-export const TIME_UNITS = ["day", "week", "month", "quarter", "year"] as const;
+export const TIME_UNITS = [
+  "minute",
+  "hour",
+  "day",
+  "week",
+  "month",
+  "quarter",
+  "year",
+] as const;
 export type TimeUnit = (typeof TIME_UNITS)[number];
 
 export const TIME_RANGES = [
   "all",
-  "past-30-days",
-  "past-3-months",
-  "past-12-months",
-  "this-year",
+  "today",
+  "yesterday",
+  "previous-week",
+  "previous-7-days",
+  "previous-30-days",
+  "previous-month",
+  "previous-3-months",
+  "previous-12-months",
 ] as const;
 export type TimeRange = (typeof TIME_RANGES)[number];
 
@@ -510,13 +522,17 @@ function getTimeColumn(breakouts: BreakoutDraft[], series: BuiltSeries) {
 
 const RANGE_FILTERS: Record<
   Exclude<TimeRange, "all">,
-  { value: number; unit: "day" | "month" | "year" }
+  { value: number; unit: "day" | "week" | "month" }
 > = {
-  "past-30-days": { value: -30, unit: "day" },
-  "past-3-months": { value: -3, unit: "month" },
-  "past-12-months": { value: -12, unit: "month" },
-  // 0 stands for the current one: "this year"
-  "this-year": { value: 0, unit: "year" },
+  // 0 stands for the current one
+  today: { value: 0, unit: "day" },
+  yesterday: { value: -1, unit: "day" },
+  "previous-week": { value: -1, unit: "week" },
+  "previous-7-days": { value: -7, unit: "day" },
+  "previous-30-days": { value: -30, unit: "day" },
+  "previous-month": { value: -1, unit: "month" },
+  "previous-3-months": { value: -3, unit: "month" },
+  "previous-12-months": { value: -12, unit: "month" },
 };
 
 /**
