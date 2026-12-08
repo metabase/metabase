@@ -140,18 +140,27 @@
 
 (deftest channel-usage-info-dashboard-subscriptions-test
   (mt/with-temp [:model/Channel      {chn :id}          (assoc default-test-channel :name (mt/random-name))
+                 :model/Channel      {unused :id}       (assoc default-test-channel :name (mt/random-name))
                  :model/Dashboard    {dashboard :id}    {:name "Bird sightings"}
                  :model/Dashboard    {trashed :id}      {:name "Old bird sightings" :archived true}
                  :model/Pulse        {subscription :id} {:name "Daily sightings" :dashboard_id dashboard}
+                 :model/Pulse        {disabled :id}     {:name "Paused sightings" :dashboard_id dashboard}
                  :model/Pulse        {in-trash :id}     {:name "Old daily sightings" :dashboard_id trashed}
                  :model/Pulse        {legacy-alert :id} {:name "Toucan alert" :alert_condition "rows"}
                  :model/PulseChannel _                  {:pulse_id subscription :channel_id chn :channel_type "http"}
+                 :model/PulseChannel _                  {:pulse_id subscription :channel_id chn :channel_type "http"}
+                 :model/PulseChannel _                  {:pulse_id disabled :channel_id chn :channel_type "http"
+                                                         :enabled  false}
                  :model/PulseChannel _                  {:pulse_id in-trash :channel_id chn :channel_type "http"}
                  :model/PulseChannel _                  {:pulse_id legacy-alert :channel_id chn :channel_type "http"}]
-    (testing (str "counts only the subscriptions of dashboards that are not in the Trash, not the Pulses of alerts "
-                  "that the migration to notifications left in place")
-      (is (= 1 (:dashboard_subscriptions
-                (mt/user-http-request :crowberto :get 200 (format "channel/%d/usage-info" chn))))))))
+    (let [subscriptions (fn [channel-id]
+                          (:dashboard_subscriptions
+                           (mt/user-http-request :crowberto :get 200 (format "channel/%d/usage-info" channel-id))))]
+      (testing (str "counts each subscription once, and only an enabled one of a dashboard that is not in the Trash, "
+                    "not the Pulses of alerts that the migration to notifications left in place")
+        (is (= 1 (subscriptions chn))))
+      (testing "a channel that no subscription sends to has 0"
+        (is (= 0 (subscriptions unused)))))))
 
 (deftest channel-is-not-changed-in-worktree-test
   (when config/ee-available?
