@@ -595,3 +595,19 @@
                               (get (frequencies topics) :event/group-membership-delete)))))]
         (is (= 1 (published 2)))
         (is (= (published 2) (published 6)))))))
+
+(deftest pause-all-api-keys-leaves-the-scim-key-alone-test
+  (with-scim-setup!
+    (mt/with-model-cleanup [:model/ApiKey :model/User]
+      (mt/user-http-request :crowberto :post 200 "api-key" {:group_id (:id (perms-group/all-users))
+                                                            :name     (str (random-uuid))})
+      (is (pos? (:paused (mt/user-http-request :crowberto :post 200 "api-key/pause-all"))))
+      (testing "the SCIM key still authenticates on the SCIM endpoints"
+        (scim-client :get 200 "ee/scim/v2/Users")))))
+
+(deftest the-scim-key-cannot-be-paused-test
+  (with-scim-setup!
+    (let [scim-id (:id (t2/select-one :model/ApiKey :scope :scim))]
+      (mt/user-http-request :crowberto :put 404 (format "api-key/%s/pause" scim-id))
+      (testing "the SCIM key still authenticates on the SCIM endpoints"
+        (scim-client :get 200 "ee/scim/v2/Users")))))

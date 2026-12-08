@@ -43,6 +43,8 @@ export const testApiKeys: ApiKey[] = [
       common_name: "John Doe",
       id: 10,
     },
+    paused_at: null,
+    paused_by: null,
   },
   {
     name: "Production API Key",
@@ -59,6 +61,8 @@ export const testApiKeys: ApiKey[] = [
       common_name: "Jane Doe",
       id: 10,
     },
+    paused_at: null,
+    paused_by: null,
   },
 ];
 

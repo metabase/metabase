@@ -41,6 +41,8 @@ const testApiKeys: ApiKey[] = [
       common_name: "John Doe",
       id: 10,
     },
+    paused_at: null,
+    paused_by: null,
   },
   {
     name: "Production API Key",
@@ -57,6 +59,8 @@ const testApiKeys: ApiKey[] = [
       common_name: "Jane Doe",
       id: 11,
     },
+    paused_at: null,
+    paused_by: null,
   },
   {
     name: "Staging API Key",
@@ -73,8 +77,20 @@ const testApiKeys: ApiKey[] = [
       common_name: "Bobby Tables",
       id: 12,
     },
+    paused_at: null,
+    paused_by: null,
   },
 ];
+
+const [developmentKey, productionKey, stagingKey] = testApiKeys;
+
+const pausedProductionKey: ApiKey = {
+  ...productionKey,
+  paused_at: "2024-03-05T12:00:00Z",
+  paused_by: { id: 13, common_name: "Paula Pauser" },
+};
+
+const apiKeysWithPausedKey = [developmentKey, pausedProductionKey, stagingKey];
 
 interface SetupOpts {
   apiKeys?: ApiKey[];
@@ -85,7 +101,7 @@ async function setup({ apiKeys = testApiKeys }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 800, height: 600 });
   setupGroupsEndpoint(GROUPS);
   const store = setupStatefulApiKeyEndpoints({ apiKeys, groups: GROUPS });
-  renderWithProviders(<ManageApiKeys />);
+  renderWithProviders(<ManageApiKeys />, { withUndos: true });
   await waitForLoaderToBeRemoved();
   await waitFor(() => {
     expect(getListCalls()).toHaveLength(1);
@@ -192,6 +208,200 @@ describe("ManageApiKeys", () => {
       expect(within(row).getByText(group)).toBeInTheDocument();
       expect(within(row).getByText(key)).toBeInTheDocument();
       expect(within(row).getByText(modifier)).toBeInTheDocument();
+    },
+  );
+
+  it("should show a Paused badge on a paused key's row only, with when and by whom on hover", async () => {
+    await setup({ apiKeys: apiKeysWithPausedKey });
+    const table = screen.getByTestId("api-keys-table");
+    const pausedRow = await within(table).findByRole("row", {
+      name: /production api key/i,
+    });
+
+    await userEvent.hover(within(pausedRow).getByText("Paused"));
+
+    const tooltip = await screen.findByRole("tooltip");
+    expect(tooltip).toHaveTextContent("March 5, 2024");
+    expect(tooltip).toHaveTextContent("Paula Pauser");
+    expect(
+      within(
+        within(table).getByRole("row", { name: /development api key/i }),
+      ).queryByText("Paused"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("should pause an active API key without asking for confirmation", async () => {
+    await setup();
+    const PAUSE_URL = "path:/api/api-key/2/pause";
+    const table = screen.getByTestId("api-keys-table");
+
+    await openRowMenu(/production api key/i);
+    expect(
+      screen.queryByRole("menuitem", { name: /resume/i }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: /pause/i }),
+    );
+
+    await waitFor(() => {
+      expect(
+        fetchMock.callHistory.calls(PAUSE_URL, { method: "PUT" }),
+      ).toHaveLength(1);
+    });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(
+      await within(
+        within(table).getByRole("row", { name: /production api key/i }),
+      ).findByText("Paused"),
+    ).toBeInTheDocument();
+    expect(getListCalls()).toHaveLength(2);
+    expect(
+      within(
+        within(table).getByRole("row", { name: /development api key/i }),
+      ).queryByText("Paused"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("should resume a paused API key", async () => {
+    await setup({ apiKeys: apiKeysWithPausedKey });
+    const RESUME_URL = "path:/api/api-key/2/resume";
+    const table = screen.getByTestId("api-keys-table");
+
+    await openRowMenu(/production api key/i);
+    expect(
+      screen.queryByRole("menuitem", { name: /pause/i }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: /resume/i }),
+    );
+
+    await waitFor(() => {
+      expect(
+        fetchMock.callHistory.calls(RESUME_URL, { method: "PUT" }),
+      ).toHaveLength(1);
+    });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        within(
+          within(table).getByRole("row", { name: /production api key/i }),
+        ).queryByText("Paused"),
+      ).not.toBeInTheDocument();
+    });
+    expect(getListCalls()).toHaveLength(2);
+
+    await openRowMenu(/production api key/i);
+    expect(
+      await screen.findByRole("menuitem", { name: /pause/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("menuitem", { name: /resume/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("should keep edit, regenerate and delete available on a paused API key", async () => {
+    await setup({ apiKeys: apiKeysWithPausedKey });
+
+    await openRowMenu(/production api key/i);
+    expect(
+      await screen.findByRole("menuitem", { name: /delete/i }),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("menuitem", { name: /edit/i }));
+
+    expect(await screen.findByText("Edit API key")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Regenerate API key" }),
+    ).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
+  });
+
+  it("should enable Pause all when a key is active", async () => {
+    await setup({ apiKeys: apiKeysWithPausedKey });
+    expect(screen.getByRole("button", { name: "Pause all" })).toBeEnabled();
+  });
+
+  it.each([
+    { scenario: "every key is paused", apiKeys: [pausedProductionKey] },
+    { scenario: "there are no keys", apiKeys: [] },
+  ])("should disable Pause all when $scenario", async ({ apiKeys }) => {
+    await setup({ apiKeys });
+    expect(screen.getByRole("button", { name: "Pause all" })).toBeDisabled();
+  });
+
+  it("should say how many active keys Pause all will pause, and make no request on cancel", async () => {
+    await setup({ apiKeys: apiKeysWithPausedKey });
+
+    await userEvent.click(screen.getByRole("button", { name: "Pause all" }));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("This will pause 2 active API keys.");
+    expect(dialog).toHaveTextContent(
+      "Each paused key has to be resumed individually.",
+    );
+
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Cancel" }),
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+    expect(
+      fetchMock.callHistory.calls("path:/api/api-key/pause-all"),
+    ).toHaveLength(0);
+    expect(getListCalls()).toHaveLength(1);
+  });
+
+  it("should pause every active API key when Pause all is confirmed", async () => {
+    await setup({ apiKeys: apiKeysWithPausedKey });
+    const table = screen.getByTestId("api-keys-table");
+
+    await userEvent.click(screen.getByRole("button", { name: "Pause all" }));
+    await userEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: "Pause all",
+      }),
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+    expect(
+      fetchMock.callHistory.calls("path:/api/api-key/pause-all", {
+        method: "POST",
+      }),
+    ).toHaveLength(1);
+    await waitFor(() => {
+      expect(within(table).getAllByText("Paused")).toHaveLength(3);
+    });
+    expect(getListCalls()).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Pause all" })).toBeDisabled();
+  });
+
+  it.each([
+    {
+      apiKeys: apiKeysWithPausedKey,
+      message: "Paused 2 API keys",
+    },
+    {
+      apiKeys: [developmentKey, pausedProductionKey],
+      message: "Paused 1 API key",
+    },
+  ])(
+    "should report '$message' after Pause all is confirmed",
+    async ({ apiKeys, message }) => {
+      await setup({ apiKeys });
+
+      await userEvent.click(screen.getByRole("button", { name: "Pause all" }));
+      await userEvent.click(
+        within(await screen.findByRole("dialog")).getByRole("button", {
+          name: "Pause all",
+        }),
+      );
+
+      expect(
+        await within(screen.getByTestId("undo-list")).findByText(message),
+      ).toBeInTheDocument();
     },
   );
 

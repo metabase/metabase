@@ -985,6 +985,8 @@ describe("admin > people", () => {
       created_at: "2026-01-01T00:00:00Z",
       updated_at: "2026-01-01T00:00:00Z",
       updated_by: { id: ADMIN_USER_ID, common_name: ADMIN_NAME },
+      paused_at: null,
+      paused_by: null,
     };
 
     async function openGroupActions(groupId: number) {

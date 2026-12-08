@@ -36,6 +36,10 @@ const maskKey = (unmaskedKey: string) => `${unmaskedKey.slice(0, 7)}****`;
  * so the UI only shows a change after the request that makes it. Unknown ids
  * get a 404, and a name that is already taken gets the backend's 400.
  *
+ * Pausing a key records a fixed instant and "Bobby Tables" as the pauser, and
+ * leaves an already paused key as it is. Resuming clears both. Pause-all
+ * pauses every active key and answers with how many that was.
+ *
  * Every created or regenerated key gets the next `mb_<n>…` unmasked key, so
  * tests can tell the keys apart. Returns the store for assertions.
  */
@@ -90,6 +94,8 @@ export function setupStatefulApiKeyEndpoints({
       created_at: "2024-01-01T00:00:00Z",
       updated_at: "2024-01-01T00:00:00Z",
       updated_by: { id: 1, common_name: "Bobby Tables" },
+      paused_at: null,
+      paused_by: null,
     };
     store.apiKeys = [...store.apiKeys, apiKey];
     return { ...apiKey, unmasked_key: unmaskedKey };
@@ -111,6 +117,46 @@ export function setupStatefulApiKeyEndpoints({
       masked_key: maskedKey,
       prefix: unmaskedKey.slice(0, 7),
     };
+  });
+
+  const replaceKey = (updated: ApiKey) => {
+    store.apiKeys = store.apiKeys.map((key) =>
+      key.id === updated.id ? updated : key,
+    );
+    return updated;
+  };
+
+  const pause = (apiKey: ApiKey): ApiKey => ({
+    ...apiKey,
+    paused_at: "2024-01-02T00:00:00Z",
+    paused_by: { id: 1, common_name: "Bobby Tables" },
+  });
+
+  fetchMock.post("path:/api/api-key/pause-all", () => {
+    const activeKeys = store.apiKeys.filter((key) => !key.paused_at);
+    store.apiKeys = store.apiKeys.map((key) =>
+      key.paused_at ? key : pause(key),
+    );
+    return { paused: activeKeys.length };
+  });
+
+  fetchMock.put("express:/api/api-key/:id/pause", (call) => {
+    const apiKey = findKey(call);
+    if (!apiKey) {
+      return 404;
+    }
+    if (apiKey.paused_at) {
+      return apiKey;
+    }
+    return replaceKey(pause(apiKey));
+  });
+
+  fetchMock.put("express:/api/api-key/:id/resume", (call) => {
+    const apiKey = findKey(call);
+    if (!apiKey) {
+      return 404;
+    }
+    return replaceKey({ ...apiKey, paused_at: null, paused_by: null });
   });
 
   fetchMock.put("express:/api/api-key/:id", (call) => {

@@ -22,8 +22,32 @@
       (:scope row) (assoc :scope (:scope row)))))
 
 (defn update-topic
-  "The topic to store for the update `event` of an API Key, which is its regeneration when the update changes its prefix."
+  "The topic to store for the update `event` of an API Key: none for a pause or a resume, which record their own rows,
+  and its regeneration when the update changes its prefix."
   [event]
-  (if (u.events/changed? event :key_prefix)
-    :api-key-regenerate
-    :api-key-update))
+  (cond
+    (u.events/changed? event :paused_at)  nil
+    (u.events/changed? event :key_prefix) :api-key-regenerate
+    :else                                 :api-key-update))
+
+(defn- pause-changed?
+  [{:keys [previous-object] :as event}]
+  (and (some? previous-object)
+       (u.events/changed? event :paused_at)))
+
+(defn paused?
+  "Whether `event` pauses an API Key."
+  [{:keys [object] :as event}]
+  (and (pause-changed? event)
+       (some? (:paused_at object))))
+
+(defn resumed?
+  "Whether `event` resumes an API Key."
+  [{:keys [object] :as event}]
+  (and (pause-changed? event)
+       (nil? (:paused_at object))))
+
+(defn moment-details
+  "Audit details for pause or resume `events`: each key's name."
+  [events]
+  (mapv (fn [{:keys [object]}] {:name (:name object)}) events))

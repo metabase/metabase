@@ -6257,3 +6257,42 @@
                                         :updated_at [:now]}))
           (migrate!)
           (is (= (not off?) (t2/exists? :setting :key "remote-sync-auto-import"))))))))
+
+(deftest api-key-pause-columns-test
+  (testing "qhe4o6 to qjuqmn: api_key.paused_at and api_key.paused_by_id, nulled when the user is deleted"
+    (impl/test-migrations ["qhe4o6" "qjuqmn"] [migrate!]
+      (let [user!   (fn [email]
+                      (t2/insert-returning-pk! :core_user {:first_name    "Api"
+                                                           :last_name     "Key"
+                                                           :email         email
+                                                           :date_joined   [:now]
+                                                           :password      "password"
+                                                           :password_salt "salt"
+                                                           :entity_id     (u/generate-nano-id)}))
+            key-user (user! "api-key-pause-key@test.com")
+            pauser   (user! "api-key-pause-admin@test.com")
+            key-id   (t2/insert-returning-pk! :api_key {:user_id       key-user
+                                                        :key           (apply str (repeat 60 "k"))
+                                                        :key_prefix    "mb_test"
+                                                        :name          "Paused key"
+                                                        :creator_id    pauser
+                                                        :updated_by_id pauser
+                                                        :created_at    [:now]
+                                                        :updated_at    [:now]})
+            api-key #(t2/select-one :api_key :id key-id)]
+        (is (not (contains? (api-key) :paused_at)))
+        (migrate!)
+        (testing "an existing key is active"
+          (is (=? {:paused_at nil :paused_by_id nil} (api-key))))
+        (testing "deleting the user who paused a key nulls paused_by_id"
+          (t2/update! :api_key :id key-id {:paused_at     [:now]
+                                           :paused_by_id  pauser
+                                           :creator_id    key-user
+                                           :updated_by_id key-user})
+          (t2/delete! :core_user :id pauser)
+          (is (=? {:paused_at some? :paused_by_id nil} (api-key))))
+        (testing "rolling back drops both columns and keeps the key"
+          (migrate! :down 64)
+          (is (=? {:name "Paused key"} (api-key)))
+          (is (not (contains? (api-key) :paused_at)))
+          (is (not (contains? (api-key) :paused_by_id))))))))
