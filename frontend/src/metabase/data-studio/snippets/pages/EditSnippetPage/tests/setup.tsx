@@ -23,7 +23,7 @@ import { EditSnippetPage } from "../EditSnippetPage";
 
 type SetupOps = {
   snippet?: Partial<NativeQuerySnippet>;
-  remoteSyncType?: EnterpriseSettings["remote-sync-type"];
+  remoteSyncType?: EnterpriseSettings["git-type"];
   enterprisePlugins?: ENTERPRISE_PLUGIN_NAME[];
   tokenFeatures?: Partial<TokenFeatures>;
 };
@@ -41,8 +41,8 @@ export const setup = async ({
   });
 
   const settings = mockSettings({
-    "remote-sync-type": remoteSyncType,
-    "remote-sync-enabled": !!remoteSyncType,
+    "git-type": remoteSyncType,
+    "git-enabled": !!remoteSyncType,
     "token-features": createMockTokenFeatures(tokenFeatures),
   });
   const state = createMockState({

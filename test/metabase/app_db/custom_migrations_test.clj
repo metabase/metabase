@@ -3157,3 +3157,108 @@
           (is (t2/exists? :data_app_group_assignment :data_app_id real-app :permission_group_id shared-group)))
         (testing "the shared permission group survives draft deletion"
           (is (t2/exists? :permissions_group :id shared-group)))))))
+
+(def ^:private remote-sync-and-git-setting-keys
+  ["remote-sync-url" "remote-sync-type" "remote-sync-branch" "remote-sync-token" "remote-sync-git-timeout-seconds"
+   "git-url" "git-type" "git-branch" "git-token" "git-timeout-seconds"])
+
+(defn- remote-sync-and-git-setting-rows
+  "The `[value value_with_aad]` of each setting row stored under a key in [[remote-sync-and-git-setting-keys]], by key."
+  []
+  (into {}
+        (map (fn [{:keys [key value value_with_aad]}] [key [value value_with_aad]]))
+        (t2/query {:select [:key :value :value_with_aad]
+                   :from   [:setting]
+                   :where  [:in :key remote-sync-and-git-setting-keys]})))
+
+(defn- encrypt-setting-value
+  [value setting-key]
+  (encryption/encrypt value {:aad (mdb.setting/setting-aad setting-key)}))
+
+(defn- decrypt-setting-value
+  [value-with-aad setting-key]
+  (encryption/decrypt value-with-aad {:aad (mdb.setting/setting-aad setting-key)}))
+
+(deftest rename-remote-sync-settings-to-git-test
+  (testing "tes70v : without an encryption key, the rows move to the git-* keys unchanged"
+    (encryption-test/with-secret-key nil
+      (impl/test-migrations "tes70v" [migrate!]
+        (t2/insert! :setting [{:key "remote-sync-url" :value "https://example.com/repo.git" :value_with_aad "https://example.com/repo.git"}
+                              {:key "remote-sync-git-timeout-seconds" :value "7" :value_with_aad "7"}
+                              {:key "remote-sync-branch" :value "main"}
+                              {:key "git-branch" :value "stale" :value_with_aad "stale"}])
+        (migrate!)
+        (is (= {"git-url"             ["https://example.com/repo.git" "https://example.com/repo.git"]
+                "git-timeout-seconds" ["7" "7"]
+                "git-branch"          ["main" nil]}
+               (remote-sync-and-git-setting-rows)))
+        (testing "and a rollback moves them back"
+          (migrate! :down 64)
+          (is (= {"remote-sync-url"                 ["https://example.com/repo.git" "https://example.com/repo.git"]
+                  "remote-sync-git-timeout-seconds" ["7" "7"]
+                  "remote-sync-branch"              ["main" nil]}
+                 (remote-sync-and-git-setting-rows))))))))
+
+(deftest rename-remote-sync-settings-to-git-reencrypts-test
+  (testing "tes70v : with an encryption key, value_with_aad is decrypted under the old key and encrypted under the new
+           one, and the legacy value moves as it is: ciphertext for a setting declared encrypted, plaintext otherwise"
+    (encryption-test/with-secret-key "remote-sync-rename-key-1234"
+      (impl/test-migrations "tes70v" [migrate!]
+        (let [encrypted-url   (encryption/encrypt "https://example.com/repo.git")
+              encrypted-token (encryption/encrypt "github_pat_example")]
+          (t2/insert! :setting [{:key            "remote-sync-url"
+                                 :value          encrypted-url
+                                 :value_with_aad (encrypt-setting-value "https://example.com/repo.git" "remote-sync-url")}
+                                {:key            "remote-sync-token"
+                                 :value          encrypted-token
+                                 :value_with_aad (encrypt-setting-value "github_pat_example" "remote-sync-token")}
+                                {:key            "remote-sync-type"
+                                 :value          "read-write"
+                                 :value_with_aad (encrypt-setting-value "read-write" "remote-sync-type")}])
+          (migrate!)
+          (let [{[url-value url-value-with-aad]     "git-url"
+                 [token-value token-value-with-aad] "git-token"
+                 [type-value type-value-with-aad]   "git-type"
+                 :as                                rows} (remote-sync-and-git-setting-rows)]
+            (is (= #{"git-url" "git-token" "git-type"} (set (keys rows))))
+            (is (= encrypted-url url-value))
+            (is (= "https://example.com/repo.git" (encryption/decrypt url-value)))
+            (is (= "https://example.com/repo.git" (decrypt-setting-value url-value-with-aad "git-url")))
+            (is (= encrypted-token token-value))
+            (is (= "github_pat_example" (encryption/decrypt token-value)))
+            (is (= "github_pat_example" (decrypt-setting-value token-value-with-aad "git-token")))
+            (is (= "read-write" type-value))
+            (is (= "read-write" (decrypt-setting-value type-value-with-aad "git-type"))))
+          (testing "and a rollback moves them back under the old keys"
+            (migrate! :down 64)
+            (let [{[url-value url-value-with-aad]     "remote-sync-url"
+                   [token-value token-value-with-aad] "remote-sync-token"
+                   [type-value type-value-with-aad]   "remote-sync-type"
+                   :as                                rows} (remote-sync-and-git-setting-rows)]
+              (is (= #{"remote-sync-url" "remote-sync-token" "remote-sync-type"} (set (keys rows))))
+              (is (= encrypted-url url-value))
+              (is (= "https://example.com/repo.git" (decrypt-setting-value url-value-with-aad "remote-sync-url")))
+              (is (= encrypted-token token-value))
+              (is (= "github_pat_example" (decrypt-setting-value token-value-with-aad "remote-sync-token")))
+              (is (= "read-write" type-value))
+              (is (= "read-write" (decrypt-setting-value type-value-with-aad "remote-sync-type"))))))))))
+
+(deftest rename-remote-sync-settings-to-git-keeps-plaintext-test
+  (testing "tes70v : with an encryption key, a plaintext value_with_aad stays plaintext"
+    (encryption-test/with-secret-key "remote-sync-rename-key-1234"
+      (impl/test-migrations "tes70v" [migrate!]
+        (t2/insert! :setting [{:key "remote-sync-branch" :value "feature/x" :value_with_aad "feature/x"}])
+        (migrate!)
+        (is (= {"git-branch" ["feature/x" "feature/x"]}
+               (remote-sync-and-git-setting-rows)))))))
+
+(deftest rename-remote-sync-settings-to-git-undecryptable-test
+  (testing "tes70v : with an encryption key, a value_with_aad that looks encrypted but does not decrypt under the old key
+           fails the migration and changes nothing"
+    (encryption-test/with-secret-key "remote-sync-rename-key-1234"
+      (impl/test-migrations "tes70v" [migrate!]
+        (let [moved-value-with-aad (encrypt-setting-value "secret" "llm-openai-api-key")]
+          (t2/insert! :setting [{:key "remote-sync-token" :value "" :value_with_aad moved-value-with-aad}])
+          (is (thrown? Exception (migrate!)))
+          (is (= {"remote-sync-token" ["" moved-value-with-aad]}
+                 (remote-sync-and-git-setting-rows))))))))

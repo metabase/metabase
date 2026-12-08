@@ -274,12 +274,12 @@ export type StashChangesResponse = {
 };
 
 export type UpdateRemoteSyncSettingsRequest = {
-  "remote-sync-url"?: string | null;
-  "remote-sync-token"?: string | null;
-  "remote-sync-type"?: RemoteSyncType | null;
-  "remote-sync-branch"?: string | null;
-  "remote-sync-auto-import"?: boolean | null;
-  "remote-sync-branch-read-only"?: boolean | null;
+  "git-url"?: string | null;
+  "git-token"?: string | null;
+  "git-type"?: RemoteSyncType | null;
+  "git-branch"?: string | null;
+  "git-auto-import"?: boolean | null;
+  "git-branch-read-only"?: boolean | null;
   collections?: Record<RegularCollectionId, boolean> | null;
 };
 
@@ -356,8 +356,8 @@ export type GetBranchesResponse = {
 };
 
 export type TestRemoteSyncConnectionRequest = {
-  "remote-sync-url"?: string | null;
-  "remote-sync-token"?: string | null;
+  "git-url"?: string | null;
+  "git-token"?: string | null;
 };
 
 export type TestRemoteSyncConnectionResponse = {

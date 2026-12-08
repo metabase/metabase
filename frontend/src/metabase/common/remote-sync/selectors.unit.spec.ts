@@ -31,10 +31,10 @@ function setup({ type, isBranchReadOnly, worktree }: SetupOpts) {
     currentUser: createMockUser({ is_superuser: true, worktree }),
     settings: mockSettings(
       createMockSettings({
-        "remote-sync-enabled": true,
-        "remote-sync-branch": "main",
-        "remote-sync-type": type,
-        "remote-sync-branch-read-only": isBranchReadOnly,
+        "git-enabled": true,
+        "git-branch": "main",
+        "git-type": type,
+        "git-branch-read-only": isBranchReadOnly,
       }),
     ),
   });

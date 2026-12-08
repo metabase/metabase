@@ -421,9 +421,9 @@ describe("MonitorLayout", () => {
     setup({
       settings: createMockSettings({
         "token-features": createMockTokenFeatures({ remote_sync: true }),
-        "remote-sync-enabled": true,
-        "remote-sync-branch": "feature-branch",
-        "remote-sync-type": "read-write",
+        "git-enabled": true,
+        "git-branch": "feature-branch",
+        "git-type": "read-write",
       }),
       withRemoteSyncPlugin: true,
     });

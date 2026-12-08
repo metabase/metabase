@@ -19,7 +19,7 @@
   is off."
   []
   (remote-sync.task/supersede-stale-tasks!)
-  (when (and (nil? (setting/get-raw-value :remote-sync-url))
+  (when (and (nil? (setting/get-raw-value :git-url))
              (collections/has-remote-synced-collection?))
     (log/info "Remote sync is off: no collection but the Library is synced any more")
     (collections/clear-remote-synced-collection!)))

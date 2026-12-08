@@ -2072,6 +2072,21 @@
     (testing "nil when neither is set"
       (is (nil? (setting/env-var-source :test-setting-with-deprecated-name))))))
 
+(deftest user-facing-info-names-deprecated-env-var-actually-set-test
+  (let [info #(select-keys (#'setting/user-facing-info (#'setting/resolve-setting :test-setting-with-deprecated-name))
+                           [:is_env_setting :env_name :default])]
+    (testing "a value from the deprecated env var is reported under the name of that variable"
+      (mt/with-temp-env-var-value! [mb-old-test-setting-name "LEGACY"]
+        (is (= {:is_env_setting true
+                :env_name       "MB_OLD_TEST_SETTING_NAME"
+                :default        "Using value of env var $MB_OLD_TEST_SETTING_NAME"}
+               (info)))))
+    (testing "with no env var set, the variable of the current name is reported"
+      (is (= {:is_env_setting false
+              :env_name       "MB_TEST_SETTING_WITH_DEPRECATED_NAME"
+              :default        nil}
+             (info))))))
+
 (deftest deprecated-name-empty-primary-blocks-fallback-test
   (mt/with-temp-env-var-value! [mb-test-setting-with-deprecated-name ""
                                 mb-old-test-setting-name             "LEGACY"]

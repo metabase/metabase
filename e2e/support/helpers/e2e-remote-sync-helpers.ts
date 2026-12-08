@@ -69,9 +69,9 @@ export function configureGit(
   collections?: Record<string, boolean>,
 ) {
   cy.request("PUT", "/api/ee/remote-sync/settings", {
-    "remote-sync-branch": "main",
-    "remote-sync-type": syncType,
-    "remote-sync-url": syncUrl,
+    "git-branch": "main",
+    "git-type": syncType,
+    "git-url": syncUrl,
     ...(collections && { collections }),
   });
 }

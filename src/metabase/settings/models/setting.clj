@@ -1676,17 +1676,19 @@
 
 (defn- user-facing-info
   [{:keys [default description], k :name, :as setting} & {:as options}]
-  (let [from-env? (set-via-env-var? setting)]
+  (let [[source-env-var] (env-var-source setting)
+        from-env?        (some? source-env-var)
+        env-name         (or source-env-var (env-var-name setting))]
     {:key            k
      :value          (try
                        (m/mapply user-facing-value setting options)
                        (catch Throwable e
                          (log/errorf "Error fetching value of Setting: %s" (ex-message e))))
      :is_env_setting from-env?
-     :env_name       (env-var-name setting)
+     :env_name       env-name
      :description    (str (description))
      :default        (if from-env?
-                       (tru "Using value of env var {0}" (str \$ (env-var-name setting)))
+                       (tru "Using value of env var {0}" (str \$ env-name))
                        default)}))
 
 (defn current-user-readable-visibilities

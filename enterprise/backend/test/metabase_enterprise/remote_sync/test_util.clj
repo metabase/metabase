@@ -75,9 +75,9 @@
   "Runs `body` with remote sync on, syncing with `main` of the repository of `url` in `sync-type` mode."
   [[url sync-type] & body]
   `(mt/with-additional-premium-features #{:remote-sync}
-     (mt/with-temporary-setting-values [~'remote-sync-url    ~url
-                                        ~'remote-sync-branch "main"
-                                        ~'remote-sync-type   ~sync-type]
+     (mt/with-temporary-setting-values [~'git-url    ~url
+                                        ~'git-branch "main"
+                                        ~'git-type   ~sync-type]
        ~@body)))
 
 (defn wait-for-task!

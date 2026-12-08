@@ -15,7 +15,7 @@ export function SetupMenuItem({
   onClick,
 }: RemoteSyncSetupMenuItemProps) {
   const isAdmin = useSelector(getUserIsAdmin);
-  const isEnabled = useSetting("remote-sync-enabled");
+  const isEnabled = useSetting("git-enabled");
 
   if (!isAdmin || isEnabled) {
     return null;

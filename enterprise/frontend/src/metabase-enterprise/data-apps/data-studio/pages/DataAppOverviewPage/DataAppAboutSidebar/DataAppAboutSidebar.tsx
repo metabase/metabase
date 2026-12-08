@@ -127,7 +127,7 @@ type DataAppRepositoryRowProps = {
 };
 
 function DataAppRepositoryRow({ repoUrl, slug }: DataAppRepositoryRowProps) {
-  const branch = useSetting("remote-sync-branch");
+  const branch = useSetting("git-branch");
 
   if (repoUrl === null) {
     return (

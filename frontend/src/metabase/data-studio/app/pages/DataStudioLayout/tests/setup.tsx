@@ -46,9 +46,9 @@ export const setup = ({
   transformsSetupComplete = false,
 }: SetupOpts = {}) => {
   const settings = createMockSettings({
-    "remote-sync-enabled": remoteSyncBranch != null,
-    "remote-sync-branch": remoteSyncBranch,
-    "remote-sync-type": "read-write",
+    "git-enabled": remoteSyncBranch != null,
+    "git-branch": remoteSyncBranch,
+    "git-type": "read-write",
     "transforms-enabled": transformsEnabled,
     "transforms-setup-complete": transformsSetupComplete,
     "token-features": createMockTokenFeatures(tokenFeatures),

@@ -346,7 +346,7 @@ async function setup({
         library: enterprisePlugins?.includes("library"),
         remote_sync: enterprisePlugins?.includes("remote_sync"),
       }),
-      "remote-sync-enabled": isRemoteSyncEnabled,
+      "git-enabled": isRemoteSyncEnabled,
       "show-google-sheets-integration": true,
       "active-users-count": activeUsersCount,
     }),
