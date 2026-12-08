@@ -10,6 +10,7 @@ import {
   Popover,
   Select,
   Text,
+  Tooltip,
   UnstyledButton,
 } from "metabase/ui";
 import type * as Lib from "metabase-lib";
@@ -56,8 +57,12 @@ type EditorProps = {
  */
 export function CardSeriesEditor({
   onAddSeries,
+  onEditQuery,
   ...props
-}: EditorProps & { onAddSeries: () => void }) {
+}: EditorProps & {
+  onAddSeries: () => void;
+  onEditQuery: (seriesId: string) => void;
+}) {
   const { draft, onChange } = props;
   return (
     <>
@@ -66,7 +71,7 @@ export function CardSeriesEditor({
           <Text className={S.SectionLabel}>{t`Series`}</Text>
           <AddButton label={t`Add series`} onClick={onAddSeries} />
         </Box>
-        <SeriesWell {...props} />
+        <SeriesWell {...props} onEditQuery={onEditQuery} />
       </Box>
       <Box className={S.Section}>
         <Box className={S.SectionHeader}>
@@ -120,7 +125,15 @@ function PillText({ title, subtitle }: { title: string; subtitle: string }) {
 }
 
 /** The series well: one pill per series. Also shown on top of "Add series". */
-export function SeriesWell({ draft, colors, onChange }: EditorProps) {
+export function SeriesWell({
+  draft,
+  colors,
+  onChange,
+  onEditQuery,
+}: EditorProps & {
+  /** Opens the series' query in the notebook; without it, the pills have no such action */
+  onEditQuery?: (seriesId: string) => void;
+}) {
   if (draft.series.length === 0) {
     return null;
   }
@@ -133,6 +146,7 @@ export function SeriesWell({ draft, colors, onChange }: EditorProps) {
           draft={draft}
           color={colors.get(series.cardId)}
           onChange={onChange}
+          onEditQuery={onEditQuery}
         />
       ))}
     </Box>
@@ -144,7 +158,21 @@ function getSeriesOrigin(series: SeriesDraft) {
   if (series.kind === "linked") {
     return t`Question`;
   }
-  return series.value?.type === "metric" ? t`Metric` : series.sourceName;
+  return series.value?.type === "metric"
+    ? t`Metric`
+    : series.value?.type === "measure"
+      ? t`Measure`
+      : series.sourceName;
+}
+
+/** Why the quick settings of a series (how it's summarized) can't be used */
+function getNoSettingsReason(series: SeriesDraft) {
+  if (series.kind === "linked") {
+    return t`A saved question keeps its own summary. Edit the query to change it.`;
+  }
+  return series.value?.type === "metric" || series.value?.type === "measure"
+    ? t`It's measured as its definition says`
+    : t`Edit the query to change how it's summarized`;
 }
 
 /** Only a count or a summarized column can be changed here: a metric is what it is. */
@@ -159,11 +187,13 @@ function SeriesPill({
   draft,
   color,
   onChange,
+  onEditQuery,
 }: {
   series: SeriesDraft;
   draft: CardDraft;
   color: string | undefined;
   onChange: (draft: CardDraft) => void;
+  onEditQuery?: (seriesId: string) => void;
 }) {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const label = getSeriesLabel(series);
@@ -177,6 +207,23 @@ function SeriesPill({
       <Dot color={color} />
       <PillText title={label} subtitle={getSeriesOrigin(series)} />
       <Box className={S.PillActions}>
+        {onEditQuery && (
+          <Tooltip
+            label={
+              series.kind === "linked"
+                ? t`Edit the query. The dashboard gets its own copy, and the saved question doesn't change.`
+                : t`Edit the query`
+            }
+          >
+            <ActionIcon
+              variant="subtle"
+              aria-label={t`Edit the query of ${label}`}
+              onClick={() => onEditQuery(series.id)}
+            >
+              <Icon name="notebook" />
+            </ActionIcon>
+          </Tooltip>
+        )}
         {hasSettings(series) && (
           <Popover
             opened={isSettingsOpen}
@@ -202,6 +249,18 @@ function SeriesPill({
               />
             </Popover.Dropdown>
           </Popover>
+        )}
+        {!hasSettings(series) && (
+          <Tooltip label={getNoSettingsReason(series)}>
+            <ActionIcon
+              variant="subtle"
+              aria-label={t`Settings of ${label}`}
+              aria-disabled
+              data-disabled
+            >
+              <Icon name="sliders" />
+            </ActionIcon>
+          </Tooltip>
         )}
         <ActionIcon
           variant="subtle"

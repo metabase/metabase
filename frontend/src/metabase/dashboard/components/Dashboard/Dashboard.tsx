@@ -13,7 +13,6 @@ import { useSelector } from "metabase/redux";
 import { FullWidthContainer } from "metabase/styled-components/layout/FullWidthContainer";
 import { Box, Flex } from "metabase/ui";
 import { DASHBOARD_PDF_EXPORT_ROOT_ID } from "metabase/visualizations/lib/save-dashboard-pdf";
-import { SIDEBAR_SLOT_ID as VISUALIZATION_EDITOR_SIDEBAR_SLOT_ID } from "metabase/visualizer/components/VisualizationEditor/SidebarEditor";
 import type { DashboardCard } from "metabase-types/api";
 
 import { DashboardArchivedEntityBanner } from "../DashboardArchivedEntityBanner";
@@ -22,11 +21,7 @@ import {
   ExportAsPdfButton,
   FullscreenToggle,
 } from "../DashboardHeader/buttons";
-import {
-  EDIT_BAR_SLOT_ID,
-  setDashboardMode,
-  useIsCardBuilder,
-} from "../DashboardMode";
+import { EDIT_BAR_SLOT_ID, setDashboardMode } from "../DashboardMode";
 import { DashboardParameterPanel } from "../DashboardParameterPanel";
 import { DashboardSidebars } from "../DashboardSidebars";
 import { DashboardTabs } from "../DashboardTabs";
@@ -54,11 +49,10 @@ const DashboardDefaultView = ({ className }: { className?: string }) => {
   useDashboardChartPaste();
   useDashboardTimelines();
 
-  // PROTOTYPE: the "Card builder" variant edits a dashboard in Build and Style
-  // modes. Editing always starts in "Build". Its side panel is next to the
-  // header and the cards, as tall as both.
-  const isCardBuilder = useIsCardBuilder();
-  const hasFullHeightSidebar = isCardBuilder && isEditing;
+  // PROTOTYPE: a dashboard is edited in Build and Style modes. Editing always
+  // starts in "Build". The side panel is next to the header and the cards, as
+  // tall as both.
+  const hasFullHeightSidebar = isEditing;
   useEffect(() => {
     if (!isEditing) {
       setDashboardMode("build");
@@ -110,7 +104,7 @@ const DashboardDefaultView = ({ className }: { className?: string }) => {
       {dashboard?.archived && <DashboardArchivedEntityBanner />}
 
       {/* PROTOTYPE: where the header renders the "You're editing this
-          dashboard" bar in "Card builder" */}
+          dashboard" bar in the card builder */}
       <Box id={EDIT_BAR_SLOT_ID} flex="none" />
 
       {/* PROTOTYPE: questions from the sidebar can be dragged onto the grid */}
@@ -163,12 +157,6 @@ const DashboardDefaultView = ({ className }: { className?: string }) => {
               </FullWidthContainer>
             </Box>
 
-            {/* PROTOTYPE: where the "Sidebar" version of the visualization
-                  editor docks, to the left of the "Add questions" sidebar */}
-            <Box
-              id={VISUALIZATION_EDITOR_SIDEBAR_SLOT_ID}
-              className={S.VisualizationEditorSidebarSlot}
-            />
             {!hasFullHeightSidebar && <DashboardSidebars />}
           </Flex>
         </MainArea>
@@ -180,7 +168,7 @@ const DashboardDefaultView = ({ className }: { className?: string }) => {
 };
 
 /**
- * PROTOTYPE: the header and the cards. In "Card builder" they are a column with the side panel to
+ * PROTOTYPE: the header and the cards. In the card builder they are a column with the side panel to
  * its right. Otherwise the two boxes around them take no part in the layout, which stays as it
  * was: the header, then the cards with the side panel.
  */

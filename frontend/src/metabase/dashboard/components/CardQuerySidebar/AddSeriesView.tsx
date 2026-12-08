@@ -6,6 +6,7 @@ import { useDebouncedValue } from "metabase/common/hooks/use-debounced-value";
 import { useDispatch } from "metabase/redux";
 import {
   Box,
+  Button,
   Center,
   Icon,
   Loader,
@@ -31,8 +32,11 @@ const SEARCH_DEBOUNCE_MS = 300;
 // out most tables. All of them fit in this one.
 const RESULT_LIMIT = 500;
 
+// in the order the list shows them: what is measured first, then what to
+// measure on, then the questions
 const MODELS = [
   "metric",
+  "measure",
   "table",
   "dataset",
   "card",
@@ -40,6 +44,7 @@ const MODELS = [
 
 const MODEL_ICONS: Record<(typeof MODELS)[number], IconName> = {
   metric: "metric",
+  measure: "ruler",
   table: "table",
   dataset: "model",
   card: "table2",
@@ -48,17 +53,37 @@ const MODEL_ICONS: Record<(typeof MODELS)[number], IconName> = {
 const isSeriesModel = (model: SearchModel): model is (typeof MODELS)[number] =>
   MODELS.some((seriesModel) => seriesModel === model);
 
-/** The heading a result is listed under: its database for a table, else where it's saved. */
+/** The heading a result is listed under: its kind, and its database for a table. */
 function getGroupName(item: SearchResult) {
-  if (item.model === "table") {
-    return item.database_name ?? t`Tables`;
+  switch (item.model) {
+    case "metric":
+      return t`Metrics`;
+    case "measure":
+      return t`Measures`;
+    case "table":
+      return item.database_name ?? t`Tables`;
+    case "dataset":
+      return t`Models`;
+    default:
+      return t`Questions`;
   }
-  return item.dashboard?.name ?? item.collection?.name ?? t`Our analytics`;
 }
 
+const getModelOrder = (item: SearchResult) => {
+  const index = MODELS.findIndex((model) => model === item.model);
+  return index < 0 ? MODELS.length : index;
+};
+
+/** The results by kind in the order of [[MODELS]], each kind sorted by name. */
 function groupResults(items: SearchResult[]) {
+  const sorted = [...items].sort(
+    (a, b) =>
+      getModelOrder(a) - getModelOrder(b) ||
+      (a.database_name ?? "").localeCompare(b.database_name ?? "") ||
+      a.name.localeCompare(b.name),
+  );
   const groups = new Map<string, SearchResult[]>();
-  items.forEach((item) => {
+  sorted.forEach((item) => {
     const name = getGroupName(item);
     groups.set(name, [...(groups.get(name) ?? []), item]);
   });
@@ -67,8 +92,8 @@ function groupResults(items: SearchResult[]) {
 
 /**
  * PROTOTYPE: the "Add series" state of the panel, the one entry point for a new series. It shows
- * the series the card has, then everything that can become one. A metric is added as it is, a
- * table or a model starts as a count of its rows, and a question is linked. Clicking adds
+ * the series the card has, then everything that can become one. A metric or a measure is added
+ * as it is, a table or a model starts as a count of its rows, and a question is linked. Clicking adds
  * straight away, so several can be added before "Done".
  */
 export function AddSeriesView({
@@ -76,11 +101,16 @@ export function AddSeriesView({
   draft,
   colors,
   onChange,
+  onEditQuery,
+  onNewQuery,
 }: {
   dashcardId: DashCardId;
   draft: CardDraft;
   colors: SeriesColors;
   onChange: (draft: CardDraft) => void;
+  onEditQuery: (seriesId: string) => void;
+  /** Starts a series from a new query in the notebook */
+  onNewQuery: () => void;
 }) {
   const dispatch = useDispatch();
   const [searchText, setSearchText] = useState("");
@@ -97,6 +127,17 @@ export function AddSeriesView({
     if (typeof item.id !== "number") {
       return;
     }
+    if (item.model === "measure") {
+      dispatch(
+        addCardSeries({
+          dashcardId,
+          draft,
+          sourceId: item.table_id,
+          measureId: item.id,
+        }),
+      );
+      return;
+    }
     const sourceId =
       item.model === "table" ? item.id : getQuestionVirtualTableId(item.id);
     dispatch(addCardSeries({ dashcardId, draft, sourceId }));
@@ -105,7 +146,17 @@ export function AddSeriesView({
   return (
     <Box className={S.Section}>
       <Text className={S.SectionLabel}>{t`Series`}</Text>
-      <SeriesWell draft={draft} colors={colors} onChange={onChange} />
+      <SeriesWell
+        draft={draft}
+        colors={colors}
+        onChange={onChange}
+        onEditQuery={onEditQuery}
+      />
+      <Button
+        variant="default"
+        leftSection={<Icon name="notebook" />}
+        onClick={onNewQuery}
+      >{t`New query`}</Button>
       <TextInput
         autoFocus
         aria-label={t`Add series`}

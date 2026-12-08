@@ -46,18 +46,70 @@ export function getSummaryBase(dataQuery: Lib.Query): SummaryBase {
   };
 }
 
-export function getItemKey(
-  { query, stageIndex }: SummaryBase,
-  item: Lib.ColumnMetadata | Lib.MetricMetadata,
-): string {
-  // `legacyRef` on master takes only a column: a metric throws there
-  if (Lib.isMetricMetadata(item)) {
-    return JSON.stringify([
-      "metric",
-      Lib.displayInfo(query, stageIndex, item).name,
-    ]);
+type SavedAggregationRef = { type: "metric" | "measure"; id: number };
+
+/** The metric or measure that an aggregation of the query refers to, read from its MBQL. */
+export function getAggregationRef(
+  query: Lib.Query,
+  stageIndex: number,
+  aggregationIndex: number,
+): SavedAggregationRef | null {
+  const jsQuery: unknown = Lib.toJsQuery(query);
+  const stages =
+    typeof jsQuery === "object" && jsQuery != null && "stages" in jsQuery
+      ? jsQuery.stages
+      : null;
+  const stage: unknown = Array.isArray(stages) ? stages.at(stageIndex) : null;
+  const aggregations =
+    typeof stage === "object" && stage != null && "aggregation" in stage
+      ? stage.aggregation
+      : null;
+  const clause: unknown = Array.isArray(aggregations)
+    ? aggregations[aggregationIndex]
+    : null;
+  if (!Array.isArray(clause)) {
+    return null;
   }
-  return JSON.stringify(Lib.legacyRef(query, stageIndex, item));
+  const type: unknown = clause[0];
+  const id: unknown = clause[2];
+  return (type === "metric" || type === "measure") && typeof id === "number"
+    ? { type, id }
+    : null;
+}
+
+const savedAggregationIds = new WeakMap<object, number | null>();
+
+/**
+ * The id of a metric or a measure. Their display info has no id, and two of them can have the
+ * same name, so the id is read from the clause they make.
+ */
+export function getSavedAggregationId(
+  { query, stageIndex }: SummaryBase,
+  item: Lib.MetricMetadata | Lib.MeasureMetadata,
+): number | null {
+  const cached = savedAggregationIds.get(item);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const aggregated = Lib.aggregate(query, stageIndex, item);
+  const index = Lib.aggregations(aggregated, stageIndex).length - 1;
+  const id = getAggregationRef(aggregated, stageIndex, index)?.id ?? null;
+  savedAggregationIds.set(item, id);
+  return id;
+}
+
+export function getItemKey(
+  base: SummaryBase,
+  item: Lib.ColumnMetadata | Lib.MetricMetadata | Lib.MeasureMetadata,
+): string {
+  // `legacyRef` on master takes only a column: a metric or a measure throws there
+  if (Lib.isMetricMetadata(item)) {
+    return JSON.stringify(["metric", getSavedAggregationId(base, item)]);
+  }
+  if (Lib.isMeasureMetadata(item)) {
+    return JSON.stringify(["measure", getSavedAggregationId(base, item)]);
+  }
+  return JSON.stringify(Lib.legacyRef(base.query, base.stageIndex, item));
 }
 
 export function getColumnLabel(
@@ -95,6 +147,17 @@ export function getColumnSections(
     name: Lib.displayInfo(query, stageIndex, group).displayName,
     columns: Lib.getColumnsFromColumnGroup(group),
   }));
+}
+
+export function getMeasureLabel(
+  { query, stageIndex }: SummaryBase,
+  measure: Lib.MeasureMetadata,
+): string {
+  return Lib.displayInfo(query, stageIndex, measure).displayName;
+}
+
+export function getAvailableMeasures(base: SummaryBase): Lib.MeasureMetadata[] {
+  return Lib.availableMeasures(base.query, base.stageIndex);
 }
 
 export function getAvailableMetrics(
@@ -204,6 +267,14 @@ function getAggregable(
       return (
         Lib.availableMetrics(base.query, base.stageIndex).find(
           (metric) => getItemKey(base, metric) === metricKey,
+        ) ?? null
+      );
+    }
+    case "measure": {
+      const measureKey = getItemKey(base, value.measure);
+      return (
+        getAvailableMeasures(base).find(
+          (measure) => getItemKey(base, measure) === measureKey,
         ) ?? null
       );
     }
@@ -335,6 +406,8 @@ function getFallbackValueLabel(base: SummaryBase, value: SummaryValue) {
       return getColumnLabel(base, value.column);
     case "metric":
       return getMetricLabel(base, value.metric);
+    case "measure":
+      return getMeasureLabel(base, value.measure);
     case "expression":
       return value.expression.name;
   }
@@ -561,6 +634,29 @@ export function addMetricValue(
   };
 }
 
+export function addMeasureValue(
+  base: SummaryBase,
+  definition: SummaryDefinition,
+  measure: Lib.MeasureMetadata,
+): SummaryDefinition {
+  const measureKey = getItemKey(base, measure);
+  const hasMeasure = definition.values.some(
+    (value) =>
+      value.type === "measure" &&
+      getItemKey(base, value.measure) === measureKey,
+  );
+  if (hasMeasure) {
+    return definition;
+  }
+  return {
+    ...definition,
+    values: [
+      ...definition.values,
+      { id: createItemId(), type: "measure", measure },
+    ],
+  };
+}
+
 export function addCountValue(
   definition: SummaryDefinition,
 ): SummaryDefinition {
@@ -630,7 +726,7 @@ export function getFormulaClause(
     return "expression" in dimension ? dimension.expression.clause : null;
   }
   const value = definition.values.find(({ id }) => id === itemId);
-  if (value == null || value.type === "metric") {
+  if (value == null || value.type === "metric" || value.type === "measure") {
     return null;
   }
   return value.type === "expression"

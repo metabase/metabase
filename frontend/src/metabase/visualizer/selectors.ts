@@ -153,8 +153,7 @@ const getVisualizerFlatRawSeries = createSelector(
     getVisualizerColumnValuesMapping,
   ],
   (display, settings, data, cards, columnValuesMapping): RawSeries => {
-    // While the visualizer starts, the display is set before the cards load
-    if (!display || cards.length === 0) {
+    if (!display) {
       return [];
     }
 

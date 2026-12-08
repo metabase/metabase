@@ -87,3 +87,9 @@
 .BuilderToolbarIcon {
   filter: brightness(0) invert(1);
 }
+
+/* An action that can't be used now; its tooltip says why */
+.BuilderToolbarButton[data-disabled] {
+  cursor: not-allowed;
+  opacity: 0.4;
+}

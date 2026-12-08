@@ -9,15 +9,10 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useDispatch } from "metabase/redux";
 import { Box } from "metabase/ui";
 import { GRID_MARGINS, GRID_WIDTH } from "metabase/utils/dashboard_grid";
-import {
-  EDITOR_SERIES_DROP_ID,
-  dropOnEditorSeries,
-} from "metabase/visualizer/components/VisualizationEditor/editor-series-drop";
 import { getRegisteredDefaultSize } from "metabase/viz-core";
-import type { CardDisplayType, DashCardId } from "metabase-types/api";
+import type { CardDisplayType } from "metabase-types/api";
 
 import { addDroppedCardSeries } from "../CardQuerySidebar/actions";
-import { useIsCardBuilder } from "../DashboardMode";
 
 import { canCombineWithDashCard } from "./DashCardDropTarget";
 import S from "./QuestionDrag.module.css";
@@ -122,7 +117,6 @@ export function QuestionGridDropZone({
   isEnabled,
   children,
   onAddCard,
-  onCombine,
 }: {
   width: number;
   rowHeight: number;
@@ -131,7 +125,6 @@ export function QuestionGridDropZone({
   isEnabled: boolean;
   children: ReactNode;
   onAddCard: (question: DraggedQuestion, cell: GridCell) => void;
-  onCombine: (question: DraggedQuestion, dashcardId: DashCardId) => void;
 }) {
   const { setNodeRef, node } = useDroppable({
     id: DASHBOARD_GRID_DROP_ID,
@@ -142,7 +135,6 @@ export function QuestionGridDropZone({
   >(null);
   const pointerRef = usePointer();
   const dispatch = useDispatch();
-  const isCardBuilder = useIsCardBuilder();
 
   const [marginX, marginY] = GRID_MARGINS.desktop;
   const cellWidth = (width - marginX * (GRID_WIDTH - 1)) / GRID_WIDTH;
@@ -209,28 +201,19 @@ export function QuestionGridDropZone({
     if (!question || !event.over) {
       return;
     }
-    if (event.over.id === EDITOR_SERIES_DROP_ID) {
-      dropOnEditorSeries(question.cardId);
-      return;
-    }
     const target = getDashCardDropData(event.over.data.current);
     // a card that can't take the question keeps it out
     if (target) {
       if (!canCombineWithDashCard(target.dashcardId)) {
         return;
       }
-      // PROTOTYPE: in "Card builder", the question becomes a series of the
-      // card, in the card's side panel
-      if (isCardBuilder) {
-        dispatch(
-          addDroppedCardSeries({
-            dashcardId: target.dashcardId,
-            cardId: question.cardId,
-          }),
-        );
-      } else {
-        onCombine(question, target.dashcardId);
-      }
+      // the question becomes a series of the card, in the card's side panel
+      dispatch(
+        addDroppedCardSeries({
+          dashcardId: target.dashcardId,
+          cardId: question.cardId,
+        }),
+      );
       return;
     }
     const pointer = pointerRef.current;

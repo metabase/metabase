@@ -10,15 +10,7 @@ export function MetricDimensionSelect({
   row,
   onChange,
 }: {
-  row: Pick<
-    DimensionPickerSidebarCategorySelectRow,
-    | "metricName"
-    | "occurrenceCount"
-    | "colors"
-    | "isExpressionToken"
-    | "value"
-    | "options"
-  >;
+  row: DimensionPickerSidebarCategorySelectRow;
   onChange: (dimensionId: string) => void;
 }) {
   const showOccurrenceCount =

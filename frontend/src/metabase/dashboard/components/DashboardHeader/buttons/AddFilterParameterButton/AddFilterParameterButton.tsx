@@ -7,8 +7,6 @@ import { useRegisterShortcut } from "metabase/palette/hooks/useRegisterShortcut"
 import type { NewParameterOpts } from "metabase/parameters/utils/dashboards";
 import { PrototypeIcon } from "metabase/prototype";
 
-import { useIsCardBuilder } from "../../../DashboardMode";
-
 export const AddFilterParameterButton = () => {
   const {
     isAddParameterPopoverOpen,
@@ -16,8 +14,6 @@ export const AddFilterParameterButton = () => {
     hideAddParameterPopover,
     showAddParameterPopover,
   } = useDashboardContext();
-  const isCardBuilder = useIsCardBuilder();
-
   const handleAddParameter = (options: NewParameterOpts) => {
     addParameter({ options });
   };
@@ -50,7 +46,7 @@ export const AddFilterParameterButton = () => {
         tooltipLabel={t`Add a filter or parameter`}
       >
         {/* PROTOTYPE: "Card builder" tries its own icons */}
-        {isCardBuilder ? <PrototypeIcon name="filter" /> : undefined}
+        <PrototypeIcon name="filter" />
       </ToolbarButton>
     </AddFilterParameterMenu>
   );

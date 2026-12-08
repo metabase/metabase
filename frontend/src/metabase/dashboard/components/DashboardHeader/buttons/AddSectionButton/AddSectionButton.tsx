@@ -9,15 +9,11 @@ import { PrototypeIcon } from "metabase/prototype";
 import { useDispatch } from "metabase/redux";
 import { Flex, Menu } from "metabase/ui";
 
-import { useIsCardBuilder } from "../../../DashboardMode";
-
 import AddSectionButtonS from "./AddSectionButton.module.css";
 
 export const AddSectionButton = () => {
   const { dashboard, selectedTabId } = useDashboardContext();
   const dispatch = useDispatch();
-  const isCardBuilder = useIsCardBuilder();
-
   const onAddSection = (sectionLayout: SectionLayout) => {
     if (dashboard) {
       dispatch(
@@ -38,7 +34,7 @@ export const AddSectionButton = () => {
           icon="section"
         >
           {/* PROTOTYPE: "Card builder" tries its own icons */}
-          {isCardBuilder ? <PrototypeIcon name="section" /> : undefined}
+          <PrototypeIcon name="section" />
         </ToolbarButton>
       </Menu.Target>
       <Menu.Dropdown miw="100px">

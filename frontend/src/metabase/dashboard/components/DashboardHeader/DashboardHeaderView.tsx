@@ -32,11 +32,7 @@ import { Box, Flex } from "metabase/ui";
 import type { Collection, Dashboard as IDashboard } from "metabase-types/api";
 
 import { FixedWidthContainer } from "../Dashboard/DashboardComponents";
-import {
-  EditToolbar,
-  useEditBarSlot,
-  useIsCardBuilder,
-} from "../DashboardMode";
+import { EditToolbar, useEditBarSlot } from "../DashboardMode";
 import { DashboardTabs } from "../DashboardTabs";
 import { DashboardTitle } from "../DashboardTitle";
 
@@ -65,9 +61,9 @@ export function DashboardHeaderView({
   const { titled } = useDashboardContext();
 
   const isEditing = useSelector(getIsEditing);
-  // PROTOTYPE: "Card builder" has its own toolbar in the header, and its side
-  // panel is next to the header, not below it
-  const isBuildingCards = useIsCardBuilder() && isEditing;
+  // PROTOTYPE: while editing, the header has the card builder's toolbar, and
+  // the side panel is next to the header, not below it
+  const isBuildingCards = isEditing;
   const editBarSlot = useEditBarSlot();
 
   const [showSubHeader, setShowSubHeader] = useState(true);

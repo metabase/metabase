@@ -14,6 +14,16 @@
   background-color: var(--mb-color-background_surface-primary);
 }
 
+/* Wider while a series' query is open in the notebook, which needs the room */
+.Sidebar.isWide {
+  width: 36rem;
+}
+
+/* The notebook in the panel: its own padding is made for a page */
+.QueryEditor > * {
+  padding: 0 var(--mantine-spacing-lg) var(--mantine-spacing-lg);
+}
+
 /* The top bar: the title on the left, close on the right */
 .Header {
   flex: none;

@@ -7,31 +7,26 @@ import { useListMeasuresQuery, useSearchQuery } from "metabase/api";
 import { useDebouncedValue } from "metabase/common/hooks/use-debounced-value";
 import { PrototypeIcon, getPrototypeIconName } from "metabase/prototype";
 import {
-  ActionIcon,
   Box,
   Card,
   Center,
   Ellipsified,
-  Flex,
   Icon,
   Input,
   Loader,
   Text,
   TextInput,
-  Tooltip,
   UnstyledButton,
 } from "metabase/ui";
-import {
-  type EditorSeriesStatus,
-  useOpenEditorSeries,
-} from "metabase/visualizer/components/VisualizationEditor/use-open-editor-series";
 import { getIconForVisualizationType } from "metabase/viz-core";
 import type {
   CardDisplayType,
   CardId,
   DashboardId,
   IconName,
+  MeasureId,
   SearchResult,
+  TableId,
 } from "metabase-types/api";
 
 import S from "./QuestionDrag.module.css";
@@ -55,6 +50,7 @@ type QuestionSection = {
 
 const METRICS_SECTION_KEY = "metrics";
 const MEASURES_SECTION_KEY = "measures";
+const MODELS_SECTION_KEY = "models";
 
 const byName = (a: { name: string }, b: { name: string }) =>
   a.name.localeCompare(b.name);
@@ -105,8 +101,8 @@ function getSections(results: SearchResult[]): QuestionSection[] {
  * The icon of a list item: one of the new icons that are being tried out in
  * "Card builder" when there is one for it, otherwise the app's icon.
  */
-function ItemIcon({ name, isNew }: { name: IconName; isNew: boolean }) {
-  const prototypeName = isNew ? getPrototypeIconName(name) : null;
+function ItemIcon({ name }: { name: IconName }) {
+  const prototypeName = getPrototypeIconName(name);
   return prototypeName ? (
     <PrototypeIcon className={S.itemIcon} name={prototypeName} />
   ) : (
@@ -115,21 +111,18 @@ function ItemIcon({ name, isNew }: { name: IconName; isNew: boolean }) {
 }
 
 /**
- * PROTOTYPE: the questions in the "Add questions" sidebar, in the style of the
- * field list of the Summarize sidebar. Drag a question onto the dashboard to
- * add a card, or onto a card to combine the two. A click adds a card.
+ * PROTOTYPE: the questions in the "Add" side panel, in the style of the field
+ * list of the Summarize sidebar. Drag a question onto the dashboard to add a
+ * card, or onto a card to add it as a series. A click adds a card.
  */
 export function DraggableQuestionList({
   dashboardId,
   onAdd,
-  onClose,
-  isFlat = false,
+  onAddMeasure,
 }: {
   dashboardId: DashboardId | undefined;
   onAdd: (cardId: CardId) => void;
-  onClose: () => void;
-  /** In a side panel that has its own title bar: no card around the list, and no title bar */
-  isFlat?: boolean;
+  onAddMeasure: (measure: { measureId: MeasureId; tableId: TableId }) => void;
 }) {
   const [searchText, setSearchText] = useState("");
   const debouncedSearch = useDebouncedValue(searchText, SEARCH_DEBOUNCE_MS);
@@ -155,30 +148,33 @@ export function DraggableQuestionList({
     [data, dashboardId],
   );
 
-  // In "Card builder" the metrics come first, in one section, then the
-  // measures, then the questions and models by where they are
+  // What to build from comes first: the metrics, then the measures, then the
+  // models. The saved questions come last, by where they are.
   const sections = useMemo(() => {
-    if (!isFlat) {
-      return getSections(results);
-    }
-    const metrics = results
-      .filter((result) => result.model === "metric")
-      .map(toItem)
-      .sort(byName);
-    const others = getSections(
-      results.filter((result) => result.model !== "metric"),
+    const ofModel = (model: string) =>
+      results
+        .filter((result) => result.model === model)
+        .map(toItem)
+        .sort(byName);
+    const metrics = ofModel("metric");
+    const models = ofModel("dataset");
+    const questions = getSections(
+      results.filter(
+        (result) => result.model !== "metric" && result.model !== "dataset",
+      ),
     );
-    return metrics.length > 0
-      ? [
-          { key: METRICS_SECTION_KEY, name: t`Metrics`, items: metrics },
-          ...others,
-        ]
-      : others;
-  }, [results, isFlat]);
+    return [
+      ...(metrics.length > 0
+        ? [{ key: METRICS_SECTION_KEY, name: t`Metrics`, items: metrics }]
+        : []),
+      ...(models.length > 0
+        ? [{ key: MODELS_SECTION_KEY, name: t`Models`, items: models }]
+        : []),
+      ...questions,
+    ];
+  }, [results]);
 
-  const { data: allMeasures } = useListMeasuresQuery(undefined, {
-    skip: !isFlat,
-  });
+  const { data: allMeasures } = useListMeasuresQuery();
   const measures = useMemo(() => {
     const needle = searchText.trim().toLowerCase();
     return (allMeasures ?? [])
@@ -191,24 +187,6 @@ export function DraggableQuestionList({
     hasMetrics && firstSection ? [firstSection] : [];
   const sectionsAfterMeasures = hasMetrics ? otherSections : sections;
   const isEmpty = sections.length === 0 && measures.length === 0;
-
-  // While a card's visualization editor is open, a click adds the question to
-  // that card's chart as a series, instead of adding a card.
-  const cardIds = useMemo(
-    () =>
-      sections.flatMap((section) => section.items.map((item) => item.cardId)),
-    [sections],
-  );
-  const editor = useOpenEditorSeries(cardIds);
-  const getItemStatus = (cardId: CardId): EditorSeriesStatus | undefined =>
-    editor.isOpen ? editor.getStatus(cardId) : undefined;
-  const handleItemClick = (cardId: CardId) => {
-    if (!editor.isOpen) {
-      onAdd(cardId);
-    } else if (editor.getStatus(cardId).state === "can-add") {
-      editor.addSeries(cardId);
-    }
-  };
 
   const toggleSection = (key: string) => {
     setCollapsedKeys((currentKeys) => {
@@ -234,9 +212,7 @@ export function DraggableQuestionList({
           key={item.cardId}
           item={item}
           searchText={searchText}
-          status={getItemStatus(item.cardId)}
-          hasNewIcons={isFlat}
-          onClick={handleItemClick}
+          onClick={onAdd}
         />
       ))}
     </CollapsibleSection>
@@ -244,41 +220,17 @@ export function DraggableQuestionList({
 
   return (
     <Card
-      className={cx(S.listCard, { [S.isFlat]: isFlat })}
-      radius={isFlat ? 0 : "lg"}
-      shadow={isFlat ? "none" : "xs_outline"}
-      p={isFlat ? 0 : "md"}
+      className={cx(S.listCard, S.isFlat)}
+      radius={0}
+      shadow="none"
+      p={0}
       data-testid="draggable-question-list"
     >
-      {/* the same top bar as the visualization editor's card */}
-      {!isFlat && (
-        <Flex className={S.listHeader}>
-          <Text className={S.listTitle}>
-            {/* with a card selected, a question is added to it as a series */}
-            {editor.isOpen ? t`Add series` : t`Add questions`}
-          </Text>
-          <ActionIcon
-            className={S.listClose}
-            variant="subtle"
-            aria-label={t`Close`}
-            onClick={onClose}
-          >
-            <Icon name="close" />
-          </ActionIcon>
-        </Flex>
-      )}
       <TextInput
         className={S.searchField}
-        classNames={
-          isFlat
-            ? undefined
-            : { input: S.searchInput, section: S.searchFieldSection }
-        }
-        variant={isFlat ? "default" : "unstyled"}
-        size={isFlat ? undefined : "md"}
-        placeholder={isFlat ? t`Metrics, measures, questions` : t`Search…`}
+        placeholder={t`Metrics, measures, questions`}
         aria-label={t`Search questions`}
-        leftSection={<Icon name="search" size={isFlat ? 12 : undefined} />}
+        leftSection={<Icon name="search" size={12} />}
         rightSectionPointerEvents="all"
         rightSection={
           searchText.length > 0 ? (
@@ -328,6 +280,12 @@ export function DraggableQuestionList({
                     key={measure.id}
                     name={measure.name}
                     searchText={searchText}
+                    onClick={() =>
+                      onAddMeasure({
+                        measureId: measure.id,
+                        tableId: measure.table_id,
+                      })
+                    }
                   />
                 ))}
               </CollapsibleSection>
@@ -379,19 +337,12 @@ function CollapsibleSection({
 function QuestionListItem({
   item,
   searchText,
-  status,
-  hasNewIcons,
   onClick,
 }: {
   item: QuestionItem;
   searchText: string;
-  /** If the question can be added to the chart in the open editor */
-  status: EditorSeriesStatus | undefined;
-  hasNewIcons: boolean;
   onClick: (cardId: CardId) => void;
 }) {
-  // a question that can't go into the open chart can't be picked or dragged
-  const isDisabled = status != null && status.state !== "can-add";
   const data: DraggedQuestion = {
     kind: "question",
     cardId: item.cardId,
@@ -402,59 +353,45 @@ function QuestionListItem({
   const { listeners, setNodeRef, isDragging } = useDraggable({
     id: `question:${item.cardId}`,
     data,
-    disabled: isDisabled,
   });
 
   return (
-    <Tooltip
-      label={status?.state === "blocked" ? status.reason : undefined}
-      disabled={status?.state !== "blocked"}
-      position="left"
-    >
-      <li>
-        <UnstyledButton
-          ref={setNodeRef}
-          className={cx(S.item, {
-            [S.isDragging]: isDragging,
-            [S.isDisabled]: isDisabled,
-          })}
-          aria-label={item.name}
-          aria-disabled={isDisabled}
-          {...listeners}
-          onClick={() => onClick(item.cardId)}
-        >
-          <ItemIcon name={item.icon} isNew={hasNewIcons} />
-          <MatchedLabel label={item.name} searchText={searchText} />
-          <Icon name="grabber" className={S.grabber} aria-hidden />
-        </UnstyledButton>
-      </li>
-    </Tooltip>
+    <li>
+      <UnstyledButton
+        ref={setNodeRef}
+        className={cx(S.item, { [S.isDragging]: isDragging })}
+        aria-label={item.name}
+        {...listeners}
+        onClick={() => onClick(item.cardId)}
+      >
+        <ItemIcon name={item.icon} />
+        <MatchedLabel label={item.name} searchText={searchText} />
+        <Icon name="grabber" className={S.grabber} aria-hidden />
+      </UnstyledButton>
+    </li>
   );
 }
 
 /**
- * PROTOTYPE: a measure isn't a question, so it can't become a card yet. It is
- * listed, and says so.
+ * PROTOTYPE: a measure isn't a question, so it can't be dragged onto a card
+ * yet. A click adds a new card that measures it.
  */
 function MeasureListItem({
   name,
   searchText,
+  onClick,
 }: {
   name: string;
   searchText: string;
+  onClick: () => void;
 }) {
   return (
-    <Tooltip
-      label={t`Measures can't be added to a dashboard yet`}
-      position="left"
-    >
-      <li>
-        <Flex className={cx(S.item, S.isUnavailable)} aria-disabled>
-          <PrototypeIcon className={S.itemIcon} name="measure" />
-          <MatchedLabel label={name} searchText={searchText} />
-        </Flex>
-      </li>
-    </Tooltip>
+    <li>
+      <UnstyledButton className={S.item} aria-label={name} onClick={onClick}>
+        <PrototypeIcon className={S.itemIcon} name="measure" />
+        <MatchedLabel label={name} searchText={searchText} />
+      </UnstyledButton>
+    </li>
   );
 }
 

@@ -16,15 +16,19 @@ import type {
 } from "./summary/types";
 import {
   addCountValue,
+  addMeasureValue,
   addMetricValue,
   buildSummaryQuery,
   changeValueOperator,
   dropOnWell,
+  getAvailableMeasures,
   getAvailableMetrics,
   getColumnOperatorOptions,
   getItemKey,
   getItemLabels,
+  getMeasureLabel,
   getMetricLabel,
+  getSavedAggregationId,
 } from "./summary/utils";
 
 /*
@@ -46,6 +50,11 @@ export type BuiltSeries = {
   sourceName: string;
   /** What the series measures; `null` until it's picked. */
   value: SummaryValue | null;
+  /**
+   * The card on the dashboard that the series was read back from, when the series has a new
+   * card id (a saved metric). The series shows that card's color until it is applied.
+   */
+  restoredFromCardId?: CardId;
 };
 
 /** A saved question shown as it is. The card can't change what it measures or groups by. */
@@ -122,7 +131,7 @@ function getFirstValue(definition: SummaryDefinition) {
   return definition.values[0] ?? null;
 }
 
-/** Everything a series on this table can measure: a count, the table's metrics, its columns. */
+/** Everything a series on this table can measure: a count, the table's metrics and measures, its columns. */
 export function getValueChoices(base: SummaryBase): ValueChoice[] {
   const { query, stageIndex } = base;
   const choices: ValueChoice[] = [];
@@ -136,6 +145,18 @@ export function getValueChoices(base: SummaryBase): ValueChoice[] {
       choices.push({
         key: `metric:${getItemKey(base, metric)}`,
         label: getMetricLabel(base, metric),
+        value,
+      });
+    }
+  });
+  getAvailableMeasures(base).forEach((measure) => {
+    const value = getFirstValue(
+      addMeasureValue(base, EMPTY_DEFINITION, measure),
+    );
+    if (value != null) {
+      choices.push({
+        key: `measure:${getItemKey(base, measure)}`,
+        label: getMeasureLabel(base, measure),
         value,
       });
     }
@@ -169,6 +190,8 @@ export function getValueChoiceKey(base: SummaryBase, value: SummaryValue) {
       return "count";
     case "metric":
       return `metric:${getItemKey(base, value.metric)}`;
+    case "measure":
+      return `measure:${getItemKey(base, value.measure)}`;
     case "column":
       return `column:${getItemKey(base, value.column)}`;
     case "expression":
@@ -186,14 +209,24 @@ export function withOperator(value: SummaryValue, operatorShortName: string) {
   );
 }
 
-/** The metric named `metricName`, as a value, when the table has it. */
-export function findMetricValue(base: SummaryBase, metricName: string) {
+/** The metric with the id, as a value, when the table has it. */
+export function findMetricValue(base: SummaryBase, metricId: number) {
   const metric = getAvailableMetrics(base, "").find(
-    (metric) => getMetricLabel(base, metric) === metricName,
+    (metric) => getSavedAggregationId(base, metric) === metricId,
   );
   return metric == null
     ? null
     : getFirstValue(addMetricValue(base, EMPTY_DEFINITION, metric));
+}
+
+/** The measure with the id, as a value, when the table has it. */
+export function findMeasureValue(base: SummaryBase, measureId: number) {
+  const measure = getAvailableMeasures(base).find(
+    (measure) => getSavedAggregationId(base, measure) === measureId,
+  );
+  return measure == null
+    ? null
+    : getFirstValue(addMeasureValue(base, EMPTY_DEFINITION, measure));
 }
 
 /** A count of the table's rows: what a new series on a table measures at first. */
@@ -405,6 +438,31 @@ const RANGE_FILTERS: Record<
   // 0 stands for the current one: "this year"
   "this-year": { value: 0, unit: "year" },
 };
+
+/**
+ * The dates-shown filter that [[withView]] put on a series' query, read back with the range it
+ * stands for. `null` when the query has no such filter.
+ */
+export function findRangeFilter(query: Lib.Query, stageIndex: number) {
+  for (const clause of Lib.filters(query, stageIndex)) {
+    const parts = Lib.relativeDateFilterParts(query, stageIndex, clause);
+    if (parts == null || parts.offsetValue != null) {
+      continue;
+    }
+    const range = TIME_RANGES.find((range) => {
+      const filter = range === "all" ? null : RANGE_FILTERS[range];
+      return (
+        filter != null &&
+        filter.value === parts.value &&
+        filter.unit === parts.unit
+      );
+    });
+    if (range != null) {
+      return { range, clause };
+    }
+  }
+  return null;
+}
 
 /** The series' query with the card's time unit on its date groupings, and only the dates shown. */
 function withView(

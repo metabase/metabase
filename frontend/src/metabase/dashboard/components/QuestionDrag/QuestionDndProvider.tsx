@@ -11,26 +11,22 @@ import { createPortal } from "react-dom";
 import { useDndSensors } from "metabase/common/hooks";
 import { PrototypeIcon, getPrototypeIconName } from "metabase/prototype";
 import { Box, Icon } from "metabase/ui";
-import { EDITOR_SERIES_DROP_ID } from "metabase/visualizer/components/VisualizationEditor/editor-series-drop";
 import { getIconForVisualizationType } from "metabase/viz-core";
-
-import { useIsCardBuilder } from "../DashboardMode";
 
 import S from "./QuestionDrag.module.css";
 import { type DraggedQuestion, getDraggedQuestion } from "./types";
 
 const DRAG_ACTIVATION_DISTANCE_PX = 5;
 
-// The editor's Series section can lie over the cards (in the floating
-// editors), and a card lies over the grid. The top one wins.
+// A card lies over the grid. The card wins.
 const getCollisionRank = ({ id }: { id: string | number }) =>
-  id === EDITOR_SERIES_DROP_ID ? 2 : String(id).startsWith("dashcard:") ? 1 : 0;
+  String(id).startsWith("dashcard:") ? 1 : 0;
 
 const collisionDetection: CollisionDetection = (args) =>
   pointerWithin(args).sort((a, b) => getCollisionRank(b) - getCollisionRank(a));
 
 /**
- * PROTOTYPE: lets questions from the "Add questions" sidebar be dragged onto
+ * PROTOTYPE: lets questions from the "Add" side panel be dragged onto
  * the dashboard grid and its cards. It holds both, so they share one drag.
  * The grid handles the drop (see QuestionGridDropZone).
  */
@@ -61,19 +57,10 @@ export function QuestionDndProvider({ children }: { children: ReactNode }) {
 }
 
 function DragPreview({ question }: { question: DraggedQuestion }) {
-  const isCardBuilder = useIsCardBuilder();
   const iconName = question.isMetric
     ? "metric"
     : getIconForVisualizationType(question.display).name;
-  if (!isCardBuilder) {
-    return (
-      <Box className={S.dragPreview}>
-        <Icon name={iconName} />
-        {question.name}
-      </Box>
-    );
-  }
-  // PROTOTYPE: in "Card builder", the list item itself, lifted
+  // the list item itself, lifted
   const prototypeIconName = getPrototypeIconName(iconName);
   return (
     <Box className={S.dragPreviewItem}>

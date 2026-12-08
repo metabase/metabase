@@ -35,6 +35,8 @@ export type SummaryValue =
       operatorShortName: string;
     }
   | { id: string; type: "metric"; metric: Lib.MetricMetadata }
+  // added in the visualizer prototype: the summarize sidebar copy had no measures
+  | { id: string; type: "measure"; measure: Lib.MeasureMetadata }
   | { id: string; type: "expression"; expression: SummaryExpression };
 
 export type SummaryDefinition = {

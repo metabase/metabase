@@ -97,36 +97,7 @@
 }
 
 /*
- * PROTOTYPE: the place to the right of the cards where the "Sidebar" version of
- * the visualization editor docks. It is empty, and so takes no room, until the
- * editor opens. Then it is a grey panel around the editor card, as the
- * "Add questions" sidebar is around its question list, so that the two look
- * like one panel when both are open.
- */
-.VisualizationEditorSidebarSlot {
-  display: flex;
-  flex: none;
-  min-height: 0;
-}
-
-.VisualizationEditorSidebarSlot:not(:empty) {
-  padding: var(--mantine-spacing-lg);
-  border-left: 1px solid var(--mb-color-border-neutral);
-  background-color: var(--mb-color-background_page-secondary);
-}
-
-/* The "Add questions" sidebar to the right gives the space between the cards */
-.VisualizationEditorSidebarSlot:not(:empty, :last-child) {
-  padding-right: 0;
-}
-
-/* No line between the two panels */
-.VisualizationEditorSidebarSlot:not(:empty) + aside {
-  border-left: none;
-}
-
-/*
- * PROTOTYPE: the header and the cards (MainColumn), and in "Card builder" the side panel to their
+ * PROTOTYPE: the header and the cards (MainColumn), and in the card builder the side panel to their
  * right, as tall as both. Without that side panel the two boxes are not laid out at all.
  */
 .MainArea,

@@ -9,6 +9,7 @@ import type { Location } from "metabase/router";
 import { isQuestionDashCard } from "metabase/utils/dashboard";
 import type {
   Card,
+  CardId,
   ClickBehavior,
   DashCardId,
   Dashboard,
@@ -235,8 +236,8 @@ export const updateDashboardAndCards = createThunkAction(
         );
       });
 
-      // PROTOTYPE: questions built on the dashboard, one per series of a card, become saved
-      // questions in the dashboard's collection, so the dashboard has something to point at
+      // PROTOTYPE: questions built on the dashboard, one per series of a card, become dashboard
+      // questions: the dashboard owns them, and they don't show in collections
       const saveBuiltCard = async (card: Card): Promise<Card> => {
         const { id, name, dataset_query, display, visualization_settings } =
           card;
@@ -267,6 +268,7 @@ export const updateDashboardAndCards = createThunkAction(
             visualization_settings,
             type: "question",
             collection_id: dashboard.collection_id,
+            dashboard_id: dashboard.id,
           }),
         ).unwrap();
       };
@@ -279,7 +281,24 @@ export const updateDashboardAndCards = createThunkAction(
           const series = await Promise.all(
             (dc.series ?? []).map(saveBuiltCard),
           );
-          return { ...dc, card, card_id: card.id, series };
+          // the filter mappings of a built series follow it to its saved card
+          const savedIds = new Map<CardId, CardId>([
+            [dc.card.id, card.id],
+            ...(dc.series ?? []).map((seriesCard, index): [CardId, CardId] => [
+              seriesCard.id,
+              series[index].id,
+            ]),
+          ]);
+          const parameter_mappings = (dc.parameter_mappings ?? []).map(
+            (mapping) =>
+              "card_id" in mapping && typeof mapping.card_id === "number"
+                ? {
+                    ...mapping,
+                    card_id: savedIds.get(mapping.card_id) ?? mapping.card_id,
+                  }
+                : mapping,
+          );
+          return { ...dc, card, card_id: card.id, series, parameter_mappings };
         }),
       );
       // the saved questions have new ids: the series are read back from them from now on

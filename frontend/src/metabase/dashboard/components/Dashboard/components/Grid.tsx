@@ -9,7 +9,6 @@ import { useSelector } from "metabase/redux";
 import { Loader } from "metabase/ui";
 import type { DashboardCard } from "metabase-types/api";
 
-import { SIDEBAR_NAME } from "../../../constants";
 import { useDashboardContext } from "../../../context";
 import {
   DashboardGridConnected,
@@ -35,7 +34,6 @@ export const Grid = ({
     isLoadingWithoutCards,
     onAddQuestion,
     isEditableDashboard,
-    sidebar,
   } = useDashboardContext();
 
   const currentTabDashcards = useMemo(() => {
@@ -73,13 +71,7 @@ export const Grid = ({
     onAddQuestion?.(dashboard);
   }, [handleSetEditing, dashboard, onAddQuestion]);
 
-  // PROTOTYPE: while the "Add questions" sidebar is open, an empty dashboard
-  // shows its grid, so that questions can be dragged onto it
-  const isAddingQuestions =
-    isEditing && sidebar.name === SIDEBAR_NAME.addQuestion;
-  const isEmpty =
-    !isAddingQuestions &&
-    (!dashboardHasCards || (dashboardHasCards && !tabHasCards));
+  const isEmpty = !dashboardHasCards || (dashboardHasCards && !tabHasCards);
 
   if (!dashboard) {
     return <DashboardGridSkeleton dashboardId={dashboardId} />;

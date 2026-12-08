@@ -22,6 +22,8 @@ import type {
   CardDisplayType,
   CardId,
   DashCardId,
+  SeriesSettings,
+  TableId,
 } from "metabase-types/api";
 
 import { addDashCardToDashboard } from "../../actions/cards-typed";
@@ -47,9 +49,11 @@ import {
 import {
   type BuiltSeries,
   type CardDraft,
+  EMPTY_DRAFT,
   type SeriesDraft,
   addSeries,
   createDraftId,
+  findMeasureValue,
   findMetricValue,
   getCountValue,
   getSeriesLabel,
@@ -60,32 +64,65 @@ import { getRememberedCardDraft, rememberCardDraft } from "./card-drafts";
 import { restoreCardDraft } from "./restore-session";
 import { getSummaryBase } from "./summary/utils";
 
+type EditCardQueryOptions = {
+  /** Open the panel on a new query in the notebook, not on the series picker */
+  isNewQuery?: boolean;
+};
+
 /** Opens the side panel on a dashboard card's query. */
-export const editCardQuery = (dashcardId: DashCardId) => (dispatch: Dispatch) =>
-  dispatch(setSidebar({ name: SIDEBAR_NAME.cardQuery, props: { dashcardId } }));
+export const editCardQuery =
+  (dashcardId: DashCardId, { isNewQuery = false }: EditCardQueryOptions = {}) =>
+  (dispatch: Dispatch) =>
+    dispatch(
+      setSidebar({
+        name: SIDEBAR_NAME.cardQuery,
+        props: { dashcardId, isNewQuery },
+      }),
+    );
 
 /** Adds an empty card and opens the side panel on it, ready to pick its data. */
-export const addEmptyCard = () => (dispatch: Dispatch, getState: GetState) => {
-  const dashId = getDashboardId(getState());
-  const tabId = getSelectedTabId(getState());
-  if (dashId == null) {
-    return;
-  }
-  const card = createVirtualCard("placeholder");
-  const dashcardId = generateTemporaryDashcardId();
-  dispatch(
-    addDashCardToDashboard({
-      dashId,
-      tabId,
-      dashcardOverrides: {
-        id: dashcardId,
-        card,
-        visualization_settings: { virtual_card: card },
-      },
-    }),
-  );
-  dispatch(editCardQuery(dashcardId));
-};
+export const addEmptyCard =
+  (options: EditCardQueryOptions = {}) =>
+  (dispatch: Dispatch, getState: GetState) => {
+    const dashId = getDashboardId(getState());
+    const tabId = getSelectedTabId(getState());
+    if (dashId == null) {
+      return;
+    }
+    const card = createVirtualCard("placeholder");
+    const dashcardId = generateTemporaryDashcardId();
+    dispatch(
+      addDashCardToDashboard({
+        dashId,
+        tabId,
+        dashcardOverrides: {
+          id: dashcardId,
+          card,
+          visualization_settings: { virtual_card: card },
+        },
+      }),
+    );
+    dispatch(editCardQuery(dashcardId, options));
+    return dashcardId;
+  };
+
+/** Adds a card that measures a measure, and opens the side panel on it. */
+export const addMeasureCard =
+  ({ measureId, tableId }: { measureId: number; tableId: TableId }) =>
+  async (dispatch: Dispatch, getState: GetState) => {
+    // run directly, to get the new card's id back
+    const dashcardId = addEmptyCard()(dispatch, getState);
+    if (dashcardId != null) {
+      await dispatch(
+        addCardSeries({
+          dashcardId,
+          draft: EMPTY_DRAFT,
+          sourceId: tableId,
+          measureId,
+        }),
+      );
+    }
+  };
 
 /**
  * A chart type picked by hand stays while the card's data changes; otherwise the chart type follows
@@ -158,6 +195,28 @@ export const applyCardDraft =
     const linkedCardIds = draft.series
       .filter((series) => series.kind === "linked")
       .map((series) => series.cardId);
+    // A series read back with a new card id (a saved metric) keeps the
+    // dashboard filters that were mapped to its old card
+    const newCardIds = new Map(
+      draft.series
+        .filter(isBuiltSeries)
+        .flatMap((series) =>
+          series.restoredFromCardId != null
+            ? [[series.restoredFromCardId, series.cardId] as const]
+            : [],
+        ),
+    );
+    const parameterMappings = wasQuestionCard
+      ? (previous.parameter_mappings ?? []).map((mapping) => {
+          const newCardId =
+            typeof mapping.card_id === "number"
+              ? newCardIds.get(mapping.card_id)
+              : undefined;
+          return newCardId == null
+            ? mapping
+            : { ...mapping, card_id: newCardId };
+        })
+      : [];
     dispatch(
       setDashCardAttributes({
         id: dashcardId,
@@ -173,7 +232,7 @@ export const applyCardDraft =
               : {}),
             [LINKED_CARD_IDS_SETTING]: linkedCardIds,
           },
-          ...(wasQuestionCard ? {} : { parameter_mappings: [] }),
+          parameter_mappings: parameterMappings,
         },
       }),
     );
@@ -187,7 +246,8 @@ export const applyCardDraft =
 
 type PickedSource =
   | { kind: "table"; tableId: SourceId }
-  | { kind: "metric"; tableId: SourceId; metricName: string }
+  | { kind: "metric"; tableId: SourceId; metricId: number }
+  | { kind: "measure"; tableId: SourceId; measureId: number }
   | { kind: "question"; card: Card };
 
 /**
@@ -221,7 +281,7 @@ async function resolveSource(
   const tableId = getSourceTableOrCardId(metricQuestion.query());
   return tableId == null
     ? null
-    : { kind: "metric", tableId, metricName: card.name };
+    : { kind: "metric", tableId, metricId: card.id };
 }
 
 /** A new series on a table. It counts the table's rows until something else is picked. */
@@ -264,20 +324,26 @@ async function buildTableSeries(
 
 /**
  * Adds a series to a card from a pick in the series picker. `sourceId` is a table's id, or a
- * `card__` id for a metric, a model or a question.
+ * `card__` id for a metric, a model or a question. A measure is the id of its table and
+ * `measureId`.
  */
 export const addCardSeries =
   ({
     dashcardId,
     draft,
     sourceId,
+    measureId,
   }: {
     dashcardId: DashCardId;
     draft: CardDraft;
     sourceId: SourceId;
+    measureId?: number;
   }) =>
   async (dispatch: Dispatch, getState: GetState) => {
-    const source = await resolveSource(sourceId, dispatch, getState);
+    const source: PickedSource | null =
+      measureId != null
+        ? { kind: "measure", tableId: sourceId, measureId }
+        : await resolveSource(sourceId, dispatch, getState);
     if (source == null) {
       return;
     }
@@ -307,9 +373,14 @@ export const addCardSeries =
       source.kind === "metric"
         ? {
             ...tableSeries,
-            value: findMetricValue(tableSeries.base, source.metricName),
+            value: findMetricValue(tableSeries.base, source.metricId),
           }
-        : tableSeries;
+        : source.kind === "measure"
+          ? {
+              ...tableSeries,
+              value: findMeasureValue(tableSeries.base, source.measureId),
+            }
+          : tableSeries;
     dispatch(
       applyCardDraft({ dashcardId, draft: addSeries(getDraft(), series) }),
     );
@@ -362,11 +433,47 @@ export const setCardDisplayType =
     if (dashcard == null || !isQuestionDashCard(dashcard)) {
       return;
     }
-    const card: EditedCard = {
-      ...dashcard.card,
-      display,
-      displayIsLocked: true,
-      hasEditedQuery: true,
+    // Every series of the card gets the chart type: a series draws as its own card's type
+    // unless the card's settings say otherwise. A linked saved question keeps its own type, so
+    // the card's settings say it for that series; the question itself doesn't change.
+    const settings = dashcard.visualization_settings ?? {};
+    const linkedCardIds = settings[LINKED_CARD_IDS_SETTING];
+    const isLinked = (card: Card) =>
+      Array.isArray(linkedCardIds) && linkedCardIds.includes(card.id);
+    const withDisplay = (card: Card, isMain: boolean): Card => {
+      if (isLinked(card)) {
+        return card;
+      }
+      const edited: EditedCard = {
+        ...card,
+        display,
+        ...(isMain ? { displayIsLocked: true } : {}),
+        hasEditedQuery: true,
+      };
+      return edited;
     };
-    dispatch(setDashCardAttributes({ id: dashcardId, attributes: { card } }));
+    const seriesSettings: Record<string, SeriesSettings> = _.mapObject(
+      settings.series_settings ?? {},
+      (value: SeriesSettings) => _.omit(value, "display"),
+    );
+    [dashcard.card, ...(dashcard.series ?? [])]
+      .filter(isLinked)
+      .forEach((card) => {
+        seriesSettings[card.name] = { ...seriesSettings[card.name], display };
+      });
+    dispatch(
+      setDashCardAttributes({
+        id: dashcardId,
+        attributes: {
+          card: withDisplay(dashcard.card, true),
+          series: (dashcard.series ?? []).map((card) =>
+            withDisplay(card, false),
+          ),
+          visualization_settings: {
+            ...settings,
+            series_settings: seriesSettings,
+          },
+        },
+      }),
+    );
   };

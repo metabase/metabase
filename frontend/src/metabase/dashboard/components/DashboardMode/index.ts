@@ -5,7 +5,3 @@ export {
   setDashboardMode,
   useDashboardMode,
 } from "./dashboard-mode";
-export {
-  useIsCardBuilder,
-  useIsNotebookCardBuilder,
-} from "./use-is-card-builder";

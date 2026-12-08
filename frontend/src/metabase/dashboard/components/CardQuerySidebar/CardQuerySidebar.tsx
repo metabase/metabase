@@ -1,3 +1,4 @@
+import cx from "classnames";
 import { type ReactNode, useMemo, useState } from "react";
 import { t } from "ttag";
 
@@ -19,7 +20,7 @@ import type { DashboardCard, QuestionDashboardCard } from "metabase-types/api";
 
 import { useDashboardContext } from "../../context";
 import { getDashCardById } from "../../selectors";
-import { useDashboardMode, useIsNotebookCardBuilder } from "../DashboardMode";
+import { useDashboardMode } from "../DashboardMode";
 
 import { AddSeriesView } from "./AddSeriesView";
 import S from "./CardQuerySidebar.module.css";
@@ -29,7 +30,7 @@ import {
   ViewBar,
 } from "./CardSeriesEditor";
 import { DisplayTab, type StyleSection, isStyleSection } from "./DisplayTab";
-import { NotebookSeriesEditor } from "./NotebookSeriesEditor";
+import { SeriesQueryEditor } from "./SeriesQueryEditor";
 import { LINKED_CARD_IDS_SETTING, applyCardDraft } from "./actions";
 import { type CardDraft, EMPTY_DRAFT, hasTimeBreakout } from "./card-draft";
 import { useRememberedCardDraft } from "./card-drafts";
@@ -37,6 +38,23 @@ import { restoreCardDraft } from "./restore-session";
 import { getSeriesColors, useCardDisplay } from "./use-card-display";
 
 const NO_COLORS: SeriesColors = new Map();
+
+/**
+ * The chart's colors, also under the card id of each series read back with a new id (a saved
+ * metric), so that the series has its color before it is applied.
+ */
+function withRestoredColors(colors: SeriesColors, draft: CardDraft) {
+  const restored = draft.series.flatMap((series) => {
+    const color =
+      series.kind === "built" && series.restoredFromCardId != null
+        ? colors.get(series.restoredFromCardId)
+        : undefined;
+    return color != null && !colors.has(series.cardId)
+      ? [[series.cardId, color] as const]
+      : [];
+  });
+  return restored.length === 0 ? colors : new Map([...colors, ...restored]);
+}
 
 /**
  * PROTOTYPE: builds a dashboard card without leaving the dashboard. What the panel shows follows
@@ -55,7 +73,14 @@ export function CardQuerySidebar() {
   }
 
   return (
-    <CardPanel key={dashcard.id} dashcard={dashcard} onClose={closeSidebar} />
+    <CardPanel
+      key={dashcard.id}
+      dashcard={dashcard}
+      startsWithNewQuery={
+        "isNewQuery" in sidebar.props && sidebar.props.isNewQuery === true
+      }
+      onClose={closeSidebar}
+    />
   );
 }
 
@@ -81,51 +106,80 @@ function useCardDraft(dashcard: DashboardCard): CardDraft {
   return rememberedDraft ?? restoredDraft;
 }
 
+/** The query open in the notebook: a series' query, or a new one (`seriesId: null`) */
+type QueryEditorState = { seriesId: string | null };
+
 function CardPanel({
   dashcard,
+  startsWithNewQuery,
   onClose,
 }: {
   dashcard: DashboardCard;
+  /** Open on a new query in the notebook, as "New > Question" in the "Add" panel does */
+  startsWithNewQuery: boolean;
   onClose: () => void;
 }) {
   const dispatch = useDispatch();
   const draft = useCardDraft(dashcard);
   const [isAddingSeries, setIsAdding] = useState(draft.series.length === 0);
   const isStyling = useDashboardMode() === "style";
+  const [queryEditor, setQueryEditor] = useState<QueryEditorState | null>(
+    startsWithNewQuery ? { seriesId: null } : null,
+  );
+  const isEditingQuery = queryEditor != null && !isStyling;
+  const editQuery = (seriesId: string | null) => setQueryEditor({ seriesId });
+  const handleQueryDone = () => {
+    setQueryEditor(null);
+    // a new card shows the series its query made
+    if (draft.series.length > 0) {
+      setIsAdding(false);
+    }
+  };
   const isAdding = isAddingSeries && !isStyling;
   const isQuestionCard = isQuestionDashCard(dashcard);
-  const isNotebook = useIsNotebookCardBuilder();
-  const SeriesEditor = isNotebook ? NotebookSeriesEditor : CardSeriesEditor;
 
   const handleChange = (nextDraft: CardDraft) =>
     dispatch(applyCardDraft({ dashcardId: dashcard.id, draft: nextDraft }));
 
-  const renderData = (colors: SeriesColors) =>
-    isAdding ? (
+  const renderData = (chartColors: SeriesColors) => {
+    const colors = withRestoredColors(chartColors, draft);
+    return isAdding ? (
       <AddSeriesView
         dashcardId={dashcard.id}
         draft={draft}
         colors={colors}
         onChange={handleChange}
+        onEditQuery={editQuery}
+        onNewQuery={() => editQuery(null)}
       />
     ) : (
-      <SeriesEditor
+      <CardSeriesEditor
         draft={draft}
         colors={colors}
         onChange={handleChange}
         onAddSeries={() => setIsAdding(true)}
+        onEditQuery={editQuery}
       />
     );
+  };
 
   return (
     <Box
       component="aside"
-      className={S.Sidebar}
+      className={cx(S.Sidebar, { [S.isWide]: isEditingQuery })}
       data-testid="card-query-sidebar"
     >
       <Flex className={S.Header}>
-        <Text className={S.Title}>{isAdding ? t`Add series` : t`Card`}</Text>
-        {isAdding ? (
+        <Text className={S.Title}>
+          {isEditingQuery ? t`Edit query` : isAdding ? t`Add series` : t`Card`}
+        </Text>
+        {isEditingQuery ? (
+          <Button
+            variant="subtle"
+            size="compact-md"
+            onClick={handleQueryDone}
+          >{t`Done`}</Button>
+        ) : isAdding ? (
           <Button
             variant="subtle"
             size="compact-md"
@@ -143,7 +197,17 @@ function CardPanel({
           {t`Add a series to this card in "Build" before styling it.`}
         </Text>
       )}
-      {!isStyling && (
+      {isEditingQuery && (
+        <ScrollArea className={S.TabPanel}>
+          <SeriesQueryEditor
+            key={queryEditor.seriesId ?? "new"}
+            dashcardId={dashcard.id}
+            draft={draft}
+            seriesId={queryEditor.seriesId}
+          />
+        </ScrollArea>
+      )}
+      {!isStyling && !isEditingQuery && (
         <ScrollArea className={S.TabPanel}>
           {isQuestionCard ? (
             <WithSeriesColors dashcard={dashcard}>
@@ -154,8 +218,7 @@ function CardPanel({
           )}
         </ScrollArea>
       )}
-      {/* the Notebook variant has these under its time grouping */}
-      {!isStyling && !isAdding && !isNotebook && hasTimeBreakout(draft) && (
+      {!isStyling && !isAdding && !isEditingQuery && hasTimeBreakout(draft) && (
         <ViewBar draft={draft} onChange={handleChange} />
       )}
     </Box>

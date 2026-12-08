@@ -7,7 +7,7 @@ import { ActionIcon, Flex, Icon, Text, UnstyledButton } from "metabase/ui";
 import S from "./CategoryButton.module.css";
 
 type CategoryButtonProps = {
-  item: Pick<DimensionPickerSidebarCategory, "name" | "icon">;
+  item: DimensionPickerSidebarCategory;
   isSelected: boolean;
   canConfigure: boolean;
   isExpanded: boolean;

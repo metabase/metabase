@@ -8,10 +8,9 @@ import {
 
 import { useHasPaintedSinceMount } from "metabase/common/hooks/use-has-painted-since-mount";
 import { DOT_PATTERN_URL } from "metabase/prototype";
+import { useMantineTheme } from "metabase/ui";
 import "react-grid-layout/css/styles.css";
 import "react-resizable/css/styles.css";
-import { useMantineTheme } from "metabase/ui";
-
 import S from "./GridLayout.module.css";
 import { generateGridBackground } from "./utils";
 
@@ -56,6 +55,11 @@ type OwnProps<T extends { id: number | null }> = {
   isEditing: boolean;
 
   /**
+   * PROTOTYPE: draws a pattern of dots behind the cards in editing mode, in place of the grid's cells
+   */
+  hasDotBackground?: boolean;
+
+  /**
    * Called when the layout changes
    * @param layout - the new layout
    * @param breakpoint - the current breakpoint
@@ -69,11 +73,6 @@ type OwnProps<T extends { id: number | null }> = {
    * The breakpoints for the grid
    */
   margin?: Record<string, [number, number]>;
-
-  /**
-   * PROTOTYPE: draws a pattern of dots behind the cards in editing mode, in place of the grid's cells
-   */
-  hasDotBackground?: boolean;
 };
 
 export function GridLayout<T extends { id: number | null }>(
@@ -184,9 +183,7 @@ export function GridLayout<T extends { id: number | null }>(
     // Once `localLayout` is set, use it instead of the prop layout.
     // The prop layout includes all cards (visible and hidden), causing
     // incorrect y/height calculations. `localLayout` only includes visible cards.
-    // With no cards, the grid starts at the top: Math.max() alone is -Infinity.
     let lowestLayoutCellPoint = Math.max(
-      0,
       ...(localLayout ?? layout).map((l) => l.y + l.h),
     );
     if (isEditing) {

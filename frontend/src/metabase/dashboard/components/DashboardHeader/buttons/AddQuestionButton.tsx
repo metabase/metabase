@@ -7,7 +7,6 @@ import { useQuestionFromOptsBuilder } from "metabase/metadata-store";
 import { useRegisterShortcut } from "metabase/palette/hooks/useRegisterShortcut";
 import { PrototypeIcon } from "metabase/prototype";
 
-import { useIsCardBuilder } from "../../DashboardMode";
 import { getNewQuestionUrl } from "../../QuestionPicker/actions";
 
 export const AddQuestionButton = () => {
@@ -16,12 +15,6 @@ export const AddQuestionButton = () => {
   const buildQuestion = useQuestionFromOptsBuilder();
 
   const sidebarOpen = sidebar.name === SIDEBAR_NAME.addQuestion;
-  const isCardBuilder = useIsCardBuilder();
-
-  const addQuestionButtonHint = sidebarOpen
-    ? t`Close sidebar`
-    : t`Add questions`;
-
   useRegisterShortcut([
     {
       id: "dashboard-add-notebook-question",
@@ -43,28 +36,16 @@ export const AddQuestionButton = () => {
     },
   ]);
 
-  // PROTOTYPE: in "Card builder", "Add a card" only opens the side panel. The
-  // card is made there: from a metric, a measure or a question, or as a new one.
-  if (isCardBuilder) {
-    return (
-      <ToolbarButton
-        tooltipLabel={sidebarOpen ? t`Close sidebar` : t`Add a card`}
-        isActive={sidebarOpen}
-        aria-label={t`Add a card`}
-        onClick={() => toggleSidebar(SIDEBAR_NAME.addQuestion)}
-      >
-        <PrototypeIcon name="new_card" />
-      </ToolbarButton>
-    );
-  }
-
+  // PROTOTYPE: "Add a card" only opens the side panel. The card is made
+  // there: from a metric, a measure or a question, or as a new one.
   return (
     <ToolbarButton
-      tooltipLabel={addQuestionButtonHint}
-      icon="add"
-      isActive={sidebar.name === SIDEBAR_NAME.addQuestion}
+      tooltipLabel={sidebarOpen ? t`Close sidebar` : t`Add a card`}
+      isActive={sidebarOpen}
+      aria-label={t`Add a card`}
       onClick={() => toggleSidebar(SIDEBAR_NAME.addQuestion)}
-      aria-label={addQuestionButtonHint}
-    />
+    >
+      <PrototypeIcon name="new_card" />
+    </ToolbarButton>
   );
 };

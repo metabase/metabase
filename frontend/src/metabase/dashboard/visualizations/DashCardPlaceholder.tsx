@@ -8,7 +8,6 @@ import {
 } from "metabase/common/components/Pickers";
 import { replaceCard } from "metabase/dashboard/actions";
 import { editCardQuery } from "metabase/dashboard/components/CardQuerySidebar";
-import { useIsCardBuilder } from "metabase/dashboard/components/DashboardMode";
 import { getSidebar } from "metabase/dashboard/selectors";
 import { useDispatch, useSelector } from "metabase/redux";
 import { Button, Flex } from "metabase/ui";
@@ -33,7 +32,6 @@ function DashCardPlaceholderInner({
   const dispatch = useDispatch();
   // PROTOTYPE: in "Card builder", the card stays blank while the side panel
   // asks for its data, and it offers to pick its data there
-  const isCardBuilder = useIsCardBuilder();
   const sidebar = useSelector(getSidebar);
   const isPickingData =
     sidebar.name === "cardQuery" && sidebar.props.dashcardId === dashcard.id;
@@ -74,7 +72,7 @@ function DashCardPlaceholderInner({
         style={{ flex: 1, pointerEvents }}
         opacity={isEditingParameter ? 0.25 : 1}
       >
-        {isEditing && !(isCardBuilder && isPickingData) && (
+        {isEditing && !isPickingData && (
           <Flex
             direction="column"
             align="center"
@@ -82,15 +80,13 @@ function DashCardPlaceholderInner({
             gap="sm"
             w="100%"
           >
-            {isCardBuilder && (
-              <Button
-                variant="filled"
-                onClick={() => dispatch(editCardQuery(dashcard.id))}
-                style={{ pointerEvents }}
-                onMouseDown={preventDragging}
-                onPointerDown={preventDragging}
-              >{t`Pick data`}</Button>
-            )}
+            <Button
+              variant="filled"
+              onClick={() => dispatch(editCardQuery(dashcard.id))}
+              style={{ pointerEvents }}
+              onMouseDown={preventDragging}
+              onPointerDown={preventDragging}
+            >{t`Pick data`}</Button>
             <Button
               onClick={() => setQuestionPickerOpen(true)}
               style={{ pointerEvents }}

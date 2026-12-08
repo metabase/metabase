@@ -11,11 +11,9 @@ import { useConfirmation } from "metabase/common/hooks/use-confirmation";
 import CS from "metabase/css/core/index.css";
 import { useDashboardContext } from "metabase/dashboard/context";
 import { useRegisterShortcut } from "metabase/palette/hooks/useRegisterShortcut";
-import { useSelector } from "metabase/redux";
 import type { SelectedTabId } from "metabase/redux/store";
 import { ActionIcon, Flex, Icon, List, Text } from "metabase/ui";
 import { isVirtualDashCard } from "metabase/utils/dashboard";
-import { getIsDirty } from "metabase/visualizer/selectors";
 
 import S from "./DashboardTabs.module.css";
 import { useDashboardTabs } from "./use-dashboard-tabs";
@@ -44,22 +42,6 @@ export function DashboardTabs({
     selectedTabId,
     moveTab,
   } = useDashboardTabs();
-  // PROTOTYPE: another tab closes the visualization editor of the selected
-  // card. With unsaved changes in it, ask before the tab changes.
-  const isEditorDirty = useSelector(getIsDirty);
-  const handleSelectTab = (tabId: SelectedTabId) => {
-    if (tabId === selectedTabId || !isEditorDirty) {
-      selectTab(tabId);
-      return;
-    }
-    show({
-      title: t`Are you sure you want to leave?`,
-      message: t`Any unsaved changes will be lost.`,
-      confirmButtonText: t`Switch tab`,
-      onConfirm: () => selectTab(tabId),
-    });
-  };
-
   const hasMultipleTabs = tabs.length > 1;
   const showTabs = hasMultipleTabs || isEditing;
   const showPlaceholder = tabs.length === 0 && isEditing;
@@ -74,7 +56,7 @@ export function DashboardTabs({
         const key = parseInt(event.key);
         const tab = tabs[key - 1];
         if (tab) {
-          handleSelectTab(tab.id);
+          selectTab(tab.id);
         }
       },
     },
@@ -153,7 +135,7 @@ export function DashboardTabs({
     >
       <TabRow<SelectedTabId>
         value={selectedTabId}
-        onChange={handleSelectTab}
+        onChange={selectTab}
         itemIds={tabs.map((tab) => tab.id)}
         handleDragEnd={moveTab}
       >
