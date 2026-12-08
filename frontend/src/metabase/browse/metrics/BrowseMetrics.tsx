@@ -5,6 +5,7 @@ import _ from "underscore";
 
 import NoResults from "assets/img/metrics_bot.svg";
 import { skipToken } from "metabase/api";
+import { useGetLibraryChildCollectionByType } from "metabase/common/collections/hooks";
 import { EmptyState } from "metabase/common/components/EmptyState";
 import { ExternalLink } from "metabase/common/components/ExternalLink";
 import { ForwardRefLink, Link } from "metabase/common/components/Link";
@@ -16,7 +17,6 @@ import { canUserCreateQueries } from "metabase/current-user";
 import {
   type MetricFilterSettings,
   PLUGIN_CONTENT_VERIFICATION,
-  PLUGIN_LIBRARY,
 } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import {
@@ -50,10 +50,9 @@ export function BrowseMetrics() {
   const isEmpty = !isLoading && !error && !metrics?.length;
   const titleId = useMemo(() => _.uniqueId("browse-metrics"), []);
 
-  const { data: libraryMetricCollection } =
-    PLUGIN_LIBRARY.useGetLibraryChildCollectionByType({
-      type: "library-metrics",
-    });
+  const { data: libraryMetricCollection } = useGetLibraryChildCollectionByType({
+    type: "library-metrics",
+  });
 
   const newMetricLink = Urls.newMetric({
     collectionId: libraryMetricCollection?.id,
