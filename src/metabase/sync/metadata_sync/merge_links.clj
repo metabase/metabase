@@ -80,20 +80,20 @@
                           (not (:user-set? wanted))
                           (contains? receiver-set :fk_target_field_id)
                           (nil? (:fk_target_field_id settings)))
-        {entry :entry keep :keep} (merge/published-rule published?
+        {entry :entry kept :keep} (merge/published-rule published?
                                                         {:fk_target_field_id (:target wanted)
                                                          :user_set           (when (:user-set? wanted)
                                                                                ["fk_target_field_id"])}
                                                         (cond-> receiver-set
                                                           cleared? (conj :fk_target_field_id)))
-        keep         (cond-> keep cleared? (conj :fk_target_field_id))
-        target       (when-not (keep :fk_target_field_id) (:fk_target_field_id entry))
+        kept         (cond-> kept cleared? (conj :fk_target_field_id))
+        target       (when-not (kept :fk_target_field_id) (:fk_target_field_id entry))
         followed     (cond
                        published?          nil
                        (:user-set? wanted) {:fk_target_field_id (:target wanted) :fk_target_field_id_set true}
                        (and (receiver-set :fk_target_field_id) (some? (:fk_target_field_id settings)))
                        {:fk_target_field_id nil :fk_target_field_id_set false})]
-    {:update   (when (and (not (keep :fk_target_field_id)) (not= target (:fk_target_field_id field)))
+    {:update   (when (and (not (kept :fk_target_field_id)) (not= target (:fk_target_field_id field)))
                  {:id (:id field) :fk_target_field_id target})
      :settings (when followed [(:id field) followed settings])}))
 
