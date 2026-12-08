@@ -8,6 +8,7 @@ import type {
   GetLibraryCollectionResponse,
   LibraryCollection,
   RegularCollectionId,
+  RemoteSyncType,
   TestRemoteSyncConnectionRequest,
   UpdateRemoteSyncSettingsRequest,
 } from "metabase-types/api";
@@ -40,19 +41,28 @@ export function getInitialValues(
   return {
     url: settings["remote-sync-url"] ?? "",
     token: settings["remote-sync-token"] ?? "",
-    type: settings["remote-sync-type"] ?? "read-write",
+    type: settings["remote-sync-enabled"]
+      ? (settings["remote-sync-type"] ?? "read-write")
+      : "read-write",
     branch: settings["remote-sync-branch"] ?? "",
     autoImport: settings["remote-sync-enabled"]
       ? Boolean(settings["remote-sync-auto-import"])
       : true,
     protectMainBranch: Boolean(settings["remote-sync-branch-read-only"]),
-    collections: Object.fromEntries(
+    collectionIds: Object.fromEntries(
       collections.map((collection) => [
         collection.id,
         Boolean(collection.is_remote_synced),
       ]),
     ),
   };
+}
+
+export function canChangeSyncedCollections(
+  syncType: RemoteSyncType,
+  protectMainBranch: boolean,
+): boolean {
+  return syncType === "read-write" && !protectMainBranch;
 }
 
 export function getSettingsRequest(
@@ -67,10 +77,12 @@ export function getSettingsRequest(
     "remote-sync-auto-import": values.autoImport,
     "remote-sync-branch-read-only":
       values.type === "read-write" && values.protectMainBranch,
-    collections:
-      values.type === "read-write" && !values.protectMainBranch
-        ? getCollectionChanges(values, collections, library)
-        : null,
+    collections: canChangeSyncedCollections(
+      values.type,
+      values.protectMainBranch,
+    )
+      ? getCollectionChanges(values, collections, library)
+      : null,
   };
 }
 
@@ -82,12 +94,12 @@ function getCollectionChanges(
   const changes = collections
     .filter(
       (collection) =>
-        (values.collections[collection.id] ?? false) !==
+        (values.collectionIds[collection.id] ?? false) !==
         Boolean(collection.is_remote_synced),
     )
     .map((collection): [RegularCollectionId, boolean] => [
       collection.id,
-      values.collections[collection.id] ?? false,
+      values.collectionIds[collection.id] ?? false,
     ]);
 
   return Object.fromEntries([...changes, ...getLibraryChanges(library)]);

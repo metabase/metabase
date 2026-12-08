@@ -5,11 +5,19 @@ on:
   workflow_dispatch:
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: cut-release-branch.yml
+
   cut:
     permissions:
       contents: read
       id-token: write
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['cut-release-branch - cut'] }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7

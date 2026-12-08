@@ -27,15 +27,7 @@
      (when-not (:include-archived? opts)
        [:= (column :archived) false])
      [:or
-      [:exists ^:allow-subquery {:select [[[:inline 1] :one]]
-                                 :from   [[(t2/table-name :model/Collection) :synced_root]]
-                                 :where  [:and
-                                          [:= :synced_root.is_remote_synced true]
-                                          [:= :synced_root.location "/"]
-                                          [:or
-                                           [:= :synced_root.id (column :id)]
-                                           [:like (column :location)
-                                            [:concat [:literal "/"] :synced_root.id [:literal "/%"]]]]]}]
+      [:= (column :is_remote_synced) true]
       [:in (column :namespace) (mapv name always-synced)]]]))
 
 (mu/defn collection
@@ -593,6 +585,12 @@
                                      :where           [:and
                                                        [:= :archived false]
                                                        [:in :collection_id %]]})
+                         collection-ids))
+
+(defn sample-collection-ids-in
+  "The ids of the Collections with `collection-ids` that are part of the sample content (`is_sample`)."
+  [collection-ids]
+  (app-db/select-batched #(t2/select-pks-vec :model/Collection :id [:in %] :is_sample true)
                          collection-ids))
 
 (defn unarchived-dashboard-collection-ids-in
