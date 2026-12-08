@@ -1,8 +1,8 @@
 (ns metabase.sync.metadata-sync.login
   "The values of a receiver's Database that depend on its warehouse login, the database user of its connection: the
-  default schema, and whether each Table is writable. A sender does not send them, since its login can differ, and the
-  receiver's own sync never runs, so the receiver reads them itself at the end of a copy, with one small warehouse
-  query each, never one per Table."
+  default schema, and whether each Table is writable. A sender does not send them, since its login can differ. The
+  receiver's own sync might never run, or not have run yet, so the receiver reads them itself at the end of a copy,
+  with one small warehouse query each, never one per Table."
   (:require
    [metabase.driver :as driver]
    [metabase.driver.util :as driver.u]
