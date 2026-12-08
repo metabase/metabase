@@ -1836,8 +1836,6 @@
   ;; Oracle does not support text type,
   ;; sqlserver limits varchar to 30 in casts,
   ;; athena cannot cast uuid to bounded varchars
-  ;; The options may carry `:database-type`, the column's database type, for a driver whose plain cast of that
-  ;; type does not give readable text (MySQL's `BIT`).
   (->honeysql driver [::cast {} expr "text"]))
 
 (defmethod ->honeysql [:sql ::expression-literal-text-value]

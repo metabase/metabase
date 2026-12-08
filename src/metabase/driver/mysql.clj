@@ -482,21 +482,27 @@
       div -1]]))
 
 ;; MySQL/MariaDB `CAST` does not accept `TEXT` as a target type — the string cast target is
-;; `CHAR`. The generic `:text` method reaches this one, so `text()` of a `BIT` column gets the `+ 0` too.
+;; `CHAR`.
 ;;
 ;; Cast to `CHAR`, a `BIT` value gives its raw bytes, not digits. Under some collations (`utf8mb4_0900_ai_ci`,
 ;; `utf8mb4_unicode_ci`) the bytes 0x00 and 0x01 also compare equal, so `GROUP BY CAST(bit_col AS CHAR)` merges
 ;; true and false. Adding 0 first makes the value a number, which casts to its decimal digits ("0", "1", "255").
-;; The `+ 0` applies when the options carry `:database-type` "BIT" or the compiled expression has the type `bit`;
-;; sync stores the type "BIT" for `BIT(n)` and `TINYINT(1)` columns. Otherwise the cast is the plain
-;; `CAST(expr AS char)`.
+;; A Boolean on MySQL is a `BIT`, a `TINYINT(1)` or a comparison, and each of them gives the same digits with `+ 0`.
+(defn- boolean-expression?
+  "Whether `expr` is an MBQL expression of a Boolean type. A HoneySQL form or a driver's own clause is not one."
+  [expr]
+  (and (vector? expr)
+       (simple-keyword? (first expr))
+       (map? (second expr))
+       (driver-api/expression-type-of? expr :type/Boolean)))
+
 (defmethod sql.qp/->honeysql [:mysql ::sql.qp/cast-to-text]
   [driver [_ {:keys [database-type]} expr]]
-  (let [expr (sql.qp/->honeysql driver expr)]
+  (let [compiled (sql.qp/->honeysql driver expr)]
     (h2x/maybe-cast "char" (if (or (= "bit" (some-> database-type u/lower-case-en))
-                                   (h2x/is-of-type? expr "bit"))
-                             [:+ expr [:inline 0]]
-                             expr))))
+                                   (boolean-expression? expr))
+                             [:+ compiled [:inline 0]]
+                             compiled))))
 
 (defmethod sql.qp/->honeysql [:mysql :regex-match-first]
   [driver [_ _opts arg pattern]]

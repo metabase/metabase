@@ -19,7 +19,7 @@
   which reads from `:select` and doesn't see `:select-distinct`).
 
   The cast is the `::sql.qp/cast-to-text` clause, so each driver picks its native text type
-  (Oracle's `VARCHAR2`, SQL Server's `VARCHAR`, Spark SQL's `STRING`, etc.). The LIMIT
+  (Oracle's `VARCHAR2`, SQL Server's `VARCHAR(256)`, Spark SQL's `STRING`, etc.). The LIMIT
   goes through [[sql.qp/apply-top-level-clause]] so Oracle gets `WHERE rownum <= N` and
   SQL Server gets `SELECT TOP N`.
 

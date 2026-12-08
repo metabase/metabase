@@ -32,6 +32,7 @@
    [metabase.lib.card :as lib.card]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
    [metabase.query-processor.compile :as qp.compile]
    ;; binds mock metadata providers via the ambient store, which the code under test reads
@@ -47,7 +48,6 @@
    [metabase.util :as u]
    [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.log :as log]
-   [metabase.warehouse-schema.field-values.distinct-batch :as distinct-batch]
    [toucan2.core :as t2])
   (:import
    (java.io File)
@@ -1578,20 +1578,6 @@
      {:field-name "sings", :base-type {:native "TINYINT(1)"}}]
     [[true true] [false false] [true true] [nil nil]]]])
 
-(deftest value-list-scan-of-bit-column-test
-  (mt/test-driver :mysql
-    (mt/dataset bird-flags
-      (let [table (t2/select-one :model/Table :id (mt/id :birds))
-            scan  (fn [field-name]
-                    (let [field (t2/select-one :model/Field :id (mt/id :birds field-name))]
-                      (is (=? {:base_type :type/Boolean, :database_type "BIT"} field))
-                      (set (get-in (distinct-batch/run-distinct-batch :mysql table [field])
-                                   [(:id field) :values]))))]
-        (testing "the batched value-list scan keeps both values of a BIT(1) column"
-          (is (= #{true false nil} (scan :flies))))
-        (testing "a TINYINT(1) column, which sync also records as BIT, keeps both values"
-          (is (= #{true false nil} (scan :sings))))))))
-
 (deftest ^:parallel cast-to-text-adds-zero-only-for-bit-columns-test
   (let [cast-sql (fn [opts expr]
                    (first (sql.qp/format-honeysql
@@ -1600,15 +1586,44 @@
         column   (h2x/identifier :field "t" "c")]
     (testing "a BIT column (sync also records TINYINT(1) as BIT) is cast through a number"
       (is (= "SELECT CAST(`t`.`c` + 0 AS char) AS `x`" (cast-sql {:database-type "BIT"} column))))
-    (testing "a column whose compiled form carries the BIT type is cast through a number"
-      (is (= "SELECT CAST(`t`.`c` + 0 AS char) AS `x`"
-             (cast-sql {} (sql.qp/compiled (h2x/with-database-type-info column "bit"))))))
     (testing "another column type keeps the plain cast"
-      (is (= "SELECT CAST(`t`.`c` AS char) AS `x`" (cast-sql {:database-type "VARCHAR"} column)))
-      (is (= "SELECT CAST(`t`.`c` AS char) AS `x`"
-             (cast-sql {} (sql.qp/compiled (h2x/with-database-type-info column "varchar"))))))
+      (is (= "SELECT CAST(`t`.`c` AS char) AS `x`" (cast-sql {:database-type "VARCHAR"} column))))
     (testing "an untyped column with empty options keeps the plain cast"
       (is (= "SELECT CAST(`t`.`c` AS char) AS `x`" (cast-sql {} column))))))
+
+(deftest ^:parallel text-of-boolean-expression-adds-zero-test
+  (let [bit-mp   (lib.tu/merged-mock-metadata-provider
+                  meta/metadata-provider
+                  {:database {:engine :mysql}
+                   :fields   [{:id             (meta/id :venues :name)
+                               :base-type      :type/Boolean
+                               :effective-type :type/Boolean
+                               :database-type  "BIT"}]})
+        mp       (lib.tu/mock-metadata-provider
+                  bit-mp
+                  {:cards [{:id            1
+                            :name          "Venue flags"
+                            :database-id   (meta/id)
+                            :type          :question
+                            :dataset-query (-> (lib/query bit-mp (lib.metadata/table bit-mp (meta/id :venues)))
+                                               (lib/with-fields [(lib.metadata/field bit-mp (meta/id :venues :name))]))}]})
+        text-sql (fn [query column-name wrap]
+                   (let [col (m/find-first #(= column-name (:name %)) (lib/visible-columns query))]
+                     (:query (qp.compile/compile (lib/expression query "t" (lib/text (wrap col)))))))
+        table    (lib/query mp (lib.metadata/table mp (meta/id :venues)))]
+    (testing "text() of a Boolean column is cast through a number"
+      (doseq [[desc query] {"of the source table"  table
+                            "of an earlier stage"  (lib/append-stage table)
+                            "of a saved question"  (lib/query mp (lib.metadata/card mp 1))}]
+        (testing desc
+          (is (re-find #"CAST\((`[^`]+`\.)+`NAME` \+ 0 AS char\)" (text-sql query "NAME" identity))))))
+    (testing "text() of a Boolean expression is cast through a number"
+      (is (re-find #"CAST\(CASE .* END \+ 0 AS char\)"
+                   (text-sql table "NAME" #(lib/case [[(lib/= % true) %]] %))))
+      (is (re-find #"CAST\(COALESCE\(.*\) \+ 0 AS char\)"
+                   (text-sql table "NAME" #(lib/coalesce % %)))))
+    (testing "text() of a column of another type keeps the plain cast"
+      (is (re-find #"CAST\(`PUBLIC`\.`VENUES`\.`ID` AS char\)" (text-sql table "ID" identity))))))
 
 (deftest text-of-bit-column-keeps-true-and-false-apart-test
   (mt/test-driver :mysql
@@ -1630,11 +1645,15 @@
 (deftest on-demand-value-scan-of-bit-column-test
   (mt/test-driver :mysql
     (mt/dataset bird-flags
-      (let [field-id (mt/id :birds :flies)]
-        (is (=? {:base_type :type/Boolean, :database_type "BIT"} (t2/select-one :model/Field :id field-id)))
-        (testing "the on-demand value scan stores both values of a BIT(1) column"
+      (let [field-ids (map #(mt/id :birds %) [:flies :sings])]
+        (testing "sync records BIT(1) and TINYINT(1) (without tinyInt1isBit=false) as Boolean BIT columns"
+          (is (=? [{:base_type :type/Boolean, :database_type "BIT"}
+                   {:base_type :type/Boolean, :database_type "BIT"}]
+                  (map #(t2/select-one :model/Field :id %) field-ids))))
+        (testing "the on-demand value scan stores all three values of each column"
           (mt/with-temp-vals-in-db :model/Database (mt/id) {:is_on_demand true}
-            (t2/delete! :model/FieldValues :field_id field-id)
-            (sync/update-field-values-for-on-demand-dbs! #{field-id})
-            (is (= #{true false nil}
-                   (set (t2/select-one-fn :values :model/FieldValues :field_id field-id :type :full))))))))))
+            (t2/delete! :model/FieldValues :field_id [:in field-ids])
+            (sync/update-field-values-for-on-demand-dbs! (set field-ids))
+            (doseq [field-id field-ids]
+              (is (= #{true false nil}
+                     (set (t2/select-one-fn :values :model/FieldValues :field_id field-id :type :full)))))))))))
