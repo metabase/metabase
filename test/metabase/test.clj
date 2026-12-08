@@ -26,6 +26,7 @@
    [metabase.query-processor.test-util :as qp.test-util]
    [metabase.request.core]
    [metabase.test-runner.assert-exprs :as test-runner.assert-exprs]
+   [metabase.test.conn-census]
    [metabase.test.data :as data]
    [metabase.test.data.datasets :as datasets]
    [metabase.test.data.env :as tx.env]
