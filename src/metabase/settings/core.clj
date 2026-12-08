@@ -87,6 +87,7 @@
 
 (p/import-vars
  [metabase.settings.models.setting
+  admin-write-only?
   admin-writable-site-wide-settings
   can-read-setting?
   csv-string-entries

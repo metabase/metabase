@@ -466,6 +466,19 @@
   []
   (boolean api/*is-superuser?*))
 
+(def ^:private admin-write-visibilities
+  #{:admin :admin-write-public-read :admin-write-authed-read})
+
+(def ^:private non-admin-write-visibilities
+  #{:public :authenticated :settings-manager})
+
+(mu/defn admin-write-only? :- :boolean
+  "Returns true if `setting-definition-or-name` has `:admin` or an `:admin-write-*` visibility.
+
+  Returns false for `:internal`."
+  [setting-definition-or-name :- [:or :map :keyword :string]]
+  (contains? admin-write-visibilities (:visibility (resolve-setting setting-definition-or-name))))
+
 (defn- current-user-can-access-setting?
   "This checks whether the current user should have the ability to read or write the provided setting.
 
@@ -477,14 +490,12 @@
       (nil? api/*current-user-id*)
       api/*is-superuser?*
       (and
-       ;; Non-admin setting managers can only access settings that are not marked as admin-only
        (not api/*is-superuser?*)
        (has-advanced-setting-access?)
-       (contains? #{:public :authenticated :settings-manager} (:visibility setting)))
+       (contains? non-admin-write-visibilities (:visibility setting)))
       (and
-       ;; Non-admins can only access user-local settings not marked as admin-only
        (allows-user-local-values? setting)
-       (not= (:visibility setting) :admin))))
+       (contains? non-admin-write-visibilities (:visibility setting)))))
 
 (defn- munge-setting-name
   "Munge names so that they are legal for bash. Only allows for alphanumeric characters,  underscores, and hyphens."
@@ -1720,9 +1731,9 @@
   []
   (set (concat []
                (when (has-advanced-setting-access?)
-                 [:settings-manager :authenticated :public])
+                 non-admin-write-visibilities)
                (when api/*is-superuser?*
-                 [:admin :admin-write-public-read :admin-write-authed-read]))))
+                 admin-write-visibilities))))
 
 (defn- user-facing-settings-matching
   "Returns the user facing view of the registered settings satisfying the given predicate"
@@ -1739,11 +1750,12 @@
 
   `options` are passed to [[user-facing-value]].
 
-  This is currently used by `GET /api/setting` (admin-only; powers the Admin Settings page) so all admin-visible
-  Settings should be included. We *do not* want to return env var values, since admins are not allowed to modify them.
+  This is currently used by `GET /api/setting` (admins and non-admins with Settings access; powers the Admin Settings
+  page) so all admin-visible Settings should be included. We *do not* want to return env var values, since admins are
+  not allowed to modify them.
 
-  For settings managers who are not admins, only the subset of settings with the :settings-manager visibility level
-  are returned."
+  For non-admins with Settings access, only settings with the :public, :authenticated and :settings-manager
+  visibilities are returned."
   [& {:as options}]
   ;; ignore Database-local values, but not User-local values
   (let [writable-visibilities (current-user-writable-visibilities)]

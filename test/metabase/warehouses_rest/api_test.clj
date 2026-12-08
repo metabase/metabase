@@ -2879,6 +2879,18 @@
   :visibility :internal
   :type :integer)
 
+(defsetting test-db-local-setting-admin-write-public-read
+  (deferred-tru "Test Database-local Setting with admin-write-public-read visibility.")
+  :database-local :only
+  :visibility :admin-write-public-read
+  :type :integer)
+
+(defsetting test-db-local-setting-admin-write-authed-read
+  (deferred-tru "Test Database-local Setting with admin-write-authed-read visibility.")
+  :database-local :only
+  :visibility :admin-write-authed-read
+  :type :integer)
+
 (deftest database-local-settings-come-back-with-database-test
   (testing "Database-local Settings should come back with"
     (mt/with-temp-vals-in-db :model/Database (mt/id) {:settings {:test-db-local-setting-public        1
@@ -2965,6 +2977,32 @@
             (is (=? {:database-enable-actions      false
                      :unaggregated-query-row-limit (symbol "nil #_\"key is not present.\"")}
                     (settings)))))))))
+
+(deftest database-managers-cannot-set-admin-only-database-local-settings-test
+  (testing "PUT /api/database/:id refuses admin-write database-local settings from a database manager"
+    (when config/ee-available?
+      (mt/with-premium-features #{:advanced-permissions}
+        (mt/with-temp [:model/Database {db-id :id} {:engine :h2 :details (:details (mt/db))}]
+          (mt/with-user-in-groups [group {:name "Database managers"}
+                                   user  [group]]
+            (data-perms/set-database-permission! group db-id :perms/manage-database :yes)
+            (letfn [(settings []
+                      (t2/select-one-fn :settings :model/Database :id db-id))]
+              (testing "control: the user can set an :authenticated database-local setting"
+                (mt/user-http-request user :put 200 (format "database/%d" db-id)
+                                      {:settings {:test-db-local-setting-authenticated 1}})
+                (is (=? {:test-db-local-setting-authenticated 1}
+                        (settings))))
+              (doseq [k [:test-db-local-setting-admin
+                         :test-db-local-setting-admin-write-public-read
+                         :test-db-local-setting-admin-write-authed-read]]
+                (testing k
+                  (mt/user-http-request user :put 403 (format "database/%d" db-id) {:settings {k 1}})
+                  (is (=? {k (symbol "nil #_\"key is not present.\"")}
+                          (settings)))
+                  (testing "while an admin can"
+                    (mt/user-http-request :crowberto :put 200 (format "database/%d" db-id) {:settings {k 2}})
+                    (is (= 2 (get (settings) k)))))))))))))
 
 (deftest hide-undefined-setting-test
   (testing "undefined settings are hidden from the response without logging an error"

@@ -4,6 +4,7 @@
    [clojure.test :refer :all]
    [clojure.walk :as walk]
    [environ.core :as env]
+   [malli.core :as mc]
    [medley.core :as m]
    [metabase.app-db.connection :as mdb.connection]
    [metabase.app-db.core :as mdb]
@@ -972,6 +973,13 @@
         (testing setting
           (is (= expected (setting/can-read-setting? setting (setting/current-user-readable-visibilities)))))))))
 
+(deftest write-visibility-sets-partition-visibilities-test
+  (testing "every visibility but :internal is in exactly one of the admin and non-admin write sets"
+    (is (= (sort (mc/children @#'setting/Visibility))
+           (sort (concat @#'setting/admin-write-visibilities
+                         @#'setting/non-admin-write-visibilities
+                         [:internal]))))))
+
 ;;; ------------------------------------------------- DB-local Settings ------------------------------------------------
 
 (defsetting ^:private test-database-local-only-setting
@@ -1198,6 +1206,66 @@
            :user-local     :allowed
            :database-local :allowed
            :encryption     :when-encryption-key-set)))))
+
+(defsetting test-admin-user-local-setting
+  (deferred-tru "test Setting")
+  :visibility :admin
+  :user-local :only
+  :encryption :when-encryption-key-set)
+
+(defsetting test-admin-write-public-read-user-local-setting
+  (deferred-tru "test Setting")
+  :visibility :admin-write-public-read
+  :user-local :only
+  :encryption :when-encryption-key-set)
+
+(defsetting test-admin-write-authed-read-user-local-setting
+  (deferred-tru "test Setting")
+  :visibility :admin-write-authed-read
+  :user-local :only
+  :encryption :when-encryption-key-set)
+
+(deftest non-admins-can-write-authenticated-user-local-settings-test
+  (try
+    (mt/with-current-user (mt/user->id :rasta)
+      (binding [setting/*enforce-setting-access-checks* true]
+        (setting/set! :test-user-local-only-setting "RASTA"))
+      (is (= "RASTA" (setting/get :test-user-local-only-setting))))
+    (finally
+      (mt/with-current-user (mt/user->id :rasta)
+        (setting/set! :test-user-local-only-setting nil)))))
+
+(deftest non-admins-cannot-access-user-local-settings-of-unknown-visibility-test
+  (testing "the user-local access check refuses a non-admin a visibility it does not name"
+    (mt/with-current-user (mt/user->id :rasta)
+      (binding [setting/*enforce-setting-access-checks* true]
+        (let [can-access? #'setting/current-user-can-access-setting?
+              setting     {:name :test-unknown-visibility-user-local-setting, :user-local :only}]
+          (testing "control: an :authenticated user-local setting is accessible"
+            (is (can-access? (assoc setting :visibility :authenticated))))
+          (is (not (can-access? (assoc setting :visibility :future)))))))))
+
+(deftest non-admins-cannot-write-admin-write-only-user-local-settings-test
+  (doseq [k [:test-admin-user-local-setting
+             :test-admin-write-public-read-user-local-setting
+             :test-admin-write-authed-read-user-local-setting]]
+    (testing k
+      (try
+        (testing "a non-admin cannot write their own value"
+          (mt/with-current-user (mt/user->id :rasta)
+            (binding [setting/*enforce-setting-access-checks* true]
+              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"You do not have access to the setting"
+                                    (setting/set! k "RASTA"))))
+            (is (nil? (setting/get k)))))
+        (testing "while an admin can"
+          (mt/with-current-user (mt/user->id :crowberto)
+            (binding [setting/*enforce-setting-access-checks* true]
+              (setting/set! k "CROWBERTO"))
+            (is (= "CROWBERTO" (setting/get k)))))
+        (finally
+          (doseq [user [:rasta :crowberto]]
+            (mt/with-current-user (mt/user->id user)
+              (setting/set! k nil))))))))
 
 ;;; ------------------------------------------------- Driver-feature Settings -----------------------------------------
 
