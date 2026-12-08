@@ -14,7 +14,7 @@
    [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
-   [metabase.util.performance :refer [empty?]]))
+   [metabase.util.performance :as perf :refer [empty?]]))
 
 (set! *warn-on-reflection* true)
 
@@ -26,7 +26,7 @@
     (lib.schema.common/normalize-map-no-kebab-case query)))
 
 (defn- rethrow-interruption! [error]
-  (when-let [interrupted (some #(when (instance? InterruptedException %) %) (u/full-exception-chain error))]
+  (when-let [interrupted (perf/some #(when (instance? InterruptedException %) %) (u/full-exception-chain error))]
     (throw interrupted)))
 
 (mu/defn normalize-query :- [:maybe
