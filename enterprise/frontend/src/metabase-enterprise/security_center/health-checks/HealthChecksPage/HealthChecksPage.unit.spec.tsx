@@ -461,12 +461,24 @@ describe("HealthChecksPage", () => {
     );
   });
 
-  it("hides the docs link on white-label instances", async () => {
-    await setup({ checks: [FAILING_CHECK], showMetabaseLinks: false });
+  it("hides the docs link from non-admins on white-label instances", async () => {
+    await setup({
+      checks: [FAILING_CHECK],
+      showMetabaseLinks: false,
+      isAdmin: false,
+    });
 
     expect(
       screen.queryByRole("link", { name: "Read the docs" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("keeps the docs link for admins on white-label instances", async () => {
+    await setup({ checks: [FAILING_CHECK], showMetabaseLinks: false });
+
+    expect(
+      screen.getByRole("link", { name: "Read the docs" }),
+    ).toBeInTheDocument();
   });
 
   it("lists every item even when several items name the same object", async () => {

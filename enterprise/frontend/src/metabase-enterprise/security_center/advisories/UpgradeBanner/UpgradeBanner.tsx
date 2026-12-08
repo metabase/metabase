@@ -1,14 +1,14 @@
 import { c, t } from "ttag";
 
 import { ExternalLink } from "metabase/common/components/ExternalLink";
-import { useSelector } from "metabase/redux";
-import { getShowMetabaseLinks } from "metabase/selectors/whitelabel";
 import { Anchor } from "metabase/ui";
 
+import { useShowMetabaseLinks } from "../../hooks/use-show-metabase-links";
 import { WarningBanner } from "../WarningBanner/WarningBanner";
 import S from "../WarningBanner/WarningBanner.module.css";
 
 const UPGRADE_DOCS_URL =
+  // eslint-disable-next-line metabase/no-unconditional-metabase-links-render -- Rendered only when useShowMetabaseLinks allows it.
   "https://www.metabase.com/docs/latest/installation-and-operation/upgrading-metabase";
 
 interface UpgradeBannerProps {
@@ -16,7 +16,7 @@ interface UpgradeBannerProps {
 }
 
 export function UpgradeBanner({ targetVersion }: UpgradeBannerProps) {
-  const showMetabaseLinks = useSelector(getShowMetabaseLinks);
+  const showMetabaseLinks = useShowMetabaseLinks();
 
   if (!targetVersion) {
     return null;

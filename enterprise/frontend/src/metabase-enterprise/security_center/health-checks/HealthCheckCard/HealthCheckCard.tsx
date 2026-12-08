@@ -19,6 +19,7 @@ import {
 import type { HealthCheck } from "metabase-types/api";
 
 import { SeverityBadge } from "../../components/SeverityBadge/SeverityBadge";
+import { useShowMetabaseLinks } from "../../hooks/use-show-metabase-links";
 import { HealthCheckItems } from "../HealthCheckItems/HealthCheckItems";
 import { getHealthCheckSettingsUrl } from "../utils";
 
@@ -28,9 +29,11 @@ type HealthCheckCardProps = {
 
 export const HealthCheckCard = ({ check }: HealthCheckCardProps) => {
   const [isShowingDetails, setIsShowingDetails] = useState(false);
-  const { url: docsUrl, showMetabaseLinks } = useDocsUrl(check.docs.page, {
+  // eslint-disable-next-line metabase/no-unconditional-metabase-links-render -- Rendered only when useShowMetabaseLinks allows it.
+  const { url: docsUrl } = useDocsUrl(check.docs.page, {
     anchor: check.docs.anchor,
   });
+  const showMetabaseLinks = useShowMetabaseLinks();
   const isAdmin = useSelector(getUserIsAdmin);
   const isFailing = check.status === "fail";
   const settingsUrl =
