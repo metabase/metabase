@@ -544,7 +544,10 @@
           (testing "it is not served in a worktree that is a workspace of its own for the database"
             (is (= :not-cached (run-query owner-id)))
             (mt/wait-for-result save-chan)
-            (is (= :cached (run-query owner-id)))))))))
+            (is (= :cached (run-query owner-id))))
+          (testing "a result cached in such a worktree is not served once the worktree has other details"
+            (own-workspace! owner-id "ws_tree" (other-guest-details))
+            (is (= :not-cached (run-query owner-id)))))))))
 
 ;;; ------------------------------------------------ Transform runs -------------------------------------------------
 

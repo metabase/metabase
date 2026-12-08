@@ -18,6 +18,7 @@
    [metabase.batch-processing.core :as grouper]
    [metabase.cache.core :as cache]
    [metabase.config.core :as config]
+   [metabase.driver.connection :as driver.conn]
    [metabase.lib.core :as lib]
    [metabase.lib.schema :as lib.schema]
    [metabase.query-processor.middleware.cache-backend.db :as backend.db]
@@ -364,14 +365,17 @@
 
 (defn- cache-key
   "The cache key of `query`: its hash, mixed with the id of the remote sync worktree whose workspace this thread uses
-  for the query's Database when that is not the default worktree. Such a worktree connects with details of its own and
-  reads its own copies of tables, so it gets other results for the same query."
+  for the query's Database when that is not the default worktree, and with a hash of that worktree's details. Such a
+  worktree connects with details of its own and reads its own copies of tables, so it gets other results for the same
+  query, and other details, such as another login, give other results again."
   ^bytes [{database-id :database, :as query}]
   (let [query-hash  (qp.util/query-hash query)
         worktree-id (when (pos-int? database-id)
                       (workspaces/workspace-worktree-id database-id))]
     (if (and worktree-id (not= worktree-id mdb/default-worktree-id))
-      (buddy-hash/sha3-256 (byte-array (concat query-hash (.getBytes (str "worktree:" worktree-id) "UTF-8"))))
+      (let [details-hash (hash (driver.conn/worktree-workspace-details database-id))]
+        (buddy-hash/sha3-256 (byte-array (concat query-hash
+                                                 (.getBytes (str "worktree:" worktree-id ":" details-hash) "UTF-8")))))
       query-hash)))
 
 (mu/defn- run-query-with-cache :- :any
