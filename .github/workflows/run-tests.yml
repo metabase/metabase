@@ -69,7 +69,9 @@ jobs:
     needs: [gate, runners]
     if: >-
       ${{ needs.gate.outputs.verdict != 'force-skip'
-      && contains(fromJSON(needs.gate.outputs.matched), 'build_uberjar') }}
+      && (contains(fromJSON(needs.gate.outputs.matched), 'build_uberjar')
+      || (needs.gate.outputs.verdict == 'defer'
+      && contains(github.event.pull_request.labels.*.name, 'build-docker-uberjar'))) }}
     # `actions: write` lets the build delete an uploaded JAR that turns out not to start.
     permissions:
       contents: read

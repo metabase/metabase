@@ -21,12 +21,12 @@ import {
   selectDimensionBreakout,
   settle,
   setup,
-} from "./setup";
+} from "./setup.unit";
 
 jest.unmock("@uiw/react-codemirror");
 jest.mock("metabase/visualizations/components/Visualization", () => ({
   __esModule: true,
-  default: jest.requireActual("./setup").MockVisualization,
+  default: jest.requireActual("./setup.unit").MockVisualization,
 }));
 
 const { trackSimpleEvent } = jest.requireMock("metabase/analytics");
