@@ -994,15 +994,13 @@
   [response]
   (get-in (streamed-start-event response) [:messageMetadata :userMessageId]))
 
-(def ^:private default-mock-parts mut/default-streaming-parts)
-
 (def ^:private error-mock-parts
   [{:type :start :id "msg-1"}
    {:type :error :error {:message "boom"}}])
 
 (defn- with-mock-streaming-provider!
   "Runs `thunk` with the LLM provider mocked. Each provider call consumes the next
-  parts vector from `responses`, falling back to `default-mock-parts` once exhausted."
+  parts vector from `responses`, falling back to `mut/default-streaming-parts` once exhausted."
   ([thunk] (with-mock-streaming-provider! [] thunk))
   ([responses thunk]
    (mut/do-with-mock-streaming-provider! responses (fn [_sent] (thunk)))))
@@ -1157,7 +1155,7 @@
 (deftest agent-streaming-replaces-trailing-failed-turn-test
   (testing "a resubmit whose parent points before a mid-stream-errored turn replaces the failed pair"
     (with-mock-streaming-provider!
-      [default-mock-parts error-mock-parts default-mock-parts]
+      [mut/default-streaming-parts error-mock-parts mut/default-streaming-parts]
       (fn []
         (let [conversation-id (str (random-uuid))
               first-response  (mt/user-http-request :rasta :post 202 "metabot/agent-streaming"
