@@ -18,10 +18,10 @@ import {
 } from "../../utils";
 
 type DataTestRunButtonProps = {
-  testType: DataTestType;
-  test: DataTest;
-  readOnly: boolean;
-  triggeredFrom: DataTestRunTriggeredFrom;
+  readonly testType: DataTestType;
+  readonly test: DataTest;
+  readonly readOnly: boolean;
+  readonly triggeredFrom: DataTestRunTriggeredFrom;
 };
 
 export function DataTestRunButton({

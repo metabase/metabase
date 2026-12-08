@@ -40,6 +40,10 @@ import {
 
 import { CardTestOverviewPage } from "./CardTestOverviewPage";
 
+const { trackSimpleEvent } = jest.requireMock<{
+  trackSimpleEvent: jest.Mock;
+}>("metabase/analytics");
+
 const MISSING_TEST_ID = 99;
 const SLOW_TEST_ID = 98;
 const SLOW_RESPONSE_DELAY = 500;
@@ -227,6 +231,12 @@ describe("CardTestOverviewPage", () => {
     await userEvent.click(
       await screen.findByRole("button", { name: /Run now/ }),
     );
+    expect(trackSimpleEvent).toHaveBeenCalledWith({
+      event: "data_test_trigger_manual_run",
+      event_detail: "card",
+      target_id: 2,
+      triggered_from: "test_overview",
+    });
 
     await waitFor(() => {
       expect(
