@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { msgid, ngettext, t } from "ttag";
+import { t } from "ttag";
 
 import { skipToken } from "metabase/api";
 import { Link } from "metabase/common/components/Link";
@@ -10,6 +10,8 @@ import {
   PaneHeader,
   PanelHeaderTitle,
 } from "metabase/common/data-studio/components/PaneHeader";
+import { useNumberFormatter } from "metabase/common/hooks/use-number-formatter";
+import { formatRowCount } from "metabase/common/utils/format-row-count";
 import { usePageTitle } from "metabase/hooks/use-page-title";
 import { useParams } from "metabase/router";
 import type { TreeTableColumnDef } from "metabase/ui";
@@ -60,7 +62,7 @@ type TestFixtureViewProps = {
 };
 
 function TestFixtureView({ fixture }: TestFixtureViewProps) {
-  const rowCount = fixture.rows.length;
+  const formatNumber = useNumberFormatter();
 
   return (
     <PageContainer data-testid="test-fixture-page">
@@ -87,11 +89,7 @@ function TestFixtureView({ fixture }: TestFixtureViewProps) {
         <DataTestDataCard
           name={fixture.name}
           icon="table2"
-          description={ngettext(
-            msgid`${rowCount} row`,
-            `${rowCount} rows`,
-            rowCount,
-          )}
+          description={formatRowCount(fixture.rows.length, formatNumber)}
           data={{
             format: "rows",
             columns: fixture.columns,

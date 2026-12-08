@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 
+import { lazyLoaders } from "__support__/lazy-routes";
 import { matchPath, toRouteObjects } from "metabase/router";
 import * as Urls from "metabase/urls";
 
@@ -21,6 +22,7 @@ import {
   getActionTestRoutes,
   getDataModelMeasureTestRoutes,
   getDataModelSegmentTestRoutes,
+  getDataStudioTestFixtureRoutes,
   getMetricTestRoutes,
   getPublishedTableMeasureTestRoutes,
   getPublishedTableSegmentTestRoutes,
@@ -221,4 +223,29 @@ describe("data test routes", () => {
       });
     },
   );
+});
+
+describe("test fixture routes", () => {
+  const [fixturesRoute] = toRouteObjects(getDataStudioTestFixtureRoutes());
+  const fixturePagePaths = (fixturesRoute.children ?? []).map((route) =>
+    route.index ? "test-fixtures" : `test-fixtures/${route.path}`,
+  );
+
+  it.each([
+    { url: Urls.dataStudioTestFixtures(), path: "test-fixtures" },
+    { url: Urls.dataStudioTestFixture(7), path: "test-fixtures/:fixtureId" },
+  ])("has a page for $url", ({ url, path }) => {
+    expect(
+      fixturePagePaths.filter(
+        (pagePath) => matchPath(`/data-studio/${pagePath}`, url) !== null,
+      ),
+    ).toEqual([path]);
+  });
+
+  it("loads a component for every fixture page", async () => {
+    const loaders = lazyLoaders(getDataStudioTestFixtureRoutes());
+    expect(loaders).toHaveLength(2);
+    const modules = await Promise.all(loaders.map((load) => load()));
+    modules.forEach((module) => expect(module.Component).toBeDefined());
+  });
 });
