@@ -35,15 +35,13 @@ export function DataTestOverview<K extends DataTestType>({
 
   const { getTestRunsUrl } = definition.useTestUrls();
 
-  if (
-    test == null ||
-    isLoadingTest ||
-    isLoadingReadOnly ||
-    readOnlyError != null
-  ) {
+  const isLoading = isLoadingTest || isLoadingReadOnly;
+  const isReady = test != null && !isLoading && readOnlyError == null;
+
+  if (!isReady) {
     return (
       <LoadingAndErrorWrapper
-        loading={isLoadingTest || isLoadingReadOnly}
+        loading={isLoading}
         error={testError ?? readOnlyError}
       />
     );

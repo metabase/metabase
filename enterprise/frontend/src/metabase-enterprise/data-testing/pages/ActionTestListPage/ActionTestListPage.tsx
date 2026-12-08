@@ -12,7 +12,9 @@ import { DataTestList } from "../../components/DataTestList";
 export function ActionTestListPage() {
   const { action, isLoading, error } = useRouteAction();
 
-  if (isLoading || error !== undefined || action === undefined) {
+  const isReady = action !== undefined && !isLoading && error === undefined;
+
+  if (!isReady) {
     return (
       <Center h="100%">
         <LoadingAndErrorWrapper loading={isLoading} error={error} />

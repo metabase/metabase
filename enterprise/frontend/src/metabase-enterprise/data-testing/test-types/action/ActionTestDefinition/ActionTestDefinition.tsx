@@ -21,7 +21,7 @@ export function ActionTestDefinition({ test }: ActionTestDefinitionProps) {
         actionParameters={action?.parameters}
       />
       <DataTestInputsSection
-        description={t`The action runs on this test data instead of the real tables.`}
+        description={t`The action's SQL reads and writes this test data in place of the tables it names.`}
         inputs={test.inputs}
       />
       <DataTestOutputSection

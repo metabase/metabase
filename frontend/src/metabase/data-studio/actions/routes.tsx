@@ -5,7 +5,8 @@ import { PLUGIN_DATA_TESTING, PLUGIN_DEPENDENCIES } from "metabase/plugins";
 import { Route } from "metabase/router";
 
 /**
- * The action pages, in one chunk, so moving between an action's tabs costs no fetch.
+ * The action pages, in one chunk, so moving between an action's tabs costs no fetch. The Tests tab's pages live in
+ * the `data-testing` chunk.
  */
 const actionsPage = () =>
   import(/* webpackChunkName: "data-actions" */ "./pages/ActionListPage").then(
