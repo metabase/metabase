@@ -207,28 +207,25 @@
   "Extract SQL defaults using the snippet IDs in the supplied references."
   [query references]
   (let [mp          (lib-be/application-database-metadata-provider (lib/database-id query))
-        sql         (lib/raw-native-query query)
-        direct-tags (mapv (fn [tag]
-                            (if-let [snippet-id (:snippet-id (get references (:name tag)))]
-                              (assoc tag :snippet-id snippet-id)
-                              tag))
-                          (lib/recognize-template-tags sql))]
-    (lib/extract-template-tags mp sql direct-tags)))
+        snippet-ids (into {}
+                          (keep (fn [[name {:keys [snippet-id]}]]
+                                  (when snippet-id [name snippet-id])))
+                          references)]
+    (lib/extract-template-tags mp (lib/raw-native-query query) nil snippet-ids)))
 
 (defn- tags-for-retained-snippets
   "Re-extract tags when the saved snippet reference differs from the one resolved by the incoming SQL."
   [query stored configured]
   (let [incoming (lib/template-tags query)
         retained (into {}
-                       (keep (fn [{tag-name :name, :keys [snippet-id], :as tag}]
-                               (let [{stored-id :snippet-id, :as stored-tag} (get stored tag-name)]
-                                 (when (and (= :snippet (:type tag))
-                                            stored-id
-                                            (not (contains? configured tag-name))
-                                            (not= snippet-id stored-id))
-                                   [tag-name stored-tag]))))
-                       incoming)]
-    (if (seq retained)
+                       (filter (fn [[name tag]]
+                                 (and (:snippet-id tag) (not (contains? configured name)))))
+                       stored)]
+    (if (some (fn [{:keys [name type snippet-id]}]
+                (when (= type :snippet)
+                  (when-let [stored-id (:snippet-id (get retained name))]
+                    (not= snippet-id stored-id))))
+              incoming)
       (let [incoming-by-name (u/index-by :name incoming)
             configured-tags  (select-keys incoming-by-name configured)]
         (mapv (fn [tag] (get configured-tags (:name tag) tag))

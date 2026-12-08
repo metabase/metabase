@@ -145,9 +145,17 @@
                                       query-tags)))]
     (mapv finish-tag tags)))
 
+(defn- with-snippet-ids
+  [snippet-ids tags]
+  (mapv (fn [{tag-name :name, tag-type :type, :as tag}]
+          (cond-> tag
+            (= tag-type :snippet) (m/assoc-some :snippet-id (get snippet-ids tag-name))))
+        tags))
+
 (mu/defn- extract-snippet-tags :- ::lib.schema.template-tag/template-tags
   [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
-   template-tags         :- ::lib.schema.template-tag/template-tags]
+   template-tags         :- ::lib.schema.template-tag/template-tags
+   snippet-ids           :- [:map-of ::lib.schema.template-tag/name ::lib.schema.id/native-query-snippet]]
   (letfn [(references [tags] (filter #(= (:type %) :snippet) tags))]
     (loop [[{:keys [snippet-id snippet-name]} & remaining] (references template-tags)
            seen                                           #{}
@@ -160,7 +168,8 @@
                                      (lib.metadata/native-query-snippet metadata-providerable snippet-id)
                                      (lib.metadata/native-query-snippet-by-name metadata-providerable snippet-name))
                       snippet-tags (some->> (:template-tags snippet)
-                                            (lib.normalize/normalize ::lib.schema.template-tag/template-tags))]
+                                            (lib.normalize/normalize ::lib.schema.template-tag/template-tags)
+                                            (with-snippet-ids snippet-ids))]
                   (recur (into remaining (references snippet-tags))
                          (conj seen reference)
                          (merge-template-tags tags snippet-tags))))))))
@@ -177,8 +186,9 @@
 (mu/defn extract-template-tags :- ::lib.schema.template-tag/template-tags
   "Extract the template tags from a native query's text.
 
-  If the optional map of existing tags previously parsed is given, this will reuse the existing tags where
+  If a sequence of existing tags is given, this will reuse the existing tags where
   they match up with the new one (in particular, it will preserve the UUIDs and snippet references).
+  Pass `snippet-ids` to resolve snippet references by tag name without reusing the other tag settings.
 
   Given the text of a native query, extract a possibly-empty set of template tag strings from it.
 
@@ -195,18 +205,23 @@
   ([metadata-providerable :- ::lib.schema.metadata/metadata-providerable
     query-text            :- ::common/non-blank-string
     existing-tags         :- [:maybe ::lib.schema.template-tag/template-tags]]
-   (let [existing-by-name   (into {} (map (juxt :name identity)) existing-tags)
-         direct-tags        (mapv (fn [{tag-name :name, tag-type :type, :as tag}]
-                                    (cond-> tag
-                                      (= tag-type :snippet)
-                                      (m/assoc-some :snippet-id (:snippet-id (existing-by-name tag-name)))))
-                                  (recognize-template-tags query-text))
-         tags-from-snippets (extract-snippet-tags metadata-providerable direct-tags)
+   (extract-template-tags metadata-providerable query-text existing-tags
+                          (into {}
+                                (keep (fn [{tag-name :name, :keys [snippet-id]}]
+                                        (when snippet-id [tag-name snippet-id])))
+                                existing-tags)))
+  ([metadata-providerable :- ::lib.schema.metadata/metadata-providerable
+    query-text            :- ::common/non-blank-string
+    existing-tags         :- [:maybe ::lib.schema.template-tag/template-tags]
+    snippet-ids           :- [:map-of ::lib.schema.template-tag/name ::lib.schema.id/native-query-snippet]]
+   (let [direct-tags        (with-snippet-ids snippet-ids (recognize-template-tags query-text))
+         tags-from-snippets (extract-snippet-tags metadata-providerable direct-tags snippet-ids)
          query-tags         (merge-template-tags direct-tags tags-from-snippets)]
      (if (or (seq query-tags)
              (seq existing-tags))
        ;; If there's at least some tags, unify them.
        (->> (unify-template-tags query-tags existing-tags)
+            (with-snippet-ids snippet-ids)
             (add-snippet-ids metadata-providerable))
        ;; Otherwise just an empty vector, no tags.
        []))))

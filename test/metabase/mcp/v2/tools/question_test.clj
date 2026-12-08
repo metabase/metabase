@@ -542,6 +542,67 @@
                         (is (:isError result))
                         (is (str/includes? (-> result :content first :text) "Template tag \"other\" does not appear"))))))))))))))
 
+(deftest update-native-sql-keeps-nested-snippet-field-filter-test
+  (mt/with-model-cleanup [:model/McpQueryHandle]
+    (mt/with-current-user (mt/user->id :crowberto)
+      (mt/with-temp [:model/NativeQuerySnippet {inner-id :id}
+                     {:name          "inner orders filter"
+                      :content       "{{d}}"
+                      :template_tags {"d" {:id (str (random-uuid)), :name "d", :type :text, :display-name "D"}}}
+                     :model/NativeQuerySnippet {outer-id :id}
+                     {:name          "outer orders filter"
+                      :content       "{{snippet: inner orders filter}}"
+                      :template_tags {"snippet: inner orders filter"
+                                      {:id           (str (random-uuid))
+                                       :name         "snippet: inner orders filter"
+                                       :type         :snippet
+                                       :display-name "Snippet: Inner Orders Filter"
+                                       :snippet-name "inner orders filter"
+                                       :snippet-id   inner-id}}}]
+        (let [sql     "SELECT * FROM orders WHERE {{snippet: outer orders filter}}"
+              new-sql (str sql " LIMIT 50")
+              query   (lib/native-query (lib-be/application-database-metadata-provider (mt/id)) sql)
+              d       (assoc (tag-by-name query "d") :type :dimension :field-id (mt/id :orders :total)
+                             :widget-type :number/=)
+              stored  (lib/with-template-tags query [d])
+              scopes  v2.tu/all-scopes
+              sid     (str (random-uuid))
+              handle! (fn []
+                        (let [result (call-tool scopes sid "execute_sql"
+                                                {:database_id (mt/id), :sql new-sql, :validate_only true})]
+                          (is (not (:isError result)) (-> result :content first :text))
+                          (:query_handle (payload result))))
+              before  (handle!)]
+          (mt/user-http-request :crowberto :put 200 (str "native-query-snippet/" inner-id)
+                                {:name "renamed inner orders filter"})
+          (mt/with-temp [:model/NativeQuerySnippet {replacement-id :id}
+                         {:name          "inner orders filter"
+                          :content       "total < {{other}}"
+                          :template_tags {"other" {:id (str (random-uuid)), :name "other", :type :text, :display-name "Other"}}}]
+            (mt/user-http-request :crowberto :put 200 (str "native-query-snippet/" outer-id)
+                                  {:content "{{snippet: inner orders filter}} /* resaved */"})
+            (is (= replacement-id (get-in (t2/select-one-fn :template_tags :model/NativeQuerySnippet :id outer-id)
+                                          ["snippet: inner orders filter" :snippet-id])))
+            (let [after (handle!)]
+              (doseq [[description handle] [["handle minted before the nested reference changed" before]
+                                            ["handle minted after the nested reference changed" after]
+                                            ["template tags from get_content" nil]]]
+                (testing description
+                  (mt/with-temp [:model/Card {card-id :id} {:dataset_query stored}]
+                    (let [source  (if handle
+                                    {:query_handle handle}
+                                    (let [result (call-tool scopes sid "get_content" {:items [{:type "question", :id card-id}]})
+                                          tags   (-> (payload result) :results first :template_tags)]
+                                      (is (= "dimension" (get-in tags [:d :type])))
+                                      {:native {:database_id   (mt/id)
+                                                :sql           new-sql
+                                                :template_tags tags}}))
+                          updated (call-tool scopes sid "question_write" (merge {:method "update", :id card-id} source))
+                          saved   (t2/select-one-fn :dataset_query :model/Card :id card-id)]
+                      (is (not (:isError updated)) (-> updated :content first :text))
+                      (is (= new-sql (lib/raw-native-query saved)))
+                      (is (= (set (lib/template-tags stored)) (set (lib/template-tags saved)))))))))))))))
+
 (deftest update-native-sql-via-configured-query-handle-test
   (mt/with-model-cleanup [:model/McpQueryHandle]
     (mt/with-current-user (mt/user->id :crowberto)
