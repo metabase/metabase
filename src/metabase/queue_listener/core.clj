@@ -39,12 +39,13 @@
   (when-let [^ExecutorService executor (get @listeners listener-name)]
     (not (.isTerminated executor))))
 
-(mu/defn- listener-thread [listener-name :- :string
+(mu/defn- listener-thread [executor :- (ms/InstanceOfClass ExecutorService)
+                           listener-name :- :string
                            queue :- (ms/InstanceOfClass BlockingQueue)
                            handler :- fn?
                            {:keys [success-handler err-handler max-batch-messages max-next-ms]} :- ::listener-options]
   (log/debugf "Thread for listener %s started" listener-name)
-  (while true
+  (while (not (.isShutdown ^ExecutorService executor))
     (try
       (log/debugf "Listener %s waiting for next batch..." listener-name)
       (let [batch (queue/take-batch! queue Long/MAX_VALUE max-batch-messages max-next-ms)]
@@ -71,18 +72,19 @@
   "Wraps `listener-thread` in a restart loop with exponential backoff.
   If `listener-thread` exits unexpectedly (e.g. because the inner catch block itself throws),
   this will restart it as long as the executor has not been shut down."
-  [listener-name queue handler options]
+  [^ExecutorService executor listener-name queue handler options]
   (loop [backoff-ms initial-restart-backoff-ms]
     (try
-      (listener-thread listener-name queue handler options)
+      (listener-thread executor listener-name queue handler options)
       (catch InterruptedException _e
         (log/debugf "Listener thread %s stopped" listener-name)
         (throw (InterruptedException.)))
       (catch Throwable e
         (log/errorf "Listener thread %s crashed, restarting in %dms: %s" listener-name backoff-ms (ex-message e))))
-    (Thread/sleep ^long backoff-ms)
-    (when-not (.isShutdown ^ExecutorService (get @listeners listener-name))
-      (recur (min max-restart-backoff-ms (* 2 backoff-ms))))))
+    (when-not (.isShutdown executor)
+      (Thread/sleep ^long backoff-ms)
+      (when-not (.isShutdown executor)
+        (recur (min max-restart-backoff-ms (* 2 backoff-ms)))))))
 
 (mu/defn listen!
   "Starts an async listener on the given queue.
@@ -119,25 +121,31 @@
       (log/infof "Starting listener %s with %d threads %s"
                  (u/format-color 'green listener-name) pool-size (u/emoji "\uD83C\uDFA7"))
       (dotimes [_ pool-size]
-        (cp/future executor (listener-thread-with-restart listener-name queue handler
+        (cp/future executor (listener-thread-with-restart executor listener-name queue handler
                                                           {:success-handler    success-handler
                                                            :err-handler        err-handler
                                                            :max-batch-messages max-batch-messages
                                                            :max-next-ms        max-next-ms})))
       (swap! listeners assoc listener-name executor))))
 
+(def ^:private stop-timeout-seconds 10)
+
 (mu/defn stop-listening!
-  "Stops the listener previously started with [[listen!]].
-  If there is no running listener with the given name, it is a no-op"
+  "Interrupt the listener started by [[listen!]] and wait up to 10 seconds.
+  A listener that outlasts this wait stays registered so a later stop can wait again."
   [listener-name :- :string]
   (if-let [^ExecutorService executor (get @listeners listener-name)]
     (do
       (log/infof "Stopping listener %s..." listener-name)
       (cp/shutdown! executor)
-      ;; wait up to 10 seconds for executor to stop, largely so tests such as listener-handler-test see it gone
-      (.awaitTermination executor 10 TimeUnit/SECONDS)
-      (swap! listeners dissoc listener-name)
-      (log/infof "Stopping listener %s...done" listener-name))
+      (if (.awaitTermination executor stop-timeout-seconds TimeUnit/SECONDS)
+        (do
+          (swap! listeners (fn [registered]
+                             (if (identical? executor (get registered listener-name))
+                               (dissoc registered listener-name)
+                               registered)))
+          (log/infof "Stopped listener %s" listener-name))
+        (log/warnf "Listener %s is still running after %d seconds" listener-name stop-timeout-seconds)))
     (log/infof "No running listener named %s" listener-name)))
 
 (defmulti init-listener!

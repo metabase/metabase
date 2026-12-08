@@ -194,6 +194,42 @@
         (finally
           (queue-listener/stop-listening! listener-name))))))
 
+(deftest timed-out-listener-stop-test
+  (let [listener-name "test-listener-stop-timeout"
+        queue         (LinkedBlockingQueue.)
+        inside        (promise)
+        interrupted   (promise)
+        release       (promise)
+        batches       (atom [])]
+    (queue-listener/listen! listener-name queue
+                            (fn [batch]
+                              (swap! batches into batch)
+                              (deliver inside true)
+                              (try
+                                (deref release 5000 nil)
+                                (catch InterruptedException _
+                                  (deliver interrupted true)
+                                  (deref release 5000 nil))))
+                            {:max-batch-messages 1})
+    (try
+      (.add queue :first)
+      (is (true? (deref inside 5000 false)))
+      (.add queue :second)
+      (mt/with-log-messages-for-level [messages [metabase.queue-listener.core :warn]]
+        (with-redefs-fn {#'queue-listener/stop-timeout-seconds 0}
+          #(queue-listener/stop-listening! listener-name))
+        (is (some #{"Listener test-listener-stop-timeout is still running after 0 seconds"}
+                  (map :message (messages)))))
+      (is (true? (deref interrupted 5000 false)))
+      (is (queue-listener/listener-exists? listener-name))
+      (deliver release true)
+      (queue-listener/stop-listening! listener-name)
+      (is (not (queue-listener/listener-exists? listener-name)))
+      (is (= [:first] @batches))
+      (finally
+        (deliver release true)
+        (queue-listener/stop-listening! listener-name)))))
+
 (deftest start-listeners-registers-with-the-global-system-test
   (testing "the listeners start through the global system, so a halt stops them, and stopping them unregisters them"
     (let [listener-name "global-system-test-listener"
