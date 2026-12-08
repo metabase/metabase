@@ -11,6 +11,7 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [mb.hawk.init]
+   [mb.hawk.parallel]
    [medley.core :as m]
    [metabase.app-db.core :as mdb]
    [metabase.driver :as driver]
@@ -620,10 +621,15 @@
   "Impl for `with-report-timezone-id!`."
   [timezone-id thunk]
   {:pre [((some-fn nil? string?) timezone-id)]}
-  (driver.tu/wrap-notify-all-databases-updated!
-   (binding [qp.timezone/*report-timezone-id-override* (or timezone-id ::nil)]
-     (testing (format "\nreport timezone id = %s" (pr-str timezone-id))
-       (thunk)))))
+  (let [run (fn []
+              (binding [qp.timezone/*report-timezone-id-override* (or timezone-id ::nil)]
+                (testing (format "\nreport timezone id = %s" (pr-str timezone-id))
+                  (thunk))))]
+    ;; The override is thread-local. The test runner makes a test parallel only when no test driver keeps the time
+    ;; zone on pooled connections, so a parallel test does not need new connections.
+    (if mb.hawk.parallel/*parallel?*
+      (run)
+      (driver.tu/wrap-notify-all-databases-updated! (run)))))
 
 (defmacro with-report-timezone-id!
   "Override the `report-timezone` Setting and execute `body`. Intended primarily for REPL and test usage."
