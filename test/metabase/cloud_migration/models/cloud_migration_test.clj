@@ -2,12 +2,16 @@
   (:require
    [clj-http.fake :as http-fake]
    [clojure.test :refer :all]
+   [clojurewerkz.quartzite.scheduler :as qs]
    [metabase.cloud-migration.models.cloud-migration :as cloud-migration]
    [metabase.cloud-migration.settings :as cloud-migration.settings]
+   [metabase.cmd.dump-to-h2 :as dump-to-h2]
    [metabase.config.core :as config]
+   [metabase.task.bootstrap :as task.bootstrap]
    [metabase.task.core :as task]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.util :as u]
    [toucan2.core :as t2]))
 
 (use-fixtures :once (fixtures/initialize :test-users))
@@ -17,11 +21,22 @@
                         (thunk))))
 
 (defmacro mock-external-calls!
-  "Mock external calls around migration creation."
+  "Mock external calls around a `body` that starts one migration, and wait until the API's future has called the
+  mocked `migrate!`, so that the real one never runs after the redefinitions end."
   [& body]
-  `(with-redefs [cloud-migration/get-store-migration (constantly {:external_id 1 :upload_url "https://up.loady"})
-                 cloud-migration/migrate! identity]
-     ~@body))
+  `(let [migrate-called# (promise)]
+     (with-redefs [cloud-migration/get-store-migration (constantly {:external_id 1 :upload_url "https://up.loady"})
+                   cloud-migration/migrate!            (fn [migration#] (deliver migrate-called# migration#))]
+       (u/prog1 (do ~@body)
+         (is (not= ::timeout (deref migrate-called# 10000 ::timeout))
+             "the API's future calls the mocked migrate! before the redefinitions end")))))
+
+(defn- start-migration!
+  "Starts a cloud migration through the API, with external calls mocked, after ending the ones other tests left
+  unfinished, since the API refuses to start one while another is ongoing."
+  []
+  (t2/update! :model/CloudMigration {:state [:not-in cloud-migration/terminal-states]} {:state :cancelled})
+  (mock-external-calls! (mt/user-http-request :crowberto :post 200 "cloud-migration")))
 
 (defn- fake-upload-route-handler
   [migration]
@@ -94,6 +109,70 @@
           (task/stop-scheduler!)))
       (is (< (:progress (t2/select-one :model/CloudMigration :id (:id migration))) 100))
       (is (not (cloud-migration.settings/read-only-mode))))))
+
+(defn- scheduler-started? []
+  (boolean (some-> (task/scheduler) qs/started?)))
+
+(deftest migrate!-restarts-scheduler-when-interrupted-test
+  (let [orig-set-progress @#'cloud-migration/set-progress]
+    (testing "a migration cancelled after the scheduler stopped restarts it"
+      (let [migration (start-migration!)]
+        (with-redefs [cloud-migration/cluster?     (constantly false)
+                      cloud-migration/set-progress (fn [id state n]
+                                                     (when (= state :dump)
+                                                       (t2/update! :model/CloudMigration
+                                                                   {:state [:not-in cloud-migration/terminal-states]}
+                                                                   {:state :cancelled}))
+                                                     (orig-set-progress id state n))]
+          (task/start-scheduler!)
+          (try
+            (#'cloud-migration/migrate! migration)
+            (is (= :cancelled (t2/select-one-fn :state :model/CloudMigration :id (:id migration))))
+            (is (scheduler-started?))
+            (finally
+              (task/stop-scheduler!))))))
+    (testing "a failed migration restarts the scheduler"
+      (let [migration (start-migration!)]
+        (with-redefs [cloud-migration/cluster? (constantly false)]
+          (http-fake/with-fake-routes-in-isolation {(:upload_url migration) (constantly {:status 500})}
+            (task/start-scheduler!)
+            (try
+              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Error performing migration"
+                                    (#'cloud-migration/migrate! migration)))
+              (is (= :error (t2/select-one-fn :state :model/CloudMigration :id (:id migration))))
+              (is (scheduler-started?))
+              (finally
+                (task/stop-scheduler!)))))))))
+
+(deftest migrate!-scheduler-restart-failure-test
+  (testing "a cloud migration whose scheduler restart fails is marked as an error and retries the restart once"
+    (let [migration     (start-migration!)
+          restart-calls (atom 0)]
+      (with-redefs [cloud-migration/cluster?                    (constantly false)
+                    dump-to-h2/dump-to-h2!                      (fn [path & _] (spit path "dump"))
+                    task.bootstrap/set-jdbc-backend-properties! (fn [_db-type]
+                                                                  (swap! restart-calls inc)
+                                                                  (throw (ex-info "restart failed" {})))]
+        (http-fake/with-fake-routes-in-isolation (fake-upload-route-handler migration)
+          (try
+            (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Error performing migration"
+                                  (#'cloud-migration/migrate! migration)))
+            (is (= :error (t2/select-one-fn :state :model/CloudMigration :id (:id migration))))
+            (is (= 2 @restart-calls))
+            (finally
+              (task/stop-scheduler!))))))))
+
+(deftest migrate!-cancelled-during-dump-test
+  (testing "a cloud migration cancelled during the h2 dump stays cancelled"
+    (let [migration (start-migration!)]
+      (with-redefs [cloud-migration/cluster? (constantly false)
+                    dump-to-h2/dump-to-h2!   (fn [& _]
+                                               (mt/user-http-request :crowberto :put 200 "cloud-migration/cancel"))]
+        (try
+          (#'cloud-migration/migrate! migration)
+          (is (= :cancelled (t2/select-one-fn :state :model/CloudMigration :id (:id migration))))
+          (finally
+            (task/stop-scheduler!)))))))
 
 (deftest read-only-login-test
   (mt/with-temporary-setting-values [read-only-mode true]
