@@ -52,23 +52,26 @@
 (def ^:private unreachable-details
   {:host "127.0.0.1" :port 1 :dbname "unreachable" :user "nobody"})
 
-(defn- do-with-unreachable-postgres
+(defn- do-with-unreachable-postgres!
   "Calls `f` with the id of a `:postgres` Database whose details, and those of its writable connection, point at a
-  closed port, holding the table `public.orders` with the integer column `id` in its metadata."
+  closed port, holding the table `public.orders` with the integer column `id` in its metadata. Its default login is
+  reported to change no table, since the database cannot be asked."
   [f]
   (mt/with-temp [:model/Database {db-id :id} {:engine             :postgres
                                               :details            unreachable-details
                                               :write_data_details unreachable-details}
                  :model/Table    {table-id :id} {:db_id db-id :schema "public" :name "orders" :active true}
                  :model/Field    _ {:table_id table-id :name "id" :base_type :type/Integer :database_type "int4"}]
-    (f db-id)))
+    ;; `with-redefs`: a multimethod, and the API request happens on a server thread.
+    (with-redefs [driver/current-user-table-privileges (constantly [])]
+      (f db-id))))
 
 (def ^:private no-op-connection
   "A connection that implements no method, so any use of it throws."
   (reify java.sql.Connection))
 
 (defn- with-recorder!
-  "Calls `thunk` with the warehouse replaced by a recorder. Returns `{:result :sent :params :roles :databases}`: what
+  "Calls `thunk` with the warehouse replaced by a recorder, whose default login may change no table. Returns `{:result :sent :params :roles :databases}`: what
   `thunk` returned or `{:thrown message}`, each statement handed to the warehouse in order, the parameters bound to
   each, the impersonation role of the current user at each connection checkout, as `set-role-if-supported!` computes
   it outside a query, and the id of the Database of each connection checkout."
@@ -91,7 +94,8 @@
                                                    {:rows-affected 0})
                   driver/query-on-connection     (fn [_driver _conn [sql statement-params] _opts]
                                                    (record sql statement-params)
-                                                   {:columns [{:name "id" :database_type "int4"}] :rows []})]
+                                                   {:columns [{:name "id" :database_type "int4"}] :rows []})
+                  driver/current-user-table-privileges (constantly [])]
       {:result (try (thunk) (catch Exception e {:thrown (ex-message e)}))
        :sent   @sent
        :params @params
@@ -151,7 +155,7 @@
 
 (deftest impersonated-user-cannot-save-or-run-a-data-test-test
   (data-testing.test-util/with-test-features #{:advanced-permissions :transforms-testing :transforms-basic}
-    (do-with-unreachable-postgres
+    (do-with-unreachable-postgres!
      (fn [db-id]
        (mt/with-db (t2/select-one :model/Database :id db-id)
          ;; Real policy rows: rasta's group is impersonated on the Database with the role `limited_role`, and has
@@ -222,7 +226,7 @@
 
 (deftest data-test-sends-sql-as-written-test
   (data-testing.test-util/with-test-features #{:transforms-testing :transforms-basic}
-    (do-with-unreachable-postgres
+    (do-with-unreachable-postgres!
      (fn [db-id]
        (testing "the run sends input SQL as written"
          (let [{:keys [result sent]} (with-recorder! #(run-card-test! db-id "select 1 AS id -- one"
@@ -254,7 +258,7 @@
 
 (deftest impersonated-user-cannot-save-or-run-a-test-of-any-subject-test
   (data-testing.test-util/with-transforms-enabled #{:advanced-permissions :transforms-testing :transforms-basic}
-    (do-with-unreachable-postgres
+    (do-with-unreachable-postgres!
      (fn [db-id]
        (let [mp       (lib-be/application-database-metadata-provider db-id)
              table-id (t2/select-one-pk :model/Table :db_id db-id)
@@ -351,7 +355,7 @@
 
 (deftest impersonated-user-cannot-run-a-data-test-in-a-suite-or-revert-one-test
   (data-testing.test-util/with-test-features #{:advanced-permissions :transforms-testing :transforms-basic}
-    (do-with-unreachable-postgres
+    (do-with-unreachable-postgres!
      (fn [db-id]
        (mt/with-db (t2/select-one :model/Database :id db-id)
          ;; As in `impersonated-user-cannot-save-or-run-a-data-test-test`, rasta's group is impersonated on the
@@ -414,7 +418,7 @@
 
 (deftest impersonated-user-cannot-save-or-run-an-action-test-test
   (data-testing.test-util/with-test-features #{:advanced-permissions :transforms-testing :writable-connection}
-    (do-with-unreachable-postgres
+    (do-with-unreachable-postgres!
      (fn [db-id]
        ;; Actions are on, and the action has a writable connection: a test of an action is refused without one.
        (t2/update! :model/Database :id db-id
@@ -528,7 +532,7 @@
 
 (deftest measure-test-impersonation-control-and-row-effects-test
   (data-testing.test-util/with-test-features #{:advanced-permissions :transforms-testing}
-    (do-with-unreachable-postgres
+    (do-with-unreachable-postgres!
      (fn [db-id]
        (let [table-id (t2/select-one-pk :model/Table :db_id db-id)]
          ;; Outside `mt/with-db`: the default attributes of a temporary Measure name a test-data Table.
@@ -608,9 +612,9 @@
 
 (deftest impersonated-user-may-not-run-a-data-test-test
   (data-testing.test-util/with-transforms-enabled #{:advanced-permissions :transforms-testing :transforms-basic}
-    (do-with-unreachable-postgres
+    (do-with-unreachable-postgres!
      (fn [db-id]
-       (do-with-unreachable-postgres
+       (do-with-unreachable-postgres!
         (fn [other-db-id]
           (let [mp       (lib-be/application-database-metadata-provider db-id)
                 table-id (t2/select-one-pk :model/Table :db_id db-id)
@@ -723,7 +727,7 @@
 
 (deftest data-test-run-with-no-current-user-is-refused-test
   (data-testing.test-util/with-test-features #{:transforms-testing :transforms-basic}
-    (do-with-unreachable-postgres
+    (do-with-unreachable-postgres!
      (fn [db-id]
        (mt/with-temp [:model/Card     {card-id :id} {:dataset_query (lib/native-query
                                                                      (lib-be/application-database-metadata-provider db-id)
@@ -758,7 +762,7 @@
 
 (deftest data-test-binds-each-parameter-to-its-placeholder-test
   (data-testing.test-util/with-test-features #{:transforms-testing :transforms-basic}
-    (do-with-unreachable-postgres
+    (do-with-unreachable-postgres!
      (fn [db-id]
        (let [mp    (lib-be/application-database-metadata-provider db-id)
              query (as-> (lib/native-query mp "SELECT strpos({{a}}, {{b}}) AS id FROM public.orders") q

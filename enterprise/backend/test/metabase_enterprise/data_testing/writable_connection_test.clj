@@ -4,7 +4,9 @@
    [clojure.test :refer :all]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase-enterprise.test :as met]
+   [metabase.driver :as driver]
    [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.premium-features.core :as premium-features]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -146,3 +148,61 @@
                 (is (=? {:error-code "card-test.routed-user"}
                         (mt/user-http-request :crowberto :post 403 "ee/card-test" body)))
                 (is (not (t2/exists? :model/CardTest :card_id card-id)))))))))))
+
+(defn- do-with-a-writable-default-login!
+  "Calls `thunk` with a writable connection on the test database, and its default login left as it is: the test
+  login, which may change every table."
+  [thunk]
+  (mt/with-premium-features (conj features :writable-connection)
+    (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+      (mt/with-temp-vals-in-db :model/Database (mt/id) {:write_data_details (:details (mt/db))}
+        (thunk)))))
+
+(deftest a-test-is-refused-where-the-default-login-may-change-a-table-test
+  (testing "on a driver that lists the login's table privileges, a default login that may change a table refuses every test"
+    (mt/test-driver :postgres
+      (do-with-a-writable-default-login!
+       (fn []
+         (testing "premise: the driver lists table privileges, and the default login may change the people table"
+           (let [database (lib.metadata/database (mt/metadata-provider))]
+             (is (driver/database-supports? :postgres :table-privileges database))
+             (is (some #(and (= "people" (:table %)) (:insert %))
+                       (driver/current-user-table-privileges :postgres database)))))
+         (doseq [[test-type {:keys [subject-model subject test-model subject-key inputs expectations]}] (subjects)]
+           (testing test-type
+             (mt/with-temp [subject-model {subject-id :id} subject]
+               (let [body {subject-key subject-id :name "My test" :inputs inputs :expectations expectations}
+                     path (str "ee/" test-type "-test")]
+                 (testing "saving a test is refused, the message names a table and its privileges, and nothing is saved"
+                   (is (=? {:error-code (str test-type "-test.writable-default-login")
+                            :message    #"(?s).*need its default connection to be read-only.*\(insert, update, delete\).*"}
+                           (mt/user-http-request :crowberto :post 422 path body)))
+                   (is (not (t2/exists? test-model subject-key subject-id))))
+                 (testing "a run of a test saved earlier is refused, and no run is recorded"
+                   (mt/with-temp [test-model {test-id :id} body]
+                     (is (=? {:error-code (str test-type "-test.writable-default-login")}
+                             (mt/user-http-request :crowberto :post 422 (str path "/" test-id "/run"))))
+                     (is (not (t2/exists? :model/DataTestRun :test_type test-type :test_id test-id))))))))))))))
+
+(deftest a-test-runs-where-the-driver-cannot-list-table-privileges-test
+  (testing "on a driver that cannot list the login's table privileges, a test runs, whatever the default login may do"
+    (mt/test-driver :postgres
+      (do-with-a-writable-default-login!
+       (fn []
+         (let [supports? driver/database-supports?]
+           (with-redefs [driver/database-supports? (fn [driver feature database]
+                                                                   (and (not= :table-privileges feature)
+                                                                        (supports? driver feature database)))]
+             (mt/with-temp [:model/Card {card-id :id} (get-in (subjects) ["card" :subject])]
+               (let [{:keys [inputs expectations]} (get (subjects) "card")
+                     {test-id :id} (mt/user-http-request :crowberto :post 200 "ee/card-test"
+                                                         {:card_id      card-id
+                                                          :name         "My test"
+                                                          :inputs       inputs
+                                                          :expectations expectations})]
+                 (try
+                   (is (=? {:status "passed"}
+                           (mt/user-http-request :crowberto :post 200 (str "ee/card-test/" test-id "/run"))))
+                   (finally
+                     (t2/delete! :model/DataTestRun :test_type "card" :test_id test-id)
+                     (t2/delete! :model/CardTest :id test-id))))))))))))

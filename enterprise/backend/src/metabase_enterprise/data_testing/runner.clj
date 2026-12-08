@@ -51,6 +51,7 @@
    [metabase.api.common :as api]
    [metabase.driver :as driver]
    [metabase.driver.connection :as driver.conn]
+   [metabase.driver.util :as driver.u]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema.common :as lib.schema.common]
@@ -398,6 +399,37 @@
               (tru "Tests on this database need a writable connection. Without one, Metabase writes to the database through the connection that tests run on, so a test could change real tables.")
               {})))))
 
+(def ^:private writable-tables-named
+  "How many of the tables that the default login may change a refusal names."
+  3)
+
+(mu/defn- check-read-only-default-login
+  "Refuse a test when `database`'s default login may insert, update or delete on a table, as far as `driver` can list
+  the login's table privileges. A driver without the `:table-privileges` feature cannot list them, and is not refused.
+  A workspace instance is never refused.
+
+  The check sees table privileges only: it does not see a superuser's other powers, a role the login may switch to,
+  or a function that runs as its owner."
+  [driver   :- :keyword
+   database :- ::lib.schema.metadata/database]
+  (when (and (not (workspaces/workspace-mode?))
+             (driver.u/supports? driver :table-privileges database))
+    (when-let [writable (seq (for [{:keys [schema table insert update delete]}
+                                   (driver/current-user-table-privileges driver database)
+                                   :let  [privileges (cond-> []
+                                                       insert (conj "insert")
+                                                       update (conj "update")
+                                                       delete (conj "delete"))]
+                                   :when (seq privileges)]
+                               (str (if schema (str schema "." table) table)
+                                    " (" (str/join ", " privileges) ")")))]
+      (throw (data-testing.errors/ex
+              ::data-testing.errors/writable-default-login
+              (tru "Tests on this database need its default connection to be read-only, apart from temporary tables. Its login may change {0} tables, such as {1}."
+                   (count writable)
+                   (str/join "; " (take writable-tables-named writable)))
+              {})))))
+
 (mu/defn- validated-plan :- ::plan
   "Everything a run needs, resolved and checked but not yet executed: the database and driver the subject runs
   against, a temp table per input and one for its output unless it modifies tables, the subject's query rewritten to
@@ -407,12 +439,12 @@
 
   Throws the run's typed refusals — an archived subject, an input that names a fixture the current user may not read
   or this instance lacks, parameter values that the subject does not take, a `now` on SQL written by hand, a current
-  user whose connection to the database is impersonated, an untestable subject or driver, a database with no writable
-  connection, SQL that holds a comment form the database reads differently, SQL
-  that will not parse, SQL that holds a statement the parser keeps as text, SQL that names one table under two
-  catalogs, a table reference that cannot be replaced in the SQL's text, a test the validator rejects — so a caller
-  that only wants the answer to \"could this run?\" gets it by asking for the plan and discarding it. Throws a 403
-  when no current user is bound.
+  user whose connection to the database is impersonated or routed, an untestable subject or driver, a database with no
+  writable connection or whose default login may change tables, SQL that holds a comment form the database reads
+  differently, SQL that will not parse, SQL that holds a statement the parser keeps as text, SQL that names one table
+  under two catalogs, a table reference that cannot be replaced in the SQL's text, a test the validator rejects — so a
+  caller that only wants the answer to \"could this run?\" gets it by asking for the plan and discarding it. Throws a
+  403 when no current user is bound.
 
   An input that names a fixture is read as the fixture's rows written in the test, so every check on rows applies to
   it, and the subject's plan reads it as those rows."
@@ -428,6 +460,7 @@
         writes?        (boolean writes?)
         _              (check-own-write-connection database)
         driver         (keyword (:engine database))
+        _              (check-read-only-default-login driver database)
         _              (data-testing.validator/check-comments driver nil (:query compiled))
         source-tables  (source-tables driver (:query compiled))
         _              (data-testing.validator/check-statements driver nil (:query compiled))
