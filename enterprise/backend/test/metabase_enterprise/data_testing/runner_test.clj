@@ -77,21 +77,21 @@
               definition {:inputs       [(data-testing.test-util/people-rows-input "id")]
                           :expectations [{:type :empty :name "none" :sql "SELECT * FROM public.people_summary"}]}]
           (testing "control: the inputs and expectations alone validate"
-            (is (nil? (data-testing.runner/validate-test :transform transform definition))))
+            (is (nil? (data-testing.test-util/validate-test! :transform transform definition))))
           (testing "the body of a request to create the test validates the same, its other keys left out"
-            (is (nil? (data-testing.runner/validate-test
+            (is (nil? (data-testing.test-util/validate-test!
                        :transform transform
                        (data-testing.runner/test-definition
                         (assoc definition :name "a test" :description nil :transform_id transform-id))))))
           (testing "so does the saved test"
-            (is (nil? (data-testing.runner/validate-test
+            (is (nil? (data-testing.test-util/validate-test!
                        :transform transform
                        (data-testing.runner/test-definition
                         (assoc definition
                                :id 1 :name "a test" :transform_id transform-id :creator_id (mt/user->id :crowberto)))))))
           (testing "control: a definition holding a key a run does not read is refused"
             (is (thrown? clojure.lang.ExceptionInfo
-                         (data-testing.runner/validate-test :transform transform (assoc definition :name "a test"))))))))))
+                         (data-testing.test-util/validate-test! :transform transform (assoc definition :name "a test"))))))))))
 
 (deftest parameter-values-for-a-subject-without-parameters-are-refused-test
   (mt/with-temp [:model/Card      {card-id :id}      {:dataset_query (lib/native-query (mt/metadata-provider)
@@ -103,7 +103,7 @@
                                     [:segment (t2/select-one :model/Segment :id segment-id)]]
             :let [refusal (fn [parameters]
                             (data-testing.test-util/refusal
-                             #(data-testing.runner/validate-test
+                             #(data-testing.test-util/validate-test!
                                subject-type subject
                                (cond-> {:inputs [] :expectations []}
                                  parameters (assoc :parameters parameters)))
@@ -580,7 +580,7 @@
                                                                      :query (lib/native-query mp (str "SELECT id FROM " (data-testing.test-util/qualified schema table)))}
                                                             :target {:type "table" :schema schema :name target-name :database (mt/id)}}]
                                               (try (mt/with-current-user (mt/user->id :crowberto)
-                                                     (data-testing.runner/validate-test
+                                                     (data-testing.test-util/validate-test!
                                                       :transform
                                                       transform
                                                       {:inputs       []
@@ -725,8 +725,11 @@
                                {:card_id      card-id
                                 :inputs       [{:table {:schema "public" :name "people"} :format :sql :sql hidden-call}]
                                 :expectations [{:type :empty :name "none" :sql "SELECT * FROM {{output}} WHERE 1 = 0"}]}]
-                  (is (= :passed (:status (data-testing.test-util/run-as-admin!
-                                           :card (t2/select-one :model/Card :id card-id) card-test))))
+                  ;; The run needs the read-only default login on this Database too, beside the test database's.
+                  (is (= :passed (:status (data-testing.test-util/do-with-writable-connection!
+                                           db-id
+                                           #(data-testing.test-util/run-as-admin!
+                                             :card (t2/select-one :model/Card :id card-id) card-test)))))
                   (is (= 7 (last-value)))))
               (finally
                 (execute-on-test-data! (str "DROP SEQUENCE " sequence-name))))))))))
@@ -772,7 +775,7 @@
                                                                                                  card-sql)}]
                         (data-testing.test-util/refusal
                          #(mt/with-test-user :crowberto
-                            (data-testing.runner/validate-test
+                            (data-testing.test-util/validate-test!
                              :card (t2/select-one :model/Card :id card-id)
                              {:inputs       [input]
                               :expectations [{:type :empty :name "check" :sql expectation-sql}]})))))]
@@ -795,7 +798,7 @@
                           :expectations [{:type :empty :name "none" :sql "SELECT * FROM PEOPLE WHERE 1 = 0"}]}
               refusal    (data-testing.test-util/refusal
                           #(mt/with-test-user :crowberto
-                             (data-testing.runner/validate-test :card card definition))
+                             (data-testing.test-util/validate-test! :card card definition))
                           :driver)]
           (is (= {:error-type ::data-testing.errors/unsupported-driver
                   :message    "This database (h2) does not support tests."

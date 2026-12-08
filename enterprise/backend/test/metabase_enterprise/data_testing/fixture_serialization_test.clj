@@ -8,6 +8,7 @@
    [malli.core :as mc]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.data-testing.test-type :as data-testing.test-type]
+   [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
    [metabase-enterprise.serialization.test-util :as ts]
    [metabase-enterprise.serialization.v2.extract :as extract]
@@ -280,7 +281,7 @@
 
 (deftest push-after-a-pull-that-removes-a-used-fixture-test
   (testing "after a pull deletes a fixture that a synced test names, the instance still pushes"
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (remote-sync.tu/with-repository [url]
         (remote-sync.tu/with-remote-sync [url :read-write]
           (mt/with-model-cleanup [:model/TestFixture :model/CardTest :model/Card]
@@ -301,7 +302,7 @@
 
 (deftest pull-that-swaps-two-fixture-names-test
   (testing "a pull that swaps the names of two fixtures loads"
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (remote-sync.tu/with-repository [url]
         (remote-sync.tu/with-remote-sync [url :read-write]
           (mt/with-model-cleanup [:model/TestFixture]
@@ -318,7 +319,7 @@
 
 (deftest pull-that-deletes-a-fixture-and-gives-its-name-to-another-test
   (testing "a pull that deletes one fixture and gives its name to another loads"
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (remote-sync.tu/with-repository [url]
         (remote-sync.tu/with-remote-sync [url :read-write]
           (mt/with-model-cleanup [:model/TestFixture]

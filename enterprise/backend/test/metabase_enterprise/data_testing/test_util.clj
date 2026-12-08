@@ -8,6 +8,7 @@
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.remote-sync.content :as remote-sync.content]
    [metabase.driver :as driver]
+   [metabase.driver.connection :as driver.conn]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
@@ -113,12 +114,14 @@
        "cannot run such a statement; remove it."))
 
 (defn execute-on-test-data!
-  "Executes `sql` on the current driver's test-data database, outside any data test, and returns its rows."
+  "Executes `sql` on the current driver's test-data database, outside any data test, on its writable connection when
+  one is configured, and returns its rows."
   [sql]
-  (sql-jdbc.execute/do-with-connection-with-options
-   driver/*driver* (mt/id) nil
-   (fn [^java.sql.Connection conn]
-     (next.jdbc/execute! conn [sql]))))
+  (driver.conn/with-write-connection
+    (sql-jdbc.execute/do-with-connection-with-options
+     driver/*driver* (mt/id) nil
+     (fn [^java.sql.Connection conn]
+       (next.jdbc/execute! conn [sql])))))
 
 (defn do-with-counted-procedure!
   "Calls `f` with `called?`, while the Postgres test-data database holds the procedure `data_test_counted_procedure()`.
@@ -137,12 +140,22 @@
       (finally
         (drop!)))))
 
+(declare do-with-writable-connection!)
+
 (defn run-as-admin!
-  "Runs `saved-test` of `subject`, a subject of `subject-type`, as an admin. A run checks whether the current user's
-  connection is impersonated, so it needs a current user, as every API call has."
+  "Runs `saved-test` of `subject`, a subject of `subject-type`, as an admin, with a writable connection on the test
+  database. A run checks whether the current user's connection is impersonated, so it needs a current user, as every
+  API call has."
   [subject-type subject saved-test]
   (mt/with-test-user :crowberto
-    (data-testing.runner/run-test! subject-type subject saved-test)))
+    (do-with-writable-connection!
+     #(data-testing.runner/run-test! subject-type subject saved-test))))
+
+(defn validate-test!
+  "[[data-testing.runner/validate-test]], with a writable connection on the test database."
+  [subject-type subject definition]
+  (do-with-writable-connection!
+   #(data-testing.runner/validate-test subject-type subject definition)))
 
 (defn run-card-test!
   "Save `card`, a map of Card columns, and a CardTest of it with `inputs` and `expectations`, and run the test, started
@@ -295,7 +308,7 @@
 (defmacro with-transforms-enabled
   "Body with `features` licensed and the transforms setting on."
   [features & body]
-  `(mt/with-premium-features ~features
+  `(with-test-features ~features
      (mt/with-temporary-raw-setting-values [~'transforms-enabled "true"]
        ~@body)))
 
@@ -373,18 +386,85 @@
       (or (:error-type (ex-data e))
           (throw e)))))
 
+(def ^:private read-only-login
+  "The login that [[do-with-writable-connection!]] makes the default login of a database whose driver lists table
+  privileges: it may read every table and create temporary tables, and may change no table."
+  "mb_data_test_reader")
+
+(def ^:private read-only-password
+  "The password of [[read-only-login]]. SQL Server refuses a password without characters of several kinds."
+  "Mb_data_test_reader1!")
+
+(defmulti ^:private grant-read-only-login!
+  "Create [[read-only-login]] on the database `database-id` of `driver` if it does not exist, and let it read every
+  table that is there now and create temporary tables."
+  {:arglists '([driver database-id])}
+  (fn [driver _database-id] driver))
+
+(defmethod grant-read-only-login! :postgres
+  [driver database-id]
+  (sql-jdbc.execute/do-with-connection-with-options
+   driver database-id nil
+   (fn [^java.sql.Connection conn]
+     (next.jdbc/execute! conn [(str "DO $$ BEGIN "
+                                    "IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '" read-only-login "') THEN "
+                                    "CREATE ROLE " read-only-login " LOGIN; "
+                                    "END IF; END $$")])
+     (next.jdbc/execute! conn [(str "ALTER ROLE " read-only-login " PASSWORD '" read-only-password "'")])
+     (next.jdbc/execute! conn [(str "DO $$ DECLARE s text; BEGIN "
+                                    "EXECUTE format('GRANT CONNECT, TEMPORARY ON DATABASE %I TO " read-only-login "', "
+                                    "current_database()); "
+                                    "FOR s IN SELECT nspname FROM pg_namespace "
+                                    "WHERE nspname !~ '^pg_' AND nspname <> 'information_schema' LOOP "
+                                    "EXECUTE format('GRANT USAGE ON SCHEMA %I TO " read-only-login "', s); "
+                                    "EXECUTE format('GRANT SELECT ON ALL TABLES IN SCHEMA %I TO " read-only-login "', s); "
+                                    "END LOOP; END $$")]))))
+
+(defmethod grant-read-only-login! :sqlserver
+  [driver database-id]
+  (sql-jdbc.execute/do-with-connection-with-options
+   driver database-id nil
+   (fn [^java.sql.Connection conn]
+     (next.jdbc/execute! conn [(str "IF NOT EXISTS (SELECT 1 FROM sys.server_principals WHERE name = N'" read-only-login "') "
+                                    "CREATE LOGIN " read-only-login " WITH PASSWORD = N'" read-only-password "', "
+                                    "CHECK_POLICY = OFF")])
+     (next.jdbc/execute! conn [(str "ALTER LOGIN " read-only-login " WITH PASSWORD = N'" read-only-password "', "
+                                    "CHECK_POLICY = OFF")])
+     (next.jdbc/execute! conn [(str "IF NOT EXISTS (SELECT 1 FROM sys.database_principals WHERE name = N'" read-only-login "') "
+                                    "CREATE USER " read-only-login " FOR LOGIN " read-only-login)])
+     (next.jdbc/execute! conn [(str "ALTER ROLE db_datareader ADD MEMBER " read-only-login)]))))
+
 (defn do-with-writable-connection!
   "Call `thunk` with a writable connection configured on the Database with `database-id` (by default the test
-  database): the details of its default connection, and the `:writable-connection` feature beside the features in
-  force. A test of a subject that modifies tables is refused on a database without one. A `with-premium-features`
-  inside `thunk` that leaves the feature out takes the writable connection away again."
+  database), with the details of its default connection, and the `:writable-connection` feature beside the features
+  in force. On a driver that lists table privileges, the default connection then logs in as [[read-only-login]], which
+  may change no table. Every test is refused on a database without a writable connection, and, on such a driver, on
+  one whose default login may change a table. A `with-premium-features` inside `thunk` that leaves the feature out
+  takes the writable connection away again."
   ([thunk]
    (do-with-writable-connection! (mt/id) thunk))
   ([database-id thunk]
-   (mt/with-additional-premium-features #{:writable-connection}
-     (mt/with-temp-vals-in-db :model/Database database-id
-                              {:write_data_details (t2/select-one-fn :details :model/Database :id database-id)}
-       (thunk)))))
+   (let [{:keys [engine details]} (t2/select-one [:model/Database :engine :details] :id database-id)
+         driver                   (keyword engine)
+         read-only?               (contains? (methods grant-read-only-login!) driver)]
+     (when read-only?
+       (grant-read-only-login! driver database-id))
+     (mt/with-additional-premium-features #{:writable-connection}
+       (mt/with-temp-vals-in-db :model/Database database-id
+                                (cond-> {:write_data_details details}
+                                  read-only? (assoc :details (assoc details
+                                                                    :user     read-only-login
+                                                                    :password read-only-password)))
+         (thunk))))))
+
+(defmacro with-test-features
+  "Body with exactly `features` and `:writable-connection` licensed, and a writable connection configured on the test
+  database of the current driver, as [[do-with-writable-connection!]] configures one. Every test is refused on a
+  database without one."
+  {:style/indent 1}
+  [features & body]
+  `(mt/with-premium-features (conj (set ~features) :writable-connection)
+     (do-with-writable-connection! (fn [] ~@body))))
 
 (defmacro with-actions-test-data-and-a-writable-connection
   "[[mt/with-actions-test-data-and-actions-enabled]], with a writable connection on that test data's database, as

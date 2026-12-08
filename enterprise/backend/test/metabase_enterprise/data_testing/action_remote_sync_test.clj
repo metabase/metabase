@@ -167,7 +167,7 @@
                   (is (= before (revisions))))))))))))
 
 (deftest read-only-action-test-writes-test
-  (mt/with-premium-features #{:transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-testing}
     (mt/with-model-cleanup [:model/ActionTest]
       (mt/with-temp [:model/Collection synced   {:name "Synced" :is_remote_synced true :location "/"}
                      :model/Collection unsynced {:name "Unsynced" :location "/"}]

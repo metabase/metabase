@@ -4,7 +4,6 @@
    [clojure.test :refer :all]
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
-   [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase.driver :as driver]
    [metabase.sql-tools.core :as sql-tools]
@@ -153,18 +152,18 @@
         (update :columns #(filterv (comp keep? :name) %))
         (update :rows #(mapv (fn [row] (select-keys row column-names)) %)))))
 
-(defn- validation-refusal
+(defn- validation-refusal!
   "The refusal of a test of `subject`, a `subject-type`, with `input` and a passing expectation, or nil. The test is
   given as a decoded test has it, with keywords for its formats and types."
   [subject-type subject input parameters]
   (data-testing.test-util/refusal
    ;; Validating checks whether the current user's connection is impersonated, so it needs a current user.
    #(mt/with-test-user :crowberto
-      (data-testing.runner/validate-test subject-type subject
-                                         (cond-> {:inputs       [input]
-                                                  :expectations [(update (data-testing.test-util/categories-named "Toy" "Food")
-                                                                         :type keyword)]}
-                                           parameters (assoc :parameters parameters))))
+      (data-testing.test-util/validate-test! subject-type subject
+                                             (cond-> {:inputs       [input]
+                                                      :expectations [(update (data-testing.test-util/categories-named "Toy" "Food")
+                                                                             :type keyword)]}
+                                               parameters (assoc :parameters parameters))))
    :columns))
 
 (deftest write-columns-are-not-checked-against-inputs-test
@@ -184,14 +183,14 @@
           (testing "control: a card test of the same table refuses an input that lacks a column the card reads"
             (is (=? {:error-type ::data-testing.errors/missing-input-columns
                      :columns    {(data-testing.test-util/qualified :categories) ["name"]}}
-                    (validation-refusal :card (data-testing.db/card model-id) (categories-input-with "id") nil))))
+                    (validation-refusal! :card (data-testing.db/card model-id) (categories-input-with "id") nil))))
           (testing "an action test whose input declares every column the write uses is accepted"
-            (is (nil? (validation-refusal :action action (categories-input-with "id" "name") parameters))))
+            (is (nil? (validation-refusal! :action action (categories-input-with "id" "name") parameters))))
           ;; The default query action is `UPDATE categories SET name = ... WHERE id = {{id}}`.
           (doseq [[what present] [["the column it sets" "id"]
                                   ["the column its WHERE clause reads" "name"]]]
             (testing (str "an action test whose input lacks " what " is not refused when it is saved")
-              (is (nil? (validation-refusal :action action (categories-input-with present) parameters))))
+              (is (nil? (validation-refusal! :action action (categories-input-with present) parameters))))
             (testing (str "an action test whose input lacks " what " is refused when it runs: the write fails on the temp table")
               (is (=? {:error-type ::data-testing.errors/query-failed}
                       (data-testing.test-util/refusal

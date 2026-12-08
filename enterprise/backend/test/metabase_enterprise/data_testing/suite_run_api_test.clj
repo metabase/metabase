@@ -62,7 +62,7 @@
 
 (deftest run-suite-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Card      {card-id :id}         (card nil)
                      :model/CardTest  {pass-id :id
                                        pass-eid :entity_id} {:card_id card-id :name "Pass" :inputs inputs :expectations passing}
@@ -139,7 +139,7 @@
 
 (deftest run-suite-of-segment-tests-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (let [segment-inputs       data-testing.test-util/google-segment-inputs
             segment-expectations data-testing.test-util/google-segment-expectations]
         (mt/with-temp [:model/Segment     {segment-id :id}  (data-testing.test-util/from-google-segment)
@@ -168,7 +168,7 @@
 
 (deftest run-suite-permissions-test
   (mt/test-driver :postgres
-    (mt/with-premium-features data-testing.test-util/data-analyst-features
+    (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
       (mt/with-non-admin-groups-no-root-collection-perms
         (mt/with-temp [:model/Collection {coll-id :id}          {}
                        :model/Collection {hidden-coll-id :id}   {}
@@ -205,7 +205,7 @@
 
 (deftest run-suite-member-without-native-queries-is-forbidden-test
   (mt/test-driver :postgres
-    (mt/with-premium-features data-testing.test-util/data-analyst-features
+    (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
       (mt/with-non-admin-groups-no-root-collection-perms
         (let [mp    (mt/metadata-provider)
               query (-> (lib/query mp (lib.metadata/table mp (mt/id :people)))
@@ -237,7 +237,7 @@
 
 (deftest run-suite-forbids-member-before-its-subject-is-refused-test
   (mt/test-driver :postgres
-    (mt/with-premium-features data-testing.test-util/data-analyst-features
+    (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
       (mt/with-temp [:model/Measure     {measure-id :id}             (data-testing.test-util/from-google-measure)
                      :model/MeasureTest {test-id :id eid :entity_id} {:measure_id   measure-id
                                                                       :name         "Member"
@@ -279,7 +279,7 @@
 (deftest run-suite-member-on-audit-database-is-forbidden-test
   (mt/test-driver :postgres
     (audit-test/with-audit-db-restoration!
-      (mt/with-premium-features #{:audit-app :transforms-testing}
+      (data-testing.test-util/with-test-features #{:audit-app :transforms-testing}
         (let [mp         (lib-be/application-database-metadata-provider audit/audit-db-id)
               view       (t2/select-one :model/Table :db_id audit/audit-db-id {:where [:= [:lower :name] "v_users"]})
               audit-sql  [{:table {:schema (:schema view) :name (:name view)} :format "sql" :sql "SELECT 1"}]]
@@ -304,7 +304,7 @@
 
 (deftest run-history-withholds-errors-from-reader-who-cannot-run-test
   (mt/test-driver :postgres
-    (mt/with-premium-features data-testing.test-util/data-analyst-features
+    (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
       (mt/with-non-admin-groups-no-root-collection-perms
         (mt/with-temp [:model/Collection {coll-id :id}        {}
                        :model/Collection {hidden-coll-id :id} {}
@@ -334,7 +334,7 @@
 
 (deftest run-history-withholds-errors-of-deleted-test-test
   (mt/test-driver :postgres
-    (mt/with-premium-features data-testing.test-util/data-analyst-features
+    (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
       (mt/with-non-admin-groups-no-root-collection-perms
         (mt/with-temp [:model/Collection {hidden-coll-id :id} {}
                        :model/Card       {hidden-card-id :id} (native-card hidden-coll-id failing-sql)
@@ -361,7 +361,7 @@
 
 (deftest run-response-agrees-with-stored-run-when-reaped-mid-run-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Card      {card-id :id}      (card nil)
                      :model/CardTest  {eid-0 :entity_id} {:card_id card-id :name "First" :inputs inputs :expectations passing}
                      :model/CardTest  {eid-1 :entity_id} {:card_id card-id :name "Second" :inputs inputs :expectations passing}
@@ -387,7 +387,7 @@
 
 (deftest member-exception-before-its-run-is-its-error-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Card      {card-id :id}            (card nil)
                      :model/CardTest  {eid-0 :entity_id}       {:card_id card-id :name "First" :inputs inputs :expectations passing}
                      :model/CardTest  {id-1 :id eid-1 :entity_id} {:card_id card-id :name "Second" :inputs inputs :expectations passing}

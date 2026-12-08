@@ -4,7 +4,6 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
-   [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -104,7 +103,7 @@
     (let [segment (t2/select-one :model/Segment :id segment-id)]
       (if-let [{:keys [error-type]} (data-testing.test-util/refusal
                                      #(mt/with-test-user :crowberto
-                                        (data-testing.runner/validate-test :segment segment {:inputs inputs :expectations expectations})))]
+                                        (data-testing.test-util/validate-test! :segment segment {:inputs inputs :expectations expectations})))]
         {:refused error-type}
         (let [result (atom nil)]
           (if-let [{:keys [error-type message]}

@@ -256,7 +256,7 @@
                   (mt/latest-audit-log-entry :action-test-delete action-test-id))))))))
 
 (deftest a-refused-write-of-an-action-test-is-logged-with-the-test-s-action-and-name-test
-  (mt/with-premium-features #{:audit-app :transforms-testing}
+  (data-testing.test-util/with-test-features #{:audit-app :transforms-testing}
     (mt/with-actions [_                   {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
                       {:keys [action-id]} {}]
       (mt/with-temp [:model/ActionTest {action-test-id :id} {:action_id   action-id
