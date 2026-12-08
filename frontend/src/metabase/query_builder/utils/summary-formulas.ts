@@ -28,18 +28,17 @@ export function makeSummaryFormula(
   };
 }
 
-export type SummaryFormulaRename = {
-  stageIndex: number;
-  name: string;
-  nextName: string;
-};
+export type SummaryFormulaRename = { name: string; nextName: string };
 
-/** Rebuilds the formulas of a stage after a rename or an edit replaced their clauses. */
+/**
+ * Rebuilds the formulas of the stage at the absolute `stageIndex` after a rename or an edit
+ * replaced their clauses.
+ */
 export function rebuildSummaryFormulas(
   query: Lib.Query,
   formulas: SummaryGeneratedExpression[],
   stageIndex: number,
-  renamed?: Pick<SummaryFormulaRename, "name" | "nextName">,
+  renamed?: SummaryFormulaRename,
 ): SummaryGeneratedExpression[] {
   return formulas.map((formula) => {
     if (formula.stageIndex !== stageIndex) {

@@ -27,11 +27,13 @@ import type {
   ParameterId,
 } from "metabase-types/api";
 
-import type { UpdateQuestionOpts } from "../../../../actions";
+import {
+  type UpdateQuestionOpts,
+  renameColumnFromTitle,
+} from "../../../../actions";
 import { useVisualizationResultQBProps } from "../../../../hooks";
 import { ObjectDetailSidesheet } from "../../../ObjectDetailSidesheet";
 import { useColumnFormulaBar } from "../../ColumnFormulaBar";
-import { renameColumnFromTitle } from "../../ColumnTitleRename";
 import { ViewFooter } from "../../ViewFooter";
 import {
   type SummarySidebarOpenedTriggeredFrom,

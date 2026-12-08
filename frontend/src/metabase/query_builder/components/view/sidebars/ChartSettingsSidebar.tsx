@@ -10,13 +10,16 @@ import { visualizations } from "metabase/viz-core";
 import type Question from "metabase-lib/v1/Question";
 import type { Dataset, VisualizationSettings } from "metabase-types/api";
 
-import { onReplaceAllVisualizationSettings } from "../../../actions";
+import {
+  onReplaceAllVisualizationSettings,
+  renameColumnFromTitle,
+} from "../../../actions";
 import { onCloseChartSettings, onOpenChartType } from "../../../store/actions";
 import {
   getUiControls,
   getVisualizationSettings,
 } from "../../../store/selectors";
-import { getColumnTitle, renameColumnFromTitle } from "../ColumnTitleRename";
+import { getColumnTitle } from "../../../utils/column-title-rename";
 
 function getChangedTitleKeys(
   settings: VisualizationSettings,

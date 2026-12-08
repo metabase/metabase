@@ -7,7 +7,7 @@ import {
 } from "metabase/visualizations/types";
 import type { VisualizationSettings } from "metabase-types/api";
 
-import { getColumnTitle } from "../ColumnTitleRename";
+import { getColumnTitle } from "../../../utils/column-title-rename";
 
 const FORMATTING_ACTION_NAME = "formatting";
 
@@ -18,11 +18,11 @@ type ColumnRenamePopoverProps = ClickActionPopoverProps & {
 };
 
 /**
- * Shows the typed column title in the header while the popover is open, and reports the new
- * title once it closes. The title input saves while the user types, so a rename on every save
- * would rerun the query between keystrokes.
+ * Wraps the formatting popover of a column header. When the popover closes, it calls
+ * `onTitleChange` with the column key if the column title changed while the popover was open.
  *
- * The input saves its last change when it unmounts, before this cleanup runs.
+ * The title input saves while the user types, and a rename on each save would run the query
+ * again between keystrokes. The input saves its last change before this component reports.
  */
 function ColumnRenamePopover({
   FormattingPopover,

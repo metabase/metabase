@@ -4,6 +4,8 @@ import type {
   IconName,
 } from "metabase-types/api";
 
+import type { SummaryFormulaRename } from "../../../../utils/summary-formulas";
+
 /** `values` is Summarize by, `columns` is Group by, `rows` is the Rows well of pivot mode. */
 export type SummaryWellId = "values" | "columns" | "rows";
 
@@ -16,7 +18,7 @@ export type SummaryPivotChange =
 
 export type SummaryQueryChangeOptions = {
   isFormulaCreated?: boolean;
-  renamedFormula?: { name: string; nextName: string };
+  renamedFormula?: SummaryFormulaRename;
   /** A formula of the stage changed its definition. */
   editedFormula?: boolean;
   /** The change kept each result column in its position. */

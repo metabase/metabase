@@ -1,12 +1,11 @@
 import { EditorView } from "@codemirror/view";
-import userEvent from "@testing-library/user-event";
+import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { setPlatformAPI } from "echarts/core";
 import fetchMock, { type CallLog } from "fetch-mock";
 import { setupJestCanvasMock } from "jest-canvas-mock";
 
 import { act, fireEvent, screen, waitFor, within } from "__support__/ui";
 import { mockGetBoundingClientRect } from "__support__/utils";
-import { setUIControls } from "metabase/redux/query-builder";
 import { checkNotNull } from "metabase/utils/types";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
@@ -25,8 +24,6 @@ import {
   createOrdersIdDatasetColumn,
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
-
-import { makeSummaryFormula } from "../utils/summary-formulas";
 
 import { setup } from "./test-utils";
 
@@ -254,6 +251,24 @@ describe("new column shortcuts in the data view", () => {
   describe("renaming a formula from its column title", () => {
     const CUSTOM_COLUMN_NAME = "1 + 1";
     const AUTO_RUN_DATABASE = createSampleDatabase({ auto_run_queries: true });
+    const MANUAL_RUN_DATABASE = createSampleDatabase({
+      auto_run_queries: false,
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    /** Call after setup, which needs real timers for its first result. */
+    const startFakeClock = () => {
+      jest.useFakeTimers({ doNotFake: ["queueMicrotask"] });
+      return userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    };
+
+    const tick = (ms: number) =>
+      act(async () => {
+        jest.advanceTimersByTime(ms);
+      });
 
     const getCustomColumnCard = () =>
       createMockCard({
@@ -285,25 +300,27 @@ describe("new column shortcuts in the data view", () => {
         row_count: 1,
       });
 
-    const setupCustomColumn = async (nextName: string) => {
-      const result = await setup({
+    const setupCustomColumn = async (
+      nextName: string,
+      database = AUTO_RUN_DATABASE,
+    ) => {
+      await setup({
         card: getCustomColumnCard(),
         dataset: getCustomColumnDataset(CUSTOM_COLUMN_NAME),
-        database: AUTO_RUN_DATABASE,
+        database,
       });
       fetchMock.modifyRoute("dataset-post", {
         response: getCustomColumnDataset(nextName),
       });
       expect(await screen.findByText("£2")).toBeVisible();
-      return result;
     };
 
-    const openHeaderTitleInput = async (name: string) => {
+    const openHeaderTitleInput = async (user: UserEvent, name: string) => {
       const header = screen.getByRole("columnheader", { name });
       const clickTarget = within(header).getByTestId("cell-data");
       fireEvent.mouseDown(clickTarget, { clientX: 0, clientY: 0 });
       fireEvent.mouseUp(clickTarget, { clientX: 0, clientY: 0 });
-      await userEvent.click(
+      await user.click(
         within(await screen.findByTestId("click-actions-view")).getByRole(
           "button",
           { name: /gear icon/i },
@@ -314,109 +331,190 @@ describe("new column shortcuts in the data view", () => {
       ).getByDisplayValue(name);
     };
 
-    const replaceText = async (input: HTMLElement, text: string) => {
-      await userEvent.clear(input);
-      await userEvent.type(input, text);
+    const openSidebarTitleInput = async (user: UserEvent, name: string) => {
+      await user.click(screen.getByTestId("viz-settings-button"));
+      await user.click(await screen.findByTestId(`${name}-settings-button`));
+      return within(
+        await screen.findByTestId("chart-settings-widget-popover-content"),
+      ).getByDisplayValue(name);
     };
 
-    const expectCustomColumnName = (body: unknown, name: string) =>
-      expect(body).toMatchObject({
-        stages: [
-          { expressions: [["+", { "lib/expression-name": name }, 1, 1]] },
-        ],
-      });
+    const replaceText = async (
+      user: UserEvent,
+      input: HTMLElement,
+      text: string,
+    ) => {
+      await user.clear(input);
+      await user.type(input, text);
+    };
+
+    const openSummarySidebar = async (user: UserEvent) => {
+      await user.click(
+        within(screen.getByTestId("qb-header")).getByRole("button", {
+          name: /Summarize/,
+        }),
+      );
+      return screen.findByTestId("summary-sidebar");
+    };
+
+    const getChipLabels = (wellId: "values" | "columns") =>
+      within(screen.getByTestId(`summary-well-${wellId}`))
+        .queryAllByTestId("summary-well-item")
+        .map((chip) => chip.textContent);
+
+    const getExpressionNames = (body: {
+      stages: { expressions?: [string, Record<string, string>][] }[];
+    }) =>
+      (body.stages[0].expressions ?? []).map(
+        ([, options]) => options["lib/expression-name"],
+      );
+
+    const expectRenamedCustomColumn = async (
+      runCount: number,
+      title: string,
+    ) => {
+      await waitFor(() => expect(getRunBodies()).toHaveLength(runCount + 1));
+      expect(getExpressionNames(getRunBodies()[runCount])).toEqual([title]);
+      expect(
+        await screen.findByRole("columnheader", { name: title }),
+      ).toBeVisible();
+      expect(await screen.findByText("£2")).toBeVisible();
+    };
+
+    /**
+     * No run starts after the requests settle and the 400 ms title debounce passes. A title save
+     * alone does not run the query, and one close renames the clause one time.
+     */
+    const expectNoLateRun = async (runCount: number) => {
+      await act(() => fetchMock.callHistory.flush(true));
+      await tick(1000);
+      expect(getRunBodies()).toHaveLength(runCount);
+    };
 
     it("renames a custom column to the title set in its header formatting once the popover closes", async () => {
       const title = "Two";
-      const { store } = await setupCustomColumn(title);
+      await setupCustomColumn(title);
+      const user = userEvent.setup();
       const runCount = getRunBodies().length;
 
-      await replaceText(await openHeaderTitleInput(CUSTOM_COLUMN_NAME), title);
-      await userEvent.tab();
+      const titleInput = await openHeaderTitleInput(user, CUSTOM_COLUMN_NAME);
+      await replaceText(user, titleInput, title);
+      await user.tab();
 
       expect(
         await screen.findByRole("columnheader", { name: title }),
       ).toBeVisible();
       expect(getRunBodies()).toHaveLength(runCount);
 
-      await userEvent.click(screen.getByTestId("head-crumbs-container"));
+      await user.click(screen.getByTestId("head-crumbs-container"));
 
-      await waitFor(() => expect(getRunBodies()).toHaveLength(runCount + 1));
-      expectCustomColumnName(getRunBodies().at(-1), title);
-      expect(await screen.findByText("£2")).toBeVisible();
-      expect(screen.getByRole("columnheader", { name: title })).toBeVisible();
+      await expectRenamedCustomColumn(runCount, title);
+      const summarySidebar = await openSummarySidebar(user);
+      expect(await within(summarySidebar).findByText(title)).toBeVisible();
       expect(
-        store.getState().qb.card?.visualization_settings.column_settings,
-      ).toEqual({ [getColumnKey({ name: title })]: { prefix: "£" } });
+        within(summarySidebar).queryByText(CUSTOM_COLUMN_NAME),
+      ).not.toBeInTheDocument();
     });
 
-    it("renames a custom column once to the last title typed right before the popover closes", async () => {
+    it("renames a custom column once, to the title typed right before the popover closes", async () => {
       const title = "Two more";
-      const { store } = await setupCustomColumn(title);
+      await setupCustomColumn(title);
+      const user = startFakeClock();
       const runCount = getRunBodies().length;
 
-      const titleInput = await openHeaderTitleInput(CUSTOM_COLUMN_NAME);
-      await replaceText(titleInput, "Two");
+      const titleInput = await openHeaderTitleInput(user, CUSTOM_COLUMN_NAME);
+      await replaceText(user, titleInput, "Two");
+      await tick(400);
+      expect(screen.getByRole("columnheader", { name: "Two" })).toBeVisible();
+      await user.type(titleInput, " more");
       expect(
-        await screen.findByRole("columnheader", { name: "Two" }),
-      ).toBeVisible();
-      await userEvent.type(titleInput, " more");
-      await userEvent.keyboard("{Escape}");
+        screen.queryByRole("columnheader", { name: title }),
+      ).not.toBeInTheDocument();
+      await user.keyboard("{Escape}");
 
-      await waitFor(() => expect(getRunBodies()).toHaveLength(runCount + 1));
-      expectCustomColumnName(getRunBodies().at(-1), title);
-      expect(await screen.findByText("£2")).toBeVisible();
-      expect(
-        store.getState().qb.card?.visualization_settings.column_settings,
-      ).toEqual({ [getColumnKey({ name: title })]: { prefix: "£" } });
+      await expectRenamedCustomColumn(runCount, title);
+      await expectNoLateRun(runCount + 1);
     });
 
-    it("renames a custom column to the title set in the visualization settings once its settings close", async () => {
+    it("renames a custom column from the visualization settings only once its settings close", async () => {
       const title = "Two";
       await setupCustomColumn(title);
+      const user = startFakeClock();
       const runCount = getRunBodies().length;
 
-      await userEvent.click(screen.getByTestId("viz-settings-button"));
-      await userEvent.click(
-        await screen.findByTestId(`${CUSTOM_COLUMN_NAME}-settings-button`),
-      );
-      const titleInput = within(
-        await screen.findByTestId("chart-settings-widget-popover-content"),
-      ).getByDisplayValue(CUSTOM_COLUMN_NAME);
-      await replaceText(titleInput, title);
-      expect(getRunBodies()).toHaveLength(runCount);
-      await userEvent.keyboard("{Escape}");
+      const titleInput = await openSidebarTitleInput(user, CUSTOM_COLUMN_NAME);
+      await replaceText(user, titleInput, title);
+      await tick(400);
+      expect(screen.getByRole("columnheader", { name: title })).toBeVisible();
+      await expectNoLateRun(runCount);
 
-      await waitFor(() => expect(getRunBodies()).toHaveLength(runCount + 1));
-      expectCustomColumnName(getRunBodies().at(-1), title);
+      await user.keyboard("{Escape}");
+
+      await expectRenamedCustomColumn(runCount, title);
+      await expectNoLateRun(runCount + 1);
     });
 
-    it("keeps a Group by formula owned by the summary after its header title renames it", async () => {
-      const formulaName = "Total plus one";
+    it("renames a custom column when the visualization settings close with a title that is not saved yet", async () => {
+      const title = "Two";
+      await setupCustomColumn(title);
+      const user = startFakeClock();
+      const runCount = getRunBodies().length;
+
+      const titleInput = await openSidebarTitleInput(user, CUSTOM_COLUMN_NAME);
+      await replaceText(user, titleInput, title);
+      expect(
+        screen.queryByRole("columnheader", { name: title }),
+      ).not.toBeInTheDocument();
+      // A click without a pointer press does not close the popover first, so the title is not saved yet
+      fireEvent.click(screen.getByRole("button", { name: "Done" }));
+
+      await expectRenamedCustomColumn(runCount, title);
+      await expectNoLateRun(runCount + 1);
+    });
+
+    it("renames a custom column when the settings of another column open in the visualization settings", async () => {
+      const title = "Two";
+      await setupCustomColumn(title);
+      const user = startFakeClock();
+      const runCount = getRunBodies().length;
+
+      const titleInput = await openSidebarTitleInput(user, CUSTOM_COLUMN_NAME);
+      await replaceText(user, titleInput, title);
+      await user.tab();
+      // A click without a pointer press does not close the open settings first
+      fireEvent.click(screen.getByTestId("ID-settings-button"));
+
+      await expectRenamedCustomColumn(runCount, title);
+      await expectNoLateRun(runCount + 1);
+      expect(
+        within(
+          screen.getByTestId("chart-settings-widget-popover-content"),
+        ).getByDisplayValue("ID"),
+      ).toBeVisible();
+    });
+
+    it("keeps the title as a display setting on a database that does not run queries automatically", async () => {
+      const title = "Two";
+      await setupCustomColumn(title, MANUAL_RUN_DATABASE);
+      const user = userEvent.setup();
+
+      const titleInput = await openHeaderTitleInput(user, CUSTOM_COLUMN_NAME);
+      await replaceText(user, titleInput, title);
+      await user.keyboard("{Escape}");
+      await waitFor(() =>
+        expect(
+          screen.queryByTestId("column-formatting-settings"),
+        ).not.toBeInTheDocument(),
+      );
+
+      expect(screen.getByRole("columnheader", { name: title })).toBeVisible();
+      expect(screen.getByText("£2")).toBeVisible();
+    });
+
+    it("renames a Group by formula in the summary sidebar, which still removes the formula with its chip", async () => {
+      const formulaName = "Total + 1";
       const title = "Bigger total";
-      const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
-        stages: [
-          {
-            source: { type: "table", id: ORDERS_ID },
-            expressions: [
-              {
-                name: formulaName,
-                value: {
-                  type: "operator",
-                  operator: "+",
-                  args: [
-                    { type: "column", name: "TOTAL" },
-                    { type: "literal", value: 1 },
-                  ],
-                },
-              },
-            ],
-            aggregations: [{ type: "operator", operator: "count", args: [] }],
-            breakouts: [{ type: "column", name: formulaName }],
-          },
-        ],
-      });
-      const dataset = (name: string) =>
+      const groupedDataset = (name: string) =>
         createMockDataset({
           data: createMockDatasetData({
             cols: [
@@ -430,37 +528,66 @@ describe("new column shortcuts in the data view", () => {
           }),
           row_count: 1,
         });
-      const { store } = await setup({
+      const countDataset = createMockDataset({
+        data: createMockDatasetData({ cols: [COUNT_COLUMN], rows: [[1]] }),
+        row_count: 1,
+      });
+      await setup({
         card: createMockCard({
           display: "table",
-          dataset_query: Lib.toJsQuery(query),
+          dataset_query: Lib.toJsQuery(
+            Lib.createTestQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY),
+          ),
         }),
-        dataset: dataset(formulaName),
+        dataset: createMockDataset({
+          data: createMockDatasetData({
+            cols: [createOrdersIdDatasetColumn()],
+            rows: [[1]],
+          }),
+          row_count: 1,
+        }),
         database: AUTO_RUN_DATABASE,
       });
-      fetchMock.modifyRoute("dataset-post", { response: dataset(title) });
-      act(() => {
-        store.dispatch(
-          setUIControls({
-            summaryGeneratedExpressions: [
-              checkNotNull(makeSummaryFormula(query, 0, formulaName)),
-            ],
-          }),
-        );
+      fetchMock.modifyRoute("dataset-post", {
+        response: (call: CallLog) => {
+          const [name] = getExpressionNames(
+            JSON.parse(String(call.options.body)),
+          );
+          return name ? groupedDataset(name) : countDataset;
+        },
       });
-      const runCount = getRunBodies().length;
+      const user = userEvent.setup();
 
-      await replaceText(await openHeaderTitleInput(formulaName), title);
-      await userEvent.keyboard("{Escape}");
+      await openSummarySidebar(user);
+      fireEvent.change(
+        screen.getByRole("textbox", { name: "Add a grouping by name" }),
+        { target: { value: "=[Total] + 1" } },
+      );
+      await screen.findByRole("textbox", { name: "Formula" });
+      await user.click(
+        within(screen.getByTestId("formula-editor")).getByRole("button", {
+          name: "Add",
+        }),
+      );
+      expect(
+        await screen.findByRole("columnheader", { name: formulaName }),
+      ).toBeVisible();
+      expect(getChipLabels("columns")).toEqual([formulaName]);
+
+      const titleInput = await openHeaderTitleInput(user, formulaName);
+      await replaceText(user, titleInput, title);
+      await user.keyboard("{Escape}");
+
+      expect(
+        await screen.findByRole("columnheader", { name: title }),
+      ).toBeVisible();
+      expect(getChipLabels("columns")).toEqual([title]);
+
+      const runCount = getRunBodies().length;
+      await user.click(screen.getByRole("button", { name: `Remove ${title}` }));
 
       await waitFor(() => expect(getRunBodies()).toHaveLength(runCount + 1));
-      expect(
-        store
-          .getState()
-          .qb.uiControls.summaryGeneratedExpressions.map(
-            (formula) => formula.name,
-          ),
-      ).toEqual([title]);
+      expect(getExpressionNames(getRunBodies()[runCount])).toEqual([]);
     });
 
     it("renames a Summarize by formula to the title set in its header formatting", async () => {
@@ -513,25 +640,19 @@ describe("new column shortcuts in the data view", () => {
         database: AUTO_RUN_DATABASE,
       });
       fetchMock.modifyRoute("dataset-post", { response: dataset(title) });
+      const user = userEvent.setup();
       const runCount = getRunBodies().length;
 
-      await replaceText(await openHeaderTitleInput("Total sum"), title);
-      await userEvent.keyboard("{Escape}");
+      const titleInput = await openHeaderTitleInput(user, "Total sum");
+      await replaceText(user, titleInput, title);
+      await user.keyboard("{Escape}");
 
       await waitFor(() => expect(getRunBodies()).toHaveLength(runCount + 1));
-      expect(getRunBodies().at(-1)).toMatchObject({
-        stages: [
-          {
-            aggregation: [
-              [
-                "sum",
-                expect.objectContaining({ name: title }),
-                expect.anything(),
-              ],
-            ],
-          },
-        ],
-      });
+      expect(
+        await screen.findByRole("columnheader", { name: title }),
+      ).toBeVisible();
+      await openSummarySidebar(user);
+      expect(getChipLabels("values")).toEqual([title]);
     });
   });
 

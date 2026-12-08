@@ -159,6 +159,36 @@ export function getPivotColumnSplit(
   return { rows: [...rows, ...missingNames], columns, values };
 }
 
+/**
+ * The pivot column split to store with `nextQuery`, a query that keeps each result column of the
+ * question in its position. A column that `nextQuery` renames keeps its place in the split.
+ *
+ * Gives `undefined` when the question has no pivot column split.
+ */
+export function getInPlaceColumnSplit(
+  question: Question,
+  nextQuery: Lib.Query,
+): ColumnNameColumnSplitSetting | undefined {
+  const columnSplit = getPivotColumnSplit(question);
+  if (!columnSplit) {
+    return undefined;
+  }
+  const query = question.query();
+  const nextColumns = getColumns(nextQuery);
+  const nextNameByName = new Map(
+    getColumns(query).map(({ name }, index) => [
+      name,
+      nextColumns[index]?.name,
+    ]),
+  );
+  const getNextName = (name: string) => nextNameByName.get(name) ?? name;
+  return getColumnSplitToSync(query, nextQuery, {
+    rows: columnSplit.rows.map(getNextName),
+    columns: columnSplit.columns.map(getNextName),
+    values: columnSplit.values.map(getNextName),
+  });
+}
+
 function shouldResetDefaultGraphDimensions(
   question: Question,
   nextQuestion: Question,
