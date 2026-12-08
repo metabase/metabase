@@ -381,13 +381,14 @@
       _ nil)))
 
 (def ^:private NumberFilterValue
-  [:or number? [:fn u.number/bigint?]])
+  [:or number? [:fn u.number/bigint?] [:fn u.number/decimal-string?]])
 
 (defn- number->expression-arg
   [value]
-  (if (u.number/bigint? value)
-    (lib.expression/value value)
-    value))
+  (cond
+    (u.number/bigint? value)         (lib.expression/value value)
+    (u.number/decimal-string? value) (lib.expression/value {:base-type :type/Decimal} value)
+    :else                            value))
 
 (defn- expression-arg->number
   [arg]
@@ -397,6 +398,12 @@
 
     [:value {:base-type :type/BigInteger} (value :guard string?)]
     (u.number/parse-bigint value)
+
+    [:value {:base-type :type/Decimal} (value :guard string?)]
+    (if-let [n (u.number/parse-bigint value)]
+      n
+      (when (u.number/decimal-string? value)
+        value))
 
     _ nil))
 
@@ -457,7 +464,7 @@
    longitude-column :- [:maybe ::lib.schema.metadata/column]
    values           :- [:maybe [:sequential NumberFilterValue]]]
   (if (= operator :inside)
-    (expression-clause operator (into [column longitude-column] values) {})
+    (expression-clause operator (into [column longitude-column] (map number->expression-arg) values) {})
     (expression-clause-with-in operator (into [column] (map number->expression-arg) values) {})))
 
 (mu/defn coordinate-filter-parts :- [:maybe CoordinateFilterParts]

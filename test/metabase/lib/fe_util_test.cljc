@@ -443,10 +443,12 @@
           {:case-sensitive true} {:case-sensitive true})))))
 
 (deftest ^:parallel number-filter-parts-test
-  (let [query         (lib.tu/venues-query)
-        column        (m/filter-vals some? (meta/field-metadata :venues :price))
-        bigint-value  (u.number/bigint "9007199254740993")
-        bigint-clause (lib.expression/value bigint-value)]
+  (let [query          (lib.tu/venues-query)
+        column         (m/filter-vals some? (meta/field-metadata :venues :price))
+        bigint-value   (u.number/bigint "9007199254740993")
+        bigint-clause  (lib.expression/value bigint-value)
+        decimal-value  "12345678901234567890.1234567890"
+        decimal-clause (lib.expression/value {:base-type :type/Decimal} decimal-value)]
     (testing "clause to parts roundtrip"
       (doseq [[clause parts] {(lib.filter/is-null column)       {:operator :is-null, :column column}
                               (lib.filter/not-null column)      {:operator :not-null, :column column}
@@ -465,7 +467,14 @@
                               ;; bigint
                               (lib.filter/= column bigint-clause) {:operator :=, :column column, :values [bigint-value]}
                               (lib.filter/!= column bigint-clause) {:operator :!=, :column column, :values [bigint-value]}
-                              (lib.filter/> column bigint-clause) {:operator :>, :column column, :values [bigint-value]}}]
+                              (lib.filter/> column bigint-clause) {:operator :>, :column column, :values [bigint-value]}
+
+                              ;; high-precision decimal (#88888)
+                              (lib.filter/= column decimal-clause) {:operator :=, :column column, :values [decimal-value]}
+                              (lib.filter/!= column decimal-clause) {:operator :!=, :column column, :values [decimal-value]}
+                              (lib.filter/> column decimal-clause) {:operator :>, :column column, :values [decimal-value]}
+                              (lib.filter/between column decimal-clause decimal-clause)
+                              {:operator :between, :column column, :values [decimal-value decimal-value]}}]
         (let [{:keys [operator column values]} parts]
           (is (=? parts (lib.fe-util/number-filter-parts query -1 clause)))
           (is (=? parts (lib.fe-util/number-filter-parts query -1 (lib.fe-util/number-filter-clause operator
@@ -479,11 +488,13 @@
         (lib.filter/and (lib.filter/= column 10) true)))))
 
 (deftest ^:parallel coordinate-filter-parts-test
-  (let [query         (lib.query/query meta/metadata-provider (meta/table-metadata :orders))
-        lat-column    (m/filter-vals some? (meta/field-metadata :people :latitude))
-        lon-column    (m/filter-vals some? (meta/field-metadata :people :longitude))
-        bigint-value  (u.number/bigint "9007199254740993")
-        bigint-clause (lib.expression/value bigint-value)]
+  (let [query          (lib.query/query meta/metadata-provider (meta/table-metadata :orders))
+        lat-column     (m/filter-vals some? (meta/field-metadata :people :latitude))
+        lon-column     (m/filter-vals some? (meta/field-metadata :people :longitude))
+        bigint-value   (u.number/bigint "9007199254740993")
+        bigint-clause  (lib.expression/value bigint-value)
+        decimal-value  "40.1234567890123456789"
+        decimal-clause (lib.expression/value {:base-type :type/Decimal} decimal-value)]
     (testing "clause to parts roundtrip"
       (doseq [[clause parts] {(lib.filter/= lat-column 10)
                               {:operator :=, :column lat-column, :values [10]}
@@ -536,7 +547,21 @@
                               {:operator :>, :column lat-column, :values [bigint-value]}
 
                               (lib.filter/between lat-column bigint-clause bigint-clause)
-                              {:operator :between, :column lat-column, :values [bigint-value bigint-value]}}]
+                              {:operator :between, :column lat-column, :values [bigint-value bigint-value]}
+
+                              ;; high-precision decimal (#88888)
+
+                              (lib.filter/= lat-column decimal-clause)
+                              {:operator :=, :column lat-column, :values [decimal-value]}
+
+                              (lib.filter/between lat-column decimal-clause decimal-clause)
+                              {:operator :between, :column lat-column, :values [decimal-value decimal-value]}
+
+                              (lib.filter/inside lat-column lon-column decimal-clause -74.5 39.5 -73.5)
+                              {:operator         :inside
+                               :column           lat-column
+                               :longitude-column lon-column
+                               :values           [decimal-value -74.5 39.5 -73.5]}}]
         (let [{:keys [operator column longitude-column values]} parts]
           (is (=? parts (lib.fe-util/coordinate-filter-parts query -1 clause)))
           (is (=? parts (lib.fe-util/coordinate-filter-parts query -1 (lib.fe-util/coordinate-filter-clause operator

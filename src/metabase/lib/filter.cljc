@@ -339,12 +339,14 @@
 
 (defmethod lib.metadata.calculation/display-name-method :value
   [query stage-number [_value {:keys [base-type]} expr] style]
-  (lib.metadata.calculation/display-name query
-                                         stage-number
-                                         (cond-> expr
-                                           (clojure.core/and (string? expr) (isa? base-type :type/BigInteger))
-                                           u.number/parse-bigint)
-                                         style))
+  (if (clojure.core/and (string? expr) (isa? base-type :type/Decimal))
+    expr
+    (lib.metadata.calculation/display-name query
+                                           stage-number
+                                           (cond-> expr
+                                             (clojure.core/and (string? expr) (isa? base-type :type/BigInteger))
+                                             u.number/parse-bigint)
+                                           style)))
 
 (defmethod lib.metadata.calculation/display-name-method :time-interval
   [query stage-number [_tag opts expr n unit] style]
