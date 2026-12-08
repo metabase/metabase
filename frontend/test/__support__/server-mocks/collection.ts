@@ -230,12 +230,14 @@ export function setupCollectionItemsEndpoint({
   collectionItems = [],
   archivedItems,
   models: modelsParam,
+  delay,
 }: {
   collection: Pick<Collection, "id">;
   collectionItems: CollectionItem[];
   /** Items that are only listed when the request asks for `archived=true`. */
   archivedItems?: CollectionItem[];
   models?: string[];
+  delay?: number;
 }) {
   const itemsName = `collection-${collection.id}-items`;
   const metadataName = `collection-${collection.id}-items-metadata`;
@@ -253,7 +255,7 @@ export function setupCollectionItemsEndpoint({
         modelsParam,
       });
     },
-    { name: itemsName },
+    { name: itemsName, delay },
   );
   fetchMock.get(
     `path:/api/collection/${collection.id}/items/metadata`,

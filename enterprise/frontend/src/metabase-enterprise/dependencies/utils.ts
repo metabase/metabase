@@ -4,7 +4,7 @@ import { getCollectionLocationUrl } from "metabase/common/collections/urls";
 import {
   getCollectionPathAsArray,
   isDataAppCollection,
-  isLibraryCollection,
+  isLibraryRootOrSubCollection,
   isRootCollection,
 } from "metabase/common/collections/utils";
 import * as Urls from "metabase/urls";
@@ -159,7 +159,9 @@ function getCardLinkUrl(
   { name, type, collection }: CardDependencyNodeData,
 ): string {
   const isLibraryMetric =
-    type === "metric" && collection != null && isLibraryCollection(collection);
+    type === "metric" &&
+    collection != null &&
+    isLibraryRootOrSubCollection(collection);
   return isLibraryMetric
     ? Urls.dataStudioMetric(id)
     : Urls.card({ id, name, type });
