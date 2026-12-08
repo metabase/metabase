@@ -372,6 +372,28 @@
        (with-redefs [workspace-instance-database/max-age-ns 0]
          (is (=? ["ws_b" pos-int?] (schema-and-reads tree-b))))))))
 
+(deftest workspace-writes-run-a-fixed-number-of-statements-test
+  (mt/with-temp [:model/Database {db-1 :id} {}
+                 :model/Database {db-2 :id} {}
+                 :model/Database {db-3 :id} {}]
+    (let [rows       (fn [& db-ids] (mapv #(hash-map :database_id % :output_schema "ws" :details {:db "mem:x"}) db-ids))
+          statements (fn [thunk] (t2/with-call-count [call-count] (thunk) (call-count)))]
+      (worktree.tu/with-worktree [worktree-id]
+        (mdb/with-worktree-scope worktree-id
+          (testing "replacing a worktree's workspace runs as many statements for three Databases as for one"
+            (is (= (statements #(workspace-instance-database/replace-worktree-workspace-databases! (rows db-1)))
+                   (statements #(workspace-instance-database/replace-worktree-workspace-databases!
+                                 (rows db-1 db-2 db-3))))))
+          (testing "deleting it runs as many statements for three Databases as for one"
+            (is (= (statements workspace-instance-database/delete-worktree-workspace-databases!)
+                   (do (workspace-instance-database/replace-worktree-workspace-databases! (rows db-1 db-2 db-3))
+                       (statements workspace-instance-database/delete-worktree-workspace-databases!)))))))
+      (testing "the default worktree has no rows to write"
+        (is (thrown-with-msg? ExceptionInfo #"Only a worktree other than the default one"
+                              (workspace-instance-database/replace-worktree-workspace-databases! (rows db-1))))
+        (is (thrown-with-msg? ExceptionInfo #"Only a worktree other than the default one"
+                              (workspace-instance-database/delete-worktree-workspace-databases!)))))))
+
 (deftest key-rotation-encrypts-the-details-again-test
   (mt/with-temp-empty-app-db [_conn :h2]
     (mt/with-additional-premium-features #{:remote-sync}
@@ -408,7 +430,10 @@
   (mdb/with-worktree-scope worktree-id
     (ws.table-remapping/add-mapping! (mt/id) orders (copy-in schema))))
 
-(defmacro ^:private with-clean-remappings [& body]
+(defmacro ^:private with-clean-remappings
+  "Run `body` with no remappings of the test Database before and after it, in every worktree: a model cleanup works in
+  the worktree of its thread only."
+  [& body]
   `(try
      (mdb/with-all-worktrees-scope (t2/delete! :model/TableRemapping :database_id (mt/id)))
      ~@body

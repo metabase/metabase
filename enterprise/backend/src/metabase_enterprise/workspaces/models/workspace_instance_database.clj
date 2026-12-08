@@ -21,6 +21,8 @@
 
 (set! *warn-on-reflection* true)
 
+;;; --------------------------------------------------- Definition ---------------------------------------------------
+
 (methodical/defmethod t2/table-name :model/WorkspaceInstanceDatabase [_model] :workspace_instance_database)
 
 (doto :model/WorkspaceInstanceDatabase
@@ -30,9 +32,6 @@
 
 (t2/deftransforms :model/WorkspaceInstanceDatabase
   {:details (mi/transform-encrypted-json "workspace_instance_database.details")})
-
-(defmethod app-db-copy/spec :model/WorkspaceInstanceDatabase [_model]
-  {:skip? false})
 
 ;;; ----------------------------------------------------- Reads ------------------------------------------------------
 
@@ -84,11 +83,20 @@
 
 ;;; ---------------------------------------------------- Writes ------------------------------------------------------
 
+(defn- check-non-default-worktree
+  "Throw a 400 in the default worktree, which has no rows: its workspace is the instance's."
+  []
+  (when-not (app-db/non-default-worktree?)
+    (throw (ex-info "Only a worktree other than the default one has WorkspaceInstanceDatabases" {:status-code 400}))))
+
+;; A worktree's workspace is written whole, so the writes replace or delete all rows of the worktree this thread works
+;; in, instead of taking ids.
+
 (mu/defn replace-worktree-workspace-databases! :- :nil
   "Make `rows` the whole workspace of the remote sync worktree this thread works in, which must not be the default
   one: delete its other rows, in one transaction."
   [rows :- [:sequential ::ws.db/workspace-instance-database.create]]
-  (assert (app-db/non-default-worktree?) "Only a worktree other than the default one has WorkspaceInstanceDatabases")
+  (check-non-default-worktree)
   (t2/with-transaction [_conn]
     (ws.db/delete-worktree-workspace-databases!)
     (when (seq rows)
@@ -99,8 +107,13 @@
 (mu/defn delete-worktree-workspace-databases! :- :nil
   "Delete the workspace of the remote sync worktree this thread works in, which must not be the default one."
   []
-  (assert (app-db/non-default-worktree?) "Only a worktree other than the default one has WorkspaceInstanceDatabases")
+  (check-non-default-worktree)
   (t2/with-transaction [_conn]
     (ws.db/delete-worktree-workspace-databases!)
     (app-db/do-after-commit drop-cache!))
   nil)
+
+;;; ----------------------------------------------------- Specs ------------------------------------------------------
+
+(defmethod app-db-copy/spec :model/WorkspaceInstanceDatabase [_model]
+  {:skip? false})

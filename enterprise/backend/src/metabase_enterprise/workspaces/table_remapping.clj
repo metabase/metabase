@@ -577,7 +577,7 @@
 (mu/defn add-mapping!
   "Idempotently ensure a remapping row exists, via the active store.
 
-   Idempotent on the unique key `(database_id, from_db, from_schema, from_table_name)`:
+   Idempotent on the unique key `(database_id, from_db, from_schema, from_table_name, worktree_id)`:
    a duplicate is a no-op, and a row from `from-spec` that points elsewhere is updated to
    `to-spec`, so a run repairs a row a schema change left behind. Concurrent-insert races
    are handled portably by [[metabase.app-db.core/update-or-insert!]]. Returns truthy when

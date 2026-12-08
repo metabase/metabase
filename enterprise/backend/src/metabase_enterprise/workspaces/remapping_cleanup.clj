@@ -30,9 +30,9 @@
    (e.g. a workspace_database that was provisioned but never had a transform run).
 
    Scope rationale: the unique constraint on `(database_id, from_db, from_schema,
-   from_table_name)` prevents two workspaces on the same metabase_database from
-   remapping the same canonical table. So deleting by iso namespace is enough
-   to avoid clobbering another workspace's rows on the same database_id.
+   from_table_name, worktree_id)` prevents two workspaces of the default worktree on the
+   same metabase_database from remapping the same canonical table. So deleting by iso
+   namespace is enough to avoid clobbering another workspace's rows on the same database_id.
 
    Returns the count of rows deleted."
   [database database-id output-namespace]
