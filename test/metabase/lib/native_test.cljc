@@ -56,6 +56,11 @@
     #{"#123"} "SELECT * FROM table WHERE {{ #not-this }} AND {{#123}}"
     #{} "{{ #123foo }}"))
 
+(deftest ^:parallel optional-template-tags-keep-sql-order-test
+  (is (= ["first" "second" "third"]
+         (mapv :name (lib.native/recognize-template-tags
+                      "SELECT * FROM orders [[WHERE total > {{first}} AND total < {{second}}]] LIMIT {{third}}")))))
+
 (deftest ^:parallel template-tags-test
   (testing "snippet tags"
     (let [snippet           {:name "foo"

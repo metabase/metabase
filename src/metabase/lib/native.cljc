@@ -100,7 +100,7 @@
                               more])
 
                            {:type ::lib.parse/optional, :contents contents}
-                           [found (into more contents)]
+                           [found (concat contents more)]
 
                            _ [found nil])]
         (if more
