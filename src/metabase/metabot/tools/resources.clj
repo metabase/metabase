@@ -279,12 +279,12 @@
                :text (str "Read `metabase://database/" database-id "/tables` to find active tables.")}]})
 
 (tools/defrecoverable missing-schema!
-  "Report a schema with no active tables the current user can read."
+  "Report a schema with no browsable tables."
   {:payload [:map {:closed true} [:database-id :int] [:schema :string]]
    :status-code 404}
   [{:keys [database-id schema]}]
-  {:message (str "Schema " (pr-str (uri-preview schema)) " was not found in database " database-id "."
-                 " Schema names are case-sensitive.")
+  {:message (str "No tables are available to browse in schema " (pr-str (uri-preview schema))
+                 " of database " database-id ".")
    :recovery [{:uses #{}
                :text (str "Read `metabase://database/" database-id "/schemas` for available schema names.")}]})
 
@@ -317,7 +317,9 @@
 
 ;;; ------------------------------------------ Pagination ----------------------------------------------------------
 
-(defn- page-info [total page-str]
+(defn- page-info
+  "Pages are one-indexed and default to 1. An out-of-range page is a recoverable tool error."
+  [total page-str]
   (let [pages (max 1 (int (Math/ceil (/ (double total) page-size))))
         page  (or (some-> page-str parse-long) 1)]
     (when-not (<= 1 page pages)
@@ -633,9 +635,7 @@
 (defn- fetch-database-tables [id-str query-params]
   (let [db-id  (parse-long id-str)
         _      (warehouses/get-database db-id)
-        tables (->> (metabot.db/active-tables-for-database db-id)
-                    mi/readable
-                    (mapv present-table))]
+        tables (mapv present-table (metabot.db/readable-tables db-id nil))]
     (list-result :database-tables tables query-params)))
 
 (defn- fetch-database-models [id-str query-params]
@@ -646,17 +646,17 @@
     (list-result :database-models models query-params)))
 
 (defn- fetch-database-schemas [id-str query-params]
-  (let [db-id   (parse-long id-str)
-        _       (warehouses/get-database db-id)
-        query   (metabot.db/readable-schema-query db-id (shared/curated-only?))
-        info    (page-info (metabot.db/schema-count query) (:page query-params))
-        schemas (metabot.db/schema-page query page-size (* (dec (:page info)) page-size))]
+  (let [db-id    (parse-long id-str)
+        _        (warehouses/get-database db-id)
+        curated? (shared/curated-only?)
+        info     (page-info (metabot.db/schema-count db-id curated?) (:page query-params))
+        schemas  (metabot.db/schema-page db-id curated? page-size (* (dec (:page info)) page-size))]
     (list-page-result :database-schemas (assoc info :items (mapv (partial present-schema db-id) schemas)))))
 
 (defn- fetch-database-schema-tables [id-str schema-name query-params]
   (let [db-id  (parse-long id-str)
         _      (warehouses/get-database db-id)
-        tables (mi/readable (metabot.db/active-tables-in-schema db-id schema-name))]
+        tables (metabot.db/readable-tables db-id schema-name)]
     (when-not (seq tables)
       (missing-schema! {:database-id db-id, :schema schema-name}))
     (list-result :database-schema-tables (mapv present-table tables) query-params)))

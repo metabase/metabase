@@ -8,6 +8,7 @@
    [metabase.api.common :as api]
    [metabase.app-db.core :as mdb]
    [metabase.audit-app.core :as audit-app]
+   [metabase.collections.curation :as curation]
    [metabase.collections.models.collection :as collection.model]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.schema.id :as lib.schema.id]
@@ -648,63 +649,55 @@
              :data_layer [:not= :hidden]
              {:limit limit}))
 
-(mu/defn active-tables-for-database
-  "The presentable columns of the active, unhidden Tables in the Database with `database-id`, ordered by schema and name."
-  [database-id :- ::lib.schema.id/database]
-  (t2/select [:model/Table :id :name :display_name :schema :db_id :description]
-             :db_id database-id
-             :active true
-             :data_layer [:not= :hidden]
-             {:order-by [[[:lower :schema] :asc] [[:lower :name] :asc]]}))
-
-(mu/defn active-tables-in-schema
-  "The presentable columns of the active, unhidden Tables in `schema` of the Database with `database-id`, ordered by name."
-  [database-id :- ::lib.schema.id/database
-   schema :- [:maybe :string]]
-  (t2/select [:model/Table :id :name :display_name :schema :db_id :description]
-             :db_id database-id
-             :schema schema
-             :active true
-             :data_layer [:not= :hidden]
-             {:order-by [[[:lower :name] :asc]]}))
-
-(mu/defn readable-schema-query
-  "Tables that contribute named schemas to database browsing.
-  The current user must be able to query the table or manage its metadata.
-  Curated-only browsing also requires a published Final table."
-  [database-id :- ::lib.schema.id/database
-   curated-only? :- :boolean]
+(defn- readable-table-query [database-id]
   (let [user-info (api/current-user-info)
         visible?  #(perms/visible-tables-filter-clause :t.id user-info %
                                                        {:active-only? false, :include-published-via-collection? true})]
-    (cond-> {:from  [[(t2/table-name :model/Table) :t]]
-             :where [:and
-                     [:= :t.db_id database-id]
-                     [:= :t.active true]
-                     [:> [:length :t.schema] 0]
-                     [:!= :t.data_layer "hidden"]
-                     [:or
-                      (visible? {:perms/view-data :unrestricted, :perms/create-queries :query-builder})
-                      (visible? {:perms/manage-table-metadata :yes})]]}
-      curated-only?
-      (assoc :join [[(t2/table-name :model/TableUserSettings) :s] [:= :s.table_id :t.id]])
+    {:from  [[(t2/table-name :model/Table) :t]]
+     :where [:and
+             [:= :t.db_id database-id]
+             [:= :t.active true]
+             [:!= :t.data_layer "hidden"]
+             [:or
+              (visible? {:perms/view-data :unrestricted, :perms/create-queries :query-builder})
+              (visible? {:perms/manage-table-metadata :yes})]]}))
 
-      curated-only?
-      (update :where conj
-              [:= :s.is_published true]
-              [:= :t.data_layer "final"]
-              [:!= :t.db_id audit-app/audit-db-id]
-              (premium-features/has-feature? :library)))))
+(mu/defn readable-tables
+  "Active, visible tables the current user can read in a database, optionally limited to one schema."
+  [database-id :- ::lib.schema.id/database
+   schema      :- [:maybe :string]]
+  (t2/query (cond-> (assoc (readable-table-query database-id)
+                           :select [:t.id :t.name :t.display_name :t.schema :t.db_id :t.description]
+                           :order-by [[[:lower :t.schema] :asc] [[:lower :t.name] :asc]])
+              (some? schema) (update :where conj [:= :t.schema schema]))))
 
-(defn schema-count
-  "Number of distinct schema names in a [[readable-schema-query]]."
-  [query]
-  (:total (t2/query-one (assoc query :select [[[:count [:distinct :t.schema]] :total]]))))
+(defn- named-schema-query [database-id curated-only?]
+  (let [query (update (readable-table-query database-id) :where conj [:> [:length :t.schema] 0])]
+    (if-not curated-only?
+      query
+      (-> query
+          (assoc :join [[(t2/table-name :model/TableUserSettings) :s] [:= :s.table_id :t.id]])
+          (update :where conj
+                  (premium-features/has-feature? :library)
+                  [:!= :t.db_id audit-app/audit-db-id]
+                  (curation/curated-honeysql {:model        "table"
+                                              :is_published :s.is_published
+                                              :data_layer   :t.data_layer}))))))
 
-(defn schema-page
-  "One ordered page of distinct schema names from a [[readable-schema-query]]."
-  [query limit offset]
-  (mapv :schema (t2/query (assoc query
+(mu/defn schema-count
+  "Number of distinct, nonempty schema names available to browse."
+  [database-id :- ::lib.schema.id/database
+   curated-only? :- :boolean]
+  (:total (t2/query-one (assoc (named-schema-query database-id curated-only?)
+                               :select [[[:count [:distinct :t.schema]] :total]]))))
+
+(mu/defn schema-page
+  "One ordered page of distinct schema names available to browse."
+  [database-id :- ::lib.schema.id/database
+   curated-only? :- :boolean
+   limit :- ms/PositiveInt
+   offset :- ms/IntGreaterThanOrEqualToZero]
+  (mapv :schema (t2/query (assoc (named-schema-query database-id curated-only?)
                                  :select-distinct [:t.schema]
                                  :order-by [:t.schema]
                                  :limit limit
