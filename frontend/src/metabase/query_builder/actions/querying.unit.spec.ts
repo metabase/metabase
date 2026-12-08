@@ -517,7 +517,7 @@ describe("runQuestionQuery", () => {
 
   it("never surfaces the abort error", async () => {
     const { store, run, getPreviousCall, getResultColumnNames } = setup({
-      previousDelay: 50,
+      previousDelay: 300,
       latestDelay: 300,
     });
 
