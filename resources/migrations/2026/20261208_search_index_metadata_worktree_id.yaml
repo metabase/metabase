@@ -1,0 +1,67 @@
+## Give each remote sync worktree its own appdb search indexes.
+
+databaseChangeLog:
+  - changeSet:
+      id: zf2n8u
+      author: crisptrutski
+      comment: Record the remote sync worktree whose content a search index holds
+      changes:
+        - addColumn:
+            tableName: search_index_metadata
+            columns:
+              - column:
+                  name: worktree_id
+                  type: int
+                  defaultValueNumeric: 1
+                  remarks: The remote sync worktree whose content the index holds
+                  constraints:
+                    nullable: false
+
+  - changeSet:
+      id: 3ebqbi
+      author: crisptrutski
+      comment: Index the search indexes of a worktree, which deleting the worktree deletes
+      changes:
+        - createIndex:
+            tableName: search_index_metadata
+            indexName: idx_search_index_metadata_worktree_id
+            columns:
+              - column:
+                  name: worktree_id
+
+  - changeSet:
+      id: o8t853
+      author: crisptrutski
+      comment: Delete the search index metadata of a deleted worktree, so the orphan sweep drops its tables
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: search_index_metadata
+            baseColumnNames: worktree_id
+            referencedTableName: remote_sync_worktree
+            referencedColumnNames: id
+            constraintName: fk_search_index_metadata_worktree_id
+            onDelete: CASCADE
+
+  - changeSet:
+      id: 8i34ho
+      author: crisptrutski
+      comment: Make room for one active and one pending index per worktree
+      changes:
+        - dropUniqueConstraint:
+            tableName: search_index_metadata
+            constraintName: idx_search_index_metadata_unique_status
+      rollback:
+        - addUniqueConstraint:
+            tableName: search_index_metadata
+            constraintName: idx_search_index_metadata_unique_status
+            columnNames: engine, version, lang_code, status
+
+  - changeSet:
+      id: jbdmt2
+      author: crisptrutski
+      comment: Protection against concurrent creation or promotion of a worktree's indexes
+      changes:
+        - addUniqueConstraint:
+            tableName: search_index_metadata
+            constraintName: uq_search_index_metadata_status_worktree_id
+            columnNames: engine, version, lang_code, status, worktree_id

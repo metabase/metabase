@@ -1,6 +1,7 @@
 (ns metabase.search.appdb.index-state-test
   (:require
    [clojure.test :refer :all]
+   [metabase.app-db.core :as mdb]
    [metabase.global-system.mutable-component :as mc]
    [metabase.search.appdb.index :as search.index]
    [metabase.search.engine :as search.engine]
@@ -21,9 +22,9 @@
     (search.index/active-table)
     (let [handle (search.index/indexes-handle)
           root   @handle]
-      (is (some? (:next-sync-at root)))
+      (is (some? (get-in root [mdb/default-worktree-id :next-sync-at])))
       (is (= {:inside nil, :root-after root}
-             {:inside     (mc/with-bindings {handle {:active ::bound-active, :pending nil}}
+             {:inside     (mc/with-bindings {handle {mdb/default-worktree-id {:active ::bound-active, :pending nil}}}
                             (search.engine/reset-tracking! :search.engine/appdb)
                             @handle)
               :root-after @handle})))))
@@ -34,7 +35,7 @@
           created (atom [])
           release (promise)
           held    (promise)]
-      (mc/with-bindings {handle {:active nil, :pending nil}}
+      (mc/with-bindings {handle {mdb/default-worktree-id {:active nil, :pending nil}}}
         (with-bindings {#'search.index/*mocking-tables* true}
           (mt/with-dynamic-fn-redefs [search.index/create-table! #(swap! created conj %)]
             (let [holder  (future (mc/with-slot-lock handle
@@ -49,14 +50,14 @@
               (deliver release true)
               @holder
               (is (= {:pending @creator, :created [@creator]}
-                     {:pending (:pending @handle), :created @created})))))))))
+                     {:pending (get-in @handle [mdb/default-worktree-id :pending]), :created @created})))))))))
 
 (deftest ^:synchronized a-fresh-read-does-not-wait-for-the-slot-lock-test
   (testing "reading tables whose sync is not due takes no lock, so it does not wait behind a writer"
     (let [handle  (search.index/indexes-handle)
           release (promise)
           held    (promise)]
-      (mc/with-bindings {handle {:active ::active, :pending nil, :next-sync-at Long/MAX_VALUE}}
+      (mc/with-bindings {handle {mdb/default-worktree-id {:active ::active, :pending nil, :next-sync-at Long/MAX_VALUE}}}
         (let [holder (future (mc/with-slot-lock handle
                                (deliver held true)
                                @release))]
@@ -74,7 +75,7 @@
           syncs    (atom 0)
           release  (promise)
           held     (promise)]
-      (mc/with-bindings {handle {:active ::active, :pending nil, :next-sync-at nil}}
+      (mc/with-bindings {handle {mdb/default-worktree-id {:active ::active, :pending nil, :next-sync-at nil}}}
         (mt/with-dynamic-fn-redefs [search.index/sync-tracking-atoms! #(swap! syncs inc)]
           (let [holder (future (mc/with-slot-lock handle
                                  (deliver held true)

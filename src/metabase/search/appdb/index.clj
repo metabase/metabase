@@ -38,12 +38,14 @@
 
 (def ^:private sync-tracking-period (long (* 5 #_minutes 60e9)))
 
-;; The active and pending index tables, and `:next-sync-at`, the time after which a read syncs them with the database.
+;; A map from the id of a remote sync worktree to the state of its indexes: the active and pending index tables, and
+;; `:next-sync-at`, the time after which a read syncs them with the database.
 ;; The time lives in the same value, so a binding or a reset of the state covers it too. A state without it syncs on
-;; its next read. Writers that read the database before writing this state hold its slot lock. The exception is the
-;; test-only guard in [[batch-update!]], which only clears a table that is still the tracked one.
+;; its next read. Writers that read the database before writing this state hold its slot lock, which covers every
+;; worktree. The exception is the test-only guard in [[batch-update!]], which only clears a table that is still the
+;; tracked one.
 (def ^:private indexes-component
-  (system/mutable-component-handle ::indexes (constantly {:active nil, :pending nil})))
+  (system/mutable-component-handle ::indexes (constantly {})))
 
 (defn indexes-handle
   "The [[metabase.global-system.mutable-component/MutableComponentHandle]] for the tracked index tables."
@@ -56,10 +58,27 @@
 (defmethod search.engine/reset-tracking! :search.engine/appdb [_]
   (mc/reset! indexes-component nil))
 
+(defn- index-worktree-id
+  "The id of the worktree whose indexes this thread uses: the one it works in, or the default one when it works in every
+  worktree, which it does only while there is no other."
+  []
+  (or (mdb/worktree-id) mdb/default-worktree-id))
+
+(defn- tracked
+  "The state of the indexes of the worktree this thread works in."
+  []
+  (get @indexes-component (index-worktree-id)))
+
+(defn- swap-tracked!
+  "Apply `f` to the state of the indexes of the worktree this thread works in, and return the new state."
+  [f]
+  (let [worktree-id (index-worktree-id)]
+    (get (mc/swap! indexes-component update worktree-id f) worktree-id)))
+
 (defn- track-tables!
-  "Replace the tracked index tables with `tables`, keeping the time of the next sync."
+  "Replace the tracked index tables with `tables`, keeping the time of the next sync. Returns the new state."
   [tables]
-  (mc/swap! indexes-component #(assoc tables :next-sync-at (:next-sync-at %))))
+  (swap-tracked! #(assoc tables :next-sync-at (:next-sync-at %))))
 
 (declare exists?)
 
@@ -79,15 +98,16 @@
 
 (defn sync-from-restored-db!
   "Re-sync the tracked index tables with the current database state.
-   Used after snapshot restore where the index tables are already present."
+   Used after snapshot restore where the index tables are already present.
+   Forgets the tables of every worktree, so each syncs on its next read."
   []
-  (mc/swap! indexes-component assoc :next-sync-at nil)
+  (mc/reset! indexes-component {})
   (sync-tracking-atoms!))
 
 ;; This exists only to be mocked.
 (defn- now [] (System/nanoTime))
 
-;; True while a thread is claiming a sync that has come due.
+;; True while a thread is claiming a sync that has come due, in any worktree.
 ;; The claim is a write, so it waits for the slot lock.
 ;; A reindex can hold that lock for as long as its database work takes.
 ;; Only the thread that sets this flag waits, and it syncs once it has the lock.
@@ -109,11 +129,13 @@
   [now-ns]
   (and (.compareAndSet claiming-sync? false true)
        (try
-         (let [[old] (mc/swap-vals! indexes-component
-                                    (fn [state]
-                                      (cond-> state
-                                        (stale? now-ns state) (assoc :next-sync-at (+ now-ns sync-tracking-period)))))]
-           (stale? now-ns old))
+         (let [worktree-id (index-worktree-id)
+               [old]       (mc/swap-vals! indexes-component
+                                          update worktree-id
+                                          (fn [state]
+                                            (cond-> state
+                                              (stale? now-ns state) (assoc :next-sync-at (+ now-ns sync-tracking-period)))))]
+           (stale? now-ns (get old worktree-id)))
          (finally
            (.set claiming-sync? false)))))
 
@@ -121,7 +143,7 @@
   (when-not *mocking-tables*
     (let [now-ns (now)]
       ;; A write waits for the slot lock, so a fresh state is read without one.
-      (when (and (stale? now-ns @indexes-component)
+      (when (and (stale? now-ns (tracked))
                  (claim-sync! now-ns))
         (sync-tracking-atoms!)))))
 
@@ -129,13 +151,13 @@
   "The table against which we should currently make search queries."
   []
   (sync-tracking-atoms-if-stale!)
-  (:active @indexes-component))
+  (:active (tracked)))
 
 (defn- pending-table
   "A partially populated table that will take over from [[active-table]] when it is done."
   []
   (sync-tracking-atoms-if-stale!)
-  (:pending @indexes-component))
+  (:pending (tracked)))
 
 (defn gen-table-name
   "Generate a unique table name to use as a search index table. If no suffix is provided, none will be used"
@@ -174,14 +196,14 @@
                    :lang_code               (i18n/site-locale-string)
                    :forced-init?            config/is-prod?
                    :index-state-before      index-state
-                   :index-state-after       @indexes-component
+                   :index-state-after       (tracked)
                    :index-metadata          (search.db/index-metadata-for-engine :appdb)}
                   cause)))
 
 (defn- synced-active-table!
   "The active table after a sync of the tracking state. Throws [[index-not-found!]] with `cause` when there is none."
   [cause]
-  (let [index-state @indexes-component]
+  (let [index-state (tracked)]
     (or (:active (sync-tracking-atoms!))
         (index-not-found! index-state cause))))
 
@@ -219,7 +241,7 @@
       (isolate-read #(f table))
       (catch Exception e
         ;; Rule out the error coming from stale index metadata. The sync keeps only tables that exist.
-        (let [index-state @indexes-component
+        (let [index-state (tracked)
               active      (try
                             (:active (sync-tracking-atoms!))
                             (catch Exception sync-e
@@ -323,7 +345,7 @@
       (or (pending-table)
           (let [table-name (gen-table-name)]
             (create-table! table-name)
-            (mc/swap! indexes-component assoc :pending table-name)
+            (swap-tracked! #(assoc % :pending table-name))
             table-name))
       ;; The database is the source of truth
       (let [pending (some-> (:pending (sync-tracking-atoms!)) discard-abandoned!)]
@@ -362,7 +384,7 @@
     (if *mocking-tables*
       ;; The tracked index state is the only source of truth, we must not update the metadata.
       (boolean
-       (when-let [pending (:pending @indexes-component)]
+       (when-let [pending (:pending (tracked))]
          (analyze-table! pending)
          (track-tables! {:pending nil, :active pending})
          true))
@@ -463,7 +485,7 @@
   "Stop tracking `table` as the `status` index table.
   Leaves the state alone if another table has replaced it since the caller read it."
   [status table]
-  (mc/swap! indexes-component #(cond-> % (= table (get % status)) (assoc status nil))))
+  (swap-tracked! #(cond-> % (= table (get % status)) (assoc status nil))))
 
 (defn- batch-update!
   "Create the given search index entries in bulk. Commits after each batch.
@@ -572,7 +594,7 @@
                                                                               table-name)]
                   (when (pos? deleted)
                     (log/infof "Deleted %d non-active metadata rows for index %s" deleted table-name))))
-              (mc/swap! indexes-component assoc :pending nil))
+              (swap-tracked! #(assoc % :pending nil)))
             (maybe-create-pending!)
             (activate-table!))]
     (if search.ingestion/*force-sync*
@@ -603,7 +625,7 @@
       (binding [*mocking-tables* true]
         ;; test support: only this thread, and threads that inherit its bindings, see the temporary table as the index
         #_{:clj-kondo/ignore [:discouraged-var]}
-        (mc/with-bindings {indexes-component {:active table-name}}
+        (mc/with-bindings {indexes-component {(index-worktree-id) {:active table-name}}}
           (try
             (search-index-metadata/create-search-index-metadata! {:engine     :appdb
                                                                   :version    version

@@ -34,7 +34,7 @@
   "Search the appdb index with the tracking state `tracked`. Returns the results, or the exception that the search
   throws."
   [tracked]
-  (mc/reset! (search.index/indexes-handle) tracked)
+  (mc/reset! (search.index/indexes-handle) {mdb/default-worktree-id tracked})
   (try
     (vec (search.tu/search-results "orders" {:search-engine "appdb"}))
     (catch Exception e
@@ -43,7 +43,9 @@
 (defn- search-with-tracking!
   "[[search-catching!]], where a sync of the tracking state finds `synced`."
   [tracked synced]
-  (mt/with-dynamic-fn-redefs [search.index/sync-tracking-atoms! (fn [] (mc/reset! (search.index/indexes-handle) synced))]
+  (mt/with-dynamic-fn-redefs [search.index/sync-tracking-atoms! (fn []
+                                                                  (mc/reset! (search.index/indexes-handle) {mdb/default-worktree-id synced})
+                                                                  synced)]
     (search-catching! tracked)))
 
 (deftest results-sync-the-tracking-state-test

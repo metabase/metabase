@@ -142,7 +142,9 @@
   "The tables with `worktree_id` whose unique keys may leave it out; add one only when a row is unique across every
   worktree."
   #{;; A user has one checkout, whichever worktree it is in.
-    "remote_sync_worktree_user"})
+    "remote_sync_worktree_user"
+    ;; A search index is a table of its own, whose name is unique in the schema.
+    "search_index_metadata"})
 
 (defn- primary-key
   "The column set of the primary key of `table`."
