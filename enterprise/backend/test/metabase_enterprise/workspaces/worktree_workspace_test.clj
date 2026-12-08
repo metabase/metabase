@@ -537,11 +537,16 @@
                               {:db "" :schema "ws_tree" :table "PUBLIC__WORKTREE_RUN"}}
                              (remappings owner-id)))
                       (is (= {} (remappings mdb/default-worktree-id)))
-                      (is (= {} (remappings reader-id))))))
+                      (is (= {} (remappings reader-id))))
+                    (testing "and makes no Table of the target, which the default worktree would list"
+                      (is (not (t2/exists? :model/Table :db_id (mt/id) :name "WORKTREE_RUN")))
+                      (is (nil? (mdb/with-worktree-scope owner-id
+                                  (t2/select-one-fn :target_table_id :model/Transform :id (:id transform))))))))
                 (testing "a DAG run stays refused in a worktree"
                   (mt/user-http-request :crowberto :post 403 (format "transform/%d/run-dag" (:id transform)) owner-opts
                                         {:direction "upstream"}))
                 (finally
                   (mdb/with-worktree-scope owner-id
                     (t2/delete! :model/TransformRun :transform_id (:id transform))
-                    (t2/delete! :model/Transform :id (:id transform))))))))))))
+                    (t2/delete! :model/Transform :id (:id transform)))
+                  (t2/delete! :model/Table :db_id (mt/id) :name "WORKTREE_RUN"))))))))))
