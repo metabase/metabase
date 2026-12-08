@@ -299,12 +299,42 @@
       ;; With no cap, OpenRouter uses its own per-endpoint default (64000 measured on claude-haiku-4.5).
       (dissoc :max_tokens))))
 
+(defn- string-content->text-block
+  "`message` with its non-blank string `:content` as one text block. Any other message is returned as it is.
+
+    {:role \"user\" :content \"hi\"} ;; => {:role \"user\" :content [{:type \"text\" :text \"hi\"}]}"
+  [{:keys [content] :as message}]
+  ;; Blank content stays a string: Anthropic rejects an empty text block.
+  (if (and (string? content) (not (str/blank? content)))
+    (assoc message :content [{:type "text" :text content}])
+    message))
+
+(defn- with-history-cache-breakpoint
+  "`body` with every message in block form and a `cache_control` marker on the last block of the last message that
+  can carry one (see [[claude/move-cache-control-to-last-block]]). A last message with `nil` or blank content gets no
+  marker."
+  [body]
+  ;; Use an explicit block marker, not a top-level `cache_control`. OpenRouter drops the top-level key on Amazon
+  ;; Bedrock. It passed block markers on each route that we probed (live probes, 2026-12-08). The probes covered
+  ;; Haiku 4.5 on Anthropic, Amazon Bedrock, Google Vertex and Azure, and Sonnet 4.5 on Amazon Bedrock.
+  ;; Every message is in block form, not only the marked one. Otherwise the next request sends the same message as a
+  ;; string, and this request is no longer a prefix of the next one (see `metabase.metabot.cache-prefix-test`).
+  ;; The marker moves to the new last block on each call, and the blocks cached before are still read: "Blocks that
+  ;; were marked with `cache_control` on an earlier turn aren't marked again, but a request within 5 minutes still
+  ;; reads them from the cache" (https://platform.claude.com/docs/en/build-with-claude/prompt-caching).
+  (-> body
+      (update :messages #(mapv string-content->text-block %))
+      (assoc :cache_control {:type "ephemeral"})
+      claude/move-cache-control-to-last-block))
+
 (mu/defn openrouter-request-body
   "Build the Chat Completions request body for an LLM request.
 
-  Delegates to the shared [[chat-completions/request-body]]. Anthropic models get explicit prompt-cache breakpoints
-  [[claude/system->cached-content-blocks]].  OpenRouter doesn't document `cache_control` on tool definitions, so
-  unlike claude.clj we don't put a separate breakpoint there.
+  Delegates to the shared [[chat-completions/request-body]]. Anthropic models get a breakpoint on the system prompt
+  when there is one ([[claude/system->cached-content-blocks]]). They also send each message with non-blank string
+  content as one text block. A breakpoint on the last block of the last message caches the conversation history as
+  it grows (see [[with-history-cache-breakpoint]]). The tools get no marker, because the system breakpoint covers
+  them.
 
   Other models (OpenAI) keep the generic plain string system message: OpenAI prompt caching is automatic server-side
   and takes no request markup.
@@ -324,8 +354,13 @@
   ;; [[with-reasoning-directive]] needs a `:max_tokens` to raise.
   (-> (cond-> (chat-completions/request-body
                (assoc opts :model model :max-tokens (or max-tokens core/chat-max-output-tokens)))
+        ;; No tools marker: Anthropic's prefix order is `tools`, `system`, `messages`, so the system breakpoint
+        ;; covers the tools (https://platform.claude.com/docs/en/build-with-claude/prompt-caching).
         (and system (anthropic-model? model))
         (update-in [:messages 0 :content] claude/system->cached-content-blocks)
+
+        (anthropic-model? model)
+        with-history-cache-breakpoint
 
         (not (model-supports-temperature? model))
         (dissoc :temperature)
