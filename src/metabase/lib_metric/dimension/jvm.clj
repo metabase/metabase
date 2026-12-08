@@ -7,31 +7,66 @@
    [metabase.lib-metric.db :as lib-metric.db]
    [metabase.lib-metric.dimension :as lib-metric.dimension]
    [metabase.lib-metric.metadata.provider :as lib-metric.provider]
+   [metabase.lib-metric.schema :as lib-metric.schema]
    [metabase.lib.core :as lib]
+   [metabase.lib.metadata.protocols :as lib.metadata.protocols]
+   [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.util :as lib.util]
+   [metabase.util :as u]
+   [metabase.util.malli :as mu]
+   [metabase.util.malli.registry :as mr]
    [metabase.util.performance :as perf])
   (:import (java.util UUID)))
 
 (set! *warn-on-reflection* true)
 
+(mr/def ::has-field-values-by-field-id
+  "The `:has-field-values` of Fields by id, nil for a Field that is gone."
+  [:map-of ::lib.schema.id/field [:maybe ::lib.schema.metadata/column.has-field-values]])
+
+(mu/defn- has-field-values-by-field-id :- ::has-field-values-by-field-id
+  "The `:has-field-values` of the Fields with `field-ids`, by id, read from the app DB."
+  [field-ids :- [:set ::lib.schema.id/field]]
+  (into {}
+        (map (fn [field]
+               [(:id field)
+                (lib/infer-has-field-values
+                 (lib-be/instance->metadata field :metadata/column))]))
+        (lib-metric.db/fields field-ids)))
+
+(mu/defn- cached-has-field-values-by-field-id :- ::has-field-values-by-field-id
+  "[[has-field-values-by-field-id]] for `field-ids`, reading each Field once for a `metadata-provider` that has a
+   cache, which keeps what was read. Computing the dimensions of many metrics over the same tables with one provider
+   then reads the Fields of a table once, not once for each metric."
+  [metadata-provider :- [:maybe ::lib.schema.metadata/metadata-providerable]
+   field-ids         :- [:set ::lib.schema.id/field]]
+  (if-not (lib.metadata.protocols/cached-metadata-provider-with-cache? metadata-provider)
+    (has-field-values-by-field-id field-ids)
+    (let [cached  (lib.metadata.protocols/cached-value metadata-provider ::has-field-values {})
+          missing (into #{} (remove #(contains? cached %)) field-ids)]
+      (if (perf/empty? missing)
+        cached
+        ;; A Field that is gone or has no value is kept as nil, so that it is not read again.
+        (u/prog1 (merge cached (zipmap missing (repeat nil)) (has-field-values-by-field-id missing))
+          (lib.metadata.protocols/cache-value! metadata-provider ::has-field-values <>))))))
+
 (defn enrich-columns-with-has-field-values
-  "Batch-fetch `has_field_values` from Field and assoc `:has-field-values` onto each column."
-  [cols]
-  (if (perf/empty? cols)
-    cols
-    (let [col-ids           (into #{} (keep :id) cols)
-          field-values-map  (when (seq col-ids)
-                              (into {}
-                                    (map (fn [field]
-                                           [(:id field)
-                                            (lib/infer-has-field-values
-                                             (lib-be/instance->metadata field :metadata/column))]))
-                                    (lib-metric.db/fields col-ids)))]
-      (perf/mapv (fn [col]
-                   (if-let [hfv (get field-values-map (:id col))]
-                     (assoc col :has-field-values hfv)
-                     col))
-                 cols))))
+  "Batch-fetch `has_field_values` from Field and assoc `:has-field-values` onto each column. With a
+   `metadata-provider` that has a cache, a Field is read once for that provider."
+  ([cols]
+   (enrich-columns-with-has-field-values nil cols))
+  ([metadata-provider cols]
+   (if (perf/empty? cols)
+     cols
+     (let [col-ids          (into #{} (keep :id) cols)
+           field-values-map (when (seq col-ids)
+                              (cached-has-field-values-by-field-id metadata-provider col-ids))]
+       (perf/mapv (fn [col]
+                    (if-let [hfv (get field-values-map (:id col))]
+                      (assoc col :has-field-values hfv)
+                      col))
+                  cols)))))
 
 (defn- field-id-ref
   "Build a field ref using the column's integer ID rather than its name.
@@ -54,10 +89,10 @@
   "Id for a computed dimension, derived from the entity it belongs to and the column it maps to rather than
    generated.
 
-   Un-curated metrics recompute their whole dimension set on every read (the `card_schema` 23->24 backfill) and
-   persist nothing, so a generated id would hand the same metric a different dimension set — and therefore a
-   different serialization — on every SELECT. Its remote-sync content hash would never settle, and anything that
-   stored one of those ids would be pointing at nothing by the next read.
+   A metric that stores no dimension list has its default list computed every time it is read (see
+   [[default-dimensions]]), and nothing is stored, so a generated id would hand the same metric a different dimension
+   set on every read. Anything that stored one of those ids, such as an exploration, would be pointing at nothing by
+   the next read.
 
    `owner-key` scopes the id to its entity, so two metrics over the same column do not collide. That matters
    because ids are resolved entity-wide (`dimensions-for-table`) and instance-wide
@@ -160,35 +195,69 @@
 
    `owner-key` is an opaque salt identifying the entity these dimensions belong to; see [[dimension-id]], which
    derives each dimension's id from it. It only has to be stable for the entity's lifetime on this instance, and
-   callers that discard the ids (comparing targets only) may pass anything."
-  [metadata-providerable owner-key query]
-  (let [mp            (lib/->metadata-provider metadata-providerable)
-        query-with-mp (lib/query mp query)
-        db-mp         (db-provider-for-query mp query-with-mp)
-        vc-query      (if db-mp (lib/query db-mp query) query-with-mp)
-        columns       (cond-> (lib/visible-columns
-                               vc-query
-                               -1
-                               {:include-implicitly-joinable?                 (boolean db-mp)
-                                :include-implicitly-joinable-for-source-card? false})
-                        true enrich-columns-with-has-field-values)
-        col-groups    (lib/group-columns columns)]
-    (into []
-          (mapcat
-           (fn [col-group]
-             (let [group-info  (lib/display-info vc-query -1 col-group)
-                   group-type  (cond
-                                 (:is-main-group group-info)          :group-type/main
-                                 (:is-from-join group-info)           :group-type/join.explicit
-                                 (:is-implicitly-joinable group-info) :group-type/join.implicit
-                                 :else                                :group-type/main)
-                   group-kind  (group-type->type group-type)
-                   group-name  (or (:display-name group-info) "Unknown")
-                   group-desc  {:id           (group-id group-kind group-name)
-                                :type         group-kind
-                                :display-name group-name}
-                   group-cols  (lib/columns-group-columns col-group)]
-               (->> group-cols
-                    (remove #(= :source/expressions (:lib/source %)))
-                    (perf/mapv #(column->computed-pair owner-key % group-desc))))))
-          col-groups)))
+   callers that discard the ids (comparing targets only) may pass anything.
+
+   With `:include-implicitly-joinable?` false in `options`, the columns reachable through a foreign key are left out,
+   and the tables they belong to are not read."
+  ([metadata-providerable owner-key query]
+   (compute-dimension-pairs metadata-providerable owner-key query nil))
+  ([metadata-providerable owner-key query {:keys [include-implicitly-joinable?]
+                                           :or   {include-implicitly-joinable? true}}]
+   (let [mp            (lib/->metadata-provider metadata-providerable)
+         query-with-mp (lib/query mp query)
+         db-mp         (db-provider-for-query mp query-with-mp)
+         vc-query      (if db-mp (lib/query db-mp query) query-with-mp)
+         columns       (enrich-columns-with-has-field-values
+                        mp
+                        (lib/visible-columns
+                         vc-query
+                         -1
+                         {:include-implicitly-joinable?                 (boolean (and include-implicitly-joinable? db-mp))
+                          :include-implicitly-joinable-for-source-card? false}))
+         col-groups    (lib/group-columns columns)]
+     (into []
+           (mapcat
+            (fn [col-group]
+              (let [group-info  (lib/display-info vc-query -1 col-group)
+                    group-type  (cond
+                                  (:is-main-group group-info)          :group-type/main
+                                  (:is-from-join group-info)           :group-type/join.explicit
+                                  (:is-implicitly-joinable group-info) :group-type/join.implicit
+                                  :else                                :group-type/main)
+                    group-kind  (group-type->type group-type)
+                    group-name  (or (:display-name group-info) "Unknown")
+                    group-desc  {:id           (group-id group-kind group-name)
+                                 :type         group-kind
+                                 :display-name group-name}
+                    group-cols  (lib/columns-group-columns col-group)]
+                (->> group-cols
+                     (remove #(= :source/expressions (:lib/source %)))
+                     (perf/mapv #(column->computed-pair owner-key % group-desc))))))
+           col-groups))))
+
+(mr/def ::dimension-list
+  "A dimension list: the dimensions, and the mapping of each to a column."
+  [:map
+   [:dimensions         [:sequential ::lib-metric.schema/persisted-dimension]]
+   [:dimension-mappings [:sequential ::lib-metric.schema/dimension-mapping]]])
+
+(mu/defn default-dimensions :- [:maybe ::dimension-list]
+  "The default dimension list of `metric`: the list of a metric that stores none, computed with
+   `metadata-providerable`. It holds the columns of the metric's own table and of the joins in its query, and marks no
+   default dimension. A column reachable through a foreign key is not in it until a user adds it. Returns nil when the
+   metric has no query to compute the list from.
+
+   A metric stores a dimension list only once a user edits it. Until then the list is computed each time it is needed
+   and is never stored.
+
+   The id of each dimension is derived from the metric's `:entity-id` and the column, so every computation on one
+   instance gives the same ids (see [[dimension-id]])."
+  [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
+   metric                :- ::lib.schema.metadata/metric]
+  (when-let [query (lib-metric.dimension/dimensionable-query metric)]
+    (let [computed-pairs (compute-dimension-pairs metadata-providerable (:entity-id metric) query
+                                                  {:include-implicitly-joinable? false})
+          {:keys [dimensions dimension-mappings]}
+          (lib-metric.dimension/reconcile-dimensions-and-mappings computed-pairs nil nil)]
+      {:dimensions         (lib-metric.dimension/extract-persisted-dimensions dimensions)
+       :dimension-mappings dimension-mappings})))

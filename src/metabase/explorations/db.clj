@@ -746,11 +746,6 @@
   [card-ids :- [:sequential ::lib.schema.id/card]]
   (mdb/select-batched #(t2/select (into [:model/Card] exploration-card-columns) :id [:in %] :type "metric") card-ids))
 
-(mu/defn cards-for-explorations
-  "The exploration-relevant columns of the Cards with `card-ids`."
-  [card-ids :- [:sequential ::lib.schema.id/card]]
-  (mdb/select-batched #(t2/select (into [:model/Card] exploration-card-columns) :id [:in %]) card-ids))
-
 (mu/defn library-metrics-root-collection
   "The ID and location of the library metrics Collection of `type`, or nil."
   [type :- :string]

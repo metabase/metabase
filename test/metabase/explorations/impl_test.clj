@@ -5,7 +5,7 @@
    [metabase.explorations.impl :as explorations.impl]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
-   [metabase.metrics.core :as metrics]
+   [metabase.metrics.test-util :as metrics.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
@@ -39,16 +39,15 @@
   [n]
   (let [q (count-metric-query :orders)]
     (set (for [_ (range n)]
-           (u/prog1 (t2/insert-returning-pk! :model/Card
-                                             {:name                   (mt/random-name)
-                                              :type                   :metric
-                                              :creator_id             (mt/user->id :crowberto)
-                                              :database_id            (mt/id)
-                                              :table_id               (mt/id :orders)
-                                              :display                :scalar
-                                              :visualization_settings {}
-                                              :dataset_query          q})
-             (metrics/sync-dimensions! :metadata/metric [<>]))))))
+           (t2/insert-returning-pk! :model/Card
+                                    {:name                   (mt/random-name)
+                                     :type                   :metric
+                                     :creator_id             (mt/user->id :crowberto)
+                                     :database_id            (mt/id)
+                                     :table_id               (mt/id :orders)
+                                     :display                :scalar
+                                     :visualization_settings {}
+                                     :dataset_query          q})))))
 
 (deftest target-resolvable?-test
   (testing "target-resolvable? reuses a prebuilt query and breakoutable columns"
@@ -86,9 +85,10 @@
         (is (= 2 @calls))))))
 
 (deftest query-count-does-not-scale-with-metric-count-test
-  (testing "exploration-data issues a ~constant number of DB queries for synced metrics"
+  (testing "exploration-data issues a ~constant number of DB queries for metrics that store no dimensions"
     ;; Before batching, each extra metric added ~2 permission queries (an N+1). After batching,
-    ;; adding metrics must not add per-metric queries.
+    ;; adding metrics must not add per-metric queries. The metrics store no dimensions, so their default
+    ;; ones are computed for the response: that must not add per-metric queries either.
     (mt/with-test-user :rasta
       (let [run-with (fn [n]
                        (do-with-sample-metrics-archived
@@ -448,12 +448,12 @@
         (lib/aggregate (lib/count)))))
 
 (defn- wipe-dimensions!
-  "Simulate a metric row whose dimensions were never synced, bypassing Card transforms/hooks."
+  "Make sure a metric row stores no dimensions, bypassing Card transforms/hooks."
   [metric-id]
   (t2/update! (t2/table-name :model/Card) :id metric-id {:dimensions nil :dimension_mappings nil}))
 
-(deftest exploration-data-heals-missing-dimensions-test
-  (testing "a metric on an MBQL model with NULL dimensions is synced and persisted on read"
+(deftest exploration-data-computes-default-dimensions-test
+  (testing "a metric on an MBQL model that stores no dimensions gets its default ones on read, and stores none"
     (mt/with-test-user :crowberto
       (mt/with-temp [:model/Card model  {:name          "MBQL Model"
                                          :type          :model
@@ -468,12 +468,12 @@
         (let [res  (explorations.impl/exploration-data {:metric-ids [(:id metric)]})
               mine (first (filter #(= (:id %) (:id metric)) (:metrics res)))]
           (is (seq (:dimension_ids mine))
-              "response includes the freshly synced dimensions")
-          (is (seq (:dimensions (t2/select-one :model/Card :id (:id metric))))
-              "healed dimensions are persisted"))))))
+              "response includes the computed dimensions")
+          (is (nil? (:dimensions (t2/select-one :model/Card :id (:id metric))))
+              "the computed dimensions are not stored"))))))
 
-(deftest exploration-data-heals-missing-dimensions-sql-model-test
-  (testing "a metric on a native-SQL model with NULL dimensions is synced and persisted on read"
+(deftest exploration-data-computes-default-dimensions-sql-model-test
+  (testing "a metric on a native-SQL model that stores no dimensions gets its default ones on read, and stores none"
     (mt/with-test-user :crowberto
       (mt/with-temp [:model/Card model  {:name            "SQL Model"
                                          :type            :model
@@ -490,10 +490,12 @@
         (wipe-dimensions! (:id metric))
         (let [res  (explorations.impl/exploration-data {:metric-ids [(:id metric)]})
               mine (first (filter #(= (:id %) (:id metric)) (:metrics res)))]
-          (is (seq (:dimension_ids mine)))
+          (is (= 3 (count (:dimension_ids mine))))
           (is (= #{"ID" "NAME" "CATEGORY_ID"}
-                 (into #{} (map :name) (:dimensions (t2/select-one :model/Card :id (:id metric)))))
-              "healed dimensions match the model's result_metadata columns"))))))
+                 (into #{} (map :name) (:dimensions (metrics.tu/metric-with-dimensions (:id metric)))))
+              "the default dimensions match the model's result_metadata columns")
+          (is (nil? (:dimensions (t2/select-one :model/Card :id (:id metric))))
+              "the computed dimensions are not stored"))))))
 
 (deftest exploration-data-uncomputable-metric-does-not-break-test
   (testing "a metric whose model has no result_metadata computes no dimensions but doesn't break the response"
@@ -514,7 +516,7 @@
             (is (some? mine) "metric still appears in the response")
             (is (empty? (:dimension_ids mine)))
             (is (nil? (:dimensions (t2/select-one :model/Card :id (:id metric))))
-                "nothing computed -> nothing persisted, stays NULL for a later retry")))))))
+                "nothing is stored, and a later read computes the dimensions again")))))))
 
 ;;; --------------------------------------- metric search matching ---------------------------------------
 

@@ -5,6 +5,7 @@
    [metabase.collections.models.collection :as collection]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.metrics.test-util :as metrics.tu]
    [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.test :as mt]
@@ -183,26 +184,29 @@
       (is (= "Not found."
              (mt/user-http-request :rasta :get 404 (str "metric/" (:id card))))))))
 
-(deftest fetch-metric-saves-dimensions-on-read-test
-  (testing "a metric Card's dimensions are computed lazily, on first read, not eagerly on insert —
-            matching how measures have always behaved. Creating the Card writes none, and the GET
-            both returns and persists them."
+(deftest fetch-metric-does-not-store-dimensions-test
+  (testing "a metric Card stores no dimensions until a user edits them. Creating the Card writes none, and the GET
+            returns its default ones, computed for the response, and writes nothing to the Card."
     (mt/with-temp [:model/Card metric {:name          "Metric with Dimensions"
                                        :type          :metric
                                        :dataset_query (mt/mbql-query venues {:aggregation [[:count]]})}]
-      (testing "no dimensions saved initially"
-        (let [initial-card (t2/select-one :model/Card :id (:id metric))]
-          (is (nil? (:dimensions initial-card)))
-          (is (nil? (:dimension_mappings initial-card)))))
-      (testing "response contains dimensions with active status"
-        (let [response (mt/user-http-request :rasta :get 200 (str "metric/" (:id metric)))]
-          (is (seq (:dimensions response)))
-          (is (seq (:dimension_mappings response)))
-          (is (every? #(= "status/active" (:status %)) (:dimensions response)))))
-      (testing "dimensions persisted to database"
-        (let [updated-card (t2/select-one :model/Card :id (:id metric))]
-          (is (seq (:dimensions updated-card)))
-          (is (seq (:dimension_mappings updated-card))))))))
+      (let [stored-row #(t2/query-one {:select [:*]
+                                       :from   [(t2/table-name :model/Card)]
+                                       :where  [:= :id (:id metric)]})
+            before     (stored-row)]
+        (testing "no dimensions saved initially"
+          (is (nil? (:dimensions before)))
+          (is (nil? (:dimension_mappings before))))
+        (testing "response contains dimensions with active status"
+          (let [response (mt/user-http-request :rasta :get 200 (str "metric/" (:id metric)))]
+            (is (seq (:dimensions response)))
+            (is (seq (:dimension_mappings response)))
+            (is (every? #(= "status/active" (:status %)) (:dimensions response)))
+            (testing "and a second read returns the same dimensions, with the same ids"
+              (is (= (:dimensions response)
+                     (:dimensions (mt/user-http-request :rasta :get 200 (str "metric/" (:id metric)))))))))
+        (testing "the stored Card is as it was: no dimensions, and no other column changed"
+          (is (= before (stored-row))))))))
 
 (deftest fetch-metric-excludes-orphaned-dimensions-test
   (testing "GET /api/metric/:id excludes orphaned dimensions unless explicitly requested"
@@ -211,8 +215,7 @@
                                        :database_id   (mt/id)
                                        :table_id      (mt/id :venues)
                                        :dataset_query (mt/mbql-query venues {:aggregation [[:count]]})}]
-      (mt/user-http-request :rasta :get 200 (str "metric/" (:id metric)))
-      (let [{:keys [dimensions dimension_mappings]} (t2/select-one :model/Card :id (:id metric))
+      (let [{:keys [dimensions dimension_mappings]} (metrics.tu/store-default-dimensions! (:id metric))
             orphan-id      (:id (first dimensions))
             orphan-mapping (some #(when (= orphan-id (:dimension-id %)) %) dimension_mappings)
             mappings       (mapv #(if (= orphan-id (:dimension-id %))
@@ -495,16 +498,22 @@
               (is (= :metric (:context (first rows)))))))))))
 
 (deftest get-metric-keeps-updated-at-test
-  (testing "GET /api/metric/:id seeds the dimensions of a metric without changing its updated_at"
+  (testing "GET /api/metric/:id refreshes the status of the stored dimensions of a metric without changing its
+            updated_at"
     (let [mp (mt/metadata-provider)
           q  (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
                  (lib/aggregate (lib/count)))]
       (mt/with-temp [:model/Card {metric-id :id} {:type :metric, :dataset_query q}]
+        (let [{:keys [dimensions]} (metrics.tu/store-default-dimensions! metric-id)]
+          ;; A stored dimension wrongly marked as orphaned, so that the read has a status to store.
+          (t2/update! :model/Card :id metric-id
+                      {:dimensions (assoc-in (vec dimensions) [0 :status] :status/orphaned)
+                       :updated_at #t "2000-01-01T00:00:00Z"}))
         (let [before (t2/select-one :model/Card :id metric-id)]
-          (is (nil? (:dimensions before)))
+          (is (= :status/orphaned (:status (first (:dimensions before)))))
           (mt/user-http-request :crowberto :get 200 (str "metric/" metric-id))
           (let [after (t2/select-one :model/Card :id metric-id)]
-            (is (seq (:dimensions after)))
+            (is (= :status/active (:status (first (:dimensions after)))))
             (is (= (:updated_at before) (:updated_at after)))))))))
 
 (deftest remove-metric-dimension-changes-updated-at-test
@@ -513,9 +522,8 @@
           q  (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
                  (lib/aggregate (lib/count)))]
       (mt/with-temp [:model/Card {metric-id :id} {:type :metric, :dataset_query q}]
-        (mt/user-http-request :crowberto :get 200 (str "metric/" metric-id))
         (t2/update! :model/Card :id metric-id {:updated_at #t "2000-01-01T00:00:00Z"})
-        (let [before (t2/select-one :model/Card :id metric-id)]
+        (let [before (metrics.tu/metric-with-dimensions metric-id)]
           (mt/user-http-request :crowberto :post 200 (str "metric/" metric-id "/dimension/remove")
                                 {:dimension_ids [(:id (first (:dimensions before)))]})
           (let [after (t2/select-one :model/Card :id metric-id)]

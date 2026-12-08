@@ -114,25 +114,6 @@
           by-id  (u/index-by :id rows)]
       (into [] (keep by-id) card-ids))))
 
-(defn- sync-missing-dimensions!
-  "Self-heal metrics whose dimensions were never successfully synced (`:dimensions` NULL/empty) —
-   e.g. metrics created on a model before the model had `result_metadata`, or SQL-model metrics
-   that predate the source-card dimension-sync fix (UXW-4475). Syncs each such metric and returns
-   `cards` with the healed rows reloaded. Metrics whose sync computes nothing (or throws) are
-   returned unchanged; they will be retried on a later call, which is cheap (app-DB reads only,
-   no write when nothing changed)."
-  [cards]
-  (let [broken-ids (into []
-                         (comp (filter #(and (:dataset_query %) (empty? (:dimensions %))))
-                               (map :id))
-                         cards)]
-    (if (empty? broken-ids)
-      cards
-      (do
-        (metrics/sync-dimensions! :metadata/metric broken-ids {:skip-failures? true})
-        (let [healed (u/index-by :id (explorations.db/cards-for-explorations broken-ids))]
-          (mapv #(or (get healed (:id %)) %) cards))))))
-
 (defn- simple-table-query?
   "True if `query` is a single-stage query over a base table (the metric's `:table_id`) with no
    explicit joins or expressions. Such a query's breakoutable columns depend only on the source
@@ -225,13 +206,17 @@
       (filterv #(metric-matches-search? % q-lower) metrics))))
 
 (defn- catalog-metrics
-  "Permission-filtered metric Cards with their synced `:dimensions` inlined and each dimension
+  "Permission-filtered metric Cards with their `:dimensions` inlined and each dimension
    annotated with its Field's interestingness, restricted to `:metric-ids` (or all visible when
-   nil). Dimension targets are not resolved and `:result_column_name` is not computed."
+   nil). Dimension targets are not resolved and `:result_column_name` is not computed.
+
+   A metric that stores no dimensions gets its default ones, computed here and not stored. A metric
+   whose default dimensions cannot be computed (e.g. one created on a model that has no
+   `result_metadata` yet) is logged and returned without any, and is tried again on a later call."
   [{:keys [metric-ids]}]
   (let [library-ids (or (library-metrics-collection-ids) #{})
         card-ids    (accessible-metric-ids metric-ids library-ids)
-        cards       (sync-missing-dimensions! (load-metric-cards card-ids))
+        cards       (metrics/with-dimensions (load-metric-cards card-ids) {:skip-failures? true})
         ;; Filter dimensions by user permissions for all metrics at once (one set of queries
         ;; for the whole batch, rather than per metric).
         permitted   (metrics/filter-dimensions-for-user-batch cards)]

@@ -143,9 +143,11 @@
   [metric]
   (some? (:dimensions (queries.db/raw-card-dimensions (:id metric)))))
 
-(defmethod metrics/initialized-dimension-ids :metadata/metric
-  [_metadata-type metrics]
-  (queries.db/card-ids-with-raw-dimensions (into [] (keep :id) metrics)))
+;; A metric that stores no dimension list has nothing to keep up to date: its default list is computed when it is
+;; read.
+(defmethod metrics/ids-to-sync :metadata/metric
+  [_metadata-type ids]
+  (queries.db/card-ids-with-raw-dimensions (vec ids)))
 
 (defmethod metrics/save-all-dimensions! :metadata/metric
   [_metadata-type changes]
@@ -671,42 +673,23 @@
   card)
 
 ;; Schema upgrade: 23 to 24 ==========================================================================================
-;; Curated metric dimensions. New metrics seed their own-table columns only, with joined/FK
-;; columns available to add on demand. But metrics created before curated dimensions shipped implicitly
-;; exposed EVERY breakoutable column (own-table + implicitly-joined), and existing dashboard filters may
-;; be mapped to those joined columns. This schema upgrade modernizes a pre-curation metric in one of two ways.
+;; Curated metric dimensions. A metric created before curated dimensions shipped (a pre-curation metric) implicitly
+;; exposed EVERY breakoutable column (own-table + implicitly-joined), and may store all of them as its `:dimensions`.
 ;;
-;; `:dimensions` which were set before schema 24 do not have the correct `:default` set, and the representation differs
-;; slightly from the current form. The `:default` is inferred from the single breakout on the metric's query, or left
-;; unset if there's no breakout.
+;; This schema upgrade modernizes the `:dimensions` a pre-curation metric stores. They do not have the correct
+;; `:default` set, and the representation differs slightly from the current form. The `:default` is inferred from the
+;; single breakout on the metric's query, or left unset if there's no breakout.
 ;;
-;; When the metric's `:dimensions` have never been set, we backfill the complete implicitly-joined dimension set,
-;; preserving the pre-curation behavior for those metrics.
-;;
-;; This runs on every read of an un-curated metric and persists nothing, so the dimension ids it hands out have to
-;; be the same every time — hence the `:entity_id` seed and `:entity_id`'s place in
-;; [[card-schema/schema-upgrade-triggers]]. See `metabase.lib-metric.dimension.jvm/dimension-id`.
+;; A metric that stores no `:dimensions` is left as it is, whenever it was created: its default dimension list is
+;; computed when a reader needs it and is never stored, and it holds the own-table and explicitly joined columns only.
+;; See [[metabase.lib-metric.core/default-dimensions]]. Nothing is computed here, so a reader that loads many metrics
+;; and does not use their dimensions pays nothing for them (#83937).
 (defmethod upgrade-card-schema-to 24
-  [{:keys [dataset_query dimensions entity_id] :as card} _schema-version]
-  (cond
-    ;; The caller declared it does not read a metric's dimensions, so don't pay to backfill them.
-    ;; See [[card-schema/*skip-dimension-backfill?*]].
-    card-schema/*skip-dimension-backfill?*    card
-
-    (not= :metric (keyword (:type card))) card   ; Ignore non-:metric cards
-    (empty? dataset_query)                card   ; And those without real queries
-
-    ;; Metric with `:dimensions` not populated at all, so generate them.
-    ;; We generate the legacy, "full" dimensions, selecting all breakoutable columns as a dimension.
-    ;; (In contrast, a newly created metric starts with only its *own* table's columns as dimensions.)
-    (nil? dimensions)
-    (let [{:keys [dimensions dimension-mappings]} (metrics/compute-full-dimension-set entity_id dataset_query)]
-      (assoc card :dimensions dimensions :dimension_mappings dimension-mappings))
-
-    ;; Metric with legacy `:dimensions` already set.
-    ;; Update their (pre-curation) representation to the current form, then populate the `:default` flag based on
-    ;; the breakout in the query.
-    :else
+  [{:keys [dataset_query dimensions] :as card} _schema-version]
+  (if (or (not= :metric (keyword (:type card)))
+          (empty? dataset_query)
+          (nil? dimensions))
+    card
     (update card :dimensions #(-> %
                                   metrics/modernize-pre-curation-dimensions
                                   (metrics/recover-pre-curation-default-dimension (:dimension_mappings card)

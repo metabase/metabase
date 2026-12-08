@@ -17,7 +17,6 @@
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :refer [defenterprise]]
-   [metabase.queries.card-schema :as card-schema]
    [metabase.query-permissions.core :as query-perms]
    [metabase.replacement.spec :as replacement]
    [metabase.search.spec :as search]
@@ -406,17 +405,15 @@
   :metrics
   "Efficiently hydrate the Metrics for a collection of `tables`.
 
-  Consumers of a Table's `:metrics` want an id, a name and a link, never a metric's `:dimensions`, so the
-  `card_schema` 24 backfill is skipped. Without that the upgrade builds the whole implicitly-joined dimension set
-  for every pre-curation metric on these tables -- work proportional to (metrics x columns), then discarded --
-  which is minutes of CPU and enough garbage to exhaust the heap on a wide table with many old metrics (#83937).
-  Every other `card_schema` upgrade still runs."
+  Consumers of a Table's `:metrics` want an id, a name and a link, never a metric's dimensions. A metric that stores
+  no `:dimensions` comes back without any: its dimension list is computed only for a reader that asks for it (see
+  [[metabase.lib-metric.core/default-dimensions]]). Computing one for every metric on these tables is work
+  proportional to (metrics x columns), minutes of CPU and enough garbage to exhaust the heap on a wide table with
+  many metrics (#83937)."
   [tables]
   (with-objects :metrics
     (fn [table-ids]
-      (->> (binding [card-schema/*skip-dimension-backfill?* true]
-             (warehouse-schema.db/unarchived-metric-cards-for-tables table-ids))
-           mi/readable))
+      (mi/readable (warehouse-schema.db/unarchived-metric-cards-for-tables table-ids)))
     tables))
 
 (defn with-fields

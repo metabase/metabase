@@ -3,8 +3,8 @@
   (:require
    [clojure.test :refer :all]
    [metabase.lib.metadata :as lib.metadata]
-   [metabase.metrics.core :as metrics]
    [metabase.metrics.permissions :as metrics.perms]
+   [metabase.metrics.test-util :as metrics.tu]
    [metabase.permissions.core :as perms]
    [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.metric :as permissions.metric]
@@ -40,11 +40,10 @@
   (into #{} (map #(get-in % [:group :display_name])) dims))
 
 (defn- persist-full-dimension-set!
+  "Store a dimension for every column the metric can reach: those of its own table and of every table it can join
+  implicitly."
   [metric]
-  (let [{:keys [dimensions dimension-mappings]}
-        (metrics/compute-full-dimension-set (:entity_id metric) (:dataset_query metric))]
-    (t2/update! :model/Card :id (:id metric)
-                {:dimensions dimensions, :dimension_mappings dimension-mappings})))
+  (metrics.tu/store-every-reachable-dimension! (:id metric)))
 
 ;;; ------------------------------------------------- Field Visibility Tests -------------------------------------------------
 

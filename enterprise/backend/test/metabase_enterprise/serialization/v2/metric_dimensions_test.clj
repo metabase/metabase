@@ -1,5 +1,6 @@
 (ns metabase-enterprise.serialization.v2.metric-dimensions-test
   (:require
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [medley.core :as m]
    [metabase-enterprise.serialization.test-util :as ts]
@@ -8,6 +9,7 @@
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.metrics.core :as metrics]
    [metabase.search.core :as search]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
@@ -179,3 +181,130 @@
           (let [card (t2/select-one :model/Card :name "Total Amount")]
             (is (= [dim-a-id] (mapv :id (:dimensions card))))
             (is (= [dim-a-id] (mapv :dimension-id (:dimension_mappings card))))))))))
+
+;;; A metric stores a dimension list only once a user edits it. One that stores none has a default list, computed
+;;; when it is read, and exports no list.
+
+(defn- create-source-metrics-without-dimensions!
+  "Two metrics on `sales` that store no dimensions, \"Old Metric\", created before v64, and \"New Metric\", created
+  since. `sales.product_id` is a foreign key to `products`, and the default list of neither reaches `products.title`."
+  []
+  (let [collection (ts/create! :model/Collection :name "Metrics")
+        database   (ts/create! :model/Database :name "metric-db")
+        sales      (ts/create! :model/Table :name "sales" :db_id (:id database))
+        products   (ts/create! :model/Table :name "products" :db_id (:id database))
+        amount     (ts/create! :model/Field :name "amount" :table_id (:id sales))
+        product-pk (ts/create! :model/Field :name "id" :table_id (:id products)
+                               :base_type :type/Integer :semantic_type :type/PK)
+        user       (ts/create! :model/User :first_name "Tom" :last_name "Scholz" :email "tom@bost.on")
+        metric!    (fn [metric-name]
+                     (ts/create! :model/Card
+                                 :name          metric-name
+                                 :type          :metric
+                                 :database_id   (:id database)
+                                 :table_id      (:id sales)
+                                 :collection_id (:id collection)
+                                 :creator_id    (:id user)
+                                 :dataset_query (metric-query (:id database) (:id sales) (:id amount))))
+        old-metric (metric! "Old Metric")
+        new-metric (metric! "New Metric")]
+    (ts/create! :model/Field :name "category" :table_id (:id sales))
+    (ts/create! :model/Field :name "product_id" :table_id (:id sales)
+                :base_type :type/Integer :semantic_type :type/FK :fk_target_field_id (:id product-pk))
+    (ts/create! :model/Field :name "title" :table_id (:id products))
+    ;; A raw UPDATE, because before-insert stamps the current `card_schema`.
+    (t2/query-one {:update (t2/table-name :model/Card)
+                   :set    {:card_schema 23}
+                   :where  [:= :id (:id old-metric)]})
+    {:old-metric old-metric, :new-metric new-metric}))
+
+(defn- dimension-names
+  "The names of the dimensions a reader of the metric named `metric-name` sees."
+  [metric-name]
+  (into #{}
+        (map :name)
+        (:dimensions (first (metrics/with-dimensions [(t2/select-one :model/Card :name metric-name)])))))
+
+(defn- stored-dimension-columns
+  "The dimension columns of the Card named `metric-name` as the app DB holds them."
+  [metric-name]
+  (t2/query-one {:select [:dimensions :dimension_mappings]
+                 :from   [(t2/table-name :model/Card)]
+                 :where  [:= :name metric-name]}))
+
+(defn- assert-default-dimensions!
+  "Asserts that the two metrics of [[create-source-metrics-without-dimensions!]] store no dimensions in the current
+  app DB and that both have the same default list: the columns of their own table."
+  []
+  (doseq [metric-name ["Old Metric" "New Metric"]]
+    (testing metric-name
+      (testing "stores no dimensions"
+        (is (= {:dimensions nil, :dimension_mappings nil}
+               (stored-dimension-columns metric-name))))
+      (testing "has the columns of its own table, and none that a foreign key reaches"
+        (is (= #{"amount" "category" "product_id"}
+               (dimension-names metric-name)))))))
+
+(deftest metric-default-dimensions-are-not-exported-test
+  (testing "a metric that stores no dimensions exports none"
+    (ts/with-dbs [source-db]
+      (ts/with-db source-db
+        (create-source-metrics-without-dimensions!)
+        (assert-default-dimensions!)
+        (let [cards (by-model (extract-all) "Card")]
+          (doseq [metric-name ["Old Metric" "New Metric"]]
+            (testing metric-name
+              (let [metric (m/find-first #(= metric-name (:name %)) cards)]
+                (is (some? metric))
+                (is (not (contains? metric :dimensions)))
+                (is (not (contains? metric :dimension_mappings)))
+                (testing "the exported YAML names no dimensions"
+                  (is (not (str/includes? (serialization/yaml-content metric) "dimension"))))))))))))
+
+(deftest metric-default-dimensions-round-trip-test
+  (testing "after an export and an import, a metric that stores no dimensions still stores none and has the same
+            default ones"
+    (doseq [[label through] {"in memory" identity, "through YAML" through-yaml}]
+      (testing label
+        (ts/with-dbs [source-db dest-db]
+          (let [serialized (ts/with-db source-db
+                             (create-source-metrics-without-dimensions!)
+                             (mapv through (extract-all)))]
+            (ts/with-db dest-db
+              (prepare-destination!)
+              (serdes.load/load-metabase! (ingestion-in-memory serialized))
+              (assert-default-dimensions!)
+              (testing "a second import changes nothing"
+                (serdes.load/load-metabase! (ingestion-in-memory serialized))
+                (assert-default-dimensions!)))))))))
+
+(deftest metric-without-dimensions-import-clears-stored-dimensions-test
+  (testing "importing a metric that stores no dimensions leaves none stored on a destination that stored some"
+    (ts/with-dbs [source-db dest-db]
+      (let [source         (ts/with-db source-db (create-source-metric!))
+            extract-source #(ts/with-db source-db (extract-all))]
+        (ts/with-db dest-db
+          (prepare-destination!)
+          (serdes.load/load-metabase! (ingestion-in-memory (extract-source)))
+          (is (seq (:dimensions (stored-dimension-columns "Total Amount")))))
+        (ts/with-db source-db
+          (t2/query-one {:update (t2/table-name :model/Card)
+                         :set    {:dimensions nil, :dimension_mappings nil}
+                         :where  [:= :id (-> source :card :id)]}))
+        (ts/with-db dest-db
+          (serdes.load/load-metabase! (ingestion-in-memory (extract-source)))
+          (is (= {:dimensions nil, :dimension_mappings nil}
+                 (stored-dimension-columns "Total Amount"))))))))
+
+(deftest metric-dimensions-of-older-export-are-stored-test
+  (testing "an export made before a metric could store no dimensions, which names the dimensions of every metric,
+            imports with its dimensions stored"
+    (ts/with-dbs [source-db dest-db]
+      (let [source     (ts/with-db source-db (create-source-metric!))
+            serialized (ts/with-db source-db (extract-all))]
+        (is (seq (:dimensions (m/find-first #(= "Total Amount" (:name %)) (by-model serialized "Card")))))
+        (ts/with-db dest-db
+          (prepare-destination!)
+          (serdes.load/load-metabase! (ingestion-in-memory serialized))
+          (assert-remapped-import! source)
+          (is (seq (:dimensions (stored-dimension-columns "Total Amount")))))))))

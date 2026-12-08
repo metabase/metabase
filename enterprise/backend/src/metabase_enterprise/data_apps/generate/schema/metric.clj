@@ -150,13 +150,15 @@
           dimensions)))
 
 (defn- sync-and-fetch-metric-dimensions!
-  "Syncs and returns persisted dimensions with mapping metadata of the metrics with `metric-ids`, by metric id."
+  "Syncs the stored dimensions of the metrics with `metric-ids` and returns the dimensions of each with mapping
+  metadata, by metric id: the ones it stores, or its default ones when it stores none, which are computed and not
+  stored."
   [metric-ids]
   (metrics/sync-dimensions! :metadata/metric metric-ids)
   (into {}
         (map (fn [{:keys [id dimensions dimension_mappings]}]
                [id (enrich-dimensions-with-mappings dimensions dimension_mappings)]))
-        (data-apps.db/cards-dimensions metric-ids)))
+        (metrics/with-dimensions (data-apps.db/cards-dimensions metric-ids))))
 
 (defn- table-source-rows
   "Returns table rows for table-backed metric dimensions."

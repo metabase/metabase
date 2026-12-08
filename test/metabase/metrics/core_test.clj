@@ -4,9 +4,11 @@
    [clojure.set :as set]
    [clojure.test :refer :all]
    [medley.core :as m]
+   [metabase.lib-metric.dimension.jvm :as lib-metric.dimension.jvm]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.metrics.core :as metrics]
+   [metabase.metrics.test-util :as metrics.tu]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [metabase.util.json :as json]
@@ -42,42 +44,85 @@
             :dimension_mappings [{:dimension-id "active"}]}
            (metrics/without-orphaned-dimensions entity)))))
 
-;;; ------------------------------------------------ Metric Dimension Sync Tests ------------------------------------------------
+;;; ------------------------------------------------ Metric Dimension Tests ------------------------------------------------
 
-(deftest metric-sync-dimensions-basic-test
-  (testing "sync-dimensions! computes and persists dimensions from visible columns for metrics"
+(defn- make-old-metric!
+  "Return `card-id` to the state a metric created before v64 that never stored a dimension list is in: no stored
+  dimensions, and a `card_schema` from before curated dimensions."
+  [card-id]
+  (t2/query-one {:update (t2/table-name :model/Card)
+                 :set    {:card_schema        23
+                          :dimensions         nil
+                          :dimension_mappings nil}
+                 :where  [:= :id card-id]}))
+
+(defn- orders-metric-query
+  "A metric-style query on ORDERS, a table with foreign keys."
+  []
+  (let [mp (mt/metadata-provider)]
+    (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+        (lib/aggregate (lib/count)))))
+
+(deftest metric-default-dimensions-basic-test
+  (testing "a metric that stores no dimensions has default ones, computed from its visible columns"
     (mt/with-temp [:model/Card metric {:name "Test Metric"
                                        :type :metric
                                        :database_id (mt/id)
                                        :table_id (mt/id :venues)
                                        :dataset_query (metric-query)}]
-      (metrics/sync-dimensions! :metadata/metric [(:id metric)])
-      (let [reloaded (t2/select-one :model/Card :id (:id metric))]
-        (is (some? (:dimensions reloaded))
-            "Should have dimensions populated")
-        (is (some? (:dimension_mappings reloaded))
-            "Should have dimension-mappings populated")
+      (let [{:keys [dimensions dimension_mappings]} (metrics/compute-dimensions :metadata/metric (:id metric))]
         ;; Venues table has ID, NAME, CATEGORY_ID, LATITUDE, LONGITUDE, PRICE columns
-        (is (>= (count (:dimensions reloaded)) 1)
+        (is (>= (count dimensions) 1)
             "Should have at least one dimension from the venues table")
-        (is (= (count (:dimensions reloaded)) (count (:dimension_mappings reloaded)))
-            "Should have same number of dimensions and mappings")))))
+        (is (= (count dimensions) (count dimension_mappings))
+            "Should have same number of dimensions and mappings")
+        (is (every? #(= :status/active (:status %)) dimensions))))))
 
-(deftest metric-sync-dimensions-persists-on-first-read-test
-  (testing "sync-dimensions! persists dimensions and mappings to database for metrics"
-    (mt/with-temp [:model/Card metric {:name "Test Metric"
-                                       :type :metric
-                                       :database_id (mt/id)
-                                       :table_id (mt/id :venues)
-                                       :dataset_query (metric-query)}]
-      (is (nil? (:dimensions (t2/select-one :model/Card :id (:id metric))))
-          "Dimensions should be nil before sync")
-      (metrics/sync-dimensions! :metadata/metric [(:id metric)])
-      (let [reloaded (t2/select-one :model/Card :id (:id metric))]
-        (is (some? (:dimensions reloaded))
-            "Dimensions should be persisted to database")
-        (is (some? (:dimension_mappings reloaded))
-            "Dimension mappings should be persisted to database")))))
+(deftest metric-default-dimensions-are-never-stored-test
+  (testing "reading the default dimensions of a metric, or syncing it, stores nothing"
+    (mt/with-temp [:model/Card new-metric {:name          "New Metric"
+                                           :type          :metric
+                                           :database_id   (mt/id)
+                                           :table_id      (mt/id :venues)
+                                           :dataset_query (metric-query)}
+                   :model/Card old-metric {:name          "Old Metric"
+                                           :type          :metric
+                                           :database_id   (mt/id)
+                                           :table_id      (mt/id :venues)
+                                           :dataset_query (metric-query)}]
+      (make-old-metric! (:id old-metric))
+      (doseq [{:keys [id]} [new-metric old-metric]]
+        (metrics/sync-dimensions! :metadata/metric [id])
+        (is (seq (:dimensions (metrics/compute-dimensions :metadata/metric id))))
+        (is (seq (:dimensions (metrics.tu/metric-with-dimensions id))))
+        (is (= {:dimensions nil, :dimension_mappings nil}
+               (metrics.tu/stored-dimension-list id)))))))
+
+(deftest metric-default-dimensions-follow-the-table-test
+  (testing "a metric that stores no dimensions gets the columns of its own table, and none that a foreign key reaches,
+            whether it was created before v64 or since"
+    (mt/with-temp [:model/Card new-metric {:name          "New Metric"
+                                           :type          :metric
+                                           :database_id   (mt/id)
+                                           :table_id      (mt/id :orders)
+                                           :dataset_query (orders-metric-query)}
+                   :model/Card old-metric {:name          "Old Metric"
+                                           :type          :metric
+                                           :database_id   (mt/id)
+                                           :table_id      (mt/id :orders)
+                                           :dataset_query (orders-metric-query)}]
+      (make-old-metric! (:id old-metric))
+      (let [group-types (fn [card-id]
+                          (into #{} (map (comp :type :group)) (:dimensions (metrics.tu/metric-with-dimensions card-id))))
+            targets     (fn [card-id]
+                          (into #{}
+                                (map #(nth (:target %) 2))
+                                (:dimension_mappings (metrics.tu/metric-with-dimensions card-id))))]
+        (doseq [{:keys [id]} [new-metric old-metric]]
+          (is (= #{"main"} (group-types id)))
+          (is (contains? (targets id) (mt/id :orders :total)))
+          (is (not (contains? (targets id) (mt/id :products :category)))))
+        (is (= (targets (:id new-metric)) (targets (:id old-metric))))))))
 
 (deftest metric-sync-dimensions-is-idempotent-test
   (testing "re-syncing an unchanged metric must not rewrite its dimensions. Every dimension carries
@@ -89,62 +134,36 @@
                                        :database_id   (mt/id)
                                        :table_id      (mt/id :venues)
                                        :dataset_query (metric-query)}]
-      (metrics/sync-dimensions! :metadata/metric [(:id metric)])
+      (metrics.tu/store-default-dimensions! (:id metric))
       (let [dimensions #(t2/select-one-fn :dimensions :model/Card :id (:id metric))
             before     (dimensions)]
         (is (seq before)
-            "Dimensions should be persisted by the first sync")
+            "The metric should store dimensions")
         (metrics/sync-dimensions! :metadata/metric [(:id metric)])
         (is (= before (dimensions))
-            "A second sync over an unchanged metric rewrote the stored dimensions")))))
+            "A sync over an unchanged metric rewrote the stored dimensions")))))
 
-(deftest metric-sync-dimensions-persists-schema-upgraded-dimensions-test
-  (testing "sync-dimensions! persists dimensions generated by the legacy metric schema upgrade (UXW-4808)"
-    (mt/with-temp [:model/Card metric {:name          "Legacy Metric"
-                                       :type          :metric
-                                       :database_id   (mt/id)
-                                       :table_id      (mt/id :venues)
-                                       :dataset_query (metric-query)}]
-      (t2/query-one {:update (t2/table-name :model/Card)
-                     :set    {:card_schema 23, :dimensions nil, :dimension_mappings nil}
-                     :where  [:= :id (:id metric)]})
-      (metrics/sync-dimensions! :metadata/metric [(:id metric)])
-      (let [stored     (t2/query-one {:select [:dimensions :dimension_mappings]
-                                      :from   [(t2/table-name :model/Card)]
-                                      :where  [:= :id (:id metric)]})
-            first-ids (mapv :id (:dimensions (t2/select-one :model/Card :id (:id metric))))
-            next-ids  (mapv :id (:dimensions (t2/select-one :model/Card :id (:id metric))))]
-        (is (some? (:dimensions stored)))
-        (is (some? (:dimension_mappings stored)))
-        (is (= first-ids next-ids))))))
-
-(defn- uncurate!
-  "Return `card-id` to the state a metric created before curated dimensions shipped is in: no stored dimensions, and
-  a `card_schema` old enough that the 23->24 backfill still runs on read."
-  [card-id]
-  (t2/query-one {:update (t2/table-name :model/Card)
-                 :set    {:card_schema        23
-                          :dimensions         nil
-                          :dimension_mappings nil}
-                 :where  [:= :id card-id]}))
-
-(deftest metric-upgraded-dimension-ids-are-stable-without-a-write-test
-  (testing "Backfilled dimension IDs are stable across reads even without persisting (UXW-4943)"
-    (mt/with-temp [:model/Card metric {:name          "Legacy Metric"
-                                       :type          :metric
-                                       :database_id   (mt/id)
-                                       :table_id      (mt/id :venues)
-                                       :dataset_query (metric-query)}]
-      (uncurate! (:id metric))
-      (let [ids #(mapv :id (:dimensions (t2/select-one :model/Card :id (:id metric))))]
-        (is (seq (ids))
-            "the backfill produces dimensions")
-        (is (= (ids) (ids))
-            "two reads agree")
-        (is (nil? (:dimensions (t2/query-one {:select [:dimensions]
-                                              :from   [(t2/table-name :model/Card)]
-                                              :where  [:= :id (:id metric)]})))
-            "and neither read persisted anything")))))
+(deftest metric-default-dimension-ids-are-stable-test
+  (testing "The ids of default dimensions are the same on every read, though nothing is stored (UXW-4943)"
+    (mt/with-temp [:model/Card new-metric {:name          "New Metric"
+                                           :type          :metric
+                                           :database_id   (mt/id)
+                                           :table_id      (mt/id :venues)
+                                           :dataset_query (metric-query)}
+                   :model/Card old-metric {:name          "Old Metric"
+                                           :type          :metric
+                                           :database_id   (mt/id)
+                                           :table_id      (mt/id :venues)
+                                           :dataset_query (metric-query)}]
+      (make-old-metric! (:id old-metric))
+      (doseq [{:keys [id]} [new-metric old-metric]]
+        (let [ids #(mapv :id (:dimensions (metrics.tu/metric-with-dimensions id)))]
+          (is (seq (ids))
+              "the metric has default dimensions")
+          (is (= (ids) (ids))
+              "two reads agree")
+          (is (= (ids) (mapv :id (:dimensions (metrics/compute-dimensions :metadata/metric id))))
+              "and so do the two ways to read them"))))))
 
 (deftest metric-dimension-ids-are-scoped-to-their-entity-test
   (testing "Two metrics with a dimension on the same column get different stable IDs (UXW-4943)"
@@ -158,9 +177,9 @@
                                          :database_id   (mt/id)
                                          :table_id      (mt/id :venues)
                                          :dataset_query (metric-query)}]
-      (uncurate! (:id metric-a))
-      (uncurate! (:id metric-b))
-      (let [ids #(into #{} (map :id) (:dimensions (t2/select-one :model/Card :id %)))
+      (make-old-metric! (:id metric-a))
+      (make-old-metric! (:id metric-b))
+      (let [ids #(into #{} (map :id) (:dimensions (metrics.tu/metric-with-dimensions %)))
             a   (ids (:id metric-a))
             b   (ids (:id metric-b))]
         (is (seq a))
@@ -169,38 +188,50 @@
         (is (empty? (set/intersection a b))
             "but no id is shared between the two metrics")))))
 
-(deftest metric-upgraded-dimensions-serialize-identically-across-reads-test
-  (testing "Pre-curation metrics serialize stably; no remote sync churn (UXW-4943)"
-    (mt/with-temp [:model/Card metric {:name          "Legacy Metric"
-                                       :type          :metric
-                                       :database_id   (mt/id)
-                                       :table_id      (mt/id :venues)
-                                       :dataset_query (metric-query)}]
-      (uncurate! (:id metric))
-      (let [extract #(first (serialization/export-batch :model/Card [(t2/select-one :model/Card :id (:id metric))]))
-            before  (extract)]
-        (is (seq (:dimensions before))
-            "the backfilled dimensions are part of what a metric serializes to")
-        (is (= before (extract))
-            "two extractions of the same un-curated metric agree")
-        (metrics/sync-dimensions! :metadata/metric [(:id metric)])
-        (is (= before (extract))
-            "and persisting the backfill leaves the serialization untouched")))))
+(deftest metric-default-dimensions-are-not-exported-test
+  (testing "A metric that stores no dimensions exports none, however often it is read; no remote sync churn (UXW-4943)"
+    (mt/with-temp [:model/Card new-metric {:name          "New Metric"
+                                           :type          :metric
+                                           :database_id   (mt/id)
+                                           :table_id      (mt/id :venues)
+                                           :dataset_query (metric-query)}
+                   :model/Card old-metric {:name          "Old Metric"
+                                           :type          :metric
+                                           :database_id   (mt/id)
+                                           :table_id      (mt/id :venues)
+                                           :dataset_query (metric-query)}]
+      (make-old-metric! (:id old-metric))
+      (doseq [{:keys [id]} [new-metric old-metric]]
+        (let [extract #(first (serialization/export-batch :model/Card [(t2/select-one :model/Card :id id)]))
+              before  (extract)]
+          (is (not (contains? before :dimensions)))
+          (is (not (contains? before :dimension_mappings)))
+          (metrics/sync-dimensions! :metadata/metric [id])
+          (metrics/compute-dimensions :metadata/metric id)
+          (is (= before (extract))
+              "reading the metric leaves what it exports untouched"))))))
 
-(deftest metric-sync-dimensions-picks-no-default-test
-  (testing "new metrics are seeded with a curated dimension list and no default dimension"
-    (let [mp (mt/metadata-provider)
-          orders-query (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
-                           (lib/aggregate (lib/count)))]
-      (mt/with-temp [:model/Card metric {:name          "Test Metric"
-                                         :type          :metric
-                                         :database_id   (mt/id)
-                                         :table_id      (mt/id :orders)
-                                         :dataset_query orders-query}]
-        (metrics/sync-dimensions! :metadata/metric [(:id metric)])
-        (let [dimensions (t2/select-one-fn :dimensions :model/Card :id (:id metric))]
-          (is (seq dimensions))
-          (is (empty? (filter :default dimensions))))))))
+(deftest metric-default-dimensions-pick-no-default-test
+  (testing "the default dimensions of a metric have no default dimension, even when its query has a breakout, whether
+            the metric was created before v64 or since"
+    (let [mp    (mt/metadata-provider)
+          query (lib/breakout (orders-metric-query)
+                              (lib/with-temporal-bucket (lib.metadata/field mp (mt/id :orders :created_at)) :month))]
+      (mt/with-temp [:model/Card new-metric {:name          "New Metric"
+                                             :type          :metric
+                                             :database_id   (mt/id)
+                                             :table_id      (mt/id :orders)
+                                             :dataset_query query}
+                     :model/Card old-metric {:name          "Old Metric"
+                                             :type          :metric
+                                             :database_id   (mt/id)
+                                             :table_id      (mt/id :orders)
+                                             :dataset_query query}]
+        (make-old-metric! (:id old-metric))
+        (doseq [{:keys [id]} [new-metric old-metric]]
+          (let [dimensions (:dimensions (metrics/compute-dimensions :metadata/metric id))]
+            (is (seq dimensions))
+            (is (empty? (filter :default dimensions)))))))))
 
 (deftest metric-sync-dimensions-preserves-user-modifications-test
   (testing "sync-dimensions! preserves user modifications like display-name for metrics"
@@ -209,9 +240,7 @@
                                        :database_id (mt/id)
                                        :table_id (mt/id :venues)
                                        :dataset_query (metric-query)}]
-      ;; First sync to get dimensions
-      (metrics/sync-dimensions! :metadata/metric [(:id metric)])
-      (let [first-dim (first (:dimensions (t2/select-one :model/Card :id (:id metric))))
+      (let [first-dim (first (:dimensions (metrics.tu/store-default-dimensions! (:id metric))))
             dim-id (:id first-dim)]
         ;; Manually update the dimension to have a custom display name
         (t2/update! :model/Card :id (:id metric)
@@ -226,8 +255,8 @@
           (is (= "My Custom Metric Dimension" (:display-name matching-dim))
               "User's custom display-name should be preserved"))))))
 
-(deftest metric-sync-dimensions-no-op-without-query-test
-  (testing "sync-dimensions! is a no-op when dataset_query is empty for metrics"
+(deftest metric-dimensions-no-op-without-query-test
+  (testing "a metric with an empty dataset_query has no dimensions, and a sync stores none"
     (mt/with-temp [:model/Card metric {:name "Test Metric"
                                        :type :metric
                                        :database_id (mt/id)
@@ -235,14 +264,15 @@
                                        :dataset_query (metric-query)}]
       (t2/update! :model/Card :id (:id metric) {:dataset_query {}})
       (metrics/sync-dimensions! :metadata/metric [(:id metric)])
-      (let [reloaded (t2/select-one :model/Card :id (:id metric))]
+      (is (nil? (metrics/compute-dimensions :metadata/metric (:id metric))))
+      (let [reloaded (metrics.tu/metric-with-dimensions (:id metric))]
         (is (nil? (:dimensions reloaded))
             "Dimensions should remain nil when query is empty")
         (is (nil? (:dimension_mappings reloaded))
             "Dimension mappings should remain nil when query is empty")))))
 
-(deftest metric-sync-dimensions-sql-model-test
-  (testing "sync-dimensions! computes dimensions for a metric built on a native-SQL model (UXW-4475)"
+(deftest metric-default-dimensions-sql-model-test
+  (testing "a metric built on a native-SQL model gets default dimensions (UXW-4475)"
     (mt/with-temp [:model/Card model {:name            "SQL Model"
                                       :type            :model
                                       :database_id     (mt/id)
@@ -259,12 +289,11 @@
                                                             (lib/aggregate (lib/count))))}]
       (is (nil? (:table_id (t2/select-one :model/Card :id (:id model))))
           "sanity check: native-SQL model has no table_id")
-      (metrics/sync-dimensions! :metadata/metric [(:id metric)])
-      (let [reloaded (t2/select-one :model/Card :id (:id metric))]
+      (let [{:keys [dimensions dimension_mappings]} (metrics.tu/metric-with-dimensions (:id metric))]
         (is (= #{"ID" "NAME" "CATEGORY_ID"}
-               (into #{} (map :name) (:dimensions reloaded)))
+               (into #{} (map :name) dimensions))
             "dimensions come from the model's result_metadata")
-        (is (= (count (:dimensions reloaded)) (count (:dimension_mappings reloaded))))))))
+        (is (= (count dimensions) (count dimension_mappings)))))))
 
 (deftest metric-sync-dimensions-does-not-re-add-removed-test
   (testing "sync-dimensions! does not re-add a user-removed dimension on subsequent syncs"
@@ -273,8 +302,7 @@
                                        :database_id   (mt/id)
                                        :table_id      (mt/id :venues)
                                        :dataset_query (metric-query)}]
-      (metrics/sync-dimensions! :metadata/metric [(:id metric)])
-      (let [{:keys [dimensions dimension_mappings]} (t2/select-one :model/Card :id (:id metric))
+      (let [{:keys [dimensions dimension_mappings]} (metrics.tu/store-default-dimensions! (:id metric))
             removed-id    (:id (first dimensions))
             kept          (rest dimensions)
             kept-ids      (into #{} (map :id) kept)
@@ -292,22 +320,24 @@
           (is (not (contains? reloaded-ids removed-id))
               "Removed dimension must not reappear")
           (is (= kept-ids reloaded-ids)
-              "Only the curated dimensions remain"))))))
+              "Only the curated dimensions remain"))
+        (is (= kept-ids (into #{} (map :id) (:dimensions (metrics.tu/metric-with-dimensions (:id metric)))))
+            "A reader sees the stored dimensions, not the default ones")))))
 
-(deftest metric-sync-dimensions-does-not-reseed-when-emptied-test
-  (testing "sync-dimensions! does not regenerate dimensions after the user removes them all"
+(deftest metric-emptied-dimensions-stay-empty-test
+  (testing "a metric whose user removed every dimension keeps none: no sync and no read brings the default ones back"
     (mt/with-temp [:model/Card metric {:name          "Test Metric"
                                        :type          :metric
                                        :database_id   (mt/id)
                                        :table_id      (mt/id :venues)
                                        :dataset_query (metric-query)}]
-      (metrics/sync-dimensions! :metadata/metric [(:id metric)])
-      ;; User removes every dimension; the empty `:dimensions` is authoritative, not "uninitialized".
+      ;; User removes every dimension; the empty `:dimensions` is a stored list, not "no stored list".
       (t2/update! :model/Card :id (:id metric) {:dimensions         []
                                                 :dimension_mappings []})
       (metrics/sync-dimensions! :metadata/metric [(:id metric)])
-      (is (zero? (count (t2/select-one-fn :dimensions :model/Card :id (:id metric))))
-          "Emptied dimensions must not be re-seeded"))))
+      (is (= [] (t2/select-one-fn :dimensions :model/Card :id (:id metric))))
+      (is (= [] (:dimensions (metrics.tu/metric-with-dimensions (:id metric)))))
+      (is (= [] (:dimensions (metrics/compute-dimensions :metadata/metric (:id metric))))))))
 
 (deftest metric-sync-dimensions-orphans-deleted-column-test
   (testing "sync-dimensions! marks a dimension whose underlying column no longer exists as orphaned"
@@ -316,8 +346,7 @@
                                        :database_id   (mt/id)
                                        :table_id      (mt/id :venues)
                                        :dataset_query (metric-query)}]
-      (metrics/sync-dimensions! :metadata/metric [(:id metric)])
-      (let [{:keys [dimensions dimension_mappings]} (t2/select-one :model/Card :id (:id metric))
+      (let [{:keys [dimensions dimension_mappings]} (metrics.tu/store-default-dimensions! (:id metric))
             dim     (first dimensions)
             mapping (m/find-first #(= (:id dim) (:dimension-id %))
                                   dimension_mappings)
@@ -334,6 +363,62 @@
               "A dimension with a missing column should be orphaned")
           (is (some? (:status-message reloaded))
               "Orphaned dimension should carry a status message"))))))
+
+(deftest with-dimensions-test
+  (mt/with-temp [:model/Card stored {:name          "Stored"
+                                     :type          :metric
+                                     :database_id   (mt/id)
+                                     :table_id      (mt/id :venues)
+                                     :dataset_query (metric-query)}
+                 :model/Card blank  {:name          "Blank"
+                                     :type          :metric
+                                     :database_id   (mt/id)
+                                     :table_id      (mt/id :venues)
+                                     :dataset_query (metric-query)}
+                 :model/Card question {:name          "Question"
+                                       :type          :question
+                                       :database_id   (mt/id)
+                                       :table_id      (mt/id :venues)
+                                       :dataset_query (metric-query)}]
+    (let [dimension-list (metrics.tu/store-default-dimensions! (:id stored))
+          one-dimension  (update dimension-list :dimensions #(vec (take 1 %)))]
+      (t2/update! :model/Card :id (:id stored) (select-keys one-dimension [:dimensions]))
+      (let [cards (t2/select :model/Card :id [:in (map :id [stored blank question])] {:order-by [[:id :asc]]})
+            [stored' blank' question'] (metrics/with-dimensions cards)]
+        (testing "a card that stores dimensions keeps them"
+          (is (= (:dimensions one-dimension) (:dimensions stored'))))
+        (testing "a card that stores none gets its default ones"
+          (is (= (count (:dimensions dimension-list)) (count (:dimensions blank'))))
+          (is (= (count (:dimension_mappings dimension-list)) (count (:dimension_mappings blank')))))
+        (testing "a card that is not a metric is returned as it is"
+          (is (nil? (:dimensions question'))))
+        (testing "nothing is stored"
+          (is (nil? (:dimensions (metrics.tu/stored-dimension-list (:id blank))))))))))
+
+(deftest with-dimensions-skip-failures-test
+  (testing "with :skip-failures?, a card whose default dimensions cannot be computed is returned without any"
+    (mt/with-temp [:model/Card broken  {:name          "Broken"
+                                        :type          :metric
+                                        :database_id   (mt/id)
+                                        :table_id      (mt/id :venues)
+                                        :dataset_query (metric-query)}
+                   :model/Card healthy {:name          "Healthy"
+                                        :type          :metric
+                                        :database_id   (mt/id)
+                                        :table_id      (mt/id :venues)
+                                        :dataset_query (metric-query)}]
+      (let [original       (mt/original-fn #'lib-metric.dimension.jvm/default-dimensions)
+            cards          (t2/select :model/Card :id [:in [(:id broken) (:id healthy)]] {:order-by [[:id :asc]]})
+            break-one-list (fn [mp metric]
+                             (if (= (:id broken) (:id metric))
+                               (throw (ex-info "broken" {}))
+                               (original mp metric)))]
+        (mt/with-dynamic-fn-redefs [lib-metric.dimension.jvm/default-dimensions break-one-list]
+          (testing "without it, the failure is thrown"
+            (is (thrown? Exception (metrics/with-dimensions cards))))
+          (let [[broken' healthy'] (metrics/with-dimensions cards {:skip-failures? true})]
+            (is (nil? (:dimensions broken')))
+            (is (seq (:dimensions healthy')))))))))
 
 ;;; ------------------------------------------------ Measure Dimension Sync Tests ------------------------------------------------
 
@@ -578,101 +663,86 @@
               dimensions mappings
               (legacy [:field (mt/id :products :category) {:source-field (mt/id :orders :product_id)}])))))))
 
-(deftest pre-curation-legacy-metric-recovers-default-dimension-on-read-test
-  (testing "a pre-curation metric stored as legacy MBQL gets its breakout's dimension as the default on read"
-    (mt/with-temp [:model/Card metric {:name          "Legacy Metric"
-                                       :type          :metric
-                                       :database_id   (mt/id)
-                                       :table_id      (mt/id :orders)
-                                       :dataset_query (metric-query)}]
-      ;; Raw UPDATE, so the row looks like it was written before curated dimensions existed.
-      (t2/query-one {:update (t2/table-name :model/Card)
-                     :set    {:card_schema        23
-                              :dimensions         nil
-                              :dimension_mappings nil
-                              :dataset_query      (json/encode
-                                                   {:database (mt/id)
-                                                    :type     :query
-                                                    :query    {:source-table (mt/id :orders)
-                                                               :aggregation  [[:count]]
-                                                               :breakout     [[:field (mt/id :orders :created_at)
-                                                                               {:temporal-unit :month}]]}})}
-                     :where  [:= :id (:id metric)]})
-      (let [{:keys [dimensions dimension_mappings]} (t2/select-one :model/Card :id (:id metric))
+(deftest modernize-pre-curation-dimensions-test
+  (is (= [{:id "1", :display-name "Total", :group {:id "a", :type "main", :display-name "Orders"}}
+          {:id "2", :display-name "Product - Category", :group {:id "b", :type "connection", :display-name "Product"}}
+          {:id "3", :name "TITLE", :display-name "Product - TITLE", :group {:id "b", :type "connection", :display-name "Product"}}]
+         (metrics/modernize-pre-curation-dimensions
+          [{:id "1", :display-name "Total", :group {:id "a", :type "main", :display-name "Orders"}}
+           {:id "2", :display-name "Category", :group {:id "b", :type "connection", :display-name "Product"}}
+           {:id "3", :name "TITLE", :group {:id "b", :type "connection", :display-name "Product"}}]))))
+
+(deftest pre-curation-legacy-metric-default-dimension-on-read-test
+  (mt/with-temp [:model/Card stored {:name          "Legacy Metric With Dimensions"
+                                     :type          :metric
+                                     :database_id   (mt/id)
+                                     :table_id      (mt/id :orders)
+                                     :dataset_query (orders-metric-query)}
+                 :model/Card blank  {:name          "Legacy Metric Without Dimensions"
+                                     :type          :metric
+                                     :database_id   (mt/id)
+                                     :table_id      (mt/id :orders)
+                                     :dataset_query (orders-metric-query)}]
+    (metrics.tu/store-default-dimensions! (:id stored))
+    ;; Raw UPDATE, so the rows look like they were written before curated dimensions existed.
+    (t2/query-one {:update (t2/table-name :model/Card)
+                   :set    {:card_schema   23
+                            :dataset_query (json/encode
+                                            {:database (mt/id)
+                                             :type     :query
+                                             :query    {:source-table (mt/id :orders)
+                                                        :aggregation  [[:count]]
+                                                        :breakout     [[:field (mt/id :orders :created_at)
+                                                                        {:temporal-unit :month}]]}})}
+                   :where  [:in :id [(:id stored) (:id blank)]]})
+    (testing "a pre-curation metric stored as legacy MBQL that stores dimensions gets its breakout's dimension as the
+              default on read"
+      (let [{:keys [dimensions dimension_mappings]} (t2/select-one :model/Card :id (:id stored))
             default (filter :default dimensions)
             target  (some #(when (= (:id (first default)) (:dimension-id %)) (:target %)) dimension_mappings)]
-        (is (seq dimensions)
-            "The schema upgrade should have backfilled the full dimension set")
         (is (= 1 (count default)))
         (is (= :month (:default-temporal-unit (first default))))
-        (is (= (mt/id :orders :created_at) (nth target 2 nil)))))))
+        (is (= (mt/id :orders :created_at) (nth target 2 nil)))))
+    (testing "one that stores no dimensions gets the default ones, which have no default dimension"
+      (let [{:keys [dimensions]} (metrics.tu/metric-with-dimensions (:id blank))]
+        (is (seq dimensions))
+        (is (not-any? :default dimensions))))))
 
-;;; ------------------------------------------ Database-wide backfill ------------------------------------------
+;;; ------------------------------------------ Skipping failures ------------------------------------------
 
-(deftest sync-metric-dimensions-for-database-backfills-empty-test
-  (testing "sync-metric-dimensions-for-database! backfills metrics whose dimensions were never synced"
-    (mt/with-temp [:model/Card metric {:name          "Backfill Metric"
-                                       :type          :metric
-                                       :database_id   (mt/id)
-                                       :table_id      (mt/id :venues)
-                                       :dataset_query (metric-query)}]
-      (is (nil? (:dimensions (t2/select-one :model/Card :id (:id metric))))
-          "precondition: dimensions empty before backfill")
-      (metrics/sync-metric-dimensions-for-database! (mt/id))
-      (is (seq (:dimensions (t2/select-one :model/Card :id (:id metric))))
-          "backfill populates dimensions for the metric")
-      (is (seq (:dimension_mappings (t2/select-one :model/Card :id (:id metric))))
-          "backfill populates dimension_mappings for the metric"))))
-
-(defn- insert-metrics-without-dimensions!
-  "Insert `n` metrics on the same Table with no stored dimensions and return their ids."
+(defn- insert-metrics-with-stale-dimensions!
+  "Insert `n` metrics on the same Table that store their default dimensions, each with its first dimension wrongly
+  marked as orphaned, so that a sync has a change to store, and return their ids."
   [n]
-  (t2/insert-returning-pks! :model/Card (repeatedly n #(merge (mt/with-temp-defaults :model/Card)
-                                                              {:name          "Backfill Metric"
-                                                               :type          :metric
-                                                               :database_id   (mt/id)
-                                                               :table_id      (mt/id :venues)
-                                                               :dataset_query (metric-query)}))))
+  (let [ids (t2/insert-returning-pks! :model/Card (repeatedly n #(merge (mt/with-temp-defaults :model/Card)
+                                                                        {:name          "Stale Metric"
+                                                                         :type          :metric
+                                                                         :database_id   (mt/id)
+                                                                         :table_id      (mt/id :venues)
+                                                                         :dataset_query (metric-query)})))]
+    (doseq [id ids]
+      (let [{:keys [dimensions]} (metrics.tu/store-default-dimensions! id)]
+        (t2/update! :model/Card :id id
+                    {:dimensions (assoc-in (vec dimensions) [0 :status] :status/orphaned)})))
+    ids))
 
-(defn- database-backfill-statement-count!
-  "The number of app DB statements the database-wide backfill runs for `n` new metrics with no dimensions."
-  [n]
-  (insert-metrics-without-dimensions! n)
-  (t2/with-call-count [call-count]
-    (metrics/sync-metric-dimensions-for-database! (mt/id))
-    (call-count)))
-
-(defn- single-sync-statement-count!
-  "The number of app DB statements the sync of one new metric with no dimensions runs."
-  []
-  (let [[id] (insert-metrics-without-dimensions! 1)]
-    (t2/with-call-count [call-count]
-      (metrics/sync-dimensions! :metadata/metric [id])
-      (call-count))))
-
-(deftest sync-metric-dimensions-for-database-statement-count-test
-  (testing "the database-wide backfill of 4 more metrics adds fewer statements than 2 single syncs"
-    (mt/with-model-cleanup [:model/Card]
-      (database-backfill-statement-count! 2)
-      (single-sync-statement-count!)
-      (let [single (single-sync-statement-count!)
-            few    (database-backfill-statement-count! 2)
-            many   (database-backfill-statement-count! 6)]
-        (is (< (- many few) (* 2 single)))))))
+(defn- first-dimension-status
+  [card-id]
+  (:status (first (t2/select-one-fn :dimensions :model/Card :id card-id))))
 
 (deftest sync-dimensions-skip-failures-syncs-other-metrics-test
   (testing "sync-dimensions! with :skip-failures? syncs the other metrics when the dimensions of one cannot be computed"
     (mt/with-model-cleanup [:model/Card]
-      (let [[broken-id healthy-id] (insert-metrics-without-dimensions! 2)
+      (let [[broken-id healthy-id] (insert-metrics-with-stale-dimensions! 2)
             original               (mt/original-fn #'metrics/dimension-changes)]
-        (mt/with-dynamic-fn-redefs [metrics/dimension-changes (fn [mp entity initialized?]
+        (mt/with-dynamic-fn-redefs [metrics/dimension-changes (fn [mp entity]
                                                                 (if (= broken-id (:id entity))
                                                                   (throw (ex-info "broken" {}))
-                                                                  (original mp entity initialized?)))]
+                                                                  (original mp entity)))]
           (testing "sync-dimensions! throws and saves nothing"
             (is (thrown-with-msg? clojure.lang.ExceptionInfo #"broken"
                                   (metrics/sync-dimensions! :metadata/metric [broken-id healthy-id])))
-            (is (nil? (:dimensions (t2/select-one [:report_card :dimensions] :id healthy-id)))))
+            (is (= :status/orphaned (first-dimension-status healthy-id))))
           (metrics/sync-dimensions! :metadata/metric [broken-id healthy-id] {:skip-failures? true}))
-        (is (seq (:dimensions (t2/select-one [:report_card :dimensions] :id healthy-id))))
-        (is (nil? (:dimensions (t2/select-one [:report_card :dimensions] :id broken-id))))))))
+        (is (= :status/active (first-dimension-status healthy-id)))
+        (is (= :status/orphaned (first-dimension-status broken-id)))))))

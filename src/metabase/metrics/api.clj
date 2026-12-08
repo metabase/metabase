@@ -84,7 +84,7 @@
                            include-orphaned? :- :boolean]
   (api/read-check (metrics.db/metric-card id))
   (metrics/sync-dimensions! :metadata/metric [id])
-  (cond-> (-> (metrics.db/metric-card id)
+  (cond-> (-> (first (metrics/with-dimensions [(metrics.db/metric-card id)]))
               metrics.perms/filter-dimensions-for-user
               (update :dimensions #(or % []))
               (update :dimension_mappings #(or % [])))

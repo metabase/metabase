@@ -5,7 +5,9 @@
    [metabase.lib-metric.metadata.jvm :as lib-metric.metadata.jvm]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
-   [metabase.test :as mt]))
+   [metabase.lib.metadata.protocols :as lib.metadata.protocols]
+   [metabase.test :as mt]
+   [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
@@ -138,3 +140,111 @@
         (is (= (count pairs)
                (count (into #{} (map #(get-in % [:dimension :id])) pairs)))
             "every dimension should have its own id")))))
+
+(deftest compute-dimension-pairs-without-implicitly-joinable-columns-test
+  (testing "with :include-implicitly-joinable? false, only the columns reachable through a foreign key are left out"
+    (let [mp        (lib-metric.metadata.jvm/metadata-provider)
+          db-mp     (mt/metadata-provider)
+          orders    (lib.metadata/table db-mp (mt/id :orders))
+          products  (lib.metadata/table db-mp (mt/id :products))
+          query     (-> (lib/query db-mp orders)
+                        (lib/join (lib/join-clause products
+                                                   [(lib/= (lib.metadata/field db-mp (mt/id :orders :product_id))
+                                                           (lib.metadata/field db-mp (mt/id :products :id)))]))
+                        (lib/aggregate (lib/count)))
+          all-pairs (dimension.jvm/compute-dimension-pairs mp "owner" query)
+          pairs     (dimension.jvm/compute-dimension-pairs mp "owner" query {:include-implicitly-joinable? false})
+          implicit? #(= :source/implicitly-joinable (get-in % [:dimension :lib/source]))
+          ;; A mapping target is a field ref with a random `:lib/uuid`, so compare the dimensions, whose ids are
+          ;; derived from the targets.
+          dimensions #(mapv :dimension %)]
+      (testing "precondition: the query reaches columns through a foreign key"
+        (is (some implicit? all-pairs)))
+      (is (= (dimensions (remove implicit? all-pairs))
+             (dimensions pairs)))
+      (testing "the columns of the join in the query are kept"
+        (is (some #(= :source/joins (get-in % [:dimension :lib/source])) pairs))))))
+
+(defn- orders-metric-query
+  "A metric-style query on ORDERS, a table with foreign keys to PRODUCTS and PEOPLE, broken out by month."
+  []
+  (let [mp (mt/metadata-provider)]
+    (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+        (lib/aggregate (lib/count))
+        (lib/breakout (lib/with-temporal-bucket (lib.metadata/field mp (mt/id :orders :created_at)) :month)))))
+
+(defn- metric-metadata
+  "The metadata of the metric with `card-id` as `mp`, a lib-metric metadata provider, returns it."
+  [mp card-id]
+  (first (lib.metadata.protocols/metadatas mp {:lib/type :metadata/metric, :id #{card-id}})))
+
+(defn- mapped-field-ids
+  [dimension-list]
+  (into #{} (map #(nth (:target %) 2)) (:dimension-mappings dimension-list)))
+
+(deftest default-dimensions-test
+  (mt/with-temp [:model/Card {new-metric :id} {:type          :metric
+                                               :database_id   (mt/id)
+                                               :table_id      (mt/id :orders)
+                                               :dataset_query (orders-metric-query)}
+                 :model/Card {old-metric :id} {:type          :metric
+                                               :database_id   (mt/id)
+                                               :table_id      (mt/id :orders)
+                                               :dataset_query (orders-metric-query)}]
+    ;; A metric created before v64 that never stored a dimension list.
+    (t2/query-one {:update (t2/table-name :model/Card)
+                   :set    {:card_schema 23}
+                   :where  [:= :id old-metric]})
+    (let [mp             (lib-metric.metadata.jvm/metadata-provider)
+          dimension-list (fn [card-id]
+                           (dimension.jvm/default-dimensions mp (metric-metadata mp card-id)))]
+      (doseq [[description card-id] {"a metric created in v64 or later" new-metric
+                                     "a metric created before v64"      old-metric}]
+        (testing description
+          (let [{:keys [dimensions dimension-mappings] :as default-list} (dimension-list card-id)]
+            (testing "has the columns of its own table, and none that a foreign key reaches"
+              (is (= #{"main"} (into #{} (map (comp :type :group)) dimensions)))
+              (is (contains? (mapped-field-ids default-list) (mt/id :orders :total)))
+              (is (not (contains? (mapped-field-ids default-list) (mt/id :products :category))))
+              (is (not (contains? (mapped-field-ids default-list) (mt/id :people :state)))))
+            (testing "with a mapping for each dimension, all active"
+              (is (= (into #{} (map :id) dimensions)
+                     (into #{} (map :dimension-id) dimension-mappings)))
+              (is (every? #(= :status/active (:status %)) dimensions)))
+            (testing "and no default dimension, even though its query has a breakout"
+              (is (not-any? :default dimensions))))))
+      (testing "the ids of the dimensions are the same each time they are computed"
+        (is (= (mapv :id (:dimensions (dimension-list new-metric)))
+               (mapv :id (:dimensions (dimension-list new-metric)))))
+        (testing "and differ between two metrics on the same columns"
+          (is (empty? (filter (into #{} (map :id) (:dimensions (dimension-list new-metric)))
+                              (map :id (:dimensions (dimension-list old-metric)))))))))))
+
+(deftest default-dimensions-include-joined-columns-test
+  (testing "the default dimensions of a metric include the columns of the joins in its query"
+    (let [db-mp (mt/metadata-provider)
+          query (-> (lib/query db-mp (lib.metadata/table db-mp (mt/id :orders)))
+                    (lib/join (lib/join-clause (lib.metadata/table db-mp (mt/id :products))
+                                               [(lib/= (lib.metadata/field db-mp (mt/id :orders :product_id))
+                                                       (lib.metadata/field db-mp (mt/id :products :id)))]))
+                    (lib/aggregate (lib/count)))]
+      (mt/with-temp [:model/Card {metric-id :id} {:type          :metric
+                                                  :database_id   (mt/id)
+                                                  :table_id      (mt/id :orders)
+                                                  :dataset_query query}]
+        (let [mp           (lib-metric.metadata.jvm/metadata-provider)
+              default-list (dimension.jvm/default-dimensions mp (metric-metadata mp metric-id))]
+          (is (contains? (mapped-field-ids default-list) (mt/id :orders :total)))
+          (is (contains? (mapped-field-ids default-list) (mt/id :products :category)))
+          (is (not (contains? (mapped-field-ids default-list) (mt/id :people :state)))))))))
+
+(deftest default-dimensions-without-query-test
+  (testing "a metric with no query has no default dimensions"
+    (mt/with-temp [:model/Card {metric-id :id} {:type          :metric
+                                                :database_id   (mt/id)
+                                                :table_id      (mt/id :orders)
+                                                :dataset_query (orders-metric-query)}]
+      (t2/update! :model/Card :id metric-id {:dataset_query {}})
+      (let [mp (lib-metric.metadata.jvm/metadata-provider)]
+        (is (nil? (dimension.jvm/default-dimensions mp (metric-metadata mp metric-id))))
+        (is (nil? (:dimensions (metric-metadata mp metric-id))))))))
