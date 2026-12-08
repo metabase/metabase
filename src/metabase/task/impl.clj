@@ -154,8 +154,8 @@
         (leave! e)))))
 
 (defn- leave-or-delete-job!
-  "Delete the job `job-key`, which failed to load with `e`, when its class or a class its job data names is missing, or
-  when no node can read its job data, as [[fails-on-every-node?]] decides.
+  "Delete the job `job-key`, which failed to load with `e`, when its job class is missing or
+  [[fails-on-every-node?]] reports unreadable job data.
   Otherwise log why it failed and leave it."
   [^Scheduler scheduler job-key ^Throwable e]
   ;; Quartz wraps a failed read in a `JobPersistenceException`, and lets an Error through
@@ -175,8 +175,7 @@
       (log/warnf e "Could not load Quartz job %s at startup; leaving it" job-key))))
 
 (defn- delete-unreadable-jobs!
-  "Delete any jobs in the default group that this node cannot load because its class, or a class its job data names,
-  is missing, or because no node can read its job data, as [[fails-on-every-node?]] decides.
+  "Delete any jobs in the default group whose job class is missing or whose job data no node can read, as [[fails-on-every-node?]] decides.
   Log and leave a job whose job data another node may read, such as one naming a class this node cannot link, and one
   whose read may have failed in the database.
   [[init-tasks!]] schedules a deleted Metabase task again, with new job data."

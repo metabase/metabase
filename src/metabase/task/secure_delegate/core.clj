@@ -20,7 +20,7 @@
    [metabase.util.deserialization-allowlist :as deserialization-allowlist]
    [metabase.util.log :as log])
   (:import
-   (java.io ByteArrayInputStream ByteArrayOutputStream ObjectOutputStream)
+   (java.io ByteArrayInputStream ByteArrayOutputStream IOException ObjectOutputStream)
    (java.lang.reflect InvocationTargetException Method)
    (java.net URL)
    (java.sql Blob ResultSet)))
@@ -38,6 +38,13 @@
   ;; depth limits: raise a limit in one release, and write job data past the old limit only in a later one.
   (conj deserialization-allowlist/clojure-data-prefixes "org.quartz."))
 
+(defn- read-job-data [^bytes bs]
+  (try
+    (deserialization-allowlist/read-object-bytes bs blob-allowed-prefixes)
+    (catch ClassNotFoundException e
+      ;; Quartz also throws ClassNotFoundException for a missing job class. Startup removes those jobs.
+      (throw (IOException. "Missing class in Quartz job data" e)))))
+
 (defn object-from-blob-std
   "`getObjectFromBlob` for `StdJDBCDelegate` (H2/MySQL) — reads via `getBlob` like the base class, but
   through the allow-list."
@@ -45,13 +52,13 @@
   (let [^Blob blob (.getBlob rs col)]
     (when (and blob (pos? (.length blob)))
       ;; Read the bytes first, so a database failure is a `SQLException` and every `IOException` comes from the bytes.
-      (deserialization-allowlist/read-object-bytes (.getBytes blob 1 (int (.length blob))) blob-allowed-prefixes))))
+      (read-job-data (.getBytes blob 1 (int (.length blob)))))))
 
 (defn object-from-blob-postgres
   "`getObjectFromBlob` for `PostgreSQLDelegate` — reads via `getBytes` like the base class, but through
   the allow-list."
   [^ResultSet rs ^String col]
-  (deserialization-allowlist/read-object-bytes (.getBytes rs col) blob-allowed-prefixes))
+  (read-job-data (.getBytes rs col)))
 
 ;;; ------------------------------------------------ installation ------------------------------------------------
 ;;;
@@ -110,13 +117,11 @@
         (doto m (.setAccessible true))
         (recur (.getSuperclass k))))))
 
-(def ^:private unlisted-probe-bytes
-  "A serialized `java.net.URI`: a class outside the allow-list that is harmless to build, should a delegate build it."
-  (delay
-    (let [baos (ByteArrayOutputStream.)]
-      (with-open [oos (ObjectOutputStream. baos)]
-        (.writeObject oos (java.net.URI. "probe:unlisted")))
-      (.toByteArray baos))))
+(defn- unlisted-probe-bytes []
+  (let [baos (ByteArrayOutputStream.)]
+    (with-open [oos (ObjectOutputStream. baos)]
+      (.writeObject oos (java.net.URI. "probe:unlisted")))
+    (.toByteArray baos)))
 
 (defn- probe-result-set
   "A `ResultSet` holding `bs` for either way a delegate reads a BLOB column, `getBlob` or `getBytes`."
@@ -146,7 +151,7 @@
   ;; own read, or reads with a bare stream, declares the method too.
   (try
     (let [delegate (.newInstance (.getDeclaredConstructor klass (into-array Class [])) (object-array 0))]
-      (.invoke (blob-reader-method klass) delegate (object-array [(probe-result-set @unlisted-probe-bytes) "probe"]))
+      (.invoke (blob-reader-method klass) delegate (object-array [(probe-result-set (unlisted-probe-bytes)) "probe"]))
       false)
     (catch InvocationTargetException e
       (let [cause (ex-cause e)]

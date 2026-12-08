@@ -144,10 +144,13 @@
   ;; A class this JVM lacks never reaches the filter by name: the JDK passes the filter a nil class after the lookup
   ;; fails. The exception names the class, so one outside the allow-list is refused here instead, and every node gives
   ;; the same answer for the same bytes.
-  (let [class-name (ex-message e)]
-    (if (and class-name (not (allowed-name? allowed-prefixes class-name)))
-      (refusal class-name refusal-reason e)
-      e)))
+  (if-let [class-name (ex-message e)]
+    (let [[_ component-name] (re-matches #"\[+L([^;]+);" class-name)
+          element-name       (or component-name class-name)]
+      (if (allowed-name? allowed-prefixes element-name)
+        e
+        (refusal element-name refusal-reason e)))
+    e))
 
 (defn refusal?
   "Whether `e` is the exception [[read-object]] throws for a class outside the allow-list or data over its limits,

@@ -15,6 +15,8 @@
   (:import
    (java.sql Blob)))
 
+(set! *warn-on-reflection* true)
+
 (mu/defn current-timestamp-string
   "The application DB's own current timestamp, as a string, for app DB type `db-type`."
   ^String [db-type :- [:enum :h2 :mysql :postgres]]
