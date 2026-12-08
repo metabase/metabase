@@ -11,8 +11,8 @@
    [metabase.database-routing.core :as database-routing]
    [metabase.driver.util :as driver.u]
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.sync.fetch-metadata :as fetch-metadata]
-   [metabase.sync.interface :as i]
    [metabase.sync.sync-metadata.dbms-version :as sync-dbms-ver]
    [metabase.sync.sync-metadata.default-schema :as sync-default-schema]
    [metabase.sync.sync-metadata.fields :as sync-fields]
@@ -24,7 +24,8 @@
    [metabase.sync.util :as sync-util]
    [metabase.tracing.core :as tracing]
    [metabase.util.log :as log]
-   [metabase.util.malli :as mu]))
+   [metabase.util.malli :as mu]
+   [metabase.warehouse-schema.schema :as warehouse-schema.schema]))
 
 (defn- sync-dbms-version-summary [{:keys [version] :as _step-info}]
   (if version
@@ -71,7 +72,7 @@
 (mu/defn- sync-db-metadata!*
   "Shared core of [[sync-db-metadata!]] and [[sync-db-metadata-explicit!]]: the metadata sync work,
   without the surrounding `*-sync-operation` wrapper (which is what applies the eligibility gating)."
-  [database :- i/DatabaseInstance]
+  [database :- ::lib.schema.metadata/database]
   (let [db-metadata     (try
                           (tracing/with-span :sync "sync.metadata.fetch-metadata" {:db/id (:id database)}
                             (fetch-metadata/db-metadata database))
@@ -123,12 +124,13 @@
 
 (mu/defn sync-table-metadata!
   "Sync the metadata for an individual `table` -- make sure Fields and FKs are up-to-date."
-  ([table :- i/TableInstance]
+  ([table :- ::warehouse-schema.schema/table]
    (sync-table-metadata! (driver.u/lib-database (:db_id table)) table))
 
-  ([database :- i/DatabaseInstance
-    table    :- i/TableInstance]
+  ([database :- ::lib.schema.metadata/database
+    table    :- ::warehouse-schema.schema/table]
    (database-routing/with-anonymous-router-access
-     (sync-fields/sync-fields-for-table! database table)
-     (sync-fks/sync-fks-for-table! database table)
-     (sync-indexes/maybe-sync-indexes-for-table! database table))))
+     (let [remap-table (fetch-metadata/table-remapper database)]
+       (sync-fields/sync-fields-for-table! database table remap-table)
+       (sync-fks/sync-fks-for-table! database table)
+       (sync-indexes/maybe-sync-indexes-for-table! database table remap-table)))))

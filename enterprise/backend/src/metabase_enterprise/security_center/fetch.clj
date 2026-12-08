@@ -6,6 +6,7 @@
    [clojure.set :as set]
    [java-time.api :as t]
    [metabase-enterprise.security-center.db :as security-center.db]
+   [metabase-enterprise.security-center.models.security-advisory :as security-advisory]
    [metabase.config.core :as config]
    [metabase.premium-features.core :as premium-features]
    [metabase.security-center.schema :as security-center.schema]
@@ -65,7 +66,7 @@
           t/format))
 
 (defn- validate-select-query
-  "Validate that a parsed HoneySQL map is a SELECT-only query (has :select but no mutation keys)."
+  "Validate that a parsed HoneySQL map is a SELECT-only query (has :select, no mutation keys and no :raw)."
   [query driver-key]
   (when-not (map? query)
     (throw (ex-info "Matching query must be a map" {:driver driver-key :query query})))
@@ -75,6 +76,9 @@
         found         (set/intersection mutation-keys (set (keys query)))]
     (when (seq found)
       (throw (ex-info "Matching query must be SELECT-only, found mutation keys" {:driver driver-key :keys found}))))
+  ;; `:raw` text is copied into the SQL as is, so it could carry a second statement.
+  (when (some #(and (ident? %) (= "raw" (name %))) (tree-seq coll? seq query))
+    (throw (ex-info "Matching query must not contain :raw" {:driver driver-key})))
   query)
 
 (defn- parse-matching-query
@@ -102,7 +106,8 @@
    :updated_at        (t/offset-date-time (:updated_at advisory))})
 
 (mu/defn ^:private fetch-advisories-from-store :- [:maybe [:sequential [:map]]]
-  "GET advisories from the MetaStore. Returns a seq of advisory maps or nil on failure.
+  "GET advisories from the MetaStore. Returns a seq of advisory maps, or nil when there is no token.
+   Throws when the MetaStore responds with a non-2xx status.
    Sends the latest `updated_at` as a `since` cursor so only changed advisories are returned."
   []
   (when-let [token (premium-features/premium-embedding-token)]
@@ -121,33 +126,28 @@
         (let [advisories (:advisories (json/decode+kw (:body resp)))]
           (mu/validate-throw [:sequential ::advisory] advisories)
           (mapv parse-advisory advisories))
-        (log/warnf "Advisory fetch failed with status %s" (:status resp))))))
-
-(defn- upsert-advisory!
-  "Insert or update a single advisory by :advisory_id.
-   On insert, match_status starts as :unknown until the matching engine evaluates it.
-   On update, merges new data but preserves :match_status, :last_evaluated_at, and acknowledgement fields."
-  [advisory]
-  (security-center.db/upsert-advisory! advisory))
+        (throw (ex-info (format "Advisory fetch failed with status %s" (:status resp))
+                        {:status (:status resp)}))))))
 
 (defn sync-advisories!
-  "Fetch advisories from the MetaStore and upsert into the appdb."
+  "Fetch advisories from the MetaStore and upsert into the appdb.
+   Throws if the fetch fails or any advisory fails to upsert."
   []
-  (let [advisories (try
-                     (fetch-advisories-from-store)
-                     (catch Exception e
-                       (log/warnf "Error fetching advisories from MetaStore: %s" (ex-message e))))]
+  (let [advisories (fetch-advisories-from-store)]
     (if (seq advisories)
       (let [total    (count advisories)
             failures (reduce (fn [n advisory]
                                (try
-                                 (upsert-advisory! advisory)
+                                 (security-advisory/upsert-advisory! advisory)
                                  n
                                  (catch Exception e
-                                   (log/warnf "Error upserting advisory %s: %s" (:advisory_id advisory) (ex-message e))
+                                   (log/errorf e "Error upserting advisory %s" (:advisory_id advisory))
                                    (inc n))))
                              0
                              advisories)
             synced   (- total failures)]
-        (log/infof "Synced %d/%d advisories from MetaStore" synced total))
+        (log/infof "Synced %d/%d advisories from MetaStore" synced total)
+        (when (pos? failures)
+          (throw (ex-info (format "Failed to upsert %d/%d advisories" failures total)
+                          {:failures failures :total total}))))
       (log/info "No new advisories from MetaStore"))))

@@ -14,11 +14,12 @@
    [metabase.channel.shared :as channel.shared]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.notification.payload.core :as notification.payload]
    [metabase.notification.payload.execute :as notification.payload.execute]
    [metabase.notification.payload.temp-storage :as notification.temp-storage]
    [metabase.notification.test-util :as notification.tu]
    [metabase.parameters.shared :as shared.params]
-   [metabase.permissions.models.data-permissions :as data-perms]
+   [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.pulse.send :as pulse.send]
    [metabase.pulse.test-util :as pulse.test-util]
@@ -268,9 +269,8 @@
                    :model/Card          {card-id-2 :id} {:dataset_query (mt/mbql-query venues)}
                    :model/Dashboard     {dashboard-id :id, :as dashboard} {:name "Birdfeed Usage"}
                    :model/DashboardCard _ {:dashboard_id dashboard-id :card_id card-id-1}
-                   :model/DashboardCard _ {:dashboard_id dashboard-id :card_id card-id-2}
-                   :model/User {user-id :id} {}]
-      (let [result (execute-dashboard (:id dashboard) user-id nil)]
+                   :model/DashboardCard _ {:dashboard_id dashboard-id :card_id card-id-2}]
+      (let [result (execute-dashboard (:id dashboard) (mt/user->id :rasta) nil)]
         (is (malli= [:sequential
                      {:min 2, :max 2}
                      [:map
@@ -290,9 +290,8 @@
                    :model/DashboardCard _ {:dashboard_id dashboard-id :card_id card-id-1}
                    :model/DashboardCard _ {:dashboard_id dashboard-id :card_id card-id-2 :visualization_settings {:card.hide_empty true}}
                    :model/DashboardCard _ {:dashboard_id dashboard-id :card_id card-id-3}
-                   :model/DashboardCard _ {:dashboard_id dashboard-id :card_id card-id-4}
-                   :model/User {user-id :id} {}]
-      (let [result (execute-dashboard (:id dashboard) user-id nil)]
+                   :model/DashboardCard _ {:dashboard_id dashboard-id :card_id card-id-4}]
+      (let [result (execute-dashboard (:id dashboard) (mt/user->id :rasta) nil)]
         (is (= 3 (count result)))))))
 
 (deftest ^:parallel execute-dashboard-test-3
@@ -303,9 +302,8 @@
                    :model/Dashboard     {dashboard-id :id, :as dashboard} {:name "Birdfeed Usage"}
                    :model/DashboardCard _ {:dashboard_id dashboard-id :card_id card-id-1 :row 1 :col 0}
                    :model/DashboardCard _ {:dashboard_id dashboard-id :card_id card-id-2 :row 0 :col 1}
-                   :model/DashboardCard _ {:dashboard_id dashboard-id :card_id card-id-3 :row 0 :col 0}
-                   :model/User {user-id :id} {}]
-      (let [result (execute-dashboard (:id dashboard) user-id nil)]
+                   :model/DashboardCard _ {:dashboard_id dashboard-id :card_id card-id-3 :row 0 :col 0}]
+      (let [result (execute-dashboard (:id dashboard) (mt/user->id :rasta) nil)]
         (is (= [card-id-3 card-id-2 card-id-1]
                (map #(-> % :card :id) result)))))))
 
@@ -315,10 +313,9 @@
                    :model/Card          _ {:dataset_query (mt/mbql-query venues)}
                    :model/Dashboard     {dashboard-id :id, :as dashboard} {:name "Birdfeed Usage"}
                    :model/DashboardCard _ {:dashboard_id dashboard-id
-                                           :visualization_settings {:virtual_card {}, :text "test"}}
-                   :model/User {user-id :id} {}]
+                                           :visualization_settings {:virtual_card {}, :text "test"}}]
       (is (= [{:virtual_card {} :text "test" :type :text}]
-             (execute-dashboard (:id dashboard) user-id nil))))))
+             (execute-dashboard (:id dashboard) (mt/user->id :rasta) nil))))))
 
 (deftest basic-table-test
   (tests!
@@ -1132,6 +1129,78 @@
                 {:text "Card 2 tab-1", :type :text}]
                (execute-dashboard (:id dashboard) (mt/user->id :rasta) nil)))))))
 
+(deftest skip-if-empty-drops-tab-without-results-test
+  (testing "Tab whose cards have no results is left out with its title and heading when empty results are skipped (#57098)"
+    (let [mp     (mt/metadata-provider)
+          venues (lib.metadata/table mp (mt/id :venues))
+          id-col (lib.metadata/field mp (mt/id :venues :id))]
+      (mt/with-temp
+        [:model/Card          {empty-card-id :id} {:name          "Empty card"
+                                                   :dataset_query (-> (lib/query mp venues)
+                                                                      (lib/filter (lib/= id-col -1)))}
+         :model/Card          {full-card-id :id}  {:name          "Full card"
+                                                   :dataset_query (lib/query mp venues)}
+         :model/Dashboard     {dashboard-id :id}  {:name       "Dashboard"
+                                                   :parameters [{:id "p1" :name "Category" :slug "category"
+                                                                 :type "category" :default ["Gizmo"]}
+                                                                {:id "p2" :name "Price" :slug "price"
+                                                                 :type "category" :default [1]}]}
+         :model/DashboardTab  {empty-tab-id :id}  {:name "Empty tab" :position 0 :dashboard_id dashboard-id}
+         :model/DashboardTab  {full-tab-id :id}   {:name "Full tab" :position 1 :dashboard_id dashboard-id}
+         :model/DashboardCard _                   {:dashboard_id           dashboard-id
+                                                   :dashboard_tab_id       empty-tab-id
+                                                   :row                    0
+                                                   :inline_parameters      ["p1"]
+                                                   :visualization_settings {:virtual_card {:display "heading"}
+                                                                            :text         "Empty tab heading"}}
+         :model/DashboardCard _                   {:dashboard_id     dashboard-id
+                                                   :dashboard_tab_id empty-tab-id
+                                                   :row              1
+                                                   :card_id          empty-card-id}
+         :model/DashboardCard _                   {:dashboard_id     dashboard-id
+                                                   :dashboard_tab_id full-tab-id
+                                                   :card_id          full-card-id}]
+        (let [payload (notification.payload/payload
+                       {:payload_type           :notification/dashboard
+                        :creator_id             (mt/user->id :rasta)
+                        :handlers               []
+                        :dashboard_subscription {:dashboard_id  dashboard-id
+                                                 :skip_if_empty true}})]
+          (is (= [[:tab-title "Full tab"] [:card nil]]
+                 (map (juxt :type :text) (:dashboard_parts payload))))
+          (testing "filter shown inline on left-out heading is not shown as dashboard filter"
+            (is (= ["Price"]
+                   (map :name (:top_level_parameters payload))))))))))
+
+(deftest skip-if-empty-keeps-tab-without-question-cards-test
+  (testing "Tab with only text cards is kept with its title when empty results are skipped (#57098)"
+    (let [mp     (mt/metadata-provider)
+          venues (lib.metadata/table mp (mt/id :venues))
+          id-col (lib.metadata/field mp (mt/id :venues :id))]
+      (mt/with-temp
+        [:model/Card          {empty-card-id :id} {:name          "Empty card"
+                                                   :dataset_query (-> (lib/query mp venues)
+                                                                      (lib/filter (lib/= id-col -1)))}
+         :model/Dashboard     {dashboard-id :id}  {:name "Dashboard"}
+         :model/DashboardTab  {text-tab-id :id}   {:name "Text tab" :position 0 :dashboard_id dashboard-id}
+         :model/DashboardTab  {empty-tab-id :id}  {:name "Empty tab" :position 1 :dashboard_id dashboard-id}
+         :model/DashboardCard _                   {:dashboard_id           dashboard-id
+                                                   :dashboard_tab_id       text-tab-id
+                                                   :visualization_settings {:virtual_card {:display "heading"}
+                                                                            :text         "Text tab heading"}}
+         :model/DashboardCard _                   {:dashboard_id     dashboard-id
+                                                   :dashboard_tab_id empty-tab-id
+                                                   :card_id          empty-card-id}]
+        (is (= [[:tab-title "Text tab"] [:heading "Text tab heading"]]
+               (->> (notification.payload/payload
+                     {:payload_type           :notification/dashboard
+                      :creator_id             (mt/user->id :rasta)
+                      :handlers               []
+                      :dashboard_subscription {:dashboard_id  dashboard-id
+                                               :skip_if_empty true}})
+                    :dashboard_parts
+                    (map (juxt :type :text)))))))))
+
 (deftest render-dashboard-with-tabs-test
   (tests!
    {:pulse     {:skip_if_empty false}
@@ -1218,7 +1287,7 @@
                  (pulse.test-util/thunk->boolean pulse-results)))))}}))
 
 (defn- result-attachment!
-  [part _creator-id]
+  [part _download-level _providers _dir]
   (let [{{{:keys [rows]} :data, :as result} :result} (channel.shared/maybe-realize-data-rows part)]
     (when (seq rows)
       [(let [^java.io.ByteArrayOutputStream baos (java.io.ByteArrayOutputStream.)]
@@ -1274,7 +1343,7 @@
   (testing "Dashboard subscription attachments respect dashcard viz settings."
     (mt/with-fake-inbox
       (notification.tu/with-notification-testing-setup!
-        (mt/with-temp [:model/Card {card-id :id :as c} (pulse.test-util/checkins-query-card {:breakout [!day.date]})
+        (mt/with-temp [:model/Card {card-id :id :as c} (mt/card-with-metadata (pulse.test-util/checkins-query-card {:breakout [!day.date]}))
                        :model/Dashboard {dash-id :id} {:name "just dash"}]
           (let [;; with the helper `metadata->field-ref` we turn column metadata into column field refs
                 ;; with an additional key `:enabled`. Here the 1st col is enabled, and the 2nd is disabled
@@ -1308,8 +1377,7 @@
 
 (deftest attachment-filenames-stay-readable-test
   (testing "Filenames remain human-readable (#41669)"
-    (let [tmp (#'email.result-attachment/create-temp-file! ".tmp")
-          {:keys [file-name]} (#'email.result-attachment/create-result-attachment-map :csv "テストSQL質問" tmp)]
+    (let [{:keys [file-name]} (#'email.result-attachment/create-result-attachment-map :csv "テストSQL質問" (java.io.File. "attachment.csv"))]
       (is (= "テストSQL質問" (first (str/split file-name #"_")))))))
 
 (deftest dashboard-description-markdown-test
@@ -1537,6 +1605,35 @@
         (pulse.send/send-pulse! (t2/select-one :model/Pulse :id pulse-id))
         (is (empty? (.listFiles ^java.io.File @@#'notification.temp-storage/temp-dir)))))))
 
+(deftest cleanup-series-temp-files-test
+  (testing "the rows of the series of a dashcard saved to disk are deleted once the send is done"
+    (let [mp    (mt/metadata-provider)
+          query (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                    (lib/limit 2))]
+      (mt/with-temp [:model/Card                  {card-id :id} {:name "Orders" :display :line :dataset_query query}
+                     :model/Card                  {series-card-id :id} {:name "Orders series" :display :line :dataset_query query}
+                     :model/Dashboard             {dashboard-id :id} {:name "Orders"}
+                     :model/DashboardCard         {dashcard-id :id} {:dashboard_id dashboard-id :card_id card-id}
+                     :model/DashboardCardSeries   _ {:dashboardcard_id dashcard-id :card_id series-card-id :position 0}
+                     :model/Pulse                 {pulse-id :id} {:name "Orders subscription" :dashboard_id dashboard-id}
+                     :model/PulseCard             _ {:pulse_id pulse-id :card_id card-id :dashboard_card_id dashcard-id :position 0}
+                     :model/PulseChannel          {pc-id :id} {:pulse_id pulse-id :channel_type "email"}
+                     :model/PulseChannelRecipient _ {:user_id (pulse.test-util/rasta-id) :pulse_channel_id pc-id}]
+        (let [temp-dir   (doto (io/file (System/getProperty "java.io.tmpdir") (str "metabase-test" (random/random-name)))
+                           .mkdirs)
+              sent-files (atom nil)]
+          (with-redefs [notification.temp-storage/temp-dir             (delay temp-dir)
+                        notification.payload.execute/cells-to-disk-threshold 1
+                        channel/send!                                  (fn [& _args]
+                                                                         (reset! sent-files (vec (.listFiles temp-dir))))]
+            (notification.tu/with-javascript-visualization-stub
+              (pulse.send/send-pulse! (t2/select-one :model/Pulse :id pulse-id))
+              (is (= 2 (count @sent-files)))
+              (is (empty? (.listFiles temp-dir)))
+              (testing "and so are those of a dashboard PDF download"
+                (channel.render/render-dashboard-to-pdf dashboard-id (mt/user->id :rasta) [])
+                (is (empty? (.listFiles temp-dir)))))))))))
+
 (deftest dashboard-with-rows-saved-to-disk-test
   (testing "whether the rows of a dashboard saved to disk or in memory, all channels should work"
     (doseq [limit [1 #_10]]
@@ -1710,9 +1807,8 @@
                    :model/Dashboard     {dashboard-id :id} {:name "Hide-empty PDF"}
                    :model/DashboardCard _ {:dashboard_id dashboard-id :card_id full-id  :row 0 :col 0 :size_x 8 :size_y 4}
                    :model/DashboardCard _ {:dashboard_id dashboard-id :card_id empty-id :row 0 :col 8 :size_x 8 :size_y 4
-                                           :visualization_settings {:card.hide_empty true}}
-                   :model/User          {user-id :id} {}]
-      (let [text (pdf->text (channel.render/render-dashboard-to-pdf dashboard-id user-id []))]
+                                           :visualization_settings {:card.hide_empty true}}]
+      (let [text (pdf->text (channel.render/render-dashboard-to-pdf dashboard-id (mt/user->id :rasta) []))]
         (is (str/includes? text "Has Data Card")
             "the card with results is rendered")
         (is (not (str/includes? text "Hidden Empty Card"))
@@ -1721,9 +1817,8 @@
     (mt/with-temp [:model/Card          {empty-id :id} {:name          "Shown Empty Card"
                                                         :dataset_query (assoc-in (mt/mbql-query venues) [:query :limit] 0)}
                    :model/Dashboard     {dashboard-id :id} {:name "Show-empty PDF"}
-                   :model/DashboardCard _ {:dashboard_id dashboard-id :card_id empty-id :row 0 :col 0 :size_x 8 :size_y 4}
-                   :model/User          {user-id :id} {}]
-      (let [text (pdf->text (channel.render/render-dashboard-to-pdf dashboard-id user-id []))]
+                   :model/DashboardCard _ {:dashboard_id dashboard-id :card_id empty-id :row 0 :col 0 :size_x 8 :size_y 4}]
+      (let [text (pdf->text (channel.render/render-dashboard-to-pdf dashboard-id (mt/user->id :rasta) []))]
         (is (str/includes? text "Shown Empty Card")
             "without the setting, the empty card still appears")
         (is (str/includes? text "No results")
@@ -1771,6 +1866,43 @@
               (testing "the email still includes its HTML body and the chart image"
                 (is (some #(= "image/png" (:content-type %)) message))
                 (is (some #(= "text/html; charset=utf-8" (:type %)) message))))))))))
+
+(deftest subscription-email-attachment-files-deleted-after-send-test
+  (testing "the files the emails of a dashboard subscription attach exist while they are sent and are deleted once the send is done"
+    (let [mp    (mt/metadata-provider)
+          query (-> (lib/query mp (lib.metadata/table mp (mt/id :products)))
+                    (lib/aggregate (lib/count))
+                    (lib/breakout (lib.metadata/field mp (mt/id :products :category))))]
+      (mt/with-dynamic-fn-redefs [channel.render/render-dashboard-to-pdf (fn [& _] (.getBytes "%PDF-1.4 stub" "UTF-8"))]
+        (mt/with-temp [:model/Card                  {card-id :id} {:name          "Products by category"
+                                                                   :display       :bar
+                                                                   :dataset_query query}
+                       :model/Dashboard             {dashboard-id :id} {:name "Products"}
+                       :model/DashboardCard         {dashcard-id :id} {:dashboard_id dashboard-id
+                                                                       :card_id      card-id}
+                       :model/Pulse                 {pulse-id :id} {:name         "Products subscription"
+                                                                    :dashboard_id dashboard-id}
+                       :model/PulseCard             _ {:pulse_id          pulse-id
+                                                       :card_id           card-id
+                                                       :dashboard_card_id dashcard-id
+                                                       :position          0
+                                                       :include_csv       true
+                                                       :include_xls       true}
+                       :model/PulseChannel          {pc-id :id} {:pulse_id     pulse-id
+                                                                 :channel_type "email"
+                                                                 :details      {:include_pdf true
+                                                                                :emails      ["user@example.com"]}}
+                       :model/PulseChannelRecipient _ {:user_id          (pulse.test-util/rasta-id)
+                                                       :pulse_channel_id pc-id}]
+          (let [attempts (notification.tu/do-with-recorded-email-attachments
+                          (constantly false)
+                          #(mt/with-test-user nil
+                             (pulse.send/send-pulse! (t2/select-one :model/Pulse :id pulse-id))))]
+            (testing "one email for the user and one for the external address, which share the files"
+              (is (= 2 (count attempts)))
+              (is (every? #(= #{"csv" "xlsx" "pdf" "png"} (notification.tu/attachment-extensions %)) attempts))
+              (is (every? #(every? :exists? %) attempts)))
+            (is (empty? (notification.tu/left-attachment-files attempts)))))))))
 
 (deftest dashboard-sub-no-pdf-by-default-test
   (testing "Without :include_pdf, the renderer is not invoked and no PDF is attached"

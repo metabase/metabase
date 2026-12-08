@@ -1,6 +1,7 @@
 (ns ^:mb/driver-tests metabase.driver.sql-jdbc.execute-test
   (:require
    [clojure.core.async :as a]
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [malli.error :as me]
    [metabase.config.core :as config]
@@ -15,6 +16,7 @@
    [metabase.query-processor.pipeline :as qp.pipeline]
    [metabase.test :as mt]
    [metabase.test.data.interface :as tx]
+   [metabase.util :as u]
    [metabase.util.malli.registry :as mr])
   (:import
    (java.sql Connection DatabaseMetaData ResultSet SQLException SQLNonTransientConnectionException SQLRecoverableException
@@ -98,7 +100,8 @@
     (mt/test-drivers (disj (descendants driver/hierarchy :sql-jdbc)
                            ;; too tricky to stub the connection
                            :presto-jdbc :databricks :starburst :clickhouse)
-      (let [connection-option-calls (volatile! [])
+      (let [test-db-id              (mt/id)
+            connection-option-calls (volatile! [])
             is-default-options
             (identical? (get-method sql-jdbc.execute/do-with-connection-with-options :sql-jdbc)
                         (get-method sql-jdbc.execute/do-with-connection-with-options driver/*driver*))
@@ -142,7 +145,7 @@
                                           (vswap! connection-option-calls conj [:recursive-connection-check ret])
                                           ret)))]
           (driver/do-with-resilient-connection
-           driver/*driver* (mt/id)
+           driver/*driver* test-db-id
            (fn [driver _db]
              (let [result (sql-jdbc.execute/try-ensure-open-conn! driver closed-conn)]
                ;; Should return the new connection
@@ -288,11 +291,11 @@
             data-source (reify com.mchange.v2.c3p0.PooledDataSource
                           (getConnection [_]
                             (throw (java.sql.SQLException. "password authentication failed")))
-                          (getNumConnectionsDefaultUser [_] num-connections))
+                          (getNumConnectionsDefaultUser [_] num-connections)
+                          (getIdentityToken [_] "fake-pool"))
             pool-spec   {:datasource data-source}
-            destroyed   (atom [])
-            pool-cache  @#'sql-jdbc.conn/pool-cache-key->connection-pool]
-        (swap! pool-cache assoc cache-key pool-spec)
+            destroyed   (atom [])]
+        (#'sql-jdbc.conn/swap-pools-state! assoc-in [:pools cache-key] pool-spec)
         (try
           (mt/with-dynamic-fn-redefs [sql-jdbc.execute/do-with-resolved-connection-data-source
                                       (fn [_driver _db-or-id-or-spec _options] data-source)
@@ -305,9 +308,76 @@
             (is (= (if destroyed? [[db-id pool-spec]] [])
                    @destroyed))
             (is (= (not destroyed?)
-                   (contains? @pool-cache cache-key))))
+                   (contains? (#'sql-jdbc.conn/pool-cache-key->connection-pool) cache-key))))
           (finally
-            (swap! pool-cache dissoc cache-key)))))))
+            (#'sql-jdbc.conn/swap-pools-state! update :pools dissoc cache-key)))))))
+
+(deftest failed-checkout-destroys-empty-swapped-pool-test
+  (testing "When a checkout fails, do-with-resolved-connection also destroys an empty swapped pool (#84206)"
+    (doseq [[num-connections destroyed?] [[0 true] [1 false]]]
+      (let [db-id       Integer/MAX_VALUE
+            cache-key   [db-id 12345]
+            data-source (reify com.mchange.v2.c3p0.PooledDataSource
+                          (getConnection [_]
+                            (throw (java.sql.SQLException. "password authentication failed")))
+                          (getNumConnectionsDefaultUser [_] num-connections))
+            pool-spec   {:datasource data-source}
+            destroyed   (atom [])
+            cache       ^com.google.common.cache.Cache (#'sql-jdbc.conn/swapped-connection-pools)]
+        (mt/with-dynamic-fn-redefs [sql-jdbc.execute/do-with-resolved-connection-data-source
+                                    (fn [_driver _db-or-id-or-spec _options] data-source)
+                                    sql-jdbc.conn/destroy-pool!
+                                    (fn [id spec] (swap! destroyed conj [id spec]))]
+          (.put cache cache-key pool-spec)
+          (try
+            (is (thrown-with-msg?
+                 clojure.lang.ExceptionInfo
+                 #"Unable to connect to the database"
+                 (sql-jdbc.execute/do-with-resolved-connection :h2 db-id {} (fn [_conn] nil))))
+            (is (= (if destroyed? [[db-id pool-spec]] [])
+                   @destroyed))
+            (is (= (not destroyed?)
+                   (some? (.getIfPresent cache cache-key))))
+            (finally
+              (.invalidate cache cache-key))))))))
+
+(deftest failed-checkout-keeps-newer-swapped-pool-test
+  (testing "A failed checkout does not remove a newer swapped pool that another thread put under the same key"
+    (let [db-id       Integer/MAX_VALUE
+          cache-key   [db-id 12345]
+          data-source (reify com.mchange.v2.c3p0.PooledDataSource
+                        (getConnection [_]
+                          (throw (java.sql.SQLException. "password authentication failed")))
+                        (getNumConnectionsDefaultUser [_] 0))
+          newer-spec  {:datasource (reify com.mchange.v2.c3p0.PooledDataSource)}
+          cache       ^com.google.common.cache.Cache (#'sql-jdbc.conn/swapped-connection-pools)
+          ;; simulate the race: another thread replaces the cache entry after `invalidate-empty-pool!` read it
+          ;; but before it removes it. The first `:datasource` lookup runs in that window. Only the first lookup
+          ;; replaces the entry: a second `put` of the newer pool would evict that pool itself.
+          replaced?   (atom false)
+          old-spec    (reify clojure.lang.ILookup
+                        (valAt [this k] (.valAt this k nil))
+                        (valAt [_ k not-found]
+                          (if (= k :datasource)
+                            (do (when (compare-and-set! replaced? false true)
+                                  (.put cache cache-key newer-spec))
+                                data-source)
+                            not-found)))
+          destroyed   (atom [])]
+      (mt/with-dynamic-fn-redefs [sql-jdbc.execute/do-with-resolved-connection-data-source
+                                  (fn [_driver _db-or-id-or-spec _options] data-source)
+                                  sql-jdbc.conn/destroy-pool!
+                                  (fn [id spec] (swap! destroyed conj [id spec]))]
+        (.put cache cache-key old-spec)
+        (try
+          (is (thrown-with-msg?
+               clojure.lang.ExceptionInfo
+               #"Unable to connect to the database"
+               (sql-jdbc.execute/do-with-resolved-connection :h2 db-id {} (fn [_conn] nil))))
+          (is (identical? newer-spec (.getIfPresent cache cache-key)))
+          (is (not-any? (fn [[_ spec]] (identical? spec newer-spec)) @destroyed))
+          (finally
+            (.invalidate cache cache-key)))))))
 
 (deftest connection-pool-full-checkout-queue-returns-503-test
   (testing "When the checkout queue is full, additional queries fail fast with a retriable HTTP 503"
@@ -423,3 +493,43 @@
   (let [classify (get-method sql-jdbc.execute/impl-error-in-query? :sql-jdbc)]
     (doseq [^String state ["21000" "22012" "23505" "42S22"]]
       (is (true? (classify nil (SQLException. "Query error" state)))))))
+
+(deftest ^:parallel failed-query-error-keeps-sql-as-written-test
+  (mt/test-driver :h2
+    (testing "A failed query's error carries its SQL unformatted, as formatting takes time that grows faster than the SQL (#80261)"
+      (let [mp     (mt/metadata-provider)
+            sql    (str "SELECT 1 AS x FROM no_such_table WHERE x IN (" (str/join ", " (range 40000)) ")")
+            sql-of (fn [thunk]
+                     (try
+                       (thunk)
+                       nil
+                       (catch Exception e
+                         (some (comp :sql ex-data) (u/full-exception-chain e)))))]
+        (testing "when running the query fails"
+          (is (=? [#"-- Metabase.*" sql]
+                  (sql-of #(qp/process-query (lib/native-query mp sql))))))
+        (testing "when preparing the statement fails"
+          (is (= [sql]
+                 (sql-of #(into [] (sql-jdbc.execute/reducible-query (lib.metadata/database mp) [sql 1]))))))
+        (testing "when running a query outside the query processor fails"
+          (is (= [sql]
+                 (sql-of #(into [] (sql-jdbc.execute/reducible-query (lib.metadata/database mp) [sql]))))))))))
+
+(deftest notification-queries-stream-results-test
+  (mt/test-driver :h2
+    (testing "alert and dashboard subscription queries open their connection with the options of a download (#74447)"
+      (let [mp      (mt/metadata-provider)
+            options (atom [])
+            orig    sql-jdbc.execute/do-with-connection-with-options]
+        (with-redefs [sql-jdbc.execute/do-with-connection-with-options (fn [driver db opts f]
+                                                                         (swap! options conj opts)
+                                                                         (orig driver db opts f))]
+          (doseq [context [:pulse :dashboard-subscription]]
+            (testing context
+              (reset! options [])
+              (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                  (lib/limit 1)
+                  (assoc :info {:context context})
+                  qp/process-query)
+              (is (=? [{:download? true, :stream? true}]
+                      @options)))))))))

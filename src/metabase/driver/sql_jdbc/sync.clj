@@ -16,7 +16,6 @@
 (p/import-vars
  [sql-jdbc.sync.interface
   active-tables
-  alter-columns-sql
   alter-table-columns-sql
   column->semantic-type
   current-user-table-privileges
@@ -26,7 +25,8 @@
   excluded-schemas
   fallback-metadata-query
   filtered-syncable-schemas
-  have-select-privilege?]
+  have-select-privilege?
+  nested-field-source?]
  [sql-jdbc.describe-table
   add-table-pks
   database-type->base-type-or-warn
@@ -44,7 +44,8 @@
   get-catalogs
   pattern-based-database-type->base-type
   reducible-fks-for-tables-matching-options
-  reducible-table-fks-from-jdbc-metadata]
+  reducible-table-fks-from-jdbc-metadata
+  sample-json-row-honeysql]
  [sql-jdbc.describe-database
   describe-database
   fast-active-tables

@@ -3,18 +3,22 @@
   (:require
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.models :as data-testing.models]
+   [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
-   [metabase.audit-app.core :as audit-app]
-   [metabase.events.core :as events]
-   [metabase.lib.core :as lib]
+   [metabase-enterprise.data-testing.serialization :as data-testing.serialization]
+   [metabase-enterprise.data-testing.subject.card :as data-testing.subject.card]
+   [metabase-enterprise.data-testing.test-type :as data-testing.test-type]
+   [metabase-enterprise.data-testing.util :as data-testing.util]
+   [metabase.app-db.copy-spec :as app-db-copy]
+   [metabase.audit-app.core :as audit]
+   [metabase.eid-translation.spec :as eid-translation]
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.models.interface :as mi]
    [metabase.premium-features.core :refer [defenterprise]]
-   [metabase.query-permissions.core :as query-perms]
    [metabase.remote-sync.core :as remote-sync]
-   [metabase.revisions.models.revision :as revision]
+   [metabase.revisions.core :as revisions]
    [metabase.serialization.core :as serialization]
    [metabase.util.malli :as mu]
+   [metabase.util.malli.schema :as ms]
    [methodical.core :as methodical]
    [toucan2.core :as t2]))
 
@@ -22,6 +26,7 @@
 
 (doto :model/CardTest
   (derive :metabase/model)
+  (derive :hook/worktree-id)
   (derive :hook/entity-id)
   (derive :hook/timestamped?)
   (derive ::data-testing.models/saved-test))
@@ -31,146 +36,120 @@
   :model/Card)
 
 (t2/deftransforms :model/CardTest
-  {:inputs       (data-testing.models/json-column ::data-testing.schema/inputs)
-   :expectations (data-testing.models/json-column ::data-testing.schema/expectations)})
+  {:now          data-testing.models/now-column
+   :inputs       (data-testing.util/json-column ::data-testing.schema/inputs)
+   :expectations (data-testing.util/json-column ::data-testing.schema/expectations)})
 
-(methodical/defmethod t2/batched-hydrate [:model/CardTest :last_run]
-  "Add the newest run, or nil, to each card test."
-  [_model _k card-tests]
-  (data-testing.models/with-last-runs :card card-tests))
+;;; -------------------------------------------------- Validation --------------------------------------------------
 
-(defmethod audit-app/model-details :model/CardTest
-  [card-test _event-type]
-  (select-keys card-test [:card_id :name :description]))
-
-;;; ---------------------------------------------------- Events ----------------------------------------------------
-
-(defenterprise delete-card-tests!
-  "Enterprise implementation: delete the tests of the card `card-id`, each through its own hook. Runs whatever the token
-  says, since the rows outlive the feature."
-  :feature :none
-  [card-id]
-  (data-testing.db/delete-card-tests! card-id))
-
-(t2/define-before-delete :model/CardTest [card-test]
-  ;; No foreign key keeps a run's test id valid, so the hook sets the test id of the test's runs to null, in the
-  ;; delete's transaction. Toucan 2 has no after-delete hook. A delete that skips model hooks (a Database deleted by
-  ;; raw SQL; a Dashboard or Document whose cards go by database cascade) leaves the runs' test id naming no test; such
-  ;; runs are never listed or shown as `last_run`.
-  (data-testing.db/clear-test-id-of-runs! :card (:id card-test))
-  (when-not mi/*deserializing?*
-    (events/publish-event! :event/card-test-delete {:object card-test}))
-  card-test)
-
-(t2/define-after-insert :model/CardTest [card-test]
-  (when-not mi/*deserializing?*
-    (events/publish-event! :event/card-test-create
-                           {:object  (t2/instance :model/CardTest card-test)
-                            :user-id (:creator_id card-test)}))
-  card-test)
-
-(t2/define-after-update :model/CardTest [card-test]
-  (when-not mi/*deserializing?*
-    (events/publish-event! :event/card-test-update
-                           {:object (t2/instance :model/CardTest card-test)}))
-  card-test)
-
-;;; ------------------------------------------------- Permissions --------------------------------------------------
-
-(defn- query-database-id
-  "The id of the Database the query of `card` runs on, or nil when `card` has no query."
-  [card]
-  (some-> (not-empty (:dataset_query card)) lib/database-id))
-
-(defn- card-allows?
-  "Whether `card-check` holds for the Card `card-id`, and the current user may run the card's query and write the native
-  SQL of a test against the Database of that query."
-  [card-check card-id]
-  (boolean
-   (when-let [card (data-testing.db/card card-id)]
-     (and (card-check card)
-          ;; A run compiles the query with the cards and snippets it includes, and its errors can quote their SQL, so
-          ;; the user must be allowed to run the query itself, not only to read the card.
-          (query-perms/can-run-query? (:dataset_query card))
-          (or (mi/superuser?)
-              (some-> (query-database-id card) data-testing.models/can-run-native-query?))))))
-
-(mu/defn- can-save-test? :- :boolean
-  "Whether the current user may save or delete a test of the Card `card-id`: they may edit the card and run its query,
-  and write the native SQL of a test against the Database of its query."
+(mu/defn testable-card :- [:maybe :map]
+  "The Card with `card-id`, or nil when there is none. Throws a typed refusal when the card has no query."
   [card-id :- ::lib.schema.id/card]
-  (card-allows? mi/can-write? card-id))
+  (doto (data-testing.db/card card-id)
+    (data-testing.subject.card/check-testable)))
 
-(mu/defn can-run? :- :boolean
-  "Whether the current user may run the saved `card-test`: they may read its card and run the card's query, and write
-  the native SQL of a test against the Database of the card's query."
-  [card-test :- ::data-testing.schema/card-test]
-  ;; Input SQL can read any table of the Database, and the guards do not check it, so reading the card is not enough.
-  (card-allows? mi/can-read? (:card_id card-test)))
+(mu/defn validate-test :- :nil
+  "Throws the typed refusal of a test of the Card `card-id` with the inputs, expectations and `now` of `definition`
+  that could not run."
+  [card-id    :- ::lib.schema.id/card
+   definition :- ::data-testing.runner/definition]
+  (data-testing.runner/validate-test :card (testable-card card-id) definition))
 
-(defmethod mi/can-read? :model/CardTest
-  ([instance]
-   (mi/can-read? :model/Card (:card_id instance)))
-  ([_model pk]
-   (when-let [card-test (data-testing.db/card-test pk)]
-     (mi/can-read? card-test))))
+(defmethod data-testing.test-type/spec :card [_test-type]
+  {:model      :model/CardTest
+   :run-topics {:start   :event/card-test-run-start
+                :timeout :event/card-test-run-timeout}
+   ;; A suite records a typed refusal of the subject as the member's refusal.
+   :subject    #(testable-card (:card_id %))
+   :untested   data-testing.db/untested-cards})
 
-(defmethod mi/can-write? :model/CardTest
-  ([instance]
-   (can-save-test? (:card_id instance)))
-  ([_model pk]
-   (when-let [card-test (data-testing.db/card-test pk)]
-     (mi/can-write? card-test))))
+;;; ---------------------------------------------------- Writes ----------------------------------------------------
 
-(defmethod mi/can-create? :model/CardTest
-  [_model instance]
-  (can-save-test? (:card_id instance)))
+(mu/defn create-card-tests! :- [:sequential ::data-testing.schema/card-test]
+  "Insert the CardTests `rows`, returning the inserted tests, each row normalized and validated by the column
+  transforms of the model."
+  [rows :- [:sequential ::data-testing.schema/card-test.create]]
+  (data-testing.models/create-saved-tests! :model/CardTest rows))
 
-(defmethod mi/can-update? :model/CardTest
-  [instance changes]
-  (and (can-save-test? (:card_id instance))
-       (can-save-test? (:card_id changes (:card_id instance)))))
+(mu/defn update-card-tests! :- :nil
+  "Apply the changes in each of `rows`, the id of a CardTest and the columns to change, which the column transforms of
+  the model normalize and validate, publishing one update event for all."
+  ([rows :- [:sequential ::data-testing.schema/card-test.update]]
+   (update-card-tests! rows nil))
+  ([rows :- [:sequential ::data-testing.schema/card-test.update]
+    opts :- :metabase.events.schema/write-opts]
+   (data-testing.models/update-saved-tests! :model/CardTest rows opts)))
+
+(mu/defn delete-card-tests! :- :nil
+  "Delete the CardTests with `ids`."
+  [ids :- [:sequential ms/PositiveInt]]
+  (data-testing.models/delete-saved-tests! :card :model/CardTest ids))
+
+(defenterprise delete-card-tests-for-cards!
+  "Deletes the tests of the cards with `card-ids` whatever the token says, since the rows outlive the feature."
+  :feature :none
+  [card-ids]
+  (delete-card-tests! (data-testing.db/saved-test-ids-of-subjects :model/CardTest :card_id (vec card-ids))))
 
 ;;; -------------------------------------------------- Revisions ---------------------------------------------------
 
 (def ^:private revision-columns
-  [:card_id :name :description :inputs :expectations])
+  [:card_id :name :description :now :inputs :expectations])
 
-(defmethod revision/serialize-instance :model/CardTest
-  [_model _id card-test]
-  (select-keys card-test revision-columns))
+(defn- revert-card-test!
+  [id _user-id snapshot]
+  (update-card-tests! [(assoc snapshot :id id)] {:writer :revert}))
 
-(defmethod revision/revision-readable? :model/CardTest
-  [_model object]
-  ;; An older revision can name a card that has since been deleted; nobody may read a revision about it.
-  (boolean (some-> (data-testing.db/card (:card_id object)) mi/can-read?)))
+;;; ---------------------------------------------------- Specs -----------------------------------------------------
 
-(defmethod revision/revert-to-revision! :model/CardTest
-  [_model id _user-id serialized-instance]
-  (data-testing.db/update-card-test! id (select-keys serialized-instance revision-columns)))
+(defn card-database-id
+  "The id of the Database of the query of `card`."
+  [card]
+  (data-testing.models/query-database-id (:dataset_query card)))
 
-;;; ------------------------------------------------- Serialization ------------------------------------------------
+(defmethod data-testing.models/saved-test-spec :model/CardTest [_model]
+  {:test-type         :card
+   :subject-key       :card_id
+   :subject           data-testing.db/card
+   :subjects          data-testing.db/cards-by-ids
+   :database-id       card-database-id
+   :validate-test     validate-test
+   :check-testable    data-testing.subject.card/check-testable
+   :refuses-archived? true})
+
+(defmethod app-db-copy/spec :model/CardTest [_model]
+  {:skip? false})
 
 (defmethod serialization/spec :model/CardTest [_]
-  {:schema    ::data-testing.schema/external-card-test
-   :copy      [:entity_id :name :description :inputs :expectations]
-   :transform {:card_id    (serialization/fk-transform :model/Card)
-               :creator_id serialization/user-transform}})
-
-(defmethod serialization/storage-paths :model/CardTest [_ entities _ctx]
-  ;; A card's file can sit in a collection, a dashboard or a document, so its path reads all three.
-  (data-testing.models/subject-storage-paths entities :model/Card :card_id {:collection_id :model/Collection
-                                                                            :dashboard_id  :model/Dashboard
-                                                                            :document_id   :model/Document}))
-
-(defmethod serialization/import-dependencies :model/CardTest [_ entities]
-  (mapv (fn [{:keys [card_id]}]
-          #{[:model/Card card_id]})
-        entities))
-
-;;; -------------------------------------------------- Remote sync -------------------------------------------------
+  {:schema              ::data-testing.schema/external-card-test
+   :insert!             create-card-tests!
+   :update!             #(do (update-card-tests! % {:writer :import}) %)
+   :delete!             delete-card-tests!
+   :copy                [:entity_id :name :description :inputs :expectations]
+   :transform           {:card_id    (serialization/fk-transform :model/Card)
+                         :creator_id serialization/user-transform
+                         :now        data-testing.models/now-transform}
+   :storage-paths       data-testing.serialization/card-test-storage-paths
+   :import-dependencies data-testing.serialization/card-test-import-dependencies
+   :export-dependencies data-testing.serialization/saved-test-export-dependencies})
 
 (defmethod remote-sync/spec :model/CardTest
   [_model]
   {:synced-items         data-testing.db/synced-card-test-items
    :synced-filter-clause data-testing.db/synced-card-tests-clause})
+
+(defmethod eid-translation/spec :model/CardTest [_model]
+  {:names [:card-test]})
+
+(defmethod revisions/spec :model/CardTest [_model]
+  {:track         revision-columns
+   :skip          [:creator_id :entity_id]
+   :schema        ::data-testing.schema/card-test.revision
+   :authorize     :snapshot
+   :before-revert #(data-testing.models/check-revert :model/CardTest %1 %2 %3)
+   :revert!       revert-card-test!})
+
+(defmethod audit/spec :model/CardTest [_model]
+  {:track          [:card_id :name :description :now]
+   :track-redacted [:creator_id :expectations :inputs]
+   :skip           [:entity_id]})

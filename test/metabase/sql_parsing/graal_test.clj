@@ -9,6 +9,7 @@
   (:require
    [clojure.test :refer :all]
    [metabase.analytics-interface.core :as analytics-interface]
+   [metabase.analytics.prometheus-test :as prometheus-test]
    [metabase.sql-parsing.core :as sql-parsing]
    [metabase.sql-parsing.graal :as graal]
    [metabase.test :as mt]
@@ -53,7 +54,10 @@
           (Files/deleteIfExists zip-file))))))
 
 (deftest timeout-surfaces-even-when-metric-inc-fails-test
-  (testing (str "A fired Python-call timeout still surfaces as TimeoutException from the API even if "
+  ;; This test is about the GraalPy timeout and its metric. The Java backend has its own timeout, which
+  ;; `metabase.sql-parsing.sqlglot-java-test/slow-call-times-out-test` tests. So this test always runs on the GraalPy
+  ;; parser, whichever backend the setting selects.
+  (testing (str "A fired GraalPy Python-call timeout still surfaces as TimeoutException from the API even if "
                 "the timeout-metric bump throws — a misconfigured analytics registry must not shadow "
                 "the timeout (#77084).")
     (dynamic-redefs/with-dynamic-fn-redefs [;; force the timeout branch of do-with-python-context without waiting 30s
@@ -63,7 +67,7 @@
                                                                        (when (= k :metabase-sql-parsing/context-timeouts)
                                                                          (throw (Exception. "boom"))))]
       (is (thrown? TimeoutException
-                   (sql-parsing/referenced-tables "postgres" "SELECT 1"))))))
+                   (sql-parsing/referenced-tables (sql-parsing/parser :sqlglot) "postgres" "SELECT 1"))))))
 
 (deftest timeout-comes-from-setting-test
   (testing "Python calls run under the timeout set by MB_SQL_PARSING_TIMEOUT_MS."
@@ -73,11 +77,37 @@
                                                                       (reset! timeout-ms ms)
                                                                       :metabase.sql-parsing.graal/timeout)]
           (is (thrown-with-msg? TimeoutException #"after 1234ms"
-                                (sql-parsing/referenced-tables "postgres" "SELECT 1")))))
+                                (sql-parsing/referenced-tables (sql-parsing/parser :sqlglot) "postgres" "SELECT 1")))))
       (is (= 1234 @timeout-ms)))))
+
+(deftest ^:parallel deeply-nested-query-parses-test
+  (testing "A query nested 100 parentheses deep parses. Interpreted GraalPy spends a lot of Java stack per Python call,
+            and on a thread with the JVM's default stack (1 MB on Linux x86-64, 2 MB on macOS arm64) this parse fails
+            with a RecursionError."
+    (let [depth 100
+          sql   (str "SELECT " (apply str (repeat depth "(")) "id" (apply str (repeat depth ")")) " FROM people")]
+      (is (= [[nil nil "people"]]
+             (sql-parsing/referenced-tables (sql-parsing/parser :sqlglot) "postgres" sql))))))
+
+(deftest destroying-context-counts-disposal-test
+  (testing "Disposing a pooled Python context increments the disposal counter (#87247)."
+    (mt/with-prometheus-system! [_ system]
+      (#'graal/destroy-context! (#'graal/generate-context!))
+      (is (prometheus-test/approx= 1 (mt/metric-value system :metabase-sql-parsing/context-disposals-expired))))))
 
 (deftest expected-sqlglot-version-test
   (testing "Sqlglot version is properly parsed from pyproject.toml"
     (let [version (graal/expected-sqlglot-version)]
       (is (string? version))
       (is (re-matches #"\d+\.\d+\.\d+" version)))))
+
+(deftest destroying-context-releases-engine-when-metric-inc-fails-test
+  (testing "A failing disposal-metric bump must not leak the context or its engine ref."
+    (let [engine-refs #(:refs @@#'graal/shared-engine 0)
+          refs-before (engine-refs)
+          ctx         (#'graal/generate-context!)]
+      (dynamic-redefs/with-dynamic-fn-redefs [analytics-interface/inc! (fn [k & _]
+                                                                         (when (= k :metabase-sql-parsing/context-disposals-expired)
+                                                                           (throw (Exception. "boom"))))]
+        (try (#'graal/destroy-context! ctx) (catch Exception _)))
+      (is (= refs-before (engine-refs))))))

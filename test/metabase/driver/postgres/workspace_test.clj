@@ -203,6 +203,93 @@
          (is (= [{:one 1}] (as-workspace-user workspace "SELECT 1 AS one"))))
        (provisioning #(driver/destroy-workspace-isolation! :postgres database workspace))))))
 
+(defn- rows-or-error
+  "The rows of `sql`, or the error message when it fails, such as on a table that is gone."
+  [spec sql]
+  (try
+    (jdbc/query spec [sql])
+    (catch java.sql.SQLException e
+      (ex-message e))))
+
+(deftest init-refuses-an-existing-schema-test
+  (do-with-warehouse!
+   (fn [spec database]
+     (let [workspace (new-workspace! spec database 2120)
+           user      (-> workspace :database_details :user)
+           schema    (:schema workspace)
+           kept      (format "SELECT id FROM \"%s\".kept" schema)]
+       ;; a schema of the output name that the admin login made and filled before the workspace existed
+       ;; one statement, so that SET ROLE holds for the rest of it
+       (exec! spec [(format (str "SET ROLE %1$s; CREATE SCHEMA \"%2$s\"; CREATE TABLE \"%2$s\".kept (id int); "
+                                 "INSERT INTO \"%2$s\".kept VALUES (1); RESET ROLE")
+                            (:user admin-login) schema)])
+       (is (= (:user admin-login) (schema-owner spec schema)))
+       (let [result (try
+                      (provisioning #(driver/init-workspace-isolation! :postgres database workspace))
+                      :initialized
+                      (catch clojure.lang.ExceptionInfo e
+                        e))]
+         (testing "init throws a 409 naming the schema, which tells the caller not to clean up"
+           (is (instance? clojure.lang.ExceptionInfo result))
+           (is (= {:status-code 409, :workspace/cleanup? false, :user user, :schema schema} (ex-data result)))
+           (is (str/includes? (str (ex-message result)) (format "\"%s\"" schema))))
+         (testing "init made nothing"
+           (is (not (role-exists? spec user))))
+         ;; a workspace that init accepted is torn down one day; one it refused is not
+         (when-not (false? (:workspace/cleanup? (ex-data result)))
+           (provisioning #(driver/destroy-workspace-isolation! :postgres database workspace))))
+       (testing "the schema, its table and its row are still there"
+         (is (= [{:id 1}] (rows-or-error spec kept))))))))
+
+(deftest init-refuses-a-schema-created-after-its-check-test
+  (do-with-warehouse!
+   (fn [spec database]
+     (let [workspace (new-workspace! spec database 2123)
+           user      (-> workspace :database_details :user)
+           schema    (:schema workspace)]
+       (exec! spec [(format "CREATE SCHEMA \"%s\"" schema)])
+       (testing "a schema another session commits between the check and CREATE SCHEMA is the same 409"
+         ;; the check runs before the other session commits
+         (mt/with-dynamic-fn-redefs [postgres/schema-exists? (constantly false)]
+           (let [e (is (thrown? clojure.lang.ExceptionInfo
+                                (provisioning #(driver/init-workspace-isolation! :postgres database workspace))))]
+             (is (= {:status-code 409, :workspace/cleanup? false, :user user, :schema schema} (ex-data e))))))
+       (is (not (role-exists? spec user)))
+       (is (some? (schema-owner spec schema)))))))
+
+(deftest init-then-destroy-twice-test
+  (do-with-warehouse!
+   (fn [spec database]
+     (let [workspace (new-workspace! spec database 2121)
+           user      (-> workspace :database_details :user)]
+       (provisioning #(driver/init-workspace-isolation! :postgres database workspace))
+       (is (some? (schema-owner spec (:schema workspace))))
+       (provisioning #(driver/destroy-workspace-isolation! :postgres database workspace))
+       (is (nil? (schema-owner spec (:schema workspace))))
+       (is (not (role-exists? spec user)))
+       (testing "a second destroy returns without error"
+         (is (nil? (provisioning #(driver/destroy-workspace-isolation! :postgres database workspace)))))))))
+
+(deftest init-again-after-a-failed-init-or-a-destroy-test
+  (do-with-warehouse!
+   (fn [spec database]
+     (let [workspace (new-workspace! spec database 2122)
+           user      (-> workspace :database_details :user)]
+       (testing "an init that fails after creating the schema and the user rolls both back"
+         (mt/with-dynamic-fn-redefs [postgres/grant-connect! (fn [& _] (throw (ex-info "boom" {})))]
+           (is (thrown? clojure.lang.ExceptionInfo
+                        (provisioning #(driver/init-workspace-isolation! :postgres database workspace)))))
+         (is (nil? (schema-owner spec (:schema workspace))))
+         (is (not (role-exists? spec user))))
+       (testing "a retry of that init succeeds"
+         (is (nil? (provisioning #(driver/init-workspace-isolation! :postgres database workspace))))
+         (is (role-exists? spec user)))
+       (testing "after a destroy, the same workspace inits again"
+         (provisioning #(driver/destroy-workspace-isolation! :postgres database workspace))
+         (is (nil? (provisioning #(driver/init-workspace-isolation! :postgres database workspace))))
+         (is (role-exists? spec user)))
+       (provisioning #(driver/destroy-workspace-isolation! :postgres database workspace))))))
+
 (deftest concurrent-init-test
   (do-with-warehouse!
    (fn [spec database]
@@ -220,8 +307,10 @@
                                       (ex-data e))))))
                _         (.countDown latch)
                results   (mapv #(deref % 60000 :timed-out) inits)]
+           ;; the loser's error names the schema when it lost the race on CREATE SCHEMA, not when it saw the role
            (is (= #{:created {:status-code 409, :workspace/cleanup? false, :user (-> workspace :database_details :user)}}
-                  (set results)))
+                  (set (map #(cond-> % (map? %) (dissoc :schema)) results))))
+           (is (every? #{(:schema workspace)} (keep :schema results)))
            (provisioning #(driver/destroy-workspace-isolation! :postgres database workspace))))))))
 
 (deftest init-keeps-the-password-out-of-statements-test
@@ -599,11 +688,16 @@
      (let [workspace (new-workspace! spec database 2205)
            bad       "workspace_isolation_bad?name"]
        (tx/drop-if-exists-and-create-db! :postgres bad)
-       (mt/with-dynamic-fn-redefs [postgres/connectable-databases (constantly [db-name bad])]
-         (testing "a database whose name the connection guard refuses is listed as unverifiable"
-           (let [e (is (thrown? clojure.lang.ExceptionInfo
-                                (provisioning #(driver/init-workspace-isolation! :postgres database workspace))))]
-             (is (= {:status-code 412, :workspace/cleanup? false, :databases [], :schemas [], :unverifiable [bad]} (ex-data e))))))))))
+       (try
+         (mt/with-dynamic-fn-redefs [postgres/connectable-databases (constantly [db-name bad])]
+           (testing "a database whose name the connection guard refuses is listed as unverifiable"
+             (let [e (is (thrown? clojure.lang.ExceptionInfo
+                                  (provisioning #(driver/init-workspace-isolation! :postgres database workspace))))]
+               (is (= {:status-code 412, :workspace/cleanup? false, :databases [], :schemas [], :unverifiable [bad]}
+                      (ex-data e))))))
+         ;; while it exists, every workspace create on this server answers 412
+         (finally
+           (jdbc/execute! spec [(str "DROP DATABASE IF EXISTS \"" bad "\"")] {:transaction? false})))))))
 
 (deftest connectable-databases-test
   (do-with-warehouse!
@@ -739,6 +833,53 @@
          (is (nil? (provisioning #(driver/destroy-workspace-isolation! :postgres database workspace))))
          (is (not (role-exists? spec user)))
          (is (nil? (schema-owner spec (:schema workspace)))))))))
+
+(deftest grant-covers-tables-the-input-owner-creates-later-test
+  ;; MBCWS-60: an input schema gains tables after the grant, created by the role that owns its tables, which is not
+  ;; the admin login. Default privileges apply only to tables their FOR ROLE creates, the current role when omitted.
+  (do-with-warehouse!
+   (fn [spec database]
+     (let [workspace (new-workspace! spec database 2115)
+           user      (-> workspace :database_details :user)]
+       (provisioned! database workspace)
+       (exec! spec [(str "SET ROLE mb_ws_test_etl; CREATE TABLE sales.refunds (id int); "
+                         "INSERT INTO sales.refunds VALUES (1); RESET ROLE")])
+       (testing "the workspace user reads a table the input owner created after the grant"
+         (is (= [{:count 1}] (as-workspace-user workspace "SELECT count(*) FROM sales.refunds"))))
+       (testing "destroy still revokes every default privilege and drops the user"
+         (is (nil? (provisioning #(driver/destroy-workspace-isolation! :postgres database workspace))))
+         (is (not (role-exists? spec user))))))))
+
+(deftest grant-refuses-a-membership-that-does-not-inherit-test
+  ;; From Postgres 16 a membership may not inherit. `pg_has_role(.., 'MEMBER')` is true for it, but `ALTER DEFAULT
+  ;; PRIVILEGES FOR ROLE` needs the role's privileges, so grant must refuse it before any change. The login holds its
+  ;; grant options directly, so the grant-option preconditions pass without the owner's privileges.
+  (do-with-warehouse!
+   (fn [spec database]
+     (when (<= 160000 (server-version spec))
+       (let [workspace (new-workspace! spec database 2116)
+             user      (-> workspace :database_details :user)
+             login     (:user admin-login)]
+         (provisioning #(driver/init-workspace-isolation! :postgres database workspace))
+         (exec! spec [(format "GRANT USAGE ON SCHEMA sales TO %s WITH GRANT OPTION" login)
+                      (format "GRANT SELECT ON ALL TABLES IN SCHEMA sales TO %s WITH GRANT OPTION" login)
+                      (format "REVOKE mb_ws_test_etl FROM %s" login)
+                      (format "GRANT mb_ws_test_etl TO %s WITH INHERIT FALSE" login)])
+         (try
+           (testing "grant throws a 412 naming the owner and a GRANT that inherits, before any change"
+             (let [e (is (thrown? clojure.lang.ExceptionInfo
+                                  (provisioning #(driver/grant-workspace-read-access! :postgres database workspace
+                                                                                      ["sales"]))))]
+               (is (= {:status-code 412, :schema "sales", :owners ["mb_ws_test_etl"]} (ex-data e)))
+               (is (str/includes? (ex-message e)
+                                  (format "`GRANT \"mb_ws_test_etl\" TO \"%s\" WITH INHERIT TRUE;`" login))))
+             (is (= [{:kind "schema", :name (:schema workspace)}] (distinct (grants-to spec user)))))
+           (testing "the GRANT the error names lets grant succeed"
+             (exec! spec [(format "GRANT mb_ws_test_etl TO %s WITH INHERIT TRUE" login)])
+             (is (nil? (provisioning #(driver/grant-workspace-read-access! :postgres database workspace ["sales"])))))
+           (finally
+             (exec! spec [(format "GRANT mb_ws_test_etl TO %s WITH INHERIT TRUE" login)])
+             (provisioning #(driver/destroy-workspace-isolation! :postgres database workspace)))))))))
 
 (deftest destroy-retries-the-lock-out-after-a-lock-timeout-test
   (do-with-warehouse!
@@ -898,3 +1039,113 @@
              (is (str/includes? (ex-message e) "created before Postgres 15"))
              (is (not (role-exists? spec (-> workspace :database_details :user)))))))
        (jdbc/execute! spec [(str "DROP DATABASE " pre15)] {:transaction? false})))))
+
+(defn- default-acl-schemas
+  "The schemas with a default privilege that names `role` as grantee."
+  [spec role]
+  (map :name (jdbc/query spec [(str "SELECT n.nspname AS name FROM pg_default_acl d "
+                                    "JOIN pg_namespace n ON n.oid = d.defaclnamespace, aclexplode(d.defaclacl) a "
+                                    "WHERE a.grantee = (SELECT oid FROM pg_roles WHERE rolname = ?)")
+                               role])))
+
+(deftest revoke-takes-back-what-grant-gave-test
+  (do-with-warehouse!
+   (fn [spec database]
+     (let [workspace (new-workspace! spec database 2120)
+           user      (-> workspace :database_details :user)
+           revoke!   #(provisioning (fn [] (driver/revoke-workspace-read-access! :postgres database workspace ["sales"])))]
+       (provisioned! database workspace)
+       (try
+         (testing "premise: grant gave a default privilege for the owner's future tables in sales"
+           (is (some #{"sales"} (default-acl-schemas spec user))))
+         (testing "revoke leaves the user no grant and no default privilege outside its output schema"
+           (is (nil? (revoke!)))
+           (is (= [{:kind "schema", :name (:schema workspace)}] (distinct (grants-to spec user))))
+           (is (not-any? #{"sales"} (default-acl-schemas spec user)))
+           (is (str/includes? (as-workspace-user workspace "SELECT count(*) FROM sales.orders") "permission denied")))
+         (testing "a table the input owner creates after the revoke is not readable"
+           (exec! spec ["SET ROLE mb_ws_test_etl; CREATE TABLE sales.after_revoke (id int); RESET ROLE"])
+           (is (str/includes? (as-workspace-user workspace "SELECT count(*) FROM sales.after_revoke")
+                              "permission denied")))
+         (testing "the user still writes its output schema"
+           (is (= [0] (as-workspace-user workspace (format "CREATE TABLE \"%s\".t (id int)" (:schema workspace))))))
+         (testing "a second revoke changes nothing"
+           (is (nil? (revoke!))))
+         (finally
+           (provisioning #(driver/destroy-workspace-isolation! :postgres database workspace))))))))
+
+(deftest revoke-refuses-and-rolls-back-when-another-role-granted-test
+  ;; the superuser grants as `noselect`'s owner, a role the admin login is not a member of, so the admin login's
+  ;; REVOKE only warns and the grants survive
+  (do-with-warehouse!
+   (fn [spec database]
+     (let [workspace (new-workspace! spec database 2121)
+           user      (-> workspace :database_details :user)
+           others    [(format "USAGE ON SCHEMA noselect TO \"%s\"" user)
+                      (format "SELECT ON noselect.other TO \"%s\"" user)]]
+       (provisioned! database workspace)
+       (exec! spec (map #(str "GRANT " %) others))
+       (try
+         (testing "revoke throws a 412 naming each statement the other role must run"
+           (let [e (is (thrown? clojure.lang.ExceptionInfo
+                                (provisioning #(driver/revoke-workspace-read-access! :postgres database workspace
+                                                                                     ["sales" "noselect"]))))]
+             (is (= {:status-code 412, :user user} (ex-data e)))
+             (is (str/includes? (ex-message e) (format "REVOKE SELECT ON TABLE \"noselect\".\"other\" FROM \"%s\"" user)))
+             (is (str/includes? (ex-message e) (format "REVOKE USAGE ON SCHEMA \"noselect\" FROM \"%s\"" user)))))
+         (testing "and rolls back the whole revoke: sales is still readable"
+           (is (= [{:count 2}] (as-workspace-user workspace "SELECT count(*) FROM sales.orders"))))
+         (finally
+           (exec! spec (map #(str/replace (str "REVOKE " %) " TO " " FROM ") others))
+           (provisioning #(driver/destroy-workspace-isolation! :postgres database workspace))))))))
+
+(defn- column-grants-to [spec role]
+  (jdbc/query spec [(str "SELECT c.relname AS object, att.attname AS column, pg_get_userbyid(a.grantor) AS grantor "
+                         "FROM pg_attribute att JOIN pg_class c ON c.oid = att.attrelid, aclexplode(att.attacl) a "
+                         "WHERE a.grantee = (SELECT oid FROM pg_roles WHERE rolname = ?)")
+                    role]))
+
+(deftest revoke-takes-back-a-column-grant-test
+  ;; the input owner takes back the user's table-level SELECT on one table and grants one of its columns instead. The
+  ;; user then holds no table-level grant there, so only the column REVOKE can take that grant; the admin login acts as
+  ;; the owner, whose role it is a member of.
+  (do-with-warehouse!
+   (fn [spec database]
+     (let [workspace (new-workspace! spec database 2122)
+           user      (-> workspace :database_details :user)]
+       (provisioned! database workspace)
+       (exec! spec [(format (str "SET ROLE mb_ws_test_etl; REVOKE SELECT ON sales.orders FROM \"%1$s\"; "
+                                 "GRANT SELECT (id) ON sales.orders TO \"%1$s\"; RESET ROLE")
+                            user)])
+       (try
+         (is (= [{:object "orders", :column "id", :grantor "mb_ws_test_etl"}] (column-grants-to spec user)) "premise")
+         (is (nil? (provisioning #(driver/revoke-workspace-read-access! :postgres database workspace ["sales"]))))
+         (is (= [] (column-grants-to spec user)))
+         (is (str/includes? (as-workspace-user workspace "SELECT id FROM sales.orders") "permission denied"))
+         (finally
+           (provisioning #(driver/destroy-workspace-isolation! :postgres database workspace))))))))
+
+(deftest revoke-reports-a-column-grant-another-role-made-test
+  ;; the admin login also holds its grant options directly, so Postgres's best-grantor rule makes it the grantor of
+  ;; each REVOKE, which then cannot reach the column grant the input owner made
+  (do-with-warehouse!
+   (fn [spec database]
+     (let [workspace (new-workspace! spec database 2123)
+           user      (-> workspace :database_details :user)
+           column    (format "SELECT (id) ON sales.orders TO \"%s\"" user)]
+       (exec! spec [(format "GRANT USAGE ON SCHEMA sales TO %s WITH GRANT OPTION" (:user admin-login))
+                    (format "GRANT SELECT ON ALL TABLES IN SCHEMA sales TO %s WITH GRANT OPTION" (:user admin-login))])
+       (provisioned! database workspace)
+       (exec! spec [(str "SET ROLE mb_ws_test_etl; GRANT " column "; RESET ROLE")])
+       (try
+         (testing "revoke throws a 412 naming the column REVOKE, and rolls back"
+           (let [e (is (thrown? clojure.lang.ExceptionInfo
+                                (provisioning #(driver/revoke-workspace-read-access! :postgres database workspace
+                                                                                     ["sales"]))))]
+             (is (= 412 (:status-code (ex-data e))))
+             (is (str/includes? (ex-message e) (format "REVOKE SELECT (\"id\") ON TABLE \"sales\".\"orders\" FROM \"%s\""
+                                                       user))))
+           (is (= [{:count 2}] (as-workspace-user workspace "SELECT count(*) FROM sales.orders"))))
+         (finally
+           (exec! spec [(str "SET ROLE mb_ws_test_etl; REVOKE " (str/replace column " TO " " FROM ") "; RESET ROLE")])
+           (provisioning #(driver/destroy-workspace-isolation! :postgres database workspace))))))))

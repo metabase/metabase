@@ -11,11 +11,12 @@ import {
   createMockTransformTarget,
 } from "metabase-types/api/mocks";
 
+import type { TreeNode } from "./types";
 import {
   buildTreeData,
   getDescendantCollectionIds,
+  getFolderTransforms,
   getIncrementalWarning,
-  getRemoteSyncChangesTarget,
 } from "./utils";
 
 jest.mock("metabase/transforms/utils", () => ({
@@ -38,8 +39,10 @@ const mockTemplateTags = Lib.templateTags as jest.MockedFunction<
 
 describe("buildTreeData", () => {
   it("should return empty array when no collections or transforms", () => {
-    expect(buildTreeData(undefined, undefined)).toEqual([]);
-    expect(buildTreeData([], [])).toEqual([]);
+    expect(
+      buildTreeData(undefined, undefined, { isRemoteSyncEnabled: false }),
+    ).toEqual([]);
+    expect(buildTreeData([], [], { isRemoteSyncEnabled: false })).toEqual([]);
   });
 
   it("should include owner data in transform nodes", () => {
@@ -56,7 +59,9 @@ describe("buildTreeData", () => {
       owner,
     });
 
-    const result = buildTreeData([], [transform]);
+    const result = buildTreeData([], [transform], {
+      isRemoteSyncEnabled: false,
+    });
 
     expect(result).toHaveLength(1);
     expect(result[0].owner).toEqual(owner);
@@ -71,7 +76,9 @@ describe("buildTreeData", () => {
       owner: createMockTransformOwner({ email: "external@example.com" }),
     });
 
-    const result = buildTreeData([], [transform]);
+    const result = buildTreeData([], [transform], {
+      isRemoteSyncEnabled: false,
+    });
 
     expect(result).toHaveLength(1);
     expect(result[0].owner).toMatchObject({ email: "external@example.com" });
@@ -86,7 +93,9 @@ describe("buildTreeData", () => {
       owner_email: undefined,
     });
 
-    const result = buildTreeData([], [transform]);
+    const result = buildTreeData([], [transform], {
+      isRemoteSyncEnabled: false,
+    });
 
     expect(result).toHaveLength(1);
     expect(result[0].owner).toBeUndefined();
@@ -121,7 +130,9 @@ describe("buildTreeData", () => {
       }),
     ];
 
-    const result = buildTreeData([], transforms);
+    const result = buildTreeData([], transforms, {
+      isRemoteSyncEnabled: false,
+    });
 
     expect(result).toHaveLength(3);
     expect(result[0].owner).toEqual(userOwner);
@@ -147,7 +158,9 @@ describe("getDescendantCollectionIds", () => {
       }),
     ];
 
-    const [parentNode] = buildTreeData(collections, []);
+    const [parentNode] = buildTreeData(collections, [], {
+      isRemoteSyncEnabled: false,
+    });
 
     expect(getDescendantCollectionIds(parentNode)).toEqual(new Set([1, 2, 3]));
   });
@@ -160,30 +173,11 @@ describe("getDescendantCollectionIds", () => {
       createMockTransform({ id: 99, name: "T", collection_id: 10 }),
     ];
 
-    const [folderNode] = buildTreeData(collections, transforms);
+    const [folderNode] = buildTreeData(collections, transforms, {
+      isRemoteSyncEnabled: false,
+    });
 
     expect(getDescendantCollectionIds(folderNode)).toEqual(new Set([10]));
-  });
-});
-
-describe("getRemoteSyncChangesTarget", () => {
-  it("targets folder collections and transforms", () => {
-    const collections = [createMockCollection({ id: 1, name: "Folder" })];
-    const transforms = [
-      createMockTransform({ id: 7, name: "Transform", collection_id: 1 }),
-    ];
-
-    const [folderNode] = buildTreeData(collections, transforms);
-    const [transformNode] = folderNode.children ?? [];
-
-    expect(getRemoteSyncChangesTarget(folderNode)).toEqual({
-      type: "collection",
-      id: 1,
-    });
-    expect(getRemoteSyncChangesTarget(transformNode)).toEqual({
-      type: "transform",
-      id: 7,
-    });
   });
 });
 
@@ -313,5 +307,39 @@ describe("getIncrementalWarning", () => {
     expect(
       getIncrementalWarning(transform, getMetadataProvider),
     ).toBeUndefined();
+  });
+});
+
+describe("getFolderTransforms", () => {
+  const folderNode = (id: number, children: TreeNode[] = []): TreeNode => ({
+    id: `collection-${id}`,
+    name: `Folder ${id}`,
+    nodeType: "folder",
+    icon: "folder",
+    collection: createMockCollection({ id, namespace: "transforms" }),
+    children,
+  });
+
+  it("returns the transforms of the folder and its subfolders, by name", () => {
+    const folder = folderNode(1, [folderNode(2)]);
+    const transforms = [
+      createMockTransform({ id: 1, name: "Zebra", collection_id: 1 }),
+      createMockTransform({ id: 2, name: "Nested", collection_id: 2 }),
+      createMockTransform({ id: 3, name: "Elsewhere", collection_id: 3 }),
+      createMockTransform({ id: 4, name: "Root", collection_id: null }),
+      createMockTransform({ id: 5, name: "Apple", collection_id: 1 }),
+    ];
+
+    expect(getFolderTransforms(folder, transforms).map((t) => t.id)).toEqual([
+      5, 2, 1,
+    ]);
+  });
+
+  it("returns an empty list for a folder without transforms", () => {
+    expect(
+      getFolderTransforms(folderNode(1), [
+        createMockTransform({ id: 1, collection_id: 2 }),
+      ]),
+    ).toEqual([]);
   });
 });

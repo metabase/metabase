@@ -3,11 +3,15 @@ import {
   createMockCard,
   createMockCollection,
   createMockRemoteSyncActionData,
+  createMockRemoteSyncActionTestData,
   createMockRemoteSyncCardData,
   createMockRemoteSyncCardTestData,
   createMockRemoteSyncDataAppData,
   createMockRemoteSyncDirtyItem,
   createMockRemoteSyncSegmentData,
+  createMockRemoteSyncSegmentTestData,
+  createMockRemoteSyncTableUserSettingsData,
+  createMockSegment,
   createMockTable,
 } from "metabase-types/api/mocks";
 
@@ -22,6 +26,14 @@ describe("getModelIcon", () => {
   it("shows a card test with the list icon", () => {
     expect(getModelIcon("cardtest")).toBe("list");
   });
+
+  it("shows an action test with the list icon", () => {
+    expect(getModelIcon("actiontest")).toBe("list");
+  });
+
+  it("shows a segment test with the list icon", () => {
+    expect(getModelIcon("segmenttest")).toBe("list");
+  });
 });
 
 describe("getItemUrl", () => {
@@ -31,10 +43,29 @@ describe("getItemUrl", () => {
     ).toBeNull();
   });
 
+  it("does not link an action test, since action tests have no page", () => {
+    expect(
+      getItemUrl(createMockRemoteSyncDirtyItem({ model: "actiontest" })),
+    ).toBeNull();
+  });
+
+  it("does not link a segment test, since segment tests have no page", () => {
+    expect(
+      getItemUrl(createMockRemoteSyncDirtyItem({ model: "segmenttest" })),
+    ).toBeNull();
+  });
+
   it("links table settings to their table in Data Studio", () => {
     expect(
       getItemUrl(
-        createMockRemoteSyncDirtyItem({ id: 5, model: "tableusersettings" }),
+        createMockRemoteSyncDirtyItem({
+          id: 9,
+          model: "tableusersettings",
+          data: createMockRemoteSyncTableUserSettingsData({
+            id: 9,
+            table_id: 5,
+          }),
+        }),
       ),
     ).toBe(Urls.dataStudioTable(5));
   });
@@ -95,6 +126,36 @@ describe("getItemCollections and getItemTable", () => {
 
     expect(getItemCollections(cardTest)).toEqual([sales]);
     expect(getItemTable(cardTest)).toBeNull();
+  });
+
+  it("puts an action test in the collection of its action's model", () => {
+    const sales = createMockCollection({ id: 1, name: "Sales" });
+    const actionTest = createMockRemoteSyncDirtyItem({
+      model: "actiontest",
+      data: createMockRemoteSyncActionTestData({
+        action: createMockRemoteSyncActionData({
+          model_id: 3,
+          model: createMockCard({ id: 3, collection: sales }),
+        }),
+      }),
+    });
+
+    expect(getItemCollections(actionTest)).toEqual([sales]);
+    expect(getItemTable(actionTest)).toBeNull();
+  });
+
+  it("puts a segment test in its segment's table, in the collection the table is published in", () => {
+    const library = createMockCollection({ id: 2, name: "Library" });
+    const table = createMockTable({ id: 5, collection: library });
+    const segmentTest = createMockRemoteSyncDirtyItem({
+      model: "segmenttest",
+      data: createMockRemoteSyncSegmentTestData({
+        segment: createMockSegment({ table }),
+      }),
+    });
+
+    expect(getItemCollections(segmentTest)).toEqual([library]);
+    expect(getItemTable(segmentTest)).toEqual(table);
   });
 
   it("puts a segment in its table, in the collection the table is published in", () => {

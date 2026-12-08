@@ -1,16 +1,17 @@
 (ns metabase.serialization.visualization-settings
   "Export and import of `:visualization_settings`, and of the visualizer settings of DashboardCards, in bulk. Settings
   hold ids in many places: field refs, column settings keyed by JSON field refs, link cards, click behaviors, pivot
-  tables, timelines, and visualizer column mappings."
+  tables, timelines, dynamic goals, and visualizer column mappings."
   (:require
    [medley.core :as m]
    [metabase.lib.core :as lib]
-   [metabase.lib.schema.visualization-settings :as lib.schema.visualization-settings]
+   [metabase.lib.schema.visualization :as lib.schema.visualization]
    [metabase.serialization.mbql :as mbql]
    [metabase.serialization.resolve :as resolve]
    [metabase.util :as u]
    [metabase.util.json :as json]
-   [metabase.util.match :as match]))
+   [metabase.util.match :as match]
+   [metabase.visualization-settings.dynamic-goals :as dynamic-goals]))
 
 (set! *warn-on-reflection* true)
 
@@ -105,18 +106,15 @@
       (m/update-existing-in [:target :dimension] #(mbql/walk-import-refs visit %))))
 
 (defn- walk-export-viz-click-behavior-mappings
-  "The `:parameterMapping` on a `:click_behavior` viz settings is a map of... IDs turned into JSON strings which have
-  been keywordized. Therefore the keys must be converted to strings, parsed, exported, and JSONified. The values are
-  ported by [[walk-export-viz-click-behavior-mapping]]."
+  "The `:parameterMapping` on a `:click_behavior` viz settings is a map of IDs turned into JSON strings, so its keys
+  must be parsed, exported, and JSONified again. The values are ported by [[walk-export-viz-click-behavior-mapping]]."
   [visit mappings]
   (into {}
-        (comp (map (fn [[k v]]
-                     [(u/qualified-name k) v]))
-              (map (fn [[k mapping]]
-                     (if (dimension-param-mapping? mapping)
-                       [(json-export-mbql visit k)
-                        (walk-export-viz-click-behavior-mapping visit mapping)]
-                       [k mapping]))))
+        (map (fn [[k mapping]]
+               (if (dimension-param-mapping? mapping)
+                 [(json-export-mbql visit k)
+                  (walk-export-viz-click-behavior-mapping visit mapping)]
+                 [k mapping])))
         mappings))
 
 (defn- walk-import-viz-click-behavior-mappings
@@ -207,6 +205,27 @@
       (m/update-existing :timeline.excluded_timeline_event_ids
                          #(walk-export-timeline-fks visit % :model/TimelineEvent))))
 
+(defn- update-dynamic-goal-ids
+  "`settings` with each entity goal's `:id` replaced by `(f model id)`, nested visualizer settings included. A goal of
+  an unknown `:type`, or for which `f` returns nil, becomes nil, so an id never outlives the entity it named."
+  [settings f]
+  (dynamic-goals/update-dashcard-goal-values
+   settings
+   (fn [goal-value]
+     (if-let [{:keys [type id]} (dynamic-goals/goal-source goal-value)]
+       (when-let [model (dynamic-goals/goal-entity-models type)]
+         (some->> (f model id) (assoc goal-value :id)))
+       goal-value))))
+
+(defn- walk-export-dynamic-goals
+  "Dynamic goals with their database ids replaced by what `visit` returns. A goal whose entity is gone becomes nil; any
+  other id, like an already exported one, stays as it is."
+  [visit settings]
+  (update-dynamic-goal-ids settings (fn [model id]
+                                      (if (pos-int? id)
+                                        (resolve/found-or-nil #(visit model id))
+                                        id))))
+
 (defn walk-export-visualization-settings
   "The `:visualization_settings` map with its ids replaced by what `visit` returns for their references."
   [visit settings]
@@ -218,6 +237,7 @@
       (walk-export-visualizer-settings visit $)
       (walk-export-pivot-table visit $)
       (walk-export-timeline-events visit $)
+      (walk-export-dynamic-goals visit $)
       (m/update-existing $ :column_settings #(walk-export-column-settings visit %)))))
 
 (defn- walk-import-viz-link-card
@@ -299,6 +319,14 @@
       (m/update-existing :timeline.excluded_timeline_event_ids
                          #(walk-import-timeline-fks visit % :model/TimelineEvent))))
 
+(defn- walk-import-dynamic-goals
+  "Dynamic goals with their entity ids replaced by what `visit` returns. A goal whose id is not an entity id becomes
+  nil, so a source instance's database id can't select an unrelated destination entity."
+  [visit settings]
+  (update-dynamic-goal-ids settings (fn [model id]
+                                      (when (mbql/entity-id? id)
+                                        (visit model id)))))
+
 (defn- walk-import-viz-column-settings
   "Import `:column_settings`, dropping the `nil` that older exports wrote for settings without any."
   [visit settings]
@@ -318,10 +346,11 @@
       (walk-import-visualizer-settings visit $)
       (walk-import-pivot-table visit $)
       (walk-import-timeline-events visit $)
+      (walk-import-dynamic-goals visit $)
       (walk-import-viz-column-settings visit $)
       (cond->> $
         (not (resolve/collecting? visit))
-        (lib/normalize ::lib.schema.visualization-settings/visualization-settings)))))
+        (lib/normalize ::lib.schema.visualization/visualization-settings)))))
 
 (defn export-visualization-settings
   "Each of the `:visualization_settings` of `xs` exported by [[walk-export-visualization-settings]], with the database

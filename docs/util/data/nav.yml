@@ -183,8 +183,10 @@ categories:
 
   - name: "Semantic layer"
     pages:
-      - name: "Overview"
-        url: "data-modeling/start"
+      - name: "Build a semantic layer"
+        url: "data-modeling/guide"
+      - name: "Data studio"
+        url: "data-modeling/data-studio"
       - name: "Transforms"
         pages:
           - name: "Overview"
@@ -324,6 +326,8 @@ categories:
                 url: "embedding/browser-reference"
               - name: "AI chat"
                 url: "embedding/ai-chat"
+              - name: "Data app"
+                url: "embedding/data-app"
           - name: "Filters and parameters"
             url: "embedding/parameters"
           - name: "Parameters reference"
@@ -334,6 +338,8 @@ categories:
             url: "embedding/config-reference"
           - name: "Appearance"
             url: "embedding/appearance"
+          - name: "Appearance reference"
+            url: "embedding/appearance-reference"
           - name: "Custom visualizations"
             url: "embedding/custom-visualizations"
           - name: "Authentication"
@@ -409,6 +415,8 @@ categories:
         pages:
           - name: "Adding and managing databases"
             url: "databases/connecting"
+          - name: "Database feature support"
+            url: "databases/feature-support"
           - name: "Supported databases"
             pages:
               - name: "Athena"
@@ -427,6 +435,8 @@ categories:
                 url: "databases/connections/mariadb"
               - name: "MongoDB"
                 url: "databases/connections/mongodb"
+              - name: "MotherDuck"
+                url: "databases/connections/motherduck"
               - name: "MySQL"
                 url: "databases/connections/mysql"
               - name: "Oracle"

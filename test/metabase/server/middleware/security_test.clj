@@ -1,6 +1,7 @@
 (ns metabase.server.middleware.security-test
   (:require
    [clj-http.client :as http]
+   [clojure.set :as set]
    [clojure.string :as str]
    [clojure.test :refer :all]
    [environ.core :as env]
@@ -198,6 +199,53 @@
   (->> (str/split (get (headers-for-uri uri) "Content-Security-Policy") #"; *")
        (filter #(str/starts-with? % (str directive " ")))
        first))
+
+(def ^:private permission-preview-uri "/embed/permission-preview-content/question/12")
+
+(defn- csp-sources
+  "The sources of the `directive` of the Content-Security-Policy of the signed-in request to `uri`, in order."
+  [uri directive]
+  (vec (rest (str/split (csp-directive-for uri directive) #" "))))
+
+(deftest permission-preview-content-framing-test
+  (testing "the content document is framed by the main origin only"
+    (is (= "frame-ancestors 'self'" (frame-ancestors-for permission-preview-uri)))
+    (is (= "SAMEORIGIN" (get (headers-for-uri permission-preview-uri) "X-Frame-Options"))))
+  (testing "guard: other embed pages keep their open framing"
+    (is (= "frame-ancestors *" (frame-ancestors-for "/embed/dashboard/abc")))
+    (is (nil? (get (headers-for-uri "/embed/dashboard/abc") "X-Frame-Options")))))
+
+(deftest permission-preview-content-frame-src-test
+  (testing "frame-src is master's list without `'self'`, with the isolated-origin entry master adds kept"
+    (mt/with-dynamic-fn-redefs [server.settings/isolated-origin (constantly "https://apps.example.com")]
+      (mt/with-temporary-setting-values [allowed-iframe-hosts "https://www.youtube.com"]
+        (is (= (remove #{"'self'"} (csp-sources "/embed/dashboard/abc" "frame-src"))
+               (csp-sources permission-preview-uri "frame-src")))
+        (is (= ["https://youtube.com" "https://*.youtube.com" "https://www.youtube.com" "https://apps.example.com"]
+               (take-last 4 (csp-sources permission-preview-uri "frame-src")))))))
+  (testing "guard: another page's frame-src keeps `'self'`"
+    (is (some #{"'self'"} (csp-sources "/somepage" "frame-src")))))
+
+(deftest permission-preview-frame-src-leaves-out-this-instance-test
+  (mt/with-temporary-setting-values [site-url "https://mb.example.com"]
+    (doseq [[allowed-hosts instance-entries]
+            [["https://mb.example.com http://mb.example.com https://MB.example.com https://www.youtube.com"
+              #{"https://mb.example.com" "http://mb.example.com" "https://MB.example.com"}]
+             ["* https://www.youtube.com" #{"*"}]
+             ["*.example.com https://www.youtube.com" #{"*.example.com"}]]]
+      (testing (str "with Allowed iframe hosts " (pr-str allowed-hosts))
+        (mt/with-temporary-setting-values [allowed-iframe-hosts allowed-hosts]
+          (mt/with-log-messages-for-level [messages [metabase.server.middleware.security :error]]
+            (let [preview-sources (set (csp-sources permission-preview-uri "frame-src"))
+                  other-sources   (set (csp-sources "/somepage" "frame-src"))]
+              (testing "the preview's frame-src leaves out every entry that matches this instance"
+                (is (= #{} (set/intersection instance-entries preview-sources))))
+              (testing "and keeps the other hosts"
+                (is (contains? preview-sources "https://www.youtube.com")))
+              (testing "guard: another page's frame-src still lists them"
+                (is (set/subset? instance-entries other-sources)))
+              (testing "no entry is logged as an invalid URL"
+                (is (empty? (messages)))))))))))
 
 (deftest data-app-cross-origin-csp-test
   (testing "when MB_ISOLATED_ORIGIN is set, data apps are served from a separate origin"
@@ -810,6 +858,12 @@
                                                       "")]
       (is (= nil (get headers "Access-Control-Allow-Origin"))))))
 
+(deftest workspaces-version-header-exposed-test
+  (testing "X-Metabase-Workspaces-Version is in Access-Control-Expose-Headers, so a cross-origin browser client can read it"
+    (let [headers (mw.security/access-control-headers "https://example.com" "https://example.com")]
+      (is (contains? (set (str/split (get headers "Access-Control-Expose-Headers") #",\s*"))
+                     "X-Metabase-Workspaces-Version")))))
+
 (deftest test-cors-enabled-when-origins-configured-without-embedding-features
   (testing "CORS headers should be sent when origins are configured even if embedding features are disabled"
     (mt/with-temporary-setting-values [enable-embedding-sdk      false
@@ -1200,12 +1254,14 @@
       (is (false? (server.settings/csp-img-enabled))))))
 
 (defn- cache-control-for
-  "Run `response` through [[mw.security/add-security-headers]] for a GET of `uri`."
-  [uri response]
-  (let [handler (mw.security/add-security-headers (fn [_req respond _raise] (respond response)))
-        result  (promise)]
-    (handler {:request-method :get :uri uri} #(deliver result %) #(deliver result %))
-    (get-in @result [:headers "Cache-Control"])))
+  "Run `response` through [[mw.security/add-security-headers]] for a request of `uri`, a GET unless `request-method` says otherwise."
+  ([uri response]
+   (cache-control-for :get uri response))
+  ([request-method uri response]
+   (let [handler (mw.security/add-security-headers (fn [_req respond _raise] (respond response)))
+         result  (promise)]
+     (handler {:request-method request-method :uri uri} #(deliver result %) #(deliver result %))
+     (get-in @result [:headers "Cache-Control"]))))
 
 (deftest far-future-cache-only-for-successful-responses-test
   (testing "a hashed asset that exists is cached for a long time"
@@ -1223,6 +1279,11 @@
   (testing "a missing font is not cached either"
     (is (= "max-age=0, no-cache, must-revalidate, proxy-revalidate"
            (cache-control-for "/app/dist/fonts/Lato/lato-v16-latin-regular.cc2c3b4a.woff2" {:status 404})))))
+
+(deftest hashed-asset-head-request-gets-same-cache-control-as-get-test
+  (doseq [request-method [:get :head]]
+    (is (= "public, max-age=31536000"
+           (cache-control-for request-method "/app/dist/vendor.abc123def456.js" {:status 200 :body "x"})))))
 
 (deftest embedded-data-app-has-content-security-policy-test
   (mt/with-temporary-setting-values [site-url "https://instance.example.com"]

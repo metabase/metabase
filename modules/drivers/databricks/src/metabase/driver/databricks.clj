@@ -81,10 +81,17 @@
 
 (defmethod driver/disallowed-connection-parameters :databricks
   [driver]
-  ;; enable Unity Catalog volume operations, which read and write arbitrary local files. `StagingAllowedLocalPaths` is
-  ;; the older spelling of the same setting, and the client still honors it
   (into ((get-method driver/disallowed-connection-parameters :sql-jdbc) driver)
-        ["VolumeOperationAllowedLocalPaths" "StagingAllowedLocalPaths"]))
+        [;; Lets volume `PUT` and `GET` read and write local files
+         "VolumeOperationAllowedLocalPaths"
+         ;; Older spelling of `VolumeOperationAllowedLocalPaths`, which the client still honors
+         "StagingAllowedLocalPaths"
+         ;; Reads Google credentials from a local file
+         "GoogleCredentialsFile"
+         ;; Reads a private key from a local file
+         "Auth_JWT_Key_File"
+         ;; Writes the driver log to a chosen local directory
+         "LogPath"]))
 
 (defn- catalog-present?
   [jdbc-spec catalog]
@@ -331,6 +338,15 @@
       (not (str/blank? wif-client-id)) (assoc :Identity_Federation_Client_Id wif-client-id)
       expiry-ms                        (assoc :password-expiry-timestamp expiry-ms))))
 
+(defn- use-thrift-client
+  "The `UseThriftClient` value in `additional-options`, or 0."
+  [additional-options]
+  (or (some->> additional-options
+               (re-find #"(?:^|;)UseThriftClient=(\d+)")
+               second
+               parse-long)
+      0))
+
 (defmethod sql-jdbc.conn/connection-details->spec :databricks
   [_driver {:keys [catalog host http-path token client-id oauth-secret log-level additional-options]
             :as details}]
@@ -346,11 +362,7 @@
          :HttpPath       http-path
          :UserAgentEntry (format "Metabase/%s" (:tag driver-api/mb-version-info))
          :UseNativeQuery 1
-         :UseThriftClient (if-let [[_ use-thrift] (and additional-options
-                                                       (re-matches #"UseThriftClient=(.*)"
-                                                                   additional-options))]
-                            (parse-long use-thrift)
-                            0)}]
+         :UseThriftClient (use-thrift-client additional-options)}]
     (merge base-spec
            (when log-level
              {:LogLevel log-level})

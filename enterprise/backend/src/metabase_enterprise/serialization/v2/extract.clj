@@ -6,6 +6,7 @@
   [[dependency-validation/validate-dependencies!]] checks that what they depend on is exported or exists."
   (:require
    [clojure.set :as set]
+   [clojure.string :as str]
    [metabase-enterprise.serialization.db :as serialization.db]
    [metabase-enterprise.serialization.v2.dependency-validation :as dependency-validation]
    [metabase-enterprise.serialization.v2.models :as serdes.models]
@@ -27,24 +28,25 @@
     (not (:no-data-model opts))        (into serdes.models/data-model)
     (not (:no-settings opts))          (conj :model/Setting)
     (not (:no-transforms opts))        (conj :model/Transform :model/TransformTag :model/TransformJob :model/TransformTest
-                                             :model/PythonLibrary)
+                                             :model/PythonLibrary :model/TestSuite :model/TestFixture)
     (not (:no-embedding-themes opts))  (conj :model/EmbeddingTheme)
     (not (:no-custom-viz-plugins opts)) (conj :model/CustomVizPlugin)
     (not (:no-data-apps opts))         (conj :model/DataApp)))
 
 (defn make-targets-of-type
-  "The targets of an export of the `model` entities with `ids`, `model` a model keyword or name."
+  "The targets of an export of the `model` entities with `ids`, `model` a model keyword or name and each id a primary
+  key or an entity id, with or without an `eid:` prefix."
   [model ids]
-  (mapv vector (repeat (keyword "model" (name model))) ids))
+  (mapv vector
+        (repeat (keyword "model" (name model)))
+        (map #(cond-> % (string? %) (str/replace #"^eid:" "")) ids)))
 
 (defn- collection-set-for-user
   "The ids of the Collections an untargeted export takes for the User with `user-id`: every non-personal one, and the
   personal ones of that User, without the analytics Collections. Nil stands for the root collection."
   [user-id]
-  (let [roots (serialization.db/root-collections-for-user user-id)]
-    (-> #{nil}
-        (into (map :id) roots)
-        (into (mapcat collection/descendant-ids) roots))))
+  (conj (serialization.db/collection-subtree-ids (mapv :id (serialization.db/root-collections-for-user user-id)) false)
+        nil))
 
 (defn- missing-target-error
   "Bad-input error for a target that matches no row. `id-kind` names the flavour of id for the message."
@@ -54,18 +56,29 @@
             :model       (name model)
             :id          id}))
 
-(defn- parse-target
-  "The `[model id]` of a target, `model` a model keyword or name and `id` its primary key or entity id, checking that it
-  exists."
-  [[model id]]
-  (let [model (keyword "model" (name model))]
-    (if (string? id)
-      (if-let [pk (serialization.db/entity-pk model id)]
-        [model pk]
-        (throw (missing-target-error model "entity ID" id)))
-      (do (when-not (serialization.db/instance-exists? model id)
-            (throw (missing-target-error model "ID" id)))
-          [model id]))))
+(defn- parse-targets
+  "The `[model id]` of each of `targets`, `model` a model keyword or name and `id` its primary key or entity id,
+  refusing the first target in order that matches no row."
+  [targets]
+  (let [targets (mapv (fn [[model id]] [(keyword "model" (name model)) id]) targets)
+        found   (into {}
+                      (map (fn [[[model entity-id?] ids]]
+                             [[model entity-id?]
+                              (if entity-id?
+                                (serialization.db/entity-id->pk model (vec (distinct ids)))
+                                (serialization.db/existing-pks model (vec (distinct ids))))]))
+                      (u/group-by (fn [[model id]] [model (string? id)])
+                                  second
+                                  (remove (comp nil? second) targets)))]
+    (mapv (fn [[model id]]
+            (if (string? id)
+              (if-let [pk (get-in found [[model true] id])]
+                [model pk]
+                (throw (missing-target-error model "entity ID" id)))
+              (if (contains? (get found [model false]) id)
+                [model id]
+                (throw (missing-target-error model "ID" id)))))
+          targets)))
 
 (defn- analytics-collection-ids
   "The ids of the analytics Collections, which an export leaves out."
@@ -91,7 +104,7 @@
   ones only with `:skip-archived`, and the rows of other models it targets."
   [{:keys [targets user-id skip-archived]}]
   (if (seq targets)
-    (let [by-model (u/group-by first second (map parse-target targets))
+    (let [by-model (u/group-by first second (parse-targets targets))
           roots    (into (vec (remove nil? (get by-model :model/Collection)))
                          (serialization.db/data-app-collection-ids (vec (get by-model :model/DataApp))))]
       {:collection-set (cond-> (serialization.db/collection-subtree-ids roots (boolean skip-archived))
@@ -174,19 +187,42 @@
   [model ids opts]
   (eduction (mapcat #(export-rows model (assoc opts :ids (vec %)))) (partition-all serialization/batch-size ids)))
 
-(defn- export-card-tests
-  "The CardTests of the Cards with `card-ids` that `opts` select, exported a batch of Cards at a time."
-  [card-ids opts]
-  ;; `card-ids` holds targeted Cards before the export's filters, which can leave a Card out; its tests stay out too.
-  (eduction (comp (map #(select/select-ids :model/Card (assoc opts :ids (vec %))))
-                  (filter seq)
-                  (mapcat #(export-rows :model/CardTest (assoc opts :card-ids (vec %)))))
-            (partition-all serialization/batch-size card-ids)))
+(defn- selected-id-batches
+  "The primary keys of the rows of `model` with `ids` that `opts` select, a batch at a time, without empty batches."
+  [model ids opts]
+  (eduction (comp (map #(select/select-ids model (assoc opts :ids (vec %))))
+                  (filter seq))
+            (partition-all serialization/batch-size ids)))
+
+(defn- export-subject-tests
+  "The rows of `test-model` that test the rows of `subject-model` with `subject-ids` that `opts` select, exported a batch
+  of subjects at a time. `ids-key` is the option under which [[select/select-rows]] of `test-model` takes subject ids."
+  [test-model subject-model ids-key subject-ids opts]
+  ;; `subject-ids` holds targeted subjects before the export's filters, which can leave one out; its tests stay out too.
+  (eduction (mapcat #(export-rows test-model (assoc opts ids-key (vec %))))
+            (selected-id-batches subject-model subject-ids opts)))
+
+(defn- used-fixture-ids
+  "The primary keys of the TestFixtures that the saved tests an export takes depend on: the CardTests of the Cards with
+  `card-ids` and the ActionTests of the Actions with `action-ids` that `opts` select, and the SegmentTests that each of
+  `segment-test-opts` selects."
+  [card-ids action-ids segment-test-opts opts]
+  (let [subject-tests (fn [test-model subject-model ids-key subject-ids]
+                        (eduction (mapcat #(select/select-rows test-model (assoc opts ids-key (vec %))))
+                                  (selected-id-batches subject-model subject-ids opts)))
+        segment-tests (eduction (mapcat #(select/select-rows :model/SegmentTest %)) segment-test-opts)]
+    (into #{}
+          (keep (fn [[[model id]]] (when (= :model/TestFixture model) id)))
+          (serialization/export-escapes
+           {:model/CardTest    (subject-tests :model/CardTest :model/Card :card-ids card-ids)
+            :model/ActionTest  (subject-tests :model/ActionTest :model/Action :action-ids action-ids)
+            :model/SegmentTest segment-tests}))))
 
 (defn extract
   "A reducible of the exported entities an export of `opts` takes: the content of the Collections it selects (see
   [[selection]]) with the content it depends on, the published Tables of those Collections with their data model
-  when it has `:targets`, the CardTests of its Cards, and every row of the other models it takes. Reduce it within
+  when it has `:targets`, the CardTests of its Cards and the ActionTests of its Actions, the TestFixtures its tests use,
+  and every row of the other models it takes. Reduce it within
   [[metabase.serialization.core/with-export-transaction]] for a consistent snapshot."
   [{:keys [targets] :as opts}]
   (log/tracef "Extracting with options: %s" (pr-str opts))
@@ -199,11 +235,21 @@
         table-ids  (when (and (seq targets) (seq (:collection-set selected)))
                      (select/select-ids :model/Table (assoc opts :collection-set (:collection-set selected))))
         table-dm   (when (seq table-ids)
-                     (remove models serdes.models/data-model-in-collection))]
+                     (remove models serdes.models/data-model-in-collection))
+        ;; An export that does not take every TestFixture takes those its saved tests use.
+        fixtures   (when-not (contains? models :model/TestFixture)
+                     (used-fixture-ids (get by-model :model/Card)
+                                       (get by-model :model/Action)
+                                       (cond-> []
+                                         (contains? models :model/SegmentTest)  (conj opts)
+                                         (some #{:model/SegmentTest} table-dm) (conj (assoc opts :table-ids table-ids)))
+                                       opts))]
     (when (seq by-model)
       (dependency-validation/validate-dependencies! by-model analytics-card-ids opts))
     (eduction cat
               [(eduction (mapcat (fn [[model ids]] (export-ids model ids opts))) by-model)
                (eduction (mapcat #(export-rows % (assoc opts :table-ids table-ids))) table-dm)
-               (export-card-tests (get by-model :model/Card) opts)
+               (export-subject-tests :model/CardTest :model/Card :card-ids (get by-model :model/Card) opts)
+               (export-subject-tests :model/ActionTest :model/Action :action-ids (get by-model :model/Action) opts)
+               (export-ids :model/TestFixture fixtures opts)
                (eduction (mapcat #(export-rows % opts)) (set/difference models (set serdes.models/content)))])))

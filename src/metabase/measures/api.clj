@@ -3,16 +3,14 @@
   (:require
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
-   [metabase.events.core :as events]
+   [metabase.eid-translation.core :as eid-translation]
    [metabase.lib-be.core :as lib-be]
-   [metabase.lib.core :as lib]
    [metabase.measures.db :as measures.db]
+   [metabase.measures.models.measure :as measure]
    [metabase.measures.schema :as measures.schema]
    [metabase.metrics.core :as metrics]
    [metabase.models.interface :as mi]
-   [metabase.permissions.core :as perms]
    [metabase.util :as u]
-   [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
@@ -24,7 +22,7 @@
    [:id                  ms/PositiveInt]
    [:name                ms/NonBlankString]
    [:table_id            ms/PositiveInt]
-   [:definition          ::measures.schema/definition]
+   [:definition          ::measures.schema/measure.definition]
    [:description         {:optional true} [:maybe :string]]
    [:archived            :boolean]
    [:creator_id          ms/PositiveInt]
@@ -32,48 +30,46 @@
    [:updated_at          :any]
    [:entity_id           {:optional true} [:maybe :string]]
    [:creator             {:optional true} [:maybe :map]]
+   [:table               {:optional true} [:maybe [:map
+                                                   [:id     ms/PositiveInt]
+                                                   [:db_id  ms/PositiveInt]
+                                                   [:schema [:maybe :string]]
+                                                   [:name   :string]]]]
    [:dimensions          {:optional true} [:maybe [:sequential :map]]]
    [:dimension_mappings  {:optional true} [:maybe [:sequential :map]]]
    [:result_column_name  {:optional true} [:maybe :string]]])
 
-(defn- definition-table-id
-  "Derive the source table ID from a normalized measure definition, or throw a 400 if it has none."
-  [normalized-definition]
-  (api/check-400 (when (seq normalized-definition)
-                   (lib/primary-source-table-id normalized-definition))
-                 (tru "Measure definition must specify a source table.")))
+(defn- checked-definition
+  "The normalized `definition`, after checking that it fits a Measure, for every caller of this entry point."
+  [definition]
+  (mu/validate-throw ::measures.schema/measure.definition (lib-be/normalize-query definition)))
 
 (defn create-measure!
-  "Create-check and insert a new Measure whose table is derived from its `definition`; publishes
-  `:event/measure-create` and returns the hydrated Measure. The shared domain create path, so
-  the create-check runs wherever a Measure is authored."
+  "Create-check and insert a new Measure and return the hydrated Measure."
   [{:keys [name description definition], :as body}]
-  ;; The REST endpoint's `::measures.schema/definition` normalizes legacy MBQL on decode, but this
-  ;; is the shared entry point — a non-REST caller (MCP's measure_write) arrives undecoded, and
-  ;; `definition-table-id` requires a normalized definition.
-  (let [definition (lib-be/normalize-query definition)
-        table-id   (definition-table-id definition)]
-    (api/create-check :model/Measure (assoc body :table_id table-id))
-    (let [measure (api/check-500
-                   (measures.db/insert-measure! api/*current-user-id* name description definition))]
-      (events/publish-event! :event/measure-create {:object measure :user-id api/*current-user-id*})
-      (t2/hydrate measure :creator))))
+  (let [definition (checked-definition definition)]
+    (api/create-check :model/Measure (assoc body :definition definition))
+    (-> (first (measure/create-measures! [{:creator_id  api/*current-user-id*
+                                           :name        name
+                                           :description description
+                                           :definition  definition}]))
+        (t2/hydrate :creator))))
 
 (api.macros/defendpoint :post "/" :- ::measure
   "Create a new `Measure`. The Measure's table is derived from its `definition`."
   [_route-params
    _query-params
    body :- [:map {:closed true}
-            [:name        ms/NonBlankString]
-            [:definition  ::measures.schema/definition]
+            [:name        ::measures.schema/measure.name]
+            [:definition  ::measures.schema/measure.definition]
             [:description {:optional true} [:maybe :string]]]]
   (create-measure! body))
 
 (mu/defn- hydrated-measure [id :- ms/PositiveInt
                             include-orphaned? :- :boolean]
   (api/read-check (measures.db/measure id))
-  (metrics/sync-dimensions! :metadata/measure id)
-  (cond-> (-> (t2/hydrate (measures.db/measure id) :creator)
+  (metrics/sync-dimensions! :metadata/measure [id])
+  (cond-> (-> (t2/hydrate (measures.db/measure id) :creator :table)
               metrics/filter-dimensions-for-user)
     (not include-orphaned?) metrics/without-orphaned-dimensions))
 
@@ -87,12 +83,12 @@
     (:dimension_mappings measure) (update :dimension_mappings metrics/->api-dimension-mappings)))
 
 (api.macros/defendpoint :get "/:id" :- ::measure
-  "Fetch `Measure` with ID."
+  "Fetch `Measure` with ID, a numeric id or an entity id."
   [{:keys [id]} :- [:map {:closed true}
-                    [:id ms/PositiveInt]]
+                    [:id ms/IdOrEntityId]]
    {:keys [include-orphaned]} :- [:map {:closed true}
                                   [:include-orphaned {:optional true} [:maybe ms/BooleanValue]]]]
-  (let [measure (hydrated-measure id (boolean include-orphaned))]
+  (let [measure (hydrated-measure (eid-translation/->id-or-404 :model/Measure id) (boolean include-orphaned))]
     (-> measure
         (assoc :result_column_name (metrics/aggregation-column-name (:database (:definition measure)) (:definition measure)))
         with-api-dimensions)))
@@ -100,23 +96,14 @@
 (api.macros/defendpoint :get "/" :- [:sequential ::measure]
   "Fetch *all* `Measures`."
   []
-  (let [measures  (measures.db/unarchived-measures)
-        table-ids (into #{} (keep :table_id) measures)]
-    (perms/prime-table-perms-cache {:db-ids    (when (seq table-ids)
-                                                 (measures.db/table-database-ids table-ids))
-                                    :table-ids table-ids})
-    (->> (t2/hydrate (filterv mi/can-read? measures) :creator :definition_description)
-         (mapv with-api-dimensions))))
+  (->> (t2/hydrate (mi/readable (measures.db/unarchived-measures)) :creator :definition_description)
+       (mapv with-api-dimensions)))
 
 (defn write-check-and-update-measure!
-  "Check whether current user has write permissions, then update Measure with values in `body`. Publishes appropriate
-  event and returns updated/hydrated Measure. The shared domain update path, so the write-check runs
-  wherever a Measure is edited."
+  "Applies `body` to the Measure with `id` after its update check, with `revision_message` as the message of the
+  revision, and returns the hydrated Measure."
   [id {:keys [revision_message], :as body}]
   (let [existing   (api/write-check :model/Measure id)
-        ;; Normalized for the same reason as in `create-measure!` — non-REST callers (MCP's
-        ;; measure_write) arrive undecoded, and both the stored definition and the table-id
-        ;; derivation below need MBQL 5.
         clean-body (cond-> (u/select-keys-when body
                                                :present #{:description}
                                                :non-nil #{:archived :definition :name})
@@ -124,31 +111,24 @@
         new-body   (dissoc clean-body :revision_message)
         changes    (when-not (= new-body existing)
                      new-body)]
-    ;; An updated definition must still specify a source table; if it implicitly moves the Measure to a different
-    ;; table, the write-check above checked the old table, so also make sure the user could create a Measure on the
-    ;; new one.
-    (when-let [new-def (:definition clean-body)]
-      (let [new-table-id (definition-table-id new-def)]
-        (when (not= new-table-id (:table_id existing))
-          (api/create-check :model/Measure {:table_id new-table-id}))))
+    (api/update-check existing new-body)
     (when changes
-      (measures.db/update-measure! id changes))
-    (u/prog1 (hydrated-measure id false)
-      (events/publish-event! :event/measure-update
-                             {:object <> :user-id api/*current-user-id* :revision-message revision_message}))))
+      (measure/update-measures! [(assoc (cond-> changes
+                                          (:definition changes) (update :definition checked-definition)) :id id)] {:context {:revision-message revision_message}}))
+    (hydrated-measure id false)))
 
 (api.macros/defendpoint :put "/:id" :- ::measure
-  "Update a `Measure` with ID."
+  "Update a `Measure` with ID, a numeric id or an entity id."
   [{:keys [id]} :- [:map {:closed true}
-                    [:id ms/PositiveInt]]
+                    [:id ms/IdOrEntityId]]
    _query-params
    body :- [:map {:closed true}
-            [:name                    {:optional true} [:maybe ms/NonBlankString]]
-            [:definition              {:optional true} [:maybe ::measures.schema/definition]]
+            [:name                    {:optional true} [:maybe ::measures.schema/measure.name]]
+            [:definition              {:optional true} [:maybe ::measures.schema/measure.definition]]
             [:revision_message        ms/NonBlankString]
             [:archived                {:optional true} [:maybe :boolean]]
             [:description             {:optional true} [:maybe :string]]]]
-  (with-api-dimensions (write-check-and-update-measure! id body)))
+  (with-api-dimensions (write-check-and-update-measure! (eid-translation/->id-or-404 :model/Measure id) body)))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                       Dimension Value Endpoints                                                |

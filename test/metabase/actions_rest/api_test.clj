@@ -12,7 +12,7 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.permissions.core :as perms]
-   [metabase.permissions.models.data-permissions :as data-perms]
+   [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.test-util :as perms.test-util]
    [metabase.search.core :as search]
    [metabase.test :as mt]
@@ -366,9 +366,9 @@
            (let [created (mt/user-http-request :crowberto :post 200 "action"
                                                (cross-db-native-action model-id model-db-id model-db-id))
                  url     (str "action/" (:id created))]
-             (testing "blanking the query leaves the action on the database it was created against"
-               (is (=? {:database_id model-db-id}
-                       (mt/user-http-request :crowberto :put 200 url {:dataset_query {}}))))
+             (testing "blanking the query is refused and leaves the action on the database it was created against"
+               (is (=? {:specific-errors {:dataset_query some?}}
+                       (mt/user-http-request :crowberto :put 400 url {:dataset_query {}}))))
              (testing "a database_id in the body is dropped"
                (is (=? {:database_id model-db-id}
                        (mt/user-http-request :crowberto :put 200 url {:database_id other-db-id}))))
@@ -636,9 +636,31 @@
             (is (= (mt/id) (t2/select-one-fn :database_id :model/QueryAction :action_id (:id created)))))))))
   (testing "a query action needs a query"
     (mt/with-actions-test-data-and-actions-enabled
-      (is (= "Must provide a dataset_query for query actions"
-             (mt/user-http-request :crowberto :post 400 "action"
-                                   (dissoc (model-less-query-action nil) :dataset_query)))))))
+      (is (=? {:specific-errors {:dataset_query some?}}
+              (mt/user-http-request :crowberto :post 400 "action"
+                                    (dissoc (model-less-query-action nil) :dataset_query))))
+      (testing "that is not empty"
+        (mt/with-model-cleanup [:model/Action]
+          (is (=? {:specific-errors {:dataset_query some?}}
+                  (mt/user-http-request :crowberto :post 400 "action"
+                                        (assoc (model-less-query-action nil) :dataset_query {})))))))))
+
+(deftest query-action-update-needs-real-query-test
+  (testing "PUT /api/action/:id refuses an empty query, takes a native one, and edits an action whose stored query is empty"
+    (mt/with-actions-test-data-and-actions-enabled
+      (mt/with-model-cleanup [:model/Action]
+        (let [{id :id} (mt/user-http-request :crowberto :post 200 "action" (model-less-query-action nil))
+              path     (str "action/" id)]
+          (is (=? {:specific-errors {:dataset_query some?}}
+                  (mt/user-http-request :crowberto :put 400 path {:dataset_query {}})))
+          (is (some? (mt/user-http-request :crowberto :put 200 path
+                                           {:dataset_query {:database (mt/id)
+                                                            :type     "native"
+                                                            :native   {:query "UPDATE categories SET name = 'x' WHERE id = 1"}}})))
+          (t2/query-one {:update (t2/table-name :model/QueryAction) :set {:dataset_query "{}"} :where [:= :action_id id]})
+          (is (some? (mt/user-http-request :crowberto :get 200 path)))
+          (is (=? {:name "Renamed"}
+                  (mt/user-http-request :crowberto :put 200 path {:name "Renamed"}))))))))
 
 (defn- table-query
   "A query of the test Table `table-key`."
@@ -953,53 +975,6 @@
                                             {:visualization_settings {:successMessage "Done"}})))
               (mt/user-http-request :crowberto :put 200 path {:archived true})
               (is (true? (t2/select-one-fn :archived :model/Action :id (:id created)))))))))))
-
-(deftest remap-parameter-keys-test
-  (testing "remap-parameter-keys translates incoming parameter keys to the destination parameter's :id"
-    (let [action {:parameters [{:id "d800e41d-edde-49cb-b63b-2386aba34334"
-                                :slug "id"
-                                :name "ID"}
-                               {:id "58c9e1ca-2f3a-4e57-96d9-2507c21a9a4b"
-                                :slug "discount"
-                                :name "Discount"}]}]
-      (testing "slug-keyed input is remapped to :id"
-        (is (= {"d800e41d-edde-49cb-b63b-2386aba34334" 1
-                "58c9e1ca-2f3a-4e57-96d9-2507c21a9a4b" 0.1}
-               (#'api.action/remap-parameter-keys action
-                                                  {"id" 1 "discount" 0.1}))))
-      (testing "already-:id-keyed input is passed through unchanged"
-        (is (= {"d800e41d-edde-49cb-b63b-2386aba34334" 1
-                "58c9e1ca-2f3a-4e57-96d9-2507c21a9a4b" 0.1}
-               (#'api.action/remap-parameter-keys
-                action
-                {"d800e41d-edde-49cb-b63b-2386aba34334" 1
-                 "58c9e1ca-2f3a-4e57-96d9-2507c21a9a4b" 0.1}))))
-      (testing "display-name keys (`:name`) are NOT accepted — they pass through unchanged"
-        (is (= {"ID" 1 "Discount" 0.1}
-               (#'api.action/remap-parameter-keys action
-                                                  {"ID" 1 "Discount" 0.1}))))
-      (testing "unknown keys pass through unchanged so downstream validation still fires"
-        (is (= {"d800e41d-edde-49cb-b63b-2386aba34334" 1
-                "bogus" 42}
-               (#'api.action/remap-parameter-keys action
-                                                  {"id" 1 "bogus" 42}))))
-      (testing "a mix of :id and :slug keys resolve together"
-        (is (= {"d800e41d-edde-49cb-b63b-2386aba34334" 1
-                "58c9e1ca-2f3a-4e57-96d9-2507c21a9a4b" 0.1}
-               (#'api.action/remap-parameter-keys
-                action
-                {"d800e41d-edde-49cb-b63b-2386aba34334" 1
-                 "discount" 0.1}))))
-      (testing "empty parameters map → empty result"
-        (is (= {}
-               (#'api.action/remap-parameter-keys action {}))))
-      (testing "implicit-action style (no :slug) — :id-keyed input still passes through"
-        (let [implicit-action {:parameters [{:id "name" :name "Name"}
-                                            {:id "email" :name "Email"}]}]
-          (is (= {"name" "Foo" "email" "foo@bar.com"}
-                 (#'api.action/remap-parameter-keys
-                  implicit-action
-                  {"name" "Foo" "email" "foo@bar.com"}))))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                            PUBLIC SHARING ENDPOINTS                                            |
@@ -1333,3 +1308,21 @@
         (is (contains? (:specific-errors (mt/user-http-request :crowberto :post 400 "action"
                                                                {:name "HTTP" :type "http" :model_id model-id}))
                        :type))))))
+
+(deftest action-entity-id-test
+  (mt/with-actions-test-data-and-actions-enabled
+    (mt/with-actions [{:keys [action-id]} unshared-action-opts]
+      (let [entity-id (t2/select-one-fn :entity_id :model/Action :id action-id)]
+        (testing "GET /api/action/:action-id accepts an entity id"
+          (is (=? {:id action-id}
+                  (mt/user-http-request :crowberto :get 200 (str "action/" entity-id)))))
+        (testing "PUT /api/action/:id accepts an entity id"
+          (is (=? {:id action-id :name "Renamed by entity id"}
+                  (mt/user-http-request :crowberto :put 200 (str "action/" entity-id)
+                                        {:name "Renamed by entity id"}))))
+        (testing "an unknown entity id is a 404"
+          (is (= "Not found."
+                 (mt/user-http-request :crowberto :get 404 "action/aaaaaaaaaaaaaaaaaaaaa"))))
+        (testing "DELETE /api/action/:action-id accepts an entity id"
+          (mt/user-http-request :crowberto :delete 204 (str "action/" entity-id))
+          (is (not (t2/exists? :model/Action :id action-id))))))))

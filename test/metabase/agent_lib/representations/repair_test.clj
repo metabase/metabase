@@ -14,6 +14,7 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.test-util :as lib.tu]
+   [metabase.query-processor :as qp]
    [metabase.serialization.protocol :as protocol]
    [metabase.serialization.protocol.mp :as protocol.mp]
    [metabase.test :as mt]
@@ -1186,6 +1187,15 @@
              (get (repair-in-stage {"aggregation" [["count-where" {} input]]}) "aggregation"))
           (pr-str input)))))
 
+(deftest ^:parallel whole-day-repair-returns-an-unchanged-query-test
+  (testing "a query with nothing to repair comes back as the same object"
+    ;; `filters` holds a whole-day comparison this pass would expand if it descended there, and
+    ;; a `default` month bound is widened to a date that leaves the comparison as written.
+    (let [query {"stages" [{"aggregation" [["count-where" {} [">=" {} created-at "2017-01-31"]]
+                                           ["count-where" {} [">=" {} created-at (abs-dt "2025-01" "default")]]]
+                            "filters"     [["=" {} created-at (abs-dt "2017-01-31" "day")]]}]}]
+      (is (identical? query (#'repair/repair-day-and-default-comparisons* query))))))
+
 (deftest ^:parallel between-a-whole-day-and-now-or-a-timestamp-test
   (doseq [unit ["day" "default"]
           [end end'] [[["now" {}] ["now" {}]]
@@ -2322,9 +2332,6 @@
                    (select-by-pks [_ _ _ _] (throw (ex-info "boom" {})))
                    (select-by-refs [_ _ _ _] (throw (ex-info "unexpected store call" {})))
                    (select-by-parent-pks [_ _ _ _] (throw (ex-info "unexpected store call" {})))
-                   (insert-rows! [_ _ _] (throw (ex-info "unexpected store call" {})))
-                   (update-row! [_ _ _ _] (throw (ex-info "unexpected store call" {})))
-                   (delete-rows! [_ _ _] (throw (ex-info "unexpected store call" {})))
                    (transact [_ _ f] (f)))
         clause   ["field" {} ["DB" "PUBLIC" "PRODUCTS" "CATEGORY"]]
         run      (fn [strict?]
@@ -4392,7 +4399,7 @@
             m (message q)]
         (is (= [#{:plain? :other-table?}] (advice-flags q)))
         (is (str/includes? m "drop `join-alias`"))
-        (is (str/includes? m "set both `source-field`"))
+        (is (str/includes? m "replace `join-alias` with both `source-field`"))
         (is (not-any? #(str/includes? m %) ["display label" "grouped join" "add a join"]))))
     (testing "a ref to another table in a plain table join's own fields is told to join that table"
       (let [q (plain-join-fields people-id)
@@ -4411,7 +4418,33 @@
                                     "filters" [["not-null" {} (join-ref "First" "nope")]
                                                ["not-null" {} (join-ref "Plain" people-id)]]}))]
         (is (= [#{:named?} #{:plain? :other-table?}] (advice-flags q)))
-        (is (every? #(str/includes? (message q) %) ["display label" "grouped join" "set both `source-field`"]))))))
+        (is (every? #(str/includes? (message q) %) ["display label" "grouped join" "replace `join-alias` with both `source-field`"]))))))
+
+(deftest ^:parallel join-alias-advice-shape-runs-test
+  (testing "the ref the join-alias error advises runs, and the same ref keeping `join-alias` does not compile"
+    (let [mp     (lib-be/application-database-metadata-provider (mt/id))
+          run    (fn [opts]
+                   (mt/rows
+                    (qp/process-query
+                     (lib/query mp {:lib/type :mbql/query
+                                    :database (mt/id)
+                                    :stages   [{:lib/type     :mbql.stage/mbql
+                                                :source-table (mt/id :orders)
+                                                :joins        [{:lib/type   :mbql/join
+                                                                :alias      "Plain"
+                                                                :stages     [{:lib/type     :mbql.stage/mbql
+                                                                              :source-table (mt/id :orders)}]
+                                                                :conditions [[:= {}
+                                                                              [:field {} (mt/id :orders :id)]
+                                                                              [:field {:join-alias "Plain"} (mt/id :orders :id)]]]
+                                                                :fields     :none}]
+                                                :aggregation  [[:count {}]]
+                                                :breakout     [[:field opts (mt/id :people :source)]]}]}))))
+          via-fk {:source-field (mt/id :orders :user_id)}]
+      (is (= (run via-fk)
+             (run (assoc via-fk :source-field-join-alias "Plain"))))
+      (is (thrown? Exception
+                   (run (assoc via-fk :source-field-join-alias "Plain" :join-alias "Plain")))))))
 
 (deftest ^:parallel join-alias-field-type-idempotent-test
   (let [once (repair* first-order-query)]
@@ -4712,3 +4745,52 @@
                  (first (binning-error! (with-lhs joined (binned (text-users-ref 101))))))))
         (testing "a binned numeric column of the join passes"
           (is (nil? (binning-error! (with-lhs joined (binned (lib/with-join-alias (text-users-ref 201) alias)))))))))))
+
+;;; ============================================================
+;;; `repairs` - the passes that changed the query
+;;; ============================================================
+
+(defn- orders-query
+  "A query on ORDERS that follows the prompt contract, with `filter-clause` as its one filter."
+  [filter-clause]
+  {"lib/type" "mbql/query"
+   "stages"   [{"lib/type"     "mbql.stage/mbql"
+                "source-table" ["Sample" "PUBLIC" "ORDERS"]
+                "filters"      [filter-clause]}]})
+
+(deftest ^:parallel repairs-test
+  (let [field ["field" {} ["Sample" "PUBLIC" "ORDERS" "ID"]]]
+    (testing "a pass that changed the query is named, without the `*` of its function"
+      (is (= ["rewrite-operator-name-aliases"]
+             (repair/repairs (repair/repair trivial-mp (orders-query ["gte" {} field 10]))))))
+    (testing "the names are sorted, and each pass is named once"
+      (is (= ["ensure-clause-options" "rewrite-operator-name-aliases" "swap-between-bounds"]
+             (repair/repairs (repair/repair trivial-mp (orders-query ["or" {}
+                                                                      ["gte" {} field 10]
+                                                                      ["lte" {} field 20]
+                                                                      ["between" field 20 10]]))))))
+    (testing "a query that follows the prompt contract has no repairs"
+      (is (= []
+             (repair/repairs (repair/repair trivial-mp (orders-query [">=" {} field 10]))))))
+    (testing "a structural pass is not reported, though it changed the query"
+      (let [query    (orders-query [">=" {} field 10])
+            repaired (repair/repair trivial-mp query)]
+        (is (not (contains? query "database")))
+        (is (= "Sample" (get repaired "database")))
+        (is (= [] (repair/repairs repaired)))))
+    (testing "a second run on a repaired query has no repairs"
+      (let [repaired (repair/repair trivial-mp (orders-query ["gte" {} field 10]))]
+        (is (= [] (repair/repairs (repair/repair trivial-mp repaired))))))
+    (testing "a value that did not come from `repair` has none"
+      (is (nil? (repair/repairs (orders-query [">=" {} field 10])))))
+    (testing "the recording does not change the returned query or its stage indexes"
+      (let [repaired (repair/repair trivial-mp (orders-query ["gte" {} field 10]))]
+        (is (= (assoc (orders-query [">=" {} field 10]) "database" "Sample")
+               repaired))
+        (is (some? (:metabase.agent-lib.representations/original-stage-indexes (meta repaired))))))))
+
+(deftest ^:parallel structural-passes-are-pass-functions-test
+  (testing "each structural pass names a pass function, so a rename cannot leave a dead name in the set"
+    (doseq [pass-name @#'repair/structural-passes]
+      (is (some? (ns-resolve 'metabase.agent-lib.representations.repair (symbol (str pass-name "*"))))
+          pass-name))))

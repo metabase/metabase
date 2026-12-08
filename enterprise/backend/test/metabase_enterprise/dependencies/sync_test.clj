@@ -3,8 +3,10 @@
    [clojure.java.jdbc :as jdbc]
    [clojure.test :refer [deftest is testing]]
    [metabase-enterprise.dependencies.analysis-finding :as deps.analysis-finding]
+   [metabase-enterprise.dependencies.models.analysis-finding :as models.analysis-finding]
    [metabase-enterprise.dependencies.models.analysis-finding-error :as deps.analysis-finding-error]
    [metabase-enterprise.dependencies.test-util :as deps.test]
+   [metabase.events.core :as events]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -47,7 +49,9 @@
             ;; NOTE: The metadata provider caches must be small here - if the cache spans a sync it will see
             ;; old values after the sync!
             (lib-be/with-metadata-provider-cache
-              (deps.analysis-finding/upsert-analysis! (t2/select-one :model/Card :id card-id)))
+              (models.analysis-finding/upsert-analyses!
+               :card {card-id (:analysis (deps.analysis-finding/analyze-entity
+                                          (t2/select-one :model/Card :id card-id)))}))
             (testing "Initial analysis succeeds"
               (is (true? (t2/select-one-fn :result :model/AnalysisFinding
                                            :entity_type :card :entity_id card-id)))
@@ -72,6 +76,53 @@
         (is (some #(= :missing-column (:error_type %))
                   (deps.analysis-finding-error/errors-for-entity :card card-id)))
         (is (not (deps.test/analysis-finding-pending? :card card-id)))))))
+
+(defn- assert-broken-by-table!
+  "Run the dependency jobs, then assert that the Card with `card-id` is broken by the missing Table with `table-id`,
+  as the broken dependencies lists show it."
+  [card-id table-id]
+  (is (pending? card-id))
+  (deps.test/synchronously-run-dependency-job!)
+  (deps.test/run-analysis-finding-job!)
+  (is (contains? (into #{}
+                       (map (juxt :error_type :source_entity_type :source_entity_id))
+                       (deps.analysis-finding-error/errors-for-entity :card card-id))
+                 [:missing-table :table table-id]))
+  (is (contains? (into #{}
+                       (map :id)
+                       (:data (mt/user-http-request :crowberto :get 200 "ee/dependencies/graph/breaking" :types "table")))
+                 table-id))
+  (is (contains? (into #{}
+                       (map :id)
+                       (mt/user-http-request :crowberto :get 200 "ee/dependencies/graph/broken" :id table-id :type "table"))
+                 card-id)))
+
+(deftest ^:synchronized sync-removed-table-breaks-cards-on-it-test
+  (testing "when sync deactivates a table dropped from the warehouse, the cards on it are broken by the table"
+    (with-syncable-db!
+      (fn [{:keys [card-id table-id]}]
+        (jdbc/execute! one-off-dbs/*conn* ["DROP TABLE \"test_table\";"])
+        (sync/sync-database! (mt/id))
+        (is (false? (t2/select-one-fn :active :model/Table :id table-id)))
+        (assert-broken-by-table! card-id table-id)))))
+
+(deftest ^:synchronized deleted-transform-table-breaks-cards-on-it-test
+  (testing "deleting a transform and its output table breaks the cards on the table (#71196)"
+    (with-syncable-db!
+      (fn [{:keys [card-id table-id]}]
+        (mt/with-additional-premium-features #{:transforms-basic}
+          (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+            (mt/with-temp [:model/Transform {transform-id :id} {:target          {:type     "table"
+                                                                                  :schema   "PUBLIC"
+                                                                                  :name     "test_table"
+                                                                                  :database (mt/id)}
+                                                                :target_table_id table-id}]
+              (events/publish-event! :event/transform-run-complete {:object {:transform-id transform-id
+                                                                             :table-id     table-id}})
+              (mt/user-http-request :crowberto :delete 204 (format "transform/%d/table" transform-id))
+              (mt/user-http-request :crowberto :delete 204 (format "transform/%d" transform-id))
+              (is (false? (t2/select-one-fn :active :model/Table :id table-id)))
+              (assert-broken-by-table! card-id table-id))))))))
 
 (deftest ^:synchronized scheduled-metadata-sync-triggers-reanalysis-test
   (testing "the metadata sync the scheduled sync task runs has the cards on a table it changes processed"

@@ -16,7 +16,6 @@
    [metabase.agent-lib.representations.resolve :as repr.resolve]
    [metabase.api.common :as api]
    [metabase.lib-be.core :as lib-be]
-   [metabase.lib.convert :as lib.convert]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
@@ -51,6 +50,7 @@
    [metabase.util.json :as json]
    [metabase.util.log.capture :as log.capture]
    [metabase.util.malli.registry :as mr]
+   [metabase.util.match :as match]
    [toucan2.core :as t2])
   (:import
    (java.sql SQLException)))
@@ -260,7 +260,7 @@
                    :model/Field    _          {:name "kind" :table_id (:id events) :base_type :type/Text}
                    :model/Table    _          {:name "items" :schema nil :db_id (:id db)}
                    :model/Table    _          {:name "items" :schema "clean" :db_id (:id db)}
-                   :model/Table    _          {:name "secrets" :schema "raw" :db_id (:id db) :visibility_type :hidden}]
+                   :model/Table    _          {:name "secrets" :schema "raw" :db_id (:id db) :data_layer :hidden}]
       (let [db-name   (:name db)
             construct (fn [source-table & [breakout-field]]
                         (try
@@ -572,9 +572,9 @@
 (deftest llm-orders-by-inline-aggregation-reproducer-test
   (testing (str "Reproducer: when the LLM writes `order-by` by re-stating the aggregation\n"
                 "expression inline (`[desc, {}, [sum, {}, [field, {}, FK]]]`) instead of using\n"
-                "an aggregation reference, the construct call appears to succeed but the\n"
-                "resulting query is unrunnable: the legacy-MBQL form has an inline aggregation\n"
-                "in `:order-by`, which legacy MBQL rejects. Triggered by the natural-language\n"
+                "an aggregation reference, the repair pass rewrites it to one. The inline form\n"
+                "is valid MBQL 5, but legacy MBQL allows only a ref in `:order-by`, so a query\n"
+                "converted to legacy MBQL would fail to load. Triggered by the natural-language\n"
                 "request 'total revenue per product category' - the LLM adds a sort by\n"
                 "revenue desc and writes the order-by inline.")
     (with-mp-and-stubs!
@@ -593,9 +593,8 @@
                                                     ["sum" {}
                                                      ["field" {}
                                                       ["Sample" "PUBLIC" "ORDERS" "TOTAL"]]]]]}]})
-              ;; Today: `execute-representations-query` succeeds quietly here. The crash
-              ;; happens later, when downstream callers (chart re-load, normalize, QP) try to
-              ;; round-trip the query through legacy MBQL.
+              ;; The inline form is valid MBQL 5, so the construct call succeeds either way; what
+              ;; matters is that the repair pass replaced it with an aggregation reference.
               result   (try
                          (construct/execute-representations-query query)
                          (catch clojure.lang.ExceptionInfo e e))]
@@ -605,27 +604,12 @@
                      (when (instance? clojure.lang.ExceptionInfo result)
                        (pr-str {:msg (ex-message result) :data (ex-data result)}))))
             (when-not (instance? clojure.lang.ExceptionInfo result)
-              (let [q          (get-in result [:structured-output :query])
-                    ;; Round-trip through legacy is the gate the production failure hit.
-                    legacy     (lib/->legacy-MBQL q)
-                    rebuilt    (try (lib/query mp legacy)
-                                    (catch clojure.lang.ExceptionInfo e e))]
-                (testing "order-by uses an aggregation reference, not an inline aggregation"
-                  ;; In MBQL 5: `[:aggregation {} \"<uuid>\"]`. Whatever shape we settle on, an
-                  ;; inline `[:sum [:field ...]]` (a stage-aggregation expression) must NOT
-                  ;; appear inside `:order-by`.
-                  (is (not= :sum
-                            (let [first-ord (first (get-in q [:stages 0 :order-by]))
-                                  ;; first-ord is `[:desc {} <inner>]`; `nth ord 2` is the inner clause
-                                  inner     (when (and (vector? first-ord) (>= (count first-ord) 3))
-                                              (nth first-ord 2))]
-                              (when (vector? inner) (first inner))))
-                      "order-by inner clause should be an aggregation ref, not :sum"))
-                (testing "legacy round-trip succeeds (would fail in production with :order-by [:sum ...])"
-                  (is (not (instance? clojure.lang.ExceptionInfo rebuilt))
-                      (str "legacy-roundtrip failed: "
-                           (when (instance? clojure.lang.ExceptionInfo rebuilt)
-                             (ex-message rebuilt)))))))))))))
+              (let [q        (get-in result [:structured-output :query])
+                    agg-uuid (get-in q [:stages 0 :aggregation 0 1 :lib/uuid])]
+                (testing "order-by refers to the stage's aggregation, not an inline copy of it"
+                  (is (string? agg-uuid))
+                  (is (=? [[:desc {} [:aggregation {} agg-uuid]]]
+                          (get-in q [:stages 0 :order-by]))))))))))))
 
 ;;; ============================================================
 ;;; Step-14-follow-up contract: database identity from `stages[0]`
@@ -1743,11 +1727,8 @@
                    "stages"   [{"lib/type"     "mbql.stage/mbql"
                                 "source-table" ["Sample" "PUBLIC" "ORDERS"]
                                 "aggregation"  [["count" {}]]}]})
-              strip-run-specific
-              (fn [query]
-                (walk/postwalk (fn [node]
-                                 (cond-> node (map? node) (dissoc :lib/uuid :lib/metadata)))
-                               query))
+              strip-run-specific #(match/replace-all %
+                                    #'map? (dissoc &match :lib/uuid :lib/metadata))
               v1 (get-in (construct/execute-representations-query q) [:structured-output :query])
               v2 (with-v2-surface
                    (get-in (construct/execute-representations-query q) [:structured-output :query]))]
@@ -1864,14 +1845,8 @@
                                                   -12 "month"]]}]}))
               structured (:structured-output result)
               q          (:query structured)
-              metric-refs (let [acc (volatile! [])]
-                            (walk/postwalk (fn [x]
-                                             (when (and (vector? x)
-                                                        (= :metric (first x)))
-                                               (vswap! acc conj x))
-                                             x)
-                                           (:stages q))
-                            @acc)]
+              metric-refs (match/match-all (:stages q)
+                            [:metric & _] &match)]
           (testing "the tool returns structured output rather than an expression-editor rejection"
             (is (string? (:query-id structured)))
             (is (vector? (:result-columns structured))))
@@ -1925,13 +1900,12 @@
                {:id 301 :name "NAME"        :table-id 30 :base-type :type/Text}]}))
 
 (def ^:private metric-definition
-  "Count of ORDERS with an EXPLICIT (no-FK) join to CAMPAIGNS, as legacy MBQL for storage."
+  "Count of ORDERS with an EXPLICIT (no-FK) join to CAMPAIGNS, for storage."
   (-> (lib/query mp-metric-base (lib.metadata/table mp-metric-base 10))
       (lib/join (lib/join-clause (lib.metadata/table mp-metric-base 30)
                                  [(lib/= (lib.metadata/field mp-metric-base 102)
                                          (lib.metadata/field mp-metric-base 300))]))
-      (lib/aggregate (lib/count))
-      lib.convert/->legacy-MBQL))
+      (lib/aggregate (lib/count))))
 
 (def ^:private mp-metric
   (lib.tu/mock-metadata-provider
@@ -1953,6 +1927,9 @@
                 ;; permission-filtered is covered against real tables in entity-details-test.
                 mi/can-read?                             (constantly true)
                 mi/can-query?                            (constantly true)
+                metabot.db/table                         (fn [id]
+                                                           (-> (t2/instance :model/Table {:id id :can_query true})
+                                                               (vary-meta assoc :can_read true)))
                 entity-details/permission-filter-columns (fn [cols & _] cols)
                 entity-details/verified-review?          (constantly false)]
     (f)))
@@ -2080,11 +2057,11 @@
                             "aggregation"  [["count" {}]]}]})))))
       (is (false? @seen)))))
 
-(defn- legacy-json-wire
+(defn- frontend-json-wire
   "Run the tool on a single-stage ORDERS query carrying `stage-kvs`, returning `[before wire]`.
 
-  `before` is the MBQL 5 query the tool built; `wire` is that query converted to legacy the way
-  `links` does for the `/question#` hash and JSON round-tripped."
+  `before` is the MBQL 5 query the tool built; `wire` is that query as [[links/->frontend-query]]
+  prepares it for the `/question#` hash, JSON round-tripped."
   [stage-kvs]
   (let [result (construct/execute-representations-query
                 (query-data {"lib/type" "mbql/query"
@@ -2093,7 +2070,7 @@
                                                  "source-table" ["Sample" "PUBLIC" "ORDERS"]}
                                                 stage-kvs)]}))
         before (get-in result [:structured-output :query])]
-    [before (-> before links/->legacy-mbql json/encode (json/decode true))]))
+    [before (-> before links/->frontend-query json/encode (json/decode true))]))
 
 (defn- stage-clause-counts
   "Per-stage counts of the clause vectors on a query, for comparing a query with its round-trip."
@@ -2106,13 +2083,15 @@
         (:stages query)))
 
 (defn- assert-survives-json-hop! [[before wire]]
-  ;; `->legacy-mbql` returns the MBQL 5 query unchanged if conversion throws, and a
-  ;; JSON-round-tripped MBQL 5 query passes `lib/query` - so without this the
-  ;; assertion below could hold while proving nothing.
-  (is (= "query" (:type wire))
-      "->legacy-mbql fell back to MBQL 5 instead of converting")
+  ;; [[links/->frontend-query]] returns a query whose normalization throws as it came in, and the
+  ;; query the tool built is MBQL 5 too. Only a query prepared for serialization has no
+  ;; `:lib/metadata`, so that check tells the two apart.
+  (is (= "mbql/query" (:lib/type wire))
+      "->frontend-query did not send the query as MBQL 5")
+  (is (not (contains? wire :lib/metadata))
+      "->frontend-query sent the query as it came in instead of preparing it for serialization")
   ;; `lib/query` silently drops invalid clauses, so reopening alone does not prove survival.
-  (let [after (lib/query mp-temporal (lib.convert/js-legacy-query->mbql5 wire))]
+  (let [after (lib/query mp-temporal (lib/normalize :metabase.lib.schema/query wire))]
     (is (map? after) "did not survive the JSON round-trip")
     (is (= (stage-clause-counts before) (stage-clause-counts after))
         "a clause was silently dropped by the round-trip")
@@ -2135,7 +2114,7 @@
                                          true (conj predicate))))
                                    [["Jan 2026" "2026-01-01" "2026-01-31"]
                                     ["Mar 2026" "2026-03-01" "2026-03-31"]])
-                [before :as hop] (legacy-json-wire
+                [before :as hop] (frontend-json-wire
                                   {"aggregation" aggregations
                                    "breakout" [["field" {} ["Sample" "PUBLIC" "ORDERS" "STATUS"]]]
                                    "order-by" [["desc" {} ["aggregation" {} 0]]]})
@@ -2148,7 +2127,7 @@
 (deftest conditional-date-range-with-column-uuid-test
   (with-temporal-mp-and-stubs!
     (fn []
-      (let [[before :as hop] (legacy-json-wire
+      (let [[before :as hop] (frontend-json-wire
                               {"aggregation"
                                [["count-where" {}
                                  ["between" {}
@@ -2211,14 +2190,10 @@
                 (is (== filtered-distinct conditional-distinct))
                 (is (< (abs (- (double (/ filtered-count total)) (double conditional-share))) 1e-9))))))))))
 
-;; A Metabot-built question reaches the frontend as legacy MBQL inside a base64 `/question#` hash,
-;; so it makes a JSON hop that turns every keyword into a string. Legacy normalization has no
-;; `:decode/normalize` on the temporal-unit enums used by `:absolute-datetime`, `:during` or
-;; `:temporal-extract`, so a query carrying one came back un-normalized and the question page 400'd
-;; on `/api/dataset/query_metadata`. The JSON hop is what makes this reproduce - converting to
-;; legacy alone does not, which is why the plain legacy round-trip gates above never caught it
-;; (BOT-2095).
-(deftest legacy-json-round-trip-temporal-filters-test
+;; A Metabot-built question reaches the frontend as MBQL 5 JSON inside a base64 `/question#` hash,
+;; a hop that turns every keyword into a string. Each temporal clause must normalize back from that
+;; JSON, or the frontend drops it and the question answers something else (BOT-2095).
+(deftest json-round-trip-temporal-filters-test
   (with-temporal-mp-and-stubs!
     (fn []
       (let [created-at ["field" {} ["Sample" "PUBLIC" "ORDERS" "CREATED_AT"]]
@@ -2251,27 +2226,28 @@
                  "temporal-extract with the optional week-mode slot"
                  ["=" {} ["temporal-extract" {} created-at "day-of-week" "iso"] 2]}]
           (testing label
-            (assert-survives-json-hop! (legacy-json-wire {"filters"     [filter-clause]
-                                                          "aggregation" [["count" {}]]}))))
+            (assert-survives-json-hop! (frontend-json-wire {"filters"     [filter-clause]
+                                                            "aggregation" [["count" {}]]}))))
         (testing "a bucketed literal compared to a custom column"
           (assert-survives-json-hop!
-           (legacy-json-wire {"expressions" [["datetime-add" {"lib/expression-name" "Ship Date"} created-at 3 "day"]]
-                              "filters"     [["=" {} ["expression" {} "Ship Date"] (abs-dt "2025-01-01" "month")]]
-                              "aggregation" [["count" {}]]})))
+           (frontend-json-wire {"expressions" [["datetime-add" {"lib/expression-name" "Ship Date"} created-at 3 "day"]]
+                                "filters"     [["=" {} ["expression" {} "Ship Date"] (abs-dt "2025-01-01" "month")]]
+                                "aggregation" [["count" {}]]})))
         (testing "a bucketed literal inside a `case` under `expressions`"
           (assert-survives-json-hop!
-           (legacy-json-wire {"expressions" [["case" {"lib/expression-name" "Jan"}
-                                              [[["=" {} created-at (abs-dt "2025-01-01" "month")] 1]] 0]]
-                              "aggregation" [["count" {}]]})))
+           (frontend-json-wire {"expressions" [["case" {"lib/expression-name" "Jan"}
+                                                [[["=" {} created-at (abs-dt "2025-01-01" "month")] 1]] 0]]
+                                "aggregation" [["count" {}]]})))
         (testing "a post-aggregation filter, which repair moves into a second stage"
           (assert-survives-json-hop!
-           (legacy-json-wire {"aggregation" [["max" {} created-at]]
-                              "breakout"    [["field" {} ["Sample" "PUBLIC" "ORDERS" "USER_ID"]]]
-                              "filters"     [["<" {} ["aggregation" {} 0] (abs-dt "2025-01-01" "month")]]})))))))
+           (frontend-json-wire {"aggregation" [["max" {} created-at]]
+                                "breakout"    [["field" {} ["Sample" "PUBLIC" "ORDERS" "USER_ID"]]]
+                                "filters"     [["<" {} ["aggregation" {} 0] (abs-dt "2025-01-01" "month")]]})))))))
 
-;; A bucketed temporal clause that Pass 2.95 cannot hoist does not survive the `/question#` hash the
-;; frontend opens: 400 in dev, and in production `lib/query`'s cleaner deletes the clause and the
-;; question silently answers something else. Pass 6 turns each into a retryable agent error (BOT-2095).
+;; A bucketed temporal clause that Pass 2.95 cannot hoist reaches the question intact, since the
+;; `/question#` hash carries MBQL 5, but the query engine runs some of them wrong by comparing the
+;; column with the start of the literal's period. Pass 6 turns each into a retryable agent error
+;; (BOT-2095).
 (deftest unencodable-temporal-clause-reaches-the-agent-test
   (with-temporal-mp-and-stubs!
     (fn []
@@ -2626,6 +2602,7 @@
                                     :query    {:source-table (mt/id :products)}}}
                    :model/Card {metric-id :id, metric-eid :entity_id}
                    {:name "Multi-stage card metric" :type :metric
+                    :table_id (mt/id :products)
                     :dataset_query {:database (mt/id)
                                     :type     :query
                                     :query    {:source-query {:source-table (str "card__" question-id)}
@@ -2925,7 +2902,7 @@
     (mt/with-temp [:model/Card {c1-id :id}
                    {:name "C1" :type :question :dataset_query (table-query :orders)}
                    :model/Card {c2-id :id, c2-eid :entity_id}
-                   {:name "C2" :type :question :dataset_query (card-query c1-id)}
+                   {:name "C2" :type :question :table_id (mt/id :orders) :dataset_query (card-query c1-id)}
                    :model/Card {products-metric-eid :entity_id}
                    {:name "Product count" :type :metric
                     :dataset_query (lib/aggregate (table-query :products) (lib/count))}
@@ -2933,7 +2910,7 @@
                    {:name "Order count" :type :metric
                     :dataset_query (lib/aggregate (table-query :orders) (lib/count))}
                    :model/Card {two-stage-id :id, two-stage-eid :entity_id}
-                   {:name "Two-stage count" :type :metric
+                   {:name "Two-stage count" :type :metric :table_id (mt/id :orders)
                     :dataset_query (-> (card-query c1-id) lib/append-stage (lib/aggregate (lib/count)))}]
       (t2/update! :model/Card :id c1-id {:dataset_query (table-query :products)})
       (mt/with-current-user (mt/user->id :crowberto)
@@ -4446,3 +4423,28 @@
               (is (str/includes? msg "The query builder cannot convert text to a number on this database."))
               (is (str/includes? msg "SQL question"))
               (is (= table-field? (str/includes? msg "Table Metadata"))))))))))
+
+(deftest repairs-in-structured-output-test
+  (with-mp-and-stubs!
+    (fn []
+      (let [query (fn [op]
+                    (query-data
+                     {"lib/type" "mbql/query"
+                      "stages"   [{"lib/type"     "mbql.stage/mbql"
+                                   "source-table" ["Sample" "PUBLIC" "ORDERS"]
+                                   "filters"      [[op {} ["field" {} ["Sample" "PUBLIC" "ORDERS" "TOTAL"]] 10]]}]}))]
+        (testing "the pipeline names the repair passes that changed the query"
+          (is (= ["rewrite-operator-name-aliases"]
+                 (get-in (construct/execute-representations-query (query "gte")) [:structured-output :repairs]))))
+        (testing "a query that follows the prompt contract has an empty list, not a missing key"
+          (is (= []
+                 (get-in (construct/execute-representations-query (query ">=")) [:structured-output :repairs]))))
+        (doseq [tool [construct/construct-notebook-query-tool
+                      slackbot-query/slackbot-construct-notebook-query-tool]]
+          (testing (str (type tool))
+            (let [result (tools/handle tool {:query (query "gte") :reasoning "orders above 10"} {})]
+              (testing "the tool result holds the list for the agent_used_tool event"
+                (is (= ["rewrite-operator-name-aliases"]
+                       (get-in result [:structured-output :repairs]))))
+              (testing "the text the model reads does not hold it"
+                (is (not (str/includes? (tools/render-text (:output result)) "rewrite-operator-name-aliases")))))))))))

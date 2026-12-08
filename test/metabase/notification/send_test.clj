@@ -7,7 +7,11 @@
    [metabase.analytics.prometheus-test :as prometheus-test]
    [metabase.channel.core :as channel]
    [metabase.channel.email :as email]
+   [metabase.channel.shared :as channel.shared]
    [metabase.channel.slack :as slack]
+   [metabase.channel.template.handlebars :as handlebars]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.notification.core :as notification]
    [metabase.notification.models :as models.notification]
    [metabase.notification.payload.core :as notification.payload]
@@ -39,18 +43,16 @@
       (mt/with-temp [:model/Channel         chn-1 notification.tu/default-can-connect-channel
                      :model/Channel         chn-2 (assoc notification.tu/default-can-connect-channel :name "Channel 2")
                      :model/ChannelTemplate tmpl  {:channel_type notification.tu/test-channel-type}]
-        (let [n                 (models.notification/create-notification!
-                                 {:payload_type :notification/system-event}
-                                 nil
-                                 [{:channel_type notification.tu/test-channel-type
-                                   :channel_id   (:id chn-1)
-                                   :template_id  (:id tmpl)
-                                   :recipients   [{:type    :notification-recipient/user
-                                                   :user_id (mt/user->id :crowberto)}]}
-                                  {:channel_type notification.tu/test-channel-type
-                                   :channel_id   (:id chn-2)
-                                   :recipients   [{:type    :notification-recipient/user
-                                                   :user_id (mt/user->id :rasta)}]}])
+        (let [[n]                 (models.notification/create-notifications! [{:payload_type :notification/system-event
+                                                                               :handlers [{:channel_type notification.tu/test-channel-type
+                                                                                           :channel_id   (:id chn-1)
+                                                                                           :template_id  (:id tmpl)
+                                                                                           :recipients   [{:type    :notification-recipient/user
+                                                                                                           :user_id (mt/user->id :crowberto)}]}
+                                                                                          {:channel_type notification.tu/test-channel-type
+                                                                                           :channel_id   (:id chn-2)
+                                                                                           :recipients   [{:type    :notification-recipient/user
+                                                                                                           :user_id (mt/user->id :rasta)}]}]}])
               notification-info (assoc n :payload {:event_info  {}
                                                    :event_topic :event/test})
               expected-notification-payload (mt/malli=?
@@ -116,12 +118,10 @@
 (deftest send-notification-record-task-history-test
   (mt/with-temp [:model/Channel chn notification.tu/default-can-connect-channel]
     (notification.tu/with-notification-testing-setup!
-      (let [n (models.notification/create-notification!
-               {:payload_type :notification/testing}
-               nil
-               [{:channel_type notification.tu/test-channel-type
-                 :channel_id   (:id chn)
-                 :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :crowberto)}]}])]
+      (let [[n] (models.notification/create-notifications! [{:payload_type :notification/testing
+                                                             :handlers [{:channel_type notification.tu/test-channel-type
+                                                                         :channel_id   (:id chn)
+                                                                         :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :crowberto)}]}]}])]
         (t2/delete! :model/TaskHistory)
         (#'notification.send/send-notification-sync! n)
         (is (=? [{:task         "notification-send"
@@ -143,12 +143,10 @@
 (deftest notification-send-retrying-test
   (notification.tu/with-notification-testing-setup!
     (mt/with-temp [:model/Channel chn notification.tu/default-can-connect-channel]
-      (let [n (models.notification/create-notification!
-               {:payload_type :notification/testing}
-               nil
-               [{:channel_type notification.tu/test-channel-type
-                 :channel_id   (:id chn)
-                 :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :crowberto)}]}])]
+      (let [[n] (models.notification/create-notifications! [{:payload_type :notification/testing
+                                                             :handlers [{:channel_type notification.tu/test-channel-type
+                                                                         :channel_id   (:id chn)
+                                                                         :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :crowberto)}]}]}])]
         (testing "send-notification! retries on failure"
           (testing "and record exception in task history"
             (let [retry-count (atom 0)
@@ -174,12 +172,10 @@
 (deftest notification-send-skip-retry-still-report-failed-task-history-test
   (notification.tu/with-notification-testing-setup!
     (mt/with-temp [:model/Channel chn notification.tu/default-can-connect-channel]
-      (let [n (models.notification/create-notification!
-               {:payload_type :notification/testing}
-               nil
-               [{:channel_type notification.tu/test-channel-type
-                 :channel_id   (:id chn)
-                 :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :crowberto)}]}])]
+      (let [[n] (models.notification/create-notifications! [{:payload_type :notification/testing
+                                                             :handlers [{:channel_type notification.tu/test-channel-type
+                                                                         :channel_id   (:id chn)
+                                                                         :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :crowberto)}]}]}])]
         (testing (str "if channel/send! throws an exception and should-skip-retry? returns true"
                       "the task history should still be recorded and status is failed")
           (testing "and record exception in task history"
@@ -202,12 +198,10 @@
 (deftest notification-send-inactive-channel-humanized-error-test
   (notification.tu/with-notification-testing-setup!
     (mt/with-temp [:model/Channel chn notification.tu/default-can-connect-channel]
-      (let [n (models.notification/create-notification!
-               {:payload_type :notification/testing}
-               nil
-               [{:channel_type notification.tu/test-channel-type
-                 :channel_id   (:id chn)
-                 :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :crowberto)}]}])]
+      (let [[n] (models.notification/create-notifications! [{:payload_type :notification/testing
+                                                             :handlers [{:channel_type notification.tu/test-channel-type
+                                                                         :channel_id   (:id chn)
+                                                                         :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :crowberto)}]}]}])]
         (testing "sending to a deactivated channel fails with a human-readable error, without retries (#76802)"
           (t2/update! :model/Channel :id (:id chn) {:active false})
           (let [send-count (atom 0)]
@@ -504,12 +498,10 @@
   (mt/with-prometheus-system! [_ system]
     (notification.tu/with-notification-testing-setup!
       (mt/with-temp [:model/Channel ch notification.tu/default-can-connect-channel]
-        (let [n (models.notification/create-notification!
-                 {:payload_type :notification/testing}
-                 nil
-                 [{:channel_type notification.tu/test-channel-type
-                   :channel_id   (:id ch)
-                   :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :crowberto)}]}])
+        (let [[n] (models.notification/create-notifications! [{:payload_type :notification/testing
+                                                               :handlers [{:channel_type notification.tu/test-channel-type
+                                                                           :channel_id   (:id ch)
+                                                                           :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :crowberto)}]}]}])
               original-render @#'channel/render-notification]
           (with-redefs [channel/render-notification (fn [& args]
                                                       (testing "during execution of render-notification, concurrent-tasks metric is updated"
@@ -532,12 +524,10 @@
   (mt/with-prometheus-system! [_ system]
     (notification.tu/with-notification-testing-setup!
       (mt/with-temp [:model/Channel chn notification.tu/default-can-connect-channel]
-        (let [n (models.notification/create-notification!
-                 {:payload_type :notification/testing}
-                 nil
-                 [{:channel_type notification.tu/test-channel-type
-                   :channel_id   (:id chn)
-                   :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :crowberto)}]}])]
+        (let [[n] (models.notification/create-notifications! [{:payload_type :notification/testing
+                                                               :handlers [{:channel_type notification.tu/test-channel-type
+                                                                           :channel_id   (:id chn)
+                                                                           :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :crowberto)}]}]}])]
           (mt/with-dynamic-fn-redefs [notification.payload/notification-payload (fn [& _]
                                                                                   (throw (Exception. "test-exception")))]
             (is (thrown? Exception (#'notification.send/send-notification-sync! n)))
@@ -552,12 +542,10 @@
     (mt/with-prometheus-system! [_ system]
       (notification.tu/with-notification-testing-setup!
         (mt/with-temp [:model/Channel chn notification.tu/default-can-connect-channel]
-          (let [n (models.notification/create-notification!
-                   {:payload_type :notification/testing}
-                   nil
-                   [{:channel_type notification.tu/test-channel-type
-                     :channel_id   (:id chn)
-                     :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :crowberto)}]}])]
+          (let [[n] (models.notification/create-notifications! [{:payload_type :notification/testing
+                                                                 :handlers [{:channel_type notification.tu/test-channel-type
+                                                                             :channel_id   (:id chn)
+                                                                             :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :crowberto)}]}]}])]
             (with-redefs [notification.send/default-retry-config (assoc @#'notification.send/default-retry-config :max-retries 1)
                           channel/send! (fn [& _]
                                           (throw (Exception. "test-channel-exception")))]
@@ -978,3 +966,68 @@
               (is (= ::notification.send/shutdown
                      (dispatch-fn {:id 5 :payload_type :notification/testing :test-value "E"})))
               (is (= 0 (notification.send/queue-size queue))))))))))
+
+(defn- products-by-category-query
+  "The number of products per category, which renders as a bar chart."
+  []
+  (let [mp (mt/metadata-provider)]
+    (-> (lib/query mp (lib.metadata/table mp (mt/id :products)))
+        (lib/aggregate (lib/count))
+        (lib/breakout (lib.metadata/field mp (mt/id :products :category))))))
+
+(deftest alert-email-attachment-files-deleted-after-send-test
+  (testing "the files an alert email attaches exist while it is sent and are deleted once the send is done"
+    (notification.tu/with-card-notification [notification {:card              {:display       :bar
+                                                                               :dataset_query (products-by-category-query)}
+                                                           :notification-card {:send_condition :has_result}
+                                                           :handlers          [@notification.tu/default-email-handler]}]
+      (let [[attempt :as attempts] (notification.tu/do-with-recorded-email-attachments
+                                    (constantly false)
+                                    #(notification/send-notification! notification))]
+        (is (= 1 (count attempts)))
+        (is (= #{"csv" "png"} (notification.tu/attachment-extensions attempt)))
+        (is (every? :exists? attempt))
+        (is (empty? (notification.tu/left-attachment-files attempts)))))))
+
+(deftest retried-email-attachment-files-deleted-after-send-test
+  (doseq [[description fail? attempt-count] [["a retry that succeeds" #(= 1 %) 2]
+                                             ["every attempt failing" (constantly true) 3]]]
+    (testing (format "with %s, each attempt finds the files of the email and they are deleted once the send is done"
+                     description)
+      (notification.tu/with-card-notification [notification {:card              {:dataset_query (products-by-category-query)}
+                                                             :notification-card {:send_condition :has_result}
+                                                             :handlers          [@notification.tu/default-email-handler]}]
+        (let [[hook _state] (rt/retry-analytics-config-hook {:max-retries 2})
+              attempts      (binding [retry/*test-time-config-hook* hook]
+                              (notification.tu/do-with-recorded-email-attachments
+                               fail?
+                               #(try
+                                  (notification/send-notification! notification)
+                                  (catch Exception _))))]
+          (is (= attempt-count (count attempts)))
+          (is (every? #(and (seq %) (every? :exists? %)) attempts))
+          (is (empty? (notification.tu/left-attachment-files attempts))))))))
+
+(deftest email-attachment-files-deleted-when-render-fails-test
+  (testing "the files written before rendering an email fails are deleted once the send is done"
+    (notification.tu/with-card-notification [notification {:card              {:dataset_query (products-by-category-query)}
+                                                           :notification-card {:send_condition :has_result}
+                                                           :handlers          [@notification.tu/default-email-handler]}]
+      (let [dirs     (atom [])
+            rendered (atom [])
+            attempts (mt/with-dynamic-fn-redefs [channel/attachment-dir (fn []
+                                                                          (let [dir (channel.shared/attachment-dir)]
+                                                                            (swap! dirs conj dir)
+                                                                            dir))
+                                                 handlebars/render      (fn [& _]
+                                                                          (swap! rendered conj (mapv #(hash-map :file %) (.listFiles ^java.io.File (peek @dirs))))
+                                                                          (throw (ex-info "Test template failure" {})))]
+                       (notification.tu/do-with-recorded-email-attachments
+                        (constantly false)
+                        #(try
+                           (notification/send-notification! notification)
+                           (catch Exception _))))]
+        (is (empty? attempts))
+        (is (= [#{"csv" "png"}] (map notification.tu/attachment-extensions @rendered)))
+        (is (= 1 (count @dirs)))
+        (is (not-any? #(.exists ^java.io.File %) @dirs))))))

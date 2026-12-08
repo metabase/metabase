@@ -341,6 +341,15 @@
     :minute
     :day))
 
+(defn- absolute-date-filter
+  "Compares `field-clause` to `date` with `compare-fn`, bucketing by minute when `date` includes a time."
+  [compare-fn date field-clause]
+  (let [unit (absolute-date->unit date)]
+    (compare-fn (with-temporal-unit-if-field field-clause unit)
+                (case unit
+                  :day    (->iso-8601-date date)
+                  :minute (->iso-8601-date-time date)))))
+
 (def ^:private absolute-date-string-decoders
   ;; year and month
   [{:parser (regex->parser #"([0-9]{4}-[0-9]{2})" [:date])
@@ -360,11 +369,7 @@
     :range  (fn [{:keys [date]} _]
               {:start date :end date :unit (absolute-date->unit date)})
     :filter (fn [{:keys [date]} field-clause]
-              (let [unit        (absolute-date->unit date)
-                    iso8601str  (case unit
-                                  :day    (->iso-8601-date date)
-                                  :minute (->iso-8601-date-time date))]
-                (lib/= (with-temporal-unit-if-field field-clause unit) iso8601str)))}
+              (absolute-date-filter lib/= date field-clause))}
    ;; day range
    {:parser (regex->parser #"([0-9-T]+)~([0-9-T]+)" [:date-1 :date-2])
     :range  (fn [{:keys [date-1 date-2]} _]
@@ -377,7 +382,7 @@
               {:start date-1, :end date-2 :unit (absolute-date->unit date-1)})
     :filter (fn [{:keys [date-1 date-2]} field-clause]
               (lib/between
-               (with-temporal-unit-if-field field-clause :default)
+               (with-temporal-unit-if-field field-clause :minute)
                (->iso-8601-date-time date-1)
                (->iso-8601-date-time date-2)))}
    ;; before day
@@ -385,13 +390,13 @@
     :range  (fn [{:keys [date]} _]
               {:end date :unit (absolute-date->unit date)})
     :filter (fn [{:keys [date]} field-clause]
-              (lib/< (with-temporal-unit-if-field field-clause :day) (->iso-8601-date date)))}
+              (absolute-date-filter lib/< date field-clause))}
    ;; after day
    {:parser (regex->parser #"([0-9-T:]+)~" [:date])
     :range  (fn [{:keys [date]} _]
               {:start date :unit (absolute-date->unit date)})
     :filter (fn [{:keys [date]} field-clause]
-              (lib/> (with-temporal-unit-if-field field-clause :day) (->iso-8601-date date)))}
+              (absolute-date-filter lib/> date field-clause))}
    ;; exclusions
    {:parser (regex->parser date-exclude-regex [:unit :exclusions])
     :filter (fn [{:keys [unit exclusions]} field-clause]
@@ -592,6 +597,13 @@
                                                                  (date-str->unit-fn (:end range-raw))))
         (maybe-adjust-open-range (date-str->unit-fn ((some-fn :start :end) range-raw)))
         format-date-range)))
+
+(mu/defn date-string-for-type :- :string
+  "Returns `date-string` without its times when `column-type` is date-only, since such a column cannot be bucketed by time."
+  [date-string :- :string
+   column-type :- [:maybe :keyword]]
+  (cond-> date-string
+    (isa? column-type :type/Date) (str/replace #"T[0-9:]+" "")))
 
 (mu/defn date-string->filter :- ::lib.schema.expression/boolean
   "Takes a string description of a *date* (not datetime) range such as 'lastmonth' or '2016-07-15~2016-08-6', or

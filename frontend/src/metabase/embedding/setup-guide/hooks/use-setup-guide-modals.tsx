@@ -1,7 +1,7 @@
 import { useState } from "react";
 
 import { CreateDashboardModal } from "metabase/common/CreateDashboard/CreateDashboardModal";
-import { AddDataModal } from "metabase/nav/containers/MainNavbar/MainNavbarContainer/AddDataModal";
+import { AddDataModal } from "metabase/nav/components/AddDataModal";
 import { PLUGIN_TENANTS } from "metabase/plugins";
 
 import { SetupGuideXrayPickerModal } from "../components/SetupGuideXrayPickerModal";

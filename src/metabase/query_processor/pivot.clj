@@ -22,7 +22,6 @@
    [metabase.lib.schema.expression :as lib.schema.expression]
    [metabase.lib.schema.info :as lib.schema.info]
    [metabase.lib.util :as lib.util]
-   [metabase.models.visualization-settings :as mb.viz]
    [metabase.query-processor :as qp]
    [metabase.query-processor.error-type :as qp.error-type]
    [metabase.query-processor.metadata :as qp.metadata]
@@ -33,6 +32,7 @@
    [metabase.query-processor.middleware.normalize-query :as qp.middleware.normalize]
    [metabase.query-processor.pipeline :as qp.pipeline]
    [metabase.query-processor.pivot.common :as pivot.common]
+   [metabase.query-processor.pivot.metrics :as pivot.metrics]
    [metabase.query-processor.reducible :as qp.reducible]
    [metabase.query-processor.schema :as qp.schema]
    [metabase.query-processor.settings :as qp.settings]
@@ -246,7 +246,7 @@
   "Looks at the `pivot_table.column_split` key in the card's visualization settings and generates `pivot-rows` and
   `pivot-cols` to use for generating subqueries. Supports column name-based settings only."
   [query        :- ::qp.schema/any-query
-   viz-settings :- [:maybe :metabase.lib.schema.visualization-settings/visualization-settings]]
+   viz-settings :- [:maybe :metabase.lib.schema.visualization/visualization-settings]]
   (let [{:keys [rows columns values]} (:pivot_table.column_split viz-settings)
         show-row-totals    (get viz-settings :pivot.show_row_totals true)
         show-column-totals (get viz-settings :pivot.show_column_totals true)
@@ -277,7 +277,7 @@
   "Looks at the `pivot_table.column_sort_order` key in the card's visualization settings and generates a map from the
   column's index to the setting (either ascending or descending)."
   [query        :- ::qp.schema/any-query
-   viz-settings :- [:maybe :metabase.lib.schema.visualization-settings/visualization-settings]]
+   viz-settings :- [:maybe :metabase.lib.schema.visualization/visualization-settings]]
   (let [metadata-provider  (or (:lib/metadata query)
                                (lib-be/application-database-metadata-provider (:database query)))
         query              (lib/query metadata-provider query)
@@ -285,19 +285,16 @@
                                  (comp (filter (some-fn :lib/breakout? #(= (:lib/source %) :source/aggregations)))
                                        (map-indexed (fn [i column] [(:name column) i])))
                                  (lib/returned-columns query))]
-    (-> (or (:column_settings viz-settings)
-            (::mb.viz/column-settings viz-settings))
+    (-> (:column_settings viz-settings)
         (update-keys (fn [k]
-                       (if (string? k)
-                         (-> k json/decode last index-in-breakouts)
-                         (->> k ::mb.viz/column-name index-in-breakouts))))
+                       (-> k json/decode last index-in-breakouts)))
         (update-vals (comp keyword :pivot_table.column_sort_order)))))
 
 (mu/defn- field-ref-pivot-options :- ::pivot-opts
   "Looks at the `pivot_table.column_split` key in the card's visualization settings and generates `pivot-rows` and
   `pivot-cols` to use for generating subqueries. Supports field ref-based settings only."
   [query        :- ::qp.schema/any-query
-   viz-settings :- [:maybe :metabase.lib.schema.visualization-settings/visualization-settings]]
+   viz-settings :- [:maybe :metabase.lib.schema.visualization/visualization-settings]]
   (let [{:keys [rows columns values]} (:pivot_table.column_split viz-settings)
         show-row-totals    (get viz-settings "pivot.show_row_totals" true)
         show-column-totals (get viz-settings "pivot.show_column_totals" true)
@@ -343,7 +340,7 @@
   Field ref-based visualization settings are considered legacy and are not used for new questions. To not break existing
   questions we need to support both old- and new-style settings until they are fully migrated."
   [query        :- ::qp.schema/any-query
-   viz-settings :- [:maybe :metabase.lib.schema.visualization-settings/visualization-settings]]
+   viz-settings :- [:maybe :metabase.lib.schema.visualization/visualization-settings]]
   (when viz-settings
     (let [{:keys [rows columns]} (:pivot_table.column_split viz-settings)]
       (merge
@@ -374,7 +371,7 @@
   against the last stage's breakouts in `query`. Returns nil when there is no `:pivot_table.column_split` or when
   neither rows nor columns resolve."
   [query        :- :metabase.lib.schema/query
-   viz-settings :- [:maybe :metabase.lib.schema.visualization-settings/visualization-settings]]
+   viz-settings :- [:maybe :metabase.lib.schema.visualization/visualization-settings]]
   (when-let [{:keys [rows columns]} (:pivot_table.column_split viz-settings)]
     (let [row-uuids (resolve-refs-to-uuids query rows)
           col-uuids (resolve-refs-to-uuids query columns)]
@@ -391,7 +388,7 @@
   Returns `query` unchanged when the last stage already has `:pivot`, when `viz-settings` is empty, or when no refs
   resolve."
   [query        :- ::lib.schema/query
-   viz-settings :- [:maybe :metabase.lib.schema.visualization-settings/visualization-settings]]
+   viz-settings :- [:maybe :metabase.lib.schema.visualization/visualization-settings]]
   (let [clause (when (and (not (lib.pivot/has-pivot? query))
                           (seq viz-settings))
                  (build-pivot-clause query viz-settings))]
@@ -852,19 +849,26 @@
   "Impl for [[run-pivot-query]]: pick the pivot implementation for `query` and run it through `rff`."
   [query :- ::qp.schema/any-query
    rff   :- ::qp.schema/rff]
-  (let [query             (-> query
-                              qp.middleware.normalize/normalize-preprocessing-middleware
-                              lib/prepare-after-deserialization)
-        db                (query-database query)
-        flows             (pivot-parity-flows query db)
-        single-flow       (first (remove #{:multi-query} flows))
-        use-single-query? (and single-flow (qp.settings/use-native-pivot-tables))
-        primary-flow      (if use-single-query? single-flow :multi-query)
-        primary           (if use-single-query? run-single-query-pivot run-multi-query-pivot)]
-    (binding [qp.pipeline/*pivot?* true]
-      (if (and single-flow (pivot-parity-enabled?))
-        (run-with-parity-check query rff flows primary-flow)
-        (primary query rff)))))
+  (let [{:keys [query flows single-flow primary-flow primary]}
+        (try
+          (let [query             (-> query
+                                      qp.middleware.normalize/normalize-preprocessing-middleware
+                                      lib/prepare-after-deserialization)
+                flows             (pivot-parity-flows query (query-database query))
+                single-flow       (first (remove #{:multi-query} flows))
+                use-single-query? (and single-flow (qp.settings/use-native-pivot-tables))
+                primary-flow      (if use-single-query? single-flow :multi-query)
+                primary           (if use-single-query? run-single-query-pivot run-multi-query-pivot)]
+            {:query query, :flows flows, :single-flow single-flow,
+             :primary-flow primary-flow, :primary primary})
+          (catch Throwable t
+            (pivot.metrics/record-pre-dispatch-failure!)
+            (throw t)))]
+    (pivot.metrics/with-pivot-timing [primary-flow]
+      (binding [qp.pipeline/*pivot?* true]
+        (if (and single-flow (pivot-parity-enabled?))
+          (run-with-parity-check query rff flows primary-flow)
+          (primary query rff))))))
 
 (mu/defn run-pivot-query
   "Run the pivot `query` through `rff`.

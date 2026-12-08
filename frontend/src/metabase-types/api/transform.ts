@@ -272,6 +272,7 @@ export type TransformJob = {
   tag_ids?: TransformTagId[];
   last_run?: TransformRun | null;
   next_run?: { start_time: string } | null;
+  can_execute?: boolean;
 };
 
 export type CreateTransformRequest = {
@@ -295,6 +296,11 @@ export type UpdateTransformRequest = {
   collection_id?: number | null;
   owner_user_id?: UserId | null;
   owner_email?: string | null;
+};
+
+export type DeleteTransformsFolderRequest = {
+  id: CollectionId;
+  "delete-tables"?: boolean;
 };
 
 export type CreateTransformJobRequest = {

@@ -1,0 +1,111 @@
+(ns metabase-enterprise.data-testing.db-test
+  (:require
+   [clojure.string :as str]
+   [clojure.test :refer :all]
+   [java-time.api :as t]
+   [metabase-enterprise.data-testing.db :as data-testing.db]
+   [metabase.test :as mt]
+   [metabase.util :as u]
+   [methodical.core :as methodical]
+   [toucan2.pipeline :as t2.pipeline]))
+
+(deftest ^:synchronized reads-over-partitions-test
+  (let [later #(t/plus (t/instant) (t/minutes %))]
+    (mt/with-temp [:model/Transform     {tf :id}     {}
+                   :model/TransformTest {test1 :id}  {:transform_id tf}
+                   :model/TransformTest {test2 :id}  {:transform_id tf}
+                   :model/TransformTest {test3 :id}  {:transform_id tf}
+                   :model/DataTestRun   _            {:test_id test1 :start_time (later 1)}
+                   :model/DataTestRun   _            {:test_id test2 :start_time (later 2)}
+                   :model/DataTestRun   _            {:test_id test3 :start_time (later 3)}
+                   :model/DataTestRun   _            {:test_id test1 :start_time (later 4)}
+                   :model/DataTestRun   _            {:test_id test3 :start_time (later 5)}
+                   :model/TestSuite     {suite1 :id} {}
+                   :model/TestSuite     {suite2 :id} {}
+                   :model/TestSuite     {suite3 :id} {}]
+      (let [filters {:test-type :transform :test-ids #{test1 test2 test3}}]
+        (testing "a page sorted and limited over partitions"
+          (is (= (mapv :id (data-testing.db/test-runs filters 2 1))
+                 (mapv :id (mt/with-partition-size 2 (data-testing.db/test-runs filters 2 1)))))
+          (is (= 2 (count (mt/with-partition-size 2 (data-testing.db/test-runs filters 2 1))))))
+        (testing "a count summed over partitions"
+          (is (= 5
+                 (data-testing.db/test-run-count filters)
+                 (mt/with-partition-size 2 (data-testing.db/test-run-count filters)))))
+        (testing "the newest run of each test over partitions"
+          (is (= (set (map :id (data-testing.db/latest-test-runs :transform #{test1 test2 test3})))
+                 (set (map :id (mt/with-partition-size 2 (data-testing.db/latest-test-runs :transform #{test1 test2 test3})))))))
+        (testing "rows locked in id order over partitions"
+          (is (= (sort [suite1 suite2 suite3])
+                 (mapv :id (data-testing.db/test-suites-for-update [suite3 suite1 suite2]))
+                 (mapv :id (mt/with-partition-size 2 (data-testing.db/test-suites-for-update [suite3 suite1 suite2]))))))))))
+
+(defn- run-selects
+  "The SQL of each SELECT on DataTestRun that `thunk` runs."
+  [thunk]
+  (let [selects (atom [])]
+    (methodical/add-aux-method-with-unique-key!
+     #'t2.pipeline/transduce-execute-with-connection
+     :around :default
+     (fn [next-method rf conn query-type model query]
+       (when (and (= :model/DataTestRun model)
+                  (sequential? query)
+                  (str/starts-with? (u/upper-case-en (first query)) "SELECT"))
+         (swap! selects conj (first query)))
+       (next-method rf conn query-type model query))
+     ::run-selects)
+    (try
+      (thunk)
+      (finally
+        (methodical/remove-aux-method-with-unique-key!
+         #'t2.pipeline/transduce-execute-with-connection
+         :around :default
+         ::run-selects)))
+    @selects))
+
+(deftest ^:synchronized run-reads-do-not-select-the-result-test
+  (mt/with-temp [:model/Transform     {transform-id :id} {}
+                 :model/TransformTest {test-id :id}      {:transform_id transform-id
+                                                          :created_at   #t "2025-01-01T00:00:00Z"}
+                 :model/DataTestRun   {run-id :id}       {:test_id test-id
+                                                          :status  :error
+                                                          :result  {:message    "The query under test failed to run."
+                                                                    :error-code "transform-test.query-failed"}}]
+    (let [filters {:test-type :transform :test-ids #{test-id}}]
+      (doseq [[description read] {"a page of runs"             #(data-testing.db/test-runs filters 10 0)
+                                  "a page over partitions"     #(mt/with-partition-size 1
+                                                                  (data-testing.db/test-runs
+                                                                   (update filters :test-ids conj Integer/MAX_VALUE)
+                                                                   10 0))
+                                  "the newest run of each test" #(data-testing.db/latest-test-runs :transform #{test-id})
+                                  "one run"                    #(data-testing.db/test-run run-id)
+                                  "detail without the result"  #(data-testing.db/test-run-detail
+                                                                 :transform test-id run-id false)}]
+        (testing description
+          (let [selects (run-selects read)]
+            (is (seq selects))
+            (is (every? #(not (re-find #"(?i)\bresult\b|\*" %)) selects))))))
+    (testing "the read of a run with its result does select it"
+      (is (some #(re-find #"(?i)\bresult\b" %)
+                (run-selects #(data-testing.db/test-run-detail :transform test-id run-id true)))))))
+
+(defn- selected-columns
+  "The select list of the outermost SELECT of `sql`."
+  [sql]
+  (second (re-find #"(?is)^\s*select\s+(.*?)\s+from\b" sql)))
+
+(deftest ^:synchronized prune-reads-do-not-select-the-result-test
+  (mt/with-temp [:model/DataTestRun _ {:test_id    nil
+                                       :status     :error
+                                       :start_time #t "2025-01-01T00:00:00Z"
+                                       :result     {:message    "The query under test failed to run."
+                                                    :error-code "transform-test.query-failed"}}]
+    (let [cutoff (t/offset-date-time)]
+      (doseq [[description read] {"the runs with a result to clear" #(data-testing.db/test-run-ids-with-result-before
+                                                                      cutoff 10)
+                                  "the runs to delete"              #(data-testing.db/expired-test-run-ids cutoff 10)}]
+        (testing description
+          (is (seq (read)))
+          (let [selects (run-selects read)]
+            (is (seq selects))
+            (is (= [] (filterv #(re-find #"(?i)\bresult\b|\*" (selected-columns %)) selects)))))))))

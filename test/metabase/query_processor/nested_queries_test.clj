@@ -10,7 +10,6 @@
    [honey.sql :as sql]
    [java-time.api :as t]
    [medley.core :as m]
-   [metabase.collections.models.collection :as collection]
    [metabase.driver :as driver]
    [metabase.driver.sql.query-processor-test-util :as sql.qp-test-util]
    [metabase.lib.core :as lib]
@@ -632,8 +631,7 @@
                    (dissoc :semantic_type :coercion_strategy :table_id
                            :id :settings :fingerprint :nfc_path)
                    ;; mirrors annotate's legacy display-name handling in the expected col
-                   #_{:clj-kondo/ignore [:deprecated-var]}
-                   lib.temporal-bucket/ensure-temporal-unit-in-display-name)
+                   (update :display_name lib.temporal-bucket/ensure-ends-with-temporal-unit :day))
                (qp.test-util/aggregate-col :count)]
               (mt/cols
                (qp/process-query
@@ -752,7 +750,7 @@
       (qp.store/with-metadata-provider (-> meta/metadata-provider
                                            (lib.tu/metadata-provider-with-cards-for-queries [{}])
                                            (lib.tu/merged-mock-metadata-provider {:cards [{:id 1, :collection-id 1000}]}))
-        (is (= {:paths #{(perms/collection-read-path 1000)}}
+        (is (= {:source-card-ids #{1}}
                (query-perms/required-perms-for-query (query-with-source-card 1
                                                                              lib.schema.id/saved-questions-virtual-database-id
                                                                              :aggregation [:count]))))))))
@@ -763,7 +761,7 @@
       (testing "should be able to save even if you don't have SQL write perms (#6845)"
         (qp.store/with-metadata-provider (qp.test-util/metadata-provider-with-cards-for-queries
                                           [(mt/native-query {:query "SELECT * FROM VENUES"})])
-          (is (= {:paths #{(perms/collection-read-path collection/root-collection)}}
+          (is (= {:source-card-ids #{1}}
                  (query-perms/required-perms-for-query (query-with-source-card 1
                                                                                lib.schema.id/saved-questions-virtual-database-id
                                                                                :aggregation [:count])))))))))
@@ -784,10 +782,6 @@
                            :model/Card       card-2 {:collection_id (u/the-id collection)
                                                      :dataset_query (mt/mbql-query nil
                                                                       {:source-table (format "card__%d" (u/the-id card-1))})}]
-              (testing "read perms for both Cards should be the same as reading the parent collection"
-                (is (= (mi/perms-objects-set collection :read)
-                       (mi/perms-objects-set card-1 :read)
-                       (mi/perms-objects-set card-2 :read))))
               (testing "\nSanity check: shouldn't be able to read before we grant permissions\n"
                 (doseq [[object-name object] {"Collection" collection
                                               "Card 1"     card-1
@@ -795,7 +789,7 @@
                   (mt/with-test-user :rasta
                     (testing object-name
                       (is (= false
-                             (mi/can-read? object)))))))
+                             (mi/can-read? (t2/hydrate object :can_read))))))))
               (testing "\nshould be able to read nested-nested Card if we have Collection permissions\n"
                 (perms/grant-collection-read-permissions! (perms/all-users-group) collection)
                 (mt/with-test-user :rasta
@@ -804,7 +798,7 @@
                                                 "Card 2"     card-2}]
                     (testing object-name
                       (is (true?
-                           (mi/can-read? object)))))
+                           (mi/can-read? (t2/hydrate object :can_read))))))
                   (testing "\nshould be able to run the query"
                     (is (= [[1 "Red Medicine"           4 10.0646 -165.374 3]
                             [2 "Stout Burgers & Beers" 11 34.0996 -118.329 2]]
@@ -1705,8 +1699,7 @@
     (let [mp              (mt/metadata-provider)
           card-query      (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
                               (lib/order-by (lib.metadata/field mp (mt/id :orders :created_at)))
-                              (lib/limit 1)
-                              lib/->legacy-MBQL)
+                              (lib/limit 1))
           results         (qp/process-query card-query)
           mp              (lib.tu/mock-metadata-provider
                            mp
@@ -1924,6 +1917,86 @@
                     (mt/formatted-rows [int]
                                        (qp/process-query (lib/aggregate nested (lib/distinct source-col)))))))))))))
 
+;;; The drills on a native question's column header run these aggregations, sorts, filters and expressions on top
+;;; of the saved native card.
+
+(defn- orders-quantity-source
+  "A query that selects ORDERS.ID and ORDERS.QUANTITY, as a native question would."
+  [mp]
+  (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+      (lib/with-fields [(lib.metadata/field mp (mt/id :orders :id))
+                        (lib.metadata/field mp (mt/id :orders :quantity))])))
+
+(deftest ^:parallel sum-and-avg-over-native-card-column-test
+  (mt/test-drivers (set/intersection (mt/normal-drivers-with-feature :nested-queries :basic-aggregations)
+                                     (descendants driver/hierarchy :sql))
+    (testing "sum and avg over a native card's column"
+      (mt/dataset test-data
+        (do-with-native-source-card
+         (orders-quantity-source (mt/metadata-provider))
+         (fn [nested [_id quantity-col]]
+           (doseq [[aggregation-name aggregate expected] [["sum" lib/sum [[69540.0]]]
+                                                          ["avg" lib/avg [[3.71]]]]]
+             (testing aggregation-name
+               (is (= expected
+                      (mt/formatted-rows [2.0]
+                                         (qp/process-query (lib/aggregate nested (aggregate quantity-col))))))))))))))
+
+(deftest ^:parallel order-by-desc-over-native-card-column-test
+  (mt/test-drivers (set/intersection (mt/normal-drivers-with-feature :nested-queries :basic-aggregations)
+                                     (descendants driver/hierarchy :sql))
+    (testing "a descending sort on a native card's column puts the largest value first"
+      (mt/dataset test-data
+        (let [mp           (mt/metadata-provider)
+              quantity     (lib.metadata/field mp (mt/id :orders :quantity))
+              max-quantity (ffirst (mt/formatted-rows [int]
+                                                      (qp/process-query
+                                                       (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                                                           (lib/aggregate (lib/max quantity))))))]
+          (do-with-native-source-card
+           (orders-quantity-source mp)
+           (fn [nested [_id quantity-col]]
+             (let [rows (mt/formatted-rows [int int]
+                                           (qp/process-query (-> nested
+                                                                 (lib/order-by quantity-col :desc)
+                                                                 (lib/limit 3))))]
+               (is (= 3 (count rows)))
+               (is (= max-quantity (second (first rows))))
+               (is (apply >= (map second rows)))))))))))
+
+(deftest ^:parallel between-filter-over-native-card-column-test
+  (mt/test-drivers (set/intersection (mt/normal-drivers-with-feature :nested-queries :basic-aggregations)
+                                     (descendants driver/hierarchy :sql))
+    (testing "a between filter on a native card's column"
+      (mt/dataset test-data
+        (do-with-native-source-card
+         (orders-quantity-source (mt/metadata-provider))
+         (fn [nested [_id quantity-col]]
+           (is (= [[11906]]
+                  (mt/formatted-rows [int]
+                                     (qp/process-query (-> nested
+                                                           (lib/filter (lib/between quantity-col 2 5))
+                                                           (lib/aggregate (lib/count)))))))))))))
+
+(deftest ^:parallel concat-expression-over-native-card-columns-test
+  (mt/test-drivers (set/intersection (mt/normal-drivers-with-feature :nested-queries :expressions)
+                                     (descendants driver/hierarchy :sql))
+    (testing "a concat expression on a native card's text columns"
+      (mt/dataset test-data
+        (let [mp (mt/metadata-provider)]
+          (do-with-native-source-card
+           (-> (lib/query mp (lib.metadata/table mp (mt/id :people)))
+               (lib/with-fields [(lib.metadata/field mp (mt/id :people :id))
+                                 (lib.metadata/field mp (mt/id :people :email))
+                                 (lib.metadata/field mp (mt/id :people :name))]))
+           (fn [nested [id-col email-col name-col]]
+             (is (= ["borer-hudson@yahoo.com Hudson Borer" "williamson-domenica@yahoo.com Domenica Williamson"]
+                    (map last (mt/rows (qp/process-query
+                                        (-> nested
+                                            (lib/expression "Combined" (lib/concat email-col " " name-col))
+                                            (lib/order-by id-col :asc)
+                                            (lib/limit 2))))))))))))))
+
 ;;; Two same-column breakouts exposed by a saved source card must both be referenceable downstream.
 (deftest ^:parallel same-column-breakouts-from-source-card-test
   (mt/test-drivers (mt/normal-drivers-with-feature :nested-queries :basic-aggregations)
@@ -1971,6 +2044,47 @@
                                      (-> base
                                          (lib/with-fields [b-col])
                                          (lib/order-by b-col :desc)))))))))))
+
+(defmethod driver/database-supports? [::driver/driver ::filter-on-boolean-expression-reference]
+  [_driver _feature _database]
+  true)
+
+;;; SQL Server compiles a filter that compares a boolean expression reference with a value to a predicate compared
+;;; with a value, which is a syntax error.
+(defmethod driver/database-supports? [:sqlserver ::filter-on-boolean-expression-reference]
+  [_driver _feature _database]
+  false)
+
+;;; A boolean custom column from a source card can be used in custom columns, filters and aggregations downstream.
+;;; Selecting a bare boolean expression is unsupported on Oracle and Mongo: those are the `:expressions` drivers
+;;; lacking `:expressions/date` (Oracle) and `:distinct-where` (Mongo).
+(deftest ^:parallel source-card-boolean-expression-test
+  (mt/test-drivers (mt/normal-drivers-with-feature :nested-queries :expressions :expressions/date :distinct-where)
+    (mt/dataset test-data
+      (let [mp0      (mt/metadata-provider)
+            category (lib.metadata/field mp0 (mt/id :products :category))
+            card-q   (-> (lib/query mp0 (lib.metadata/table mp0 (mt/id :products)))
+                         (lib/expression "b" (lib/starts-with category "Gi")))
+            mp       (qp.test-util/metadata-provider-with-cards-for-queries mp0 [card-q])
+            base     (lib/query mp (lib.metadata/card mp 1))
+            b        (m/find-first #(= "b" (:name %)) (lib/visible-columns base))
+            n-rows   #(count (mt/rows (qp/process-query %)))]
+        (testing "a custom column comparing the boolean column with a literal"
+          (let [query (lib/expression base "ne" (lib/!= b true))
+                ne    (m/find-first #(= "ne" (:name %)) (lib/visible-columns query))]
+            (is (= 200 (n-rows query)))
+            (when (driver/database-supports? driver/*driver* ::filter-on-boolean-expression-reference (mt/db))
+              (testing "used in a filter"
+                (is (= 149 (n-rows (lib/filter query (lib/= ne true)))))))))
+        (testing "a filter on the boolean column"
+          (is (= 51 (n-rows (lib/filter base (lib/= b true))))))
+        ;; Postgres has no `MIN(boolean)` and SQL Server and Redshift cannot aggregate one; no driver feature captures
+        ;; this, so the aggregation runs on H2 only.
+        (when (= driver/*driver* :h2)
+          (testing "min of the boolean column"
+            (is (= [[false]]
+                   (mt/formatted-rows [mt/boolish->bool]
+                                      (qp/process-query (lib/aggregate base (lib/min b))))))))))))
 
 ;;; A custom column that is just a field reference (CREATED_AT) survives nesting as a distinct column.
 (deftest ^:parallel field-only-expression-survives-nesting-test

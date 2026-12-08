@@ -4,6 +4,8 @@
    [metabase.api.common :as api]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
+   [metabase.lib.schema :as lib.schema]
+   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.metabot.db :as metabot.db]
    [metabase.metabot.tools.core :as tools]
    [metabase.metabot.tools.recoverable.common :as recoverable]
@@ -16,14 +18,11 @@
 
 (set! *warn-on-reflection* true)
 
-(defn- create-native-query
-  "Create a native (SQL) query structure."
-  [database-id sql-content]
-  (let [mp (lib-be/application-database-metadata-provider database-id)]
-    (-> (lib/native-query mp sql-content)
-        ;; Going forward we should ensure consumers are fine processing MBQL 5.
-        ^{:clj-kondo/ignore [:discouraged-var]}
-        lib/->legacy-MBQL)))
+(mu/defn- create-native-query :- ::lib.schema/query
+  "An MBQL 5 native query that runs `sql-content` against the database with `database-id`."
+  [database-id :- ::lib.schema.id/database
+   sql-content :- :string]
+  (lib/native-query (lib-be/application-database-metadata-provider database-id) sql-content))
 
 (defn- validate-database-access
   [database-id]
@@ -50,15 +49,19 @@
   - name: Name for the query (optional)
   - description: Description for the query (optional)
   - collection-id: Collection to save the query in (optional, defaults to user's personal collection)
+  - check-tables?: Whether to check the table references (optional, default true). The card and snippet
+    references are always checked.
 
-  Returns a map with:
+  Returns a map with `:validation-result` and, when the SQL is valid, an `:action-result` map with:
   - :query-id - The ID of the created query
   - :query-content - The SQL content
+  - :query - The MBQL 5 native query
   - :database - Database ID"
-  [{:keys [database-id sql]} :- [:map {:closed true}
-                                 [:database-id :int]
-                                 [:sql :string]
-                                 [:name {:optional true} [:maybe :string]]]]
+  [{:keys [database-id sql check-tables?] :or {check-tables? true}} :- [:map {:closed true}
+                                                                        [:database-id :int]
+                                                                        [:sql :string]
+                                                                        [:name {:optional true} [:maybe :string]]
+                                                                        [:check-tables? {:optional true} :boolean]]]
   (log/info "Creating SQL query"
             {:database-id database-id
              :sql-length (count sql)})
@@ -67,10 +70,8 @@
   (validate-database-access database-id)
   (metabot.tools.sql.common/check-nonblank-sql! sql)
 
-  (let [dialect (metabot.tools.sql.validation/database-id->dialect database-id)
-
-        {:keys [valid? transpiled-sql] :as validation-result}
-        (metabot.tools.sql.validation/validate-sql dialect sql)]
+  (let [{:keys [valid? transpiled-sql] :as validation-result}
+        (metabot.tools.sql.validation/validate-database-sql database-id sql nil check-tables?)]
     (merge {:validation-result validation-result}
            (when valid?
              (let [;; Create the in-memory query structure

@@ -20,8 +20,8 @@ import { QuestionAlertListModal } from "metabase/notifications/modals/QuestionAl
 import {
   PLUGIN_AUDIT,
   PLUGIN_CACHING,
+  PLUGIN_CONTENT_VERIFICATION,
   PLUGIN_LIBRARY,
-  PLUGIN_MODERATION,
 } from "metabase/plugins";
 import { ArchiveCardModal } from "metabase/questions/components/ArchiveCardModal";
 import { CardCopyModal } from "metabase/questions/components/CardCopyModal";
@@ -96,7 +96,8 @@ function MetricToolbarButtons({
     });
   const [createBookmark] = useCreateBookmarkMutation();
   const [deleteBookmark] = useDeleteBookmarkMutation();
-  const moderationMenuItems = PLUGIN_MODERATION.useCardMenuItems(card);
+  const moderationMenuItems =
+    PLUGIN_CONTENT_VERIFICATION.useCardMenuItems(card);
   const query = Lib.fromJsQuery(metadataProvider, card.dataset_query);
   const queryInfo = Lib.queryDisplayInfo(query);
 

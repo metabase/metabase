@@ -4,7 +4,11 @@ import {
   createMockMetadata,
   createMockMetadataFromState,
 } from "__support__/metadata";
-import { createMockLocation, createMockState } from "__support__/state";
+import {
+  createMockLocation,
+  createMockQueryBuilderState,
+  createMockState,
+} from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
 import { cardApi, databaseApi, snippetApi } from "metabase/api";
 import * as rtkEndpointUtils from "metabase/api/utils/run-rtk-endpoint";
@@ -12,6 +16,8 @@ import * as CardLib from "metabase/common/utils/card";
 import * as questionActions from "metabase/questions/actions";
 import { setErrorPage } from "metabase/redux/app";
 import * as sharedQB from "metabase/redux/query-builder";
+import type { PendingMetabotCard } from "metabase/redux/store";
+import * as tableActions from "metabase/redux/tables";
 import type { Location } from "metabase/router";
 import * as Urls from "metabase/urls";
 import { defer } from "metabase/utils/promise";
@@ -22,6 +28,7 @@ import Question from "metabase-lib/v1/Question";
 import type {
   Card,
   DatabaseId,
+  Segment,
   TableId,
   TestTemplateTag,
   UnsavedCard,
@@ -54,6 +61,8 @@ type BaseSetupOpts = {
   location: Location;
   params: Record<string, unknown>;
   hasDataPermissions?: boolean;
+  pendingMetabotCard?: PendingMetabotCard | null;
+  isSegmentLoaded?: boolean;
 };
 
 const SEGMENT = createMockSegment();
@@ -63,32 +72,47 @@ async function baseSetup({
   location,
   params,
   hasDataPermissions = true,
+  pendingMetabotCard = null,
+  isSegmentLoaded = true,
 }: BaseSetupOpts) {
   jest.useFakeTimers();
-  const state = createMockState({
-    entities: createMockEntitiesState({
-      databases: hasDataPermissions ? [createSampleDatabase()] : [],
-      segments: [SEGMENT],
-    }),
-    currentUser:
-      user === undefined
-        ? createMockUser({
-            permissions: createMockUserPermissions({
-              can_create_queries: hasDataPermissions,
-            }),
-          })
-        : user,
-  });
+  const createState = (segments: Segment[]) =>
+    createMockState({
+      qb: createMockQueryBuilderState({ pendingMetabotCard }),
+      entities: createMockEntitiesState({
+        databases: hasDataPermissions ? [createSampleDatabase()] : [],
+        segments,
+      }),
+      currentUser:
+        user === undefined
+          ? createMockUser({
+              permissions: createMockUserPermissions({
+                can_create_queries: hasDataPermissions,
+              }),
+            })
+          : user,
+    });
 
-  const metadata = createMockMetadataFromState(state);
+  let state = createState(isSegmentLoaded ? [SEGMENT] : []);
   const getState = () => state;
+
+  const fetchTableMetadataThunk = async () => undefined;
+  jest
+    .spyOn(tableActions, "fetchTableMetadata")
+    .mockReturnValue(fetchTableMetadataThunk);
 
   // Pass actions through verbatim so callers that capture the result of
   // `dispatch(thunk)` (e.g. RTK Query's `endpoint.initiate(...)`) can still
   // call methods on it in tests where the snippet endpoint is mocked.
-  const dispatch = jest.fn((action) => action);
+  const dispatch = jest.fn((action) => {
+    if (action === fetchTableMetadataThunk) {
+      state = createState([SEGMENT]);
+    }
+    return action;
+  });
   await initializeQB(location, params)(dispatch, getState);
   jest.runOnlyPendingTimers();
+  const metadata = createMockMetadataFromState(state);
 
   const actions = dispatch.mock.calls.find(
     (call) => call[0]?.type === sharedQB.INITIALIZE_QB,
@@ -574,6 +598,86 @@ describe("QB Actions > initializeQB", () => {
       await setup({ card });
       expect(runQuestionQuerySpy).not.toHaveBeenCalled();
     });
+
+    describe("opened by Metabot", () => {
+      const location = getLocationForCard(card);
+      const url = `${location.pathname}${location.hash}`;
+      const addedBaselines = (dispatch: jest.Mock) =>
+        dispatch.mock.calls
+          .map(([action]) => action)
+          .filter(
+            (action) => action?.type === sharedQB.ADD_METABOT_CARD_BASELINE,
+          );
+
+      it("records the question it loaded as Metabot's", async () => {
+        const { dispatch, result } = await setup({
+          card,
+          location,
+          pendingMetabotCard: { url },
+        });
+
+        expect(addedBaselines(dispatch)).toEqual([
+          sharedQB.addMetabotCardBaseline({
+            dataset_query: result.card.dataset_query,
+            display: result.card.display,
+            visualization_settings: result.card.visualization_settings,
+            parameters: [],
+          }),
+        ]);
+      });
+
+      it("clears the pending card before anything else", async () => {
+        const { dispatch } = await setup({
+          card,
+          location,
+          pendingMetabotCard: { url },
+        });
+
+        const types = dispatch.mock.calls.map(([action]) => action?.type);
+        expect(types[0]).toBe(sharedQB.SET_PENDING_METABOT_CARD);
+        expect(dispatch).toHaveBeenCalledWith(
+          sharedQB.setPendingMetabotCard(null),
+        );
+      });
+
+      it("records nothing when Metabot was opening another question", async () => {
+        const { dispatch } = await setup({
+          card,
+          location,
+          pendingMetabotCard: { url: "/question#another-card" },
+        });
+
+        expect(addedBaselines(dispatch)).toEqual([]);
+        expect(dispatch).toHaveBeenCalledWith(
+          sharedQB.setPendingMetabotCard(null),
+        );
+      });
+
+      it("records nothing when Metabot did not open it", async () => {
+        const { dispatch } = await setup({ card, location });
+
+        expect(addedBaselines(dispatch)).toEqual([]);
+      });
+    });
+  });
+
+  describe("unsaved structured questions opened by Metabot", () => {
+    const { card } = TEST_CASE.UNSAVED_STRUCTURED_QUESTION;
+
+    it("records nothing", async () => {
+      const location = getLocationForCard(card);
+      const { dispatch } = await setup({
+        card,
+        location,
+        pendingMetabotCard: { url: `${location.pathname}${location.hash}` },
+      });
+
+      expect(
+        dispatch.mock.calls.filter(
+          ([action]) => action?.type === sharedQB.ADD_METABOT_CARD_BASELINE,
+        ),
+      ).toEqual([]);
+    });
   });
 
   describe("models", () => {
@@ -1006,7 +1110,7 @@ describe("QB Actions > initializeQB", () => {
       const query = question.query();
 
       expect(
-        Lib.areLegacyQueriesEqual(
+        Lib.areQueriesEqual(
           result.card.dataset_query,
           expectedCard.dataset_query,
         ),
@@ -1026,7 +1130,7 @@ describe("QB Actions > initializeQB", () => {
         .card();
 
       expect(
-        Lib.areLegacyQueriesEqual(
+        Lib.areQueriesEqual(
           result.card.dataset_query,
           expectedCard.dataset_query,
         ),
@@ -1036,6 +1140,18 @@ describe("QB Actions > initializeQB", () => {
 
     it("applies 'segment' param correctly", async () => {
       const { query } = await setupOrdersTable({ segment: SEGMENT.id });
+      const stageIndex = -1;
+      const [filter] = Lib.filters(query, stageIndex);
+      const filterInfo = Lib.displayInfo(query, stageIndex, filter);
+
+      expect(filterInfo.displayName).toEqual(SEGMENT.name);
+    });
+
+    it("applies 'segment' param when segment is not loaded yet", async () => {
+      const { query } = await setupOrdersTable({
+        segment: SEGMENT.id,
+        isSegmentLoaded: false,
+      });
       const stageIndex = -1;
       const [filter] = Lib.filters(query, stageIndex);
       const filterInfo = Lib.displayInfo(query, stageIndex, filter);
@@ -1097,7 +1213,7 @@ describe("QB Actions > initializeQB", () => {
         .card();
 
       expect(
-        Lib.areLegacyQueriesEqual(
+        Lib.areQueriesEqual(
           result.card.dataset_query,
           expectedCard.dataset_query,
         ),

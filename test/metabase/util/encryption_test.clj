@@ -2,6 +2,7 @@
   "Tests for encryption of Metabase DB details."
   (:require
    [buddy.core.codecs :as codecs]
+   [buddy.core.hash :as buddy-hash]
    [clojure.test :refer :all]
    [metabase.settings.models.setting.cache :as setting.cache]
    [metabase.test :as mt]
@@ -19,7 +20,7 @@
   repopulates an empty cache is zeroed too, so the next read restores it whole instead of going to the DB row by row."
   []
   (reset! (#'setting.cache/cache*) nil)
-  (.set ^java.util.concurrent.atomic.AtomicLong @#'setting.cache/last-update-check 0))
+  (.set ^java.util.concurrent.atomic.AtomicLong (:last-update-check (setting.cache/current-state)) 0))
 
 (defn do-with-secret-key! [^String secret-key thunk]
   (clear-setting-cache!)
@@ -211,3 +212,16 @@
     (testing "When secret is not set, it does not encrypt the stream"
       (let [encrypted (encryption/maybe-encrypt-for-stream (codecs/to-bytes "test string") {:secret-key nil})]
         (is (= "test string" (codecs/bytes->str encrypted)))))))
+
+(deftest maybe-keyed-digest-test
+  (testing "without a key, a plain SHA-256"
+    (with-secret-key nil
+      (is (= (codecs/bytes->hex (buddy-hash/sha256 "smtp settings"))
+             (encryption/maybe-keyed-digest "smtp settings")))))
+  (testing "with a key, the same for the same input, but neither the plain hash nor what another key gives"
+    (let [under (fn [k] (with-secret-key k (encryption/maybe-keyed-digest "smtp settings")))]
+      (is (= (under "0123456789abcdef") (under "0123456789abcdef")))
+      (is (not= (codecs/bytes->hex (buddy-hash/sha256 "smtp settings")) (under "0123456789abcdef")))
+      (is (not= (under "0123456789abcdef") (under "fedcba9876543210")))
+      (is (not= (under "0123456789abcdef")
+                (with-secret-key "0123456789abcdef" (encryption/maybe-keyed-digest "other settings")))))))

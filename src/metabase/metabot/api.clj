@@ -15,7 +15,9 @@
    [metabase.metabot.agent.core :as agent]
    [metabase.metabot.agent.memory :as memory]
    [metabase.metabot.agent.profiles :as profiles]
+   [metabase.metabot.agent.streaming :as streaming]
    [metabase.metabot.api.conversations]
+   [metabase.metabot.api.custom-expression]
    [metabase.metabot.api.document]
    [metabase.metabot.api.metabot]
    [metabase.metabot.api.permissions]
@@ -38,9 +40,12 @@
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
-   [metabase.util.malli.schema :as ms])
+   [metabase.util.malli.schema :as ms]
+   [toucan2.core :as t2])
   (:import
-   (java.io OutputStream)))
+   (java.io OutputStream)
+   (java.time OffsetDateTime)
+   (java.time.temporal ChronoUnit)))
 
 (set! *warn-on-reflection* true)
 
@@ -52,7 +57,7 @@
   have multiple participants (e.g. multiple users in a shared Slack thread)."
   [conversation-id]
   (when-let [conversation (metabot.db/conversation conversation-id)]
-    (api/check-403 (mi/can-read? conversation))))
+    (api/check-403 (mi/can-read? (t2/hydrate conversation :can_read)))))
 
 (defn- make-out-of-sync-fn
   [conversation-id parent-message-id retry-message-id]
@@ -104,7 +109,7 @@
                          messages)
             assistants (filter #(= :assistant (:role %)) tail)]
         (cond
-          (and (seq assistants) (every? #(some? (:error %)) assistants))
+          (and (seq assistants) (every? metabot.persistence/failed-assistant-row? assistants))
           {:action :replace-failed-turn :message-ids (mapv :id tail)}
 
           (nil? parent-message-id) (out-of-sync! :parent-message-missing)
@@ -121,7 +126,7 @@
 
   A retry must target the last live user message. A plain request must either point
   `parent-message-id` at the leaf, or at the assistant message right before trailing
-  turns that all failed (assistant rows with a recorded error) — the failed rows are
+  turns that all failed (assistant rows with a recorded error or an abort) — the failed rows are
   then handed back for replacement."
   [messages parent-message-id retry-message-id out-of-sync!]
   (let [leaf-id (:external_id (u/seek #(= :assistant (:role %)) (rseq messages)))]
@@ -198,10 +203,19 @@
   `start` event's `messageId` so a client that omitted one can still tell what
   was persisted. `:user-external-id` is the turn's user row `external_id`,
   emitted as the `start` event's `messageMetadata.userMessageId`.
+  `:assistant-created-at` is the `created_at` of that row, the start of the turn: the `finish`
+  event's `messageMetadata.elapsedMs` counts from it, and the row's `finished_at` gets the time
+  it counts to, so a reload shows the client the same number.
   `:state` is the reconstructed [[metabot.persistence/conversation-state]] —
-  it seeds the agent loop as the immutable baseline for this turn's state."
+  it seeds the agent loop as the immutable baseline for this turn's state.
+  `:full-context-replayed?` is true when `:history` replays a full `<context>` block
+  (see [[metabot.persistence/replays-full-context?]]), so this turn sends only the time
+  and what the user is viewing.
+  `:preloaded-skill-ids` holds the SQL dialect skills that `:history` already preloads
+  (see [[metabot.persistence/replayed-skill-preloads]]), so this turn does not preload them again."
   [{:keys [metabot profile-id message context history conversation-id state debug?
-           eval-session-id assistant-msg-id external-id user-external-id title-job]}]
+           eval-session-id assistant-msg-id external-id user-external-id title-job full-context-replayed?
+           preloaded-skill-ids assistant-created-at]}]
   (let [enriched-context (metabot.context/create-context
                           ;; Server-authoritative: decided from the request's client header here, on the
                           ;; handler thread, before the agent moves to the streaming thread.
@@ -222,29 +236,44 @@
             ;; this, such turns finalize as `:finished true :error nil` — indistinguishable
             ;; from a clean success.
             thrown     (volatile! nil)
+            ;; When the turn ended, set by the first call of `elapsed-ms!`.
+            finished-at (volatile! nil)
+            ;; How long the turn took, for the `finish` event. The same two times go into the row, so
+            ;; `elapsedMs` of the stored message is the same number. The end has no part under a
+            ;; millisecond: the app database rounds `finished_at` to microseconds, and a round up over a
+            ;; millisecond would make the stored message read 1 ms more than the stream sent.
+            elapsed-ms! (fn []
+                          (metabot.persistence/elapsed-ms
+                           assistant-created-at
+                           (or @finished-at
+                               (vreset! finished-at (.truncatedTo (OffsetDateTime/now) ChronoUnit/MILLIS)))))
             ;; Read once, so the stream reports the same window the row's verdict is judged against.
             window     (metabot.self/context-window-tokens (metabot.settings/llm-metabot-provider))
             xf         (comp (u/tee-xf parts-atom)
                              (self.core/parts->aisdk-sse-xf
                               (cond-> {:message-id            external-id
-                                       :context-window-tokens window}
+                                       :context-window-tokens window
+                                       :elapsed-ms            elapsed-ms!}
                                 user-external-id (assoc :message-metadata {:userMessageId user-external-id})))
                              (inject-title-events-xf title-job conversation-id))]
         (try
           (transduce xf
                      (streaming-writer-rf os canceled-chan canceled?)
                      (agent/run-agent-loop
-                      (cond-> {:messages              messages
-                               :state                 state
-                               :metabot               metabot
-                               :conversation-id       conversation-id
-                               :profile-id            (keyword profile-id)
-                               :context               enriched-context
-                               :eval-session-id       eval-session-id
-                               :memory-atom           memory-atom
-                               :tracking-opts         {:session-id conversation-id}
+                      (cond-> {:messages               messages
+                               :state                  state
+                               :metabot                metabot
+                               :conversation-id        conversation-id
+                               :profile-id             (keyword profile-id)
+                               :context                enriched-context
+                               :full-context-replayed? (boolean full-context-replayed?)
+                               :preloaded-skill-ids    (set preloaded-skill-ids)
+                               :eval-session-id        eval-session-id
+                               :memory-atom            memory-atom
+                               :tracking-opts          {:session-id conversation-id
+                                                        :message-id assistant-msg-id}
                                ;; A query a tool is running stops when the client goes away.
-                               :request-canceled-chan canceled-chan}
+                               :request-canceled-chan  canceled-chan}
                         debug? (assoc :debug? true))))
           (catch org.eclipse.jetty.io.EofException _
             (vreset! canceled? true)
@@ -269,14 +298,15 @@
             ;; client this very event.
             (try
               (.write os (.getBytes ^String (self.core/format-error-frames
-                                             {:error (metabot.persistence/throwable->error-payload t)})
+                                             {:error (metabot.persistence/throwable->error-payload t)}
+                                             (elapsed-ms!))
                                     "UTF-8"))
               (.flush os)
               (catch org.eclipse.jetty.io.EofException _
                 (vreset! canceled? true))))
           (finally
             (try
-              (let [combined-parts (into [] (metabot.persistence/combine-text-parts-xf) @parts-atom)
+              (let [combined-parts (into [] (streaming/combine-text-parts-xf) @parts-atom)
                     aborted?       @canceled?
                     thrown-ex      @thrown
                     ;; Precedence: aborted > thrown > streamed `:error`.
@@ -293,7 +323,13 @@
                  :finished?             (not aborted?)
                  :error                 error-data
                  :turn-state            (some-> @memory-atom memory/turn-state)
-                 :context-window-tokens window))
+                 :context-block         (some-> @memory-atom memory/context-block)
+                 :full-context?         (some-> @memory-atom memory/context-block-full?)
+                 :preload-parts         (some-> @memory-atom memory/dialect-preload)
+                 :prompt-fingerprint    (some-> @memory-atom memory/prompt-fingerprint)
+                 :prompt-snapshots      (some-> @memory-atom memory/prompt-snapshots)
+                 :context-window-tokens window
+                 :finished-at           @finished-at))
               (catch Exception e
                 (log/error "Failed to finalize assistant turn"
                            {:conversation-id  conversation-id
@@ -345,32 +381,38 @@
                                  (out-of-sync! :external-id-taken e)
                                  (throw e))))]
               {:messages messages :message-ids message-ids :turn turn}))
-          {:keys [assistant-msg-id assistant-external-id user-external-id]} turn
+          {:keys [assistant-msg-id assistant-external-id user-external-id assistant-created-at]} turn
           deleted?  (set message-ids)
           live      (remove #(deleted? (:id %)) messages)
           history   (metabot.persistence/history live)
+          replayed? (metabot.persistence/replays-full-context? live)
+          preloaded (metabot.persistence/replayed-skill-preloads live)
           state     (metabot.persistence/conversation-state live)
           first-msg (or (:content (metabot.persistence/first-non-forked-user-message live))
                         (:content message))
           title-job (conversation-title/ensure-title!
                      conversation_id
-                     (metabot.usage/valid-usage-profile-id profile-id)
+                     {:audience   (metabot.config/metabot-audience metabot)
+                      :profile-id (some-> (metabot.usage/valid-usage-profile-id profile-id) keyword)}
                      first-msg)]
       (log/info "Using native Clojure agent" {:profile-id profile-id :debug? debug?})
       (native-agent-streaming-request
-       {:metabot          metabot
-        :profile-id       profile-id
-        :message          message
-        :context          context
-        :history          history
-        :conversation-id  conversation_id
-        :state            state
-        :debug?           debug?
-        :eval-session-id  eval_session_id
-        :assistant-msg-id assistant-msg-id
-        :external-id      assistant-external-id
-        :user-external-id user-external-id
-        :title-job        title-job}))))
+       {:metabot                metabot
+        :profile-id             profile-id
+        :message                message
+        :context                context
+        :history                history
+        :full-context-replayed? replayed?
+        :preloaded-skill-ids    preloaded
+        :conversation-id        conversation_id
+        :state                  state
+        :debug?                 debug?
+        :eval-session-id        eval_session_id
+        :assistant-msg-id       assistant-msg-id
+        :external-id            assistant-external-id
+        :user-external-id       user-external-id
+        :assistant-created-at   assistant-created-at
+        :title-job              title-job}))))
 
 (defn- legacy->modern-query
   [query]
@@ -461,10 +503,11 @@
   "`/api/metabot` routes."
   (handlers/routes
    (handlers/route-map-handler
-    {"/metabot"       metabase.metabot.api.metabot/routes
-     "/conversations" metabase.metabot.api.conversations/routes
-     "/permissions"   metabase.metabot.api.permissions/routes
-     "/document"      metabase.metabot.api.document/routes
+    {"/metabot"           metabase.metabot.api.metabot/routes
+     "/conversations"     metabase.metabot.api.conversations/routes
+     "/custom-expression" metabase.metabot.api.custom-expression/routes
+     "/permissions"       metabase.metabot.api.permissions/routes
+     "/document"          metabase.metabot.api.document/routes
      ;; premium check happens in the route so we still ack events to prevent slack retrying
-     "/slack"         metabase.slackbot.api/routes})
+     "/slack"             metabase.slackbot.api/routes})
    (api.macros/ns-handler *ns* +auth)))

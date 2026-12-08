@@ -232,21 +232,77 @@
 
 ;;; ------------------------------------------- EqualsSql -------------------------------------------
 
-(deftest equals-sql-is-unimplemented-test
-  (testing "the sql form builds, then refuses to produce probes"
-    (let [expectation (build {:type   :equals
-                              :name   "sql form"
-                              :format :sql
-                              :sql    "SELECT 1"})
-          e           (caught #(expectations.protocol/probes expectation
-                                                             {:driver         :h2
-                                                              :output-table   "t"
-                                                              :output-columns ["id"]
-                                                              :replacements   {}}))]
-      ;; Its own type, not an authoring error: the expectation is well-formed, the feature is
-      ;; simply not built. The author is told which form to use instead.
-      (is (= ::data-testing.errors/unsupported-format (:error-type (ex-data e))))
-      (is (= {:expectation "sql form" :format :sql} (dissoc (ex-data e) :error-type)))
-      (is (re-find #"not implemented yet" (ex-message e)))
-      (is (re-find #"columns" (ex-message e)))
-      (is (re-find #"rows" (ex-message e))))))
+(defn- equals-sql
+  "An `:equals`/`:sql` record."
+  [sql]
+  (build {:type :equals :name "sql form" :format :sql :sql sql}))
+
+(def ^:private sql-context
+  "A run's context for the SQL form, once its temp table `expected` exists: the plan's checked SQL for the expectation,
+  the output `tmp_output`, and the expected table spelling its columns as H2 folds them."
+  {:driver             :h2
+   :output-table       "tmp_output"
+   :expectation-query  "SELECT o.id, o.name FROM tmp_orders AS o JOIN __mb_output AS x ON o.id = x.id"
+   :output-columns     output-columns
+   :temp-tables        {"expected" "tmp_expected"}
+   :temp-table-columns {"expected" [{:name "NAME" :database_type "CHARACTER VARYING"}
+                                    {:name "ID" :database_type "INTEGER"}]}})
+
+(deftest equals-sql-temp-table-test
+  (testing "the expected rows are the SQL the run's context carries for the expectation, not the author's SQL"
+    (is (= {"expected" {:query  (:expectation-query sql-context)
+                        :params []}}
+           (expectations.protocol/temp-tables (equals-sql "SELECT id, name FROM orders") sql-context)))))
+
+(deftest equals-sql-probes-test
+  (let [probes (expectations.protocol/probes (equals-sql "SELECT name, id FROM orders") sql-context)]
+    (testing "both sides of the comparison list the columns in the expected table's order"
+      (let [query (get-in probes [:comparison :query])]
+        (is (re-find #"SELECT \"NAME\", \"ID\", 1 AS \"__mb_src\" FROM \"tmp_output\"" query) query)
+        (is (re-find #"SELECT \"NAME\", \"ID\", -1 AS \"__mb_src\" FROM \"tmp_expected\"" query) query)))
+    (testing "the expected rows are counted from the expected table"
+      (is (re-find #"FROM \"tmp_expected\"" (get-in probes [:expected-count :query]))))))
+
+(deftest equals-sql-probes-resolve-against-the-output-test
+  (testing "an expected column matches the output column that differs from it only in case"
+    (let [context (assoc sql-context
+                         :output-columns     [{:name "sum" :database_type "DECIMAL"}]
+                         :temp-table-columns {"expected" [{:name "SUM" :database_type "INTEGER"}]})
+          query   (get-in (expectations.protocol/probes (equals-sql "SELECT 10 AS sum") context)
+                          [:comparison :query])]
+      (is (re-find #"SELECT \"sum\", 1 AS \"__mb_src\" FROM \"tmp_output\"" query) query)
+      (is (re-find #"SELECT \"SUM\", -1 AS \"__mb_src\" FROM \"tmp_expected\"" query) query)))
+  (testing "an expected column the output lacks is refused, listing what the output has"
+    (let [context (assoc sql-context :temp-table-columns {"expected" [{:name "NOPE" :database_type "INTEGER"}]})
+          e       (caught #(expectations.protocol/probes (equals-sql "SELECT 1 AS nope") context))]
+      (is (= ::data-testing.errors/unknown-column (:error-type (ex-data e))))
+      (is (= {:expectation "sql form" :column "NOPE" :available ["ID" "NAME"]}
+             (dissoc (ex-data e) :error-type))))))
+
+(deftest equals-sql-interpret-test
+  (let [interpret (fn [comparison expected-count]
+                    (expectations.protocol/interpret
+                     (equals-sql "SELECT name, id FROM orders")
+                     sql-context
+                     (assoc (probe-results comparison [[2]])
+                            :expected-count {:rows    [[expected-count]]
+                                             :columns [{:name "__mb_count" :database_type "BIGINT"}]})))]
+    (testing "a pass reports the expected table's columns, typed as the output types them, and both row counts"
+      (is (= {:name            "sql form"
+              :type            :equals
+              :status          :passed
+              :columns         [{:name "NAME" :database_type "CHARACTER VARYING"}
+                                {:name "ID" :database_type "INTEGER"}]
+              :row-counts      {:actual 2 :expected 2}
+              :extra-rows      []
+              :missing-rows    []
+              :truncated       0
+              :cell-mismatches []}
+             (interpret [] 2))))
+    (testing "a one-for-one difference names the differing cell"
+      (let [result (interpret [["abc" 1 1] ["xyz" 1 -1]] 3)]
+        (is (= :failed (:status result)))
+        (is (= {:actual 2 :expected 3} (:row-counts result)))
+        (is (= [{"NAME" "abc" "ID" 1}] (:extra-rows result)))
+        (is (= [{"NAME" "xyz" "ID" 1}] (:missing-rows result)))
+        (is (= [{:column "NAME" :expected "xyz" :actual "abc"}] (:cell-mismatches result)))))))

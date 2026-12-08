@@ -2,10 +2,8 @@
   (:require
    [clojure.test :refer :all]
    [medley.core :as m]
-   [metabase-enterprise.serialization.dump :as dump]
    [metabase-enterprise.serialization.test-util :as ts]
    [metabase-enterprise.serialization.v2.extract :as serdes.extract]
-   [metabase-enterprise.serialization.v2.ingest :as serdes.ingest]
    [metabase-enterprise.serialization.v2.load :as serdes.load]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
@@ -13,13 +11,12 @@
    [metabase.search.core :as search]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
-   [metabase.util.yaml :as yaml]
-   [metabase.warehouses.models.database :as models.database]
+   [metabase.warehouses.serialization :as warehouses.serialization]
    [toucan2.core :as t2]))
 
 (use-fixtures :each (fn [thunk]
                       (mt/with-dynamic-fn-redefs [search/reindex! (constantly nil)
-                                                  models.database/assert-not-h2! (constantly nil)]
+                                                  warehouses.serialization/assert-not-h2! (constantly nil)]
                         (thunk))))
 
 (def ^:private dim-a-id "11111111-1111-4111-8111-111111111111")
@@ -33,9 +30,7 @@
 (defn- through-yaml
   "What a file-based import reads back: YAML carries no keywords, so keyword values come back as strings."
   [entity]
-  (-> (dump/yaml-content entity)
-      (yaml/parse-string {:key-fn serdes.ingest/parse-key})
-      serdes.ingest/read-timestamps))
+  (serialization/parse-entity-yaml (serialization/yaml-content entity)))
 
 (defn- by-model [entities model-name]
   (filter #(-> % :serdes/meta last :model (= model-name)) entities))

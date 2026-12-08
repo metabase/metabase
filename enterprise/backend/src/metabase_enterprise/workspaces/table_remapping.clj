@@ -56,6 +56,7 @@
    [metabase.query-processor.error-type :as qp.error-type]
    [metabase.sql-tools.core :as sql-tools]
    [metabase.util :as u]
+   [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]))
 
@@ -108,8 +109,8 @@
      (spec-for-table {:engine :bigquery-cloud-sdk, :details {:project-id \"p\"}}
                      {:name \"orders\", :schema \"ds\"})
      ;; => {:db \"p\", :schema \"ds\", :table \"orders\"}"
-  [database :- [:map {::mr/deliberately-open true, :description "a Database row"} [:engine :keyword]]
-   table    :- [:map {::mr/deliberately-open true, :description "a Table row"} [:name :string]]]
+  [database :- [:map {:description "a Database row"} [:engine :keyword]]
+   table    :- [:map {:description "a Table row"} [:name :string]]]
   (let [components (set (driver/qualified-name-components (:engine database)))
         positions  (ws/engine-namespace-positions database table)]
     {:db     (normalize-level (when (:db components)     (:db positions)))
@@ -325,26 +326,25 @@
       (nil? (:db from-spec))     (assoc :db     (:db positions))
       (nil? (:schema from-spec)) (assoc :schema (:schema positions)))))
 
+(defn table-remapper
+  "A function of a canonical `from-spec` to the `{:db :schema :name}` of its workspace destination, or nil, built from
+  the remappings of `database-id` and, when there are any, its Database, each read once."
+  [database-id]
+  (let [remappings (ws.remapping/remappings-for-db database-id)
+        database   (when (seq remappings)
+                     (ws.db/database database-id))]
+    (if database
+      (let [driver (keyword (:engine database))]
+        (fn [from-spec]
+          (some-> (canonical->isolated driver remappings (consumer-shape->spec (enrich-from-spec database from-spec)))
+                  spec->consumer-shape)))
+      (constantly nil))))
+
 (defn remap-table
-  "Returns `{:db :schema :name}` for the workspace destination of canonical
-   `from-spec`, or nil if no remapping exists.
-
-   Called per-table during sync via the `workspace-remap-schema+name` defenterprise hook.
-   Uses driver-aware key projection so engines like MySQL (whose canonical/isolated
-   tables differ at the `:db` AST position rather than `:schema`) match correctly.
-
-   `from-spec` is `{:db :schema :name}`. Output uses nil-instead-of-empty-string for
-   slots the driver doesn't emit."
+  "Returns `{:db :schema :name}` for the workspace destination of canonical `from-spec` on the Database with
+  `database-id`, or nil if no remapping exists, as [[table-remapper]] does for one Table."
   [database-id from-spec]
-  ;; Remappings first: outside workspace mode they usually cost no query on a database without any, and then neither
-  ;; does this.
-  (let [remappings (ws.remapping/remappings-for-db database-id)]
-    (when (seq remappings)
-      (when-let [database (ws.db/database database-id)]
-        (let [driver   (keyword (:engine database))
-              enriched (enrich-from-spec database from-spec)]
-          (some-> (canonical->isolated driver remappings (consumer-shape->spec enriched))
-                  spec->consumer-shape))))))
+  ((table-remapper database-id) from-spec))
 
 (defenterprise workspace-remap-schema+name
   "Enterprise impl of the sync hook. Returns `{:db :schema :name}` for the
@@ -355,6 +355,13 @@
   :feature :none
   [db-id from-spec]
   (remap-table db-id from-spec))
+
+(defenterprise workspace-table-remapper
+  "The [[table-remapper]] of the Database with `db-id`, ungated on premium features like
+  [[workspace-remap-schema+name]]."
+  :feature :none
+  [db-id]
+  (table-remapper db-id))
 
 (defn all-mappings-for-db
   "Return all remappings for a given database as a map of `from-spec` to `to-spec`,
@@ -570,7 +577,8 @@
   "Idempotently ensure a remapping row exists, via the active store.
 
    Idempotent on the unique key `(database_id, from_db, from_schema, from_table_name)`:
-   a duplicate is a no-op (the existing row is left untouched). Concurrent-insert races
+   a duplicate is a no-op, and a row from `from-spec` that points elsewhere is updated to
+   `to-spec`, so a run repairs a row a schema change left behind. Concurrent-insert races
    are handled portably by [[metabase.app-db.core/update-or-insert!]]. Returns truthy when
    the remapping is in place after the call.
 
@@ -630,12 +638,39 @@
                                   :schema (normalize-level (:schema workspace-ns))))]
       {:from-spec from-spec :to-spec to-spec})))
 
+(defn- check-copy-not-taken!
+  "Throw a 409 when a remapping from a different source already points at `to-spec`.
+
+   The copy's name is `schema__table` with no escaping, so two sources can share it: `a__b.c` and
+   `a.b__c` both become `a__b__c`. This guards the sequential case only. Two colliding transforms
+   whose first runs overlap both pass, because neither has a row yet; the unique constraint then
+   fails the second run's record, after its write."
+  [db-id from-spec to-spec]
+  (let [table-key #(select-keys (normalize-spec %) [:db :schema :table])
+        from      (table-key from-spec)
+        to        (table-key to-spec)
+        other     (some (fn [[other-from other-to]]
+                          (when (and (= (table-key other-to) to)
+                                     (not= (table-key other-from) from))
+                            (table-key other-from)))
+                        (ws.remapping/remappings-for-db db-id))]
+    (when other
+      (throw (ex-info (tru "Another table''s workspace copy already uses the name {0}." (:table to))
+                      {:status-code 409
+                       :db-id       db-id
+                       :from        from
+                       :to          to
+                       :taken-by    other})))))
+
 (defn transform-target-remapping
   "The to-side [[add-transform-target-mapping!]] would record for `target` on workspaced
    database `db-id`, as a denormalized `{:db :schema :name}` map, without recording it.
-   Throws when the database is not workspaced."
+   Throws when the database is not workspaced, and a 409 when another source table's copy already
+   has that name (see [[check-copy-not-taken!]])."
   [db-id target]
-  (spec->consumer-shape (:to-spec (transform-target-specs db-id target))))
+  (let [{:keys [from-spec to-spec]} (transform-target-specs db-id target)]
+    (check-copy-not-taken! db-id from-spec to-spec)
+    (spec->consumer-shape to-spec)))
 
 (defn add-transform-target-mapping!
   "Register a remapping for a transform target on a workspaced database. The from-side spec
@@ -646,7 +681,7 @@
    Inputs:
    - `db-id` -- the canonical `:model/Database` id.
    - `target` -- the transform's target map, with `:schema` and `:name` for the canonical
-     identifier the transform was configured to write to. Same shape `resolve-transform-target`
+     identifier the transform was configured to write to. Same shape `workspace-transform-target`
      already passes around.
 
    Resolution:
@@ -661,15 +696,11 @@
 
    Returns the to-side as a denormalized `{:db :schema :name}` map (consumer
    shape: `nil` for slots the driver doesn't fill, string otherwise). The
-   storage layer's `\"\"` sentinel never leaks above this boundary, so the value
-   can be `assoc`ed onto a transform target without a per-call denormalization shim.
+   storage layer's `\"\"` sentinel never leaks above this boundary.
 
    Throws when the database is not workspaced -- reaching this with a non-workspaced
    db is a programming error; gate on [[ws/db-workspace-namespace]] first."
   [db-id target]
   (let [{:keys [from-spec to-spec]} (transform-target-specs db-id target)]
     (add-mapping! db-id from-spec to-spec)
-    ;; Hand callers the denormalized shape so storage's `""` sentinel stays
-    ;; below the line. Symmetric with the read hooks (`workspace-remap-schema+name`,
-    ;; `canonical-schema+name`) which also denormalize at the boundary.
     (spec->consumer-shape to-spec)))

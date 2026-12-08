@@ -14,12 +14,12 @@
    [metabase.lib-be.schema :as lib-be.schema]
    [metabase.lib.core :as lib]
    [metabase.lib.schema :as lib.schema]
+   [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.info :as lib.schema.info]
    [metabase.lib.schema.parameter :as lib.schema.parameter]
-   [metabase.lib.schema.visualization-settings :as lib.schema.visualization-settings]
+   [metabase.lib.schema.visualization :as lib.schema.visualization]
    [metabase.model-persistence.core :as model-persistence]
-   [metabase.models.visualization-settings :as mb.viz]
    [metabase.parameters.chain-filter :as chain-filter]
    [metabase.parameters.custom-values :as custom-values]
    [metabase.parameters.field :as parameters.field]
@@ -59,15 +59,22 @@
     (api/read-check :model/Card source-card-id)
     source-card-id))
 
+(def ^:private metabot-link-keys
+  "The `:info` keys that name the Metabot reply a query run belongs to. Server middleware checks them and puts them
+  on the request under `:metabot/query-run-link` (see `metabase.metabot.query-run-link`); this module cannot require
+  that one."
+  [:metabot-conversation-id :metabot-message-id :metabot-rerun?])
+
 (mu/defn- run-streaming-query :- (ms/InstanceOfClass metabase.server.streaming_response.StreamingResponse)
   [query :- [:or ::lib.schema/query ::lib-be.schema/internal-query]
-   & {:keys [context export-format was-pivot]
+   & {:keys [context export-format was-pivot metabot-link]
       :or   {context       :ad-hoc
              export-format :api}}
    :- [:maybe [:map {:closed true}
                [:context       {:optional true} ::lib.schema.info/context]
                [:export-format {:optional true} ::qp.schema/export-format]
-               [:was-pivot     {:optional true} [:maybe :boolean]]]]]
+               [:was-pivot     {:optional true} [:maybe :boolean]]
+               [:metabot-link  {:optional true} [:maybe :map]]]]]
   (span/with-span!
     {:name "run-query-async"}
     ;; store table id trivially iff we get a query with simple source-table
@@ -81,9 +88,10 @@
                            (query->source-card-id query))
           source-card    (when source-card-id
                            (queries/card-query-info source-card-id))
-          info           (cond-> {:executed-by api/*current-user-id*
-                                  :context     context
-                                  :card-id     source-card-id}
+          info           (cond-> (merge (select-keys metabot-link metabot-link-keys)
+                                        {:executed-by api/*current-user-id*
+                                         :context     context
+                                         :card-id     source-card-id})
                            (= (:type source-card) :model)
                            (assoc :metadata/model-metadata (:result_metadata source-card)))]
       (qp.streaming/streaming-response [rff export-format]
@@ -114,7 +122,8 @@
    (-> query
        (dissoc :cache-strategy)
        (update-in [:middleware :js-int-to-string?] (fnil identity true))
-       qp/userland-query-with-default-constraints)))
+       qp/userland-query-with-default-constraints)
+   :metabot-link (:metabot/query-run-link request)))
 
 ;;; ----------------------------------- Downloading Query Results in Other Formats -----------------------------------
 
@@ -137,7 +146,7 @@
     (keyword json-key)))
 
 (api.macros/defendpoint :post ["/:export-format", :export-format qp.schema/export-formats-regex]
-  :- ::qp.streaming/query-result-response
+  :- ::qp.streaming/export-response
   "Execute a query and download the result data as a file in the specified format."
   {:scope api-scope/data-app}
   [{:keys [export-format]} :- [:map {:closed true}
@@ -157,10 +166,12 @@
                                                 (cond-> x
                                                   (string? x) json/decode))}
                                  ::lib-be.schema/maybe-legacy-or-internal-query]]
-       [:visualization_settings {:default {}} (mu/with ::lib.schema.visualization-settings/visualization-settings
-                                                       {:decode/api (fn [x]
-                                                                      (cond-> x
-                                                                        (string? x) (json/decode viz-setting-key-fn)))})]
+       [:visualization_settings {:default {}} [:schema
+                                               {:decode/api (fn [x]
+                                                              (lib.schema.common/remove-internal-keys
+                                                               (cond-> x
+                                                                 (string? x) (json/decode viz-setting-key-fn))))}
+                                               ::lib.schema.visualization/visualization-settings]]
        ;; the browser form-encodes downloads and JSON-encodes every value, so a display arrives as "\"table\""
        [:display                {:optional true} [:maybe (mu/with ms/KeywordOrString
                                                                   {:decode/api (fn [x]
@@ -172,9 +183,8 @@
        [:csv_include_bom         {:default false} ms/BooleanValue]]
    request]
   (some-> (data-apps/request-data-app request) (data-apps/check-adhoc-query query))
-  (let [viz-settings                  (-> visualization-settings
-                                          (->> (lib/normalize ::lib.schema.visualization-settings/visualization-settings))
-                                          mb.viz/norm->db)
+  (let [viz-settings                  (lib/normalize ::lib.schema.visualization/visualization-settings
+                                                     visualization-settings)
         query                         (-> query
                                           (dissoc :constraints :cache-strategy)
                                           (assoc :viz-settings viz-settings)

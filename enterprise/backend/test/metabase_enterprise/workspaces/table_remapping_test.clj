@@ -3,6 +3,7 @@
    Exercises the round-trip between `add-mapping!`, `remap-table`, `remove-mapping!`,
    `all-mappings-for-db`, `clear-mappings-for-db!`, and `add-transform-target-mapping!`."
   (:require
+   [clojure.java.jdbc :as jdbc]
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase-enterprise.workspaces.core :as ws]
@@ -12,7 +13,10 @@
    [metabase.driver :as driver]
    [metabase.driver.connection.workspaces :as driver.conn.w]
    [metabase.driver.util :as driver.u]
+   [metabase.events.test-util :as events.tu]
    [metabase.sync.fetch-metadata :as fetch-metadata]
+   [metabase.sync.sync-metadata :as sync-metadata]
+   [metabase.sync.sync-metadata.fields :as sync-fields]
    [metabase.sync.sync-metadata.tables :as sync-tables]
    [metabase.test :as mt]
    [metabase.test.util.dynamic-redefs :as dynamic-redefs]
@@ -31,18 +35,12 @@
                  (driver.u/lib-database db-id)))))
 
 (defn- with-provisioned-workspace-db!
-  "Set the `instance-workspace` setting so `db-workspace-namespace` returns
-   `{:schema output-schema}` for `db-id`, run `f`, clear it on the way out.
+  "Make `db-id` write to `output-schema`, so `db-workspace-namespace` returns
+   `{:schema output-schema}` for it, run `f`, undo it on the way out.
    Enables `:workspaces` for the duration."
   [db-id output-schema f]
   (mt/with-premium-features #{:workspaces}
-    (try
-      (ws/set-instance-workspace! {:name "table-remapping-test-ws"
-                                   :databases {db-id {:input_schemas ["_"]
-                                                      :output        {:schema output-schema}}}})
-      (f)
-      (finally
-        (ws/clear-instance-workspace!)))))
+    (workspaces.tu/with-workspace-db! db-id output-schema f)))
 
 (deftest remap-table-returns-nil-when-no-mapping-test
   (clean-db-fixture!
@@ -137,24 +135,8 @@
              (is (= {{:db "" :schema "PUBLIC" :table "ORDERS"} {:db "" :schema "ws_idem" :table "PUBLIC__ORDERS"}}
                     (ws.table-remapping/all-mappings-for-db (mt/id)))))))))))
 
-(defn- with-provisioned-workspace-db-namespace!
-  "Variant of `with-provisioned-workspace-db!` that takes a full
-   `::table-namespace` map (`{:db ?, :schema ?}`) instead of just a schema
-   string. Used to exercise cross-DB workspaces (SQL Server / BigQuery) where
-   the to-side `:db` slot must flow through to the `TableRemapping` row.
-   Enables `:workspaces` for the duration."
-  [db-id output-namespace f]
-  (mt/with-premium-features #{:workspaces}
-    (try
-      (ws/set-instance-workspace! {:name "ws-3-slot"
-                                   :databases {db-id {:input_schemas ["_"]
-                                                      :output        output-namespace}}})
-      (f)
-      (finally
-        (ws/clear-instance-workspace!)))))
-
 (deftest add-transform-target-mapping!-flows-both-slots-from-namespace-test
-  (testing "When the workspace output namespace populates :db, both slots flow into the TableRemapping row"
+  (testing "On a 3-slot engine, the to-side :db is the database's own catalog and :schema the workspace schema"
     ;; Requires the :sqlserver driver class on the test classpath - same skip pattern as the
     ;; per-driver spec-for-table tests above. Run with:
     ;;   ./bin/test-agent --drivers=sqlserver,h2 :only '[...this test...]'
@@ -172,21 +154,21 @@
                                                                    :engine :sqlserver
                                                                    :details {:db "AnalyticsDB"})
                                                             row))))]
-           (with-provisioned-workspace-db-namespace!
-             (mt/id) {:db "WS_DB" :schema "ws_alice"}
+           (with-provisioned-workspace-db!
+             (mt/id) "ws_alice"
              (fn []
                (let [to-spec (ws.table-remapping/add-transform-target-mapping!
                               (mt/id) {:schema "dbo" :name "orders" :type :table})]
-                 (testing "to-side spec carries both :db and :schema from the workspace namespace"
-                   (is (= "WS_DB" (:db to-spec)))
+                 (testing "to-side spec carries the catalog from Database.details and the workspace schema"
+                   (is (= "AnalyticsDB" (:db to-spec)))
                    (is (= "ws_alice" (:schema to-spec)))
                    (is (= "dbo__orders" (:name to-spec))
                        "table is renamed via remapped-table-name to avoid cross-schema collisions"))
                  (testing "TableRemapping row stores both slots, source-side too"
                    (is (= {{:db "AnalyticsDB" :schema "dbo"      :table "orders"}
-                           {:db "WS_DB"       :schema "ws_alice" :table "dbo__orders"}}
+                           {:db "AnalyticsDB" :schema "ws_alice" :table "dbo__orders"}}
                           (ws.table-remapping/all-mappings-for-db (mt/id)))
-                       "from_db = AnalyticsDB (from spec-for-table on :sqlserver), to_db = WS_DB (from workspace namespace)")))))))))))
+                       "from_db and to_db are both AnalyticsDB (Database.details on :sqlserver)")))))))))))
 
 (deftest workspace-remap-schema+name-redirects-sync-fetch-test
   (testing "sync's fetch-metadata hook returns [to-schema to-table-name] when a TableRemapping exists"
@@ -202,6 +184,58 @@
          (is (= {:db nil :schema "mb_iso_ws" :name "orders_copy"}
                 (ws.table-remapping/workspace-remap-schema+name db-id {:schema "PUBLIC" :name "ORDERS"}))
              "with a remapping, the hook returns the isolated warehouse location so sync asks the driver there"))))))
+
+(deftest table-remapper-matches-single-table-hook-test
+  (testing "the remapper resolved once for a Database answers every Table as the single-Table hook does"
+    (let [db-id (mt/id)
+          specs (conj (t2/select-fn-vec #(select-keys % [:schema :name]) :model/Table :db_id db-id :active true)
+                      {:schema "nope_schema" :name "nope_table"})
+          check (fn []
+                  (let [remap (fetch-metadata/table-remapper (driver.u/lib-database db-id))]
+                    (doseq [spec specs]
+                      (is (= (ws.table-remapping/workspace-remap-schema+name db-id spec)
+                             (remap spec))
+                          (pr-str spec)))))]
+      (clean-db-fixture!
+       db-id
+       (fn []
+         (testing "without remapping rows"
+           (check))
+         (ws.table-remapping/add-mapping! db-id
+                                          {:schema "PUBLIC"    :table "ORDERS"}
+                                          {:schema "mb_iso_ws" :table "orders_copy"})
+         (testing "with remapping row"
+           (is (= {:db nil :schema "mb_iso_ws" :name "orders_copy"}
+                  ((fetch-metadata/table-remapper (driver.u/lib-database db-id)) {:schema "PUBLIC" :name "ORDERS"})))
+           (check)))))))
+
+(defn- sync-fields-statement-count!
+  "The number of app-DB statements of a Fields sync, the lower of two, over a fresh H2 warehouse of `n` Tables whose
+  Database has one TableRemapping row."
+  [n]
+  (let [warehouse (str "ws_remap_sync_fields_" n)
+        details   {:db (str "mem:" warehouse ";DB_CLOSE_DELAY=-1")}
+        spec      {:classname "org.h2.Driver" :subprotocol "h2" :subname (:db details)}]
+    (jdbc/execute! spec ["DROP ALL OBJECTS"])
+    (doseq [i (range n)]
+      (jdbc/execute! spec [(format "CREATE TABLE T%d (ID INT PRIMARY KEY, A VARCHAR)" i)]))
+    (mt/with-model-cleanup [:model/Database]
+      (let [db-id (t2/insert-returning-pk! :model/Database {:name warehouse :engine :h2 :details details})]
+        (try
+          (ws.table-remapping/add-mapping! db-id {:schema "PUBLIC" :table "T0"} {:schema "mb_iso_ws" :table "t0_copy"})
+          (sync-metadata/sync-db-metadata! db-id)
+          (let [database (driver.u/lib-database db-id)
+                measure  #(events.tu/real-statement-count! (fn [] (sync-fields/sync-fields! database)))]
+            (min (measure) (measure)))
+          (finally
+            (ws.table-remapping/clear-mappings-for-db! db-id)))))))
+
+(deftest sync-fields-remapping-statement-count-test
+  (mt/test-driver :h2
+    (testing "Fields sync of Database with remapping row issues as many statements for 16 Tables as for 4"
+      (sync-fields-statement-count! 2)
+      (is (= (sync-fields-statement-count! 4)
+             (sync-fields-statement-count! 16))))))
 
 (deftest fk-metadata-mysql-swaps-connection-to-iso-db-test
   (testing "fk-metadata on a MySQL workspace with a :db swap must run describe-fks under the iso DB.
@@ -286,10 +320,9 @@
                                                      :name   (:name table)})
                          {:fields #{}})]
            (let [logical-table (t2/instance :model/Table
-                                            {:id 999 :name "ORDERS" :schema "PUBLIC" :db_id db-id})]
-             (fetch-metadata/table-fields-metadata
-              (driver.u/lib-database db-id)
-              logical-table))
+                                            {:id 999 :name "ORDERS" :schema "PUBLIC" :db_id db-id})
+                 database      (driver.u/lib-database db-id)]
+             (fetch-metadata/table-fields-metadata database logical-table (fetch-metadata/table-remapper database)))
            (is (= 1 (count @describe-calls)))
            (let [call (first @describe-calls)]
              (testing "driver is asked about the remapped (to_schema, to_table_name), not the logical source"

@@ -78,9 +78,20 @@ export type FileResult = {
    */
   suiteErrors: TestFailure[];
   /**
+   * What the file wrote to the console, for jest's reporters. Empty with
+   * --silent.
+   */
+  console: ConsoleEntry[];
+  /**
    * Absent when the file did not get as far as its snapshots.
    */
   snapshot?: SnapshotSummary;
+};
+
+export type ConsoleEntry = {
+  message: string;
+  origin: string;
+  type: "log" | "info" | "warn" | "error" | "debug";
 };
 
 /**
@@ -99,6 +110,10 @@ export type FileDone = {
   file: string;
   durationMs: number;
   result: FileResult;
+  /**
+   * The files that its worker ran before this one, in order.
+   */
+  earlierFiles: readonly string[];
 };
 
 export type MessageToWorker = { type: "run"; file: string } | { type: "stop" };

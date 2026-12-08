@@ -18,10 +18,10 @@
    [metabase.formatter.core :as formatter]
    [metabase.geojson.core :as geojson.core]
    [metabase.geojson.settings :as geojson.settings]
+   [metabase.lib.core :as lib]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.lib.schema.visualization-settings :as lib.schema.visualization-settings]
-   [metabase.models.visualization-settings :as mb.viz]
+   [metabase.lib.schema.visualization :as lib.schema.visualization]
    [metabase.pivot.core :as pivot.core]
    [metabase.pivot.postprocess :as pivot.postprocess]
    [metabase.query-processor.compile :as qp.compile]
@@ -37,7 +37,8 @@
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
-   [metabase.util.malli.schema :as ms])
+   [metabase.util.malli.schema :as ms]
+   [metabase.visualization-settings.dynamic-goals :as dynamic-goals])
   (:import
    (java.net URL)
    (java.text DecimalFormat DecimalFormatSymbols)))
@@ -83,7 +84,7 @@
   [timezone-id            :- [:maybe :string]
    value                  :- [:or ms/FieldValue [:sequential ms/FieldValue]]
    col                    :- [:maybe :metabase.legacy-mbql.schema/legacy-column-metadata]
-   visualization-settings :- [:maybe ::lib.schema.visualization-settings/visualization-settings]]
+   visualization-settings :- [:maybe ::lib.schema.visualization/visualization-settings]]
   (cond
     ;; legacy usage -- do not use going forward
     #_{:clj-kondo/ignore [:deprecated-var]}
@@ -96,15 +97,26 @@
     :else
     (str value)))
 
-(defn get-color-from-segment
-  "Returns the color of the first segment who's max is higher than value and min is lower than value"
-  [viz-settings value]
-  (let [{segments :scalar.segments} viz-settings
-        ->min (fn [min] (if (number? min) min Double/NEGATIVE_INFINITY))
-        ->max (fn [max] (if (number? max) max Double/POSITIVE_INFINITY))]
+(defn- scalar-segments
+  "Resolve column names in scalar segment bounds using `data`, leaving a bound that can't resolve unset. Omit segments
+  with no bounds. Entity references must already be resolved by `metabase.channel.render.card`."
+  [viz-settings data]
+  (filterv (fn [{:keys [min max]}]
+             (or (some? min) (some? max)))
+           (dynamic-goals/resolve-segments (:scalar.segments viz-settings)
+                                           #(dynamic-goals/resolve-self-column-value % data))))
+
+(defn- scalar-color
+  "Return the color of the first segment containing `value`, or nil if none matches or `value` is not numeric.
+  Like the app, a numeric string counts as its number (\"42\" but not \"42%\") and a segment without a color gets
+  the default fallback."
+  [segments value]
+  (when-let [value (cond
+                     (number? value) value
+                     (string? value) (parse-double value))]
     (some (fn [{:keys [min max color]}]
-            (when (<= (->min min) value (->max max))
-              color))
+            (when (<= (or min Double/NEGATIVE_INFINITY) value (or max Double/POSITIVE_INFINITY))
+              (or color style/color-text-secondary)))
           segments)))
 
 ;;; --------------------------------------------------- Rendering ----------------------------------------------------
@@ -112,14 +124,10 @@
 (defn- column-name
   "Returns first column name from a hierarchy of possible column names"
   [card col]
-  (let [col-settings (-> (mb.viz/db->norm (:visualization_settings card))
-                         ::mb.viz/column-settings
-                         ;; field-ref keys can come in with additional stuff like :meta-data or unit maps,
-                         ;; so we select only those keys we CAN use to match with by using select-keys
-                         (update-keys #(select-keys % [::mb.viz/column-name ::mb.viz/field-id])))]
+  (let [viz-settings (:visualization_settings card)]
     (name (or (when-let [[_ id] (:field_ref col)]
-                (get-in col-settings [{::mb.viz/field-id id} ::mb.viz/column-title]))
-              (get-in col-settings [{::mb.viz/column-name (:name col)} ::mb.viz/column-title])
+                (:column_title (lib/column-settings-for-field-id viz-settings id)))
+              (:column_title (lib/column-settings-for-name viz-settings (:name col)))
               (table-data/remapped-display-name col)
               (:name col)))))
 
@@ -141,7 +149,7 @@
   [timezone-id  :- [:maybe :string]
    visible-cols :- [:sequential :metabase.legacy-mbql.schema/legacy-column-metadata]
    rows         :- [:sequential [:sequential ms/FieldValue]]
-   viz-settings :- [:maybe ::lib.schema.visualization-settings/visualization-settings]]
+   viz-settings :- [:maybe ::lib.schema.visualization/visualization-settings]]
   (let [formatters (mapv #(formatter/create-formatter timezone-id % viz-settings) visible-cols)]
     (for [row rows]
       {:row (mapv (fn [value fmt-fn]
@@ -176,7 +184,7 @@
    [:map {:closed true}
     [:cols             {:optional true} [:maybe [:sequential :metabase.legacy-mbql.schema/legacy-column-metadata]]]
     [:rows             {:optional true} [:maybe [:sequential [:sequential [:or ms/FieldValue [:sequential ms/FieldValue]]]]]]
-    [:viz-settings     {:optional true} [:maybe ::lib.schema.visualization-settings/visualization-settings]]
+    [:viz-settings     {:optional true} [:maybe ::lib.schema.visualization/visualization-settings]]
     [:results_metadata {:optional true} [:maybe [:map {:closed true}
                                                  [:columns [:sequential :metabase.legacy-mbql.schema/legacy-column-metadata]]]]]
     [:results_timezone {:optional true} [:maybe :string]]
@@ -268,7 +276,7 @@
   "Schema for an ad-hoc (unsaved) card."
   [:map {:closed true}
    [:display :keyword]
-   [:visualization_settings {:optional true} [:maybe ::lib.schema.visualization-settings/visualization-settings]]
+   [:visualization_settings {:optional true} [:maybe ::lib.schema.visualization/visualization-settings]]
    [:name {:optional true} [:maybe :string]]])
 
 (mr/def ::card
@@ -309,6 +317,7 @@
    [:channel.render/include-description?       {:description "default: false", :optional true} :boolean]
    [:channel.render/disable-links?             {:description "default: false", :optional true} :boolean]
    [:channel.render/include-inline-parameters? {:description "default: false", :optional true} :boolean]
+   [:channel.render/goal-values                {:description "resolves the card's dynamic goals", :optional true} [:maybe ::dynamic-goals/goal-values]]
    [:channel.render/padding-x                  {:description "default: 0, horizontal pixels around image", :optional true} [:maybe :int]]
    [:channel.render/padding-y                  {:description "default: 0, vertical pixels around image", :optional true} [:maybe :int]]
    [:channel.render/scale                      {:description "default: 1.0, a factor, or a fn of the laid-out content's logical width/height returning one", :optional true} [:maybe [:or number? ifn?]]]])
@@ -316,7 +325,7 @@
 (mr/def ::RenderedPartCard
   "Schema used for functions that operate on pulse card contents and their attachments"
   [:map {:closed true}
-   [:attachments {:optional true} [:maybe [:map-of :string (ms/InstanceOfClass URL)]]]
+   [:attachments {:optional true} [:maybe [:map-of :string [:or (ms/InstanceOfClass URL) bytes?]]]]
    [:content                      ::hiccup]
    [:render/text {:optional true} [:maybe :string]]])
 
@@ -345,24 +354,26 @@
   "Render the assembled 2D pivot `rows` (header row first, then data rows) as an HTML table. Cells are
   `white-space: nowrap` so the table takes whatever width it needs (the surrounding pulse body provides
   horizontal scrolling). `opts` may include `:color-data`/`:color-settings` (the query results and viz-settings the
-  conditional-formatting rules evaluate against, see [[js.color/cell-background-colors]]), `:left-width` (number of
-  leading row-label columns), and `:measure-names` (ordered measure column names) to apply the card's conditional
-  formatting to the measure value cells."
-  [rows {:keys [color-data color-settings left-width measure-names]}]
+  conditional-formatting rules evaluate against, see [[js.color/cell-background-colors]]), `:header-row-count`
+  (number of leading column-header rows), `:left-width` (number of leading row-label columns), and `:measure-names`
+  (ordered measure column names) to apply the card's conditional formatting to the measure value cells."
+  [rows {:keys [color-data color-settings header-row-count left-width measure-names]}]
   (let [measure-count (max 1 (count measure-names))
-        colorable-cell (fn [cell ^long c]
-                         ;; value cells are NumericWrapper; map each value column back to its measure column
-                         ;; so the matching conditional-formatting rule applies. Row highlighting is disabled
-                         ;; for pivots (:table.pivot in pivot-table-content and simple-pivot-content), so the
-                         ;; row index is unused.
-                         (when (and color-data (formatter/NumericWrapper? cell))
+        colorable-cell (fn [cell ^long r ^long c]
+                         ;; value cells are NumericWrapper, or nil when empty or null, below the header rows; map each
+                         ;; value column back to its measure column so the matching conditional-formatting rule
+                         ;; applies. Row highlighting is disabled for pivots (:table.pivot in pivot-table-content and
+                         ;; simple-pivot-content), so the color JS gets row index 0.
+                         (when (and color-data
+                                    (>= r (long header-row-count))
+                                    (or (formatter/NumericWrapper? cell) (nil? cell)))
                            (let [vpos (- c (long left-width))]
                              (when (nat-int? vpos)
                                [cell 0 (nth measure-names (mod vpos measure-count))]))))
         ;; all value-cell colors are fetched in one batched JS call up front, keyed by [row col] position
         keyed-cells (for [[r row]  (map-indexed vector rows)
                           [c cell] (map-indexed vector row)
-                          :let     [colorable (colorable-cell cell c)]
+                          :let     [colorable (colorable-cell cell r c)]
                           :when    colorable]
                       [[r c] colorable])
         cell-colors (zipmap (map first keyed-cells)
@@ -483,15 +494,16 @@
                                    :rows (:rows data)}
                   ;; viz-settings carries :table.pivot, which tells the shared color JS to skip row-highlight rules
                   :color-settings viz-settings
+                  :header-row-count 1
                   :left-width     1
                   :measure-names  [(:name (nth cols cell))]}))
 
 (defn- order-data [data viz-settings]
-  (if (some? (::mb.viz/table-columns viz-settings))
+  (if (some? (:table.columns viz-settings))
     (let [;; Deduplicate table-columns by name to handle duplicated viz settings
-          deduped-table-columns       (->> (::mb.viz/table-columns viz-settings)
-                                           (m/distinct-by ::mb.viz/table-column-name))
-          deduped-viz-settings        (assoc viz-settings ::mb.viz/table-columns deduped-table-columns)
+          deduped-table-columns       (->> (:table.columns viz-settings)
+                                           (m/distinct-by :name))
+          deduped-viz-settings        (assoc viz-settings :table.columns deduped-table-columns)
           [ordered-cols output-order] (qp.streaming/order-cols (:cols data) deduped-viz-settings)
           ;; table-columns from viz-settings only includes remapped columns, not the source columns
           santized-ordered-cols       (map #(dissoc % :remapped_from :remapped_to) ordered-cols)
@@ -507,9 +519,7 @@
   "Return a list of column definitions for which minibar charts are enabled"
   [cols viz-settings]
   (filter
-   (fn [col] (get-in viz-settings [::mb.viz/column-settings
-                                   {::mb.viz/column-name (:name col)}
-                                   ::mb.viz/show-mini-bar]))
+   (fn [col] (:show_mini_bar (lib/column-settings-for-name viz-settings (:name col))))
    cols))
 
 (mu/defn- flat-table-content
@@ -635,7 +645,7 @@
                          :month "MMMM, YYYY"}})
 
 (defn- update-date-style
-  [date-style unit {::mb.viz/keys [date-abbreviate date-separator]}]
+  [date-style unit {date-abbreviate :date_abbreviate, date-separator :date_separator}]
   (let [unit (or unit :default)]
     (cond-> (or (get-in override-date-styles [date-style unit])
                 (get default-date-styles unit)
@@ -655,14 +665,14 @@
 
 (defn- update-col-for-js
   [col-settings col]
-  (-> (m/map-keys (fn [k] (-> k name (str/replace #"-" "_") keyword)) col-settings)
+  (-> col-settings
       (backfill-currency)
       (u/update-if-exists :date_style update-date-style (:unit col) col-settings)))
 
 (defn- settings-from-column
-  [col column-settings]
-  (-> (or (get column-settings {::mb.viz/field-id (:id col)})
-          (get column-settings {::mb.viz/column-name (:name col)}))
+  [col viz-settings]
+  (-> (or (lib/column-settings-for-field-id viz-settings (:id col))
+          (lib/column-settings-for-name viz-settings (:name col)))
       (update-col-for-js col)))
 
 (defn- ->js-viz
@@ -671,9 +681,9 @@
   - there are some date overrides done from lib/formatting.js
   - chop off and underscore the nasty keys in our map
   - backfill currency to the default of USD if not present"
-  [x-col y-col {::mb.viz/keys [column-settings] :as viz-settings}]
-  (let [x-col-settings (settings-from-column x-col column-settings)
-        y-col-settings (settings-from-column y-col column-settings)]
+  [x-col y-col viz-settings]
+  (let [x-col-settings (settings-from-column x-col viz-settings)
+        y-col-settings (settings-from-column y-col viz-settings)]
     (cond-> {:colors (appearance/application-colors)
              :visualization_settings (or viz-settings {})}
       x-col-settings
@@ -733,7 +743,7 @@
       (dissoc :result)))
 
 (mu/defmethod render :scalar :- ::RenderedPartCard
-  [_chart-type _render-type timezone-id _card _dashcard {:keys [cols rows viz-settings]}]
+  [_chart-type _render-type timezone-id _card _dashcard {:keys [cols rows viz-settings] :as data}]
   (let [field-name    (:scalar.field viz-settings)
         [row-idx col] (or (when field-name
                             (get-col-by-name cols field-name))
@@ -741,7 +751,7 @@
         row           (first rows)
         raw-value     (get row row-idx)
         value         (format-scalar-value timezone-id raw-value col viz-settings)
-        color         (get-color-from-segment viz-settings raw-value)]
+        color         (scalar-color (scalar-segments viz-settings data) raw-value)]
     {:attachments
      nil
 
@@ -963,9 +973,7 @@
   assembly ([[pivot.postprocess/build-pivot-output]] + [[pivot.core]]) and the row/col/measure indices the
   pivot QP already computed in `:pivot-export-options`."
   [card dashcard {:keys [cols pivot-export-options] :as data}]
-  (let [;; db->norm gives the same settings shape the CSV/xlsx pivot exports pass build-pivot-output: per-column
-        ;; overrides (e.g. a renamed column title) under the normalized ::mb.viz/column-settings key, pivot keys raw.
-        settings (mb.viz/db->norm (merge (:visualization_settings card) (:visualization_settings dashcard)))
+  (let [settings (render.util/merged-viz-settings card dashcard)
         split    (setting-value settings :pivot_table.column_split)
         pg-idx   (pivot.postprocess/pivot-grouping-index (mapv :name cols))]
     (when (and split pivot-export-options pg-idx)
@@ -1003,6 +1011,7 @@
                                    ;; :table.pivot tells the shared color JS to skip row-highlight rules (which
                                    ;; don't map onto an assembled pivot); only value/range cell rules run.
                                    :color-settings (assoc settings :table.pivot true)
+                                   :header-row-count (:header-row-count (meta output))
                                    :left-width     (count row-idxs)
                                    :measure-names  (mapv #(:name (nth columns %)) val-idxs)})))))))
 
@@ -1080,6 +1089,11 @@
          :render/text (str (format-scalar-value timezone-id last-value metric-col viz-settings)
                            "\n" (trs "Nothing to compare to."))}))))
 
+(defn- label-null-step
+  "Replaces a nil step, the first value of a funnel row, with the `(empty)` label the interactive funnel shows for it."
+  [[step & more]]
+  (cons (if (nil? step) (tru "(empty)") step) more))
+
 (defn- all-unique?
   [funnel-rows]
   (let [ks (into #{} (map :key) funnel-rows)]
@@ -1097,7 +1111,7 @@
                   [\"wasd\" 5678]]
 
   Additionally, raw-rows can come in with strings already. In this case we want simply to re-order
-  The raw-rows based on the order of the funnel-rows.
+  The raw-rows based on the order of the funnel-rows, followed by the rows whose step funnel-viz lacks.
 
   Eg. funnel-viz -> [{:key \"wasd\" :name \"Wasd\" :enabled true}
                      {:key \"asdf\" :name \"Asdf\" :enabled true}]
@@ -1108,11 +1122,13 @@
   [funnel-viz raw-rows]
   (if (string? (ffirst raw-rows))
     ;; re-create the rows with the order/visibility specified in the funnel-viz
-    (let [rows (into {} (vec raw-rows))]
-      (for [{k        :key
-             enabled? :enabled} funnel-viz
-            :when               enabled?]
-        [k (get rows k)]))
+    (let [rows       (into {} (vec raw-rows))
+          saved-keys (into #{} (map :key) funnel-viz)]
+      (concat (for [{k        :key
+                     enabled? :enabled} funnel-viz
+                    :when               enabled?]
+                [k (get rows k)])
+              (remove (comp saved-keys first) raw-rows)))
     ;; re-create the rows with the label/visibility specified in the funnel-viz
     (let [rows-data (map (fn [{k :key enabled? :enabled} [_ value]]
                            (when enabled?
@@ -1193,8 +1209,11 @@
   (let [{:keys [rows cols viz-settings]} (normalize-funnel-data card dashcard data)
         funnel-viz    (:funnel.rows viz-settings)
         raw-rows      (map (juxt first second)
-                           (formatter/row-preprocess first second rows))
-        rows          (if (and funnel-viz (all-unique? funnel-viz))
+                           (formatter/row-preprocess first second (map label-null-step rows)))
+        rows          (if (and funnel-viz
+                               (all-unique? funnel-viz)
+                               (every? (comp string? :key) funnel-viz)
+                               (not-any? (comp boolean? first) raw-rows))
                         (funnel-rows funnel-viz raw-rows)
                         raw-rows)
         [x-col y-col] cols
