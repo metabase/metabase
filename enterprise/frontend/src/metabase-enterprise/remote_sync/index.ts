@@ -8,11 +8,6 @@ import { SettingsPage } from "./components/SettingsPage";
 import { SetupMenuItem } from "./components/SetupMenuItem";
 import { WorktreesNavItem } from "./components/WorktreesNavItem";
 import { getDataStudioRoutes } from "./routes";
-import {
-  getCurrentWorktree,
-  getIsRemoteSyncReadOnly,
-  getIsRemoteSyncVisible,
-} from "./selectors";
 
 export function initializePlugin() {
   if (hasPremiumFeature("remote_sync")) {
@@ -24,8 +19,5 @@ export function initializePlugin() {
     PLUGIN_REMOTE_SYNC.WorktreesNavItem = WorktreesNavItem;
     PLUGIN_REMOTE_SYNC.getDataStudioRoutes = getDataStudioRoutes;
     PLUGIN_REMOTE_SYNC.AppBarControls = AppBarControls;
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly = getIsRemoteSyncReadOnly;
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncVisible = getIsRemoteSyncVisible;
-    PLUGIN_REMOTE_SYNC.getCurrentWorktree = getCurrentWorktree;
   }
 }

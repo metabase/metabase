@@ -420,6 +420,10 @@ describe("HealthChecksPage", () => {
     { checkId: "scim-provisioning", href: "/admin/settings/authentication" },
     { checkId: "mfa-required", href: "/admin/settings/authentication" },
     { checkId: "supported-version", href: "/admin/settings/updates" },
+    {
+      checkId: "notification-channels",
+      href: "/admin/security-center/advisories?open=notifications",
+    },
   ])("links $checkId to its settings", async ({ checkId, href }) => {
     await setup({ checks: [{ ...FAILING_CHECK, id: checkId }] });
 

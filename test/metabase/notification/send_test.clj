@@ -7,7 +7,11 @@
    [metabase.analytics.prometheus-test :as prometheus-test]
    [metabase.channel.core :as channel]
    [metabase.channel.email :as email]
+   [metabase.channel.shared :as channel.shared]
    [metabase.channel.slack :as slack]
+   [metabase.channel.template.handlebars :as handlebars]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.notification.core :as notification]
    [metabase.notification.models :as models.notification]
    [metabase.notification.payload.core :as notification.payload]
@@ -962,3 +966,68 @@
               (is (= ::notification.send/shutdown
                      (dispatch-fn {:id 5 :payload_type :notification/testing :test-value "E"})))
               (is (= 0 (notification.send/queue-size queue))))))))))
+
+(defn- products-by-category-query
+  "The number of products per category, which renders as a bar chart."
+  []
+  (let [mp (mt/metadata-provider)]
+    (-> (lib/query mp (lib.metadata/table mp (mt/id :products)))
+        (lib/aggregate (lib/count))
+        (lib/breakout (lib.metadata/field mp (mt/id :products :category))))))
+
+(deftest alert-email-attachment-files-deleted-after-send-test
+  (testing "the files an alert email attaches exist while it is sent and are deleted once the send is done"
+    (notification.tu/with-card-notification [notification {:card              {:display       :bar
+                                                                               :dataset_query (products-by-category-query)}
+                                                           :notification-card {:send_condition :has_result}
+                                                           :handlers          [@notification.tu/default-email-handler]}]
+      (let [[attempt :as attempts] (notification.tu/do-with-recorded-email-attachments
+                                    (constantly false)
+                                    #(notification/send-notification! notification))]
+        (is (= 1 (count attempts)))
+        (is (= #{"csv" "png"} (notification.tu/attachment-extensions attempt)))
+        (is (every? :exists? attempt))
+        (is (empty? (notification.tu/left-attachment-files attempts)))))))
+
+(deftest retried-email-attachment-files-deleted-after-send-test
+  (doseq [[description fail? attempt-count] [["a retry that succeeds" #(= 1 %) 2]
+                                             ["every attempt failing" (constantly true) 3]]]
+    (testing (format "with %s, each attempt finds the files of the email and they are deleted once the send is done"
+                     description)
+      (notification.tu/with-card-notification [notification {:card              {:dataset_query (products-by-category-query)}
+                                                             :notification-card {:send_condition :has_result}
+                                                             :handlers          [@notification.tu/default-email-handler]}]
+        (let [[hook _state] (rt/retry-analytics-config-hook {:max-retries 2})
+              attempts      (binding [retry/*test-time-config-hook* hook]
+                              (notification.tu/do-with-recorded-email-attachments
+                               fail?
+                               #(try
+                                  (notification/send-notification! notification)
+                                  (catch Exception _))))]
+          (is (= attempt-count (count attempts)))
+          (is (every? #(and (seq %) (every? :exists? %)) attempts))
+          (is (empty? (notification.tu/left-attachment-files attempts))))))))
+
+(deftest email-attachment-files-deleted-when-render-fails-test
+  (testing "the files written before rendering an email fails are deleted once the send is done"
+    (notification.tu/with-card-notification [notification {:card              {:dataset_query (products-by-category-query)}
+                                                           :notification-card {:send_condition :has_result}
+                                                           :handlers          [@notification.tu/default-email-handler]}]
+      (let [dirs     (atom [])
+            rendered (atom [])
+            attempts (mt/with-dynamic-fn-redefs [channel/attachment-dir (fn []
+                                                                          (let [dir (channel.shared/attachment-dir)]
+                                                                            (swap! dirs conj dir)
+                                                                            dir))
+                                                 handlebars/render      (fn [& _]
+                                                                          (swap! rendered conj (mapv #(hash-map :file %) (.listFiles ^java.io.File (peek @dirs))))
+                                                                          (throw (ex-info "Test template failure" {})))]
+                       (notification.tu/do-with-recorded-email-attachments
+                        (constantly false)
+                        #(try
+                           (notification/send-notification! notification)
+                           (catch Exception _))))]
+        (is (empty? attempts))
+        (is (= [#{"csv" "png"}] (map notification.tu/attachment-extensions @rendered)))
+        (is (= 1 (count @dirs)))
+        (is (not-any? #(.exists ^java.io.File %) @dirs))))))

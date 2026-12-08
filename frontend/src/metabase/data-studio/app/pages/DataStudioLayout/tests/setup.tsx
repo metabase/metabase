@@ -4,7 +4,8 @@ import {
   setupCollectionsEndpoints,
   setupLibraryEndpoints,
   setupPropertiesEndpoints,
-  setupRemoteSyncEndpoints,
+  setupRemoteSyncIsDirtyEndpoint,
+  setupRemoteSyncWorktreesEndpoint,
   setupSettingsEndpoints,
   setupUserKeyValueEndpoints,
 } from "__support__/server-mocks";
@@ -71,7 +72,8 @@ export const setup = ({
     value: isNavbarOpened,
   });
   setupLibraryEndpoints({ hasLibrary: false });
-  setupRemoteSyncEndpoints();
+  setupRemoteSyncIsDirtyEndpoint();
+  setupRemoteSyncWorktreesEndpoint();
 
   const state = createMockState({
     currentUser: createMockUser({

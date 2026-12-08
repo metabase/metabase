@@ -4,6 +4,7 @@
    [metabase.api.common :as api]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as mdb]
+   [metabase.eid-translation.spec :as eid-translation]
    [metabase.events.core :as events]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
@@ -92,7 +93,7 @@
 
 (defmethod mi/can-create? :model/TransformTag
   [_model _instance]
-  (and (not (remote-sync/read-only?))
+  (and (not (remote-sync/current-worktree-read-only?))
        (api/entitled-data-analyst?)))
 
 (defmethod mi/can-update? :model/TransformTag
@@ -108,7 +109,7 @@
 
 (methodical/defmethod t2/batched-hydrate [:model/TransformTag :can_write]
   [_model k tags]
-  (let [open?       (and (not (remote-sync/read-only?))
+  (let [open?       (and (not (remote-sync/current-worktree-read-only?))
                          (or api/*is-superuser?* (api/entitled-data-analyst?)))
         by-transform (when (and open? (not api/*is-superuser?*) (seq tags))
                        (tag-id->writable (into #{} (map :id) tags)))]
@@ -124,33 +125,29 @@
 
 ;;; ---------------------------------------------------- Writes ----------------------------------------------------
 
-(defn- rename-taken-names
-  "`rows`, TransformTag rows of an import, with each name another tag holds made unique."
-  [rows]
-  (transforms.serialization/rename-taken-tag-names rows (transforms.db/tag-names-to-ids)))
-
 (defn- check-names-free
-  "Throw a 400 for the first of `rows` whose name a TransformTag other than it and the ones `rows` rename holds."
+  "Throw a 400 naming the first name of `rows` that another of `rows`, or a TransformTag that `rows` do not rename,
+  holds."
   [rows]
-  (let [renamed (into #{} (comp (filter :name) (keep :id)) rows)
-        taken   (into {} (remove (comp renamed val)) (transforms.db/tag-names-to-ids))]
-    (doseq [{tag-name :name, :keys [id]} rows
-            :let [taken-by (some->> tag-name str not-empty taken)]
-            :when (and taken-by (not= taken-by id))]
-      (throw (ex-info (i18n/tru "A tag with the name ''{0}'' already exists." tag-name) {:status-code 400})))))
+  (let [renamed (into #{} (comp (filter :name) (keep :id)) rows)]
+    (loop [taken (into {} (remove (comp renamed val)) (transforms.db/tag-names-to-ids))
+           rows  (map-indexed vector rows)]
+      (when-let [[[i {tag-name :name, :keys [id]}] & more] (seq rows)]
+        (let [tag-name (some-> tag-name str not-empty)
+              own      (or id [::row i])]
+          (when (and tag-name (contains? taken tag-name) (not= own (taken tag-name)))
+            (throw (ex-info (i18n/tru "A tag with the name ''{0}'' already exists." tag-name) {:status-code 400})))
+          (recur (cond-> taken tag-name (assoc tag-name own)) more))))))
 
 (mu/defn create-transform-tags! :- [:sequential ::transforms.schema/transform-tag]
-  "Insert the TransformTag `rows` in one transaction, publishing their create event, refusing a name another tag
-  holds, or with an import making each such name unique instead, and return the inserted tags."
+  "Insert the TransformTag `rows` in one transaction, publishing their create event, refusing a name another tag or
+  another of `rows` holds, and return the inserted tags."
   ([rows :- [:sequential ::transforms.schema/transform-tag.create]]
    (create-transform-tags! rows nil))
   ([rows :- [:sequential ::transforms.schema/transform-tag.create]
     opts :- :metabase.events.schema/write-opts]
    (mdb/create-batched! :model/TransformTag rows
-                        {:before-create (fn [rows]
-                                          (if (= :import (:writer opts))
-                                            (rename-taken-names rows)
-                                            (check-names-free rows)))
+                        {:before-create check-names-free
                          :after-create #(events/publish-event! :event/transform-tag-create (events/create-event % opts))})))
 
 (defn ensure-built-in-transform-tags!
@@ -175,15 +172,6 @@
     (and (some? (:built_in_type stored)) (not (contains? changes :built_in_type)))
     (dissoc :name)))
 
-(defn- import-rows
-  "`rows`, the changes of an import, with a built-in tag of `id->stored` keeping its name and each other name another tag
-  holds made unique against the tags the other rows leave: the old name of a tag of the call that is renamed is free."
-  [rows id->stored]
-  (let [rows    (mapv #(without-built-in-names (id->stored (:id %)) %) rows)
-        renamed (into #{} (comp (filter :name) (map :id)) rows)
-        taken   (into {} (remove (comp renamed val)) (transforms.db/tag-names-to-ids))]
-    (transforms.serialization/rename-taken-tag-names rows taken)))
-
 (defn- renames-held-name?
   "Whether `row`, which renames a tag of `id->stored`, takes the name of a tag in `pending`, the rows not written yet."
   [id->stored pending row]
@@ -192,9 +180,14 @@
          (not= new-name (:name (id->stored (:id row))))
          (some #(and (not= (:id %) (:id row)) (= new-name (:name (id->stored (:id %))))) pending))))
 
-(defn- rename-order
-  "`rows` ordered so that each rename follows the rename of the tag that holds its new name, throwing a 400 for rows
-  that swap names, which the unique index of the name cannot write."
+(defn- free-names!
+  "Rename the TransformTags of `rows` to temporary names, so that their new names can be written in any order."
+  [rows]
+  (mdb/update-grouped! :model/TransformTag (mapv #(hash-map :id (:id %) :name (str "rename " (:id %) " " (random-uuid))) rows)))
+
+(defn- rename-order!
+  "`rows` ordered so that each rename follows the rename of the tag that holds its new name, the tags of renames that
+  wait on each other, as in a swap, first renamed to temporary names."
   [rows id->stored]
   (loop [pending (vec rows)
          ordered []]
@@ -202,23 +195,24 @@
       ordered
       (if-let [row (first (remove #(renames-held-name? id->stored pending %) pending))]
         (recur (filterv #(not= (:id %) (:id row)) pending) (conj ordered row))
-        (throw (ex-info "TransformTags cannot swap names in one update." {:status-code 400}))))))
+        (do (free-names! pending)
+            (into ordered pending))))))
 
 (mu/defn update-transform-tags! :- :nil
   "Apply the changes in each of `rows`, the id of a TransformTag and the columns to change, in one transaction,
-  publishing their update event, where a built-in tag that changes becomes a custom one that keeps its name, and a new
-  name another tag holds is refused, or with an import made unique instead."
+  publishing their update event, where a built-in tag that changes becomes a custom one that keeps its name, an import
+  leaves the name of a built-in tag alone, and a name another tag holds after the update is refused."
   ([rows :- [:sequential ::transforms.schema/transform-tag.update]]
    (update-transform-tags! rows nil))
   ([rows :- [:sequential ::transforms.schema/transform-tag.update]
     opts :- :metabase.events.schema/write-opts]
    (mdb/update-batched! :model/TransformTag rows
                         {:before-update (fn [rows id->stored]
-                                          (let [rows (filterv (comp id->stored :id) rows)]
-                                            (when-not (= :import (:writer opts))
-                                              (check-names-free rows))
-                                            (rename-order (cond-> rows (= :import (:writer opts)) (import-rows id->stored))
-                                                          id->stored)))
+                                          (let [rows (cond->> (filterv (comp id->stored :id) rows)
+                                                       (= :import (:writer opts))
+                                                       (mapv #(without-built-in-names (id->stored (:id %)) %)))]
+                                            (check-names-free rows)
+                                            (rename-order! rows id->stored)))
                          :reread?    true
                          :after-update (fn [rows id->stored id->updated]
                                          (events/publish-event! :event/transform-tag-update
@@ -241,7 +235,7 @@
    :copy          [:entity_id :built_in_type]
    :transform     {:name transforms.serialization/string-transform}
    :insert!       #(create-transform-tags! % {:writer :import})
-   :update!       #(update-transform-tags! % {:writer :import})
+   :update!       #(do (update-transform-tags! % {:writer :import}) %)
    :delete!       delete-transform-tags!
    :storage-paths transforms.serialization/transform-tag-storage-paths})
 
@@ -251,3 +245,6 @@
    :synced-filter-clause   transforms.db/synced-transform-tags-clause
    :built-in-filter-clause transforms.db/built-in-transform-tags-clause
    :ensure-built-ins       ensure-built-in-transform-tags!})
+
+(defmethod eid-translation/spec :model/TransformTag [_model]
+  {:names [:transform-tag]})

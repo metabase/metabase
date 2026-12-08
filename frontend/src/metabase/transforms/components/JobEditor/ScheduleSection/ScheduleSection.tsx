@@ -19,7 +19,7 @@ import { isScheduleCronValue } from "metabase/common/components/Schedule/domain"
 import type { ScheduleChangeEvent } from "metabase/common/components/Schedule/types";
 import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
 import { useMetadataToasts } from "metabase/common/hooks";
-import { PLUGIN_REMOTE_SYNC } from "metabase/plugins";
+import { getCurrentWorktree } from "metabase/common/remote-sync/selectors";
 import { useSelector } from "metabase/redux";
 import { useSetting } from "metabase/settings";
 import { Box, Divider, Group, Tooltip } from "metabase/ui";
@@ -153,7 +153,7 @@ function RunButtonSection({ job }: RunButtonSectionProps) {
     isCancelModalOpen,
     { open: openCancelModal, close: closeCancelModal },
   ] = useDisclosure(false);
-  const worktree = useSelector(PLUGIN_REMOTE_SYNC.getCurrentWorktree);
+  const worktree = useSelector(getCurrentWorktree);
   const isSaved = job.id != null;
   const isRunDisabled = !isSaved || job.can_execute === false;
   const disabledReason = getRunDisabledReason({ job, worktree });
@@ -222,7 +222,7 @@ type RunDisabledReasonOpts = {
 };
 
 function getRunDisabledReason({ job, worktree }: RunDisabledReasonOpts) {
-  if (worktree != null) {
+  if (worktree != null && !worktree.is_default) {
     return t`Transform jobs can't be run in a worktree.`;
   }
   if (job.tag_ids == null || job.tag_ids.length === 0) {

@@ -402,7 +402,7 @@ describe("AppBar official collection breadcrumbs", () => {
         embedOptions: { breadcrumbs: true },
         collections: [FOO_COLLECTION, OFFICIAL_COLLECTION],
         tokenFeatures: { official_collections: true },
-        enterprisePlugins: ["collections"],
+        enterprisePlugins: ["official_collections"],
       });
 
       const officialBreadcrumb = await getCollectionBreadcrumb(
@@ -442,7 +442,7 @@ describe("AppBar official collection breadcrumbs", () => {
         embedOptions: { breadcrumbs: true },
         collections: [FOO_COLLECTION, OFFICIAL_COLLECTION],
         tokenFeatures: {},
-        enterprisePlugins: ["collections"],
+        enterprisePlugins: ["official_collections"],
       });
 
       const breadcrumb = await getCollectionBreadcrumb(

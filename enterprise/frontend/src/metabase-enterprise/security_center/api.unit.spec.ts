@@ -1,6 +1,12 @@
 import { act } from "@testing-library/react";
 import fetchMock from "fetch-mock";
 
+import {
+  setupAcknowledgeAdvisoriesEndpoint,
+  setupAcknowledgeAdvisoryEndpoint,
+  setupSecurityAdvisoriesEndpoint,
+  setupSyncSecurityAdvisoriesEndpoint,
+} from "__support__/server-mocks";
 import { renderHookWithProviders, waitFor } from "__support__/ui";
 import { createAdvisory } from "metabase-types/api/mocks/security-center";
 
@@ -15,35 +21,24 @@ const LIST_URL = "path:/api/ee/security-center/advisories";
 const advisory = createAdvisory({ advisory_id: "SA-001" });
 
 function mockRefreshedAdvisories() {
-  fetchMock.modifyRoute("advisories", {
-    response: {
-      advisories: [],
-      last_checked_at: "2026-09-10T00:00:00Z",
-      last_sync_attempted_at: "2026-09-10T00:00:00Z",
-      last_sync_error: null,
-    },
+  setupSecurityAdvisoriesEndpoint([], {
+    last_checked_at: "2026-09-10T00:00:00Z",
+    last_sync_attempted_at: "2026-09-10T00:00:00Z",
+    last_sync_error: null,
   });
 }
 
 describe("security-center cache invalidation", () => {
   beforeEach(() => {
-    fetchMock.get(
-      LIST_URL,
-      {
-        advisories: [advisory],
-        last_checked_at: null,
-        last_sync_attempted_at: null,
-        last_sync_error: null,
-      },
-      { name: "advisories" },
-    );
+    setupSecurityAdvisoriesEndpoint([advisory], {
+      last_checked_at: null,
+      last_sync_attempted_at: null,
+      last_sync_error: null,
+    });
   });
 
   it("should refresh the subscribed list after acknowledging an advisory", async () => {
-    fetchMock.post(
-      "path:/api/ee/security-center/advisories/SA-001/acknowledge",
-      advisory,
-    );
+    setupAcknowledgeAdvisoryEndpoint("SA-001", advisory);
     const { result } = renderHookWithProviders(() => {
       const query = useListSecurityAdvisoriesQuery();
       const [acknowledge] = useAcknowledgeAdvisoryMutation();
@@ -66,9 +61,7 @@ describe("security-center cache invalidation", () => {
   });
 
   it("should refresh the subscribed list after acknowledging advisories in bulk", async () => {
-    fetchMock.post("path:/api/ee/security-center/advisories/acknowledge", [
-      advisory,
-    ]);
+    setupAcknowledgeAdvisoriesEndpoint([advisory]);
     const { result } = renderHookWithProviders(() => {
       const query = useListSecurityAdvisoriesQuery();
       const [acknowledgeAll] = useAcknowledgeAdvisoriesMutation();
@@ -91,7 +84,7 @@ describe("security-center cache invalidation", () => {
   });
 
   it("should refresh the subscribed list after syncing advisories", async () => {
-    fetchMock.post("path:/api/ee/security-center/advisories/sync", 200);
+    setupSyncSecurityAdvisoriesEndpoint();
     const { result } = renderHookWithProviders(() => {
       const query = useListSecurityAdvisoriesQuery();
       const [sync] = useSyncSecurityAdvisoriesMutation();

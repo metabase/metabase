@@ -1,13 +1,19 @@
 import userEvent from "@testing-library/user-event";
-import fetchMock, { type CallLog } from "fetch-mock";
-import _ from "underscore";
 
 import { setupEnterprisePlugins } from "__support__/enterprise";
 import {
   setupCardDataset,
+  setupDataStudioTableStoreEndpoints,
+  setupDatabaseNotFoundEndpoint,
   setupDatabasesEndpoints,
   setupDependencyGraphEndpoint,
   setupLibraryEndpoints,
+  setupRemoteSyncCurrentTaskEndpoint,
+  setupRemoteSyncDirtyEndpoint,
+  setupRemoteSyncHasRemoteChangesEndpoint,
+  setupTableQueryMetadataNotFoundEndpoint,
+  setupTableSearchEndpoint,
+  setupTableStoreEndpoints,
   setupTablesBulkEndpoints,
   setupUserAcknowledgementEndpoints,
   setupUsersEndpoints,
@@ -38,13 +44,8 @@ import type {
   UserListResult,
 } from "metabase-types/api";
 import {
-  createMockBulkTableInfo,
-  createMockBulkTableSelectionInfo,
-  createMockCollection,
-  createMockCollectionItem,
   createMockDatabase,
   createMockField,
-  createMockPublishTablesResponse,
   createMockTable,
   createMockTokenFeatures,
   createMockTransform,
@@ -173,7 +174,6 @@ interface SetupOpts {
   databases?: Database[];
   initialRoute?: string;
   editableTable?: Table;
-  searchResults?: { term: string; tables: Table[] };
   users?: UserListResult[];
   remoteSyncType?: EnterpriseSettings["remote-sync-type"];
 }
@@ -182,15 +182,18 @@ function setup({
   databases = [SAMPLE_DB],
   initialRoute = BASE_PATH,
   editableTable,
-  searchResults,
   users = [createMockUserListResult()],
   remoteSyncType,
 }: SetupOpts = {}) {
   // Registered first so that they answer before the static table routes.
-  const updates = editableTable ? setupEditableTable(editableTable) : [];
-  if (searchResults) {
-    setupTableSearch(searchResults);
-  }
+  const tableStore = editableTable
+    ? setupTableStoreEndpoints([editableTable])
+    : undefined;
+  setupTableSearchEndpoint(
+    databases.flatMap((database) =>
+      (database.tables ?? []).map((table) => ({ ...table, db: database })),
+    ),
+  );
 
   setupDatabasesEndpoints(databases);
   setupCardDataset();
@@ -202,12 +205,8 @@ function setup({
   });
   setupLibraryEndpoints();
   setupDependencyGraphEndpoint({ nodes: [], edges: [] });
-  fetchMock.get(`path:/api/database/${MISSING_ID}`, 404);
-  fetchMock.get(`path:/api/database/${MISSING_ID}/schemas`, 404);
-  fetchMock.get(`path:/api/table/${MISSING_ID}/query_metadata`, {
-    status: 404,
-    body: "Not found.",
-  });
+  setupDatabaseNotFoundEndpoint(MISSING_ID);
+  setupTableQueryMetadataNotFoundEndpoint(MISSING_ID);
 
   // The plugins read the token features when they initialize, so the
   // settings have to be in place first.
@@ -240,47 +239,13 @@ function setup({
     },
   );
 
-  return { getPathname: () => router?.location.pathname, updates };
-}
-
-/**
- * Serves the table metadata from a value that only the PUT handler changes,
- * the way the backend stores an update.
- */
-function setupEditableTable(table: Table) {
-  let current = table;
-  const updates: unknown[] = [];
-
-  fetchMock.get(`path:/api/table/${table.id}/query_metadata`, () => current);
-  fetchMock.put(`path:/api/table/${table.id}`, (call) => {
-    const body: unknown = JSON.parse(String(call.options.body));
-    updates.push(body);
-    current = applyTableUpdate(current, body);
-    return current;
-  });
-
-  return updates;
-}
-
-function applyTableUpdate(table: Table, body: unknown): Table {
-  if (typeof body !== "object" || body == null) {
-    return table;
-  }
-  const next = { ...table };
-  if ("display_name" in body && typeof body.display_name === "string") {
-    next.display_name = body.display_name;
-  }
-  if ("description" in body && typeof body.description === "string") {
-    next.description = body.description;
-  }
-  return next;
-}
-
-function setupTableSearch({ term, tables }: { term: string; tables: Table[] }) {
-  fetchMock.get("path:/api/table", (call) => {
-    const params = new URL(call.url).searchParams;
-    return params.get("term") === term ? tables : [];
-  });
+  return {
+    getPathname: () => router?.location.pathname,
+    getTableUpdateRequests: () =>
+      editableTable
+        ? (tableStore?.getUpdateRequests(editableTable.id) ?? [])
+        : [],
+  };
 }
 
 describe("DataModel (data studio, enterprise)", () => {
@@ -405,13 +370,6 @@ describe("DataModel (data studio, enterprise)", () => {
     it("should allow searching for tables", async () => {
       const { getPathname } = setup({
         databases: [SAMPLE_DB, MYSQL_DB],
-        searchResults: {
-          term: "rEvIeWs",
-          tables: [
-            { ...REVIEWS_TABLE, db: SAMPLE_DB },
-            { ...MYSQL_REVIEWS_TABLE, db: MYSQL_DB },
-          ],
-        },
       });
 
       await findTreeItems("database");
@@ -607,7 +565,7 @@ describe("DataModel (data studio, enterprise)", () => {
     });
 
     it("should be able to update a table in a database without schemas", async () => {
-      const { updates } = setup({
+      const { getTableUpdateRequests } = setup({
         databases: [SAMPLE_DB, MYSQL_DB],
         editableTable: MYSQL_ORDERS_TABLE,
         initialRoute: `${BASE_PATH}/database/${MYSQL_DB_ID}/schema/${MYSQL_DB_SCHEMA_ID}/table/${MYSQL_ORDERS_TABLE.id}`,
@@ -619,7 +577,9 @@ describe("DataModel (data studio, enterprise)", () => {
       await userEvent.tab();
 
       expect(await findToast()).toHaveTextContent("Table name updated");
-      expect(updates).toEqual([{ display_name: "New orders" }]);
+      expect(getTableUpdateRequests()).toEqual([
+        { display_name: "New orders" },
+      ]);
       expect(nameInput).toHaveValue("New orders");
       await expectStoredAfterReopen({
         tableId: MYSQL_ORDERS_TABLE.id,
@@ -717,7 +677,7 @@ describe("DataModel (data studio, enterprise)", () => {
     });
 
     it("should allow changing the table description", async () => {
-      const { updates } = setup({
+      const { getTableUpdateRequests } = setup({
         editableTable: ORDERS_TABLE,
         initialRoute: `${BASE_PATH}/database/${SAMPLE_DB_ID}/schema/${SAMPLE_DB_SCHEMA_ID}/table/${ORDERS_ID}`,
       });
@@ -729,7 +689,9 @@ describe("DataModel (data studio, enterprise)", () => {
       await userEvent.tab();
 
       expect(await findToast()).toHaveTextContent("Table description updated");
-      expect(updates).toEqual([{ description: "New description" }]);
+      expect(getTableUpdateRequests()).toEqual([
+        { description: "New description" },
+      ]);
       expect(descriptionInput).toHaveValue("New description");
       await expectStoredAfterReopen({
         tableId: ORDERS_ID,
@@ -742,7 +704,7 @@ describe("DataModel (data studio, enterprise)", () => {
     });
 
     it("should allow clearing the table description", async () => {
-      const { updates } = setup({
+      const { getTableUpdateRequests } = setup({
         editableTable: ORDERS_TABLE,
         initialRoute: `${BASE_PATH}/database/${SAMPLE_DB_ID}/schema/${SAMPLE_DB_SCHEMA_ID}/table/${ORDERS_ID}`,
       });
@@ -753,7 +715,7 @@ describe("DataModel (data studio, enterprise)", () => {
       await userEvent.tab();
 
       expect(await findToast()).toHaveTextContent("Table description updated");
-      expect(updates).toEqual([{ description: "" }]);
+      expect(getTableUpdateRequests()).toEqual([{ description: "" }]);
       expect(descriptionInput).toHaveValue("");
       await expectStoredAfterReopen({
         tableId: ORDERS_ID,
@@ -892,18 +854,6 @@ async function findTableTreeItem(tableId: TableId) {
   });
 }
 
-const LIBRARY_ID = 6464;
-const LIBRARY_DATA_COLLECTION = createMockCollectionItem({
-  id: 10,
-  name: "Data",
-  model: "collection",
-  type: "library-data",
-  can_write: true,
-  location: `/${LIBRARY_ID}/`,
-  here: ["table", "collection"],
-  below: ["table", "collection"],
-});
-
 const TESTY_USER = createMockUserListResult({ id: 1 });
 const BOBBY_USER = createMockUserListResult({
   id: 2,
@@ -913,237 +863,6 @@ const BOBBY_USER = createMockUserListResult({
   email: "bobby@metabase.test",
 });
 const USERS = [TESTY_USER, BOBBY_USER];
-
-type TableEditBody = {
-  table_ids?: TableId[];
-  schema_ids?: string[];
-  database_ids?: number[];
-} & Partial<
-  Pick<
-    Table,
-    | "owner_user_id"
-    | "owner_email"
-    | "data_layer"
-    | "entity_type"
-    | "data_source"
-  >
->;
-
-const TABLE_EDIT_ATTRIBUTES = [
-  "owner_user_id",
-  "owner_email",
-  "data_layer",
-  "entity_type",
-  "data_source",
-] as const;
-
-/**
- * A table backend that keeps state. The table lists of the tree, the search,
- * the table metadata and the publishing info read the stored tables, and each
- * write changes them inside the handler of its own request, the way the
- * backend expands the database, schema and table selectors
- * (data_studio/api/table_test.clj `bulk-edit-test`).
- *
- * Register it before the generic mocks of `setup`: fetch-mock answers with the
- * first route that matches.
- */
-function setupTablesBackend({
-  databases,
-  hasLibrary = true,
-}: {
-  databases: Database[];
-  hasLibrary?: boolean;
-}) {
-  const tablesById = new Map<TableId, Table>(
-    databases.flatMap((database) =>
-      (database.tables ?? []).map((table): [TableId, Table] => [
-        table.id,
-        structuredClone({ ...table, db_id: database.id }),
-      ]),
-    ),
-  );
-  let isLibraryCreated = hasLibrary;
-
-  const getTable = (id: TableId) => checkNotNull(tablesById.get(id));
-  const resolveSelectors = ({
-    table_ids = [],
-    schema_ids = [],
-    database_ids = [],
-  }: TableEditBody) =>
-    [...tablesById.values()].filter(
-      (table) =>
-        table_ids.includes(table.id) ||
-        database_ids.includes(table.db_id) ||
-        schema_ids.includes(`${table.db_id}:${table.schema}`),
-    );
-
-  databases.forEach((database) => {
-    const schemaNames = _.uniq(
-      (database.tables ?? []).map((table) => table.schema),
-    );
-    schemaNames.forEach((schema) => {
-      fetchMock.get({
-        url: `path:/api/database/${database.id}/schema/${encodeURIComponent(schema)}`,
-        name: `stateful-database-${database.id}-schema-${schema}`,
-        response: () =>
-          [...tablesById.values()]
-            .filter(
-              (table) => table.db_id === database.id && table.schema === schema,
-            )
-            .map((table) => structuredClone(table)),
-      });
-    });
-  });
-
-  tablesById.forEach((table) => {
-    fetchMock.get({
-      url: `path:/api/table/${table.id}/query_metadata`,
-      name: `stateful-table-${table.id}-query-metadata`,
-      response: () => structuredClone(getTable(table.id)),
-    });
-    fetchMock.put({
-      url: `path:/api/table/${table.id}`,
-      name: `stateful-table-${table.id}-put`,
-      response: (call) => {
-        const storedTable = getTable(table.id);
-        Object.assign(storedTable, getRequestBody(call));
-        return structuredClone(storedTable);
-      },
-    });
-  });
-
-  fetchMock.get({
-    url: "path:/api/table",
-    name: "stateful-table-search",
-    response: (call) => {
-      const term = new URL(call.url).searchParams.get("term") ?? "";
-      return [...tablesById.values()]
-        .filter((table) =>
-          [table.name, table.display_name].some((name) =>
-            name.toLowerCase().startsWith(term.toLowerCase()),
-          ),
-        )
-        .map((table) => structuredClone(table));
-    },
-  });
-
-  fetchMock.post({
-    url: "path:/api/data-studio/table/edit",
-    name: "stateful-tables-edit",
-    response: (call) => {
-      const body: TableEditBody = getRequestBody(call);
-      const attributes = _.pick(body, ...TABLE_EDIT_ATTRIBUTES);
-      resolveSelectors(body).forEach((table) =>
-        Object.assign(table, attributes),
-      );
-      return {};
-    },
-  });
-
-  fetchMock.post({
-    url: "path:/api/data-studio/table/selection",
-    name: "stateful-tables-selection",
-    response: (call) => {
-      const tables = resolveSelectors(getRequestBody(call));
-      const [table] = tables;
-      return createMockBulkTableSelectionInfo({
-        selected_table:
-          tables.length === 1
-            ? createMockBulkTableInfo({
-                id: table.id,
-                db_id: table.db_id,
-                name: table.name,
-                display_name: table.display_name,
-                schema: table.schema,
-                is_published: table.collection != null,
-              })
-            : null,
-      });
-    },
-  });
-
-  fetchMock.post({
-    url: "path:/api/ee/data-studio/table/publish-tables",
-    name: "stateful-tables-publish",
-    response: (call) => {
-      const targetCollection = createMockCollection({
-        id: LIBRARY_DATA_COLLECTION.id,
-        name: LIBRARY_DATA_COLLECTION.name,
-      });
-      resolveSelectors(getRequestBody(call)).forEach((table) => {
-        table.collection = targetCollection;
-      });
-      return createMockPublishTablesResponse({
-        target_collection: targetCollection,
-      });
-    },
-  });
-
-  fetchMock.post({
-    url: "path:/api/ee/data-studio/table/unpublish-tables",
-    name: "stateful-tables-unpublish",
-    response: (call) => {
-      resolveSelectors(getRequestBody(call)).forEach((table) => {
-        table.collection = null;
-      });
-      return { status: 204 };
-    },
-  });
-
-  fetchMock.get({
-    url: "path:/api/ee/library",
-    name: "stateful-library",
-    response: () =>
-      isLibraryCreated
-        ? createMockCollectionItem({
-            id: LIBRARY_ID,
-            name: "Library",
-            type: "library",
-            model: "collection",
-            location: "/",
-            here: ["collection"],
-            below: ["table"],
-          })
-        : { message: "not found" },
-  });
-  fetchMock.post({
-    url: "path:/api/ee/library",
-    name: "stateful-library-create",
-    response: () => {
-      isLibraryCreated = true;
-      return createMockCollection({ id: LIBRARY_ID, name: "Library" });
-    },
-  });
-  fetchMock.get(`path:/api/collection/${LIBRARY_ID}/items`, {
-    data: [LIBRARY_DATA_COLLECTION],
-    total: 1,
-  });
-  fetchMock.get(
-    `path:/api/collection/${LIBRARY_DATA_COLLECTION.id}`,
-    createMockCollection({
-      id: LIBRARY_DATA_COLLECTION.id,
-      name: LIBRARY_DATA_COLLECTION.name,
-      type: "library-data",
-      location: `/${LIBRARY_ID}/`,
-    }),
-  );
-  fetchMock.get(
-    "path:/api/collection/root",
-    createMockCollection({ id: "root", name: "Our analytics" }),
-  );
-
-  return {
-    getTable: (id: TableId) => structuredClone(getTable(id)),
-  };
-}
-
-function getRequestBody(call: CallLog) {
-  return JSON.parse(String(call.options.body));
-}
-
-function getRequestBodies(routeName: string): unknown[] {
-  return fetchMock.callHistory.calls(routeName).map(getRequestBody);
-}
 
 function getTableRow(tableId: TableId) {
   const row = queryTreeItems("table").find(
@@ -1287,7 +1006,7 @@ describe("DataModel (data studio, enterprise) > bulk table editing", () => {
 
   it("should change the owner of and publish tables selected in two databases", async () => {
     const databases = [BULK_SAMPLE_DB, BULK_WRITABLE_DB];
-    const backend = setupTablesBackend({ databases });
+    const backend = setupDataStudioTableStoreEndpoints({ databases });
     setup({ databases, users: USERS });
 
     await userEvent.click(
@@ -1303,7 +1022,7 @@ describe("DataModel (data studio, enterprise) > bulk table editing", () => {
 
     await selectAttribute("Pick someone, or type an email", "Bobby Tables");
     await waitFor(() =>
-      expect(getRequestBodies("stateful-tables-edit")).toEqual([
+      expect(backend.getEditRequests()).toEqual([
         {
           ...NO_SELECTORS,
           table_ids: [BULK_ACCOUNTS_TABLE.id, BULK_DOMESTIC_ANIMALS_TABLE.id],
@@ -1319,7 +1038,7 @@ describe("DataModel (data studio, enterprise) > bulk table editing", () => {
     ).not.toBeInTheDocument();
 
     await publishSelection("Publish these tables");
-    expect(getRequestBodies("stateful-tables-publish")).toEqual([
+    expect(backend.getPublishRequests()).toEqual([
       expect.objectContaining({
         ...NO_SELECTORS,
         table_ids: [BULK_ACCOUNTS_TABLE.id, BULK_DOMESTIC_ANIMALS_TABLE.id],
@@ -1335,7 +1054,7 @@ describe("DataModel (data studio, enterprise) > bulk table editing", () => {
 
   it("should change the owner of and publish tables selected in search results", async () => {
     const databases = [BULK_SAMPLE_DB, BULK_WRITABLE_DB];
-    setupTablesBackend({ databases });
+    const backend = setupDataStudioTableStoreEndpoints({ databases });
     setup({ databases, users: USERS });
 
     await userEvent.type(
@@ -1350,7 +1069,7 @@ describe("DataModel (data studio, enterprise) > bulk table editing", () => {
 
     await selectAttribute("Pick someone, or type an email", "Bobby Tables");
     await waitFor(() =>
-      expect(getRequestBodies("stateful-tables-edit")).toEqual([
+      expect(backend.getEditRequests()).toEqual([
         {
           ...NO_SELECTORS,
           table_ids: [BULK_ACCOUNTS_TABLE.id, BULK_WILD_ANIMALS_TABLE.id],
@@ -1369,7 +1088,7 @@ describe("DataModel (data studio, enterprise) > bulk table editing", () => {
 
     // the selection is kept after the edit, so it can be published at once
     await publishSelection("Publish these tables");
-    expect(getRequestBodies("stateful-tables-publish")).toEqual([
+    expect(backend.getPublishRequests()).toEqual([
       expect.objectContaining({
         ...NO_SELECTORS,
         table_ids: [BULK_ACCOUNTS_TABLE.id, BULK_WILD_ANIMALS_TABLE.id],
@@ -1386,7 +1105,7 @@ describe("DataModel (data studio, enterprise) > bulk table editing", () => {
 
   it("should edit the attributes of and publish every table of a database", async () => {
     const databases = [BULK_SAMPLE_DB, BULK_WRITABLE_DB];
-    setupTablesBackend({ databases });
+    const backend = setupDataStudioTableStoreEndpoints({ databases });
     setup({ databases, users: USERS });
 
     await userEvent.click(
@@ -1413,7 +1132,7 @@ describe("DataModel (data studio, enterprise) > bulk table editing", () => {
       table_ids: [BULK_DOMESTIC_ANIMALS_TABLE.id, BULK_WILD_ANIMALS_TABLE.id],
     };
     await waitFor(() =>
-      expect(getRequestBodies("stateful-tables-edit")).toEqual([
+      expect(backend.getEditRequests()).toEqual([
         { ...selectors, owner_email: null, owner_user_id: BOBBY_USER.id },
         { ...selectors, data_layer: "final" },
         { ...selectors, entity_type: "entity/UserTable" },
@@ -1422,7 +1141,7 @@ describe("DataModel (data studio, enterprise) > bulk table editing", () => {
     );
 
     await publishSelection("Publish these tables");
-    expect(getRequestBodies("stateful-tables-publish")).toEqual([
+    expect(backend.getPublishRequests()).toEqual([
       expect.objectContaining(selectors),
     ]);
     for (const table of BULK_WRITABLE_DB.tables ?? []) {
@@ -1443,7 +1162,7 @@ describe("DataModel (data studio, enterprise) > bulk table editing", () => {
 
   it("should edit the attributes of every table of two schemas", async () => {
     const databases = [BULK_SAMPLE_DB, SCHEMAS_DB];
-    const backend = setupTablesBackend({ databases });
+    const backend = setupDataStudioTableStoreEndpoints({ databases });
     setup({ databases, users: USERS });
 
     await userEvent.click(await findTreeItem("database", SCHEMAS_DB.name));
@@ -1463,7 +1182,7 @@ describe("DataModel (data studio, enterprise) > bulk table editing", () => {
       schema_ids: [`${SCHEMAS_DB_ID}:Schema A`, `${SCHEMAS_DB_ID}:Schema B`],
     };
     await waitFor(() =>
-      expect(getRequestBodies("stateful-tables-edit")).toEqual([
+      expect(backend.getEditRequests()).toEqual([
         { ...selectors, owner_email: null, owner_user_id: BOBBY_USER.id },
         { ...selectors, data_layer: "final" },
         { ...selectors, entity_type: "entity/UserTable" },
@@ -1559,7 +1278,7 @@ describe("DataModel (data studio, enterprise) > single table editing", () => {
 
   it("should link a transform-created table to its transform and not let its source be changed", async () => {
     const databases = [SAMPLE_DB, TRANSFORMS_DB];
-    setupTablesBackend({ databases });
+    setupDataStudioTableStoreEndpoints({ databases });
     setup({ databases });
 
     await userEvent.click(await findTreeItem("database", TRANSFORMS_DB.name));
@@ -1603,8 +1322,13 @@ describe("DataModel (data studio, enterprise) > single table editing", () => {
 
   it("should update the tree after publishing, unpublishing, renaming and changing the owner of a table with remote sync enabled (metabase#69554)", async () => {
     const databases = [SAMPLE_DB, REMOTE_SYNC_DB];
-    const backend = setupTablesBackend({ databases, hasLibrary: false });
-    setupRemoteSyncEndpoints();
+    const backend = setupDataStudioTableStoreEndpoints({
+      databases,
+      hasLibrary: false,
+    });
+    setupRemoteSyncDirtyEndpoint();
+    setupRemoteSyncHasRemoteChangesEndpoint();
+    setupRemoteSyncCurrentTaskEndpoint();
     setup({ databases, users: USERS, remoteSyncType: "read-write" });
 
     await userEvent.click(await findTreeItem("database", REMOTE_SYNC_DB.name));
@@ -1633,7 +1357,7 @@ describe("DataModel (data studio, enterprise) > single table editing", () => {
         ),
       ).toBeInTheDocument(),
     );
-    expect(getRequestBodies("stateful-tables-publish")).toEqual([
+    expect(backend.getPublishRequests()).toEqual([
       expect.objectContaining({ table_ids: [REMOTE_SYNC_ORDERS_TABLE.id] }),
     ]);
     expect(
@@ -1658,7 +1382,7 @@ describe("DataModel (data studio, enterprise) > single table editing", () => {
         ),
       ).not.toBeInTheDocument(),
     );
-    expect(getRequestBodies("stateful-tables-unpublish")).toEqual([
+    expect(backend.getUnpublishRequests()).toEqual([
       expect.objectContaining({ table_ids: [REMOTE_SYNC_ORDERS_TABLE.id] }),
     ]);
     expect(backend.getTable(REMOTE_SYNC_ORDERS_TABLE.id).collection).toBeNull();
@@ -1673,9 +1397,9 @@ describe("DataModel (data studio, enterprise) > single table editing", () => {
         "Renamed Orders",
       ),
     );
-    expect(
-      getRequestBodies(`stateful-table-${REMOTE_SYNC_ORDERS_TABLE.id}-put`),
-    ).toEqual([{ display_name: "Renamed Orders" }]);
+    expect(backend.getTableUpdateRequests(REMOTE_SYNC_ORDERS_TABLE.id)).toEqual(
+      [{ display_name: "Renamed Orders" }],
+    );
 
     // owner
     expect(getTableRow(REMOTE_SYNC_ORDERS_TABLE.id)).not.toHaveTextContent(
@@ -1688,12 +1412,12 @@ describe("DataModel (data studio, enterprise) > single table editing", () => {
       "Bobby Tables",
     );
     expect(await findToastByMessage("Table owner updated")).toBeInTheDocument();
-    expect(
-      getRequestBodies(`stateful-table-${REMOTE_SYNC_ORDERS_TABLE.id}-put`),
-    ).toEqual([
-      { display_name: "Renamed Orders" },
-      { owner_email: null, owner_user_id: BOBBY_USER.id },
-    ]);
+    expect(backend.getTableUpdateRequests(REMOTE_SYNC_ORDERS_TABLE.id)).toEqual(
+      [
+        { display_name: "Renamed Orders" },
+        { owner_email: null, owner_user_id: BOBBY_USER.id },
+      ],
+    );
     await waitFor(() =>
       expect(
         within(getTableSection()).getByPlaceholderText(
@@ -1704,12 +1428,3 @@ describe("DataModel (data studio, enterprise) > single table editing", () => {
     await expectRowOwner(REMOTE_SYNC_ORDERS_TABLE.id, "Bobby Tables");
   });
 });
-
-function setupRemoteSyncEndpoints() {
-  fetchMock.get("path:/api/ee/remote-sync/current-task", 204);
-  fetchMock.get("path:/api/ee/remote-sync/is-dirty", { is_dirty: false });
-  fetchMock.get("path:/api/ee/remote-sync/dirty", { dirty: [] });
-  fetchMock.get("path:/api/ee/remote-sync/has-remote-changes", {
-    has_changes: false,
-  });
-}

@@ -4,16 +4,18 @@ import { t } from "ttag";
 import _ from "underscore";
 
 import { skipToken, useListRecentsQuery } from "metabase/api";
+import { filterOutItemsFromInstanceAnalytics } from "metabase/common/collections/utils";
 import { ExternalLink } from "metabase/common/components/ExternalLink";
 import { ForwardRefLink } from "metabase/common/components/Link";
 import { DelayedLoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper/DelayedLoadingAndErrorWrapper";
 import { useDocsUrl } from "metabase/common/hooks";
+import { getIsContentVerificationEnabled } from "metabase/common/moderation/selectors";
 import {
   canUserCreateNativeQueries,
   canUserCreateQueries,
 } from "metabase/current-user";
 import {
-  PLUGIN_COLLECTIONS,
+  type ModelFilterSettings,
   PLUGIN_CONTENT_VERIFICATION,
 } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
@@ -38,15 +40,10 @@ import { ModelExplanationBanner } from "./ModelExplanationBanner";
 import { ModelsTable } from "./ModelsTable";
 import { RecentModels } from "./RecentModels";
 import { trackNewModelInitiated } from "./analytics";
-import type { ModelFilterSettings, ModelResult } from "./types";
+import { getDefaultModelFilters } from "./selectors";
+import type { ModelResult } from "./types";
 import { useFetchModels } from "./use-fetch-models";
 import { getMaxRecentModelCount, isRecentModel } from "./utils";
-
-const {
-  contentVerificationEnabled,
-  ModelFilterControls,
-  getDefaultModelFilters,
-} = PLUGIN_CONTENT_VERIFICATION;
 
 export const BrowseModels = () => {
   const [modelFilters, setModelFilters] = useModelFilterSettings();
@@ -109,7 +106,7 @@ export const BrowseModels = () => {
                 </Tooltip>
               )}
               {hasVerifiedModels && (
-                <ModelFilterControls
+                <PLUGIN_CONTENT_VERIFICATION.ModelFilterControls
                   modelFilters={modelFilters}
                   setModelFilters={setModelFilters}
                 />
@@ -180,6 +177,9 @@ function useModelFilterSettings() {
 }
 
 function useHasVerifiedModels() {
+  const contentVerificationEnabled = useSelector(
+    getIsContentVerificationEnabled,
+  );
   const result = useFetchModels(
     contentVerificationEnabled
       ? {
@@ -245,9 +245,7 @@ function useFilteredModels(modelFilters: ModelFilterSettings) {
     isLoading,
     error,
     hasVerifiedModels: hasVerifiedModels.result,
-    models: PLUGIN_COLLECTIONS.filterOutItemsFromInstanceAnalytics(
-      models ?? [],
-    ),
+    models: filterOutItemsFromInstanceAnalytics(models ?? []),
 
     recentModels: (recentModelsResult.data ?? [])
       .filter(isRecentModel)

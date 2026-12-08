@@ -1090,6 +1090,20 @@
    body :- UpdateDatabaseBody]
   (update-database! (database-id-by-name db true) body))
 
+;;; ------------------------------------------ POST /api/database/:id/stub ------------------------------------------
+
+(api.macros/defendpoint :post "/:id/stub" :- ::warehouses.schema/database
+  "Turn a `Database` into a stub: a placeholder with no connection details that keeps its Tables, its Fields and the
+  content built on them. Its connection details and their secrets are deleted, and it is no longer synced. Giving it
+  connection details again with `PUT /api/database/:id` makes it a Database to sync. A Database that is already a stub
+  stays one. Returns the Database as `GET /api/database/:id` does."
+  [{:keys [id]} :- [:map {:closed true}
+                    [:id ms/PositiveInt]]]
+  (api/check-superuser)
+  (api/check-404 (warehouses-rest.db/database-exists? id))
+  (database/stub-databases! [id])
+  (present-database (warehouses-rest.db/database id) {}))
+
 ;;; -------------------------------------------- DELETE /api/database/:id --------------------------------------------
 
 (api.macros/defendpoint :delete "/:id" :- ::api/generic-204-no-content
