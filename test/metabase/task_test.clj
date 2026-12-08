@@ -11,6 +11,7 @@
    [metabase.classloader.core :as classloader]
    [metabase.config.core :as config]
    [metabase.global-system.mutable-component :as mc]
+   [metabase.global-system.system :as system]
    [metabase.global-system.test-util :as global-system.tu]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.task.core :as task]
@@ -1113,6 +1114,21 @@
                      {:after-init after-init, :after-stop (halts?)})))
             (finally
               (task/stop-scheduler!))))))))
+
+(deftest with-root-restores-the-running-component-test
+  (let [handle (system/mutable-component-handle ::test-scheduler (constantly nil))
+        stops  (atom [])]
+    (try
+      (system/start! handle (constantly :original) #(swap! stops conj %))
+      (global-system.tu/with-root handle nil
+        (system/start! handle (constantly :replacement) #(swap! stops conj %))
+        (is (system/stop! handle)))
+      (is (= :original @handle))
+      (is (global-system.tu/halts? handle))
+      (is (system/stop! handle))
+      (is (= [:replacement :original] @stops))
+      (finally
+        (system/stop! handle)))))
 
 (deftest init-scheduler-waits-for-another-init-to-finish-test
   (testing "a second init returns only once the first has defined its tasks, so it cannot start Quartz before then"

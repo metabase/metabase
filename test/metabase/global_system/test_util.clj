@@ -20,6 +20,7 @@
 (defn do-with-root
   "Install `value` as the root of the component behind `handle` for the extent of `thunk`, then restore the root it
   replaced, or remove the root if there was none.
+  Restore its lifecycle registration too, if the test starts or stops this component.
   Unlike a binding, the root is seen by threads that do not inherit this thread's bindings, such as Quartz workers
   and the threads serving `mt/client`, so this fails a `^:parallel` test.
   A thread that binds the component keeps reading its binding.
@@ -27,14 +28,22 @@
   [handle value thunk]
   (mb.hawk.parallel/assert-test-is-not-parallel "with-root")
   (locking root-lock
-    (let [before (at-root-locked handle #(u/prog1 (mc/root-entry handle)
-                                           (mc/alter-root handle value)))]
+    (let [k         (mc/component-key handle)
+          started   @#'system/started-components
+          [before registration] (at-root-locked handle
+                                                #(u/prog1 [(mc/root-entry handle) (get @started k)]
+                                                   (mc/alter-root handle value)))]
       (try
         (thunk)
         (finally
-          (at-root-locked handle #(if before
-                                    (mc/alter-root handle (val before))
-                                    (mc/remove-root handle))))))))
+          (at-root-locked handle
+                          #(do
+                             (if registration
+                               (swap! started assoc k registration)
+                               (swap! started dissoc k))
+                             (if before
+                               (mc/alter-root handle (val before))
+                               (mc/remove-root handle)))))))))
 
 (defmacro with-root
   "Run `body` with `value` installed as the root of the component behind `handle`. See [[do-with-root]]."
