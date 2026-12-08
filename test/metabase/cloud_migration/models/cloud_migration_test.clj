@@ -152,11 +152,11 @@
   (testing "a cloud migration whose scheduler restart fails is marked as an error and retries the restart once"
     (let [migration     (start-migration!)
           restart-calls (atom 0)]
-      (mt/with-dynamic-fn-redefs [cloud-migration/cluster?                   (constantly false)
-                                  dump-to-h2/dump-to-h2!                     (fn [path & _] (spit path "dump"))
+      (mt/with-dynamic-fn-redefs [cloud-migration/cluster?                    (constantly false)
+                                  dump-to-h2/dump-to-h2!                      (fn [path & _] (spit path "dump"))
                                   task.bootstrap/set-jdbc-backend-properties! (fn [_db-type]
-                                                                               (swap! restart-calls inc)
-                                                                               (throw (ex-info "restart failed" {})))]
+                                                                                (swap! restart-calls inc)
+                                                                                (throw (ex-info "restart failed" {})))]
         (http-fake/with-fake-routes-in-isolation (fake-upload-route-handler migration)
           (try
             (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Error performing migration"
