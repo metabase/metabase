@@ -8,6 +8,10 @@ import type { DisplayTheme } from "metabase/embedding/types";
 import { useQuestionFromCard } from "metabase/metadata-store";
 import { EmbedFrame } from "metabase/public/components/EmbedFrame";
 import { PublicOrEmbeddedQuestionDownloadPopover } from "metabase/query_builder";
+import {
+  SmallMultiplesVisualization,
+  hasSmallMultiples,
+} from "metabase/visualizations/components/SmallMultiplesVisualization";
 import Visualization from "metabase/visualizations/components/Visualization";
 import type { UiParameter } from "metabase-lib/v1/parameters/types";
 import type {
@@ -78,6 +82,11 @@ export function PublicOrEmbeddedQuestionView({
     untranslatedRawSeries,
   );
 
+  const VisualizationComponent =
+    card !== null && hasSmallMultiples([{ card }])
+      ? SmallMultiplesVisualization
+      : Visualization;
+
   return (
     <EmbedFrame
       name={card && card.name}
@@ -105,7 +114,7 @@ export function PublicOrEmbeddedQuestionView({
         noWrapper
       >
         {() => (
-          <Visualization
+          <VisualizationComponent
             error={result?.error?.toString()}
             rawSeries={rawSeries}
             className={cx(CS.full, CS.flexFull, CS.z1)}

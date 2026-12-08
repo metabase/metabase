@@ -14,6 +14,10 @@ import {
   Title,
   Tooltip,
 } from "metabase/ui";
+import {
+  SmallMultiplesVisualization,
+  hasSmallMultiples,
+} from "metabase/visualizations/components/SmallMultiplesVisualization";
 import Visualization from "metabase/visualizations/components/Visualization";
 import { VisualizationRunningState } from "metabase/visualizations/components/Visualization/VisualizationRunningState";
 import { getChartSkeletonImage } from "metabase/visualizations/components/skeletons/ChartSkeleton/ChartSkeleton";
@@ -48,6 +52,9 @@ export const AnalysisResult = ({
   const displayLabel = isDisplayOpen
     ? t`Hide display options`
     : t`Show display options`;
+  const VisualizationComponent = hasSmallMultiples(rawSeries)
+    ? SmallMultiplesVisualization
+    : Visualization;
 
   return (
     <Stack flex={1} mih={0}>
@@ -86,7 +93,7 @@ export const AnalysisResult = ({
       {rawSeries !== null && (
         <Box flex={1} mih={0} pos="relative">
           <Warnings warnings={warnings} className={S.warnings} size={18} />
-          <Visualization
+          <VisualizationComponent
             rawSeries={rawSeries}
             isQueryBuilder={false}
             mode={mode}

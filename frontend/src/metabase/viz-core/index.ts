@@ -322,6 +322,12 @@ export {
   isTimeseries,
 } from "./lib/renderer_utils";
 export {
+  MAX_SMALL_MULTIPLES,
+  getSmallMultiples,
+  getSmallMultiplesColumn,
+} from "./lib/small-multiples";
+export type { SmallMultiple, SmallMultiples } from "./lib/small-multiples";
+export {
   getSensibleDisplays,
   getSensibleVisualizations,
   groupVisualizationsBySensibility,

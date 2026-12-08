@@ -1,0 +1,13 @@
+.charts {
+  overflow-y: auto;
+}
+
+/* Charts share the card's height when they all fit, and scroll otherwise. */
+.chart {
+  flex: 1 0 min(300px, 100%);
+  min-height: 0;
+}
+
+.note {
+  flex: 0 0 auto;
+}
