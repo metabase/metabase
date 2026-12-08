@@ -380,7 +380,7 @@ describe("MeasureTestListPage", () => {
     expect(router?.location.pathname).toBe(`${DATA_MODEL_TEST_LIST_PATH}/5`);
   });
 
-  it("shows no tests when the database id in the URL is not a number", async () => {
+  it("says not found when the database id in the URL is not a number", async () => {
     setup({
       initialRoute: `/data-studio/data/database/abc/schema/abc:PUBLIC/table/${TABLE_ID}/measures/${MEASURE_ID}/tests`,
       tests: [
@@ -392,14 +392,7 @@ describe("MeasureTestListPage", () => {
       ],
     });
 
-    await waitFor(() => {
-      expect(
-        fetchMock.callHistory.called(`path:/api/measure/${MEASURE_ID}`),
-      ).toBe(true);
-    });
-    await waitFor(() => {
-      expect(screen.queryByTestId("loading-indicator")).not.toBeInTheDocument();
-    });
+    expect(await screen.findByText("Not found.")).toBeInTheDocument();
     expect(
       screen.queryByRole("row", { name: /Refunds/ }),
     ).not.toBeInTheDocument();

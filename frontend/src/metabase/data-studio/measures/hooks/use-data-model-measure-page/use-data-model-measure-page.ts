@@ -85,7 +85,8 @@ export function useDataModelMeasurePage(
   ]);
 
   const isLoading = isLoadingMeasure || isLoadingTable;
-  const error = measureError ?? tableError;
+  const notFoundError = hasTableRoute ? undefined : t`Not found.`;
+  const error = measureError ?? tableError ?? notFoundError;
 
   const tabUrls: MeasureTabUrls | null = useMemo(() => {
     if (!hasTableRoute || measureId === undefined) {
