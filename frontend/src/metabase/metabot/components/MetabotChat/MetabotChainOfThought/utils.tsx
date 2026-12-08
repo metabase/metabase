@@ -1,5 +1,5 @@
 import { Fragment } from "react";
-import { match } from "ts-pattern";
+import { P, isMatching, match } from "ts-pattern";
 import { msgid, ngettext, t } from "ttag";
 
 import type { SearchResultItem } from "metabase/api/ai-streaming/schemas";
@@ -20,6 +20,7 @@ import {
 import { isNotNull } from "metabase/utils/types";
 
 import {
+  CONSTRUCT_NOTEBOOK_QUERY_TOOL_NAME,
   RESOURCE_TOOL_NAME,
   SAVE_ENTITY_TOOL_NAME,
   SEARCH_TOOL_NAME,
@@ -51,6 +52,28 @@ export const doneToolLabel = (name: string) =>
 export const isHiddenTool = (name: string) => {
   const message = getToolMessage(name);
   return !!message && message.active() === undefined;
+};
+
+const parseArgs = (args: string): unknown => {
+  try {
+    return JSON.parse(args);
+  } catch {
+    return undefined;
+  }
+};
+
+// A build with a non-null `row_limit` also runs the query and reads its rows.
+const isBuildWithRows = ({ name, args }: ToolChainStep) =>
+  name === CONSTRUCT_NOTEBOOK_QUERY_TOOL_NAME &&
+  args !== undefined &&
+  isMatching({ row_limit: P.nonNullable }, parseArgs(args));
+
+/** The label of a tool step without a title, in the active or the done tense. */
+export const toolStepLabel = (step: ToolChainStep, done: boolean): string => {
+  if (isBuildWithRows(step)) {
+    return done ? t`Created and ran a query` : t`Creating and running a query`;
+  }
+  return done ? doneToolLabel(step.name) : activeToolLabel(step.name);
 };
 
 export type TitleSegment =
@@ -154,8 +177,8 @@ const previewLabel = (step: MetabotChainStep): string | undefined =>
       { kind: "tool", name: RESOURCE_TOOL_NAME },
       () => t`Reading resources`,
     )
-    .with({ kind: "tool" }, ({ name }) =>
-      isHiddenTool(name) ? undefined : activeToolLabel(name),
+    .with({ kind: "tool" }, (toolStep) =>
+      isHiddenTool(toolStep.name) ? undefined : toolStepLabel(toolStep, false),
     )
     .exhaustive();
 
