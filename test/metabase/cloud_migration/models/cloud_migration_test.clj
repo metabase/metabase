@@ -329,6 +329,7 @@
            :model/ContentDiagnosticsFinding
            :model/CustomVizPlugin
            :model/DataTestRun
+           :model/MeasureTest
            :model/MetabotGroupLimit
            :model/MetabotInstanceLimit
            :model/Sandbox

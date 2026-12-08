@@ -59,7 +59,7 @@
   {:model      :model/CardTest
    :run-topics {:start   :event/card-test-run-start
                 :timeout :event/card-test-run-timeout}
-   ;; A suite records a typed refusal of the subject as the member's refusal.
+   ;; A suite records a typed refusal of the subject as the member's refusal, for a caller who may run the test.
    :subject    #(testable-card (:card_id %))
    :untested   data-testing.db/untested-cards})
 

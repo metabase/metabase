@@ -6,6 +6,7 @@
    [metabase.measures.models.measure :as measure]
    [metabase.models.interface :as mi]
    [metabase.permissions.data-permissions :as data-perms]
+   [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
    [metabase.request.session :as session]
    [metabase.serialization.core :as serialization]
@@ -414,6 +415,28 @@
                          (import-measure! (update-in entity [:definition :stages 0] dissoc :aggregation)
                                           "Imported measure without aggregation")))
             (is (not (t2/exists? :model/Measure :name "Imported measure without aggregation")))))))))
+
+(deftest can-query-needs-query-permissions-on-definition-test
+  (mt/with-no-data-perms-for-all-users!
+    (mt/with-temp [:model/User    {analyst-id :id} {:is_data_analyst true}
+                   :model/Measure measure          {:name       "Test Measure"
+                                                    :creator_id (mt/user->id :rasta)
+                                                    :definition (measure-definition (lib/count))}]
+      (mt/with-test-user :rasta
+        (testing "no data permissions"
+          (is (false? (mi/can-query? (t2/hydrate measure :can_query)))))
+        (testing "view data with query builder permissions"
+          (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
+                                                                        :perms/create-queries :query-builder}
+            (is (true? (mi/can-query? (t2/hydrate measure :can_query)))))))
+      (mt/when-ee-evailable
+       (mt/with-premium-features #{:advanced-permissions}
+         (testing "data analyst who reads the Table by managing its metadata, without query permissions"
+           (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
+                                                                         :perms/create-queries :no}
+             (session/with-current-user analyst-id
+               (is (true? (mi/can-read? (t2/hydrate measure :can_read))))
+               (is (false? (mi/can-query? (t2/hydrate measure :can_query))))))))))))
 
 (deftest hydrate-table-test
   (testing "hydrating :table gives each Measure its whole Table, as callers such as the dependency graph read any of its columns"
