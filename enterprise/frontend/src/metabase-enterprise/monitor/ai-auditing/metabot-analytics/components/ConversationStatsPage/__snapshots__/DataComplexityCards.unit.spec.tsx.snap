@@ -11,7 +11,6 @@ exports[`DataComplexityCards renders the data complexity cards 1`] = `
       >
         <div>
           <div
-            color="text-primary"
             data-size="md"
           >
             Curated semantic layer
@@ -24,19 +23,15 @@ exports[`DataComplexityCards renders the data complexity cards 1`] = `
           />
         </div>
         <div
-          color="text-primary"
           data-size="md"
         >
           Metrics and published tables within your semantic layer.
         </div>
         <div>
-          <div
-            color="text-primary"
-          >
+          <div>
             18
           </div>
           <div
-            color="text-primary"
             data-size="md"
           >
             Low complexity
@@ -52,7 +47,6 @@ exports[`DataComplexityCards renders the data complexity cards 1`] = `
       >
         <div>
           <div
-            color="text-primary"
             data-size="md"
           >
             Full semantic layer
@@ -65,19 +59,15 @@ exports[`DataComplexityCards renders the data complexity cards 1`] = `
           />
         </div>
         <div
-          color="text-primary"
           data-size="md"
         >
           Semantic layer entities plus every active physical table.
         </div>
         <div>
-          <div
-            color="text-primary"
-          >
+          <div>
             54
           </div>
           <div
-            color="text-primary"
             data-size="md"
           >
             Low complexity
@@ -93,7 +83,6 @@ exports[`DataComplexityCards renders the data complexity cards 1`] = `
       >
         <div>
           <div
-            color="text-primary"
             data-size="md"
           >
             Metabot-visible layer
@@ -106,19 +95,15 @@ exports[`DataComplexityCards renders the data complexity cards 1`] = `
           />
         </div>
         <div
-          color="text-primary"
           data-size="md"
         >
           The subset the internal Metabot can see.
         </div>
         <div>
-          <div
-            color="text-primary"
-          >
+          <div>
             30
           </div>
           <div
-            color="text-primary"
             data-size="md"
           >
             Low complexity
@@ -141,13 +126,11 @@ exports[`DataComplexityCards renders the data complexity cards 2`] = `
     <h2>
       <div>
         <div
-          color="text-primary"
           data-size="xl"
         >
           Curated semantic layer
         </div>
         <div
-          color="text-primary"
           data-size="sm"
         >
           Metrics and published tables within your semantic layer.
@@ -178,7 +161,6 @@ exports[`DataComplexityCards renders the data complexity cards 2`] = `
       <div>
         <div>
           <div
-            color="text-primary"
             data-size="md"
           >
             Size of this layer
@@ -216,7 +198,6 @@ exports[`DataComplexityCards renders the data complexity cards 2`] = `
               <span>
                 <div>
                   <div
-                    color="text-primary"
                     data-size="md"
                     data-truncate="end"
                   >
@@ -246,13 +227,11 @@ exports[`DataComplexityCards renders the data complexity cards 2`] = `
             >
               <div>
                 <div
-                  color="text-primary"
                   data-size="sm"
                 >
                   How many tables, models, and metrics are included in this layer.
                 </div>
                 <div
-                  color="text-primary"
                   data-size="sm"
                 >
                   Low complexity
@@ -280,7 +259,6 @@ exports[`DataComplexityCards renders the data complexity cards 2`] = `
               <span>
                 <div>
                   <div
-                    color="text-primary"
                     data-size="md"
                     data-truncate="end"
                   >
@@ -310,13 +288,11 @@ exports[`DataComplexityCards renders the data complexity cards 2`] = `
             >
               <div>
                 <div
-                  color="text-primary"
                   data-size="sm"
                 >
                   Active physical-table fields exposed through this layer.
                 </div>
                 <div
-                  color="text-primary"
                   data-size="sm"
                 >
                   Low complexity
@@ -329,7 +305,6 @@ exports[`DataComplexityCards renders the data complexity cards 2`] = `
       <div>
         <div>
           <div
-            color="text-primary"
             data-size="md"
           >
             Areas of ambiguity
@@ -367,7 +342,6 @@ exports[`DataComplexityCards renders the data complexity cards 2`] = `
               <span>
                 <div>
                   <div
-                    color="text-primary"
                     data-size="md"
                     data-truncate="end"
                   >
@@ -397,13 +371,11 @@ exports[`DataComplexityCards renders the data complexity cards 2`] = `
             >
               <div>
                 <div
-                  color="text-primary"
                   data-size="sm"
                 >
                   Exact duplicate names after normalization, which can make entities harder to distinguish.
                 </div>
                 <div
-                  color="text-primary"
                   data-size="sm"
                 >
                   Low complexity
@@ -431,7 +403,6 @@ exports[`DataComplexityCards renders the data complexity cards 2`] = `
               <span>
                 <div>
                   <div
-                    color="text-primary"
                     data-size="md"
                     data-truncate="end"
                   >
@@ -461,13 +432,11 @@ exports[`DataComplexityCards renders the data complexity cards 2`] = `
             >
               <div>
                 <div
-                  color="text-primary"
                   data-size="sm"
                 >
                   Pairs of entity names that are semantically similar enough to be treated as possible synonyms.
                 </div>
                 <div
-                  color="text-primary"
                   data-size="sm"
                 >
                   Low complexity
@@ -495,7 +464,6 @@ exports[`DataComplexityCards renders the data complexity cards 2`] = `
               <span>
                 <div>
                   <div
-                    color="text-primary"
                     data-size="md"
                     data-truncate="end"
                   >
@@ -525,13 +493,11 @@ exports[`DataComplexityCards renders the data complexity cards 2`] = `
             >
               <div>
                 <div
-                  color="text-primary"
                   data-size="sm"
                 >
                   Duplicate measure names across included tables.
                 </div>
                 <div
-                  color="text-primary"
                   data-size="sm"
                 >
                   Low complexity

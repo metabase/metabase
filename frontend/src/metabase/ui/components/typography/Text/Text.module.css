@@ -10,5 +10,15 @@
 
 .root {
   font-weight: inherit;
+}
+
+/*
+ * Zero specificity, so any class that sets a color (Anchor, utility classes)
+ * still wins regardless of stylesheet order. Mantine 8 sets `color:
+ * var(--text-color)` on Text, hence the variable; Mantine 9 drops that rule.
+ */
+:where(.root) {
+  --text-color: var(--mb-color-text-primary);
+
   color: var(--mb-color-text-primary);
 }
