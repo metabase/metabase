@@ -70,9 +70,19 @@
   (let [pattern (re-pattern (str "\\bDatabase " database-id "\\b"))]
     (fn [event] (boolean (re-find pattern (event-text event))))))
 
+(defn- namespace-pred
+  "A predicate that is true for an event of the namespace `ns-name` or of a namespace under it. It compares whole name
+  parts, so `metabase.task` does not match `metabase.task-history`."
+  [ns-name]
+  (let [ns-name      (str/replace (str/trim ns-name) #"\.+$" "")
+        child-prefix (str ns-name ".")]
+    (fn [{:keys [fqns]}]
+      (let [fqns (str fqns)]
+        (or (= fqns ns-name) (str/starts-with? fqns child-prefix))))))
+
 (defn- filters
   "A pair of a predicate and its description for each filter of `args` that the call gives."
-  [{:keys [level minutes text], ns-prefix :namespace, database-id :database_id}]
+  [{:keys [level minutes text], ns-name :namespace, database-id :database_id}]
   (cond-> []
     level
     (conj [(min-level-pred level) (str "level " (u/upper-case-en level) " and above")])
@@ -80,8 +90,8 @@
     minutes
     (conj [(since-pred minutes) (str "the last " minutes " minutes")])
 
-    (not (str/blank? ns-prefix))
-    (conj [(fn [{:keys [fqns]}] (str/starts-with? (str fqns) ns-prefix)) (str "namespace starts with " ns-prefix)])
+    (not (str/blank? ns-name))
+    (conj [(namespace-pred ns-name) (str "namespace " ns-name " and the namespaces under it")])
 
     (not (str/blank? text))
     (conj [(text-pred text) (str "text \"" text "\"")])
@@ -176,8 +186,10 @@
                    [:minutes {:optional true}
                     [:maybe [:int {:min 1, :max 1440, :description "Only events of the last this many minutes."}]]]
                    [:namespace {:optional true}
-                    [:maybe [:string {:description (str "Only events whose logger name starts with this, for "
-                                                        "example 'metabase.sync'.")}]]]
+                    [:maybe [:string {:description (str "Only events of this namespace and of the namespaces "
+                                                        "under it, for example 'metabase.sync'. It compares whole "
+                                                        "name parts: 'metabase.task' does not match "
+                                                        "'metabase.task-history'.")}]]]
                    [:text {:optional true}
                     [:maybe [:string {:description (str "Only events whose message or stack trace holds this text, "
                                                         "in any case.")}]]]
