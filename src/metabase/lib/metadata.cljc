@@ -49,6 +49,39 @@
    table-id              :- ::lib.schema.id/table]
   (lib.metadata.protocols/table (->metadata-provider metadata-providerable) table-id))
 
+(defn- in-sensitive-column?
+  "Whether `column` is nested, at any depth, in a `:sensitive` column. A parent is found by `:parent-id`, or is the
+  top-level column named by `(first nfc-path)`."
+  [column parent-by-id sensitive-root-name?]
+  (loop [col column, seen #{}]
+    (if-let [parent-id (:parent-id col)]
+      (let [parent (when-not (contains? seen parent-id)
+                     (parent-by-id parent-id))]
+        (cond
+          (nil? parent)                            false
+          (= (:visibility-type parent) :sensitive) true
+          :else                                    (recur parent (conj seen parent-id))))
+      (boolean (some-> (first (:nfc-path col)) sensitive-root-name?)))))
+
+(defn- sensitive-root-names [columns]
+  (into #{}
+        (comp (filter #(and (nil? (:parent-id %))
+                            (= (:visibility-type %) :sensitive)))
+              (map :name))
+        columns))
+
+(defn- in-sensitive-column-pred
+  "[[in-sensitive-column?]] over `all-columns` of one Table."
+  [metadata-provider all-columns]
+  (let [by-id         (m/index-by :id all-columns)
+        parent-by-id  #(or (get by-id %)
+                           (lib.metadata.protocols/field metadata-provider %))
+        sensitive-root-name? (sensitive-root-names all-columns)]
+    #(in-sensitive-column? % parent-by-id sensitive-root-name?)))
+
+(defn- table-columns-with-sensitive [metadata-provider table-id]
+  (lib.metadata.protocols/fields metadata-provider table-id {:include-sensitive? true}))
+
 (defn- fields* [metadata-providerable table-id {:keys [include-sensitive?]}]
   (->> (lib.metadata.protocols/fields (->metadata-provider metadata-providerable)
                                       table-id
@@ -118,6 +151,25 @@
   [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
    field-id              :- ::lib.schema.id/field]
   (lib.metadata.protocols/field (->metadata-provider metadata-providerable) field-id))
+
+(mu/defn nested-in-sensitive-column? :- :boolean
+  "Whether `column` is nested in a \"Do not include\" column."
+  [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
+   column                :- [:map [:parent-id {:optional true} [:maybe ::lib.schema.id/field]]]]
+  (let [mp (->metadata-provider metadata-providerable)]
+    (in-sensitive-column? column
+                          #(lib.metadata.protocols/field mp %)
+                          (fn [root-name]
+                            (when-let [table-id (:table-id column)]
+                              (contains? (sensitive-root-names (table-columns-with-sensitive mp table-id))
+                                         root-name))))))
+
+(mu/defn nested-in-sensitive-column-pred :- fn?
+  "A predicate: whether a column of the Table is nested in a \"Do not include\" column."
+  [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
+   table-id              :- ::lib.schema.id/table]
+  (let [mp (->metadata-provider metadata-providerable)]
+    (in-sensitive-column-pred mp (table-columns-with-sensitive mp table-id))))
 
 (mu/defn remapped-field :- [:maybe ::lib.schema.metadata/column]
   "Given a metadata source and a column's metadata, return the metadata for the field it's being remapped to, if any."
