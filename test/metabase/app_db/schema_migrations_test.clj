@@ -6216,7 +6216,7 @@
            ["a transform tag while transforms sync keeps auto-import"
             {:library-synced? true :transforms-synced? true :content :transform-tag} false]]]
     (testing (str "zecel9: " label)
-      (impl/test-migrations ["zecel9"] [migrate!]
+      (impl/test-migrations "zecel9" [migrate!]
         (t2/insert! :setting {:key "remote-sync-auto-import" :value "true"})
         (when transforms-synced?
           (t2/insert! :setting {:key "remote-sync-transforms" :value "true"}))
