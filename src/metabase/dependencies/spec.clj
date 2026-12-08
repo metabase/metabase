@@ -7,6 +7,11 @@
   - `:type`, the entity type the graph stores the model's rows under, which makes the model an entity.
   - `:inlined?`, true for an entity that its dependents expand inline, such as a snippet or a measure, so that its
     dependents are all its transitive dependents, and the job computes its type first; false by default.
+  - `:dependent-only?`, true for an entity that nothing depends on by its nature, such as a test, which the list of
+    unreferenced entities leaves out unless asked for its type, and whose edges that list does not count as uses;
+    false by default.
+  - `:used-by-dependent-only?`, true for an entity that only `:dependent-only?` entities depend on, such as a test
+    fixture, whose edges from them the list of unreferenced entities counts as uses; false by default.
   - `:items`, a fn of the `:metabase.dependencies.items/items-opts` returning the full HoneySQL query of the entities
     the dependencies lists hold for them, as `entity_id`, `name` and `location`, which reads the user's permissions
     itself, or nil when the user reads none; the lists and the visibility of the graph hold no entity of a model
@@ -43,6 +48,8 @@
   [:map {:closed true}
    [:type               {:optional true} :keyword]
    [:inlined?           {:optional true} :boolean]
+   [:dependent-only?    {:optional true} :boolean]
+   [:used-by-dependent-only? {:optional true} :boolean]
    [:items              {:optional true} ifn?]
    [:hydrate            {:optional true} ifn?]
    [:dependencies       {:optional true} ifn?]

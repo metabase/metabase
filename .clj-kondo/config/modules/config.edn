@@ -4365,6 +4365,7 @@
            app-db
            audit-app
            collections
+           dependencies
            driver
            events
            lib

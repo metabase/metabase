@@ -2,6 +2,7 @@
   (:require
    [java-time.api :as t]
    [metabase-enterprise.data-testing.db :as data-testing.db]
+   [metabase-enterprise.data-testing.dependencies :as data-testing.dependencies]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
    [metabase-enterprise.data-testing.fixture :as data-testing.fixture]
    [metabase-enterprise.data-testing.models.data-test-run :as data-testing.models.data-test-run]
@@ -16,6 +17,7 @@
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as mdb]
    [metabase.audit-app.core :as audit]
+   [metabase.dependencies.core :as dependencies]
    [metabase.eid-translation.spec :as eid-translation]
    [metabase.events.core :as events]
    [metabase.lib.core :as lib]
@@ -522,3 +524,6 @@
   {:track          [:transform_id :name :description :now]
    :track-redacted [:creator_id :expectations :inputs]
    :skip           [:entity_id]})
+
+(defmethod dependencies/spec :model/TransformTest [model]
+  (data-testing.dependencies/saved-test-spec model (saved-test-spec model)))

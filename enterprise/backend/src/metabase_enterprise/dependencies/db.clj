@@ -222,21 +222,34 @@
   (when model-less?
     :data-actions))
 
+(mu/defn- uses-expr :- [:maybe ::funnysql.schema/expr]
+  "Matches the Dependencies to an entity of `entity-type` that the list of unreferenced entities counts as its uses:
+  all of them for a type whose spec says `:used-by-dependent-only?`, and otherwise those not from a `:dependent-only?`
+  entity. Nil when every one counts."
+  [entity-type :- ::deps.dependency-types/dependency-types]
+  (when-not (:used-by-dependent-only? (dependencies/entity-spec entity-type))
+    (when-let [dependent-only (seq (filter (comp :dependent-only? dependencies/entity-spec)
+                                           deps.dependency-types/dependency-types))]
+      [:not-in :dep.from_entity_type (mapv name dependent-only)])))
+
 (mu/defn- item-query-join :- [:map {:closed true}
                               [:join        ::funnysql.schema/clause.left-join]
                               [:join-filter ::funnysql.schema/expr]]
   "The join and join-filter for `query-type`, restricting the joined-in dependency/finding-error rows to those
-  whose other-side entity passes `default-visible-restriction` (see [[edge-restriction-expr]]; this is independent of any
-  archived-items override applied to the item's own visibility)."
+  whose other-side entity passes `default-visible-restriction` (see [[edge-restriction-expr]]; this is independent of
+  any archived-items override applied to the item's own visibility), and the dependency rows to the uses that
+  [[uses-expr]] counts."
   [query-type                  :- [:enum :unreferenced :broken :breaking]
    entity-type                 :- ::deps.dependency-types/dependency-types
    default-visible-restriction :- ::dependencies.schema/edge-restriction]
   (case query-type
     :unreferenced {:join [[(t2/table-name :model/Dependency) :dep]
-                          [:and
-                           [:= :dep.to_entity_id :items.entity_id]
-                           [:= :dep.to_entity_type (name entity-type)]
-                           (edge-restriction-expr :dep.from_entity_type :dep.from_entity_id default-visible-restriction)]]
+                          (into [:and
+                                 [:= :dep.to_entity_id :items.entity_id]
+                                 [:= :dep.to_entity_type (name entity-type)]]
+                                (remove nil?)
+                                [(uses-expr entity-type)
+                                 (edge-restriction-expr :dep.from_entity_type :dep.from_entity_id default-visible-restriction)])]
                    :join-filter [:= :dep.id nil]}
     :broken {:join [[(t2/table-name :model/AnalysisFinding) :af]
                     [:and

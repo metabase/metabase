@@ -16,6 +16,7 @@
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as mdb]
    [metabase.audit-app.core :as audit]
+   [metabase.dependencies.core :as dependencies]
    [metabase.events.core :as events]
    [metabase.lib.core :as lib]
    [metabase.models.interface :as mi]
@@ -160,3 +161,8 @@
   [_model]
   ;; No filter clause: every fixture syncs, and a run refuses a test whose fixture the instance lacks.
   {:synced-items data-testing.db/synced-test-fixture-items})
+
+(defmethod dependencies/spec :model/TestFixture [_model]
+  {:type                    :test-fixture
+   :used-by-dependent-only? true
+   :items                   data-testing.db/dependency-test-fixture-items})

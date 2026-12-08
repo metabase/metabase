@@ -15,6 +15,7 @@
    [metabase.api.routes.common :refer [+auth]]
    [metabase.api.util.handlers :as handlers]
    [metabase.collections.models.collection.root :as collection.root]
+   [metabase.dependencies.core :as dependencies]
    [metabase.documents.schema :as documents.schema]
    [metabase.graph.core :as graph]
    [metabase.lib.schema.id :as lib.schema.id]
@@ -32,6 +33,24 @@
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
+
+(def ^:private hidden-types
+  "The entity types that the frontend does not show yet. The responses leave them out of the dependent counts, and of
+  the lists whose request names no types."
+  #{:transform-test :card-test :segment-test :measure-test :action-test :test-fixture})
+
+(def ^:private shown-types
+  "The entity types that the responses list when the request names none."
+  (apply disj deps.dependency-types/dependency-types hidden-types))
+
+(def ^:private saved-test-subject-keys
+  "The column that holds the id of the subject of a saved test, and the key its hydrated subject goes under, by the
+  entity type of the test."
+  {:transform-test [:transform_id :transform]
+   :card-test      [:card_id :card]
+   :segment-test   [:segment_id :segment]
+   :measure-test   [:measure_id :measure]
+   :action-test    [:action_id :action]})
 
 (def ^:private entity-keys
   {:table     [:name :description :display_name :db_id :db :schema :fields :transform
@@ -54,7 +73,13 @@
    :segment   [:name :description :created_at :creator :creator_id :table :table_id]
    :measure   [:name :description :created_at :creator :creator_id :table :table_id]
    :action    [:name :description :type :model_id :parameters :created_at :creator :creator_id :collection :collection_id]
-   :data-app  [:slug :name :description :created_at]})
+   :data-app  [:slug :name :description :created_at]
+   :transform-test [:name :description :created_at :creator :creator_id :last_run :transform_id :transform]
+   :card-test      [:name :description :created_at :creator :creator_id :last_run :card_id :card]
+   :segment-test   [:name :description :created_at :creator :creator_id :last_run :segment_id :segment]
+   :measure-test   [:name :description :created_at :creator :creator_id :last_run :measure_id :measure]
+   :action-test    [:name :description :created_at :creator :creator_id :last_run :action_id :action]
+   :test-fixture   [:name :created_at :creator :creator_id]})
 
 (mr/def ::data-value
   :metabase.util.malli/value)
@@ -71,7 +96,7 @@
 (mr/def ::usages
   [:map-of
    [:enum :table :snippet :transform :dashboard :document :sandbox :segment :question :model :metric :measure :action
-    :data-app]
+    :data-app :transform-test :card-test :segment-test :measure-test :action-test :test-fixture]
    ::deps.dependency-types/entity-id])
 
 (mr/def ::normalized-finding-error
@@ -193,6 +218,22 @@
     [:type [:= :data-app]]
     [:data (fields-for :data-app)]]])
 
+(defn- data-testing-entity
+  "The schema of a node of the saved tests or test fixtures of `entity-type`."
+  [entity-type]
+  [:merge ::base-entity
+   [:map
+    [:id   ms/PositiveInt]
+    [:type [:= entity-type]]
+    [:data (fields-for entity-type)]]])
+
+(mr/def ::transform-test-entity (data-testing-entity :transform-test))
+(mr/def ::card-test-entity      (data-testing-entity :card-test))
+(mr/def ::segment-test-entity   (data-testing-entity :segment-test))
+(mr/def ::measure-test-entity   (data-testing-entity :measure-test))
+(mr/def ::action-test-entity    (data-testing-entity :action-test))
+(mr/def ::test-fixture-entity   (data-testing-entity :test-fixture))
+
 (mr/def ::entity
   [:multi {:dispatch :type}
    [:table     [:ref ::table-entity]]
@@ -205,7 +246,13 @@
    [:segment   [:ref ::segment-entity]]
    [:measure   [:ref ::measure-entity]]
    [:action    [:ref ::action-entity]]
-   [:data-app  [:ref ::data-app-entity]]])
+   [:data-app  [:ref ::data-app-entity]]
+   [:transform-test [:ref ::transform-test-entity]]
+   [:card-test      [:ref ::card-test-entity]]
+   [:segment-test   [:ref ::segment-test-entity]]
+   [:measure-test   [:ref ::measure-test-entity]]
+   [:action-test    [:ref ::action-test-entity]]
+   [:test-fixture   [:ref ::test-fixture-entity]]])
 
 (mr/def ::entity-data
   "The `:data` of an `::entity` as the helpers that filter and sort entities read it: the keys of `entity-keys`, each
@@ -227,6 +274,11 @@
    [:dependents_count  {:optional true} [:maybe [:ref ::usages]]]
    [:dependents_errors {:optional true} [:set [:ref ::dependent-error]]]])
 
+(mr/def ::data-testing-entity
+  "A saved test, with its creator, its newest run, and its subject's id and name, or a test fixture, with its creator,
+  as the dependency graph responses show them."
+  [:map [:id ms/PositiveInt]])
+
 (def ^:private Entity
   "Any dependency-tracked entity `entity-value` accepts, hydrated the way `hydrate-entities` hydrates it."
   [:or
@@ -240,7 +292,8 @@
    :metabase.segments.schema/segment
    :metabase.measures.schema/measure
    ::actions.schema/action
-   :metabase.data-apps.schema/data-app])
+   :metabase.data-apps.schema/data-app
+   ::data-testing-entity])
 
 (mu/defn- entity-value :- ::entity
   [entity-type :- ::deps.dependency-types/dependency-types
@@ -282,7 +335,13 @@
    :segment   [:id :name :description :created_at :creator_id :table_id]
    :measure   [:id :name :description :created_at :creator_id :table_id]
    :action    [:id :name :description :type :model_id :parameters :created_at :creator_id :collection_id]
-   :data-app  [:id :slug :name :description :created_at]})
+   :data-app  [:id :slug :name :description :created_at]
+   :transform-test [:id :name :description :created_at :creator_id :transform_id]
+   :card-test      [:id :name :description :created_at :creator_id :card_id]
+   :segment-test   [:id :name :description :created_at :creator_id :segment_id]
+   :measure-test   [:id :name :description :created_at :creator_id :measure_id]
+   :action-test    [:id :name :description :created_at :creator_id :action_id]
+   :test-fixture   [:id :name :created_at :creator_id]})
 
 (mr/def ::include-archived-items
   [:enum :exclude :all :only])
@@ -333,7 +392,11 @@
   "Calculates the count of direct dependents for all nodes in `nodes`, based on `graph`."
   [graph :- ::graph/graph
    nodes :- [:sequential ::deps.schema/node]]
-  (let [children-map (graph/children-of graph nodes)
+  (let [children-map (into {}
+                           (keep (fn [[node children]]
+                                   (when-let [shown (not-empty (remove (comp hidden-types first) children))]
+                                     [node shown])))
+                           (graph/children-of graph nodes))
         all-cards (->> (vals children-map)
                        (apply concat)
                        distinct
@@ -428,7 +491,12 @@
                          (dependencies.db/action-root-namespace (nil? (:model_id %)))))))
     ;; Like the data-app API, which gives a non-admin only an app's names.
     :data-app (cond->> entities
-                (not api/*is-superuser?*) (map #(select-keys % [:id :slug :name])))))
+                (not api/*is-superuser?*) (map #(select-keys % [:id :slug :name])))
+    (:transform-test :card-test :segment-test :measure-test :action-test)
+    (let [subject-k (second (saved-test-subject-keys entity-type))]
+      (map #(update % subject-k select-keys [:id :name])
+           (t2/hydrate entities :creator :last_run subject-k)))
+    :test-fixture (t2/hydrate entities :creator)))
 
 (mu/defn- fetch-and-hydrate-nodes :- [:map-of ::deps.schema/node Entity]
   "Fetches and hydrates entities for the given nodes.
@@ -523,6 +591,8 @@
       (:transform :snippet :dashboard :document :action) (-> data :collection :name)
       :sandbox                                   nil
       (:segment :measure)                        (-> data :table :display_name)
+      (:transform-test :card-test :segment-test :measure-test :action-test)
+      (-> data (get (second (saved-test-subject-keys (:type entity)))) :name)
       nil)))
 
 (mu/defn- string-matches-query? :- [:maybe :boolean]
@@ -607,7 +677,7 @@
         nodes (vec (-> (graph/children-of downstream-graph [[type id]])
                        (get [type id])))
         dep-types-set (cond
-                        (nil? dependent-types) deps.dependency-types/dependency-types
+                        (nil? dependent-types) shown-types
                         (sequential? dependent-types) (set dependent-types)
                         :else #{dependent-types})
         card-types-set (cond
@@ -664,7 +734,9 @@
          include-personal-collections false
          sort-column :name}} :- [:maybe dependency-items-args]]
   (let [types (or types (case query-type
-                          :unreferenced (vec deps.dependency-types/dependency-types)
+                          :unreferenced (into []
+                                              (remove (comp :dependent-only? dependencies/entity-spec))
+                                              shown-types)
                           :breaking [:card :table]))
         selected-types (if (sequential? types) types [types])]
     (merge (current-user-visibility nil)
