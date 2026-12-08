@@ -6,6 +6,7 @@
    [metabase.app-db.core :as mdb]
    [metabase.channel.models.channel :as models.channel]
    [metabase.channel.schema :as channel.schema]
+   [metabase.config.core :as config]
    [metabase.events.core :as events]
    [metabase.events.test-util :as events.tu]
    [metabase.models.interface :as mi]
@@ -13,6 +14,7 @@
    [metabase.notification.task.send :as task.notification]
    [metabase.notification.test-util :as notification.tu]
    [metabase.permissions.core :as perms]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.task.core :as task]
    [metabase.test :as mt]
    [metabase.util.encryption :as encryption]
@@ -415,3 +417,29 @@
                                      (dissoc :active :description))])]
       (is (false? (t2/select-one-fn :active :model/Channel :id (:id inactive))))
       (is (true? (t2/select-one-fn :active :model/Channel :id (:id defaulted)))))))
+
+(deftest channels-are-not-changed-in-worktree-test
+  (when config/ee-available?
+    (notification.tu/with-notification-cleanup!
+      (mt/with-model-cleanup [:model/Channel]
+        (mt/with-temp [:model/Channel {chn :id} (assoc notification.tu/default-can-connect-channel
+                                                       :name (mt/random-name))]
+          (let [notification-id (:id (first (models.notification/create-notifications!
+                                             [{:payload_type :notification/testing
+                                               :handlers     [{:channel_type notification.tu/test-channel-type
+                                                               :channel_id   chn}]}])))]
+            (worktree.tu/with-worktree [worktree-id]
+              (mdb/with-worktree-scope worktree-id
+                (doseq [[action change!] {"create"     #(models.channel/create-channels!
+                                                         [(assoc notification.tu/default-can-connect-channel
+                                                                 :name (mt/random-name))])
+                                          "deactivate" #(models.channel/update-channels! [{:id chn :active false}])
+                                          "delete"     #(models.channel/delete-channels! [chn])}]
+                  (testing (str "a remote sync worktree other than the default one cannot " action " a channel")
+                    (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                                          #"Webhooks can only be changed in the default worktree"
+                                          (change!)))))))
+            (testing "the channel keeps its notification handler, and the notification stays active"
+              (is (true? (t2/select-one-fn :active :model/Channel :id chn)))
+              (is (= [chn] (t2/select-fn-vec :channel_id :model/NotificationHandler :notification_id notification-id)))
+              (is (true? (t2/select-one-fn :active :model/Notification :id notification-id))))))))))

@@ -108,10 +108,12 @@
                                                    [:notifications_with_no_other_destination ms/IntGreaterThanOrEqualToZero]
                                                    [:dashboard_subscriptions                 ms/IntGreaterThanOrEqualToZero]]
   "What sends to the channel with `id`: the number of active alerts, the number of those for which it is the only
-  destination, and the number of unarchived dashboard subscriptions."
+  destination, and the number of unarchived dashboard subscriptions. Returns a 400 outside the default remote sync
+  worktree, where the channel cannot be changed."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (api/write-check (channel.db/channel id))
+  (models.channel/check-default-worktree)
   (assoc (models.notification/channel-usage id)
          :dashboard_subscriptions (pulse/dashboard-subscription-count-for-channel id)))
 

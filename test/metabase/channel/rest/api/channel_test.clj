@@ -3,10 +3,12 @@
    [clojure.test :refer :all]
    [metabase.channel.core :as channel]
    [metabase.channel.impl.http-test :as channel.http-test]
+   [metabase.config.core :as config]
    [metabase.notification.models :as models.notification]
    [metabase.notification.test-util :as notification.tu]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.test :as mt]
    [metabase.util :as u]
    [toucan2.core :as t2]))
@@ -150,6 +152,18 @@
                   "that the migration to notifications left in place")
       (is (= 1 (:dashboard_subscriptions
                 (mt/user-http-request :crowberto :get 200 (format "channel/%d/usage-info" chn))))))))
+
+(deftest channel-is-not-changed-in-worktree-test
+  (when config/ee-available?
+    (mt/with-temp [:model/Channel {chn :id} (assoc default-test-channel :name (mt/random-name))]
+      (worktree.tu/with-worktree [worktree-id]
+        (let [opts (worktree.tu/worktree-request-options worktree-id)]
+          (testing "the usage info returns a 400, so the delete dialog shows no count"
+            (is (=? "Webhooks can only be changed in the default worktree."
+                    (mt/user-http-request :crowberto :get 400 (format "channel/%d/usage-info" chn) opts))))
+          (testing "a delete returns a 400 and leaves the channel active"
+            (mt/user-http-request :crowberto :put 400 (format "channel/%d" chn) opts {:active false})
+            (is (true? (t2/select-one-fn :active :model/Channel :id chn)))))))))
 
 (deftest ensure-channel-is-namespaced-test
   (testing "POST /api/channel return 400 if channel type is not namespaced"

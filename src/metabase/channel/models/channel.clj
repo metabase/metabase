@@ -217,10 +217,19 @@
   [created]
   (events/publish-event! :event/channel-create (events/create-event created)))
 
+(defn check-default-worktree
+  "Throws a 400 when this thread works in a remote sync worktree other than the default one, where Channels cannot be
+  created, changed or deleted."
+  []
+  ;; the alerts and subscriptions that send to a Channel live only in the default worktree, and a deactivation in
+  ;; another worktree finds none of them to clean up
+  (mdb/check-default-worktree (tru "Webhooks can only be changed in the default worktree.")))
+
 (mu/defn create-channels! :- [:sequential ::channel.schema/channel]
   "Insert the Channel `rows` in one transaction, publishing their create event, and return the inserted channels in
-  order."
+  order. Throws a 400 outside the default remote sync worktree."
   [rows :- [:sequential ::channel.schema/channel.create]]
+  (check-default-worktree)
   (mdb/create-batched! :model/Channel rows {:after-create publish-channel-creates}))
 
 (defmulti delete-for-channels!
@@ -262,8 +271,10 @@
 (mu/defn update-channels! :- :nil
   "Apply `updates`, each the id of a Channel and the columns to set, in one transaction, publishing their update
   event. Deactivating an active Channel first deletes its PulseChannels and NotificationHandlers, which archives each
-  Pulse and deactivates each Notification left with nothing to send to, and its before-update hook renames it."
+  Pulse and deactivates each Notification left with nothing to send to, and its before-update hook renames it. Throws a
+  400 outside the default remote sync worktree."
   [updates :- [:sequential ::channel.schema/channel.update]]
+  (check-default-worktree)
   (mdb/update-batched! :model/Channel updates {:before-update prepare-channel-updates
                                                :after-update  publish-channel-updates
                                                :reread?       true}))
@@ -274,8 +285,10 @@
   (events/publish-event! :event/channel-delete (events/delete-event channels)))
 
 (mu/defn delete-channels! :- :nil
-  "Delete the Channels with `ids` in one transaction, publishing their delete event."
+  "Delete the Channels with `ids` in one transaction, publishing their delete event. Throws a 400 outside the default
+  remote sync worktree."
   [ids :- [:sequential ms/PositiveInt]]
+  (check-default-worktree)
   (mdb/delete-batched! :model/Channel ids {:before-delete publish-channel-deletes}))
 
 (mu/defn check-channel-templates :- :nil
