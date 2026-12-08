@@ -77,7 +77,9 @@
 
 (defn- handle-tools-call [id params session-id token-scopes request-context]
   (let [tool-name        (:name params)
-        arguments        (or (:arguments params) {})
+        arguments        (cond-> (or (:arguments params) {})
+                           (and (= "execute_query" tool-name) (mcp.session/query-json-text? session-id))
+                           tools.query/without-null-query-inputs)
         ;; RC clients carry their identity per-call in `_meta`; the usage recorder falls back to
         ;; the session's stored identity when it's absent.
         client-info      (get-in params [:_meta :io.modelcontextprotocol/clientInfo])

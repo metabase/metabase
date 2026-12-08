@@ -54,14 +54,22 @@
 
 ;;; ------------------------------------------------ Query inputs --------------------------------------------------
 
+(def ^:private query-input-keys [:query :query_handle :cursor])
+
+(defn without-null-query-inputs
+  "Remove the literal \"null\" string some JSON-text clients send for unused query inputs."
+  [arguments]
+  (reduce (fn [args k]
+            (cond-> args
+              (= "null" (get args k)) (dissoc k)))
+          arguments
+          query-input-keys))
+
 (defn- query-input
   "Return the one query input the caller supplied. Strict MCP clients rely on this check
    because their tool schemas cannot use `oneOf`."
-  [{:keys [query query_handle cursor]}]
-  (let [provided (cond-> []
-                   query        (conj :query)
-                   query_handle (conj :query_handle)
-                   cursor       (conj :cursor))]
+  [arguments]
+  (let [provided (filterv #(get arguments %) query-input-keys)]
     (when-not (= 1 (count provided))
       (common/throw-teaching-error
        (if (empty? provided)
@@ -249,9 +257,7 @@
   [tool]
   (cond-> tool
     (= "execute_query" (:name tool))
-    (assoc-in [:inputSchema :oneOf] [{:required ["query"]}
-                                     {:required ["query_handle"]}
-                                     {:required ["cursor"]}])))
+    (assoc-in [:inputSchema :oneOf] (mapv (fn [k] {:required [(name k)]}) query-input-keys))))
 
 (def ^:private execute-query-args-schema
   [:map {:closed true}

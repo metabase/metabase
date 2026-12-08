@@ -1327,6 +1327,38 @@
                  :source-table [(:name (mt/db)) (:schema table) (:name table)]
                  :limit        1}]}))
 
+(deftest execute-query-json-text-null-inputs-test
+  (mt/with-model-cleanup [:model/McpQueryHandle]
+    (v2.tu/do-with-bearer-token!
+     v2.tu/all-scopes
+     (fn [auth]
+       (let [header  {"x-metabase-mcp-input-schema" "query-json-text"}
+             init    (fn [extra-headers]
+                       (-> (mcp-request auth (jsonrpc-request "initialize" {:clientInfo {:name "opencode"}})
+                                        extra-headers)
+                           (get-in [:headers "Mcp-Session-Id"])))
+             call!   (fn [session-id arguments]
+                       (-> (mcp-request auth (jsonrpc-request "tools/call" {:name "execute_query", :arguments arguments})
+                                        {"mcp-session-id" session-id})
+                           (get-in [:body :result])))
+             page    (fn [result]
+                       (is (not (:isError result)))
+                       (-> result :content first :text v2.tu/strip-data-boundary str/split-lines first json/decode+kw))
+             session (init header)
+             args    {:query        (json/encode (assoc-in (orders-query) [:stages 0 :limit] 3))
+                      :query_handle "null"
+                      :cursor       "null"
+                      :row_limit    2}]
+         (testing "Query and cursor calls can use null strings for unused inputs"
+           (let [first-page (page (call! session args))
+                 last-page  (page (call! session (assoc args :query "null", :cursor (:next_cursor first-page))))]
+             (is (= [2 1] (mapv :returned [first-page last-page])))
+             (is (= [true false] (mapv :truncated [first-page last-page])))))
+         (testing "A real handle still conflicts with a fresh query"
+           (is (true? (:isError (call! session (assoc args :query_handle (str (random-uuid))))))))
+         (testing "The default profile still rejects null strings as extra query inputs"
+           (is (true? (:isError (call! (init {}) args))))))))))
+
 ;; not ^:parallel: mt/with-model-cleanup on the shared query-handle table
 (deftest baseline-token-runs-queries-without-stepping-up-test
   (testing "GHY-4543: Claude Desktop retries a tool after step-up over a session that does not declare MCP Apps, so the
