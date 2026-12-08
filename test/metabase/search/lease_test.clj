@@ -5,6 +5,7 @@
    [metabase.analytics-interface.core :as analytics]
    [metabase.app-db.core :as mdb]
    [metabase.app-db.schema-migrations-test.impl :as migrations.impl]
+   [metabase.config.core :as config]
    [metabase.global-system.mutable-component :as mc]
    [metabase.search.appdb.index :as search.index]
    [metabase.search.appdb.specialization.api :as specialization]
@@ -1150,10 +1151,14 @@
                   (is (= [collection-id] (mapv :id (:data response)))))
                 (is (= [collection-id]
                        (mapv :id (search/ranked-results
-                                  (search/search-context {:search-string   title
-                                                          :search-engine   "appdb"
-                                                          :models          ["collection"]
-                                                          :current-user-id (mt/user->id :crowberto)})))))
+                                  (search/search-context {:search-string         title
+                                                          :search-engine         "appdb"
+                                                          :models                #{"collection"}
+                                                          :current-user-id       (mt/user->id :crowberto)
+                                                          :is-impersonated-user? false
+                                                          :is-sandboxed-user?    false
+                                                          :is-routed-user?       false
+                                                          :is-superuser?         false})))))
                 (mt/with-dynamic-fn-redefs [search.ingestion/searchable-documents
                                             (fn []
                                               (is (nil? (search.index/active-table)))
@@ -1163,7 +1168,7 @@
                   (is (thrown-with-msg? Exception #"First population interrupted" (search/init-index!))))
                 (is (nil? (search.index/active-table)))
                 (is (= "search.engine/in-place" (:engine (search!))))
-                (mt/with-dynamic-fn-redefs [specialization/table-complete? (constantly false)]
+                (with-redefs [specialization/table-complete? (constantly false)]
                   (is (thrown-with-msg? Exception #"could not be activated" (search/init-index!))))
                 (is (nil? (search.index/active-table)))
                 (is (= "search.engine/in-place" (:engine (search!))))
@@ -1182,6 +1187,36 @@
                     (t2/delete! :model/Collection :id collection-id))
                   (search-index-metadata/delete-search-index-metadata-for-version! version)
                   (search.index/delete-obsolete-tables!))))))))))
+
+(deftest ^:synchronized missing-active-index-does-not-block-or-repeat-refresh-test
+  (let [attempts (atom 0)
+        entered  (promise)
+        finished (promise)
+        release  (promise)]
+    (mc/with-bindings {(search.index/indexes-handle)     nil
+                       @#'search.index/late-initializations {}}
+      (with-redefs [config/is-prod? true]
+        (mt/with-dynamic-fn-redefs [search.index/sync-tracking-atoms!
+                                    (fn [& _]
+                                      (swap! attempts inc)
+                                      (deliver entered true)
+                                      (deref release 10000 nil)
+                                      (deliver finished true)
+                                      {:active :ready})]
+          (try
+            (let [requests (doall
+                            (repeatedly 5
+                                        #(future
+                                           (try
+                                             (search.index/do-with-active-table identity)
+                                             (catch Exception e
+                                               (:search/index-not-found? (ex-data e)))))))]
+              (is (true? (deref entered 5000 false)))
+              (is (= (repeat 5 true) (mapv #(deref % 5000 ::blocked) requests)))
+              (is (= 1 @attempts)))
+            (finally
+              (deliver release true)
+              (deref finished 5000 nil))))))))
 
 (deftest release-restore-wait-is-bounded-test
   (let [coordinate (coordinate)
