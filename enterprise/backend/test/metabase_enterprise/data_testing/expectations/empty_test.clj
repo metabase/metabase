@@ -68,11 +68,11 @@
     (is (= 0 (:truncated result)))))
 
 (deftest interpret-truncation-test
-  (let [rows   (mapv (fn [i] [i nil nil]) (range (+ expectations.report/row-cap 4)))
+  (let [rows   (mapv (fn [i] [i nil nil]) (range (inc expectations.report/row-cap)))
         result (interpret-violations rows)]
     (is (= :failed (:status result)))
     (is (= expectations.report/row-cap (count (:sample result))))
-    (is (= 4 (:truncated result)))
+    (is (= 1 (:truncated result)))
     (testing "the sample is the first rows, not an arbitrary selection"
       (is (= (mapv (fn [[i]] {"ID" i "NAME" nil "AMOUNT" nil})
                    (take expectations.report/row-cap rows))

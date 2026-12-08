@@ -7,7 +7,6 @@ import type {
   CardTest,
   DataTestId,
   DataTestRun,
-  DataTestType,
   RunTransformTestResponse,
   SegmentTest,
   TransformTest,
@@ -32,11 +31,15 @@ export type DataTestByType = {
   action: ActionTest;
 };
 
+export type PagedDataTestType = keyof DataTestByType;
+
 export type DataTestTab = "overview" | "runs";
 
 export type DataTestQueryResult<T> = {
   data?: T;
+  currentData?: T;
   isLoading: boolean;
+  isFetching: boolean;
   error?: unknown;
 };
 
@@ -83,7 +86,7 @@ export type DataTestTypeDefinition<T extends DataTest> = {
   }) => DataTestReadOnlyResult;
   getSubjectId: (test: T) => DataTestSubjectId;
   useTestUrls: () => DataTestUrls<T>;
-  testType: DataTestType;
+  testType: PagedDataTestType;
   getListLabel: () => string;
   getRunDescription: () => string;
   SubjectLink: ComponentType<{ test: T }>;
@@ -91,5 +94,5 @@ export type DataTestTypeDefinition<T extends DataTest> = {
 };
 
 export type DataTestTypeDefinitions = {
-  [K in DataTestType]: DataTestTypeDefinition<DataTestByType[K]>;
+  [K in PagedDataTestType]: DataTestTypeDefinition<DataTestByType[K]>;
 };

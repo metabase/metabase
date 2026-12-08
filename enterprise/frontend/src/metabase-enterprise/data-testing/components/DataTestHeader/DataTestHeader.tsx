@@ -9,16 +9,16 @@ import {
   PaneHeader,
   PanelHeaderTitle,
 } from "metabase/common/data-studio/components/PaneHeader";
-import type { DataTestRun, DataTestType } from "metabase-types/api";
+import type { DataTestRun } from "metabase-types/api";
 
-import type { DataTest, DataTestTab } from "../../types";
+import type { DataTest, DataTestTab, PagedDataTestType } from "../../types";
 import {
   DataTestRunTitle,
   getDataTestRunBreadcrumbs,
 } from "../DataTestRunTitle";
 
 type DataTestHeaderProps = {
-  readonly testType: DataTestType;
+  readonly testType: PagedDataTestType;
   readonly test: DataTest;
   readonly testUrl: string;
   readonly runsUrl: string;

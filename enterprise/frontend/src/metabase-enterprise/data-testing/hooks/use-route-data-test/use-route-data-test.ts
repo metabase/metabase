@@ -3,16 +3,15 @@ import { t } from "ttag";
 import { skipToken } from "metabase/api";
 import { useParams } from "metabase/router";
 import * as Urls from "metabase/urls";
-import type { DataTestType } from "metabase-types/api";
 
 import { getDataTestTypeDefinition } from "../../test-types";
-import type { DataTestSubjectId } from "../../types";
+import type { DataTestSubjectId, PagedDataTestType } from "../../types";
 
 type DataTestRouteParams = {
   testId: string;
 };
 
-export function useRouteDataTest<K extends DataTestType>(
+export function useRouteDataTest<K extends PagedDataTestType>(
   testType: K,
   subjectId: DataTestSubjectId | undefined,
 ) {
@@ -21,10 +20,11 @@ export function useRouteDataTest<K extends DataTestType>(
   const definition = getDataTestTypeDefinition(testType);
   const canRequestTest = subjectId !== undefined && testId !== undefined;
   const {
-    data: test,
-    isLoading,
+    currentData: test,
+    isFetching,
     error,
   } = definition.useGetTestQuery(canRequestTest ? testId : skipToken);
+  const isLoading = isFetching && test === undefined;
 
   const isMissing =
     !canRequestTest ||

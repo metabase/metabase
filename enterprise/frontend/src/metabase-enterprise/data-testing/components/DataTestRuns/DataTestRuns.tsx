@@ -8,15 +8,12 @@ import { POLLING_INTERVAL } from "metabase/transforms/constants";
 import { Group, Stack } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import { useListDataTestRunsQuery } from "metabase-enterprise/api";
-import type {
-  DataTestId,
-  DataTestRunWithUser,
-  DataTestType,
-} from "metabase-types/api";
+import type { DataTestId, DataTestRunWithUser } from "metabase-types/api";
 
 import { PAGE_SIZE } from "../../constants";
 import { useDataTestWithPolling } from "../../hooks/use-data-test-with-polling";
 import { getDataTestTypeDefinition } from "../../test-types";
+import type { PagedDataTestType } from "../../types";
 import { getRunDataTestCacheKey } from "../../utils";
 import { DataTestRunButton } from "../DataTestRunButton";
 
@@ -27,7 +24,7 @@ import { getParsedParams } from "./utils";
 
 const EMPTY_RUNS: DataTestRunWithUser[] = [];
 
-type DataTestRunsProps<K extends DataTestType> = {
+type DataTestRunsProps<K extends PagedDataTestType> = {
   testType: K;
   testId: DataTestId;
 };
@@ -36,7 +33,7 @@ type DataTestRunsProps<K extends DataTestType> = {
  * The run history of one test: filters and a paginated table of runs, each
  * opening the page of its run.
  */
-export function DataTestRuns<K extends DataTestType>({
+export function DataTestRuns<K extends PagedDataTestType>({
   testType,
   testId,
 }: DataTestRunsProps<K>) {

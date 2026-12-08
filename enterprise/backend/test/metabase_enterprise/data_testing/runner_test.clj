@@ -282,16 +282,21 @@
   (mt/test-driver :postgres
     (with-people-transform
       (fn [schema table transform]
-        (let [result (run-test! schema table transform one-row
-                                [{:type :equals
-                                  :name "many rows"
-                                  :format :sql
-                                  :sql  "SELECT s.n + 1 AS id, 'abc' AS name FROM generate_series(1, 150) AS s(n)"}])
-              equals (first (:expectations result))]
+        (let [expected (fn [n]
+                         {:type   :equals
+                          :name   (str n " rows")
+                          :format :sql
+                          :sql    (format "SELECT s.n + 100 AS id, 'abc' AS name FROM generate_series(1, %d) AS s(n)" n)})
+              result   (run-test! schema table transform
+                                  "SELECT s.n AS id, 'abc' AS name FROM generate_series(1, 30) AS s(n)"
+                                  [(expected 30) (expected 150)])
+              by-name  (m/index-by :name (:expectations result))]
+          (testing "30 extra and 30 missing rows are all reported, and nothing is truncated"
+            (is (=? {:status :failed :truncated 0} (by-name "30 rows")))
+            (is (= [30 30] (map #(count (% (by-name "30 rows"))) [:extra-rows :missing-rows]))))
           (testing "more differing rows than a result reports are reported as truncated"
-            (is (= :failed (:status equals)))
-            (is (= expectations.report/row-cap (count (:missing-rows equals))))
-            (is (pos-int? (:truncated equals)))))))))
+            (is (=? {:status :failed :truncated pos-int?} (by-name "150 rows")))
+            (is (= expectations.report/row-cap (count (:missing-rows (by-name "150 rows")))))))))))
 
 (defn- check-persisted-run!
   [schema table transform where expected]

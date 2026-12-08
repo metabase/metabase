@@ -402,12 +402,12 @@
   {:name fixture-name :columns (data-testing.test-util/id+name) :fixture_rows [{"id" 1 "name" "abc"}]})
 
 (defn- do-with-a-card-a-data-analyst-may-read!
-  [create-queries f]
+  [card-of create-queries f]
   (mt/with-premium-features data-testing.test-util/data-analyst-features
     (mt/with-non-admin-groups-no-root-collection-perms
       (perms.tu/with-no-data-perms-for-all-users!
         (mt/with-temp [:model/Collection {coll-id :id} {}
-                       :model/Card       {card-id :id} (card coll-id)
+                       :model/Card       {card-id :id} (card-of coll-id)
                        :model/CardTest   {test-id :id} {:card_id card-id :inputs inputs :expectations expectations}
                        :model/CardTest   _             {:card_id card-id :inputs inputs :expectations expectations}]
           (perms/grant-collection-read-permissions! (perms-group/all-users) coll-id)
@@ -421,6 +421,7 @@
 (deftest can-run-is-true-for-a-user-who-may-run-the-card-and-write-native-queries-test
   (mt/test-driver :postgres
     (do-with-a-card-a-data-analyst-may-read!
+     card
      :query-builder-and-native
      (fn [{:keys [card-id test-id]}]
        (testing "true, and the run is accepted"
@@ -433,6 +434,7 @@
 (deftest can-run-is-false-for-a-card-whose-query-reads-a-card-the-user-cannot-read-test
   (mt/test-driver :postgres
     (do-with-a-card-a-data-analyst-may-read!
+     card
      :query-builder-and-native
      (fn [{:keys [coll-id card-id test-id]}]
        (mt/with-temp [:model/Collection {hidden-coll-id :id} {}
@@ -459,11 +461,20 @@
 (deftest can-run-is-false-for-a-user-who-may-not-write-native-queries-on-the-database-of-the-card-test
   (mt/test-driver :postgres
     (do-with-a-card-a-data-analyst-may-read!
+     mbql-card
      :query-builder
      (fn [{:keys [card-id test-id]}]
+       (testing "premise: the user may run the card's own query"
+         (is (= "completed" (:status (mt/user-http-request :lucky :post 202 (str "card/" card-id "/query"))))))
        (testing "false, and the run is refused"
          (is (= {:get false :list false} (can-run-flags :lucky card-id test-id)))
-         (mt/user-http-request :lucky :post 403 (str "ee/card-test/" test-id "/run")))))))
+         (mt/user-http-request :lucky :post 403 (str "ee/card-test/" test-id "/run")))))
+    (testing "control: with native queries on that database: true"
+      (do-with-a-card-a-data-analyst-may-read!
+       mbql-card
+       :query-builder-and-native
+       (fn [{:keys [card-id test-id]}]
+         (is (= {:get true :list true} (can-run-flags :lucky card-id test-id))))))))
 
 (deftest can-run-of-a-batch-is-answered-for-each-test-test
   (mt/test-driver :postgres
@@ -493,7 +504,7 @@
 
 (deftest list-endpoint-statements-do-not-grow-with-the-tests-of-a-card-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (mt/with-premium-features data-testing.test-util/data-analyst-features
       (mt/with-temp [:model/Card        {one-test-card-id :id}    (card)
                      :model/Card        {three-tests-card-id :id} (card)
                      :model/TestFixture {eid-1 :entity_id}        (people-fixture "people 1")
@@ -503,19 +514,23 @@
                      :model/CardTest    _                         {:card_id three-tests-card-id :inputs (fixture-input eid-1)}
                      :model/CardTest    _                         {:card_id three-tests-card-id :inputs (fixture-input eid-2)}
                      :model/CardTest    _                         {:card_id three-tests-card-id :inputs (fixture-input eid-3)}]
-        (let [calls (fn [card-id]
-                      (t2/with-call-count [call-count]
-                        (let [listed (mt/user-http-request :crowberto :get 200 "ee/card-test" :card-id card-id)]
-                          {:can-run (map :can_run listed)
-                           :calls   (call-count)})))]
-          (calls one-test-card-id)
-          (let [one   (calls one-test-card-id)
-                three (calls three-tests-card-id)]
-            (testing "premise: the lists hold one and three tests, each naming a fixture and each with can_run"
-              (is (= [true] (:can-run one)))
-              (is (= [true true true] (:can-run three))))
-            (testing "GET /api/ee/card-test of a card with three tests sends as many statements as of a card with one"
-              (is (= (:calls one) (:calls three))))))))))
+        (mt/with-data-analyst-role! (mt/user->id :lucky)
+          (doseq [user [:crowberto :lucky]]
+            (testing user
+              (let [calls (fn [card-id]
+                            (t2/with-call-count [call-count]
+                              (let [listed (mt/user-http-request user :get 200 "ee/card-test" :card-id card-id)]
+                                {:can-run (map :can_run listed)
+                                 :calls   (call-count)})))]
+                (calls one-test-card-id)
+                (let [one   (calls one-test-card-id)
+                      three (calls three-tests-card-id)]
+                  (testing "premise: the lists hold one and three tests, each naming a fixture and each with can_run"
+                    (is (= [true] (:can-run one)))
+                    (is (= [true true true] (:can-run three))))
+                  (testing (str "GET /api/ee/card-test of a card with three tests sends as many statements as of a "
+                                "card with one")
+                    (is (= (:calls one) (:calls three)))))))))))))
 
 (deftest card-run-endpoint-needs-native-queries-on-mbql-card-test
   (mt/test-driver :postgres

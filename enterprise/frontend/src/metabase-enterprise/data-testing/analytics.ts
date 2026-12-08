@@ -1,7 +1,9 @@
 import { match } from "ts-pattern";
 
 import { trackSimpleEvent } from "metabase/analytics";
-import type { DataTestId, DataTestType } from "metabase-types/api";
+import type { DataTestId } from "metabase-types/api";
+
+import type { PagedDataTestType } from "./types";
 
 export type DataTestRunTriggeredFrom =
   | "test_list"
@@ -13,7 +15,7 @@ export function trackDataTestTriggerManualRun({
   testId,
   triggeredFrom,
 }: {
-  testType: DataTestType;
+  testType: PagedDataTestType;
   testId: DataTestId;
   triggeredFrom: DataTestRunTriggeredFrom;
 }) {

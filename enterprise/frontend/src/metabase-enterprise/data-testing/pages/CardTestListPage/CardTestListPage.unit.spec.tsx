@@ -58,16 +58,22 @@ const SLOW_RESPONSE_DELAY = 500;
 
 type SetupOpts = {
   tests?: CardTest[];
+  isArchived?: boolean;
   listRequest?: "succeeds" | "fails" | "slow";
 };
 
-function setup({ tests = [], listRequest = "succeeds" }: SetupOpts = {}) {
+function setup({
+  tests = [],
+  isArchived = false,
+  listRequest = "succeeds",
+}: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
   const database = createSampleDatabase();
   const card = createMockCard({
     id: CARD_ID,
     type: "metric",
     name: "Revenue",
+    archived: isArchived,
     database_id: SAMPLE_DB_ID,
     table_id: ORDERS_ID,
     dataset_query: Lib.createTestJsQuery(SAMPLE_PROVIDER, {
@@ -180,7 +186,7 @@ describe("CardTestListPage", () => {
   });
 
   it("asks for the tests of this metric, also when it is archived", async () => {
-    setup();
+    setup({ isArchived: true });
 
     expect(await screen.findByText("No tests yet")).toBeInTheDocument();
     expect(
@@ -299,7 +305,7 @@ describe("CardTestListPage", () => {
     ).toHaveAttribute("href", Urls.dataStudioMetricTestRuns(CARD_ID, 5));
   });
 
-  it("hides the row menu when the user can run none of the tests", async () => {
+  it("links to the runs of a test, without offering to run it, when the user can run none of the tests", async () => {
     setup({
       tests: [
         createMockCardTest({
@@ -312,8 +318,12 @@ describe("CardTestListPage", () => {
     });
 
     const row = await findRow("Refunds");
+    await userEvent.click(within(row).getByLabelText("Test options"));
     expect(
-      within(row).queryByLabelText("Test options"),
+      await screen.findByRole("menuitem", { name: /View runs/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("menuitem", { name: /Run test/ }),
     ).not.toBeInTheDocument();
   });
 
@@ -337,14 +347,22 @@ describe("CardTestListPage", () => {
 
     const runnableRow = await findRow("Refunds");
     const refusedRow = await findRow("Discounts");
-    expect(
-      within(refusedRow).queryByLabelText("Test options"),
-    ).not.toBeInTheDocument();
-
     await userEvent.click(within(runnableRow).getByLabelText("Test options"));
     expect(
       await screen.findByRole("menuitem", { name: /Run test/ }),
     ).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(screen.queryByRole("menuitem")).not.toBeInTheDocument(),
+    );
+
+    await userEvent.click(within(refusedRow).getByLabelText("Test options"));
+    expect(
+      await screen.findByRole("menuitem", { name: /View runs/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("menuitem", { name: /Run test/ }),
+    ).not.toBeInTheDocument();
   });
 });
 

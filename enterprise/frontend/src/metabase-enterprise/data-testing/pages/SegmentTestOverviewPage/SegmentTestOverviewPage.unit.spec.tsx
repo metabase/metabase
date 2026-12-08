@@ -205,6 +205,20 @@ describe("SegmentTestOverviewPage", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("says not found when the database id of the URL is malformed", async () => {
+    setup({
+      initialRoute: Urls.dataStudioDataModelSegmentTest(
+        DATA_MODEL_PARAMS,
+        TEST_ID,
+      ).replace(`/database/${DATABASE_ID}/`, "/database/not-a-number/"),
+    });
+
+    expect(await screen.findByText("Not found.")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "Run this test" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("says not found when the URL names another table than the segment's", async () => {
     setup({ urlTableId: OTHER_TABLE_ID });
 

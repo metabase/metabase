@@ -38,6 +38,7 @@ export function useRouteSegmentTest() {
 
   const isLoading = isLoadingSegment || isLoadingTable || isLoadingTest;
   const isMissing =
+    urls === null ||
     segmentId === undefined ||
     testId === undefined ||
     (segment !== undefined && segment.table_id !== tableId) ||

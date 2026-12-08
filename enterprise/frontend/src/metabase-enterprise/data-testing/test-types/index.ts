@@ -1,9 +1,8 @@
-import type { DataTestType } from "metabase-types/api";
-
 import type {
   DataTestByType,
   DataTestTypeDefinition,
   DataTestTypeDefinitions,
+  PagedDataTestType,
 } from "../types";
 
 import { actionTestDefinition } from "./action/definition";
@@ -18,7 +17,7 @@ const DATA_TEST_TYPE_DEFINITIONS: DataTestTypeDefinitions = {
   action: actionTestDefinition,
 };
 
-export function getDataTestTypeDefinition<K extends DataTestType>(
+export function getDataTestTypeDefinition<K extends PagedDataTestType>(
   testType: K,
 ): DataTestTypeDefinition<DataTestByType[K]> {
   return DATA_TEST_TYPE_DEFINITIONS[testType];
