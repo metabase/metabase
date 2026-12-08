@@ -152,29 +152,31 @@
 (defn- with-catalog-parts
   "The fingerprint `fingerprint` of a sample with `origin`, and the field's answer from the catalog, `catalog`, merged
   part by part with [[catalog-value]], and the origin with the origin of each part from the catalog in `:parts`. Only
-  for a fingerprint from rows, and only the type part that the sample has. A merged fingerprint that is not valid gives
-  the sample's. Returns `[fingerprint origin]`."
+  for a fingerprint from rows, and only the type part that the sample has. A merged fingerprint that is not valid, or an
+  origin that is not, which would read back as nil, gives the sample's. Returns `[fingerprint origin]`."
   [fingerprint origin {catalog-fingerprint :fingerprint catalog-origin :origin :keys [parts]}]
-  (let [part-origin (or (:fingerprint parts) catalog-origin)
-        kind        (:kind part-origin)
-        sample-type (set (keys (:type fingerprint)))
-        merged      (when (and (= :updated-fingerprints (fingerprint-outcome fingerprint)) (seq catalog-fingerprint))
-                      (reduce (fn [acc path]
-                                (let [type-path? (= :type (first path))]
-                                  (if (and type-path? (not (sample-type (second path))))
-                                    acc
-                                    (if-some [v (catalog-value path (get-in fingerprint path) (get-in catalog-fingerprint path)
-                                                               kind)]
-                                      (-> acc
-                                          (assoc-in (cons :fingerprint path) v)
-                                          (update :parts conj (assoc part-origin :part (part-name path))))
-                                      acc))))
-                              {:fingerprint fingerprint :parts []}
-                              (leaf-paths catalog-fingerprint)))]
+  (let [part-origin   (or (:fingerprint parts) catalog-origin)
+        kind          (:kind part-origin)
+        sample-type   (set (keys (:type fingerprint)))
+        merged        (when (and (= :updated-fingerprints (fingerprint-outcome fingerprint)) (seq catalog-fingerprint))
+                        (reduce (fn [acc path]
+                                  (let [type-path? (= :type (first path))]
+                                    (if (and type-path? (not (sample-type (second path))))
+                                      acc
+                                      (if-some [v (catalog-value path (get-in fingerprint path) (get-in catalog-fingerprint path)
+                                                                 kind)]
+                                        (-> acc
+                                            (assoc-in (cons :fingerprint path) v)
+                                            (update :parts conj (assoc part-origin :part (part-name path))))
+                                        acc))))
+                                {:fingerprint fingerprint :parts []}
+                                (leaf-paths catalog-fingerprint)))
+        merged-origin (assoc origin :parts (:parts merged))]
     (if (and merged
              (seq (:parts merged))
-             (mr/validate :metabase.lib.schema.metadata.fingerprint/fingerprint (:fingerprint merged)))
-      [(:fingerprint merged) (assoc origin :parts (:parts merged))]
+             (mr/validate :metabase.lib.schema.metadata.fingerprint/fingerprint (:fingerprint merged))
+             (mr/validate ::warehouse-schema.schema/field.fingerprint-origin merged-origin))
+      [(:fingerprint merged) merged-origin]
       [fingerprint origin])))
 
 (mr/def ::FingerprintStats

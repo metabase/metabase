@@ -686,6 +686,14 @@
       (is (nil? (:parts origin)))))
   (testing "a nil in the answer is no value"
     (is (= sample-fingerprint (first (merge-catalog {:global {:nil% nil}} :exact)))))
+  (testing "a catalog origin that the stored origin's schema does not accept gives the sample's, since the stored
+           origin would read back as nil"
+    (doseq [collected-at ["2026-01-01T00:00Z" "2026-13-01T00:00:00Z"]]
+      (is (= [sample-fingerprint {:source :sample}]
+             (#'sync.fingerprint/with-catalog-parts sample-fingerprint {:source :sample}
+                                                    {:fingerprint {:global {:distinct-count 51}}
+                                                     :origin      {:source :catalog :kind :exact
+                                                                   :collected-at collected-at}})))))
   (testing "a field the sample has no rows for is not changed"
     (let [no-data {:global {:distinct-count 0 :nil% nil}}]
       (is (= [no-data {:source :sample}]
