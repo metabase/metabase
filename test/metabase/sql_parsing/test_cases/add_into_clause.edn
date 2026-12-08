@@ -147,4 +147,11 @@
    :dialect    "tsql"
    :sql        "(SELECT id FROM a) UNION SELECT id FROM b"
    :table-name "#tmp_all"
-   :error      "ValueError: SQL must be a SELECT statement, or a set operation whose first query is one"}]}
+   :error      "ValueError: SQL must be a SELECT statement, or a set operation whose first query is one"}
+
+  ;; A comment inside another comment is refused here too: SQL Server and sqlglot end it in different places.
+  {:name       "a comment inside another comment fails"
+   :dialect    "tsql"
+   :sql        "SELECT id FROM a /*/* x */ WHERE 1 = 0 -- */"
+   :table-name "#tmp_stmt"
+   :error      "ValueError: The query holds a comment inside another comment, which the database and Metabase's SQL parser read differently"}]}
