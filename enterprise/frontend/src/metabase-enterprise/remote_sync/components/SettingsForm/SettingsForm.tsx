@@ -10,7 +10,6 @@ import {
   useListCollectionsQuery,
 } from "metabase/api";
 import { OFFICIAL_COLLECTION } from "metabase/common/collections/constants";
-import { isRootCollection } from "metabase/common/collections/utils";
 import { DelayedLoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper/DelayedLoadingAndErrorWrapper";
 import { useToast } from "metabase/common/hooks";
 import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
@@ -42,7 +41,6 @@ import {
 } from "metabase-enterprise/api";
 import type {
   Collection,
-  CollectionId,
   CollectionItem,
   GetLibraryCollectionResponse,
   ListCollectionItemsRequest,
@@ -74,6 +72,7 @@ import { UrlInput } from "./UrlInput";
 import {
   getAdvancedDescription,
   getInitialValues,
+  getOfficialCollectionIds,
   getSettingsRequest,
   isLibraryCreated,
   isSyncableRootCollection,
@@ -448,11 +447,10 @@ function CollectionsSection({
   const isTenantsEnabled = useSetting("use-tenants");
   const officialCollectionIds = useMemo(
     () =>
-      new Set(
-        [...officialCollections, ...officialTenantCollections].map(
-          getTopLevelCollectionId,
-        ),
-      ),
+      getOfficialCollectionIds([
+        ...officialCollections,
+        ...officialTenantCollections,
+      ]),
     [officialCollections, officialTenantCollections],
   );
 
@@ -470,13 +468,6 @@ function CollectionsSection({
       )}
     </>
   );
-}
-
-function getTopLevelCollectionId(collection: Collection): CollectionId {
-  const topLevelAncestor = collection.effective_ancestors?.find(
-    (ancestor) => !isRootCollection(ancestor),
-  );
-  return topLevelAncestor?.id ?? collection.id;
 }
 
 type ActionsSectionProps = {
