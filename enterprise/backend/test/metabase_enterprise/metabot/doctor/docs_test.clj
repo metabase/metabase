@@ -8,7 +8,7 @@
    [metabase.test :as mt])
   (:import
    (java.io File FileOutputStream)
-   (java.net URL)
+   (java.net URL URLClassLoader)
    (java.util.zip ZipEntry ZipOutputStream)))
 
 (set! *warn-on-reflection* true)
@@ -342,9 +342,12 @@
                (:sections (doctor.docs/read-doc "emphasis.md"))))))))
 
 (deftest ^:parallel read-docs-from-jar-test
-  (testing "the docs in a jar are read through the jar's own zip filesystem"
+  (testing "the docs in a jar are read from its `bundled-docs` folder, without the parts that are not docs"
     (mt/with-temp-file [jar "doctor bundled docs test.jar"]
       (with-open [zip (ZipOutputStream. (FileOutputStream. jar))]
+        ;; A class loader finds a folder of a jar only when the jar has an entry for the folder, as the uberjar has.
+        (.putNextEntry zip (ZipEntry. "bundled-docs/"))
+        (.closeEntry zip)
         (doseq [[path text] {"bundled-docs/a.md"      "# A"
                              "bundled-docs/sub/b.md"  "# B"
                              "bundled-docs/util/c.md" "# C"
@@ -352,5 +355,11 @@
           (.putNextEntry zip (ZipEntry. ^String path))
           (.write zip (.getBytes ^String text "UTF-8"))
           (.closeEntry zip)))
-      (is (= {"a.md" "# A", "sub/b.md" "# B"}
-             (#'doctor.docs/read-resource-tree (URL. (str "jar:" (.toURI (File. jar)) "!/bundled-docs"))))))))
+      (let [before (.getContextClassLoader (Thread/currentThread))]
+        (try
+          (.setContextClassLoader (Thread/currentThread)
+                                  (URLClassLoader. (into-array URL [(.toURL (.toURI (File. ^String jar)))]) before))
+          (is (= {"a.md" "# A", "sub/b.md" "# B"}
+                 (#'doctor.docs/read-bundle)))
+          (finally
+            (.setContextClassLoader (Thread/currentThread) before)))))))
