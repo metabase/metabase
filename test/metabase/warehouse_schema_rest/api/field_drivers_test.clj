@@ -11,6 +11,7 @@
    [metabase.test.fixtures :as fixtures]
    [metabase.util.quick-task :as quick-task]
    [metabase.warehouse-schema-rest.api.field-test]
+   [metabase.warehouse-schema.models.field-values :as field-values]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -152,3 +153,34 @@
                      (mt/user-http-request :crowberto :post 400 (format "field/%d/values" field-id) opts
                                            {:values [[1 "one"] [2 "two"]]})))
               (is (not (t2/exists? :model/FieldValues :field_id field-id :type :full))))))))))
+
+(deftest field-values-requests-share-in-flight-scan-test
+  (testing "GET /api/field/:id/values requests made while the values of the Field are being fetched wait on that fetch instead of each scanning the warehouse again (#66342)"
+    (mt/test-driver :h2
+      (mt/with-temp-copy-of-db
+        (let [field-id             (mt/id :categories :name)
+              scans                (atom 0)
+              started              (promise)
+              release              (promise)
+              real-distinct-values (mt/original-fn #'field-values/distinct-values)
+              request              #(mt/user-http-request :crowberto :get 200 (format "field/%d/values" field-id))]
+          (mt/user-http-request :crowberto :post 200 (format "field/%d/discard_values" field-id))
+          (mt/with-dynamic-fn-redefs [field-values/distinct-values (fn [field]
+                                                                     (swap! scans inc)
+                                                                     (deliver started true)
+                                                                     @release
+                                                                     (real-distinct-values field))]
+            (try
+              (let [first-request (future (request))]
+                (is (true? (deref started 30000 ::timed-out)))
+                (let [later-requests (doall (repeatedly 3 #(future (request))))]
+                  (testing "no request returns while the scan is running"
+                    (is (every? #{::waiting} (map #(deref % 1000 ::waiting) later-requests))))
+                  (deliver release true)
+                  (is (=? (repeat 4 {:field_id field-id, :values seq})
+                          (map #(deref % 30000 ::timed-out) (cons first-request later-requests))))
+                  (is (= 1 @scans))
+                  (testing "the fetched values are saved"
+                    (is (seq (:values (t2/select-one :model/FieldValues :field_id field-id :type :full)))))))
+              (finally
+                (deliver release true)))))))))
