@@ -33,7 +33,8 @@
 
 (defenterprise apply-impersonation
   "Pre-processing middleware. Validates that native queries on impersonated databases are single SELECT statements,
-  and adds an impersonation role key to the query for non-admin users. Currently used solely for caching."
+  or for a custom action a single INSERT, UPDATE or DELETE statement, and adds an impersonation role key to the query
+  for non-admin users. Currently used solely for caching."
   ;; run this even when the `:advanced-permissions` feature is not enabled, so that we can assert that it *is* enabled
   ;; if impersonation is configured. (Throwing here is better than silently ignoring the configured impersonation.)
   :feature :none
