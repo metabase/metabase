@@ -985,9 +985,9 @@
         (let [statements (atom 0)
               upsert!    (mt/original-fn #'search.db/mysql-batch-upsert!)]
           (mt/with-dynamic-fn-redefs [search.db/mysql-max-allowed-packet (constantly 8000)
-                                      search.db/mysql-batch-upsert!      (fn [table entries]
+                                      search.db/mysql-batch-upsert!      (fn [conn table entries]
                                                                            (swap! statements inc)
-                                                                           (upsert! table entries))]
+                                                                           (upsert! conn table entries))]
             (memoize/memo-clear! @#'search.mysql/max-allowed-packet)
             (try
               (#'specialization/batch-upsert! (search.index/active-table)
@@ -1005,10 +1005,10 @@
       (search.tu/with-temp-index-table
         (let [upsert! (mt/original-fn #'search.db/mysql-batch-upsert!)]
           (mt/with-dynamic-fn-redefs [search.db/mysql-max-allowed-packet (constantly 8000)
-                                      search.db/mysql-batch-upsert!      (fn [table entries]
+                                      search.db/mysql-batch-upsert!      (fn [conn table entries]
                                                                            (when (some #(= "2" (str (:model_id %))) entries)
                                                                              (throw (ex-info "Packet for query is too large. Change the 'max_allowed_packet' variable." {})))
-                                                                           (upsert! table entries))]
+                                                                           (upsert! conn table entries))]
             (memoize/memo-clear! @#'search.mysql/max-allowed-packet)
             (try
               (#'specialization/batch-upsert! (search.index/active-table)
@@ -1064,11 +1064,6 @@
               (search.db/drop-search-index-table-if-exists! pending)
               (t2/with-connection [conn (mdb/app-db)]
                 (search-index-metadata/delete-search-index-metadata-for-index! conn (name pending))))))))))
-
-(def ^:private waiting-drops-where
-  "Other sessions of this database waiting on a lock to drop a search index table."
-  "WHERE datname = current_database() AND pid <> pg_backend_pid()
-     AND wait_event_type = 'Lock' AND query ILIKE 'DROP TABLE%search_index%'")
 
 (deftest ^:synchronized reset-sweeps-replaced-pending-index-before-population-test
   (when (search/supports-index?)

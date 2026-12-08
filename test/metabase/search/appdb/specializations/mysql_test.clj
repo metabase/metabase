@@ -261,7 +261,7 @@
       (mt/with-dynamic-fn-redefs
         [search.db/mysql-fulltext-options (constantly {:stopwords initial})
          search.db/set-mysql-fulltext-stopwords! #(reset! enabled? %)
-         search.db/create-search-index-table! (fn [_]
+         search.db/create-search-index-table! (fn [_conn _table]
                                                 (is (false? @enabled?))
                                                 (throw (ex-info "Index creation failed" {})))]
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Index creation failed"
@@ -274,7 +274,7 @@
       (mt/with-dynamic-fn-redefs
         [search.db/mysql-fulltext-options (constantly {:stopwords initial})
          search.db/set-mysql-fulltext-stopwords! #(reset! enabled? %)
-         search.db/create-search-index-table! (fn [_] (is (false? @enabled?)))]
+         search.db/create-search-index-table! (fn [_conn _table] (is (false? @enabled?)))]
         (search.index/create-table! :unused))
       (is (= (pos? initial) @enabled?)))))
 
@@ -289,16 +289,16 @@
                         :from   [[(search.index/active-table) :search_index]]}))))))
 
 (deftest explicit-innodb-engine-test
-  (t2/with-connection [_conn]
+  (t2/with-connection [conn]
     (let [original (:engine (t2/query-one {:select [[[:system-variable :default_storage_engine] :engine]]}))
           table    (keyword (str "fts_probe_" (str/replace (str (random-uuid)) "-" "")))]
       (try
         (t2/query ["SET SESSION default_storage_engine = MyISAM"])
-        (search.db/create-search-index-table! table)
+        (search.db/create-search-index-table! conn table)
         (is (= "InnoDB" (:engine (search.db/mysql-table-statistics (name table)))))
         (finally
           (try
-            (search.db/drop-search-index-table-if-exists! table)
+            (search.db/drop-search-index-table-if-exists! conn table)
             (finally
               (t2/query ["SET SESSION default_storage_engine = ?" original]))))))))
 
