@@ -48,7 +48,7 @@
   (let [response (mt/user-http-request user :get 200 "search" :q search-term :models "transform")]
     (set (map :id (:data response)))))
 
-(deftest create-query-transform-requires-feature-test
+(deftest ^:parallel create-query-transform-requires-feature-test
   (mt/test-drivers (mt/normal-drivers-with-feature :transforms/table)
     (mt/with-premium-features #{:hosting}
       (mt/dataset transforms-dataset/transforms-test
@@ -57,7 +57,7 @@
                                                (query-transform-payload table-name))]
           (is (= "Premium features required for this transform type are not enabled." response)))))))
 
-(deftest update-query-transform-requires-feature-test
+(deftest ^:parallel update-query-transform-requires-feature-test
   (mt/test-drivers (mt/normal-drivers-with-feature :transforms/table)
     (mt/with-premium-features #{:hosting}
       (mt/dataset transforms-dataset/transforms-test
@@ -66,7 +66,7 @@
                                 (format "transform/%d" transform-id)
                                 {:name "Updated Transform"}))))))
 
-(deftest run-query-transform-requires-feature-test
+(deftest ^:parallel run-query-transform-requires-feature-test
   (mt/test-drivers (mt/normal-drivers-with-feature :transforms/table)
     (mt/with-premium-features #{:hosting}
       (mt/dataset transforms-dataset/transforms-test
@@ -74,14 +74,14 @@
           (mt/user-http-request :crowberto :post 403
                                 (format "transform/%d/run" transform-id)))))))
 
-(deftest get-transform-404-without-feature-test
+(deftest ^:parallel get-transform-404-without-feature-test
   (mt/test-drivers (mt/normal-drivers-with-feature :transforms/table)
     (mt/with-premium-features #{:hosting}
       (mt/dataset transforms-dataset/transforms-test
         (mt/with-temp [:model/Transform {transform-id :id} {}]
           (mt/user-http-request :crowberto :get 403 (format "transform/%d" transform-id)))))))
 
-(deftest list-transforms-excludes-python-without-python-feature-test
+(deftest ^:parallel list-transforms-excludes-python-without-python-feature-test
   (mt/test-drivers (mt/normal-drivers-with-feature :transforms/table)
     (mt/with-premium-features #{:transforms-basic :hosting}
       (mt/dataset transforms-dataset/transforms-test
@@ -92,14 +92,14 @@
             (is (contains? ids query-id))
             (is (not (contains? ids python-id)))))))))
 
-(deftest get-python-transform-403-without-python-feature-test
+(deftest ^:parallel get-python-transform-403-without-python-feature-test
   (mt/test-drivers (mt/normal-drivers-with-feature :transforms/table)
     (mt/with-premium-features #{:transforms-basic}
       (mt/dataset transforms-dataset/transforms-test
         (mt/with-temp [:model/Transform {python-id :id} (python-transform-map (str "python_transform_" (u/generate-nano-id)))]
           (mt/user-http-request :crowberto :get 403 (format "transform/%d" python-id)))))))
 
-(deftest get-python-transform-200-with-python-feature-test
+(deftest ^:parallel get-python-transform-200-with-python-feature-test
   (mt/test-drivers (mt/normal-drivers-with-feature :transforms/table)
     (mt/with-premium-features #{:transforms-basic :transforms-python :hosting}
       (mt/dataset transforms-dataset/transforms-test

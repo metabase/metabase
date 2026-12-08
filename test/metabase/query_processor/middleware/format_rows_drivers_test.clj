@@ -25,7 +25,7 @@
     [_driver _feature _database]
     false))
 
-(deftest format-rows-without-report-timezone-test
+(deftest ^:parallel format-rows-without-report-timezone-test
   (mt/test-drivers (mt/normal-drivers-with-feature :test/time-type ::format-rows-test)
     (mt/dataset time-test-data
       (testing "without report timezone"

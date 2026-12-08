@@ -23,7 +23,7 @@
 
 (set! *warn-on-reflection* true)
 
-(deftest default-schema-test
+(deftest ^:parallel default-schema-test
   (mt/test-driver :h2
     (testing "default"
       (is (= "PUBLIC"
@@ -34,7 +34,7 @@
           (is (= "INFORMATION_SCHEMA"
                  (driver.sql/default-schema :h2 (driver.u/lib-database (:id database))))))))))
 
-(deftest database-error-while-reading-rows-is-invalid-query-test
+(deftest ^:parallel database-error-while-reading-rows-is-invalid-query-test
   (mt/test-driver :h2
     (testing "An error that lazy execution raises while rows are read is :invalid-query, like one raised at the start"
       (let [details (update (:details (mt/db)) :db str ";LAZY_QUERY_EXECUTION=TRUE")
@@ -225,7 +225,7 @@
             (t2/delete! :model/Database :is_audit true)
             (when original-audit-db (mbc/ensure-audit-db-installed!))))))))
 
-(deftest workspace-isolation-details-uses-admin-overlay-test
+(deftest ^:parallel workspace-isolation-details-uses-admin-overlay-test
   (mt/test-driver :h2
     (mt/when-ee-evailable
      (mt/with-premium-features #{:workspaces}
