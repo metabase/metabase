@@ -176,7 +176,7 @@
             (is (= ["VA" nil 2 29] (nth rows 130)))
             (is (= [nil nil 3 2009] (last rows)))))))))
 
-(deftest legacy-absolute-datetime-filter-applied-test
+(deftest ^:parallel legacy-absolute-datetime-filter-applied-test
   (testing "POST /api/dataset applies legacy between filter with absolute-datetime bounds (#85072)"
     (mt/test-drivers (mt/normal-drivers)
       (let [mp       (mt/metadata-provider)
