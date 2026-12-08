@@ -106,7 +106,7 @@
       (let [merged (merge (actions/select-action :id id) action)]
         (actions/check-implicit-action-table-pk merged)
         (actions/check-action-databases-enabled merged)))
-    (actions.models/update-action! id action nil))
+    (actions.models/update-action! id (dissoc action :id) nil))
   (let [{:keys [parameters type] :as action} (actions/select-action :id id)]
     (analytics/track-event! :snowplow/action
                             {:event          :action-updated
