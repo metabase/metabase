@@ -59,7 +59,7 @@
           (search.lease/do-with-lease (search.lease/coordinates :search.engine/appdb) thunk {:wait? false})]
       (if acquired?
         result
-        (log/infof "Skipping appdb search %s; another node holds its lease" operation)))))
+        (log/infof "Skipping appdb search %s; a rebuild is already running" operation)))))
 
 (defn- parse-datetime [s]
   (when s (OffsetDateTime/parse s)))

@@ -143,7 +143,7 @@
     (let [{:keys [acquired?] :as outcome}
           (search.lease/do-with-lease (search.lease/coordinates engine) thunk)]
       (when-not acquired?
-        (log/infof "Skipping search %s for %s; another node holds its lease" operation engine))
+        (log/infof "Skipping search %s for %s; a rebuild is already running" operation engine))
       outcome)))
 
 (defn check-for-removed-env-vars!

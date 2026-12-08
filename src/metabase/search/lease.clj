@@ -211,6 +211,7 @@
                                 :expires_at expires_at
                                 :last-renewal-start-ns attempt-start-ns)
         row              (select-keys claim [:owner :acquired_at :last_renewed_at :expires_at])]
+    (deadline/check!)
     ;; The reads above spend part of the budget, so bound the write's lock wait by what is left now.
     ;; Record the write inside the bound: restoring the limit can throw after the write.
     (when (with-remaining-lock-wait
@@ -323,6 +324,7 @@
    (try-acquire! coordinate {}))
   ([coordinate {:keys [lease-duration deadline]
                 :or   {lease-duration (:lease-duration default-timings)}}]
+   (deadline/check!)
    (let [deadline (or deadline (u/deadline-in (:acquire-timeout-ms default-timings)))
          owner    (str (random-uuid))
          written? (volatile! false)]
@@ -334,6 +336,7 @@
                         (or (= ::acquisition-timeout (:type (ex-data e)))
                             (transient-error/transient-error? (mdb/db-type) e)))
            ;; The write can commit the new owner before verification or JDBC cleanup throws.
+           (deadline/clear-timeout-interrupt!)
            (try
              (release! (assoc coordinate :owner owner :lease-duration lease-duration))
              (catch Throwable cleanup-error
@@ -485,15 +488,21 @@
 (defn- handle-heartbeat-error!
   "Record a failed renewal, and return whether the heartbeat should keep going."
   [{:keys [claim last-renewal-start-ns] :as context} error]
-  (record-event! claim :heartbeat-error)
-  (if (or (deadline/timed-out?)
-          (>= (- (System/nanoTime) @last-renewal-start-ns) (lease-duration-nanos claim)))
+  (when-not (= ::deadline/exceeded (:type (ex-data error)))
+    (record-event! claim :heartbeat-error))
+  (cond
+    (deadline/timed-out?)
+    false
+
+    (>= (- (System/nanoTime) @last-renewal-start-ns) (lease-duration-nanos claim))
     (do
       ;; Database time remains authoritative. This monotonic deadline only stops local work once we can
       ;; no longer prove that the last successful database renewal could still be live.
       (mark-lost! context)
       (log/errorf "Search reindex lease could not be renewed for a full lease duration: %s" (ex-message error))
       false)
+
+    :else
     (do
       (log/warnf "Failed to heartbeat search reindex lease for %s: %s"
                  (select-keys claim [:engine :version :lang_code])
@@ -582,11 +591,6 @@
    (do-with-lease-impl coordinate thunk {}))
   ([coordinate thunk opts]
    (let [{:keys [heartbeat-interval-ms] :as opts} (merge {:wait? true} default-timings opts)]
-     (when (mdb/in-transaction?)
-       (record-event! (where-coordinate coordinate) :refused-in-transaction)
-       (throw (ex-info (str "Search reindex leases cannot be acquired inside an app-db transaction."
-                            " Schedule the reindex with mdb/do-after-commit, or move it outside the transaction.")
-                       {:type ::ambient-transaction, :coordinate (where-coordinate coordinate)})))
      (if-let [claim (wait-for-claim coordinate opts)]
        (let [stopped               (promise)
              heartbeat             (volatile! nil)
@@ -596,12 +600,14 @@
                                     :last-renewal-start-ns last-renewal-start-ns}
              timer                 (u/start-timer)]
          (try
+           (deadline/check!)
            (record-event! claim (if (:taken-over? claim) :taken-over :acquired))
            ;; Never convey a caller-owned connection to the heartbeat thread. Acquisition is refused inside a
            ;; transaction, so the heartbeat never inherits transaction state either.
            (vreset! heartbeat (binding [t2.conn/*current-connectable* nil]
                                 (future (heartbeat-loop! context stopped heartbeat-interval-ms))))
            (collect-expired! coordinate)
+           (deadline/check!)
            {:acquired? true
             :result    (binding [*lease-context* context
                                  i18n/*site-locale-override* (when (seq (:lang_code claim)) (:lang_code claim))]
@@ -637,5 +643,10 @@
   ([coordinate thunk]
    (do-with-lease coordinate thunk {}))
   ([coordinate thunk options]
+   (when (mdb/in-transaction?)
+     (record-event! (where-coordinate coordinate) :refused-in-transaction)
+     (throw (ex-info (str "Search reindex leases cannot be acquired inside an app-db transaction."
+                          " Schedule the reindex with mdb/do-after-commit, or move it outside the transaction.")
+                     {:type ::ambient-transaction, :coordinate (where-coordinate coordinate)})))
    (deadline/do-with-run {:app-db-id (mdb/unique-identifier), :engine (:engine coordinate)}
                          #(do-with-lease-impl coordinate thunk options))))

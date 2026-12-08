@@ -22,9 +22,10 @@
    [metabase.test.util.dynamic-redefs :as dynamic-redefs]
    [metabase.util :as u]
    [metabase.util.i18n :as i18n]
-   [toucan2.core :as t2])
+   [toucan2.core :as t2]
+   [toucan2.jdbc.options :as jdbc.options])
   (:import
-   (java.sql Connection SQLException)
+   (java.sql Connection SQLException Statement)
    (java.util.concurrent CountDownLatch TimeUnit)
    (java.util.concurrent.locks ReentrantReadWriteLock)))
 
@@ -1248,6 +1249,50 @@
             (deliver release-sql true)
             @claim
             (delete-coordinate! coordinate)))))))
+
+(deftest deadline-after-acquisition-removes-lease-test
+  (doseq [interrupt-verification? [false true]]
+    (let [coordinate (coordinate)
+          body-ran?  (atom false)
+          verify     (mt/original-fn #'search.db/live-lease?)]
+      (try
+        (mt/with-dynamic-fn-redefs [deadline/report! (fn [& _])
+                                    search.db/live-lease? (fn [& args]
+                                                            (let [live? (apply verify args)]
+                                                              (#'deadline/expire! deadline/*run-context*)
+                                                              (when interrupt-verification?
+                                                                (throw (InterruptedException.)))
+                                                              live?))]
+          (is (= ::deadline/exceeded
+                 (try
+                   (lease/do-with-lease coordinate #(reset! body-ran? true))
+                   (catch Exception e (:type (ex-data e)))))))
+        (is (false? @body-ran?))
+        (is (not (t2/exists? :search_index_lease :engine (:engine coordinate)
+                             :lang_code (:lang_code coordinate) :version (:version coordinate))))
+        (finally
+          (delete-coordinate! coordinate))))))
+
+(deftest heartbeat-stops-at-deadline-without-recording-lease-loss-test
+  (let [events (atom [])
+        lost?  (atom false)]
+    (binding [deadline/*run-context* {:state (atom {:status :timed-out}), :timeout-ns 0}]
+      (mt/with-dynamic-fn-redefs [lease/record-event! (fn [_ event] (swap! events conj event))]
+        (#'lease/heartbeat-loop! {:claim                 {:engine "appdb", :lease-duration (java.time.Duration/ofMinutes 10)}
+                                  :last-renewal-start-ns (atom (System/nanoTime))
+                                  :lost?                 lost?}
+                                 (promise) 0)))
+    (is (empty? @events))
+    (is (false? @lost?))))
+
+(deftest h2-jdbc-timeout-does-not-escape-query-test
+  (when (= :h2 (mdb/db-type))
+    (t2/with-connection [^Connection conn (mdb/app-db)]
+      (with-open [^Statement statement (.createStatement conn)]
+        (let [previous (.getQueryTimeout statement)]
+          (binding [jdbc.options/*options* (assoc jdbc.options/*options* :timeout (inc previous))]
+            (is (some? (t2/query-one conn {:select [[[:inline 1] :value]]}))))
+          (is (= previous (.getQueryTimeout statement))))))))
 
 (deftest deadline-before-commit-rolls-back-and-releases-lease-test
   (let [coordinate (coordinate)
