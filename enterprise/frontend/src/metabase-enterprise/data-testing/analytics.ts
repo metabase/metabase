@@ -25,10 +25,10 @@ export function trackDataTestTriggerManualRun({
         triggered_from: triggeredFrom,
       }),
     )
-    .with("card", (cardTestType) =>
+    .with("card", "segment", (eventDetail) =>
       trackSimpleEvent({
         event: "data_test_trigger_manual_run",
-        event_detail: cardTestType,
+        event_detail: eventDetail,
         target_id: testId,
         triggered_from: triggeredFrom,
       }),

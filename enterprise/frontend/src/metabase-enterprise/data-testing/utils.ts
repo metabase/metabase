@@ -74,7 +74,7 @@ export function getRunErrorMessage(error: unknown) {
 export function isMeteredDataTestType(testType: DataTestType) {
   return match(testType)
     .with("transform", () => true)
-    .with("card", () => false)
+    .with("card", "segment", () => false)
     .exhaustive();
 }
 
