@@ -130,6 +130,28 @@
                    (fn [[_ attributes]] (render-plans-blockquote attributes)))
       (str/replace #"\{%.*?%\}" "")))
 
+(defn- resolve-link
+  "The path from the docs root of `link`, a relative link in the page at `path`: `../databases/sync.md` in
+  `questions/start.md` gives `databases/sync.md`. Nil when `link` goes above the docs root."
+  [path link]
+  (loop [parts (pop (str/split path #"/")), [part & more] (str/split link #"/")]
+    (case part
+      nil  (str/join "/" parts)
+      ("." "") (recur parts more)
+      ".." (when (seq parts) (recur (pop parts) more))
+      (recur (conj parts part) more))))
+
+(defn- root-links
+  "`text` of the page at `path` with each relative link to a Markdown file, inline (`[Name](../x.md#a)`) or as a
+  reference (`[label]: ../x.md`), as the path from the docs root, so that `read_doc` accepts the links of the text
+  that it returns."
+  [path text]
+  (str/replace text #"(?m)(\]\(|^\[[^\]\n]+\]:[ \t]*)((?![a-z]+:|/)[^\s)#]+\.md)(?=[#)\s]|$)"
+               (fn [[match prefix link]]
+                 (if-let [resolved (resolve-link path link)]
+                   (str prefix resolved)
+                   match))))
+
 (defn- frontmatter-title
   "The `title` of the frontmatter of the page at `path`, or nil. Frontmatter that is not valid YAML gives nil and a
   warning, so one bad page does not stop the index."
@@ -157,8 +179,8 @@
       str/trim))
 
 (defn- auto-anchor
-  "The anchor that the docs site (kramdown) gives the text of a heading: lower case, only letters, digits, spaces, `_`
-  and `-`, and spaces as `-`."
+  "The anchor that the docs site (github-slugger) gives the text of a heading: lower case, only letters, digits,
+  spaces, `_` and `-`, and spaces as `-`."
   [text]
   (-> (u/lower-case-en text)
       (str/replace #"[^a-z0-9 _-]" "")
@@ -200,10 +222,8 @@
   "The stem of `word` ([[stemmer/stem]]), so that `syncing` matches `sync`. A word with a digit or `_`, such as
   `MB_DB_TYPE` or `h2`, stays as it is."
   [word]
-  (cond
-    (stem-exceptions word)      (stem-exceptions word)
-    (re-matches #"[a-z]+" word) (stemmer/stem word)
-    :else                       word))
+  (or (stem-exceptions word)
+      (if (re-matches #"[a-z]+" word) (stemmer/stem word) word)))
 
 (defn- tokens
   "The stems ([[stem]]) of the words of `text` that a search matches: letters, digits and `_`, two characters or more,
@@ -214,7 +234,9 @@
         (comp (mapcat #(if (str/includes? % "_") (cons % (str/split % #"_")) [%]))
               (remove #(< (count %) 2))
               (remove stop-words)
-              (map stem))
+              ;; Each section of the index keeps its own token counts, so a shared String for each stem saves
+              ;; memory.
+              (map #(.intern ^String (stem %))))
         (str/split (u/lower-case-en (or text "")) #"[^a-z0-9_]+")))
 
 (defn- page-url-path
@@ -254,7 +276,6 @@
             (assoc page-keys
                    :heading        heading
                    :anchor         anchor
-                   :level          level
                    :start          line
                    :end            end
                    :outer-end      (or (some #(when (<= (:level %) level) (:line %)) (subvec starts (inc i)))
@@ -267,7 +288,7 @@
   "The page at `path` as `{:title :lines :sections}`. `files` are all the doc files, for the `include_file` tags.
 
   Each section has these keys:
-  - `:path`, `:title`, `:heading`, `:anchor` and `:level`.
+  - `:path`, `:title`, `:heading` and `:anchor`.
   - `:start`: the index of its first line.
   - `:end`: the index after its last line: the start of the next section, or the end of the page.
   - `:outer-end`: the index after its last subsection: the line of the next heading with the same or a smaller level
@@ -276,7 +297,7 @@
   - `:title-tokens`, `:path-tokens` and `:heading-tokens`: the token sets that [[section-score]] reads."
   [files path text]
   (let [[frontmatter body] (split-frontmatter text)
-        lines (str/split-lines (render-liquid files path body))
+        lines (str/split-lines (root-links path (render-liquid files path body)))
         heads (headings lines)
         title (or (frontmatter-title path frontmatter)
                   (some #(when (= 1 (:level %)) (:heading %)) heads)
@@ -346,7 +367,7 @@
   [{:keys [lines]} {:keys [start end]} terms]
   (let [terms (set terms)]
     (some (fn [line]
-            (when (and (not (re-find #"^\s*(#|\{%|```)" line))
+            (when (and (not (re-find #"^\s*(#|```)" line))
                        (some terms (tokens line)))
               (u/truncate (str/trim line) 200)))
           (subvec lines start end))))

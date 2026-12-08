@@ -212,8 +212,8 @@
                (:anchor (doctor.docs/read-doc
                          "https://www.metabase.com/docs/latest/questions/filters.html#custom-expressions"))))
         (is (= "custom-expressions"
-               (:anchor (doctor.docs/read-doc
-                         "https://www.metabase.com/docs/latest/questions/filters.html?utm_source=x#custom-expressions")))))
+               (:anchor (doctor.docs/read-doc (str "https://www.metabase.com/docs/latest/questions/filters.html"
+                                                   "?utm_source=x#custom-expressions"))))))
       (testing "README.md is the folder on the docs site"
         (is (= "README.md" (:path (doctor.docs/read-doc "/"))))
         (is (re-matches #"https://www\.metabase\.com/docs/[^/]+/" (:url (doctor.docs/read-doc "README.md")))))
@@ -344,6 +344,30 @@
                (:sections (doctor.docs/read-doc "data-app.md"))))
         (is (= "## Embed a data app\n\nEmbed it like this."
                (:text (doctor.docs/read-doc "data-app.md#embed-a-data-app-1"))))))))
+
+(deftest ^:parallel relative-links-test
+  (testing "relative links to Markdown files become paths from the docs root, which read_doc accepts"
+    (with-docs {"questions/start.md"
+                (str/join "\n" ["# Start"
+                                ""
+                                "See [sync](../databases/sync.md#schedule), [filters](./filters.md),"
+                                "[joins](joins.md) and [labels][ref]."
+                                ""
+                                "[ref]: ../questions/labels.md"
+                                ""
+                                "Kept: [site](https://www.metabase.com/x.md), [api](../api.html),"
+                                "[up](../../outside.md)."])}
+      (fn []
+        (is (= (str/join "\n" ["# Start"
+                               ""
+                               "See [sync](databases/sync.md#schedule), [filters](questions/filters.md),"
+                               "[joins](questions/joins.md) and [labels][ref]."
+                               ""
+                               "[ref]: questions/labels.md"
+                               ""
+                               "Kept: [site](https://www.metabase.com/x.md), [api](../api.html),"
+                               "[up](../../outside.md)."])
+               (:text (doctor.docs/read-doc "questions/start.md"))))))))
 
 (deftest ^:parallel emphasis-heading-anchor-test
   (testing "emphasis marks in a heading are not in its anchor or its text, as on the docs site"

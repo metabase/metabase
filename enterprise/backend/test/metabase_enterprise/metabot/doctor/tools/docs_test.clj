@@ -23,8 +23,10 @@
         (is (str/includes? (search-output "sync schedule") "A hit with no #anchor matched the text before")))
       (testing "the text before the first section has no anchor and no heading"
         (is (str/includes? (search-output "intro") "- troubleshooting-guide/sync.md: Troubleshooting syncs\n")))
-      (testing "no hit"
-        (is (= "No section matched \"zebra\". Try fewer or other keywords." (search-output "zebra"))))
+      (testing "one query gives one block, in the form of several queries"
+        (is (str/includes? (search-output "sync schedule") "for it.\n\nQuery \"sync schedule\":\n- "))
+        (is (str/includes? (search-output "zebra")
+                           "\n\nQuery \"zebra\":\nNo section matched. Try fewer or other keywords.")))
       (testing "the same query twice is one query"
         (is (= (search-output "sync schedule") (search-output "sync schedule" " sync schedule ")))))))
 
