@@ -67,6 +67,7 @@
   :metabase/defsetting-must-specify-export                   {:level :warning}
   :metabase/defsetting-namespace                             {:level :warning}
   :metabase/discourage-dynamic-vars                          {:level :warning}
+  :metabase/discourage-thread-factory                        {:level :warning}
   :metabase/discourage-wall-clock-arithmetic                 {:level :warning}
   :metabase/dynamic-redefs-captured-proxy                    {:level :warning}
   :metabase/mbql-query-first-arg                             {:level :warning}
@@ -643,6 +644,7 @@
    clojure.core/ex-info                                                                                                      hooks.metabase.agent-message/lint-ex-info
    clojure.core/let                                                                                                          hooks.clojure.core.let/lint-let
    clojure.core/ns                                                                                                           hooks.clojure.core.ns/lint-ns
+   clojure.core/reify                                                                                                        hooks.clojure.core.reify/lint-reify
    clojure.core/require                                                                                                      hooks.clojure.core.require/lint-require
    clojure.core/requiring-resolve                                                                                            hooks.clojure.core.require/lint-requiring-resolve
    clojure.core/with-redefs                                                                                                  hooks.clojure.core.with-redefs/lint-with-redefs
@@ -658,6 +660,7 @@
    metabase-enterprise.cache.config-test/with-temp-persist-models                                                            hooks.common/with-seven-bindings
    metabase-enterprise.dependencies.api-test/with-dependents-test!                                                           hooks.common/with-two-bindings
    metabase-enterprise.metabot-v3.tools.dependencies-test/with-dependent-transforms!                                         hooks.common/with-two-bindings
+   metabase-enterprise.remote-sync.custom-viz-plugins-test/with-plugin-sync                                                  hooks.common/with-one-binding
    metabase-enterprise.remote-sync.test-util/with-repository                                                                 hooks.common/with-one-binding
    metabase-enterprise.search.semantic.db.connection/with-migrate-tx                                                         hooks.common/let-one-with-optional-value
    metabase-enterprise.serialization.api-test/with-serialization-test-data!                                                  hooks.common/with-three-bindings

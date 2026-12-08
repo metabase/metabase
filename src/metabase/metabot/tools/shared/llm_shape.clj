@@ -13,6 +13,7 @@
   (:require
    [clojure.string :as str]
    [metabase.agent-lib.representations.resolve :as repr.resolve]
+   [metabase.appearance.core :as appearance]
    [metabase.audit-app.core :as audit]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.schema :as lib.schema]
@@ -267,7 +268,7 @@
   "Render a Selmer template with the supplied context."
   [type context]
   (let [template (prompts/get-cached-llm-shape-template)
-        payload (merge (type-flags type) context)]
+        payload (merge {:application_name (appearance/application-name)} (type-flags type) context)]
     (if template
       (try
         (-> (selmer/render template payload)

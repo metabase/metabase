@@ -25,6 +25,20 @@
                       :from   [[(t2/table-name :model/TableUserSettings) :settings]]
                       :where  (remote-sync/synced-filter-clause :model/TableUserSettings :settings opts)}]])
 
+(mu/defn segment-ids-of-tables :- [:sequential ::lib.schema.id/segment]
+  "The ids of the Segments of the Tables with `table-ids`."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (mdb/select-batched #(t2/select-pks-vec :model/Segment :table_id [:in %]) table-ids))
+
+(mu/defn segment-ids-of-databases :- [:sequential ::lib.schema.id/segment]
+  "The ids of the Segments of the Tables of the Databases with `database-ids`."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (mdb/select-batched #(t2/select-pks-vec :model/Segment
+                                          :table_id [:in ^:allow-subquery {:select [:id]
+                                                                           :from   [(t2/table-name :model/Table)]
+                                                                           :where  [:in :db_id %]}])
+                      database-ids))
+
 (mu/defn segment
   "The Segment with `id`, or nil."
   [id :- ::lib.schema.id/segment]

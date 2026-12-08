@@ -440,6 +440,7 @@
                     :model/Database
                     :model/Document
                     :model/Glossary
+                    :model/MeasureTest
                     :model/Notification
                     :model/NotificationHandler
                     :model/PermissionsGroup
@@ -1693,12 +1694,15 @@
            models
            premium-features
            queries
+           query-permissions
            remote-sync
            replacement
            revisions
            search
            serialization
-           util}
+           util
+           warehouses
+           warehouses.schema}
    :model-exports #{:model/Measure}
    :model-imports #{:model/Collection :model/Table :model/TableUserSettings}}
 
@@ -1745,6 +1749,7 @@
               api
               api-scope
               app-db
+              appearance
               audit-app
               channel
               collections
@@ -1909,6 +1914,7 @@
               analytics.interface
               api
               app-db
+              appearance
               channel
               dynamic-goals
               formatter
@@ -2731,6 +2737,7 @@
                     :model/DashboardCardSeries
                     :model/Document
                     :model/Measure
+                    :model/MeasureTest
                     :model/ParameterCard
                     :model/Segment
                     :model/SegmentTest
@@ -2879,6 +2886,8 @@
            segments.schema
            serialization
            util
+           warehouses
+           warehouses.schema
            xrays}
    :model-exports #{:model/Segment}
    :model-imports #{:model/Collection :model/Table :model/TableUserSettings}}
@@ -3742,6 +3751,8 @@
                     :model/Card
                     :model/DatabaseRouter
                     :model/Field
+                    :model/Measure
+                    :model/Segment
                     :model/Table
                     :model/Transform
                     :model/WorkspaceDatabase}}
@@ -4250,7 +4261,7 @@
 
   enterprise/custom-viz-plugin
   {:team "Gadget"
-   :api  #{metabase-enterprise.custom-viz-plugin.api metabase-enterprise.custom-viz-plugin.init}
+   :api  #{metabase-enterprise.custom-viz-plugin.api metabase-enterprise.custom-viz-plugin.init metabase-enterprise.custom-viz-plugin.schema}
    :uses #{api
            api-scope
            app-db
@@ -4259,6 +4270,7 @@
            lib.schema
            models
            premium-features
+           remote-sync
            serialization
            server
            settings
@@ -4342,6 +4354,7 @@
           metabase-enterprise.data-testing.core
           metabase-enterprise.data-testing.fixture-api
           metabase-enterprise.data-testing.init
+          metabase-enterprise.data-testing.measure-api
           metabase-enterprise.data-testing.run-api
           metabase-enterprise.data-testing.schema
           metabase-enterprise.data-testing.segment-api
@@ -4358,6 +4371,7 @@
            lib.be
            lib.metadata
            lib.schema
+           measures.schema
            model-persistence
            models
            permissions
@@ -4382,6 +4396,7 @@
    :model-exports #{:model/ActionTest
                     :model/CardTest
                     :model/DataTestRun
+                    :model/MeasureTest
                     :model/SegmentTest
                     :model/TransformTest}
    :model-imports #{:model/Action
@@ -4390,6 +4405,7 @@
                     :model/Dashboard
                     :model/Database
                     :model/Document
+                    :model/Measure
                     :model/Segment
                     :model/Table
                     :model/Transform
@@ -4866,12 +4882,14 @@
            transforms.schema
            util
            warehouses.schema
+           enterprise/custom-viz-plugin
            enterprise/data-testing
            enterprise/dependencies
            enterprise/transforms.python}
    :model-imports #{:model/Action
                     :model/Card
                     :model/Collection
+                    :model/CustomVizPlugin
                     :model/Dashboard
                     :model/DataApp
                     :model/Document

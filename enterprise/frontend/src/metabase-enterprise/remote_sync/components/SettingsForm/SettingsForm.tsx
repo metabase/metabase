@@ -4,15 +4,22 @@ import { useMemo, useState } from "react";
 import { match } from "ts-pattern";
 import { t } from "ttag";
 
-import { skipToken, useListCollectionItemsQuery } from "metabase/api";
+import {
+  skipToken,
+  useListCollectionItemsQuery,
+  useListCollectionsQuery,
+} from "metabase/api";
+import { OFFICIAL_COLLECTION } from "metabase/common/collections/constants";
 import { DelayedLoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper/DelayedLoadingAndErrorWrapper";
 import { useToast } from "metabase/common/hooks";
+import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
 import {
   Form,
   FormErrorMessage,
   FormProvider,
   FormSubmitButton,
 } from "metabase/forms";
+import { PLUGIN_OFFICIAL_COLLECTIONS } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import {
   getSettings,
@@ -33,9 +40,11 @@ import {
   useUpdateRemoteSyncSettingsMutation,
 } from "metabase-enterprise/api";
 import type {
+  Collection,
   CollectionItem,
   GetLibraryCollectionResponse,
   ListCollectionItemsRequest,
+  ListCollectionsRequest,
   RemoteSyncTaskId,
 } from "metabase-types/api";
 import { isRemoteSyncUnsyncedDependenciesError } from "metabase-types/guards";
@@ -44,13 +53,13 @@ import {
   trackBranchSwitched,
   trackRemoteSyncSettingsChanged,
 } from "../../analytics";
-import { getIsCurrentWorktreeReadOnly } from "../../selectors";
 import type { SettingsFormValues } from "../../types";
 import { SyncTaskModal } from "../SyncTaskModal";
 
 import { AutoImportSwitch } from "./AutoImportSwitch";
 import { BranchInput } from "./BranchInput";
 import { MainCollectionList } from "./MainCollectionList";
+import { OfficialCollectionsWarning } from "./OfficialCollectionsWarning";
 import { ProtectMainBranchSwitch } from "./ProtectMainBranchSwitch";
 import { PullChangesButton } from "./PullChangesButton";
 import { SyncTypeRadioGroup } from "./SyncTypeRadioGroup";
@@ -79,6 +88,15 @@ const TENANT_COLLECTIONS_REQUEST: ListCollectionItemsRequest = {
   models: ["collection"],
 };
 
+const OFFICIAL_COLLECTIONS_REQUEST: ListCollectionsRequest = {
+  "authority-level": OFFICIAL_COLLECTION.type,
+};
+
+const OFFICIAL_TENANT_COLLECTIONS_REQUEST: ListCollectionsRequest = {
+  "authority-level": OFFICIAL_COLLECTION.type,
+  namespace: "shared-tenant-collection",
+};
+
 type SettingsFormProps = {
   triggeredFrom: "admin-settings" | "data-studio";
   onSaved?: () => void;
@@ -95,12 +113,25 @@ export function SettingsForm(props: SettingsFormProps) {
     isTenantsEnabled ? TENANT_COLLECTIONS_REQUEST : skipToken,
   );
   const worktreesResult = useListWorktreesQuery();
+  const shouldLoadOfficialCollections =
+    props.triggeredFrom === "admin-settings" &&
+    PLUGIN_OFFICIAL_COLLECTIONS.isEnabled;
+  const officialCollectionsResult = useListCollectionsQuery(
+    shouldLoadOfficialCollections ? OFFICIAL_COLLECTIONS_REQUEST : skipToken,
+  );
+  const officialTenantCollectionsResult = useListCollectionsQuery(
+    shouldLoadOfficialCollections && isTenantsEnabled
+      ? OFFICIAL_TENANT_COLLECTIONS_REQUEST
+      : skipToken,
+  );
   const results = [
     settingsResult,
     libraryResult,
     rootItemsResult,
     tenantItemsResult,
     worktreesResult,
+    officialCollectionsResult,
+    officialTenantCollectionsResult,
   ];
   const isLoading = results.some((result) => result.isLoading);
   const error = results.find(
@@ -119,6 +150,8 @@ export function SettingsForm(props: SettingsFormProps) {
       library={libraryResult.data}
       rootCollections={rootItemsResult.data?.data ?? []}
       tenantCollections={tenantItemsResult.data?.data ?? []}
+      officialCollections={officialCollectionsResult.data ?? []}
+      officialTenantCollections={officialTenantCollectionsResult.data ?? []}
       hasNonDefaultWorktrees={
         isEnabled === true && worktrees.some((worktree) => !worktree.is_default)
       }
@@ -131,6 +164,8 @@ type LoadedSettingsFormProps = {
   library: GetLibraryCollectionResponse | undefined;
   rootCollections: CollectionItem[];
   tenantCollections: CollectionItem[];
+  officialCollections: Collection[];
+  officialTenantCollections: Collection[];
   hasNonDefaultWorktrees: boolean;
   onSaved?: () => void;
   onCancel?: () => void;
@@ -141,6 +176,8 @@ function LoadedSettingsForm({
   library,
   rootCollections,
   tenantCollections,
+  officialCollections,
+  officialTenantCollections,
   hasNonDefaultWorktrees,
   onSaved,
   onCancel,
@@ -214,6 +251,8 @@ function LoadedSettingsForm({
               <PageFormBody
                 regularCollections={regularCollections}
                 tenantCollections={tenantCollections}
+                officialCollections={officialCollections}
+                officialTenantCollections={officialTenantCollections}
                 hasNonDefaultWorktrees={hasNonDefaultWorktrees}
               />
             ))
@@ -248,12 +287,16 @@ function LoadedSettingsForm({
 type PageFormBodyProps = {
   regularCollections: CollectionItem[];
   tenantCollections: CollectionItem[];
+  officialCollections: Collection[];
+  officialTenantCollections: Collection[];
   hasNonDefaultWorktrees: boolean;
 };
 
 function PageFormBody({
   regularCollections,
   tenantCollections,
+  officialCollections,
+  officialTenantCollections,
   hasNonDefaultWorktrees,
 }: PageFormBodyProps) {
   const { values } = useFormikContext<SettingsFormValues>();
@@ -276,6 +319,13 @@ function PageFormBody({
         >
           <ConnectionSection />
         </SettingsSection>
+        <OfficialCollectionsWarning
+          syncType={values.type}
+          protectMainBranch={values.protectMainBranch}
+          collectionIds={values.collectionIds}
+          collections={officialCollections}
+          tenantCollections={officialTenantCollections}
+        />
         <CollapsibleSettingsSection
           title={t`Advanced`}
           description={getAdvancedDescription(values, autoImportRate)}

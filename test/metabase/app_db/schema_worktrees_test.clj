@@ -127,10 +127,15 @@
                                    #(lower-name (.getString ^ResultSet % "COLUMN_NAME")))))
             [relation (u/upper-case-en relation)]))))
 
+(def ^:private view-lookup-columns
+  "The columns a view has beyond those of its table and `worktree_id`: the indexed columns from which it computes a
+  column, for lookups by that column through their indexes."
+  {:v_worktree_field #{"field_fk_target_field_id" "settings_fk_target_field_id"}})
+
 (deftest worktree-views-have-table-columns-test
   (doseq [[table view] @#'mdb.worktree/view-substitutions]
-    (testing (str (name view) " has the columns of " (name table) " and worktree_id")
-      (is (= (conj (relation-columns (name table)) "worktree_id")
+    (testing (str (name view) " has the columns of " (name table) ", worktree_id and the view's lookup columns, if any")
+      (is (= (into (conj (relation-columns (name table)) "worktree_id") (view-lookup-columns view))
              (relation-columns (name view)))))))
 
 (def ^:private unique-key-allowlist

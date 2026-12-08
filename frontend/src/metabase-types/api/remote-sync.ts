@@ -1,11 +1,13 @@
 import type { WritebackAction } from "./actions";
 import type { Card } from "./card";
 import type { Collection, RegularCollectionId } from "./collection";
+import type { CustomVizPlugin } from "./custom-viz-plugin";
 import type { Dashboard } from "./dashboard";
 import type { DataApp } from "./data-app";
 import type {
   ActionTest,
   CardTest,
+  MeasureTest,
   SegmentTest,
   TransformTest,
 } from "./data-test";
@@ -52,6 +54,11 @@ export type RemoteSyncCollectionData = Pick<
   "id" | "name" | "type" | "location" | "effective_ancestors"
 >;
 
+export type RemoteSyncCustomVizPluginData = Pick<
+  CustomVizPlugin,
+  "id" | "identifier" | "display_name"
+>;
+
 export type RemoteSyncDashboardData = Pick<
   Dashboard,
   "id" | "name" | "collection_id" | "collection"
@@ -79,6 +86,11 @@ export type RemoteSyncGlossaryData = Pick<GlossaryItem, "id" | "term">;
 export type RemoteSyncMeasureData = Pick<
   Measure,
   "id" | "name" | "table_id" | "table"
+>;
+
+export type RemoteSyncMeasureTestData = Pick<
+  MeasureTest,
+  "id" | "name" | "measure_id" | "measure"
 >;
 
 export type RemoteSyncNativeQuerySnippetData = Pick<
@@ -128,6 +140,7 @@ type RemoteSyncItemDataByModel = {
   card: RemoteSyncCardData;
   cardtest: RemoteSyncCardTestData;
   collection: RemoteSyncCollectionData;
+  customvizplugin: RemoteSyncCustomVizPluginData;
   dashboard: RemoteSyncDashboardData;
   dataapp: RemoteSyncDataAppData;
   dimension: RemoteSyncDimensionData;
@@ -135,6 +148,7 @@ type RemoteSyncItemDataByModel = {
   fieldusersettings: RemoteSyncFieldUserSettingsData;
   glossary: RemoteSyncGlossaryData;
   measure: RemoteSyncMeasureData;
+  measuretest: RemoteSyncMeasureTestData;
   nativequerysnippet: RemoteSyncNativeQuerySnippetData;
   pythonlibrary: RemoteSyncPythonLibraryData;
   segment: RemoteSyncSegmentData;
