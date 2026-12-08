@@ -530,3 +530,29 @@
             (is (= :resolved (:match_status (fetch "SC-EVAL-OOR-001"))))
             (is (= (t/instant past) (t/instant (:last_evaluated_at (fetch "SC-EVAL-OOR-002")))))
             (is (= :not_affected (:match_status (fetch "SC-EVAL-OOR-002"))))))))))
+
+(deftest evaluate-all-advisories!-exception-test
+  (testing "when evaluating an advisory throws, the version check still decides (GDGT-3584)"
+    (let [advisory (fn [advisory-id ranges]
+                     {:advisory_id       advisory-id
+                      :severity          "high"
+                      :title             "Throwing advisory"
+                      :description       "Test"
+                      :remediation       "Upgrade"
+                      :affected_versions ranges
+                      :matching_query    {:default {:select [1] :from [:core_user] :limit 1}}
+                      :match_status      "active"
+                      :published_at      #t "2026-03-24T00:00:00Z"
+                      :updated_at        #t "2026-03-24T00:00:00Z"})]
+      (mt/with-temp [:model/SecurityAdvisory _ (advisory "SC-3584-THROW-OUT" [{:min "1.52.0" :fixed "1.58.42"}
+                                                                             {:min "1.59.0" :fixed "1.64.8"}
+                                                                             {:min "1.65.0" :fixed "1.65.6"}])
+                     :model/SecurityAdvisory _ (advisory "SC-3584-THROW-IN" [{:min "1.65.0" :fixed "1.65.9"}])]
+        (with-redefs [config/mb-version-info            {:tag "v1.65.8"}
+                      matching/execute-matching-query! (fn [_] (throw (Exception. "boom")))]
+          (matching/evaluate-all-advisories!))
+        (let [status (fn [id] (t2/select-one-fn :match_status :model/SecurityAdvisory :advisory_id id))]
+          (testing "out of range: stored as not_affected"
+            (is (= :not_affected (status "SC-3584-THROW-OUT"))))
+          (testing "in range: stored as error"
+            (is (= :error (status "SC-3584-THROW-IN")))))))))
