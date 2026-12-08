@@ -17,10 +17,15 @@
 
 (set! *warn-on-reflection* true)
 
+(def ^:private now
+  "The time of the test events. [[logs-text]] runs with a clock fixed at this time, so the time filter does not depend
+  on when the test runs."
+  (t/instant "2026-01-01T12:00:00Z"))
+
 (defn- event
-  "A buffered log event from `minutes-ago` minutes ago."
+  "A buffered log event from `minutes-ago` minutes before [[now]]."
   [minutes-ago level fqns msg & [exception]]
-  {:timestamp    (t/format :iso-instant (t/minus (t/instant) (t/minutes minutes-ago)))
+  {:timestamp    (t/format :iso-instant (t/minus now (t/minutes minutes-ago)))
    :level        level
    :fqns         fqns
    :msg          msg
@@ -40,7 +45,7 @@
 (defn- logs-text
   ([args] (logs-text events args))
   ([events args] (logs-text events {:dropped 0, :max-entries 2500} args))
-  ([events info args] (#'doctor.logs/logs-text events info args)))
+  ([events info args] (t/with-clock (t/mock-clock now) (#'doctor.logs/logs-text events info args))))
 
 (defn- event-lines [out]
   (filterv #(re-find #"^\d{4}-\d\d-\d\dT" %) (str/split-lines out)))
