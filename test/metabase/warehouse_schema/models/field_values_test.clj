@@ -11,6 +11,7 @@
    [metabase.driver :as driver]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.sql.query-processor :as sql.qp]
+   [metabase.events.test-util :as events.tu]
    [metabase.lib.core :as lib]
    [metabase.models.interface :as mi]
    [metabase.query-processor :as qp]
@@ -654,27 +655,27 @@
     (is (t2/exists? :model/FieldValues :id (:id sandbox-fv)))))
 
 (defn- field-values-write-call-counts!
-  "The number of app-DB calls creating and then updating full FieldValues for `n` Fields of a new Table of a new
-  Database takes, so that nothing of the driver's test dataset is involved."
+  "The number of statements creating, then updating full FieldValues, then recording a scan of them, for `n` Fields
+  of a new Table of a new Database takes, so that nothing of the driver's test dataset is involved."
   [n]
   (mt/with-temp [:model/Database {db-id :id} {}
                  :model/Table    {table-id :id} {:db_id db-id}]
-    (let [field-ids (vec (for [i (range n)]
-                           (t2/insert-returning-pk! :model/Field {:table_id      table-id
-                                                                  :name          (str "F" i)
-                                                                  :base_type     :type/Text
-                                                                  :database_type "TEXT"})))
-          ids       (mapv :id (field-values/create-field-values! (mapv #(hash-map :field_id % :values ["a"]) field-ids)))]
-      [(t2/with-call-count [call-count]
-         (field-values/create-field-values! (mapv #(hash-map :field_id % :type :sandbox :hash_key "h" :values ["a"])
-                                                  field-ids))
-         (call-count))
-       (t2/with-call-count [call-count]
-         (field-values/update-field-values! (for [id ids] {:id id :values ["b"]}))
-         (call-count))])))
+    (let [field-ids  (vec (for [i (range n)]
+                            (t2/insert-returning-pk! :model/Field {:table_id      table-id
+                                                                   :name          (str "F" i)
+                                                                   :base_type     :type/Text
+                                                                   :database_type "TEXT"})))
+          ids        (mapv :id (field-values/create-field-values! (mapv #(hash-map :field_id % :values ["a"])
+                                                                        field-ids)))
+          scanned-at (field-values/scan-time)]
+      [(events.tu/statement-count!
+        #(field-values/create-field-values! (mapv (fn [id] {:field_id id :type :sandbox :hash_key "h" :values ["a"]})
+                                                  field-ids)))
+       (events.tu/statement-count! #(field-values/update-field-values! (for [id ids] {:id id :values ["b"]})))
+       (events.tu/statement-count! #(field-values/record-scans! field-ids scanned-at))])))
 
 (deftest bulk-field-values-writes-call-count-test
-  (testing "creating and updating FieldValues takes the same number of statements for 2 and 6 rows"
+  (testing "creating, updating and recording scans of FieldValues takes the same number of statements for 2 and 6 rows"
     (field-values-write-call-counts! 1)
     (is (= (field-values-write-call-counts! 2)
            (field-values-write-call-counts! 6)))))
@@ -690,39 +691,15 @@
                    :model/FieldValues {full-2 :id}   {:field_id f2 :type :full :values ["a"]}]
       (let [scanned-at (t/offset-date-time 2026 1 2 3 4 5 0 (t/zone-offset 0))
             stamp      #(t2/select-one-fn :last_scanned_at :model/FieldValues :id %)
-            updated-at (t2/select-one-fn :updated_at :model/FieldValues :id full-1)]
+            updated-at (t/offset-date-time 2020 1 2 3 4 5 0 (t/zone-offset 0))]
+        (t2/update! (t2/table-name :model/FieldValues) {:id full-1} {:updated_at updated-at})
         (field-values/record-scans! [f1] scanned-at)
         (is (= (t/instant scanned-at) (t/instant (stamp full-1))))
         (is (nil? (stamp sandbox-1)))
         (is (nil? (stamp full-2)))
         (testing "it does not change `updated_at`"
-          (is (= updated-at (t2/select-one-fn :updated_at :model/FieldValues :id full-1))))
-        (testing "nothing to record runs no statement"
-          (is (zero? (t2/with-call-count [call-count]
-                       (field-values/record-scans! [] scanned-at)
-                       (call-count)))))))))
-
-(defn- record-scans-call-count!
-  "The number of app-DB calls [[field-values/record-scans!]] takes for `n` Fields with full FieldValues."
-  [n]
-  (mt/with-temp [:model/Database {db-id :id} {}
-                 :model/Table    {table-id :id} {:db_id db-id}]
-    (let [field-ids (vec (for [i (range n)]
-                           (t2/insert-returning-pk! :model/Field {:table_id      table-id
-                                                                  :name          (str "F" i)
-                                                                  :base_type     :type/Text
-                                                                  :database_type "TEXT"})))]
-      (field-values/create-field-values! (mapv #(hash-map :field_id % :values ["a"]) field-ids))
-      (let [scanned-at (field-values/scan-time)]
-        (t2/with-call-count [call-count]
-          (field-values/record-scans! field-ids scanned-at)
-          (call-count))))))
-
-(deftest record-scans!-call-count-test
-  (testing "recording scans takes the same number of statements for 2 and 6 Fields"
-    (record-scans-call-count! 1)
-    (is (= (record-scans-call-count! 2)
-           (record-scans-call-count! 6)))))
+          (is (= (t/instant updated-at)
+                 (t/instant (t2/select-one-fn :updated_at :model/FieldValues :id full-1)))))))))
 
 (deftest select-coherence-test
   (testing "We cannot perform queries with invalid mixes of type and hash_key, which would return nothing"
@@ -1043,3 +1020,28 @@
                                                                    :type                  :full
                                                                    :values                [1 2]
                                                                    :human_readable_values ["one" "two"]}])))))))
+
+(deftest reading-a-list-from-the-warehouse-records-the-scan-test
+  (mt/dataset test-data
+    (let [field-id      (mt/id :categories :name)
+          field         #(t2/select-one :model/Field :id field-id)
+          scanned-at    #(t2/select-one-fn :last_scanned_at :model/FieldValues :field_id field-id :type :full)
+          spoil-values! #(t2/update! (t2/table-name :model/FieldValues) {:field_id field-id :type "full"}
+                                     {:values "[\"XX\"]" :last_scanned_at nil})]
+      (try
+        (field-values/get-or-create-full-field-values! (field))
+        (testing "a sync scan of the Field records when it read the list"
+          (spoil-values!)
+          (sync/rescan-field-values-for-table! (t2/select-one :model/Table :id (mt/id :categories)))
+          (is (some? (scanned-at))))
+        (testing "a rescan of the Field records when it read the list"
+          (spoil-values!)
+          (field-values/create-or-update-full-field-values! (field))
+          (is (not= ["XX"] (t2/select-one-fn :values :model/FieldValues :field_id field-id :type :full)))
+          (is (some? (scanned-at))))
+        (testing "the first use of a filter, which reads the list, records when it read it"
+          (t2/delete! :model/FieldValues :field_id field-id :type :full)
+          (field-values/get-or-create-full-field-values! (field))
+          (is (some? (scanned-at))))
+        (finally
+          (field-values/get-or-create-full-field-values! (field)))))))

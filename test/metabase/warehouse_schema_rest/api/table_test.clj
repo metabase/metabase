@@ -1144,7 +1144,7 @@
             (.shutdownNow pool)))))))
 
 (deftest rescan-values-runs-a-rescan-test
-  (testing "POST /api/table/:id/rescan_values runs a rescan of the Table, not the scheduled scan"
+  (testing "POST /api/table/:id/rescan_values runs a rescan of the Table"
     (let [rescanned (promise)
           ;; Isolated pool, for the same reasons as in `sync-schema-with-manage-table-metadata-permission-test`.
           pool      (Executors/newSingleThreadExecutor)]

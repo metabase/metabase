@@ -2176,19 +2176,19 @@
 (deftest can-rescan-fieldvalues-for-a-db
   (testing "Can we RESCAN all the FieldValues for a DB?"
     (mt/with-premium-features #{:audit-app}
-      (let [update-field-values-called? (promise)
+      (let [rescan-called? (promise)
             ;; Isolated pool, for the same reasons as in `sync-schema-executes-when-executor-busy-test`.
-            pool                        (Executors/newSingleThreadExecutor)]
+            pool           (Executors/newSingleThreadExecutor)]
         (try
           (mt/with-temp [:model/Database db {:engine "h2", :details (:details (mt/db))}]
             (with-redefs [quick-task/executor (delay pool)]
               (mt/with-dynamic-fn-redefs [sync.field-values/rescan-field-values! (fn [synced-db]
                                                                                    (when (= (u/the-id synced-db) (u/the-id db))
-                                                                                     (deliver update-field-values-called? :sync-called)))]
+                                                                                     (deliver rescan-called? :sync-called)))]
                 (snowplow-test/with-fake-snowplow-collector
                   (mt/user-http-request :crowberto :post 200 (format "database/%d/rescan_values" (u/the-id db)))
                   (is (= :sync-called
-                         (deref update-field-values-called? long-timeout :sync-never-called)))
+                         (deref rescan-called? long-timeout :sync-never-called)))
                   (is (= (:id db) (:model_id (mt/latest-audit-log-entry "database-manual-scan"))))
                   (is (= (:id db) (-> (mt/latest-audit-log-entry "database-manual-scan")
                                       :details :id)))

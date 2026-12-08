@@ -1,6 +1,7 @@
 (ns metabase.warehouse-schema.db-test
   (:require
    [clojure.test :refer :all]
+   [java-time.api :as t]
    [metabase.test :as mt]
    [metabase.warehouse-schema.db :as warehouse-schema.db]
    [toucan2.core :as t2]))
@@ -30,4 +31,12 @@
         (let [ids [id-1 id-2 id-3 id-4 id-5]]
           (is (= 5 (warehouse-schema.db/set-fields-active! ids false)))
           (is (= 5 (mt/with-partition-size 2 (warehouse-schema.db/set-fields-active! ids true))))
-          (is (= #{true} (t2/select-fn-set :active :model/Field :id [:in ids]))))))))
+          (is (= #{true} (t2/select-fn-set :active :model/Field :id [:in ids])))
+          (doseq [id ids]
+            (t2/insert! :model/FieldValues {:field_id id :type :full :values ["a"]}))
+          (let [scanned-at (t/offset-date-time 2026 1 2 3 4 5 0 (t/zone-offset 0))]
+            (is (= 5 (mt/with-partition-size 2
+                       (warehouse-schema.db/stamp-full-field-values-scanned! ids scanned-at))))
+            (is (= #{(t/instant scanned-at)}
+                   (into #{} (map t/instant)
+                         (t2/select-fn-set :last_scanned_at :model/FieldValues :field_id [:in ids]))))))))))
