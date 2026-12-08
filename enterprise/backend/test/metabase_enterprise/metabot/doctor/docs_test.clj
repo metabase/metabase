@@ -121,7 +121,8 @@
 (defn with-docs
   "Run `thunk` with the doctor's docs index built from `pages`, a map of `{relative-path text}`."
   [pages thunk]
-  (mc/binding @#'doctor.docs/docs-component (#'doctor.docs/index-pages pages) thunk))
+  (mc/with-bindings {@#'doctor.docs/docs-component (#'doctor.docs/index-pages pages)}
+    (thunk)))
 
 (deftest ^:parallel sections-and-anchors-test
   (with-docs fixture-pages
