@@ -1,5 +1,5 @@
 import cx from "classnames";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import _ from "underscore";
 
 import CS from "metabase/css/core/index.css";
@@ -33,6 +33,7 @@ export const BaseChartSettings = ({
   chartSettings,
   transformedSeries,
   className,
+  onCloseWidget,
   ...stackProps
 }: BaseChartSettingsProps) => {
   const {
@@ -50,6 +51,17 @@ export const BaseChartSettings = ({
     initial?.widget ?? null,
   );
   const [popoverRef, setPopoverRef] = useState<HTMLElement | null>();
+  const previousWidgetRef = useRef(currentWidget);
+
+  useEffect(() => {
+    if (
+      previousWidgetRef.current &&
+      previousWidgetRef.current !== currentWidget
+    ) {
+      onCloseWidget?.();
+    }
+    previousWidgetRef.current = currentWidget;
+  }, [currentWidget, onCloseWidget]);
 
   const columnHasSettings = useCallback(
     (col: DatasetColumn) => {

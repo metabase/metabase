@@ -7,61 +7,50 @@ import {
 } from "metabase/visualizations/types";
 import type { VisualizationSettings } from "metabase-types/api";
 
+import { getColumnTitle } from "../ColumnTitleRename";
+
 const FORMATTING_ACTION_NAME = "formatting";
 
 type ColumnRenamePopoverProps = ClickActionPopoverProps & {
   FormattingPopover: ComponentType<ClickActionPopoverProps>;
   columnKey: string;
-  onRename: (settings: VisualizationSettings) => void;
+  onTitleChange: (columnKey: string) => void;
 };
 
-function getColumnTitle(
-  settings: VisualizationSettings | undefined,
-  columnKey: string,
-) {
-  return settings?.column_settings?.[columnKey]?.column_title;
-}
-
 /**
- * Shows the typed column title in the header while the popover is open, and renames the column
- * once it closes. The title input saves while the user types, so a rename on every save would
- * rerun the query between keystrokes.
+ * Shows the typed column title in the header while the popover is open, and reports the new
+ * title once it closes. The title input saves while the user types, so a rename on every save
+ * would rerun the query between keystrokes.
+ *
+ * The input saves its last change when it unmounts, before this cleanup runs.
  */
 function ColumnRenamePopover({
   FormattingPopover,
   columnKey,
-  onRename,
+  onTitleChange,
   onUpdateVisualizationSettings,
   ...props
 }: ColumnRenamePopoverProps) {
-  const renamedSettingsRef = useRef<VisualizationSettings | null>(null);
-  const isClosedRef = useRef(false);
+  const isTitleChangedRef = useRef(false);
 
-  useEffect(() => {
-    isClosedRef.current = false;
-    return () => {
-      isClosedRef.current = true;
-      if (renamedSettingsRef.current) {
-        onRename(renamedSettingsRef.current);
-        renamedSettingsRef.current = null;
+  useEffect(
+    () => () => {
+      if (isTitleChangedRef.current) {
+        onTitleChange(columnKey);
       }
-    };
-  }, [onRename]);
+    },
+    [columnKey, onTitleChange],
+  );
 
   const handleUpdateSettings = (settings: VisualizationSettings) => {
-    const currentSettings = props.series?.[0].card.visualization_settings;
-    const isRenamed =
+    const currentSettings = props.series?.[0]?.card.visualization_settings;
+    if (
       getColumnTitle(settings, columnKey) !==
-      getColumnTitle(currentSettings, columnKey);
+      getColumnTitle(currentSettings, columnKey)
+    ) {
+      isTitleChangedRef.current = true;
+    }
     onUpdateVisualizationSettings(settings);
-    if (isRenamed || renamedSettingsRef.current) {
-      renamedSettingsRef.current = settings;
-    }
-    // The title input can save its last change after the popover closed.
-    if (isClosedRef.current && renamedSettingsRef.current) {
-      onRename(renamedSettingsRef.current);
-      renamedSettingsRef.current = null;
-    }
   };
 
   return (
@@ -75,7 +64,7 @@ function ColumnRenamePopover({
 export function withColumnRenameAction(
   actions: ClickAction[],
   columnKey: string,
-  onRename: (settings: VisualizationSettings) => void,
+  onTitleChange: (columnKey: string) => void,
 ): ClickAction[] {
   return actions.map((action) => {
     if (
@@ -92,7 +81,7 @@ export function withColumnRenameAction(
           {...props}
           FormattingPopover={FormattingPopover}
           columnKey={columnKey}
-          onRename={onRename}
+          onTitleChange={onTitleChange}
         />
       ),
     };

@@ -4,8 +4,8 @@ import { ORDERS_ID } from "metabase-types/api/mocks/presets";
 
 import {
   makeSummaryFormula,
+  rebuildSummaryFormulas,
   reconcileSummaryFormulas,
-  renameSummaryFormula,
 } from "./summary-formulas";
 
 function createGeneratedGroupingQuery() {
@@ -46,8 +46,7 @@ it("keeps a renamed formula owned under its new name", () => {
     formula.clause,
     Lib.withExpressionName(formula.clause, "Renamed"),
   );
-  const renamedFormulas = renameSummaryFormula(renamedQuery, [formula], {
-    stageIndex: 0,
+  const renamedFormulas = rebuildSummaryFormulas(renamedQuery, [formula], 0, {
     name: "Generated",
     nextName: "Renamed",
   });

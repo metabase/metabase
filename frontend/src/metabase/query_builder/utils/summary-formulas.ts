@@ -34,16 +34,21 @@ export type SummaryFormulaRename = {
   nextName: string;
 };
 
-export function renameSummaryFormula(
+/** Rebuilds the formulas of a stage after a rename or an edit replaced their clauses. */
+export function rebuildSummaryFormulas(
   query: Lib.Query,
   formulas: SummaryGeneratedExpression[],
-  { stageIndex, name, nextName }: SummaryFormulaRename,
+  stageIndex: number,
+  renamed?: Pick<SummaryFormulaRename, "name" | "nextName">,
 ): SummaryGeneratedExpression[] {
-  return formulas.map((formula) =>
-    formula.stageIndex === stageIndex && formula.name === name
-      ? (makeSummaryFormula(query, stageIndex, nextName) ?? formula)
-      : formula,
-  );
+  return formulas.map((formula) => {
+    if (formula.stageIndex !== stageIndex) {
+      return formula;
+    }
+    const name =
+      formula.name === renamed?.name ? renamed.nextName : formula.name;
+    return makeSummaryFormula(query, stageIndex, name) ?? formula;
+  });
 }
 
 export function reconcileSummaryFormulas(

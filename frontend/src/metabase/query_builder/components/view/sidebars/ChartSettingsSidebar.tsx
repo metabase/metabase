@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef } from "react";
 import { t } from "ttag";
 
 import ErrorBoundary from "metabase/common/components/ErrorBoundary";
@@ -16,6 +16,22 @@ import {
   getUiControls,
   getVisualizationSettings,
 } from "../../../store/selectors";
+import { getColumnTitle, renameColumnFromTitle } from "../ColumnTitleRename";
+
+function getChangedTitleKeys(
+  settings: VisualizationSettings,
+  nextSettings: VisualizationSettings,
+) {
+  const columnKeys = new Set([
+    ...Object.keys(settings.column_settings ?? {}),
+    ...Object.keys(nextSettings.column_settings ?? {}),
+  ]);
+  return [...columnKeys].filter(
+    (columnKey) =>
+      getColumnTitle(settings, columnKey) !==
+      getColumnTitle(nextSettings, columnKey),
+  );
+}
 
 interface ChartSettingsSidebarProps {
   question: Question;
@@ -53,8 +69,26 @@ function ChartSettingsSidebarInner({
     ];
   }, [card, result]);
 
-  const onChange = (settings: VisualizationSettings, question?: Question) =>
-    dispatch(onReplaceAllVisualizationSettings(settings, question));
+  const titleChangedKeysRef = useRef(new Set<string>());
+
+  const onChange = (
+    settings: VisualizationSettings,
+    nextQuestion?: Question,
+  ) => {
+    getChangedTitleKeys(question.settings(), settings).forEach((key) =>
+      titleChangedKeysRef.current.add(key),
+    );
+    dispatch(onReplaceAllVisualizationSettings(settings, nextQuestion));
+  };
+
+  const handleCloseWidget = useCallback(() => {
+    titleChangedKeysRef.current.forEach((columnKey) =>
+      dispatch(renameColumnFromTitle(columnKey)),
+    );
+    titleChangedKeysRef.current.clear();
+  }, [dispatch]);
+
+  useEffect(() => handleCloseWidget, [handleCloseWidget]);
 
   return (
     result && (
@@ -70,6 +104,7 @@ function ChartSettingsSidebarInner({
             onChange={onChange}
             initial={initialChartSetting}
             computedSettings={visualizationSettings}
+            onCloseWidget={handleCloseWidget}
           />
         </ErrorBoundary>
       </SidebarContent>

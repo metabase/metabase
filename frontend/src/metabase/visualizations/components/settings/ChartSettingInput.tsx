@@ -1,5 +1,11 @@
 import debounce from "lodash.debounce";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+} from "react";
 import { useLatest } from "react-use";
 
 import { TextInput } from "metabase/ui";
@@ -38,6 +44,7 @@ export const ChartSettingInput = ({
     () => debounce((value: string) => onChangeRef.current(value), 400),
     [onChangeRef],
   );
+  useLayoutEffect(() => () => onChangeDebounced.flush(), [onChangeDebounced]);
 
   return (
     <TextInput

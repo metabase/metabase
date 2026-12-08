@@ -10,6 +10,7 @@ export const QuestionChartSettings = ({
   computedSettings,
   initial,
   className,
+  onCloseWidget,
 }: QuestionChartSettingsProps & { className?: string }) => {
   const { chartSettings, handleChangeSettings, transformedSeries } =
     useChartSettingsState({ series, onChange });
@@ -31,6 +32,7 @@ export const QuestionChartSettings = ({
       transformedSeries={transformedSeries}
       widgets={widgets}
       className={className}
+      onCloseWidget={onCloseWidget}
       w="100%"
     />
   );

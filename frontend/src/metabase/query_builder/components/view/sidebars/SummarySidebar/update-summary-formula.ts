@@ -4,6 +4,7 @@ import * as Lib from "metabase-lib";
 
 import {
   makeSummaryFormula,
+  rebuildSummaryFormulas,
   reconcileSummaryFormulas,
 } from "../../../../utils/summary-formulas";
 
@@ -38,20 +39,12 @@ export function updateSummaryFormula({
 }: Options) {
   const index =
     stageIndex < 0 ? Lib.stageCount(query) + stageIndex : stageIndex;
-  const owned = reconcileSummaryFormulas(query, generatedExpressions).map(
-    (formula) => {
-      const isRewrite = isNotNull(renamedFormula) || editedFormula === true;
-      if (!isRewrite || formula.stageIndex !== index) {
-        return formula;
-      }
-      // a rename or an edit replaces the changed formula with a new clause
-      const name =
-        formula.name === renamedFormula?.name
-          ? renamedFormula.nextName
-          : formula.name;
-      return makeSummaryFormula(nextQuery, index, name) ?? formula;
-    },
-  );
+  const reconciled = reconcileSummaryFormulas(query, generatedExpressions);
+  const isRewrite = isNotNull(renamedFormula) || editedFormula === true;
+  // a rename or an edit replaces the changed formula with a new clause
+  const owned = isRewrite
+    ? rebuildSummaryFormulas(nextQuery, reconciled, index, renamedFormula)
+    : reconciled;
   let formulas = owned;
 
   if (isFormulaCreated) {

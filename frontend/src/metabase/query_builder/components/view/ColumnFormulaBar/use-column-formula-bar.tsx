@@ -19,7 +19,6 @@ import type { ClickAction, ClickObject } from "metabase/visualizations/types";
 import * as Lib from "metabase-lib";
 import { getColumnKey } from "metabase-lib/v1/queries/utils/column-key";
 import { getUniqueExpressionName } from "metabase-lib/v1/queries/utils/expression";
-import type { DatasetColumn, VisualizationSettings } from "metabase-types/api";
 
 import {
   FormulaBarFrame,
@@ -27,10 +26,6 @@ import {
   useFormulaBarSlot,
 } from "../FormulaBar";
 
-import {
-  type ColumnExpression,
-  renameColumnExpression,
-} from "./rename-column-expression";
 import type {
   ColumnFormulaBar,
   ColumnFormulaBarOptions,
@@ -49,6 +44,7 @@ export function useColumnFormulaBar({
   isActive = true,
   onQuestionChange,
   onEditSummaryFormula,
+  onColumnTitleChange,
 }: ColumnFormulaBarOptions): ColumnFormulaBar {
   const formulaBarSlot = useFormulaBarSlot();
   const {
@@ -177,66 +173,42 @@ export function useColumnFormulaBar({
     draft && databaseId != null ? { id: databaseId } : skipToken,
   );
 
-  const withRenameAction = useCallback(
-    (
-      actions: ClickAction[],
-      column: DatasetColumn,
-      columnExpression: ColumnExpression,
-    ) => {
-      const columnKey = getColumnKey(column);
-      const handleRename = (settings: VisualizationSettings) => {
-        const rename = renameColumnExpression({
-          ...columnExpression,
-          question,
-          columnKey,
-          settings,
-        });
-        if (rename) {
-          onQuestionChange(rename.question, {
-            isNewColumn: false,
-            renameDetail: rename.renameDetail,
-          });
-        }
-      };
-      return withColumnRenameAction(actions, columnKey, handleRename);
-    },
-    [question, onQuestionChange],
-  );
-
   const mapClickActions = useCallback(
     (actions: ClickAction[], { column, value }: ClickObject) => {
       // only header clicks: a click on a cell or a chart point has a value
       if (!column || value !== undefined) {
         return actions;
       }
+      const headerActions = onColumnTitleChange
+        ? withColumnRenameAction(
+            actions,
+            getColumnKey(column),
+            onColumnTitleChange,
+          )
+        : actions;
       const expression = findColumnExpression(query, stageIndex, column);
       if (expression) {
-        return withRenameAction(
-          withEditFormulaAction(actions, () => edit(expression)),
-          column,
-          { query, stageIndex, expression },
-        );
+        return withEditFormulaAction(headerActions, () => edit(expression));
       }
       const groupingExpression = findColumnLastStageExpression(
         question.query(),
         column,
       );
       if (groupingExpression && onEditSummaryFormula) {
-        return withRenameAction(
-          withEditFormulaAction(actions, () =>
-            onEditSummaryFormula(groupingExpression),
-          ),
-          column,
-          {
-            query: question.query(),
-            stageIndex: -1,
-            expression: groupingExpression,
-          },
+        return withEditFormulaAction(headerActions, () =>
+          onEditSummaryFormula(groupingExpression),
         );
       }
-      return actions;
+      return headerActions;
     },
-    [question, query, stageIndex, edit, onEditSummaryFormula, withRenameAction],
+    [
+      question,
+      query,
+      stageIndex,
+      edit,
+      onEditSummaryFormula,
+      onColumnTitleChange,
+    ],
   );
 
   const handleEditorCreate = (view: EditorView) => {

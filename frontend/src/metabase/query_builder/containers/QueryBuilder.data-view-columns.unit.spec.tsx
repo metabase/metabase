@@ -6,6 +6,7 @@ import { setupJestCanvasMock } from "jest-canvas-mock";
 
 import { act, fireEvent, screen, waitFor, within } from "__support__/ui";
 import { mockGetBoundingClientRect } from "__support__/utils";
+import { setUIControls } from "metabase/redux/query-builder";
 import { checkNotNull } from "metabase/utils/types";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
@@ -24,6 +25,8 @@ import {
   createOrdersIdDatasetColumn,
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
+
+import { makeSummaryFormula } from "../utils/summary-formulas";
 
 import { setup } from "./test-utils";
 
@@ -248,26 +251,29 @@ describe("new column shortcuts in the data view", () => {
     expect(headers[1]).toHaveAccessibleName("ID");
   });
 
-  it("renames a custom column to the title set in its header formatting once the popover closes", async () => {
-    const originalName = "1 + 1";
-    const title = "Two";
-    const card = createMockCard({
-      display: "table",
-      dataset_query: Lib.toJsQuery(
-        Lib.expression(
-          Lib.createTestQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY),
-          -1,
-          originalName,
-          Lib.expressionClause("+", [1, 1]),
+  describe("renaming a formula from its column title", () => {
+    const CUSTOM_COLUMN_NAME = "1 + 1";
+    const AUTO_RUN_DATABASE = createSampleDatabase({ auto_run_queries: true });
+
+    const getCustomColumnCard = () =>
+      createMockCard({
+        display: "table",
+        dataset_query: Lib.toJsQuery(
+          Lib.expression(
+            Lib.createTestQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY),
+            -1,
+            CUSTOM_COLUMN_NAME,
+            Lib.expressionClause("+", [1, 1]),
+          ),
         ),
-      ),
-      visualization_settings: {
-        column_settings: {
-          [getColumnKey({ name: originalName })]: { prefix: "£" },
+        visualization_settings: {
+          column_settings: {
+            [getColumnKey({ name: CUSTOM_COLUMN_NAME })]: { prefix: "£" },
+          },
         },
-      },
-    });
-    const dataset = (name: string) =>
+      });
+
+    const getCustomColumnDataset = (name: string) =>
       createMockDataset({
         data: createMockDatasetData({
           cols: [
@@ -278,52 +284,255 @@ describe("new column shortcuts in the data view", () => {
         }),
         row_count: 1,
       });
-    const { store } = await setup({
-      card,
-      dataset: dataset(originalName),
-      database: createSampleDatabase({ auto_run_queries: true }),
+
+    const setupCustomColumn = async (nextName: string) => {
+      const result = await setup({
+        card: getCustomColumnCard(),
+        dataset: getCustomColumnDataset(CUSTOM_COLUMN_NAME),
+        database: AUTO_RUN_DATABASE,
+      });
+      fetchMock.modifyRoute("dataset-post", {
+        response: getCustomColumnDataset(nextName),
+      });
+      expect(await screen.findByText("£2")).toBeVisible();
+      return result;
+    };
+
+    const openHeaderTitleInput = async (name: string) => {
+      const header = screen.getByRole("columnheader", { name });
+      const clickTarget = within(header).getByTestId("cell-data");
+      fireEvent.mouseDown(clickTarget, { clientX: 0, clientY: 0 });
+      fireEvent.mouseUp(clickTarget, { clientX: 0, clientY: 0 });
+      await userEvent.click(
+        within(await screen.findByTestId("click-actions-view")).getByRole(
+          "button",
+          { name: /gear icon/i },
+        ),
+      );
+      return within(
+        await screen.findByTestId("column-formatting-settings"),
+      ).getByDisplayValue(name);
+    };
+
+    const replaceText = async (input: HTMLElement, text: string) => {
+      await userEvent.clear(input);
+      await userEvent.type(input, text);
+    };
+
+    const expectCustomColumnName = (body: unknown, name: string) =>
+      expect(body).toMatchObject({
+        stages: [
+          { expressions: [["+", { "lib/expression-name": name }, 1, 1]] },
+        ],
+      });
+
+    it("renames a custom column to the title set in its header formatting once the popover closes", async () => {
+      const title = "Two";
+      const { store } = await setupCustomColumn(title);
+      const runCount = getRunBodies().length;
+
+      await replaceText(await openHeaderTitleInput(CUSTOM_COLUMN_NAME), title);
+      await userEvent.tab();
+
+      expect(
+        await screen.findByRole("columnheader", { name: title }),
+      ).toBeVisible();
+      expect(getRunBodies()).toHaveLength(runCount);
+
+      await userEvent.click(screen.getByTestId("head-crumbs-container"));
+
+      await waitFor(() => expect(getRunBodies()).toHaveLength(runCount + 1));
+      expectCustomColumnName(getRunBodies().at(-1), title);
+      expect(await screen.findByText("£2")).toBeVisible();
+      expect(screen.getByRole("columnheader", { name: title })).toBeVisible();
+      expect(
+        store.getState().qb.card?.visualization_settings.column_settings,
+      ).toEqual({ [getColumnKey({ name: title })]: { prefix: "£" } });
     });
-    fetchMock.modifyRoute("dataset-post", { response: dataset(title) });
 
-    expect(await screen.findByText("£2")).toBeVisible();
-    const runCount = getRunBodies().length;
-    const header = screen.getByRole("columnheader", { name: originalName });
-    const clickTarget = within(header).getByTestId("cell-data");
-    fireEvent.mouseDown(clickTarget, { clientX: 0, clientY: 0 });
-    fireEvent.mouseUp(clickTarget, { clientX: 0, clientY: 0 });
-    await userEvent.click(
-      within(await screen.findByTestId("click-actions-view")).getByRole(
-        "button",
-        { name: /gear icon/i },
-      ),
-    );
-    const titleInput = within(
-      await screen.findByTestId("column-formatting-settings"),
-    ).getByDisplayValue(originalName);
-    await userEvent.clear(titleInput);
-    await userEvent.type(titleInput, title);
-    await userEvent.tab();
+    it("renames a custom column once to the last title typed right before the popover closes", async () => {
+      const title = "Two more";
+      const { store } = await setupCustomColumn(title);
+      const runCount = getRunBodies().length;
 
-    expect(
-      await screen.findByRole("columnheader", { name: title }),
-    ).toBeVisible();
-    expect(getRunBodies()).toHaveLength(runCount);
+      const titleInput = await openHeaderTitleInput(CUSTOM_COLUMN_NAME);
+      await replaceText(titleInput, "Two");
+      expect(
+        await screen.findByRole("columnheader", { name: "Two" }),
+      ).toBeVisible();
+      await userEvent.type(titleInput, " more");
+      await userEvent.keyboard("{Escape}");
 
-    await userEvent.click(screen.getByTestId("head-crumbs-container"));
-
-    await waitFor(() => expect(getRunBodies()).toHaveLength(runCount + 1));
-    expect(getRunBodies().at(-1)).toMatchObject({
-      stages: [
-        {
-          expressions: [["+", { "lib/expression-name": title }, 1, 1]],
-        },
-      ],
+      await waitFor(() => expect(getRunBodies()).toHaveLength(runCount + 1));
+      expectCustomColumnName(getRunBodies().at(-1), title);
+      expect(await screen.findByText("£2")).toBeVisible();
+      expect(
+        store.getState().qb.card?.visualization_settings.column_settings,
+      ).toEqual({ [getColumnKey({ name: title })]: { prefix: "£" } });
     });
-    expect(await screen.findByText("£2")).toBeVisible();
-    expect(screen.getByRole("columnheader", { name: title })).toBeVisible();
-    expect(
-      store.getState().qb.card?.visualization_settings.column_settings,
-    ).toEqual({ [getColumnKey({ name: title })]: { prefix: "£" } });
+
+    it("renames a custom column to the title set in the visualization settings once its settings close", async () => {
+      const title = "Two";
+      await setupCustomColumn(title);
+      const runCount = getRunBodies().length;
+
+      await userEvent.click(screen.getByTestId("viz-settings-button"));
+      await userEvent.click(
+        await screen.findByTestId(`${CUSTOM_COLUMN_NAME}-settings-button`),
+      );
+      const titleInput = within(
+        await screen.findByTestId("chart-settings-widget-popover-content"),
+      ).getByDisplayValue(CUSTOM_COLUMN_NAME);
+      await replaceText(titleInput, title);
+      expect(getRunBodies()).toHaveLength(runCount);
+      await userEvent.keyboard("{Escape}");
+
+      await waitFor(() => expect(getRunBodies()).toHaveLength(runCount + 1));
+      expectCustomColumnName(getRunBodies().at(-1), title);
+    });
+
+    it("keeps a Group by formula owned by the summary after its header title renames it", async () => {
+      const formulaName = "Total plus one";
+      const title = "Bigger total";
+      const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
+        stages: [
+          {
+            source: { type: "table", id: ORDERS_ID },
+            expressions: [
+              {
+                name: formulaName,
+                value: {
+                  type: "operator",
+                  operator: "+",
+                  args: [
+                    { type: "column", name: "TOTAL" },
+                    { type: "literal", value: 1 },
+                  ],
+                },
+              },
+            ],
+            aggregations: [{ type: "operator", operator: "count", args: [] }],
+            breakouts: [{ type: "column", name: formulaName }],
+          },
+        ],
+      });
+      const dataset = (name: string) =>
+        createMockDataset({
+          data: createMockDatasetData({
+            cols: [
+              {
+                ...createExpressionColumn(name, "type/Float"),
+                source: "breakout",
+              },
+              COUNT_COLUMN,
+            ],
+            rows: [[11, 1]],
+          }),
+          row_count: 1,
+        });
+      const { store } = await setup({
+        card: createMockCard({
+          display: "table",
+          dataset_query: Lib.toJsQuery(query),
+        }),
+        dataset: dataset(formulaName),
+        database: AUTO_RUN_DATABASE,
+      });
+      fetchMock.modifyRoute("dataset-post", { response: dataset(title) });
+      act(() => {
+        store.dispatch(
+          setUIControls({
+            summaryGeneratedExpressions: [
+              checkNotNull(makeSummaryFormula(query, 0, formulaName)),
+            ],
+          }),
+        );
+      });
+      const runCount = getRunBodies().length;
+
+      await replaceText(await openHeaderTitleInput(formulaName), title);
+      await userEvent.keyboard("{Escape}");
+
+      await waitFor(() => expect(getRunBodies()).toHaveLength(runCount + 1));
+      expect(
+        store
+          .getState()
+          .qb.uiControls.summaryGeneratedExpressions.map(
+            (formula) => formula.name,
+          ),
+      ).toEqual([title]);
+    });
+
+    it("renames a Summarize by formula to the title set in its header formatting", async () => {
+      const title = "Average ticket";
+      const summaryQuery = Lib.createTestQuery(SAMPLE_PROVIDER, {
+        stages: [
+          {
+            source: { type: "table", id: ORDERS_ID },
+            aggregations: [
+              {
+                type: "operator",
+                operator: "sum",
+                args: [{ type: "column", name: "TOTAL" }],
+              },
+            ],
+          },
+        ],
+      });
+      const [aggregation] = Lib.aggregations(summaryQuery, -1);
+      const query = Lib.replaceClause(
+        summaryQuery,
+        -1,
+        aggregation,
+        Lib.withExpressionName(aggregation, "Total sum"),
+      );
+      const dataset = (name: string) => {
+        const [column] = Lib.returnedColumns(query, -1);
+        return createMockDataset({
+          data: createMockDatasetData({
+            cols: [
+              createMockColumn({
+                name: Lib.displayInfo(query, -1, column).name,
+                display_name: name,
+                base_type: "type/Float",
+                source: "aggregation",
+                field_ref: ["aggregation", 0],
+              }),
+            ],
+            rows: [[100]],
+          }),
+          row_count: 1,
+        });
+      };
+      await setup({
+        card: createMockCard({
+          display: "table",
+          dataset_query: Lib.toJsQuery(query),
+        }),
+        dataset: dataset("Total sum"),
+        database: AUTO_RUN_DATABASE,
+      });
+      fetchMock.modifyRoute("dataset-post", { response: dataset(title) });
+      const runCount = getRunBodies().length;
+
+      await replaceText(await openHeaderTitleInput("Total sum"), title);
+      await userEvent.keyboard("{Escape}");
+
+      await waitFor(() => expect(getRunBodies()).toHaveLength(runCount + 1));
+      expect(getRunBodies().at(-1)).toMatchObject({
+        stages: [
+          {
+            aggregation: [
+              [
+                "sum",
+                expect.objectContaining({ name: title }),
+                expect.anything(),
+              ],
+            ],
+          },
+        ],
+      });
+    });
   });
 
   it("should keep the chart settings after adding columns from the data view (metabase#43294)", async () => {

@@ -11,6 +11,8 @@ export type BaseChartSettingsProps = {
   computedSettings?: ComputedVisualizationSettings;
   question?: Question;
   widgets: Widget[];
+  /** Called after the widget popover closes or shows another widget. */
+  onCloseWidget?: () => void;
 } & CommonChartSettingsProps &
   Pick<UseChartSettingsStateReturned, "chartSettings" | "transformedSeries"> &
   StackProps;

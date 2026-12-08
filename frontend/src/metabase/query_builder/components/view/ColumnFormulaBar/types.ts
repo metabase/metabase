@@ -5,11 +5,8 @@ import type { ClickAction, ClickObject } from "metabase/visualizations/types";
 import type * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
 
-import type { SummaryFormulaRename } from "../../../utils/summary-formulas";
-
 export type ColumnFormulaChange = {
   isNewColumn: boolean;
-  renameDetail?: SummaryFormulaRename;
 };
 
 export type ColumnFormulaBarOptions = {
@@ -18,6 +15,8 @@ export type ColumnFormulaBarOptions = {
   isActive?: boolean;
   onQuestionChange: (question: Question, change: ColumnFormulaChange) => void;
   onEditSummaryFormula?: (expression: Lib.ExpressionClause) => void;
+  /** Called when the column formatting popover of a header closes with a new column title. */
+  onColumnTitleChange?: (columnKey: string) => void;
 };
 
 export type ColumnFormulaBar = {
