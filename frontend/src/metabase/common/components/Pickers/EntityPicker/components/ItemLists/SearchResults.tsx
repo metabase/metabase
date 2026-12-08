@@ -235,7 +235,7 @@ export function SearchScopeSelector() {
   const { setSearchScope, options: pickerOptions } = useOmniPickerContext();
   const searchScope = useCurrentSearchScope();
 
-  const { data: libraryCollection } = PLUGIN_LIBRARY.useGetLibraryCollection();
+  const { data: libraryCollection } = PLUGIN_LIBRARY.useGetLibraryQuery();
 
   const lastCollection = useGetLastCollection();
 

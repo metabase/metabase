@@ -1,8 +1,11 @@
 import { useMemo } from "react";
 
 import { skipToken, useListCollectionItemsQuery } from "metabase/api";
+import {
+  isLibraryRootOrSubCollection,
+  isLibrarySubCollection,
+} from "metabase/common/collections/utils";
 import type { NavbarCollection } from "metabase/nav/types";
-import { PLUGIN_LIBRARY } from "metabase/plugins";
 
 import { isVisibleCollection } from "../CollectionTree";
 import { ROOT_COLLECTIONS_REQUEST } from "../constants";
@@ -17,12 +20,12 @@ export function useLibraryTree(): NavbarCollection[] {
   const rootLibraryCollections = useMemo(
     () =>
       (rootItems?.data ?? []).filter((collection) =>
-        PLUGIN_LIBRARY.isLibraryCollectionType(collection.type),
+        isLibraryRootOrSubCollection(collection),
       ),
     [rootItems],
   );
   const libraryCollection = rootLibraryCollections.find(
-    (collection) => !PLUGIN_LIBRARY.isLibrarySubCollectionType(collection.type),
+    (collection) => !isLibrarySubCollection(collection),
   );
   const { data: libraryItems } = useListCollectionItemsQuery(
     libraryCollection != null && isVisibleCollection(libraryCollection)
