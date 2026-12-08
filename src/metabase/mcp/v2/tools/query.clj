@@ -55,8 +55,8 @@
 ;;; ------------------------------------------------ Query inputs --------------------------------------------------
 
 (defn- query-input
-  "Which of the three mutually exclusive query inputs was supplied. Runtime-enforced rather
-   than schema `oneOf` — strict MCP clients bar `oneOf` in tool input schemas."
+  "Return the one query input the caller supplied. Strict MCP clients rely on this check
+   because their tool schemas cannot use `oneOf`."
   [{:keys [query query_handle cursor]}]
   (let [provided (cond-> []
                    query        (conj :query)
@@ -64,8 +64,13 @@
                    cursor       (conj :cursor))]
     (when-not (= 1 (count provided))
       (common/throw-teaching-error
-       (message/msg [(str "Pass exactly one of query | query_handle | cursor: \"query\" for a fresh MBQL query, "
-                          "\"query_handle\" to re-run a stored query, \"cursor\" to continue a truncated result.")])))
+       (if (empty? provided)
+         (message/msg [(str "Pass exactly one of query | query_handle | cursor. "
+                            "To start a query, put the complete MBQL, including its first stage, in \"query\". "
+                            "The \"prompt\" and \"row_limit\" arguments are optional. "
+                            "To continue a result, copy the previous \"next_cursor\" into \"cursor\". "
+                            "To rerun a stored query, use \"query_handle\".")])
+         (message/msg ["Pass exactly one of query | query_handle | cursor. Omit the other two."]))))
     (first provided)))
 
 (defn- resolve-input
@@ -238,6 +243,15 @@
        payload))))
 
 ;;; -------------------------------------------------- The tool ----------------------------------------------------
+
+(defn with-required-query-input
+  "Declare the required input choice for clients that request the JSON-text query schema."
+  [tool]
+  (cond-> tool
+    (= "execute_query" (:name tool))
+    (assoc-in [:inputSchema :oneOf] [{:required ["query"]}
+                                     {:required ["query_handle"]}
+                                     {:required ["cursor"]}])))
 
 (def ^:private execute-query-args-schema
   [:map {:closed true}

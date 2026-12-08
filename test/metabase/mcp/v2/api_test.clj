@@ -675,9 +675,12 @@
            text    (listed-input-schema auth "opencode" "execute_query" header)]
        (testing "The initialize header lets clients send a query string or a cursor"
          (is (= ["object" "null"] (get-in default [:properties :query :type])))
+         (is (nil? (:oneOf default)))
          (is (= "string" (get-in text [:properties :query :type])))
          (is (= "string" (get-in text [:properties :cursor :type])))
-         (is (empty? (:required text))))
+         (is (empty? (:required text)))
+         (is (= [{:required ["query"]} {:required ["query_handle"]} {:required ["cursor"]}]
+                (:oneOf text))))
        (testing "A header on tools/list has no effect"
          (is (= default (listed-input-schema auth "opencode" "execute_query" nil header))))
        (testing "Other tools retain their schemas"

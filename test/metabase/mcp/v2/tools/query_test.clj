@@ -571,11 +571,15 @@
       (testing "GHY-4142: no query input at all is a teaching error naming the three options"
         (is (str/starts-with? (error-text (registry/call-tool execute-scope sid "execute_query" {}))
                               expected)))
-      (testing "GHY-4142: two query inputs at once is the same teaching error"
-        (is (str/starts-with? (error-text (registry/call-tool execute-scope sid "execute_query"
-                                                              {:query        (orders-query)
-                                                               :query_handle "some-handle"}))
-                              expected)))
+      (testing "A prompt and page size alone return instructions for a fresh query"
+        (let [result (registry/call-tool execute-scope sid "execute_query"
+                                         {:prompt "List orders", :row_limit 100})]
+          (is (str/includes? (error-text result) "put the complete MBQL, including its first stage, in \"query\""))))
+      (testing "GHY-4142: two inputs tell the caller to omit the extras"
+        (let [result (registry/call-tool execute-scope sid "execute_query"
+                                         {:query        (orders-query)
+                                          :query_handle "some-handle"})]
+          (is (= (str expected ". Omit the other two.") (error-text result)))))
       (testing "GHY-4142: the teaching error is a 400, not a downstream 500"
         (let [e (try
                   (tools.query/execute-query {} {:session-id sid})
