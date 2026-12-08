@@ -31,7 +31,9 @@
 (deftest ^:parallel format-time-test
   (testing "a time is shown to the second, and nil as `not yet`"
     (is (= "2026-12-01T10:15:30Z" (doctor.common/format-time #t "2026-12-01T10:15:30.123Z")))
-    (is (= "not yet" (doctor.common/format-time nil)))))
+    (is (= "not yet" (doctor.common/format-time nil))))
+  (testing "a time with no offset does not pass the schema"
+    (is (thrown? clojure.lang.ExceptionInfo (doctor.common/format-time #t "2026-12-01T10:15:30")))))
 
 (defn- redact
   "`text` as the function of [[doctor.common/redactor]] for `values` gives it."
