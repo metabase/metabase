@@ -17,6 +17,8 @@
    [metabase.search.core :as search]
    [metabase.search.engine :as search.engine]
    [metabase.search.impl :as search.impl]
+   ;; tests the in-place engine, until it is removed in 0.68.0
+   ^{:clj-kondo/ignore [:deprecated-namespace]}
    [metabase.search.in-place.legacy :as search.legacy]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.test-util :as search.tu]

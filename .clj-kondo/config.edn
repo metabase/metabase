@@ -338,7 +338,15 @@
     metabase.driver.sql-jdbc.execute/set-time-zone-if-supported! {:namespaces ["metabase\\.driver.*"]}
     metabase.driver/current-db-time                              {:namespaces ["metabase.*"]}
     metabase.driver/supports?                                    {:namespaces ["metabase.*"]}
-    metabase.query-processor.util/normalize-token                {:namespaces ["metabase.*"]}}}
+    metabase.query-processor.util/normalize-token                {:namespaces ["metabase.*"]}
+    ;; The test helpers that run searches on the deprecated in-place engine, which is removed in 0.68.0, allowed only
+    ;; in the namespaces that used them when it was deprecated.
+    metabase.search.test-util/with-legacy-search
+    {:namespaces ["^(?:metabase-enterprise\\.data-apps\\.search-test|metabase\\.metabot\\.cache-prefix-test|metabase\\.metabot\\.tools\\.search-test|metabase\\.search\\.api-test|metabase\\.search\\.filter-test|metabase\\.search\\.query-count-test|metabase\\.search\\.test-util)$"]}
+    metabase.search.test-util/with-appdb-search-and-legacy-search
+    {:namespaces ["^(?:metabase-enterprise\\.data-apps\\.checks-test|metabase-enterprise\\.database-routing\\.search-test|metabase-enterprise\\.metabot\\.tools\\.semantic-search-test|metabase-enterprise\\.transforms\\.api-test|metabase\\.documents\\.search-test|metabase\\.metabot\\.tools\\.search-test|metabase\\.search\\.api-test|metabase\\.transforms-rest\\.api\\.transform-test)$"]}
+    metabase.search.test-util/with-appdb-search-if-available-otherwise-legacy
+    {:namespaces ["^(?:metabase-enterprise\\.data-apps\\.search-test|metabase-enterprise\\.tenants\\.search-test|metabase\\.agent-api\\.api-test|metabase\\.mcp\\.v2\\.tools\\.search-test|metabase\\.search\\.api-test|metabase\\.search\\.filter-test|metabase\\.search\\.query-count-test)$"]}}}
 
   :discouraged-var
   {metabase-enterprise.search.entity-retrieval.core/search-unfiltered        {:message "Permission bypass risk: library-index hits are unfiltered — resolve each entity and drop what the current user can't read"}
@@ -961,6 +969,9 @@
    :name    metabase-lib-excluding-legacy-mbql}
   {:pattern "^metabase\\.legacy-mbql\\..*"
    :name    legacy-mbql-namespaces}
+  ;; the deprecated in-place search engine and its tests
+  {:pattern "^metabase\\.search\\.in-place\\..*"
+   :name    search-in-place-namespaces}
   ;;
   ;; QP and driver source namespaces: `metabase.query-processor.*`, `metabase-enterprise.sandbox.query-processor.*`,
   ;; and `metabase.driver.*`, excluding `-test` namespaces.
@@ -1064,6 +1075,10 @@
   ;; a cycle; it gets to use tools.logging directly.
   metabase.classloader.impl
   {:linters {:discouraged-namespace {clojure.tools.logging {:level :off}}}}
+
+  ;; The in-place search engine is deprecated as a whole, so its namespaces and their tests may require each other.
+  search-in-place-namespaces
+  {:linters {:deprecated-namespace {:level :off}}}
 
   jdbc-namespaces
   {:linters {:discouraged-namespace {clojure.java.jdbc {:level :off}

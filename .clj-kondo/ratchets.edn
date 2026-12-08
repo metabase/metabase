@@ -20,7 +20,7 @@
 {:ignore-counts                {:aliased-namespace-symbol                                  3
                                 :consistent-alias                                          2
                                 :def-fn                                                    1
-                                :deprecated-namespace                                      29
+                                :deprecated-namespace                                      35
                                 :deprecated-var                                            46
                                 :discouraged-java-method                                   7
                                 :duplicate-require                                         1
@@ -85,8 +85,8 @@
                                 :next.jdbc/active-tx?                              1
                                 :search.entity-retrieval.mirror/search-unfiltered  2}
  :config-counts                {:constant-condition                      1
-                                :deprecated-namespace                    7
-                                :deprecated-var                          16
+                                :deprecated-namespace                    8
+                                :deprecated-var                          19
                                 :discouraged-namespace                   20
                                 :discouraged-var                         8
                                 :inline-def                              1

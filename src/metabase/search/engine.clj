@@ -11,9 +11,10 @@
 (def ^:private default-engine-precedence
   "The engines to use as the default, in decreasing order of preference.
   The first supported one wins, unless overridden by the [[settings/search-engine]] setting."
+  ;; The deprecated in-place engine is not listed, so that nothing chooses it, as the default or as a fallback, unless
+  ;; the setting or a search asks for it.
   [:search.engine/semantic
-   :search.engine/appdb
-   :search.engine/in-place])
+   :search.engine/appdb])
 
 (defmulti supported-engine?
   "Can this instance run the given engine?
@@ -185,6 +186,17 @@
   (when-not (contains? @warned-engine-values value)
     (swap! warned-engine-values conj value)
     (log/warn message)))
+
+(def in-place-deprecation
+  "The notice that the in-place engine is deprecated."
+  "The in-place search engine is deprecated and will be removed in Metabase 68.")
+
+(defn warn-in-place-requested!
+  "Warn, once per process, that a search asked for the deprecated in-place engine."
+  []
+  (warn-once! [:deprecated :request]
+              (str in-place-deprecation " A search asked for it with the search_engine parameter, or the cookie that"
+                   " parameter sets. Searches that ask for no engine use the default one.")))
 
 (def ^:private legacy-engine-names
   "Renamed engines that may still arrive via old configuration or long-lived cookies."

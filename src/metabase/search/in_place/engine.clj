@@ -1,4 +1,4 @@
-(ns metabase.search.in-place.engine
+(ns ^{:deprecated "0.67.0"} metabase.search.in-place.engine
   "The in-place (index-free) search engine: runs the queries built by `metabase.search.in-place.legacy`."
   (:require
    [metabase.search.db :as search.db]

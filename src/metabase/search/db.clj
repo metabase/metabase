@@ -13,6 +13,8 @@
    [metabase.search.appdb.scoring :as search.scoring]
    [metabase.search.appdb.specialization.api :as specialization]
    [metabase.search.config :as search.config]
+   ;; the in-place engine's queries, until the engine is removed in 0.68.0
+   ^{:clj-kondo/ignore [:deprecated-namespace]}
    [metabase.search.in-place.legacy :as legacy]
    [metabase.search.ingestion.query :as ingestion.query]
    [metabase.search.schema :as search.schema]

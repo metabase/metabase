@@ -12,7 +12,11 @@
    [metabase.search.db :as search.db]
    [metabase.search.engine :as search.engine]
    [metabase.search.filter :as search.filter]
+   ;; the in-place engine's model filter and scoring, until the engine is removed in 0.68.0
+   ^{:clj-kondo/ignore [:deprecated-namespace]}
    [metabase.search.in-place.filter :as search.in-place.filter]
+   ;; the in-place engine's model filter and scoring, until the engine is removed in 0.68.0
+   ^{:clj-kondo/ignore [:deprecated-namespace]}
    [metabase.search.in-place.scoring :as scoring]
    [metabase.search.instrumentation :as search.instrumentation]
    [metabase.search.worktree :as search.worktree]
@@ -258,7 +262,9 @@
             (log/warnf "Search-engine is not supported: %s" value)
 
             :else
-            engine)))
+            (u/prog1 engine
+              (when (= :search.engine/in-place engine)
+                (search.engine/warn-in-place-requested!))))))
       (search.engine/default-engine)))
 
 (defn- parse-engine

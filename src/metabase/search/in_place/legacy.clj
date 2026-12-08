@@ -1,4 +1,4 @@
-(ns metabase.search.in-place.legacy
+(ns ^{:deprecated "0.67.0"} metabase.search.in-place.legacy
   (:require
    [clojure.string :as str]
    [flatland.ordered.map :as ordered-map]

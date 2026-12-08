@@ -34,8 +34,9 @@
       (is (= :search.engine/semantic (search.engine/default-engine))))
     (with-engines {:supported #{:search.engine/appdb :search.engine/in-place}}
       (is (= :search.engine/appdb (search.engine/default-engine))))
-    (with-engines {:supported #{:search.engine/in-place}}
-      (is (= :search.engine/in-place (search.engine/default-engine)))))
+    (testing "unless only the deprecated in-place engine is supported, which nothing chooses without asking for it"
+      (with-engines {:supported #{:search.engine/in-place}}
+        (is (nil? (search.engine/default-engine))))))
   (testing "a configured engine overrides the precedence"
     (with-engines {:supported all-engines :configured :appdb}
       (is (= :search.engine/appdb (search.engine/default-engine))))
@@ -59,11 +60,11 @@
              clojure.lang.ExceptionInfo
              #"To keep semantic search off, set MB_SEARCH_ENGINE=appdb"
              (search/check-for-removed-env-vars!)))))
-    (testing "the fallback follows precedence, not a hardcoded engine"
+    (testing "the deprecated in-place engine is not offered as the fallback"
       (with-engines {:supported #{:search.engine/semantic :search.engine/in-place}}
         (is (thrown-with-msg?
              clojure.lang.ExceptionInfo
-             #"set MB_SEARCH_ENGINE=in-place"
+             #"only supported engine and cannot be disabled"
              (search/check-for-removed-env-vars!)))))
     (testing "there is no fallback when semantic is the only supported engine"
       (with-engines {:supported #{:search.engine/semantic}}
@@ -225,3 +226,32 @@
             ;; Deterministic negative: call the trigger check directly with the current engines as the baseline.
             (task.search-index/trigger-init-for-newly-active-engines! (set (search.engine/active-engines)))
             (is (empty? @triggered))))))))
+
+(deftest in-place-deprecation-warning-test
+  (testing "configuring the in-place engine warns at startup that it is deprecated"
+    (with-engines {:supported all-engines :configured :in-place}
+      (is (=? [{:level   :warn
+                :message (str "The in-place search engine is deprecated and will be removed in Metabase 68. "
+                              "Unset MB_SEARCH_ENGINE to use the default engine.")}]
+              (mt/with-log-messages-for-level [messages :warn]
+                (search/check-for-deprecated-engine!)
+                (messages))))))
+  (testing "configuring another engine does not"
+    (with-engines {:supported all-engines :configured :appdb}
+      (is (= []
+             (mt/with-log-messages-for-level [messages :warn]
+               (search/check-for-deprecated-engine!)
+               (messages))))))
+  (testing "the check runs as a startup validation"
+    (is (contains? (methods startup/def-startup-validation!)
+                   :metabase.search.core/check-for-deprecated-engine))))
+
+(deftest in-place-request-deprecation-warning-test
+  (testing "a search asking for the in-place engine warns once that it is deprecated"
+    ;; the warning is once per process, so forget an earlier one
+    (swap! @#'search.engine/warned-engine-values disj [:deprecated :request])
+    (is (=? [{:level :warn, :message #"The in-place search engine is deprecated.*search_engine parameter.*"}]
+            (mt/with-log-messages-for-level [messages :warn]
+              (dotimes [_ 2]
+                (mt/user-http-request :crowberto :get 200 "search" :q "x" :search_engine "in-place"))
+              (filterv #(re-find #"deprecated" (:message %)) (messages)))))))
