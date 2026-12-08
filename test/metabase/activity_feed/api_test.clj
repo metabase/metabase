@@ -455,3 +455,26 @@
                        :recents
                        (filter (comp #{(:id card)} :id))
                        first))))))))
+
+(deftest product-analysis-shows-in-recents
+  (let [analysis {:kind :habit
+                  :base-query {}
+                  :date-range "past1days"
+                  :columns.person "hehe"
+                  :columns.timestamp "lol"
+                  :habit.values :count
+                  :granularity :day}
+        card {:name "poppy"
+              :type :product-analysis
+              :product_analysis analysis}]
+    (mt/with-temp [:model/Card dataset card]
+      (mt/with-model-cleanup [:model/RecentViews]
+        (mt/with-test-user :crowberto
+          (events/publish-event! :event/card-query
+                                 {:card-id (:id dataset)
+                                  :user-id (mt/user->id :crowberto)})
+          (let [expected [{:model "card" :id (u/the-id dataset) :name "poppy"}]
+                {:keys [recent_views]} (mt/user-http-request :crowberto
+                                                             :get 200
+                                                             "activity/recent_views")]
+            (is (=? expected recent_views))))))))
