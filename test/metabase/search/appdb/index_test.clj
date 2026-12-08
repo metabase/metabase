@@ -990,10 +990,11 @@
                                                                            (upsert! conn table entries))]
             (memoize/memo-clear! @#'search.mysql/max-allowed-packet)
             (try
-              (#'specialization/batch-upsert! (search.index/active-table)
-                                              (map (comp #'search.index/document->entry #'search.ingestion/->document)
-                                                   (for [id (range 1 6)]
-                                                     {:model "card", :id id, :name (apply str "card" (repeat 1000 "x"))})))
+              (t2/with-connection [conn]
+                (#'specialization/batch-upsert! conn (search.index/active-table)
+                                                (map (comp #'search.index/document->entry #'search.ingestion/->document)
+                                                     (for [id (range 1 6)]
+                                                       {:model "card", :id id, :name (apply str "card" (repeat 1000 "x"))}))))
               (finally
                 (memoize/memo-clear! @#'search.mysql/max-allowed-packet))))
           (is (< 1 @statements))
@@ -1011,10 +1012,11 @@
                                                                            (upsert! conn table entries))]
             (memoize/memo-clear! @#'search.mysql/max-allowed-packet)
             (try
-              (#'specialization/batch-upsert! (search.index/active-table)
-                                              (map (comp #'search.index/document->entry #'search.ingestion/->document)
-                                                   (for [id (range 1 4)]
-                                                     {:model "card", :id id, :name (apply str "card" (repeat 1000 "x"))})))
+              (t2/with-connection [conn]
+                (#'specialization/batch-upsert! conn (search.index/active-table)
+                                                (map (comp #'search.index/document->entry #'search.ingestion/->document)
+                                                     (for [id (range 1 4)]
+                                                       {:model "card", :id id, :name (apply str "card" (repeat 1000 "x"))}))))
               (finally
                 (memoize/memo-clear! @#'search.mysql/max-allowed-packet))))
           (is (= #{"1" "3"} (t2/select-fn-set :model_id (search.index/active-table)))))))))
