@@ -269,11 +269,11 @@
                            :subject->db-id database-id}))))
 
 (methodical/defmethod t2/batched-hydrate [::saved-test :can_run]
-  "Add whether the current user passes these checks of a run of each saved test: its `:can_query`, as its model
-  hydrates it anew, is true, its subject is not archived, and [[data-testing.fixture/runnable-inputs?]] accepts its inputs.
-  A row that was loaded without its `:inputs` column gets false. A run of a test that passes them can still be refused
-  for other reasons, such as an input that lacks a column the subject reads, a subject whose query cannot be compiled
-  for a test, or, on a Database with routing, a user whose routing names no destination."
+  "Add whether the current user passes these checks of a run of each saved test: its `:can_query`, hydrated anew as
+  its model hydrates it, is true, its subject is not archived, and [[data-testing.fixture/runnable-inputs?]] accepts
+  its inputs. A row that was loaded without its `:inputs` column gets false. A run of a test that passes them can
+  still be refused for other reasons, such as an input that lacks a column the subject reads, a subject whose query
+  cannot be compiled for a test, or, on a Database with routing, a user whose routing names no destination."
   [model k saved-tests]
   (let [{:keys [subject-key]} (saved-test-spec model)
         queried               (t2/hydrate (map #(some-> % (dissoc :can_query)) saved-tests) :can_query)

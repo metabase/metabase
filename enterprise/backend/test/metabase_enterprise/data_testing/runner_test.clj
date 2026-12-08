@@ -286,7 +286,8 @@
                          {:type   :equals
                           :name   (str n " rows")
                           :format :sql
-                          :sql    (format "SELECT s.n + 100 AS id, 'abc' AS name FROM generate_series(1, %d) AS s(n)" n)})
+                          :sql    (format "SELECT s.n + 100 AS id, 'abc' AS name FROM generate_series(1, %d) AS s(n)"
+                                          n)})
               result   (run-test! schema table transform
                                   "SELECT s.n AS id, 'abc' AS name FROM generate_series(1, 30) AS s(n)"
                                   [(expected 30) (expected 150)])
