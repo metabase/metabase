@@ -16,7 +16,10 @@ export type ValueKind = "none" | "single" | "range" | "multi";
 
 export type FilterOperator = {
   operator: string;
+  /** Shown in the pill */
   displayName: string;
+  /** Shown in the operator list instead of displayName, e.g. "Before…" for "before" */
+  menuLabel?: string;
   symbol?: string;
   valueKind: ValueKind;
 };

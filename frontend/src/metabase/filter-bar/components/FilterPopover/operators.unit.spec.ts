@@ -89,3 +89,36 @@ describe("getOperatorSuggestions exact match", () => {
     expect(findExactOperator("is")).toBeNull();
   });
 });
+
+describe("operators with a menu label", () => {
+  const BEFORE: FilterOperator = {
+    operator: "before",
+    displayName: "before",
+    menuLabel: "Before…",
+    valueKind: "single",
+  };
+  const TODAY: FilterOperator = {
+    operator: "today",
+    displayName: "is today",
+    menuLabel: "Today",
+    valueKind: "none",
+  };
+
+  it("lists the menu label instead of the display name", () => {
+    const labels = getOperatorSuggestions([[BEFORE, TODAY]], "")
+      .groups.flatMap(({ rows }) => rows)
+      .map((row) => (row.type === "item" ? row.label : undefined));
+    expect(labels).toEqual(["Before…", "Today"]);
+  });
+
+  it("finds operators by menu label and by display name", () => {
+    expect(findOperators([BEFORE, TODAY], "tod")).toEqual([TODAY]);
+    expect(findOperators([BEFORE, TODAY], "is to")).toEqual([TODAY]);
+  });
+
+  it("picks an operator typed as its display name", () => {
+    expect(
+      getOperatorSuggestions([[BEFORE, TODAY]], "before").exact?.operator,
+    ).toBe(BEFORE);
+  });
+});
