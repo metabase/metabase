@@ -37,7 +37,7 @@ import {
   waitForCompletions,
   waitForHelpTextExample,
   waitForValidationDebounce,
-} from "./setup.unit";
+} from "./setup";
 
 function queryHelpTextHeader() {
   return screen.queryByTestId("expression-helper-popover-structure");

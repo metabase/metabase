@@ -43,7 +43,7 @@ import {
   waitForCompletions,
   waitForHelpTextExample,
   waitForValidationDebounce,
-} from "./setup.unit";
+} from "./setup";
 
 function createOrdersQuery() {
   return Lib.createTestQuery(SAMPLE_PROVIDER, {
