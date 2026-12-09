@@ -28,6 +28,21 @@
 
 (set! *warn-on-reflection* true)
 
+(def ^:private reset-busy-error-code "search-index-busy")
+
+(defn- +re-init-conflict-spec [handler]
+  (open-api/handler-with-open-api-spec
+   handler
+   (fn [prefix]
+     (assoc-in (open-api/open-api-spec handler prefix)
+               [:paths (str prefix "/re-init") :post :responses "409"]
+               {:description "A search index rebuild is already running. Retry the reset after it finishes."
+                :content     {"application/json"
+                              {:schema {:type       :object
+                                        :required   ["error-code" "message"]
+                                        :properties {"error-code" {:type :string, :const reset-busy-error-code}
+                                                     "message"    {:type :string}}}}}}))))
+
 ;; Renamed from metabase.SEARCH_ENGINE so long-lived cookies written before engine validation existed stay inert.
 (def ^:private engine-cookie-name "metabase.SEARCH_ENGINE_OVERRIDE")
 
@@ -130,7 +145,7 @@
       {:message (search/init-index! {:force-reset? true})}
       (catch clojure.lang.ExceptionInfo e
         (if (= ::search/index-busy (:type (ex-data e)))
-          (throw (ex-info (ex-message e) {:error-code "search-index-busy", :status-code 409} e))
+          (throw (ex-info (ex-message e) {:error-code reset-busy-error-code, :status-code 409} e))
           (throw e))))
     (throw (ex-info "Search index is not supported for this installation." {:status-code 501}))))
 
@@ -413,4 +428,4 @@
 
 (def ^{:arglists '([request respond raise])} routes
   "`/api/search` routes."
-  (api.macros/ns-handler *ns* +engine-cookie))
+  (+re-init-conflict-spec (api.macros/ns-handler *ns* +engine-cookie)))
