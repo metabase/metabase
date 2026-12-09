@@ -57,6 +57,8 @@ describe("notebookAllowsStep", () => {
     });
     expect(Lib.notebookAllowsStep(query, 2, "filters")).toBe(false);
     expect(Lib.notebookAllowsStep(query, -1, "aggregation")).toBe(false);
+    expect(Lib.notebookAllowsStep(query, 2, "limit")).toBe(true);
+    expect(Lib.notebookAllowsStep(query, 0, "filters")).toBe(true);
   });
 
   it("applies summary restrictions with negative stage indexes", () => {
