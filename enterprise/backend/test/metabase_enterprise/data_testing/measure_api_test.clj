@@ -355,7 +355,11 @@
 
 (def ^:private can-run-flags (partial data-testing.test-util/can-run-flags :measure))
 
-(deftest can-run-follows-the-run-endpoint-permission-checks-test
+(defn- view-data-and
+  [create-queries]
+  {:perms/view-data :unrestricted :perms/create-queries create-queries})
+
+(deftest can-run-is-false-for-a-user-who-may-not-write-native-queries-test
   (mt/test-driver :postgres
     (mt/with-premium-features data-testing.test-util/data-analyst-features
       (perms.tu/with-no-data-perms-for-all-users!
@@ -364,59 +368,53 @@
                        :model/MeasureTest _                (body measure-id)]
           (mt/with-model-cleanup [:model/DataTestRun]
             (mt/with-data-analyst-role! (mt/user->id :lucky)
-              (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id)
-                {:perms/view-data      :unrestricted
-                 :perms/create-queries :query-builder-and-native}
+              (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) (view-data-and :query-builder-and-native)
                 (testing "a user who may read the measure and write native queries: true, and the run is accepted"
                   (is (= {:get true :list true} (can-run-flags :lucky measure-id test-id)))
                   (is (= [true true] (map :can_run (mt/user-http-request :lucky :get 200 "ee/measure-test"
                                                                          :measure-id measure-id))))
                   (mt/user-http-request :lucky :post 200 (str "ee/measure-test/" test-id "/run"))))
-              (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id)
-                {:perms/view-data      :unrestricted
-                 :perms/create-queries :query-builder}
-                (testing (str "a user who may not write native queries on the measure's database: false, "
-                              "and the run is refused")
+              (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) (view-data-and :query-builder)
+                (testing "a user who may not write native queries on the database: false, and the run is refused"
                   (is (= {:get false :list false} (can-run-flags :lucky measure-id test-id)))
                   (mt/user-http-request :lucky :post 403 (str "ee/measure-test/" test-id "/run")))))))))))
 
 (defn- fixture-body
-  [measure-id fixture-eid]
+  [measure-id fixture-entity-id]
   (assoc (body measure-id)
-         :inputs [{:table {:schema "public" :name "people"} :format "fixture" :fixture_id fixture-eid}]))
+         :inputs [{:table {:schema "public" :name "people"} :format "fixture" :fixture_id fixture-entity-id}]))
 
 (defn- people-fixture
   [fixture-name]
   (let [{:keys [columns rows]} (first data-testing.test-util/google-measure-inputs)]
     {:name fixture-name :columns columns :fixture_rows rows}))
 
+(defn- listed-can-run-and-statements
+  [measure-id]
+  (t2/with-call-count [call-count]
+    (let [listed (mt/user-http-request :crowberto :get 200 "ee/measure-test" :measure-id measure-id)]
+      {:can-run (map :can_run listed) :statements (call-count)})))
+
 (deftest list-endpoint-statements-do-not-grow-with-the-tests-of-a-measure-test
   (mt/test-driver :postgres
     (mt/with-premium-features #{:transforms-testing}
-      (mt/with-temp [:model/Measure     {one-test-measure-id :id}    (data-testing.test-util/from-google-measure)
-                     :model/Measure     {three-tests-measure-id :id} (data-testing.test-util/from-google-measure)
-                     :model/TestFixture {eid-1 :entity_id}           (people-fixture "people 1")
-                     :model/TestFixture {eid-2 :entity_id}           (people-fixture "people 2")
-                     :model/TestFixture {eid-3 :entity_id}           (people-fixture "people 3")
-                     :model/MeasureTest _                            (fixture-body one-test-measure-id eid-1)
-                     :model/MeasureTest _                            (fixture-body three-tests-measure-id eid-1)
-                     :model/MeasureTest _                            (fixture-body three-tests-measure-id eid-2)
-                     :model/MeasureTest _                            (fixture-body three-tests-measure-id eid-3)]
-        (let [calls (fn [measure-id]
-                      (t2/with-call-count [call-count]
-                        (let [listed (mt/user-http-request :crowberto :get 200 "ee/measure-test"
-                                                           :measure-id measure-id)]
-                          {:can-run (map :can_run listed)
-                           :calls   (call-count)})))]
-          (calls one-test-measure-id)
-          (let [one   (calls one-test-measure-id)
-                three (calls three-tests-measure-id)]
-            (testing "premise: the lists hold one and three tests, each naming a fixture and each with can_run"
-              (is (= [true] (:can-run one)))
-              (is (= [true true true] (:can-run three))))
-            (testing (str "GET /api/ee/measure-test of a measure with three tests sends as many statements as of a "
-                          "measure with one")
-              (is (= (:calls one) (:calls three))))))))))
+      (mt/with-temp [:model/Measure     {one-test-id :id}       (data-testing.test-util/from-google-measure)
+                     :model/Measure     {three-tests-id :id}    (data-testing.test-util/from-google-measure)
+                     :model/TestFixture {entity-id-1 :entity_id} (people-fixture "people 1")
+                     :model/TestFixture {entity-id-2 :entity_id} (people-fixture "people 2")
+                     :model/TestFixture {entity-id-3 :entity_id} (people-fixture "people 3")
+                     :model/MeasureTest _                       (fixture-body one-test-id entity-id-1)
+                     :model/MeasureTest _                       (fixture-body three-tests-id entity-id-1)
+                     :model/MeasureTest _                       (fixture-body three-tests-id entity-id-2)
+                     :model/MeasureTest _                       (fixture-body three-tests-id entity-id-3)]
+        (listed-can-run-and-statements one-test-id)
+        (let [one   (listed-can-run-and-statements one-test-id)
+              three (listed-can-run-and-statements three-tests-id)]
+          (testing "premise: the lists hold one and three tests, each naming a fixture and each with can_run"
+            (is (= [true] (:can-run one)))
+            (is (= [true true true] (:can-run three))))
+          (testing "the list of a measure with three tests takes as many statements as of a measure with one"
+            (is (= (:statements one) (:statements three)))))))))
 
 (deftest can-run-is-false-for-a-test-of-an-archived-measure-test
   (mt/test-driver :postgres
@@ -438,11 +436,12 @@
 (deftest can-run-is-false-for-a-test-whose-fixture-is-missing-test
   (mt/test-driver :postgres
     (mt/with-premium-features #{:transforms-testing}
-      (mt/with-temp [:model/Measure     {measure-id :id}                        (data-testing.test-util/from-google-measure)
-                     :model/TestFixture {kept-eid :entity_id}                   (people-fixture "kept people")
-                     :model/TestFixture {removed-id :id removed-eid :entity_id} (people-fixture "removed people")
-                     :model/MeasureTest {kept-test-id :id}                      (fixture-body measure-id kept-eid)
-                     :model/MeasureTest {removed-test-id :id}                   (fixture-body measure-id removed-eid)]
+      (mt/with-temp [:model/Measure     {measure-id :id}             (data-testing.test-util/from-google-measure)
+                     :model/TestFixture {kept-entity-id :entity_id}  (people-fixture "kept people")
+                     :model/TestFixture {removed-id        :id
+                                         removed-entity-id :entity_id} (people-fixture "removed people")
+                     :model/MeasureTest {kept-test-id :id}           (fixture-body measure-id kept-entity-id)
+                     :model/MeasureTest {removed-test-id :id}        (fixture-body measure-id removed-entity-id)]
         (t2/delete! :model/TestFixture :id removed-id)
         (mt/with-model-cleanup [:model/DataTestRun]
           (testing "control: a test whose fixture exists: true, and the run is accepted"
