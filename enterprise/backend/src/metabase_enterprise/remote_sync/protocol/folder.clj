@@ -8,6 +8,7 @@
    [clojure.core.memoize :as memoize]
    [clojure.string :as str]
    [metabase-enterprise.remote-sync.protocol :as protocol]
+   [metabase.global-system.system :as system]
    [metabase.serialization.core :as serialization]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]])
@@ -71,10 +72,16 @@
   again and keep its size and modification time."
   2000)
 
-(def ^:private kept-blob-id
-  "The blob id of `file`, kept for up to an hour by the path, `size` and `mtime` of `file`."
+(defn- blob-id-cache
+  "A function of a file, its size and its modification time that returns the file's blob id, kept for up to an hour by
+  the three."
+  []
   (memoize/ttl (fn [^Path file _size _mtime] (serialization/blob-id (read-file file)))
                :ttl/threshold (u/hours->ms 1)))
+
+(def ^:private kept-blob-ids
+  "The handle of the global system's blob-id cache, made by [[blob-id-cache]]."
+  (system/mutable-component-handle ::kept-blob-ids blob-id-cache))
 
 (defn- blob-id
   "The blob id of `file`: the kept one while its size and modification time don't change, unless it was modified less
@@ -84,7 +91,7 @@
         mtime      (.toMillis (.lastModifiedTime attributes))]
     (if (< (u/now-epoch-ms) (+ mtime racy-ms))
       (serialization/blob-id (read-file file))
-      (kept-blob-id file (.size attributes) mtime))))
+      (@kept-blob-ids file (.size attributes) mtime))))
 
 (defn- current-ids
   "The blob id of each file of the folder `root`, by path in path order."
@@ -136,14 +143,15 @@
       {}
       (let [paths (into {} (map (fn [[path id]] [id path])) (current-ids root))]
         (into {}
-              (map (fn [id]
-                     (let [content (when-let [^String path (get paths id)]
-                                     (read-file (.resolve root path)))]
-                       (if (and content (= id (serialization/blob-id content)))
-                         [id content]
-                         (do (memoize/memo-clear! kept-blob-id)
-                             (throw (changed-error)))))))
-              (distinct ids)))))
+              (comp (distinct)
+                    (map (fn [id]
+                           (let [content (when-let [^String path (get paths id)]
+                                           (read-file (.resolve root path)))]
+                             (if (and content (= id (serialization/blob-id content)))
+                               [id content]
+                               (do (memoize/memo-clear! @kept-blob-ids)
+                                   (throw (changed-error))))))))
+              ids))))
 
   (fetch! [_]
     nil)
