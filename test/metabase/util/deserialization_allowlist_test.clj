@@ -31,6 +31,15 @@
                         (references [_] 0)
                         (streamBytes [_] 0))))
 
+(deftest missing-array-component-class-test
+  (testing "An array follows the allow-list entry for its component class"
+    (let [classify (fn [e] (#'dal/refuse-missing-class e dal/clojure-data-prefixes))]
+      (doseq [class-name ["[Ljava.lang.FutureType;" "[[Ljava.lang.FutureType;"]]
+        (let [missing-class (ClassNotFoundException. class-name)]
+          (is (identical? missing-class (classify missing-class)))))
+      (let [missing-class (ClassNotFoundException. "[[Lexample.FutureType;")]
+        (is (= "example.FutureType" (dal/refused-class-name (classify missing-class))))))))
+
 (deftest clojure-data-round-trips-test
   (testing "the Clojure-data allow-list permits the EDN value space and nothing else"
     (let [f (dal/allow-list-filter dal/clojure-data-prefixes)]
