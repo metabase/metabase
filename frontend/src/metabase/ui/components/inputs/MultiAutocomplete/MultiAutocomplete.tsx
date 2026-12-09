@@ -4,8 +4,8 @@ import {
   type ComboboxItem,
   type ComboboxLikeProps,
   type ComboboxLikeRenderOptionInput,
-  type ComboboxParsedItem,
   type ComboboxParsedItemGroup,
+  type ComboboxStringGroupData,
   OptionsDropdown,
   type OptionsFilter,
   Pill,
@@ -28,10 +28,13 @@ import { Icon } from "../../icons";
 import S from "./MultiAutocomplete.module.css";
 import { useMultiAutocomplete } from "./use-multi-autocomplete";
 
-// Mantine's guard narrows to Primitive values; ours are strings, and its runtime check is the same
+type StringGroup = ComboboxParsedItemGroup<string> & { group: string };
+type StringParsedItem = ComboboxItem | StringGroup;
+
+// Mantine's guard is typed for Primitive values and ReactNode labels; its runtime check is the same
 const isOptionsGroup = isMantineOptionsGroup as (
-  item: ComboboxParsedItem<string>,
-) => item is ComboboxParsedItemGroup<string>;
+  item: StringParsedItem,
+) => item is StringGroup;
 
 export type MultiAutocompleteRenderValueProps = {
   value: string;
@@ -42,7 +45,8 @@ export type MultiAutocompleteRenderOptionProps =
 
 export type MultiAutocompleteProps = BoxProps &
   __InputWrapperProps &
-  ComboboxLikeProps & {
+  Omit<ComboboxLikeProps, "data"> & {
+    data?: ComboboxStringGroupData;
     value: string[];
     placeholder?: string;
     autoFocus?: boolean;
@@ -107,7 +111,10 @@ export function MultiAutocomplete({
   ...otherProps
 }: MultiAutocompleteProps) {
   const sortedData = useMemo(() => {
-    const parsedData = getParsedComboboxData<string>(data);
+    // `data` is ComboboxStringGroupData, so parsed group labels are strings
+    const parsedData = getParsedComboboxData<string>(
+      data,
+    ) as StringParsedItem[];
     if (!sortComparator) {
       return parsedData;
     }
@@ -127,9 +134,7 @@ export function MultiAutocomplete({
       .sort((a, b) => {
         const aValue = isOptionsGroup(a) ? a.group : a.value;
         const bValue = isOptionsGroup(b) ? b.group : b.value;
-        return typeof aValue === "string" && typeof bValue === "string"
-          ? sortComparator(aValue, bValue)
-          : 0;
+        return sortComparator(aValue, bValue);
       });
   }, [data, sortComparator]);
 

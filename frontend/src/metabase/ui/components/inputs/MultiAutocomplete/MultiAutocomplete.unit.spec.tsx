@@ -29,7 +29,7 @@ const REMAPPED_DATA: ComboboxItem[] = [
   { value: "4", label: "Four" },
 ];
 
-const GROUPED_DATA: ComboboxItemGroup<string>[] = [
+const GROUPED_DATA: ComboboxItemGroup<string, string>[] = [
   { group: "A", items: ["A1", "A2"] },
   { group: "B", items: ["B1", "B2"] },
 ];
