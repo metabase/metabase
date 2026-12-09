@@ -1,7 +1,8 @@
 import { getIsContentVerificationEnabled } from "metabase/common/moderation/selectors";
-import type { ModelFilterSettings } from "metabase/plugins";
 import type { State } from "metabase/redux/store";
 import { getSetting } from "metabase/settings";
+
+import type { ModelFilterSettings } from "./types";
 
 export const VERIFIED_MODELS_SETTING_KEY = "browse-filter-only-verified-models";
 

@@ -1,7 +1,8 @@
 import { getIsContentVerificationEnabled } from "metabase/common/moderation/selectors";
-import type { MetricFilterSettings } from "metabase/plugins";
 import type { State } from "metabase/redux/store";
 import { getSetting } from "metabase/settings";
+
+import type { MetricFilterSettings } from "./types";
 
 export const VERIFIED_METRICS_SETTING_KEY =
   "browse-filter-only-verified-metrics";
