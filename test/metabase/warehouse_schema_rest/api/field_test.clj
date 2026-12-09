@@ -1179,6 +1179,11 @@
               (is (= "Display values can only be changed in the default worktree."
                      (mt/user-http-request :crowberto :post 400 (format "field/%d/values" field-id) opts
                                            {:values [[1 "one"] [2 "two"]]})))
+              (is (not (t2/exists? :model/FieldValues :field_id field-id :type :full))))
+            (testing "so are values without display values, since every worktree reads them"
+              (is (= "Display values can only be changed in the default worktree."
+                     (mt/user-http-request :crowberto :post 400 (format "field/%d/values" field-id) opts
+                                           {:values [[1] [2]]})))
               (is (not (t2/exists? :model/FieldValues :field_id field-id :type :full))))))))))
 
 (deftest scans-of-a-field-in-a-worktree-test

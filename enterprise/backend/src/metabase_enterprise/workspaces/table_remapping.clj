@@ -50,6 +50,7 @@
    [metabase-enterprise.workspaces.db :as ws.db]
    [metabase-enterprise.workspaces.models.table-remapping]
    [metabase-enterprise.workspaces.remapping.core :as ws.remapping]
+   [metabase.app-db.core :as app-db]
    [metabase.driver :as driver]
    [metabase.driver.connection :as driver.conn]
    [metabase.premium-features.core :refer [defenterprise]]
@@ -58,7 +59,9 @@
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
-   [metabase.util.malli.registry :as mr]))
+   [metabase.util.malli.registry :as mr]
+   [metabase.warehouse-schema.models.table-workspace-copy :as table-workspace-copy]
+   [metabase.workspaces.core :as workspaces]))
 
 (set! *warn-on-reflection* true)
 
@@ -362,6 +365,41 @@
   :feature :none
   [db-id]
   (table-remapper db-id))
+
+;;; The physical table of a Table follows the remappings, not the copy records: a run writes the remapping first, and a
+;;; run that fails to describe its copy leaves no record. So the remappings decide whether FieldValues belong to the
+;;; worktree, and the ids of the records tell one state of the copies from the next.
+
+(defn- own-workspace?
+  "Whether the remote sync worktree this thread works in is not the default one and has a workspace of its own for the
+  Database with `database-id`, so that its remappings are no other worktree's."
+  [database-id]
+  (and (app-db/non-default-worktree?)
+       (= (app-db/worktree-id) (workspaces/workspace-worktree-id database-id))))
+
+(defn- worktree-copies-hash-input [copy-ids]
+  {:worktree-id (app-db/worktree-id), :table-copy-ids (set copy-ids)})
+
+(defenterprise hash-inputs-for-worktree-copies
+  "Enterprise impl. Ungated on premium features like [[workspace-remap-schema+name]]: the worktree reads its copies
+  whatever the token says."
+  :feature :none
+  [database-id table-ids]
+  (if-not (and (seq table-ids) (own-workspace? database-id))
+    {}
+    (let [remap (table-remapper database-id)]
+      (into {}
+            (for [{:keys [id copy_id] :as table} (table-workspace-copy/tables-with-copy-ids (vec table-ids))
+                  :when (remap (select-keys table [:schema :name]))]
+              [id (worktree-copies-hash-input (when copy_id [copy_id]))])))))
+
+(defenterprise hash-input-for-worktree-copies-in-database
+  "Enterprise impl. Ungated like [[hash-inputs-for-worktree-copies]]."
+  :feature :none
+  [database-id]
+  (when (and (own-workspace? database-id)
+             (seq (ws.remapping/remappings-for-db database-id)))
+    (worktree-copies-hash-input (table-workspace-copy/copy-ids-of-database database-id))))
 
 (defn all-mappings-for-db
   "Return all remappings for a given database as a map of `from-spec` to `to-spec`,

@@ -775,8 +775,8 @@
   (app-db/select-batched #(t2/select [:model/FieldValues :id :field_id] :field_id [:in %]) field-ids))
 
 (mu/defn expired-field-values-ids-of-database :- [:sequential ms/PositiveInt]
-  "The ids of the FieldValues of `types` of the active, normal-visibility Fields of the synced Tables of the Database
-  with `database-id` created more than `max-age-days` days ago."
+  "The ids of the FieldValues of `types` of the Fields of the Database with `database-id` created more than
+  `max-age-days` days ago."
   [database-id  :- ::lib.schema.id/database
    types        :- [:set :keyword]
    max-age-days :- :int]
@@ -791,11 +791,7 @@
                                      :join   [[(t2/table-name :model/Table) :t] [:= :t.id :f.table_id]]
                                      :where  [:and
                                               [:= :f.id (u/qualified-key (t2/table-name :model/FieldValues) :field_id)]
-                                              [:= :f.active true]
-                                              [:= :f.visibility_type "normal"]
-                                              [:= :t.db_id database-id]
-                                              [:= :t.active true]
-                                              [:not= :t.data_layer "hidden"]]}]]})))
+                                              [:= :t.db_id database-id]]}]]})))
 
 ;;; ------------------------------------------------- ::warehouse-schema.schema/table -------------------------------------------------
 
@@ -1152,6 +1148,31 @@
   "Insert the Field copy records `rows` in the remote sync worktree this thread works in."
   [rows :- [:sequential :map]]
   (run! #(t2/insert! :model/FieldWorkspaceCopy %) (partition-all app-db/create-partition-size rows)))
+
+(mu/defn table-workspace-copies :- [:sequential [:map
+                                                 [:id      ::lib.schema.id/table]
+                                                 [:schema  [:maybe :string]]
+                                                 [:name    :string]
+                                                 [:copy_id [:maybe pos-int?]]]]
+  "The id, schema and name of each of the Tables with `table-ids`, with the id of its copy record in the remote sync
+  worktree this thread works in, or nil."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (app-db/select-batched #(t2/query {:select    [:t.id :t.schema :t.name [:copy.id :copy_id]]
+                                     :from      [[(t2/table-name :model/Table) :t]]
+                                     :left-join [[(t2/table-name :model/TableWorkspaceCopy) :copy] [:= :copy.table_id :t.id]]
+                                     :where     [:in :t.id %]})
+                         table-ids))
+
+(mu/defn table-workspace-copy-ids-of-database :- [:set pos-int?]
+  "The ids of the copy records, in the remote sync worktree this thread works in, of the Tables of the Database with
+  `database-id`."
+  [database-id :- ::lib.schema.id/database]
+  (into #{}
+        (map :id)
+        (t2/query {:select [:copy.id]
+                   :from   [[(t2/table-name :model/TableWorkspaceCopy) :copy]]
+                   :join   [[(t2/table-name :model/Table) :t] [:= :t.id :copy.table_id]]
+                   :where  [:= :t.db_id database-id]})))
 
 (defn- tables-of-databases-query
   "The ids of the Tables of the Databases with `database-ids`, as a subquery."

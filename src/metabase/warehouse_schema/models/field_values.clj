@@ -125,6 +125,11 @@
     (throw (ex-info (tru "If remapped values are specified, they must be specified for all field values")
                     {:status-code 400}))))
 
+(defn- check-display-values-in-default-worktree
+  "Throws a 400 in a remote sync worktree other than the default one: every worktree reads the same display values."
+  []
+  (mdb/check-default-worktree (tru "Display values can only be changed in the default worktree.")))
+
 (defn- assert-valid-type-hash-combo
   "Ensure that type is present, valid, and that a hash_key is provided iff this is an advanced field type."
   [{:keys [type hash_key] :as _field-values}]
@@ -155,16 +160,17 @@
 
 (t2/define-before-insert :model/FieldValues
   [field-values]
-  (when (seq (:human_readable_values field-values))
-    (mdb/check-default-worktree (tru "Display values can only be changed in the default worktree.")))
   (u/prog1 (update field-values :type #(keyword (or % :full)))
-    (assert-valid-type-hash-combo <>)))
+    (assert-valid-type-hash-combo <>)
+    ;; advanced FieldValues repeat the display values of the full ones, which is no change of them
+    (when (and (= :full (:type <>)) (seq (:human_readable_values field-values)))
+      (check-display-values-in-default-worktree))))
 
 (t2/define-before-update :model/FieldValues
   [field-values]
   (let [changes (t2/changes field-values)]
     (when (contains? changes :human_readable_values)
-      (mdb/check-default-worktree (tru "Display values can only be changed in the default worktree.")))
+      (check-display-values-in-default-worktree))
     (u/prog1 (update field-values :type #(keyword (or % :full)))
       (assert-no-identity-changes (:id field-values) changes)
       (when (some #(contains? changes %) [:values :human_readable_values])
@@ -356,6 +362,21 @@
 (defenterprise hash-input-for-database-routing
   "Returns a hash input that will be used for fields of the Database with `_database-id` subject to database routing."
   metabase-enterprise.database-routing.models
+  [_database-id]
+  nil)
+
+(defenterprise hash-inputs-for-worktree-copies
+  "Hash inputs for the fieldvalues of the Fields of the Tables with `_table-ids`, of the Database with `_database-id`,
+  by Table id, for the Tables that the remote sync worktree this thread works in reads its own copy of. The input
+  names the worktree and the copy, so it changes when a transform run writes the copy again."
+  metabase-enterprise.workspaces.table-remapping
+  [_database-id _table-ids]
+  {})
+
+(defenterprise hash-input-for-worktree-copies-in-database
+  "Returns a hash input for fieldvalues whose query can read any Table of the Database with `_database-id`, such as
+  those of linked filters, when the remote sync worktree this thread works in reads its own copy of some of them."
+  metabase-enterprise.workspaces.table-remapping
   [_database-id]
   nil)
 
@@ -778,8 +799,8 @@
       (update-vals #(mapv :id %))))
 
 (mu/defn expired-advanced-ids-of-database :- [:sequential ms/PositiveInt]
-  "The ids of the advanced FieldValues older than [[advanced-field-values-max-age]] of the active, normal-visibility
-  Fields of the synced Tables of the Database with `database-id`."
+  "The ids of the advanced FieldValues older than [[advanced-field-values-max-age]] of the Fields of the Database with
+  `database-id`, inactive ones too: a Field that only a remote sync worktree's copy of a Table has is inactive."
   [database-id :- ::lib.schema.id/database]
   (warehouse-schema.db/expired-field-values-ids-of-database database-id
                                                             advanced-field-values-types
@@ -898,10 +919,12 @@
 
 (mu/defn update-or-create-full-field-values! :- :int
   "Set the values and human-readable values of the full FieldValues of the Field with `field-id`, creating it when it
-  has none, and return its id; new values delete the advanced FieldValues of the Field."
+  has none, and return its id; new values delete the advanced FieldValues of the Field. Throws a 400 in a remote sync
+  worktree other than the default one."
   [field-id              :- ::lib.schema.id/field
    values                :- [:maybe ms/FieldValues]
    human-readable-values :- [:maybe ms/FieldValues]]
+  (check-display-values-in-default-worktree)
   (t2/with-transaction [_conn]
     (let [changes                   {:values                values
                                      :human_readable_values human-readable-values}

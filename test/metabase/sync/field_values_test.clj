@@ -191,6 +191,29 @@
       (testing "The valid Advanced FieldValues and full Fieldvalues(both old and new) should not be deleted"
         (is (t2/exists? :model/FieldValues :id [:in [valid-sandbox-id valid-linked-filter-id new-full-id old-full-id]]))))))
 
+(deftest expired-advanced-field-values-of-inactive-fields-test
+  (testing "expired advanced FieldValues are deleted whatever the state of their Field and Table, since no one reads them"
+    (mt/with-temp [:model/Database db             {:engine :h2}
+                   :model/Table    active-table   {:db_id (u/the-id db) :active true}
+                   :model/Table    inactive-table {:db_id (u/the-id db) :active false}
+                   :model/Table    hidden-table   {:db_id (u/the-id db) :active true :data_layer :hidden}
+                   :model/Field    inactive-field {:table_id (u/the-id active-table) :active false}
+                   :model/Field    detail-field   {:table_id (u/the-id active-table) :visibility_type :details-only}
+                   :model/Field    field-1        {:table_id (u/the-id inactive-table)}
+                   :model/Field    field-2        {:table_id (u/the-id hidden-table)}]
+      (let [field-ids  (map u/the-id [inactive-field detail-field field-1 field-2])
+            expired    (t/minus (t/offset-date-time) (t/plus field-values/advanced-field-values-max-age (t/days 1)))
+            insert-at! (fn [created-at hash-key]
+                         (t2/insert! (t2/table-name :model/FieldValues)
+                                     (for [field-id field-ids]
+                                       {:field_id field-id :type "advanced" :hash_key hash-key
+                                        :created_at created-at :updated_at created-at})))]
+        (insert-at! expired "expired")
+        (insert-at! (t/offset-date-time) "valid")
+        (is (= {:deleted 4} (#'sync.field-values/delete-expired-advanced-field-values-for-database!
+                             (driver.u/lib-database (u/the-id db)))))
+        (is (= #{"valid"} (t2/select-fn-set :hash_key :model/FieldValues :field_id [:in field-ids])))))))
+
 (deftest auto-list-with-cardinality-threshold-test
   ;; A Field with 50 values should get marked as `auto-list` on initial sync, because it should be 'list', but was
   ;; marked automatically, as opposed to explicitly (`list`)

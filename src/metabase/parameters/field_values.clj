@@ -47,13 +47,24 @@
   (merge (field-values/hash-input-for-impersonation database-id)
          (field-values/hash-input-for-database-routing database-id)))
 
+(defn- worktree-copies-hash-input
+  "The part of the [[hash-input-for-field-values]] of `field`, in the Database with `database-id`, that names the copies
+  that the query for its values can read in the remote sync worktree this thread works in. The query reads the Table of
+  `field`, and with `constraints` also the Tables of those and the ones that join them."
+  [{:keys [table_id] :as _field} database-id constraints]
+  (if (and table_id (empty? constraints))
+    (get (field-values/hash-inputs-for-worktree-copies database-id [table_id]) table_id)
+    (field-values/hash-input-for-worktree-copies-in-database database-id)))
+
 (defn- hash-input-in-database
-  "The [[hash-input-for-field-values]] of `field`, `database-input` being the [[database-hash-input]] of its Database."
-  [field database-input constraints extra]
+  "The [[hash-input-for-field-values]] of `field`, `database-input` being the [[database-hash-input]] of its Database and
+  `copies-input` its [[worktree-copies-hash-input]]."
+  [field database-input copies-input constraints extra]
   (let [hash-input (merge
                     {:field-id (u/the-id field)}
                     (field-values/hash-input-for-sandbox field)
                     database-input
+                    copies-input
                     (field-values/hash-input-for-linked-filters field constraints)
                     (when (seq extra) {:extra extra}))]
     (when (every? some? (vals hash-input))
@@ -70,6 +81,7 @@
     - impersonation context.
     - linked-filter constraints (optionally provided).
     - database routing context.
+    - the remote sync worktree and its copies of the tables, when the values come from a copy.
     - `extra`, if any — a caller-supplied map whose entries affect query shape but aren't part of
       constraints (e.g. chain-filter's `:via-path`/`:fk-pairs` hints from the card's joins).
 
@@ -79,10 +91,12 @@
   be keyed, because its premium feature is unavailable or it can't be resolved. No cached FieldValues may be served to
   or created for such a user."
   [field & [constraints extra]]
-  (hash-input-in-database field
-                          (database-hash-input (field/field-id->database-id (u/the-id field)))
-                          constraints
-                          extra))
+  (let [database-id (field/field-id->database-id (u/the-id field))]
+    (hash-input-in-database field
+                            (database-hash-input database-id)
+                            (worktree-copies-hash-input field database-id constraints)
+                            constraints
+                            extra)))
 
 (defn- hash-inputs-by-table
   "A function from each of `fields` to its [[hash-input-for-field-values]], computed once per Table and its Database
@@ -98,11 +112,16 @@
         table-id->database-id (merge hydrated (parameters.db/table-database-ids missing))
         database-id->input    (into {} (map (juxt identity database-hash-input))
                                     (set (vals table-id->database-id)))
+        table-id->copies      (into {}
+                                    (mapcat (fn [[database-id table-ids]]
+                                              (field-values/hash-inputs-for-worktree-copies database-id table-ids)))
+                                    (u/group-by val key table-id->database-id))
         table-id->hash-input  (into {}
                                     (map (fn [[table-id table-fields]]
                                            [table-id (hash-input-in-database
                                                       (first table-fields)
                                                       (database-id->input (table-id->database-id table-id))
+                                                      (table-id->copies table-id)
                                                       nil
                                                       nil)]))
                                     table-id->fields)]

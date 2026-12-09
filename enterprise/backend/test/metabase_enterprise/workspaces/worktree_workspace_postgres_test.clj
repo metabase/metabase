@@ -5,6 +5,7 @@
    [clojure.java.jdbc :as jdbc]
    [clojure.test :refer [deftest is testing use-fixtures]]
    [metabase-enterprise.workspaces.core :as ws]
+   [metabase-enterprise.workspaces.worktree-test-util :as ws.worktree.tu]
    [metabase.app-db.core :as mdb]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.lib.core :as lib]
@@ -175,7 +176,11 @@
                   (is (= {"v" :type/Text "main_col" :type/Integer} (active-columns mdb/default-worktree-id table-id)))
                   (is (= {"v" :type/Text "extra_col" :type/Integer} (active-columns a-id table-id))))
                 (testing "a second run in the worktree with a changed column replaces its records"
-                  (is (= table-id (:target_table_id (run! a-id "SELECT 'a2' AS v, 'x' AS other_col"))))
+                  (ws.worktree.tu/do-with-unexpected-shared-writes
+                   (fn [unexpected-writes]
+                     (is (= table-id (:target_table_id (run! a-id "SELECT 'a2' AS v, 'x' AS other_col"))))
+                     (testing "and the run changes no app DB row that another worktree reads"
+                       (is (= #{} (unexpected-writes))))))
                   (is (= {"v" :type/Text "other_col" :type/Text} (active-columns a-id table-id)))
                   (is (= {"v" :type/Text "main_col" :type/Integer} (active-columns mdb/default-worktree-id table-id)))))
               (finally

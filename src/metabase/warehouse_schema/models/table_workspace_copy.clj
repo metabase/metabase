@@ -30,6 +30,22 @@
   (derive :hook/worktree-id)
   (derive :hook/timestamped?))
 
+;;; ----------------------------------------------------- Reads ------------------------------------------------------
+
+;; [[replace-table-copy!]] inserts a new record for each run, so the id of a record names one state of the copy.
+
+(mu/defn tables-with-copy-ids
+  "The `:id`, `:schema` and `:name` of each of the Tables with `table-ids`, with the id of its copy record in the remote
+  sync worktree this thread works in as `:copy_id`, or nil."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (warehouse-schema.db/table-workspace-copies table-ids))
+
+(mu/defn copy-ids-of-database :- [:set pos-int?]
+  "The ids of the copy records, in the remote sync worktree this thread works in, of the Tables of the Database with
+  `database-id`."
+  [database-id :- ::lib.schema.id/database]
+  (warehouse-schema.db/table-workspace-copy-ids-of-database database-id))
+
 ;;; ---------------------------------------------------- Writes ------------------------------------------------------
 
 (defn- check-non-default-worktree
