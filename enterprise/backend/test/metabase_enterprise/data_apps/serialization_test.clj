@@ -32,7 +32,8 @@
                            (ee.serialization/file-writer dir)))
 
 (defn- import! [dir]
-  (ee.serialization/load-metabase! (ee.serialization/ingest-yaml dir)))
+  ;; A search reindex runs on a `future` that shares the test's `with-temp` connection and outlives it.
+  (ee.serialization/load-metabase! (ee.serialization/ingest-yaml dir) :reindex? false))
 
 (defn- bundle-text [app]
   (String. ^bytes (t2/select-one-fn :bundle [:model/DataApp :bundle] :id (:id app)) "UTF-8"))

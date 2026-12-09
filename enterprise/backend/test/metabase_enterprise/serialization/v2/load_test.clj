@@ -2509,7 +2509,8 @@
             (mt/with-temp [:model/Dimension d2 {:name     "Absolutely Other Dimension"
                                                 :field_id (mt/id :venues :price)
                                                 :type     "internal"}]
-              (serdes.load/load-metabase! (ts/ingestion-in-memory ser))
+              ;; A search reindex runs on a `future` that shares this `with-temp`'s connection and outlives it.
+              (serdes.load/load-metabase! (ts/ingestion-in-memory ser) :reindex? false)
               (is (= (:entity_id d1)
                      (t2/select-one-fn :entity_id :model/Dimension :field_id (mt/id :venues :price))))
               (is (= nil
