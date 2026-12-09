@@ -497,15 +497,24 @@
             :initial-exception-message (ex-message e-before)}
            e-after))
 
+(defn- incremental-write-tables
+  [conn]
+  (if *mocking-tables*
+    @indexes-component
+    (let [{:keys [pending] :as tables} (update-vals (search-index-metadata/indexes conn :appdb (index-version)) keyword)]
+      ;; A lease reserves the pending name before creating its table. Its rebuild scans after that table exists.
+      (cond-> tables
+        (and pending (not (exists? conn pending))) (dissoc :pending)))))
+
 (defn- safe-batch-upsert!
-  "Upsert a batch into the tracked table, refreshing stale tracking once when the table turns out to be missing.
+  "Upsert a batch into `table-name`, calling `refresh-table-name!` once if that table is missing.
 
   Returns the table name written, or nil if no table is tracked or the batch is skipped.
   Throws when the tracked table is missing and the refresh names the same table, when the retry hits a missing
   table again, and on interruption.
   Strict rebuild population propagates every failure; realtime updates log and skip other failures."
-  [conn table-type table-name-fn entries]
-  (when-let [table-name (table-name-fn)]
+  [conn table-type table-name refresh-table-name! entries]
+  (when table-name
     (let [upsert! (fn [t]
                     ;; A failed statement aborts the surrounding transaction on PostgreSQL. Isolate every attempt in
                     ;; a savepoint so catching a skippable failure here does not roll back a successful write to the
@@ -526,7 +535,7 @@
             (throw e))
           ;; If the failure is a legitimately non-existent table, refresh tracking and retry once.
           (if (and (sql-errors/table-not-found? e) (not (exists? conn table-name)))
-            (when-let [refreshed-table-name (do (sync-tracking-atoms! conn) (table-name-fn))]
+            (when-let [refreshed-table-name (refresh-table-name!)]
               (if (= table-name refreshed-table-name)
                 (throw (ex-info "Currently tracked index does not exist" {:table-name table-name} e))
                 (try
@@ -572,10 +581,6 @@
         (log/warnf "Unable to find table %s and no longer tracking it as pending", table)
         (stop-tracking! :pending table))))
 
-  ;; TODO (Chris 2026-11-13) -- An incremental write reads the active and pending tables one after the other.
-  ;; So does `delete!`.
-  ;; An activation between the two reads leaves the entries out of the table it made active, until they change again
-  ;; or the next reindex.
   (let [reindexing? (some? reindex-table)
         leased?     (search.lease/leased?)
         do-writes   (fn [conn]
@@ -584,10 +589,14 @@
                       (search.lease/throw-if-lost!)
                       (let [entries (map document->entry documents)
                             updated (if reindexing?
-                                      (safe-batch-upsert! conn :pending (constantly reindex-table) entries)
-                                      ;; Either table may legitimately be absent.
-                                      (let [active-updated  (safe-batch-upsert! conn :active active-table entries)
-                                            pending-updated (safe-batch-upsert! conn :pending pending-table entries)]
+                                      (safe-batch-upsert! conn :pending reindex-table (constantly reindex-table) entries)
+                                      ;; Read both names together. If publication commits after this read, the
+                                      ;; table it promotes is already one of the destinations.
+                                      (let [{:keys [active pending]} (incremental-write-tables conn)
+                                            active-updated          (safe-batch-upsert! conn :active active
+                                                                                        #(:active (incremental-write-tables conn)) entries)
+                                            pending-updated         (safe-batch-upsert! conn :pending pending
+                                                                                        #(:pending (incremental-write-tables conn)) entries)]
                                         (or active-updated pending-updated)))]
                         (when updated
                           (u/prog1 (->> entries (map :model) frequencies)
@@ -643,15 +652,17 @@
 
 (defmethod search.engine/delete! :search.engine/appdb [_engine search-model ids]
   (when (seq ids)
-    (->> [(active-table) (pending-table)]
-         (keep (fn [table-name]
-                 (when table-name
-                   ;; The table can disappear after we read its name, especially during tests.
-                   {search-model (try (isolate-write!
-                                       #(search.db/delete-index-rows! table-name search-model (set ids)))
-                                      (catch Exception e (if (sql-errors/table-not-found? e) 0 (throw e))))})))
-         (apply merge-with +)
-         (into {}))))
+    (t2/with-connection [conn]
+      (let [{:keys [active pending]} (incremental-write-tables conn)]
+        (->> [active pending]
+             (keep (fn [table-name]
+                     (when table-name
+                       ;; The table can disappear after we read its name, especially during tests.
+                       {search-model (try (isolate-write!
+                                           #(search.db/delete-index-rows! conn table-name search-model (set ids)))
+                                          (catch Exception e (if (sql-errors/table-not-found? e) 0 (throw e))))})))
+             (apply merge-with +)
+             (into {}))))))
 
 (defn when-index-created
   "Return creation time of the active index, or nil if there is none."

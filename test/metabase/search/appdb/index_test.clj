@@ -61,7 +61,8 @@
     (binding [search.ingestion/*fail-on-error* true]
       (is (thrown? Exception
                    (#'search.index/safe-batch-upsert! conn :pending
-                                                      (constantly :search_index_intentionally_missing)
+                                                      :search_index_intentionally_missing
+                                                      (constantly nil)
                                                       [{:model "card", :model_id "1"}]))))))
 
 (deftest activate-exact-populated-table-test
@@ -71,6 +72,36 @@
                             (search.index/activate-table!
                              (search.index/rebuild-context :not-the-pending-table))))
       (is (= active (search.index/active-table))))))
+
+(deftest incremental-writes-use-current-index-metadata-test
+  (when (search/supports-index?)
+    (with-temp-index-version "incremental-destinations-test"
+      (let [handle   (search.index/indexes-handle)
+            document (fn [id title]
+                       {:model "card", :id id, :name title, :display_data {}, :legacy_input {}, :archived false})
+            initial  [(document "1" "Original") (document "2" "Delete before") (document "3" "Delete after")]]
+        (mc/with-bindings {handle nil}
+          (search.index/reset-index!)
+          (search.engine/update! :search.engine/appdb initial)
+          (let [old-active (search.index/active-table)
+                peer-cache {:active old-active, :pending nil, :next-sync-at Long/MAX_VALUE}
+                pending    (search.index/maybe-create-pending!)
+                rebuild    (search.index/rebuild-context pending)]
+            (search.index/index-docs! :search/reindexing initial rebuild)
+            (testing "A peer with no cached pending name writes to the rebuilding table"
+              (mc/with-bindings {handle peer-cache}
+                (search.engine/update! :search.engine/appdb [(document "1" "Renamed before publication")])
+                (search.engine/delete! :search.engine/appdb "card" ["2"]))
+              (is (= "Renamed before publication" (:name (search.db/index-row pending "card" "1"))))
+              (is (nil? (search.db/index-row pending "card" "2"))))
+            (is (true? (search.index/activate-table! rebuild)))
+            (testing "A peer with a retired cached active name writes to the promoted table"
+              (mc/with-bindings {handle peer-cache}
+                (is (= old-active (search.index/active-table)))
+                (search.engine/update! :search.engine/appdb [(document "1" "Renamed after publication")])
+                (search.engine/delete! :search.engine/appdb "card" ["3"]))
+              (is (= "Renamed after publication" (:name (search.db/index-row pending "card" "1"))))
+              (is (nil? (search.db/index-row pending "card" "3"))))))))))
 
 (deftest leased-activation-classifies-replaced-pending-table-test
   (when (search/supports-index?)
@@ -1014,7 +1045,7 @@
               ;; Include a non-key column so PostgreSQL reaches the missing-table failure instead of rejecting an empty
               ;; `DO UPDATE SET` clause.
               (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Currently tracked index does not exist"
-                                    (#'search.index/safe-batch-upsert! conn :active (constantly table-name)
+                                    (#'search.index/safe-batch-upsert! conn :active table-name (constantly table-name)
                                                                        [{:model "card" :model_id "1" :name "x"}])))
               (testing "\nthe enclosing transaction remains usable"
                 (is (true? (t2/exists? :model/User)))))))))))
