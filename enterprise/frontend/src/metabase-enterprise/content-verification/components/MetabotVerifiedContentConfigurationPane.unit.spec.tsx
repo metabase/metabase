@@ -19,7 +19,7 @@ function setup({ isRemoteSyncEnabled, useVerifiedContent }: SetupOpts) {
     />,
     {
       storeInitialState: createMockState({
-        settings: mockSettings({ "remote-sync-enabled": isRemoteSyncEnabled }),
+        settings: mockSettings({ "git-sync-enabled": isRemoteSyncEnabled }),
       }),
     },
   );

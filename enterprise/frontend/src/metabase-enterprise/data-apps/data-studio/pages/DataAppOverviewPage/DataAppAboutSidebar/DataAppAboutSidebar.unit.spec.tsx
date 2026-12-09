@@ -36,7 +36,7 @@ function setup({
   renderWithProviders(<DataAppAboutSidebar app={app} />, {
     withRouter: true,
     storeInitialState: {
-      settings: mockSettings({ "remote-sync-branch": "main" }),
+      settings: mockSettings({ "git-sync-branch": "main" }),
     },
   });
 }
