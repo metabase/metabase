@@ -11,7 +11,7 @@ Collections are the main way to organize [questions](../questions/introduction.m
 
 ## Create a collection
 
-![Our analytics](./images/create-new-collection.png)
+![Our analytics](https://cdn.metabase.com/docs/627eb0cb3fa9ce5ed51fbb6ae8bf086f4a9cc333b8ddc6d6a96068f383070b5d/create-new-collection.png)
 
 To create a collection, click on the **+** button in the left nav sidebar at the top of the **Collections** section.
 
@@ -27,7 +27,7 @@ They're like file-system folders. You can put stuff in them.
 
 {% include plans-blockquote.html feature="Official collections" %}
 
-![Official collections](./images/official-collection.png)
+![Official collections](https://cdn.metabase.com/docs/96487d2453967a237b240ccc5ed2a56dd1279609d8514f057e495966de95c04e/official-collection.png)
 
 Metabase admins can designate collections as "official" with the following effects:
 
@@ -43,7 +43,7 @@ To add an Official badge to a collection, an admin can visit the collection and 
 
 {% include plans-blockquote.html feature="Library" %}
 
-![Library](./images/library.png)
+![Library](https://cdn.metabase.com/docs/f7c6150047c382325b3be9694e888cf5c34ff6bd7d01b5282f4233692456a5d8/library.png)
 
 The Library is a special collection that helps you create a source of truth for analytics by providing a centrally managed set of curated content. Use the Library to separate authoritative, reusable components from ad-hoc analyses.
 
@@ -69,7 +69,7 @@ To share items in your personal collection, for example to add a question in you
 
 In each collection, you can pin important or useful dashboards, models, and questions to make them stick to the top of the screen. Pinned items will also be displayed as large cards to make them stand out well.
 
-![Pins](./images/pinned-items.png)
+![Pins](https://cdn.metabase.com/docs/f57156f34c03b84d46972aa5f9cbf88bbeffe3a6caac8ffae1e14f606b9f4706/pinned-items.png)
 
 To pin and un-pin things in a collection, you need to have **Curate** permissions for that collection.
 
@@ -101,7 +101,7 @@ To move items between collections:
    - Click the **Move** action that appears at the bottom of the screen
    - Select the destination collection
 
-![Selecting questions](./images/question-checkbox.png)
+![Selecting questions](https://cdn.metabase.com/docs/3e054d021dfc7b832aa63e3e082ea857a71a8a15f61433f8b3ca9dfd09b03b2e/question-checkbox.png)
 
 You must have Curate permission for the collection that you're moving a question into and the collection you're moving the question out of. Metabase admins can move items into (and out of) anyone's [personal collection](#your-personal-collection).
 

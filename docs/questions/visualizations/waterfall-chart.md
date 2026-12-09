@@ -9,7 +9,7 @@ redirect_from:
 
 Waterfall charts are a type of bar chart for visualizing data with both positive and negative values. Each bar shows an increase or decrease, and a final bar on the right shows the running total.
 
-![Waterfall chart](../images/waterfall-chart.png)
+![Waterfall chart](https://cdn.metabase.com/docs/4511e2b1f64b21eca30a87baa9420a15dacff18de342682c892f3879765f350a/waterfall-chart.png)
 
 ## When to use a waterfall chart
 
