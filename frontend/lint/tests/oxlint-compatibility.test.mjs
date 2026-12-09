@@ -55,6 +55,15 @@ test("should decode JSX text like the TypeScript parser", () => {
 });
 
 const compatibilityCases = [
+  ...["Widget.tsx", "Widget.stories.tsx", "Widget.unit.spec.tsx"].map(
+    (filename) => ({
+      directory: "frontend/src/metabase/databases/components/DatabaseForm",
+      filename,
+      code: 'export { setup } from "../tests/setup";',
+      rule: "import-js/no-restricted-paths",
+      oxlint: filename.endsWith(".unit.spec.tsx") ? 0 : 1,
+    }),
+  ),
   ...["mjs", "cjs"].map((extension) => ({
     filename: `unused-underscores.${extension}`,
     code: "const _unused=1; function _fn(_arg) {} try {} catch (_error) {}",

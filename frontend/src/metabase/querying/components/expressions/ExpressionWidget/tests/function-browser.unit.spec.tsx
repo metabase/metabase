@@ -14,7 +14,7 @@ import {
   setup,
   typeText,
   waitForValidationDebounce,
-} from "./setup.unit";
+} from "./setup";
 
 /**
  * `FunctionBrowser` renders each group of functions in a fragment without a

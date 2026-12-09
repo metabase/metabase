@@ -53,9 +53,9 @@ frontend_configs: &frontend_configs
 frontend_sources: &frontend_sources
   - *shared_sources
   - *frontend_configs
-  # A *.unit.tsx setup is unit-only. Other tests/setup files can also feed Storybook.
-  - "enterprise/frontend/!(test)**/**/{!(*.spec|*.unit),}.{js,jsx,ts,tsx,css}"
-  - "frontend/!(test)**/**/{!(*.spec|*.unit),}.{js,jsx,ts,tsx,css}"
+  - "{frontend,enterprise/frontend}/!(test)**/**/{!(*.spec),}.{js,jsx,css}"
+  # Exclude only tests/setup.ts(x). Other files under tests/ can feed Storybook.
+  - "{frontend,enterprise/frontend}/!(test)**/**/{!(*.spec),}(?<!/tests/setup).{ts,tsx}"
 
 # Used only in .github/workflows/embedding-sdk-labels-reminder.yml
 frontend_embedding_sdk_package_sources:
@@ -65,6 +65,7 @@ frontend_specs: &frontend_specs
   - *shared_specs
   - "frontend/test/**"
   - "frontend/**/tests/**"
+  - "enterprise/frontend/**/tests/setup.{ts,tsx}"
   - "frontend/**/*.unit.*"
   - "enterprise/frontend/**/*.unit.*"
   - "metaplow/**/*.unit.*"
