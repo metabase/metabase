@@ -931,6 +931,7 @@ const sortByDimension = (
  * Sorts the series models based on the order specified in the "graph.series_order" property of visualization settings.
  * It defines the breakout series order so that charts where all series are metrics without breakouts do not
  * rely on this property, and the series are sorted based on the metrics order in the original MBQL query.
+ * Upright stacked charts get the series in reverse order, so that the stack shows the sidebar order from the top.
  *
  * @param {SeriesModel[]} seriesModels - The array of series models to be sorted.
  * @param {ComputedVisualizationSettings} settings - The computed visualization settings.
@@ -941,9 +942,11 @@ export const getSortedSeriesModels = (
   settings: ComputedVisualizationSettings,
   isRowChart = false,
 ): SeriesModel[] => {
+  // Row stacks grow left to right, so they already show the sidebar order.
+  const isReversed = !isRowChart && !isEmpty(settings["stackable.stack_type"]);
   const breakoutSeriesOrder = settings["graph.series_order"];
   if (breakoutSeriesOrder == null || breakoutSeriesOrder.length === 0) {
-    return seriesModels;
+    return isReversed ? seriesModels.toReversed() : seriesModels;
   }
 
   // TODO: series created from breakout values null and an empty string have the same
@@ -965,9 +968,6 @@ export const getSortedSeriesModels = (
     })
     .filter(isNotNull);
 
-  // Upright stacks are reversed so the sidebar order matches the chart (and saved
-  // questions keep their order); row stacks grow left to right, so already match.
-  const isReversed = !isRowChart && !isEmpty(settings["stackable.stack_type"]);
   if (isReversed) {
     orderedSeriesModels.reverse();
   }

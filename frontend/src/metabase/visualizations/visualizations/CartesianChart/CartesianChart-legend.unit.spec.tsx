@@ -1,9 +1,12 @@
 import userEvent from "@testing-library/user-event";
 
+import { getChartElementRects, withFill } from "__support__/echarts-dom";
 import {
   countChartElements,
   expectTooltip,
+  findShownTooltip,
   getChartTexts,
+  getTooltipContent,
   hoverChartElement,
 } from "__support__/echarts-interaction";
 import { screen, waitFor, within } from "__support__/ui";
@@ -464,5 +467,92 @@ describe("CartesianChart legend", () => {
     );
     await waitFor(() => expect(getChartTexts(chart)).toContain("42"));
     expect(getChartTexts(chart)).not.toContain("55");
+  });
+});
+
+describe("CartesianChart legend of a stacked bar chart", () => {
+  const SUM = createMetricColumn({ name: "sum", displayName: "Sum of Total" });
+  const AVG = createMetricColumn({
+    name: "avg",
+    displayName: "Average of Total",
+  });
+  // the colors of the first three series
+  const BLUE = "#509EE3";
+  const GREEN = "#88BF4D";
+  const PURPLE = "#A989C5";
+
+  const getLegendLabels = () =>
+    screen.getAllByTestId("legend-item").map((item) => item.textContent);
+
+  /** The colors of the bars of the first stack, from top to bottom */
+  const getStackColorsFromTop = (chart: HTMLElement, colors: string[]) =>
+    colors
+      .map((color) => ({
+        color,
+        y: getChartElementRects(chart, withFill(color))[0].y,
+      }))
+      .sort((a, b) => a.y - b.y)
+      .map(({ color }) => color);
+
+  it("lists the series of each metric in the sidebar order, as the stack shows them from the top (metabase#85696)", async () => {
+    const chart = await setupChart({
+      rawSeries: [
+        createSeries({
+          display: "bar",
+          cols: [CREATED_AT_YEAR, COUNT, SUM, AVG],
+          rows: YEARS.map((year) => [year, 10, 20, 30]),
+          settings: { "stackable.stack_type": "stacked" },
+        }),
+      ],
+    });
+
+    expect(getLegendLabels()).toEqual([
+      "Count",
+      "Sum of Total",
+      "Average of Total",
+    ]);
+    expect(getStackColorsFromTop(chart, [BLUE, GREEN, PURPLE])).toEqual([
+      BLUE,
+      GREEN,
+      PURPLE,
+    ]);
+
+    await hoverChartElement(chart, { type: "rect", color: BLUE, index: 0 });
+    const tooltip = getTooltipContent(await findShownTooltip());
+    expect(tooltip.rows.map((row) => row.split(" | ")[1])).toEqual([
+      "Count",
+      "Sum of Total",
+      "Average of Total",
+    ]);
+  });
+
+  it("lists the series of each breakout value in the sidebar order, as the stack shows them from the top", async () => {
+    const [first, second, third] = CATEGORIES;
+    const chart = await setupChart({
+      rawSeries: [
+        createSeries({
+          display: "bar",
+          cols: [CREATED_AT_YEAR, CATEGORY, COUNT],
+          rows: YEARS.flatMap((year) =>
+            [first, second, third].map((category, index) => [
+              year,
+              category,
+              10 * (index + 1),
+            ]),
+          ),
+          settings: {
+            "graph.dimensions": ["CREATED_AT", "CATEGORY"],
+            "graph.metrics": ["count"],
+            "stackable.stack_type": "stacked",
+          },
+        }),
+      ],
+    });
+
+    expect(getLegendLabels()).toEqual([first, second, third]);
+    const colors = [first, second, third].map(
+      (category) => CATEGORY_COLORS[category],
+    );
+    expect(getStackColorsFromTop(chart, colors)).toEqual(colors);
   });
 });

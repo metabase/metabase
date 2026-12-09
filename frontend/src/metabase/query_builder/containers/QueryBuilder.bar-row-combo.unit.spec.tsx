@@ -897,9 +897,10 @@ describe("QueryBuilder > bar, row and combo charts", () => {
       ["max_2", "Max of Subtotal", [98.82, 148.23, 148.23, 148.23, 148.23]],
     ];
     const YEARS = [2025, 2026, 2027, 2028, 2029];
-    // the chart draws one series per metric, in the order of the metrics
+    // the stacked chart draws one series per metric, in the reverse order of
+    // the metrics, so that each stack shows the metrics' order from the top
     const SERIES_INDEX = Object.fromEntries(
-      METRICS.map(([name], index) => [name, index]),
+      METRICS.map(([name], index) => [name, METRICS.length - 1 - index]),
     );
     const cols = [
       createCreatedAtColumn("year"),
@@ -995,8 +996,8 @@ describe("QueryBuilder > bar, row and combo charts", () => {
     await expectTooltip({
       header: "2025",
       rows: [
-        "#98D9D9 | Min of Subtotal | 15.69 | 56.01 %",
         "#EF8C8C | Min of Total | 12.32 | 43.99 %",
+        "#98D9D9 | Min of Subtotal | 15.69 | 56.01 %",
       ],
       footer: "Total | 28.02 | 100 %",
     });
@@ -1010,9 +1011,9 @@ describe("QueryBuilder > bar, row and combo charts", () => {
     await expectTooltip({
       header: "2025",
       rows: [
-        "#7172AD | Max of Subtotal | 98.82 | 38.60 %",
-        "#F9D45C | Max of Total | 102.77 | 40.14 %",
         "#F2A86F | Average of Subtotal | 54.44 | 21.26 %",
+        "#F9D45C | Max of Total | 102.77 | 40.14 %",
+        "#7172AD | Max of Subtotal | 98.82 | 38.60 %",
       ],
       footer: "Total | 256.03 | 100 %",
     });

@@ -702,6 +702,11 @@ const getSeriesComparisonTooltipModel = (
       };
     });
 
+  // List the series in the legend's order
+  if (settings["legend.is_reversed"]) {
+    seriesRows.reverse();
+  }
+
   const additionalColumnsRows = getAdditionalTooltipRowsData(
     chartModel,
     settings,

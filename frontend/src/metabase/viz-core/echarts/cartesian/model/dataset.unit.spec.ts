@@ -1028,5 +1028,38 @@ describe("dataset transform functions", () => {
     it("keeps row chart stacks in sidebar order, since they grow left to right", () => {
       expect(getSortedKeys(true)).toEqual(["A", "B", "C"]);
     });
+
+    describe("without a series order, as for one series per metric", () => {
+      const getKeys = (
+        stackType: ComputedVisualizationSettings["stackable.stack_type"],
+        isRowChart?: boolean,
+      ) =>
+        getSortedSeriesModels(
+          seriesModels,
+          createMockComputedVisualizationSettings({
+            "stackable.stack_type": stackType,
+          }),
+          isRowChart,
+        ).map((seriesModel) => seriesModel.dataKey);
+
+      it("reverses stacked series so the stack matches the sidebar order (metabase#85696)", () => {
+        expect(getKeys("stacked")).toEqual(["C", "B", "A"]);
+        expect(getKeys("normalized")).toEqual(["C", "B", "A"]);
+      });
+
+      it("keeps unstacked series and row chart stacks in sidebar order", () => {
+        expect(getKeys(null)).toEqual(["A", "B", "C"]);
+        expect(getKeys("stacked", true)).toEqual(["A", "B", "C"]);
+      });
+
+      it("does not reverse the series models it was given", () => {
+        getKeys("stacked");
+        expect(seriesModels.map((seriesModel) => seriesModel.dataKey)).toEqual([
+          "A",
+          "B",
+          "C",
+        ]);
+      });
+    });
   });
 });
