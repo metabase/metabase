@@ -27,8 +27,8 @@ export function getConnectionRequest(
   values: SettingsFormValues,
 ): TestRemoteSyncConnectionRequest {
   return {
-    "git-url": values.url,
-    "git-token": values.token || undefined,
+    "git-sync-url": values.url,
+    "git-sync-token": values.token || undefined,
   };
 }
 
@@ -41,16 +41,16 @@ export function getInitialValues(
   collections: CollectionItem[],
 ): SettingsFormValues {
   return {
-    url: settings["git-url"] ?? "",
-    token: settings["git-token"] ?? "",
-    type: settings["git-enabled"]
-      ? (settings["git-type"] ?? "read-write")
+    url: settings["git-sync-url"] ?? "",
+    token: settings["git-sync-token"] ?? "",
+    type: settings["git-sync-enabled"]
+      ? (settings["git-sync-type"] ?? "read-write")
       : "read-write",
-    branch: settings["git-branch"] ?? "",
-    autoImport: settings["git-enabled"]
-      ? Boolean(settings["git-auto-import"])
+    branch: settings["git-sync-branch"] ?? "",
+    autoImport: settings["git-sync-enabled"]
+      ? Boolean(settings["git-sync-auto-import"])
       : true,
-    protectMainBranch: Boolean(settings["git-branch-read-only"]),
+    protectMainBranch: Boolean(settings["git-sync-branch-read-only"]),
     collectionIds: Object.fromEntries(
       collections.map((collection) => [
         collection.id,
@@ -74,10 +74,10 @@ export function getSettingsRequest(
 ): UpdateRemoteSyncSettingsRequest {
   return {
     ...getConnectionRequest(values),
-    "git-type": values.type,
-    "git-branch": values.branch || null,
-    "git-auto-import": values.autoImport,
-    "git-branch-read-only":
+    "git-sync-type": values.type,
+    "git-sync-branch": values.branch || null,
+    "git-sync-auto-import": values.autoImport,
+    "git-sync-branch-read-only":
       values.type === "read-write" && values.protectMainBranch,
     collections: canChangeSyncedCollections(
       values.type,

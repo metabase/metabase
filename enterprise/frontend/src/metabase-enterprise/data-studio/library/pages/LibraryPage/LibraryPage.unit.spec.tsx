@@ -398,7 +398,7 @@ const createSectionTable = (id: number, name: string) =>
 type SectionsSetupOpts = {
   dataItems?: CollectionItem[];
   metricItems?: CollectionItem[];
-  remoteSyncType?: EnterpriseSettings["git-type"];
+  remoteSyncType?: EnterpriseSettings["git-sync-type"];
 };
 
 function setupSections({
@@ -413,8 +413,8 @@ function setupSections({
   setupSearchEndpoints([]);
   const state = createMockState({
     settings: mockSettings({
-      "git-type": remoteSyncType,
-      "git-enabled": remoteSyncType != null,
+      "git-sync-type": remoteSyncType,
+      "git-sync-enabled": remoteSyncType != null,
       "token-features": createMockTokenFeatures({
         library: true,
         remote_sync: true,

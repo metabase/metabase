@@ -5,7 +5,7 @@
    [metabase.test :as mt]))
 
 (deftest old-env-vars-set-git-settings-test
-  (testing "each git-* setting takes its value from the env var of its old remote-sync-* name"
+  (testing "each git-sync-* setting takes its value from the env var of its old remote-sync-* name"
     (mt/with-premium-features #{:remote-sync}
       (mt/with-temp-env-var-value! [mb-remote-sync-url                 "https://example.com/repo.git"
                                     mb-remote-sync-token               "github_pat_example"
@@ -16,16 +16,16 @@
                                     mb-remote-sync-auto-import-rate    "7"
                                     mb-remote-sync-task-time-limit-ms  "1000"
                                     mb-remote-sync-git-timeout-seconds "9"]
-        (is (= {:git-enabled            true
-                :git-url                "https://example.com/repo.git"
-                :git-token              "github_pat_example"
-                :git-branch             "develop"
-                :git-type               :read-write
-                :git-branch-read-only   true
-                :git-auto-import        true
-                :git-auto-import-rate   7
-                :git-task-time-limit-ms 1000
-                :git-timeout-seconds    9}
+        (is (= {:git-sync-enabled            true
+                :git-sync-url                "https://example.com/repo.git"
+                :git-sync-token              "github_pat_example"
+                :git-sync-branch             "develop"
+                :git-sync-type               :read-write
+                :git-sync-branch-read-only   true
+                :git-sync-auto-import        true
+                :git-sync-auto-import-rate   7
+                :git-sync-task-time-limit-ms 1000
+                :git-sync-timeout-seconds    9}
                (into {} (map (juxt identity setting/get))
-                     [:git-enabled :git-url :git-token :git-branch :git-type :git-branch-read-only :git-auto-import
-                      :git-auto-import-rate :git-task-time-limit-ms :git-timeout-seconds])))))))
+                     [:git-sync-enabled :git-sync-url :git-sync-token :git-sync-branch :git-sync-type :git-sync-branch-read-only
+                      :git-sync-auto-import :git-sync-auto-import-rate :git-sync-task-time-limit-ms :git-sync-timeout-seconds])))))))

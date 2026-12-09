@@ -310,8 +310,8 @@ async function setup({
         remote_sync: isRemoteSyncReadOnly,
       }),
       ...(isRemoteSyncReadOnly && {
-        "git-enabled": true,
-        "git-type": "read-only",
+        "git-sync-enabled": true,
+        "git-sync-type": "read-only",
       }),
     }),
   });

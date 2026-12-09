@@ -96,7 +96,7 @@ type SetupOpts = {
   segment?: Segment;
   table?: Table;
   isAdmin?: boolean;
-  remoteSyncType?: EnterpriseSettings["git-type"];
+  remoteSyncType?: EnterpriseSettings["git-sync-type"];
   enterprisePlugins?: Parameters<typeof setupEnterpriseOnlyPlugin>[0][];
   tokenFeatures?: Partial<TokenFeatures>;
 };
@@ -123,8 +123,8 @@ export function setup({
   const onRemove = jest.fn().mockResolvedValue(undefined);
 
   const settings = mockSettings({
-    "git-type": remoteSyncType,
-    "git-enabled": !!remoteSyncType,
+    "git-sync-type": remoteSyncType,
+    "git-sync-enabled": !!remoteSyncType,
     "token-features": createMockTokenFeatures(tokenFeatures),
   });
   const state = createMockState({

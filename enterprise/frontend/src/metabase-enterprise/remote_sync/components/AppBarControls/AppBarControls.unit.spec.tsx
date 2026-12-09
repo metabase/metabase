@@ -59,9 +59,9 @@ function setup({
       }),
       settings: mockSettings(
         createMockSettings({
-          "git-enabled": true,
-          "git-branch": "main",
-          "git-type": syncType,
+          "git-sync-enabled": true,
+          "git-sync-branch": "main",
+          "git-sync-type": syncType,
         }),
       ),
     }),

@@ -7,8 +7,8 @@ summary: Breaking changes to the Metabase API, listed by release.
 
 ## Metabase 0.67.0
 
-- The git integration settings are renamed from `remote-sync-*` to `git-*`, for example `remote-sync-url` to
-  `git-url`; `remote-sync-git-timeout-seconds` becomes `git-timeout-seconds`. `GET /api/setting`,
+- The git integration settings are renamed from `remote-sync-*` to `git-sync-*`, for example `remote-sync-url` to
+  `git-sync-url`; `remote-sync-git-timeout-seconds` becomes `git-sync-timeout-seconds`. `GET /api/setting`,
   `GET /api/session/properties` and the other endpoints that return settings return them under the new names.
   `PUT /api/ee/remote-sync/settings` and `POST /api/ee/remote-sync/test-connection` take the new names in their
   request bodies, and ignore the old ones. Env vars with the old names, such as `MB_REMOTE_SYNC_URL`, still set the

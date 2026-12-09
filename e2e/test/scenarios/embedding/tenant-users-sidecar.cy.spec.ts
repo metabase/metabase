@@ -160,10 +160,10 @@ describe("scenarios > sidecar > tenant users", () => {
 
         cy.request("PUT", "/api/ee/remote-sync/settings", {
           collections: collectionsConfig,
-          "git-branch": "main",
-          "git-type": "read-write",
-          "git-url": H.LOCAL_GIT_PATH + "/.git",
-          "git-enabled": true,
+          "git-sync-branch": "main",
+          "git-sync-type": "read-write",
+          "git-sync-url": H.LOCAL_GIT_PATH + "/.git",
+          "git-sync-enabled": true,
         });
 
         cy.request("GET", `/api/collection/${id1}`)

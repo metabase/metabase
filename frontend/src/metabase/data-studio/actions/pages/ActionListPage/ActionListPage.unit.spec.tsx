@@ -38,7 +38,7 @@ type SetupOpts = {
   databases?: Database[];
   actions?: WritebackAction[];
   isAdmin?: boolean;
-  remoteSyncType?: EnterpriseSettings["git-type"];
+  remoteSyncType?: EnterpriseSettings["git-sync-type"];
 };
 
 const ACTIONS_DATABASE = createMockDatabase({
@@ -66,8 +66,8 @@ function setup({
 
   const state = createMockState({
     settings: mockSettings({
-      "git-type": remoteSyncType,
-      "git-enabled": remoteSyncType != null,
+      "git-sync-type": remoteSyncType,
+      "git-sync-enabled": remoteSyncType != null,
       "token-features": createMockTokenFeatures({
         remote_sync: remoteSyncType != null,
       }),

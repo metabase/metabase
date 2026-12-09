@@ -36,7 +36,7 @@
 (defn- liveness-cutoff
   "The instant before which the last sign of life of a running task makes it stale."
   []
-  (t/minus (t/offset-date-time) (t/millis (setting/get :git-task-time-limit-ms))))
+  (t/minus (t/offset-date-time) (t/millis (setting/get :git-sync-task-time-limit-ms))))
 
 (defn current-task
   "The newest running sync task that showed a sign of life within the time limit, or nil."
@@ -195,11 +195,11 @@
                                      :cancelled false}))
 
 (mu/defn supersede-stale-tasks!
-  "Cancels and ends the running tasks whose last heartbeat is older than `git-task-time-limit-ms`, with a
+  "Cancels and ends the running tasks whose last heartbeat is older than `git-sync-task-time-limit-ms`, with a
   message the UI shows, and returns their ids."
   []
   (let [cutoff  (liveness-cutoff)
-        minutes (max 1 (quot (setting/get :git-task-time-limit-ms) 60000))
+        minutes (max 1 (quot (setting/get :git-sync-task-time-limit-ms) 60000))
         ids     (remote-sync.db/supersede-stale-tasks!
                  cutoff
                  (trun "The sync stopped because the server didn''t respond for {0} minute. It may have restarted."

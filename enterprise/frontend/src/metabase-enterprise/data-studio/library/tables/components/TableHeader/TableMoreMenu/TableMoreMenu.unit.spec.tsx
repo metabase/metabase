@@ -61,7 +61,7 @@ jest.mock("metabase/common/components/Pickers", () => ({
 
 type SetupOpts = {
   table?: TableMoreMenuProps["table"];
-  remoteSyncType?: EnterpriseSettings["git-type"];
+  remoteSyncType?: EnterpriseSettings["git-sync-type"];
 };
 
 const dataCollection = createMockCollection({
@@ -95,8 +95,8 @@ const setup = ({ table, remoteSyncType }: SetupOpts = {}) => {
     remote_sync: !!remoteSyncType,
   };
   const settings = mockSettings({
-    "git-type": remoteSyncType,
-    "git-enabled": !!remoteSyncType,
+    "git-sync-type": remoteSyncType,
+    "git-sync-enabled": !!remoteSyncType,
     "token-features": createMockTokenFeatures(tokenFeatures),
   });
   const state = createMockState({

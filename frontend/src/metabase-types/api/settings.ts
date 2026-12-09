@@ -790,14 +790,14 @@ export type SyncableEntity =
 export interface EnterpriseSettings extends Settings {
   "application-colors"?: ColorSettings | null;
   "application-logo-url"?: string;
-  "git-enabled"?: boolean | null;
-  "git-token"?: string | null;
-  "git-url"?: string | null;
-  "git-branch"?: string | null;
-  "git-type"?: RemoteSyncType | null;
-  "git-auto-import"?: boolean | null;
-  "git-branch-read-only"?: boolean | null;
-  "git-auto-import-rate"?: number | null;
+  "git-sync-enabled"?: boolean | null;
+  "git-sync-token"?: string | null;
+  "git-sync-url"?: string | null;
+  "git-sync-branch"?: string | null;
+  "git-sync-type"?: RemoteSyncType | null;
+  "git-sync-auto-import"?: boolean | null;
+  "git-sync-branch-read-only"?: boolean | null;
+  "git-sync-auto-import-rate"?: number | null;
   "login-page-illustration"?: IllustrationSettingValue;
   "login-page-illustration-custom"?: string;
   "landing-page-illustration"?: IllustrationSettingValue;

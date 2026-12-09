@@ -20,7 +20,7 @@ import { TableSegments } from ".";
 
 type SetupOpts = {
   isAdmin?: boolean;
-  remoteSyncType?: EnterpriseSettings["git-type"];
+  remoteSyncType?: EnterpriseSettings["git-sync-type"];
   table?: Partial<Table>;
 };
 
@@ -41,8 +41,8 @@ const setup = ({
     remote_sync: !!remoteSyncType,
   };
   const settings = mockSettings({
-    "git-type": remoteSyncType,
-    "git-enabled": !!remoteSyncType,
+    "git-sync-type": remoteSyncType,
+    "git-sync-enabled": !!remoteSyncType,
     "token-features": createMockTokenFeatures(tokenFeatures),
   });
   const state = createMockState({

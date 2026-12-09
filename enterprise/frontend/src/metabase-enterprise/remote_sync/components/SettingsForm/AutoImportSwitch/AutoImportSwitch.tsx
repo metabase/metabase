@@ -5,11 +5,11 @@ import { FormSwitch } from "metabase/forms";
 import { useSetting } from "metabase/settings";
 import { Input } from "metabase/ui";
 
-const AUTO_IMPORT_ID = "git-auto-import";
+const AUTO_IMPORT_ID = "git-sync-auto-import";
 
 export function AutoImportSwitch() {
   const [{ value: isAutoImport }] = useField<boolean>("autoImport");
-  const rate = useSetting("git-auto-import-rate");
+  const rate = useSetting("git-sync-auto-import-rate");
 
   return (
     <Input.Wrapper

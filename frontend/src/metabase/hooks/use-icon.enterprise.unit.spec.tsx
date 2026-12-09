@@ -25,7 +25,7 @@ describe("useGetIcon (enterprise)", () => {
       storeInitialState: createMockState({
         settings: mockSettings({
           "token-features": TOKEN_FEATURES,
-          "git-enabled": isRemoteSyncEnabled,
+          "git-sync-enabled": isRemoteSyncEnabled,
         }),
       }),
     });

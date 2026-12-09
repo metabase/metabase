@@ -20,18 +20,18 @@
 
 (set! *warn-on-reflection* true)
 
-(defsetting git-enabled
+(defsetting git-sync-enabled
   (deferred-tru "Whether git integration is on, which it is when a repository URL is set.")
   :feature :remote-sync
   :type :boolean
   :visibility :authenticated
   :export? false
   :setter :none
-  :getter (fn [] (some? (setting/get :git-url)))
+  :getter (fn [] (some? (setting/get :git-sync-url)))
   :audit :never
   :doc false)
 
-(defsetting git-branch
+(defsetting git-sync-branch
   (deferred-tru "The branch of the repository to sync with, such as `main`.")
   :feature :remote-sync
   :deprecated-name :remote-sync-branch
@@ -41,7 +41,7 @@
   :export? false
   :can-read-from-env? true)
 
-(defsetting git-token
+(defsetting git-sync-token
   (deferred-tru "An access token for the git repository, such as a personal access token.")
   :feature :remote-sync
   :deprecated-name :remote-sync-token
@@ -54,7 +54,7 @@
   :audit :getter
   :can-read-from-env? true)
 
-(defsetting git-url
+(defsetting git-sync-url
   (deferred-tru "The URL of the git repository to sync with, such as `https://github.com/acme-inco/metabase.git`.")
   :feature :remote-sync
   :deprecated-name :remote-sync-url
@@ -64,7 +64,7 @@
   :export? false
   :can-read-from-env? true)
 
-(defsetting git-type
+(defsetting git-sync-type
   (deferred-tru "Whether this instance pushes synced content to the repository (read-write) or only pulls it (read-only).")
   :feature :remote-sync
   :deprecated-name :remote-sync-type
@@ -74,7 +74,7 @@
   :encryption :no
   :default :read-only
   :getter (fn []
-            (if (= :read-write (setting/get-value-of-type :keyword :git-type)) :read-write :read-only))
+            (if (= :read-write (setting/get-value-of-type :keyword :git-sync-type)) :read-write :read-only))
   :setter (fn [new-value]
             (let [new-value (or new-value :read-only)
                   valid-types #{:read-only :read-write}
@@ -82,10 +82,10 @@
                             (throw (ex-info (tru "The git integration type must be read-only or read-write.")
                                             {:value new-value
                                              :options (seq valid-types)})))]
-              (setting/set-value-of-type! :keyword :git-type value)))
+              (setting/set-value-of-type! :keyword :git-sync-type value)))
   :can-read-from-env? true)
 
-(defsetting git-branch-read-only
+(defsetting git-sync-branch-read-only
   (deferred-tru "Whether a read-write instance keeps the synced branch read-only: synced content is edited in worktrees, which push other branches, and changes reach the synced branch only through a reviewed pull request.")
   :feature :remote-sync
   :deprecated-name :remote-sync-branch-read-only
@@ -96,7 +96,7 @@
   :default false
   :audit :getter)
 
-(defsetting git-auto-import
+(defsetting git-sync-auto-import
   (deferred-tru "Whether a read-only instance pulls changes from the repository on a schedule.")
   :feature :remote-sync
   :deprecated-name :remote-sync-auto-import
@@ -106,7 +106,7 @@
   :encryption :no
   :default false)
 
-(defsetting git-auto-import-rate
+(defsetting git-sync-auto-import-rate
   (deferred-tru "How often, in minutes, a read-only instance that pulls automatically checks the repository for changes.")
   :feature :remote-sync
   :deprecated-name :remote-sync-auto-import-rate
@@ -116,7 +116,7 @@
   :encryption :no
   :default 5)
 
-(defsetting git-task-time-limit-ms
+(defsetting git-sync-task-time-limit-ms
   (deferred-tru "How long, in milliseconds, a git integration task can go without a sign that it is still running before Metabase ends it.")
   :feature :remote-sync
   :deprecated-name :remote-sync-task-time-limit-ms
@@ -126,7 +126,7 @@
   :encryption :no
   :default (* 1000 60 5))
 
-(defsetting git-timeout-seconds
+(defsetting git-sync-timeout-seconds
   (deferred-tru "How long, in seconds, git integration waits for the git repository to respond.")
   :feature :remote-sync
   :deprecated-name :remote-sync-git-timeout-seconds
@@ -143,37 +143,37 @@
   edits."
   :feature :remote-sync
   []
-  (boolean (and (git-enabled)
-                (or (= :read-only (git-type))
-                    (and (git-branch-read-only) (not (mdb/non-default-worktree?)))))))
+  (boolean (and (git-sync-enabled)
+                (or (= :read-only (git-sync-type))
+                    (and (git-sync-branch-read-only) (not (mdb/non-default-worktree?)))))))
 
 (defenterprise worktrees-enabled?
   "Whether a request can work in a worktree other than the default one, which it can with the `:remote-sync` feature
   unless the instance is read-only."
   :feature :remote-sync
   []
-  (not (and (git-enabled) (= :read-only (git-type)))))
+  (not (and (git-sync-enabled) (= :read-only (git-sync-type)))))
 
 (defn branch
-  "The branch the current request syncs: its worktree's, or the `git-branch` setting in the main app."
+  "The branch the current request syncs: its worktree's, or the `git-sync-branch` setting in the main app."
   []
   (if-let [worktree-id (when (mdb/non-default-worktree?) (mdb/worktree-id))]
     (remote-sync.db/worktree-branch worktree-id)
-    (setting/get :git-branch)))
+    (setting/get :git-sync-branch)))
 
 (defn repository
   "The repository of the remote sync settings, which the caller must close."
   ^java.io.Closeable []
-  (git/repository (setting/get :git-url) (setting/get :git-token)))
+  (git/repository (setting/get :git-sync-url) (setting/get :git-sync-token)))
 
 (defn- token
   "The token `settings` give, the saved one when they give none or give it obfuscated."
   [settings]
-  (let [saved (setting/get :git-token)]
-    (if (or (not (contains? settings :git-token))
-            (= (:git-token settings) (setting/obfuscate-value saved)))
+  (let [saved (setting/get :git-sync-token)]
+    (if (or (not (contains? settings :git-sync-token))
+            (= (:git-sync-token settings) (setting/obfuscate-value saved)))
       saved
-      (:git-token settings))))
+      (:git-sync-token settings))))
 
 (defn- check-url
   "Throws unless `url` is an HTTP or HTTPS URL, a `file://` URL or a local path."
@@ -185,43 +185,43 @@
                     {}))))
 
 (defn check-repository
-  "Throws unless the repository at the `:git-url` of `settings`, the saved one by default, can be reached with
-  their token, and has their `:git-branch` when they give one."
+  "Throws unless the repository at the `:git-sync-url` of `settings`, the saved one by default, can be reached with
+  their token, and has their `:git-sync-branch` when they give one."
   [settings]
-  (let [url (or (:git-url settings) (setting/get :git-url))]
+  (let [url (or (:git-sync-url settings) (setting/get :git-sync-url))]
     (when (str/blank? url)
       (throw (ex-info (tru "Git integration isn''t set up.") {})))
     (check-url url)
     (let [branches (with-open [repo (git/repository url (token settings))]
                      (protocol/branches repo))
-          branch   (:git-branch settings)]
+          branch   (:git-sync-branch settings)]
       (when (and (not (str/blank? branch)) (not (some #{branch} branches)))
         (throw (ex-info (tru "The repository has no branch {0}." branch) {:branch branch}))))))
 
 (defn default-branch
   "The default branch of the repository that `settings` leave remote sync set up with when they leave it no branch."
   [settings]
-  (let [url    (if (contains? settings :git-url) (:git-url settings) (setting/get :git-url))
-        branch (if (contains? settings :git-branch)
-                 (:git-branch settings)
-                 (setting/get :git-branch))]
+  (let [url    (if (contains? settings :git-sync-url) (:git-sync-url settings) (setting/get :git-sync-url))
+        branch (if (contains? settings :git-sync-branch)
+                 (:git-sync-branch settings)
+                 (setting/get :git-sync-branch))]
     (when (and (not (str/blank? url)) (str/blank? branch))
       (check-url url)
       (with-open [repo (git/repository url (token settings))]
         (protocol/default-branch repo)))))
 
 (def ^:private setting-keys
-  [:git-url :git-token :git-type :git-branch :git-auto-import
-   :git-branch-read-only])
+  [:git-sync-url :git-sync-token :git-sync-type :git-sync-branch :git-sync-auto-import
+   :git-sync-branch-read-only])
 
 (defn- check-no-worktrees-for-read-only
   "Throws a 400 when `settings` make an instance whose git integration is on read-only while it has worktrees, which a
   read-only instance can't work in."
   [settings]
-  (when (and (contains? settings :git-type)
-             (not= :read-write (keyword (:git-type settings)))
-             (git-enabled)
-             (= :read-write (git-type))
+  (when (and (contains? settings :git-sync-type)
+             (not= :read-write (keyword (:git-sync-type settings)))
+             (git-sync-enabled)
+             (= :read-write (git-sync-type))
              (seq (remote-sync.db/non-default-worktrees)))
     (throw (ex-info (tru "Delete the worktrees before publishing from Git.") {:status-code 400}))))
 
@@ -232,22 +232,22 @@
   [settings default-branch]
   (mdb/check-default-worktree (tru "Git integration settings can only be changed in the default worktree."))
   (let [settings (into {} (remove #(= :env (setting/get-raw-value-source (key %)))) (select-keys settings setting-keys))]
-    (if (and (contains? settings :git-url) (str/blank? (:git-url settings)))
+    (if (and (contains? settings :git-sync-url) (str/blank? (:git-sync-url settings)))
       (do (remote-sync-worktree/delete-remote-sync-worktrees! (mapv :id (remote-sync.db/non-default-worktrees)))
-          (run! #(setting/set! % nil) [:git-url :git-token :git-branch
-                                       :git-branch-read-only])
+          (run! #(setting/set! % nil) [:git-sync-url :git-sync-token :git-sync-branch
+                                       :git-sync-branch-read-only])
           (collections/clear-remote-synced-collection!))
       (do
         (check-no-worktrees-for-read-only settings)
-        (when (some settings [:git-url :git-token :git-branch])
+        (when (some settings [:git-sync-url :git-sync-token :git-sync-branch])
           (check-repository settings))
         (t2/with-transaction [_conn]
           (doseq [[k v] (cond-> settings
-                          (not= :env (setting/get-raw-value-source :git-token))
-                          (assoc :git-token (token settings)))]
+                          (not= :env (setting/get-raw-value-source :git-sync-token))
+                          (assoc :git-sync-token (token settings)))]
             (setting/set! k v)))
-        (when (and (setting/get :git-url) (str/blank? (setting/get :git-branch)))
-          (setting/set! :git-branch default-branch))))))
+        (when (and (setting/get :git-sync-url) (str/blank? (setting/get :git-sync-branch)))
+          (setting/set! :git-sync-branch default-branch))))))
 
 (defn set-synced-collections!
   "Syncs the top-level collections whose id `collections` maps to true, and their descendants, and stops syncing those

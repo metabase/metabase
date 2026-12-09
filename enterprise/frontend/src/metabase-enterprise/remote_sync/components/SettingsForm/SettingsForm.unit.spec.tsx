@@ -159,12 +159,12 @@ function setup({
 }: SetupOpts = {}) {
   const settings = createMockSettings({
     "use-tenants": tenantCollections != null,
-    "git-enabled": isEnabled,
-    "git-url": isEnabled ? REPOSITORY_URL : "",
-    "git-type": syncType,
-    "git-branch": isEnabled ? "main" : null,
-    "git-auto-import-rate": autoImportRate,
-    "git-branch-read-only": branchReadOnly,
+    "git-sync-enabled": isEnabled,
+    "git-sync-url": isEnabled ? REPOSITORY_URL : "",
+    "git-sync-type": syncType,
+    "git-sync-branch": isEnabled ? "main" : null,
+    "git-sync-auto-import-rate": autoImportRate,
+    "git-sync-branch-read-only": branchReadOnly,
     "token-features": createMockTokenFeatures({
       official_collections: hasOfficialCollectionsFeature,
     }),
@@ -180,12 +180,12 @@ function setup({
   setupSettingsEndpoints(
     (
       [
-        "git-url",
-        "git-token",
-        "git-type",
-        "git-branch",
-        "git-auto-import",
-        "git-branch-read-only",
+        "git-sync-url",
+        "git-sync-token",
+        "git-sync-type",
+        "git-sync-branch",
+        "git-sync-auto-import",
+        "git-sync-branch-read-only",
       ] as const
     ).map((key) => createMockSettingDefinition({ key, value: settings[key] })),
   );
@@ -223,7 +223,7 @@ function setup({
     setupRemoteSyncSettingsEndpointError(UNSYNCED_DEPENDENCIES_ERROR);
   } else {
     setupRemoteSyncSettingsEndpoint(() => {
-      serverSettings = { ...serverSettings, "git-enabled": true };
+      serverSettings = { ...serverSettings, "git-sync-enabled": true };
       return createMockUpdateRemoteSyncSettingsResponse(
         settingsTaskId != null ? { task_id: settingsTaskId } : {},
       );
@@ -292,11 +292,11 @@ describe("SettingsForm", () => {
       await screen.findByRole("button", { name: "Save changes" }),
     ).toBeInTheDocument();
     expect(await getSettingsRequestBody()).toEqual({
-      "git-url": REPOSITORY_URL,
-      "git-type": "read-write",
-      "git-branch": null,
-      "git-auto-import": true,
-      "git-branch-read-only": false,
+      "git-sync-url": REPOSITORY_URL,
+      "git-sync-type": "read-write",
+      "git-sync-branch": null,
+      "git-sync-auto-import": true,
+      "git-sync-branch-read-only": false,
       collections: { [LIBRARY.id]: true, [MARKETING.id]: true },
     });
   });
@@ -324,11 +324,11 @@ describe("SettingsForm", () => {
 
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
     expect(await getSettingsRequestBody()).toEqual({
-      "git-url": REPOSITORY_URL,
-      "git-type": "read-write",
-      "git-branch": null,
-      "git-auto-import": true,
-      "git-branch-read-only": true,
+      "git-sync-url": REPOSITORY_URL,
+      "git-sync-type": "read-write",
+      "git-sync-branch": null,
+      "git-sync-auto-import": true,
+      "git-sync-branch-read-only": true,
       collections: null,
     });
   });
@@ -448,8 +448,8 @@ describe("SettingsForm", () => {
 
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
     expect(await getSettingsRequestBody()).toMatchObject({
-      "git-type": "read-only",
-      "git-branch": "develop",
+      "git-sync-type": "read-only",
+      "git-sync-branch": "develop",
       collections: null,
     });
   });
@@ -478,8 +478,8 @@ describe("SettingsForm", () => {
 
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
     expect(await getSettingsRequestBody()).toMatchObject({
-      "git-type": "read-write",
-      "git-branch-read-only": false,
+      "git-sync-type": "read-write",
+      "git-sync-branch-read-only": false,
     });
   });
 
@@ -518,7 +518,7 @@ describe("SettingsForm", () => {
       "Couldn't reach the repository",
     );
     expect(await getSettingsRequestBody()).toMatchObject({
-      "git-url": "file:///tmp/no-such-repository/.git",
+      "git-sync-url": "file:///tmp/no-such-repository/.git",
     });
     expect(
       screen.queryByText("Git integration settings saved"),
@@ -552,8 +552,8 @@ describe("SettingsForm", () => {
     expect(await screen.findByText("Pulling changes")).toBeInTheDocument();
     expect(onSaved).not.toHaveBeenCalled();
     expect(await getSettingsRequestBody()).toMatchObject({
-      "git-type": "read-only",
-      "git-auto-import": true,
+      "git-sync-type": "read-only",
+      "git-sync-auto-import": true,
       collections: null,
     });
   });
@@ -747,7 +747,7 @@ describe("SettingsForm", () => {
       "path:/api/ee/remote-sync/test-connection",
     );
     expect(await call?.request?.json()).toEqual({
-      "git-url": REPOSITORY_URL,
+      "git-sync-url": REPOSITORY_URL,
     });
   });
 

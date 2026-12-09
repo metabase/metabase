@@ -71,7 +71,7 @@
   [^TransportCommand command url token]
   (try
     (.call (doto command
-             (.setTimeout (int (setting/get :git-timeout-seconds)))
+             (.setTimeout (int (setting/get :git-sync-timeout-seconds)))
              (.setCredentialsProvider (credentials url token))))
     (catch Exception e
       (log/warnf "Git %s failed: %s" (.getSimpleName (class command)) (ex-message e))

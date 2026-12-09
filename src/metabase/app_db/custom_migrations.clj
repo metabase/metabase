@@ -2354,15 +2354,15 @@
 
 (def ^:private remote-sync-setting-renames
   "The keys of the git integration settings before they were renamed, each mapped to its key after."
-  {"remote-sync-branch"              "git-branch"
-   "remote-sync-token"               "git-token"
-   "remote-sync-url"                 "git-url"
-   "remote-sync-type"                "git-type"
-   "remote-sync-branch-read-only"    "git-branch-read-only"
-   "remote-sync-auto-import"         "git-auto-import"
-   "remote-sync-auto-import-rate"    "git-auto-import-rate"
-   "remote-sync-task-time-limit-ms"  "git-task-time-limit-ms"
-   "remote-sync-git-timeout-seconds" "git-timeout-seconds"})
+  {"remote-sync-branch"              "git-sync-branch"
+   "remote-sync-token"               "git-sync-token"
+   "remote-sync-url"                 "git-sync-url"
+   "remote-sync-type"                "git-sync-type"
+   "remote-sync-branch-read-only"    "git-sync-branch-read-only"
+   "remote-sync-auto-import"         "git-sync-auto-import"
+   "remote-sync-auto-import-rate"    "git-sync-auto-import-rate"
+   "remote-sync-task-time-limit-ms"  "git-sync-task-time-limit-ms"
+   "remote-sync-git-timeout-seconds" "git-sync-timeout-seconds"})
 
 (defn- rebind-value-with-aad
   "`value-with-aad`, a `setting.value_with_aad` stored under the key `from-key`, bound to the key `to-key` instead.
@@ -2391,6 +2391,6 @@
                         :value_with_aad (rebind-value-with-aad value_with_aad key new-key)}
                :where  [:= :key key]})))
 
-(define-reversible-migration RenameRemoteSyncSettingsToGit
+(define-reversible-migration RenameRemoteSyncSettingsToGitSync
   (rename-setting-rows! remote-sync-setting-renames)
   (rename-setting-rows! (set/map-invert remote-sync-setting-renames)))

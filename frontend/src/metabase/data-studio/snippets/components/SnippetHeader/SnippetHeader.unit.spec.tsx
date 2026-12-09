@@ -20,7 +20,7 @@ import { SnippetHeader } from "./SnippetHeader";
 
 type SetupOps = {
   snippet?: Partial<NativeQuerySnippet>;
-  remoteSyncType?: EnterpriseSettings["git-type"];
+  remoteSyncType?: EnterpriseSettings["git-sync-type"];
 };
 
 const setup = ({ snippet = {}, remoteSyncType }: SetupOps) => {
@@ -41,8 +41,8 @@ const setup = ({ snippet = {}, remoteSyncType }: SetupOps) => {
     remote_sync: !!remoteSyncType,
   };
   const settings = mockSettings({
-    "git-type": remoteSyncType,
-    "git-enabled": !!remoteSyncType,
+    "git-sync-type": remoteSyncType,
+    "git-sync-enabled": !!remoteSyncType,
     "token-features": createMockTokenFeatures(tokenFeatures),
   });
   const state = createMockState({
