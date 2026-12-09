@@ -7,8 +7,10 @@ import * as Errors from "metabase/utils/errors";
 import type {
   HttpActionDefinition,
   HttpActionFailureCondition,
+  HttpActionListItemType,
   HttpActionParameter,
   HttpActionRequest,
+  HttpParameterListValue,
   HttpService,
   IconName,
 } from "metabase-types/api";
@@ -217,7 +219,12 @@ export function getParameterItems({
 
 export type HttpParameterType = HttpActionParameter["type"];
 
-export type HttpParameterValue = string | number | boolean;
+/** A value as its input reports it: a number item of a list that isn't one stays as its text, so it can be shown. */
+export type HttpParameterValue =
+  | string
+  | number
+  | boolean
+  | HttpParameterListValue;
 
 /** The fields a parameter of some type can have, each optional. */
 type HttpParameterOptionalFields = {
@@ -230,12 +237,22 @@ type HttpParameterOptionalFields = {
   max?: number;
   max_length?: number;
   values?: string[];
+  min_items?: number;
+  max_items?: number;
 };
+
+/** The limits of a list's items, each optional. */
+type HttpParameterListItemFields = Pick<
+  HttpParameterOptionalFields,
+  "max_length" | "min" | "max" | "values"
+>;
 
 /** Every field a parameter of any type can have. */
 export type HttpActionParameterFields = HttpParameterOptionalFields & {
   slug: string;
   type: HttpParameterType;
+  /** A list's items. */
+  items?: HttpParameterListItemFields & { type?: HttpActionListItemType };
 };
 
 /** The `failure_when` of an action with a `graphql` body that sets none. */
@@ -260,7 +277,10 @@ export function getFailureConditionLabel(
   return t`${path} has a value`;
 }
 
-/** Whether `value` is a value of a parameter of `type`. NaN, a number input's text that isn't a number yet, isn't one. */
+/**
+ * Whether `value` is a value of a parameter, or of a list item, of `type`. NaN, a number input's text that isn't a
+ * number yet, isn't one. An enum's values and a list's items are the server's to check.
+ */
 export function isValueOfType(
   value: unknown,
   type: HttpParameterType,
@@ -270,5 +290,6 @@ export function isValueOfType(
     .with("integer", () => Number.isInteger(value))
     .with("number", () => Number.isFinite(value))
     .with("boolean", () => typeof value === "boolean")
+    .with("list", () => Array.isArray(value))
     .exhaustive();
 }

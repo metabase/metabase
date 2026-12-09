@@ -73,7 +73,7 @@ summary: Breaking changes to the Metabase API, listed by release.
     underscores. Its `collection_id` is a data app's collection, where, as for the app's other actions, it can't be
     archived or public; a write that puts it anywhere else answers `400`. An HTTP action has no `model_id`,
     `parameters`, `parameter_mappings` or `visualization_settings`; its `parameters` in responses are computed from its
-    definition.
+    definition. An `http_action` parameter's `default` must fit its own limits and values.
   - `GET /api/action` leaves HTTP actions out, unless `type` is `http_action`, which needs the Data Apps premium
     feature. Only superusers read HTTP actions, there, with `GET /api/action/:id`, and among the items of
     `GET /api/collection/:id/items` for its app's collection. A data app never reads them: `GET /api/action/:id`

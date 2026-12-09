@@ -17,7 +17,9 @@ export type MockedActionParameters<TAction extends MockedActionDefinition> =
     ? HttpActionParameters<TAction>
     : ActionParametersFromDefinition<TAction>;
 
-const JS_TYPES: Record<HttpActionParameter["type"], SchemaJavaScriptType> = {
+type HttpActionValueType = Exclude<HttpActionParameter["type"], "list">;
+
+const JS_TYPES: Record<HttpActionValueType, SchemaJavaScriptType> = {
   string: "string",
   date: "string",
   datetime: "string",
@@ -44,20 +46,39 @@ function isValueOfType(
 
 type ValueRule = { jsType?: SchemaJavaScriptType; values?: readonly string[] };
 
-type ParameterRule = ValueRule & { required?: boolean };
+type ParameterRule = ValueRule & { required?: boolean; items?: ValueRule };
 
 function getValueError(
   { jsType, values }: ValueRule,
   value: unknown,
+  describeType: (jsType: string | undefined) => string,
 ): string | null {
   if (!isValueOfType(value, jsType)) {
-    return `must be a ${jsType} value`;
+    return describeType(jsType);
   }
 
   return values === undefined ||
     (typeof value === "string" && values.includes(value))
     ? null
     : `must be one of ${values.join(", ")}`;
+}
+
+function getParameterValueError(
+  { items, ...rule }: ParameterRule,
+  value: unknown,
+): string | null {
+  if (items === undefined) {
+    return getValueError(rule, value, (jsType) => `must be a ${jsType} value`);
+  }
+
+  const listError = (jsType: string | undefined) =>
+    `must be a list of ${jsType} values`;
+
+  return Array.isArray(value)
+    ? (value
+        .map((item) => getValueError(items, item, listError))
+        .find((error) => error !== null) ?? null)
+    : listError(items.jsType);
 }
 
 function getParametersError(
@@ -86,7 +107,9 @@ function getParametersError(
   }
 
   for (const [slug, rule] of rules) {
-    const error = isEmpty(slug) ? null : getValueError(rule, parameters[slug]);
+    const error = isEmpty(slug)
+      ? null
+      : getParameterValueError(rule, parameters[slug]);
     if (error !== null) {
       return `"${slug}" ${error}`;
     }
@@ -95,7 +118,7 @@ function getParametersError(
 }
 
 function toValueRule(value: {
-  type: HttpActionParameter["type"];
+  type: HttpActionValueType;
   values?: readonly string[];
 }): ValueRule {
   return { jsType: JS_TYPES[value.type], values: value.values };
@@ -108,7 +131,9 @@ function getHttpActionParameterRule(
 ): [slug: string, rule: ParameterRule] {
   return [
     parameter.slug,
-    { required: parameter.required, ...toValueRule(parameter) },
+    parameter.type === "list"
+      ? { required: parameter.required, items: toValueRule(parameter.items) }
+      : { required: parameter.required, ...toValueRule(parameter) },
   ];
 }
 

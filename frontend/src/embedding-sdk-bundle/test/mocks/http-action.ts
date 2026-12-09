@@ -78,6 +78,12 @@ export const TAG_ISSUES = {
   http_action: {
     service: "crmService00000000001",
     parameters: [
+      { slug: "ids", type: "list", items: { type: "integer" }, required: true },
+      {
+        slug: "kinds",
+        type: "list",
+        items: { type: "enum", values: ["bug", "task"] },
+      },
       { slug: "priority", type: "enum", values: ["low", "high"] },
       { slug: "title", type: "string" },
     ],

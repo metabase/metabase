@@ -117,6 +117,12 @@ const EVERY_TYPE = defineHttpAction({
         required: true,
         values: ["low", "normal", "high"],
       },
+      { slug: "ids", type: "list", items: { type: "integer" } },
+      {
+        slug: "kinds",
+        type: "list",
+        items: { type: "enum", values: ["bug", "task"] },
+      },
       { slug: "source", type: "string", hidden: true, default: "app" },
     ],
     request: { method: "POST", path: "/deals/{{params.deal_id}}" },
@@ -144,6 +150,8 @@ export type EveryTypeParameters = Expect<
       due_on?: string;
       due_at?: string;
       priority: "low" | "normal" | "high";
+      ids?: readonly number[];
+      kinds?: readonly ("bug" | "task")[];
     }
   >
 >;
