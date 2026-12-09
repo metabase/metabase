@@ -4,6 +4,7 @@ import { renderWithProviders, screen } from "__support__/ui";
 import {
   createMockTokenFeatures,
   createMockUser,
+  createMockVersion,
 } from "metabase-types/api/mocks";
 
 import { UpgradeBanner } from "./UpgradeBanner";
@@ -17,6 +18,7 @@ const setup = ({ showMetabaseLinks, isAdmin = false }: SetupOpts) => {
   const settings = mockSettings({
     "show-metabase-links": showMetabaseLinks,
     "token-features": createMockTokenFeatures({ whitelabel: true }),
+    version: createMockVersion({ tag: "v1.59.3" }),
   });
   setupEnterpriseOnlyPlugin("whitelabel");
 
@@ -32,7 +34,7 @@ const setup = ({ showMetabaseLinks, isAdmin = false }: SetupOpts) => {
 };
 
 describe("UpgradeBanner", () => {
-  it("links to the upgrade instructions", () => {
+  it("links to the latest upgrade instructions, not the running version's", () => {
     setup({ showMetabaseLinks: true });
 
     expect(screen.getByTestId("upgrade-banner")).toBeInTheDocument();
@@ -40,7 +42,9 @@ describe("UpgradeBanner", () => {
       screen.getByRole("link", { name: /View upgrade instructions/ }),
     ).toHaveAttribute(
       "href",
-      expect.stringContaining("/installation-and-operation/upgrading-metabase"),
+      expect.stringContaining(
+        "/docs/latest/installation-and-operation/upgrading-metabase",
+      ),
     );
   });
 

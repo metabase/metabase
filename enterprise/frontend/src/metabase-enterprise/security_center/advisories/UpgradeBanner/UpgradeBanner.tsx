@@ -14,6 +14,7 @@ interface UpgradeBannerProps {
 export function UpgradeBanner({ targetVersion }: UpgradeBannerProps) {
   const { url: upgradeDocsUrl, showMetabaseLinks } = useSecurityCenterDocsUrl(
     "installation-and-operation/upgrading-metabase",
+    { latest: true },
   );
 
   if (!targetVersion) {
