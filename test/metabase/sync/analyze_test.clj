@@ -253,17 +253,19 @@
 
 (deftest dont-analyze-rehidden-table-test
   (testing "re-hiding a table should not cause it to be analyzed"
-    ;; create an initially hidden table
-    (mt/with-temp [:model/Table table (fake-table :data_layer :hidden)
-                   :model/Field _     (fake-field table)]
-      ;; switch the table to visible (triggering a sync) and get the last sync time
-      (let [last-sync-time (do (set-table-data-layer-via-api! table "internal")
-                               (latest-sync-time table))]
-        ;; now make it hidden again
-        (set-table-data-layer-via-api! table "hidden")
-        (is (= last-sync-time
-               (latest-sync-time table))
-            "sync time shouldn't change")))))
+    (mt/with-dynamic-fn-redefs [quick-task/submit-task! (fn [task] (task))]
+      ;; create an initially hidden table
+      (mt/with-temp [:model/Table table (fake-table :data_layer :hidden)
+                     :model/Field _     (fake-field table)]
+        ;; switch the table to visible (triggering a sync) and get the last sync time
+        (let [last-sync-time (do (set-table-data-layer-via-api! table "internal")
+                                 (latest-sync-time table))]
+          (is (some? last-sync-time) "un-hiding the table analyzes it")
+          ;; now make it hidden again
+          (set-table-data-layer-via-api! table "hidden")
+          (is (= last-sync-time
+                 (latest-sync-time table))
+              "sync time shouldn't change"))))))
 
 (defn- not-category [x] (not= :type/Category (:semantic_type x)))
 
