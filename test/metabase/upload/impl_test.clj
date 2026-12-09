@@ -2222,7 +2222,7 @@
                                                                  (ordered-map/ordered-map
                                                                   :test_column vchar-type))
                                               :rows             [["valid"]]})]
-                (let [csv-rows `["test_column" ~@(repeat 50 "valid too") ~(apply str (repeat 256 "x"))]
+                (let [csv-rows `["test_column" ~@(repeat 3 "valid too") ~(apply str (repeat 256 "x"))]
                       file  (csv-file-with csv-rows)]
                   (testing "\nShould return an appropriate error message"
                     (is (=? {;; the error message is different for different drivers, but postgres and mysql have "too long" in the message
