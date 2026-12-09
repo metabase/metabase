@@ -191,12 +191,14 @@
                            [:= :vmr.most_recent true]))
     (sql.helpers/where query false-clause)))
 
-;; Curated filters — the "verified or curated content" setting for Metabot. The canonical rule is
-;; [[metabase.collections.curation/curated?]], which the appdb/semantic engines apply via a precomputed
-;; `curated` index column. The legacy in-place engine has no such column, so it approximates the rule
-;; in SQL over the signals that are tractable here: verified + official-collection for card-like models,
-;; and published-at-final-layer or authoritative for tables. Library-membership-by-root-collection-type is
-;; not enforced here; the legacy engine is being retired. Keep in sync with [[curated?]].
+;; Curated filters — the browse and search curated filters and Metabot's "verified or curated content" setting.
+;; The canonical rule is [[metabase.collections.curation/curated?]], which the appdb/semantic engines apply via
+;; a precomputed `curated` index column.
+;; The legacy in-place engine has no such column, so it approximates the rule in SQL over the signals that are
+;; tractable here: verified + official-collection for card-like models, and published-at-final-layer or
+;; authoritative for tables.
+;; Library-membership-by-root-collection-type is not enforced here; the legacy engine is being retired.
+;; Keep in sync with [[curated?]].
 
 (defn- curated-card-like-query
   "Build the curated OR clause for a card-like `model` (`item-type` is the moderation_review type)."
@@ -228,9 +230,9 @@
   [_filter model query curated?]
   (assert (true? curated?) "filter for non-curated content is not supported")
   ;; Approximate collections.curation/curated? for tables: authoritative tables count unconditionally;
-  ;; published tables count only at the `final` layer. Unlike curated? (feature-ungated, since the precomputed
-  ;; column is only written while a feature is active), this live in-place filter gates the published branch
-  ;; on the current :library feature, matching the card-like in-place filters above.
+  ;; published tables count only at the `final` layer. Unlike the precomputed `curated` column, which keeps its
+  ;; signals after a feature is gone, this live in-place filter gates the published branch on the current :library
+  ;; feature, as the card-like filters above do.
   (let [authoritative   [:= (search.config/column-with-model-alias model :data_authority) "authoritative"]
         published-final (when (premium-features/has-feature? :library)
                           [:and

@@ -2,7 +2,10 @@ import { c, t } from "ttag";
 import _ from "underscore";
 
 import type { RevisionOrModerationEvent } from "metabase/common/components/RevisionHistoryTimeline/types";
-import { PLUGIN_CONTENT_VERIFICATION } from "metabase/plugins";
+import {
+  PLUGIN_CONTENT_VERIFICATION,
+  PLUGIN_REMOTE_SYNC,
+} from "metabase/plugins";
 import type { RemoteSyncOpts } from "metabase/settings";
 import type { ColorName } from "metabase/ui/colors/types";
 import type Question from "metabase-lib/v1/Question";
@@ -14,6 +17,10 @@ export function isContentVerificationEnabled({
   isRemoteSyncEnabled,
 }: RemoteSyncOpts): boolean {
   return PLUGIN_CONTENT_VERIFICATION.isEnabled && !isRemoteSyncEnabled;
+}
+
+export function isCuratedFilterEnabled(): boolean {
+  return PLUGIN_CONTENT_VERIFICATION.isEnabled || PLUGIN_REMOTE_SYNC.isEnabled;
 }
 
 type NoIcon = Record<string, never>;
