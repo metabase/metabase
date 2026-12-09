@@ -214,9 +214,14 @@
       (fetch! [_] (protocol/fetch! repo))
       (branches [_] (protocol/branches repo))
       (default-branch [_] (protocol/default-branch repo))
+      (default-branch [_ settings] (protocol/default-branch repo settings))
       (version [_ branch] (protocol/version repo branch))
       (commit! [_ branch parent changes message] (protocol/commit! repo branch parent changes message))
-      (create-branch! [_ branch version] (protocol/create-branch! repo branch version)))))
+      (create-branch! [_ branch version] (protocol/create-branch! repo branch version))
+      (check-connection [_] (protocol/check-connection repo))
+      (check-connection [_ settings] (protocol/check-connection repo settings))
+      (writable? [_] (protocol/writable? repo))
+      (keeps-history? [_] (protocol/keeps-history? repo)))))
 
 (deftest state-reads-only-files-app-db-lacks-test
   (remote-sync.tu/with-repository [url]
@@ -233,8 +238,9 @@
               other-yaml    (remote-sync.tu/read-file! url "main" other-path)
               _             (card/update-cards! [{:id (:id card) :name "Renamed locally"}])
               read          (atom [])
-              state         (with-open [repo (remote-sync.tu/repository! url)]
-                              (sync/state (instrumented-repository! repo {:read read}) "main" v1))]
+              state         (remote-sync.tu/with-repository-settings [url]
+                              (with-open [repo (remote-sync.tu/repository!)]
+                                (sync/state (instrumented-repository! repo {:read read}) "main" v1)))]
           (testing "only files app DB lacks are read: base file of locally changed card and remotely changed file"
             (is (= #{(serialization/blob-id card-yaml) (serialization/blob-id other-yaml)} (set @read))))
           (testing "no YAML of app DB is read"
@@ -249,9 +255,10 @@
                      :model/Card       changed {:name "Changed card" :collection_id (:id synced)}]
         (let [{v1 :version} (remote-sync.tu/push! url nil)
               push!         (fn [write!]
-                              (with-open [repo (remote-sync.tu/repository! url)]
-                                (sync/push! (instrumented-repository! repo {:before-file-ids #(do (write!) (task.remote-sync-object/drain!))})
-                                            "main" v1 {:message "Push" :force? true})))]
+                              (remote-sync.tu/with-repository-settings [url]
+                                (with-open [repo (remote-sync.tu/repository!)]
+                                  (sync/push! (instrumented-repository! repo {:before-file-ids #(do (write!) (task.remote-sync-object/drain!))})
+                                              "main" v1 {:message "Push" :force? true}))))]
           (card/update-cards! [{:id (:id changed) :name "Changed locally"}])
           (testing "row exported again between reading blob ids and content"
             (is (=? {:status :success} (push! #(card/update-cards! [{:id (:id renamed) :name "Renamed meanwhile"}])))))
