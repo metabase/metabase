@@ -134,6 +134,31 @@
   [viz-settings]
   (into #{} (comp (keep goal-source) (map (juxt :type :id :column))) (dashcard-goal-values viz-settings)))
 
+(def ^:private goal-view-keys
+  "The settings that decide which goals a chart draws."
+  (into (vec (keys goal-settings)) (vals goal-toggles)))
+
+(defn- visualizer-chart
+  "The chart that a visualizer dashcard with `viz-settings` draws, or nil for another dashcard."
+  [viz-settings]
+  (let [chart (:visualization viz-settings)]
+    (when (map? chart)
+      chart)))
+
+(defn goal-view
+  "The part of `viz-settings` that decides which goals a chart draws: its goal settings and their toggles, and those of
+  the chart that a visualizer dashcard nests, with its display."
+  [viz-settings]
+  (let [chart (visualizer-chart viz-settings)]
+    (cond-> (select-keys viz-settings goal-view-keys)
+      chart (assoc :visualization {:display  (:display chart)
+                                   :settings (select-keys (:settings chart) goal-view-keys)}))))
+
+(defn card-goal-view
+  "What decides which goals `card` draws: its display and the [[goal-view]] of its settings."
+  [{:keys [display] viz-settings :visualization_settings}]
+  [(some-> display keyword) (goal-view viz-settings)])
+
 (defn goal-dependencies
   "The entities the dynamic goals in `viz-settings` read, visualizer goals included, as `{entity-type #{entity-id}}`."
   [viz-settings]
@@ -173,13 +198,6 @@
   (cond-> viz-settings
     (= :card old-type new-type) (remap-goal-card-ids {old-id new-id})))
 
-(defn- visualizer-chart
-  "The chart a visualizer dashcard draws, or nil when `dashcard` isn't one."
-  [dashcard]
-  (let [chart (get-in dashcard [:visualization_settings :visualization])]
-    (when (map? chart)
-      chart)))
-
 ;; keep in sync with `getDashcardGoalCard` in data-fetching.ts, which prefetches the goal values of a dashcard
 (defn goal-scope
   "The chart `card` draws on `dashcard` (nil for a card on its own): its `:display`, the `:viz-settings` maps holding
@@ -187,7 +205,7 @@
   dashcard, which draws no goals."
   [card dashcard]
   (let [dash-viz (:visualization_settings dashcard)
-        chart    (visualizer-chart dashcard)]
+        chart    (visualizer-chart dash-viz)]
     (cond
       (and (:card_id dashcard) (not= (:id card) (:card_id dashcard)))
       nil
@@ -328,7 +346,7 @@
                         (cond-> m
                           (get-in m path) (update-in path resolve-fn)))
           ;; a visualizer's chart reads its goals from neither the card's settings nor the result's merge of them
-          visualizer? (some? (visualizer-chart dashcard))]
+          visualizer? (some? (visualizer-chart (:visualization_settings dashcard)))]
       [(cond-> card
          (not visualizer?) (resolve-in [:visualization_settings]))
        (some-> dashcard
@@ -357,7 +375,7 @@
   skipped: its chart reads columns merged from several cards, not `data`'s."
   [card dashcard data goal-values]
   (when-let [{:keys [display viz-settings effective-settings]} (goal-scope card dashcard)]
-    (let [check-columns? (nil? (visualizer-chart dashcard))]
+    (let [check-columns? (nil? (visualizer-chart (:visualization_settings dashcard)))]
       (into []
             (comp (mapcat (fn [viz]
                             (for [[setting kind] (shown-goal-settings display effective-settings)
