@@ -1,29 +1,20 @@
 (ns metabase-enterprise.remote-sync.protocol.folder
-  "A repository that is a folder on the disk of the server, read as git would commit it: the files under the top-level
-  folders of an export. A fetch takes a snapshot of the folder into a git repository in a temporary directory, which
-  has a random name and is deleted when the server stops. The repository has no branches: a read of any branch reads
-  the last snapshot, and a write throws."
+  "A repository that is a folder on the disk of the server, read as it is at each call: the files under the top-level
+  folders of an export, but hidden ones and symbolic links. It has no branches: the version of any branch is the
+  version of the files of the folder, and nothing is written to it. Like the index of git, a read of a file's blob id is
+  kept for an hour by its path, size and modification time, so that a file is read again only when either changed."
   (:require
-   [buddy.core.codecs :as codecs]
-   [buddy.core.hash :as buddy-hash]
-   [clojure.java.io :as io]
+   [clojure.core.memoize :as memoize]
    [clojure.string :as str]
    [metabase-enterprise.remote-sync.protocol :as protocol]
-   [metabase-enterprise.remote-sync.protocol.util :as protocol.util]
-   [metabase.global-system.system :as system]
    [metabase.serialization.core :as serialization]
-   [metabase.util.i18n :refer [tru]]
-   [metabase.util.log :as log])
+   [metabase.util :as u]
+   [metabase.util.i18n :refer [tru]])
   (:import
    (java.net URI URISyntaxException)
-   (java.nio.file Files LinkOption Path Paths)
-   (java.nio.file.attribute FileAttribute)
-   (java.util Date TimeZone)
-   (org.eclipse.jgit.api AddCommand Git RmCommand Status StatusCommand)
-   (org.eclipse.jgit.dircache DirCache)
-   (org.eclipse.jgit.errors LockFailedException)
-   (org.eclipse.jgit.lib CommitBuilder PersonIdent Repository)
-   (org.eclipse.jgit.storage.file FileRepositoryBuilder)))
+   (java.nio.charset StandardCharsets)
+   (java.nio.file FileVisitOption Files LinkOption Path Paths)
+   (java.nio.file.attribute BasicFileAttributes)))
 
 (set! *warn-on-reflection* true)
 
@@ -35,154 +26,112 @@
   exist."
   ^Path [url]
   (when (and (string? url) (str/starts-with? url "file:///"))
-    (when-let [^Path path (try
-                            (Paths/get (URI. url))
-                            (catch URISyntaxException _ nil)
-                            (catch IllegalArgumentException _ nil))]
+    (when-let [path (try
+                      (Paths/get (URI. url))
+                      (catch URISyntaxException _ nil)
+                      (catch IllegalArgumentException _ nil))]
       (when (Files/isDirectory path (make-array LinkOption 0))
         (.toRealPath path (make-array LinkOption 0))))))
 
-(def ^:private snapshot-lock
-  "The monitor that a snapshot holds, so that no two snapshots in this process write the index of one repository at
-  once."
-  (Object.))
+(defn- hidden?
+  "Whether a name in `path`, relative to the folder, starts with a dot."
+  [^Path path]
+  (boolean (some #(str/starts-with? (str %) ".") path)))
 
-(def ^:private author
-  "The author and committer of every snapshot, with a fixed date."
-  (PersonIdent. "Metabase" "folder@metabase.com" (Date. 0) (TimeZone/getTimeZone "UTC")))
+(defn- folder-files
+  "Each file under the folder `dir` of the folder `root` but hidden ones and symbolic links, as `[path file]`, where
+  `path` is relative to `root`."
+  [^Path root ^Path dir]
+  (with-open [paths (Files/walk dir (make-array FileVisitOption 0))]
+    (into []
+          (comp (filter #(Files/isRegularFile % no-follow))
+                (keep (fn [^Path file]
+                        (let [path (.relativize root file)]
+                          (when-not (hidden? path)
+                            [(str/join "/" path) file])))))
+          (iterator-seq (.iterator paths)))))
 
-(def ^:private snapshots-dir
-  "The directory of the snapshot repositories of this process."
-  (system/mutable-component-handle ::snapshots-dir (constantly nil)))
+(defn- files
+  "The files under the top-level folders of an export in the folder `root`, by path relative to `root`."
+  [^Path root]
+  (into (sorted-map)
+        (comp (map #(.resolve root ^String %))
+              (filter #(Files/isDirectory % no-follow))
+              (mapcat #(folder-files root %)))
+        serialization/legal-top-level-paths))
 
-(defn- create-snapshots-dir
-  "A new temporary directory with a random name, which only the server's user can read on a POSIX file system."
-  ^Path []
-  (Files/createTempDirectory "metabase-folder-" (make-array FileAttribute 0)))
+(defn- read-file
+  "The content of `file`, read as UTF-8."
+  ^String [^Path file]
+  (String. (Files/readAllBytes file) StandardCharsets/UTF_8))
 
-(defn- delete-snapshots-dir
-  "Deletes the directory `dir` and everything in it."
-  [^Path dir]
-  (run! #(io/delete-file % true) (reverse (file-seq (.toFile dir)))))
+(def ^:private racy-ms
+  "How long a file must stay unmodified before its blob id is kept: within that time of a change, the file can change
+  again and keep its size and modification time."
+  2000)
 
-(defn- open
-  "The git repository whose work tree is the folder `root`. The repository lives in the directory of the snapshot
-  repositories of this process, and is created when missing."
-  ^Repository [^Path root]
-  (let [dir  (io/file (.toFile ^Path (system/ensure-started! snapshots-dir create-snapshots-dir delete-snapshots-dir))
-                      (codecs/bytes->hex (buddy-hash/sha1 (str root))))
-        repo (.build (doto (FileRepositoryBuilder.) (.setGitDir dir) (.setWorkTree (.toFile root))))]
-    (when-not (.exists (io/file dir "config"))
-      (.create repo false))
-    repo))
+(def ^:private kept-blob-id
+  "The blob id of `file`, kept for an hour by the path, `size` and `mtime` of `file`."
+  (memoize/ttl (fn [^Path file _size _mtime] (serialization/blob-id (read-file file)))
+               :ttl/threshold (u/hours->ms 1)))
 
-(defn- status
-  "What changed under the top-level folders of an export in the work tree of `repo` since its index last recorded it."
-  ^Status [^Repository repo]
-  (.call ^StatusCommand (reduce (fn [^StatusCommand command ^String path] (.addPath command path))
-                                (.status (Git/wrap repo))
-                                (sort serialization/legal-top-level-paths))))
+(defn- blob-id
+  "The blob id of `file`: the kept one while its size and modification time don't change, unless it was modified less
+  than [[racy-ms]] ago."
+  [^Path file]
+  (let [attributes (Files/readAttributes file BasicFileAttributes no-follow)
+        mtime      (.toMillis (.lastModifiedTime attributes))]
+    (if (< (u/now-epoch-ms) (+ mtime racy-ms))
+      (serialization/blob-id (read-file file))
+      (kept-blob-id file (.size attributes) mtime))))
 
-(defn- unreadable-error
-  "The error saying that the server can't read the file or folder at `path` in the folder."
-  [path]
-  (ex-info (tru "The server can''t read {0} in the folder." (str path)) {:path (str path)}))
+(defn- current-ids
+  "The blob id of each file of the folder `root`, by path in path order."
+  [^Path root]
+  (into (sorted-map) (map (fn [[path file]] [path (blob-id file)])) (files root)))
 
-(defn- work-tree-path
-  "The path of the file at `path` of the work tree of `repo`."
-  ^Path [^Repository repo ^String path]
-  (.toPath (io/file (.getWorkTree repo) path)))
+(defn- version-of
+  "The version of the files whose blob ids by path are `ids`."
+  [ids]
+  (serialization/blob-id (pr-str ids)))
 
-(defn- check-readable
-  "Throws unless the server can read each of the `changed` regular files of the work tree of `repo`, and knows that each
-  of the `gone` ones doesn't exist, which it doesn't for a file in a folder that it can't read."
-  [^Repository repo changed gone]
-  (doseq [path changed]
-    (let [file (work-tree-path repo path)]
-      (when (and (Files/isRegularFile file no-follow) (not (Files/isReadable file)))
-        (throw (unreadable-error path)))))
-  (doseq [path gone]
-    (when-not (Files/notExists (work-tree-path repo path) no-follow)
-      (throw (unreadable-error path)))))
-
-(defn- update-index!
-  "Records in the index of `repo` the files of `status` that changed or appeared, and drops those that went away."
-  [^Repository repo ^Status status]
-  (let [git     (Git/wrap repo)
-        changed (concat (.getModified status) (.getUntracked status))
-        gone    (.getMissing status)]
-    (check-readable repo changed gone)
-    (when (seq changed)
-      (.call ^AddCommand (reduce (fn [^AddCommand command ^String path] (.addFilepattern command path))
-                                 (.add git)
-                                 changed)))
-    (when (seq gone)
-      (.call ^RmCommand (reduce (fn [^RmCommand command ^String path] (.addFilepattern command path))
-                                (.setCached (.rm git) true)
-                                gone)))))
-
-(defn- cause
-  "The first exception of the cause chain of `e` that is an instance of `class`."
-  [class ^Throwable e]
-  (some #(when (instance? class %) %) (take-while some? (iterate #(.getCause ^Throwable %) e))))
-
-(defn- update-index-once-unlocked!
-  "Runs [[update-index!]]. When the index of `repo` is locked, removes the lock and runs [[update-index!]] once more."
-  [^Repository repo ^Status status]
-  (try
-    (update-index! repo status)
-    (catch Exception e
-      (if (cause LockFailedException e)
-        (do (log/warn "Removing the lock of the index of the snapshots of a folder")
-            (io/delete-file (io/file (.getDirectory repo) "index.lock") true)
-            (update-index! repo status))
-        (throw e)))))
-
-(defn- commit-index!
-  "The version of the files that the index of `repo` records: the id of a commit of them with no parent and the
-  [[author]]."
-  [^Repository repo]
-  (with-open [inserter (.newObjectInserter repo)]
-    (let [commit (.insert inserter (doto (CommitBuilder.)
-                                     (.setTreeId (.writeTree (DirCache/read repo) inserter))
-                                     (.setAuthor author)
-                                     (.setCommitter author)
-                                     (.setMessage "Snapshot of the folder")))]
-      (.flush inserter)
-      (.name commit))))
-
-(defn- snapshot!
-  "Takes a snapshot of the work tree of `repo` into `repo`, reading only the files that changed since the last one,
-  and returns its version."
-  [^Repository repo]
-  (locking snapshot-lock
-    (let [status (status repo)]
-      (when (some seq [(.getModified status) (.getUntracked status) (.getMissing status)])
-        (update-index-once-unlocked! repo status)))
-    (commit-index! repo)))
+(defn- changed-error
+  "The error of a read of a version of the folder that its files no longer have."
+  []
+  (ex-info (tru "The folder changed while Metabase read it. Try again.") {}))
 
 (defn- read-only
   "The error of a write to a folder."
   []
   (ex-info (tru "Git integration can read a folder but can''t write to it.") {}))
 
-(defrecord FolderRepository [^Repository repo fetched]
+(defrecord FolderRepository [^Path root]
   java.io.Closeable
   (close [_]
-    (.close repo))
+    nil)
 
   protocol/Repository
   (has-version? [_ version]
-    (protocol.util/has-version? repo version))
+    (= version (version-of (current-ids root))))
 
   (file-ids [_ version]
-    (protocol.util/file-ids repo version))
+    (let [ids (current-ids root)]
+      (if (= version (version-of ids))
+        ids
+        (throw (changed-error)))))
 
   (read-blobs [_ ids]
-    (protocol.util/read-blobs repo ids))
+    (let [paths (into {} (map (fn [[path id]] [id path])) (current-ids root))]
+      (into {}
+            (map (fn [id]
+                   (let [content (when-let [^String path (get paths id)]
+                                   (read-file (.resolve root path)))]
+                     (if (and content (= id (serialization/blob-id content)))
+                       [id content]
+                       (throw (changed-error))))))
+            (distinct ids))))
 
   (fetch! [_]
-    (reset! fetched (snapshot! repo))
     nil)
 
   (branches [_]
@@ -192,7 +141,7 @@
     nil)
 
   (version [_ _branch]
-    (or @fetched (reset! fetched (snapshot! repo))))
+    (version-of (current-ids root)))
 
   (commit! [_ _branch _parent _changes _message]
     (throw (read-only)))
@@ -211,7 +160,6 @@
            {:url url}))
 
 (defn repository
-  "The repository of the folder at the `file:///` URL `url`, which the caller must close. Throws when there is no
-  folder at `url`."
+  "The repository of the folder at the `file:///` URL `url`. Throws when there is no folder at `url`."
   ^java.io.Closeable [url]
-  (->FolderRepository (open (or (folder url) (throw (url-error url)))) (atom nil)))
+  (->FolderRepository (or (folder url) (throw (url-error url)))))

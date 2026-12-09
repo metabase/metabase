@@ -33,7 +33,7 @@
   :doc false)
 
 (defsetting git-sync-mode
-  (deferred-tru "Where git integration keeps the synced content. With `git`, the default, it syncs with a git repository. With `folder`, it never pushes, and pulls from the folder at the file URL in `git-sync-url`, which must exist. It pulls the files that git would commit, skipping those that the folder''s `.gitignore` files ignore, except a file that this server read before a `.gitignore` rule matched it. Any other value means `git`.")
+  (deferred-tru "Where git integration keeps the synced content. With `git`, the default, it syncs with a git repository. With `folder`, it never pushes, and pulls from the folder at the file URL in `git-sync-url`, which must exist. Any other value means `git`.")
   :feature :remote-sync
   :type :keyword
   :visibility :admin
