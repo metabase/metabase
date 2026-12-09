@@ -3,6 +3,7 @@
   additional logic, so the rest of the module only touches `toucan2.core` for model definitions, hydration methods,
   and transactions."
   (:require
+   [java-time.api :as t]
    [malli.core :as mc]
    [malli.transform :as mtx]
    [malli.util :as mut]
@@ -10,11 +11,14 @@
    [metabase.app-db.core :as mdb]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.transforms.schema :as transforms.schema]
+   [metabase.util.date-2 :as u.date]
    [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (java.time OffsetDateTime)))
 
 (def ^:private no-active-run-clause
   "Honey SQL clause matching TransformRunCancelation rows whose run is no longer active."
@@ -824,10 +828,12 @@
                 where (assoc :where where))]
     (:count (first (t2/query (merge base {:select [[[:count :*] :count]]}))))))
 
-(mu/defn app-db-now
+(mu/defn app-db-now :- (ms/InstanceOfClass OffsetDateTime)
   "The current time according to the application database."
   []
-  (:now (t2/query-one {:select [[(h2x/current-datetime-honeysql-form (mdb/db-type)) :now]]})))
+  (-> (t2/query-one {:select [[(h2x/current-datetime-honeysql-form (mdb/db-type)) :now]]})
+      :now
+      (u.date/with-time-zone-same-instant (t/zone-id))))
 
 ;;; ----------------------------------------------- Other models -----------------------------------------------
 
