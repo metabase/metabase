@@ -87,7 +87,8 @@
                               :describe-is-generated                  true
                               :workspace                              true
                               :table-privileges                       true
-                              :stage-ctes                             true}]
+                              :stage-ctes                             true
+                              :table-random-sample                    true}]
   (defmethod driver/database-supports? [:sqlserver feature] [_driver _feature _db] supported?))
 
 (defmethod driver/qualified-name-components :sqlserver
@@ -1063,16 +1064,12 @@
   [driver table-expr {:keys [percent] :as table-sample}]
   (if percent
     ;; a plain decimal, since Java prints a double below 0.001 as 1.0E-4
-    [:raw [table-expr " TABLESAMPLE SYSTEM (" (.toPlainString (.stripTrailingZeros ^BigDecimal (bigdec percent))) " PERCENT)"]]
+    [:raw [table-expr
+           " TABLESAMPLE SYSTEM (" (.toPlainString (.stripTrailingZeros ^BigDecimal (bigdec percent))) " PERCENT)"]]
     ((get-method sql.qp/table-sample->honeysql :sql) driver table-expr table-sample)))
 
-;; Only for `:sqlserver` itself, so that a child driver keeps its own `table-rows-sample`.
-(defmethod driver/database-supports? [:sqlserver :table-random-sample]
-  [driver _feature _db]
-  (= driver :sqlserver))
-
-;; `TABLESAMPLE` can't be used with views. Sync gives a table a row count estimate only from `sys.tables`, which has no
-;; views, so the block sample declines for them.
+;; `TABLESAMPLE` can't be used with views. A table needs a row count estimate for the block sample, and the SQL Server
+;; driver does not give one yet, so the block sample declines for every table.
 (defmethod driver/table-random-sample :sqlserver
   [_driver table fields rff opts]
   (table-rows-sample/block-sample table fields rff opts))

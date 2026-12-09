@@ -103,26 +103,31 @@
   issues when syncing."
   1234)
 
+(defn- read-sample
+  "The sample of `table` that [[sample/sample]] reads, or the first rows, with the method `:first-rows`, when a better
+  sample gave no fingerprints."
+  [table fields rff opts]
+  (let [how      (sample/sample table fields rff opts)
+        no-data? (fn [fingerprints]
+                   (every? #(= :no-data-fingerprints (fingerprint-outcome %)) fingerprints))]
+    ;; A better sample with no rows, for example of a table whose row count estimate is old, gives no fingerprints; the
+    ;; first rows may have some. A sample that is already the first rows is not read again.
+    (if (and (not (#{:unspecified :first-rows} (:method how)))
+             (no-data? (:result how)))
+      (assoc (sample/first-rows table fields rff opts) :method :first-rows)
+      how)))
+
 (mu/defn- sample-fingerprints
   "The fingerprints of `fields` of `table` from a sample of its rows: `:rows`, the update rows that save them, and
   `:stats`."
   [table  :- ::warehouse-schema.schema/table
    fields :- [:maybe [:sequential ::warehouse-schema.schema/field]]]
-  (let [rff                          (fn [_metadata]
-                                       (analyze/fingerprint-fields fields))
-        opts                         {:truncation-size *truncation-size*}
-        no-data?                     (fn [fingerprints]
-                                       (every? #(= :no-data-fingerprints (fingerprint-outcome %)) fingerprints))
-        {fingerprints :result :as how} (tracing/with-span :sync "sync.fingerprint.sample" {:sync/table       (:name table)
-                                                                                           :sync/field-count (count fields)}
-                                         (let [how (sample/sample table fields rff opts)]
-                                           ;; A better sample with no rows, for example of a table whose row count
-                                           ;; estimate is old, gives no fingerprints; the first rows may have some. A sample that
-                                           ;; is already the first rows is not read again.
-                                           (if (and (not (#{:unspecified :first-rows} (:method how)))
-                                                    (no-data? (:result how)))
-                                             (sample/first-rows-sample table fields rff opts)
-                                             how)))]
+  (let [rff          (fn [_metadata]
+                       (analyze/fingerprint-fields fields))
+        how          (tracing/with-span :sync "sync.fingerprint.sample" {:sync/table       (:name table)
+                                                                         :sync/field-count (count fields)}
+                       (read-sample table fields rff {:truncation-size *truncation-size*}))
+        fingerprints (:result how)]
     {:rows  (into [] (keep identity) (map (partial fingerprint-row (sample-origin table how)) fields fingerprints))
      :stats (fingerprint-stats fingerprints)}))
 
@@ -285,7 +290,7 @@
   [database        :- ::lib.schema.metadata/database
    log-progress-fn :- LogProgressFn]
   (if (driver.u/supports? (:engine database) :fingerprint database)
-    (sample/do-with-better-sample-run #(fingerprint-fields-for-db!* database log-progress-fn))
+    (sample/do-with-run #(fingerprint-fields-for-db!* database log-progress-fn))
     (empty-stats-map 0)))
 
 (def ^:private max-refingerprint-field-count
@@ -298,7 +303,7 @@
   [database        :- ::lib.schema.metadata/database
    log-progress-fn :- LogProgressFn]
   (binding [*refingerprint?* true]
-    (sample/do-with-better-sample-run
+    (sample/do-with-run
      #(fingerprint-fields-for-db!* database
                                    log-progress-fn
                                    (fn [stats-acc]

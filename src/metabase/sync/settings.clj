@@ -82,8 +82,9 @@
   page. Fields that already carry a label, including PUBLIC, are not rescanned.")
 
 (defsetting fingerprint-sample-timeout-seconds
-  "How long sync waits for a better sample of a table than its first rows, in seconds. When it waits longer, it reads
-  the first rows instead, and reads only first rows from that database for the rest of the run."
+  "How long, in seconds, sync waits for a driver's sample of a table that is better than its first rows. When the sample
+  takes longer, sync reads the table's first rows instead, and reads only first rows from that database until the
+  current fingerprint pass ends."
   :visibility :internal
   :export?    false
   :type       :integer

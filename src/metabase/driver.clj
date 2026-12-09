@@ -1171,8 +1171,9 @@
     ;; Only applies to queries compiled with `:stage-ctes`.
     :stage-ctes/nest-single-row-aggregation
     ;;
-    ;; Does this driver read a better sample than the first rows with [[table-random-sample]]? Declare it for the driver
-    ;; itself only, as `(= driver :my-driver)`, so that a child driver keeps its own [[table-rows-sample]].
+    ;; Does this driver read a better sample than the first rows with [[table-random-sample]]? Sync calls that method
+    ;; only on a driver that has one on its own keyword, never an inherited one, so a child driver keeps its own
+    ;; [[table-rows-sample]] unless it defines both.
     :table-random-sample
     ;;
     ;; Added in 66; this can be removed in 69 when we make this the default and only supported option.
@@ -1830,6 +1831,14 @@
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)
 
+(mr/def ::table-random-sample.result
+  "A sample, as [[table-random-sample]] returns it."
+  [:map
+   [:method   :keyword]
+   [:result   :any]
+   [:fraction {:optional true} [:maybe number?]]
+   [:runs     {:optional true} [:maybe :int]]])
+
 (defmulti table-random-sample
   "Reduce, with `rff`, a sample of the rows of `fields` of `table` that is better than its first rows, and return a map
   of how the sample was read and what the reduction returned:
@@ -1847,9 +1856,10 @@
   `:row-count`: the row count estimate of the table, or nil.
   `:truncation-size`: as for [[table-rows-sample]].
 
-  Sync calls this only for a driver that supports `:table-random-sample` for itself; see the feature. The default
-  reads the sample with [[table-rows-sample]], which stays the fallback: sync uses it for a driver without the feature,
-  when this method throws, and when it takes too long."
+  Sync calls this only for a driver that supports `:table-random-sample` and has a method of its own; it never calls an
+  inherited method. [[table-rows-sample]] stays the fallback: sync uses it for a driver without the feature, and when
+  this method throws an Exception that is not a connection failure, returns a value that is not
+  `::table-random-sample.result`, or takes too long. An Error, an interrupt and a connection failure are rethrown."
   {:arglists '([driver table fields rff opts]), :added "0.66.0"}
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)

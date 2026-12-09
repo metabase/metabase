@@ -36,10 +36,14 @@
     [:rff             {:optional true} fn?]]])
 
 (def ^:private block-sample-limit-factor
-  "The limit of a block sample, as a multiple of the sample size. A block sample gives its rows in storage order, so a
-  limit that it reaches cuts off the end of the table, which is often the newest rows. With this factor the limit is
-  a cap for an old row count estimate, and a sample of the expected size does not reach it."
+  "The limit of a block sample, as a multiple of the sample size: a cap for an old row count estimate, which a sample of
+  the expected size does not reach."
   2)
+
+(def ^:private block-sample-min-share
+  "The share of the sample size below which a block sample is too small to keep, for example after a row count estimate
+  that is far too high."
+  1/10)
 
 (mu/defn block-sample-percent :- [:maybe [:double {:min 0 :max 100}]]
   "The percent of a table that a block sample reads to give about `rows` rows, from the row count estimate
@@ -53,7 +57,9 @@
   [mp    :- ::lib.schema.metadata/metadata-provider
    table :- ::lib.schema.metadata/table
    cols  :- [:maybe [:sequential ::lib.schema.metadata/column]]
-   {:keys [truncation-size limit order-by table-sample] :or {limit max-sample-rows} :as _opts} :- ::table-rows-sample.options]
+   {:keys [truncation-size limit order-by table-sample]
+    :or   {limit max-sample-rows}
+    :as   _opts} :- ::table-rows-sample.options]
   (let [database             (lib.metadata/database mp)
         driver               (driver.u/database->driver database)
         col->expression-name (if (and truncation-size (driver.u/supports? driver :expressions database))
@@ -83,8 +89,7 @@
         (lib/limit limit)
         (cond-> (seq order-by)
           (as-> $query (reduce lib/order-by $query order-by)))
-        (cond-> table-sample
-          (assoc-in [:stages 0 :table-sample] table-sample))
+        (lib/with-table-sample table-sample)
         (assoc :middleware {:format-rows?           false
                             :skip-results-metadata? true})
         (assoc-in [:info :context] :table-rows-sample)
@@ -99,7 +104,8 @@
   Options: a map of
   `:truncation-size`: [optional] size to truncate text fields if the driver supports expressions.
   `:table-sample`: [optional] `{:percent p}`, to read the table with the driver's built-in block sample of about `p`
-  percent of it. Only for a driver with its own [[metabase.driver.sql.query-processor/table-sample->honeysql]].
+  percent of it. Only for a driver that implements [[metabase.driver.sql.query-processor/table-sample->honeysql]]
+  (an inherited method counts).
   `:rff`: [optional] a reducing function function (a function that given initial results metadata returns a reducing
   function) to reduce over the result set in the the query-processor rather than realizing the whole collection"
   ([table  :- :metabase.warehouse-schema.schema/table
@@ -118,18 +124,46 @@
          query       (table-rows-sample-query mp table fields opts)]
      (qp/process-query query rff))))
 
-(defn block-sample
-  "The [[metabase.driver/table-random-sample]] of a driver with a built-in block sample, that is, its own
+(defn- counting-rff
+  "`rff`, with each row it reduces counted in the volatile `counter`."
+  [rff counter]
+  (fn [metadata]
+    (let [rf (rff metadata)]
+      (fn
+        ([] (rf))
+        ([acc] (rf acc))
+        ([acc row]
+         (vswap! counter inc)
+         (rf acc row))))))
+
+(mu/defn block-sample :- [:map [:method :keyword]]
+  "The [[metabase.driver/table-random-sample]] of a driver that implements
   [[metabase.driver.sql.query-processor/table-sample->honeysql]]: about `(:rows opts)` rows from about
   [[block-sample-percent]] of the table. Declines, so that sync reads the first rows, when the table has no row count
-  estimate."
-  [table fields rff {:keys [rows] :as opts}]
+  estimate, or when the sample has fewer than a tenth of the rows it should have. A sample that reaches its limit of
+  twice the sample size is reported as `:first-rows`."
+  [table                   :- :metabase.warehouse-schema.schema/table
+   fields                  :- [:maybe [:sequential :metabase.warehouse-schema.schema/field]]
+   rff                     :- fn?
+   {:keys [rows] :as opts} :- [:map [:rows pos-int?]]]
   (if-let [percent (block-sample-percent opts)]
-    {:method   :block
-     :fraction (/ percent 100.0)
-     :result   (table-rows-sample table fields rff (-> (perf/select-keys opts [:truncation-size])
-                                                       (assoc :table-sample {:percent percent}
-                                                              :limit        (* block-sample-limit-factor rows))))}
+    (let [limit  (* block-sample-limit-factor rows)
+          n-read (volatile! 0)
+          result (table-rows-sample table fields (counting-rff rff n-read)
+                                    (-> (perf/select-keys opts [:truncation-size])
+                                        (assoc :table-sample {:percent percent}
+                                               :limit        limit)))]
+      (cond
+        (< @n-read (* block-sample-min-share rows))
+        {:method :first-rows}
+
+        ;; A block sample gives its rows in storage order, so one that reaches its limit holds the start of the table
+        ;; and not a sample of all of it.
+        (>= @n-read limit)
+        {:method :first-rows, :result result}
+
+        :else
+        {:method :block, :fraction (/ percent 100.0), :result result}))
     {:method :first-rows}))
 
 (defmethod driver/table-rows-sample :default

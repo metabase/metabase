@@ -351,10 +351,12 @@
    (complement (every-pred :page :limit))])
 
 (mr/def ::stage.table-sample
-  "A built-in block sample of the stage's source table, as a percent of the table. Sync sets it on its sample query for
-  a driver with its own `metabase.driver.sql.query-processor/table-sample->honeysql`, and the SQL compiler reads it. A
-  query from a client can carry it too: it then reads a sample of a table the user can read anyway, and compiling it
-  fails for a driver without the method."
+  "A built-in block sample of the stage's source table, as a percent of the table. Sync sets it on its sample query,
+  and a query from a client can carry it too. The SQL compiler reads it only on a stage with `:source-table`, and calls
+  [[metabase.driver.sql.query-processor/table-sample->honeysql]] for it, inherited methods included; compiling fails
+  on a SQL driver without that method. A stage without `:source-table` (a `:source-card` stage, the stage that wraps a
+  sandboxed table, a later stage), a driver that is not SQL, and a SQL driver with its own `apply-top-level-clause` for
+  `:source-table` that does not call the method (SparkSQL) ignore the key and read the whole table."
   [:map
    {:decode/normalize common/normalize-map
     :closed           true}

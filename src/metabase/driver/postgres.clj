@@ -186,9 +186,10 @@
   [_driver table-expr {:keys [percent]}]
   [:raw [table-expr " TABLESAMPLE SYSTEM (" [:inline percent] ")"]])
 
-;; Only tables, partitioned tables and materialized views can be read with TABLESAMPLE. Sync gives a table a row count
-;; estimate only from `pg_stat_user_tables` (see [[describe-syncable-tables]]), which has no rows for views and
-;; foreign tables, so those get no estimate and the block sample declines for them.
+;; Only tables, partitioned tables and materialized views can be read with TABLESAMPLE. Sync takes a table's row count
+;; estimate from `pg_stat_user_tables` (see [[describe-syncable-tables]]), which has no rows for views and foreign
+;; tables and a zero count for partitioned parents, so those get no estimate and the block sample declines for them.
+;; Partitions are sampled.
 (defmethod driver/table-random-sample :postgres
   [_driver table fields rff opts]
   (table-rows-sample/block-sample table fields rff opts))

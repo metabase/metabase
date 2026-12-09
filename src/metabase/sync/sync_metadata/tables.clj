@@ -149,7 +149,9 @@
           :display_name            (or (:display_name table)
                                        (warehouse-schema.humanization/name->human-readable-name (:name table)))
           :name                    (:name table)
-          :is_writable             (:is_writable table)}
+          :is_writable             (:is_writable table)
+          ;; the fingerprint step of the same sync needs it to read a better sample than the first rows
+          :estimated_row_count     (:estimated_row_count table)}
          (when (:field_order table)
            {:field_order (:field_order table)})
          (when (:data_source table)

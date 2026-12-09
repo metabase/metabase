@@ -138,7 +138,7 @@
            (if (binding [driver.settings/*allow-testing-h2-connections* true
                          driver.settings/*allow-testing-sqlite-connections* true]
                  (driver.u/can-connect-with-details? (:engine database) (:details database)))
-             (sample/do-with-better-sample-run
+             (sample/do-with-run
               (fn []
                 (doseq [table tables]
                   (log/info (u/format-color :green "Table '%s' is now visible. Resyncing." (:name table)))
