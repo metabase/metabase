@@ -44,6 +44,21 @@ describe("suggestedName", () => {
 });
 
 describe("notebookAllowsStep", () => {
+  it("uses the previous visible stage when an empty stage intervenes", () => {
+    const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          aggregations: [{ type: "operator", operator: "count" }],
+        },
+        {},
+        { limit: 2 },
+      ],
+    });
+    expect(Lib.notebookAllowsStep(query, 2, "filters")).toBe(false);
+    expect(Lib.notebookAllowsStep(query, -1, "aggregation")).toBe(false);
+  });
+
   it("applies summary restrictions with negative stage indexes", () => {
     const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
       stages: [
