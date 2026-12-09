@@ -55,7 +55,9 @@
                      (search.scoring/prefix (normalized-title-expr)
                                             (search.scoring/normalize-text search-string))
                      [:inline 0])
-     :library      (search.scoring/library-score-expr)
+     :official-collection (search.scoring/official-collection-score-expr
+                           search-ctx
+                           (mapv #(keyword (str "search_index." (name %))) (search.scoring/official-collection-columns)))
      :data-layer   (search.scoring/data-layer-score-expr search-ctx)}))
 
 (defenterprise scorers

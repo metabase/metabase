@@ -994,33 +994,16 @@
   [response]
   (get-in (streamed-start-event response) [:messageMetadata :userMessageId]))
 
-(def ^:private default-mock-parts
-  [{:type :start :id "msg-1"}
-   {:type :text :text "hi"}
-   {:type  :usage :usage {:promptTokens 1 :completionTokens 1}
-    :model "test-model" :id "msg-1"}])
-
 (def ^:private error-mock-parts
   [{:type :start :id "msg-1"}
    {:type :error :error {:message "boom"}}])
 
 (defn- with-mock-streaming-provider!
   "Runs `thunk` with the LLM provider mocked. Each provider call consumes the next
-  parts vector from `responses`, falling back to `default-mock-parts` once exhausted."
+  parts vector from `responses`, falling back to `mut/default-streaming-parts` once exhausted."
   ([thunk] (with-mock-streaming-provider! [] thunk))
   ([responses thunk]
-   (let [queue (atom (vec responses))]
-     (mt/with-temporary-setting-values [llm.settings/llm-providers llm.tu/default-connections
-                                        metabot.settings/llm-metabot-provider test-provider]
-       (binding [scope/*current-user-metabot-permissions* scope/all-yes-permissions]
-         (mt/with-dynamic-fn-redefs [openrouter/openrouter
-                                     (fn [_]
-                                       (let [[[parts]] (swap-vals! queue (comp vec rest))]
-                                         (mut/mock-llm-response (or parts default-mock-parts))))
-                                     conversation-title/submit! (constantly nil)]
-           (mt/with-model-cleanup [:model/MetabotMessage [:model/MetabotConversation :created_at]]
-             (thunk)
-             (is (empty? @queue) "unconsumed mock LLM responses"))))))))
+   (mut/do-with-mock-streaming-provider! responses (fn [_sent] (thunk)))))
 
 (deftest agent-streaming-rejects-unknown-profile-test
   (testing "agent-streaming rejects an unregistered profile, and an eval-only one where evals don't run, before starting a turn"
@@ -1172,7 +1155,7 @@
 (deftest agent-streaming-replaces-trailing-failed-turn-test
   (testing "a resubmit whose parent points before a mid-stream-errored turn replaces the failed pair"
     (with-mock-streaming-provider!
-      [default-mock-parts error-mock-parts default-mock-parts]
+      [mut/default-streaming-parts error-mock-parts mut/default-streaming-parts]
       (fn []
         (let [conversation-id (str (random-uuid))
               first-response  (mt/user-http-request :rasta :post 202 "metabot/agent-streaming"

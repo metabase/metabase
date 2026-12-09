@@ -1688,6 +1688,37 @@
           (is (= "You cannot save this Question because you do not have permissions to run its query."
                  body)))))))
 
+(deftest create-card-on-readable-card-with-native-join-test
+  (testing "POST /api/card"
+    (testing "a user who may only build on Cards they read cannot save SQL joined to such a Card"
+      (mt/with-no-data-perms-for-all-users!
+        (data-perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :unrestricted)
+        (data-perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/create-queries :no)
+        (mt/with-temp [:model/Collection {coll-id :id} {}
+                       :model/Card       {card-id :id} {:collection_id coll-id
+                                                        :dataset_query (mt/mbql-query venues)}]
+          (perms/grant-collection-read-permissions! (perms-group/all-users) coll-id)
+          (let [personal-id  (-> :rasta mt/user->id collection/user->personal-collection u/the-id)
+                native-join  {:alias "n", :source-query {:native "SELECT 1 AS X"}, :condition [:= true false]}
+                missing-join {:alias "m", :source-table (str "card__" Integer/MAX_VALUE), :condition [:= true false]}
+                create-card! (fn [expected-status-code joins]
+                               (mt/with-model-cleanup [:model/Card]
+                                 (mt/user-http-request :rasta :post expected-status-code "card"
+                                                       (merge (mt/with-temp-defaults :model/Card)
+                                                              {:dataset_query {:database (mt/id)
+                                                                               :type     :query
+                                                                               :query    (cond-> {:source-table (str "card__" card-id)}
+                                                                                           (seq joins) (assoc :joins joins))}
+                                                               :collection_id personal-id}))))]
+            (testing "the Card alone can be saved"
+              (is (some? (create-card! 200 nil))))
+            (testing "SQL joined to the Card is refused"
+              (is (= "You cannot save this Question because you do not have permissions to run its query."
+                     (create-card! 403 [native-join]))))
+            (testing "SQL joined to the Card is refused when a join names a Card that does not exist"
+              (is (= "You cannot save this Question because you do not have permissions to run its query."
+                     (create-card! 403 [native-join missing-join]))))))))))
+
 (deftest save-card-with-sensitive-field-test
   (testing "non-admins can't save a query that references a :sensitive column (SEC-829)"
     (let [sensitive-query (mt/mbql-query users {:fields [$id $password]})]
@@ -3436,8 +3467,8 @@
   [["public"   {:public_uuid (str (random-uuid))}]
    ["embedded" {:enable_embedding true}]])
 
-(deftest card-with-restricted-goal-on-shared-dashboard-test
-  (testing "PUT /api/card/:id cannot move a card onto a shared dashboard when its goal reads a card the user can't read"
+(deftest card-with-restricted-goal-onto-dashboard-test
+  (testing "PUT /api/card/:id cannot move a card onto a dashboard when its goal reads a card the user can't read"
     (mt/with-temporary-setting-values [enable-public-sharing true]
       (do-with-restricted-goal-viz-settings!
        (fn [viz-settings]
@@ -3454,17 +3485,17 @@
                  (is (= dash-id
                         (:dashboard_id (mt/user-http-request :crowberto :put 200 (str "card/" card-id)
                                                              {:dashboard_id dash-id}))))))))
-         (testing "private: the same user can move the card"
+         (testing "private: the same user can't move the card either"
            (mt/with-temp [:model/Card {card-id :id} {:dataset_query          (mt/mbql-query venues {:aggregation [[:count]]})
                                                      :display                :gauge
                                                      :visualization_settings viz-settings}
                           :model/Dashboard {dash-id :id} {}]
-             (is (= dash-id
-                    (:dashboard_id (mt/user-http-request :rasta :put 200 (str "card/" card-id)
-                                                         {:dashboard_id dash-id})))))))))))
+             (mt/user-http-request :rasta :put 403 (str "card/" card-id) {:dashboard_id dash-id})
+             (is (nil? (t2/select-one-fn :dashboard_id :model/Card :id card-id))))))))))
 
-(deftest archived-card-with-restricted-goal-on-shared-dashboard-test
-  (testing "PUT /api/card/:id moving an archived card onto a shared dashboard unarchives and autoplaces it, so it still needs goal read access"
+(deftest archived-card-with-restricted-goal-onto-dashboard-test
+  (testing (str "PUT /api/card/:id moving an archived card onto a dashboard unarchives and autoplaces it, so it still "
+                "needs goal read access")
     (mt/with-temporary-setting-values [enable-public-sharing true]
       (do-with-restricted-goal-viz-settings!
        (fn [viz-settings]
@@ -3484,15 +3515,14 @@
                  (is (=? {:archived false, :dashboard_id dash-id}
                          (mt/user-http-request :crowberto :put 200 (str "card/" card-id) {:dashboard_id dash-id})))
                  (is (= [card-id] (map :card_id (t2/select :model/DashboardCard :dashboard_id dash-id))))))))
-         (testing "private: the same user can move it"
+         (testing "private: the same user can't move it either"
            (mt/with-temp [:model/Card {card-id :id} {:dataset_query          (mt/mbql-query venues {:aggregation [[:count]]})
                                                      :display                :gauge
                                                      :archived               true
                                                      :visualization_settings viz-settings}
                           :model/Dashboard {dash-id :id} {}]
-             (is (=? {:archived false, :dashboard_id dash-id}
-                     (mt/user-http-request :rasta :put 200 (str "card/" card-id) {:dashboard_id dash-id})))
-             (is (= [card-id] (map :card_id (t2/select :model/DashboardCard :dashboard_id dash-id)))))))))))
+             (mt/user-http-request :rasta :put 403 (str "card/" card-id) {:dashboard_id dash-id})
+             (is (empty? (t2/select :model/DashboardCard :dashboard_id dash-id))))))))))
 
 (deftest copy-card-onto-public-dashboard-timeline-permissions-test
   (testing "POST /api/card/:id/copy autoplaces the copy on the source's dashboard, so it needs timeline read access"
@@ -3548,22 +3578,21 @@
                    (let [copy-id (:id (mt/user-http-request :crowberto :post 200 (format "card/%d/copy" card-id)))]
                      (is (= [copy-id]
                             (map :card_id (t2/select :model/DashboardCard :dashboard_id dash-id))))))))))
-         (testing "private: the same user can copy it"
+         (testing "private: the copy goes on the dashboard too, so the same user can't copy it"
            (mt/with-temp [:model/Dashboard {dash-id :id} {}
                           :model/Card {card-id :id :as source-card} {:dataset_query          (mt/mbql-query venues {:aggregation [[:count]]})
                                                                      :display                :gauge
                                                                      :dashboard_id           dash-id
                                                                      :visualization_settings viz-settings}]
              (mt/with-model-cleanup [:model/Card]
-               (let [copy-id    (:id (mt/user-http-request :rasta :post 200 (format "card/%d/copy" card-id)))
-                     save-as-id (:id (mt/user-http-request :rasta :post 200 "card"
-                                                           (assoc (card-with-name-and-query)
-                                                                  :display                "gauge"
-                                                                  :source_card_id         card-id
-                                                                  :dashboard_id           dash-id
-                                                                  :visualization_settings (:visualization_settings source-card))))]
-                 (is (= #{copy-id save-as-id}
-                        (set (map :card_id (t2/select :model/DashboardCard :dashboard_id dash-id))))))))))))))
+               (mt/user-http-request :rasta :post 403 (format "card/%d/copy" card-id))
+               (mt/user-http-request :rasta :post 403 "card"
+                                     (assoc (card-with-name-and-query)
+                                            :display                "gauge"
+                                            :source_card_id         card-id
+                                            :dashboard_id           dash-id
+                                            :visualization_settings (:visualization_settings source-card)))
+               (is (empty? (t2/select :model/DashboardCard :dashboard_id dash-id)))))))))))
 
 (deftest update-card-keeps-numeric-column-name-segment-bound-test
   (testing "PUT /api/card/:id keeps a scalar segment bound that names a column called \"2023\" as the name, not the number"

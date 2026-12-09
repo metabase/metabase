@@ -214,7 +214,7 @@ export type SetupOpts = {
   searchError?: boolean;
   /**
    * Metrics served by a stateful search endpoint: bookmark and archive
-   * requests for a metric change it, and `verified=true` keeps only the
+   * requests for a metric change it, and `curated=true` keeps only the
    * verified ones. Replaces the default fixture metrics.
    */
   metrics?: MetricResult[];
@@ -325,13 +325,13 @@ function setupStatefulMetricsEndpoints(metrics: MetricResult[]) {
       const isMetricSearch =
         params.getAll("models").length === 1 &&
         params.get("models") === "metric";
-      const verifiedOnly = params.get("verified") === "true";
+      const curatedOnly = params.get("curated") === "true";
       const limit = Number(params.get("limit") ?? 50);
       const matching = isMetricSearch
         ? metrics.filter(
             (metric) =>
               !metric.archived &&
-              (!verifiedOnly || metric.moderated_status === "verified"),
+              (!curatedOnly || metric.moderated_status === "verified"),
           )
         : [];
       return {

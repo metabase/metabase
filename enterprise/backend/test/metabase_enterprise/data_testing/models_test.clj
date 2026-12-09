@@ -890,7 +890,7 @@
                        :model/TransformTest transform-test {:transform_id (:id transform)}]
           (mt/with-current-user (mt/user->id :crowberto)
             (testing "transform itself is not run"
-              (is (false? (:can_execute (t2/hydrate transform :can_execute)))))
+              (is (false? (:can_run (t2/hydrate transform :can_run)))))
             (testing "its test is run, created and moved to it"
               (is (mi/can-query? (t2/hydrate transform-test :can_query)))
               (is (mi/can-create? :model/TransformTest {:transform_id (:id transform)}))

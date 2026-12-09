@@ -9,6 +9,8 @@
    [metabase.search.appdb.index :as search.index]
    [metabase.search.config :as search.config]
    [metabase.search.core :as search]
+   [metabase.search.engine :as search.engine]
+   [metabase.search.impl :as search.impl]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
@@ -143,6 +145,19 @@
         (mt/with-test-user :crowberto
           (is (=? {:type :not-matching :details {:search-string "zzzznomatch"}}
                   (diagnose {:search-string "zzzznomatch"} "card" card-id))))))))
+
+(deftest floor-selection-diagnosis-test
+  (mt/with-test-user :rasta
+    (doseq [[page expected] [[[] :ranked-out] [[{:model "card", :id 1}] :matched]]]
+      (with-redefs [search.engine/diagnose (constantly {:type :needs-ranked-search, :details {:vector-k 2}})]
+        (mt/with-dynamic-fn-redefs [search.ingestion/indexable-row? (constantly :indexable)
+                                    search.impl/search              (constantly {:data page})]
+          (let [{:keys [type details]} (diagnose {} "card" 1)]
+            (is (= expected type))
+            (is (= 2 (:vector-k details)))
+            (is (not (contains? details :would-be-candidate?)))
+            (when (empty? page)
+              (is (re-find #"floor" (:note details))))))))))
 
 (deftest ^:synchronized matched-test
   (when (search/supports-index?)

@@ -313,7 +313,7 @@
 
 (defn- add-data-authority-and-curated-columns!
   "Migration 5: add `data_authority` and the precomputed `curated` flag to index tables.
-  `curated` backs Metabot's \"verified or curated content\" filter.
+  `curated` backs the `curated` search filter, which the browse and search pages and Metabot use.
   Non-table rows compute `curated` from index columns via [[metabase.collections.curation/curated-honeysql]]
   (is_published forced false — the index lacks it), covering verified cards, official cards, and library
   content via `root_collection_type`. Two bounded appdb sweeps fix what the index columns can't express for
@@ -392,6 +392,13 @@
                                   (qualified temp-name)
                                   (semantic.util/quote-ident final-name))])))))
 
+(def ^:private legacy-input-object
+  "`legacy_input` as a JSON object: some older rows hold it double-encoded, as a JSON string, which `jsonb_set` and
+  key deletion fail on."
+  [:case [:= [:jsonb_typeof :legacy_input] ^:allow-raw-sql [:inline "string"]]
+   [:cast [sql.pg-ops/hash>> :legacy_input ^:allow-raw-sql [:inline "{}"]] :jsonb]
+   :else :legacy_input])
+
 (defn- uncurate-authoritative-tables!
   "Migration 7: un-curate the table rows indexed as `authoritative`.
   An `authoritative` data authority used to make a table curated.
@@ -405,14 +412,10 @@
   (let [;; resolved lazily so the appdb sweep only runs once a non-empty index table is found
         tables        (delay (curated-table-ids))
         authoritative [:= :data_authority ^:allow-raw-sql [:inline "authoritative"]]
-        ;; some older rows hold legacy_input double-encoded, as a JSON string; deleting a key from one fails
-        legacy-object [:case [:= [:jsonb_typeof :legacy_input] ^:allow-raw-sql [:inline "string"]]
-                       [:cast [sql.pg-ops/hash>> :legacy_input ^:allow-raw-sql [:inline "{}"]] :jsonb]
-                       :else :legacy_input]
         set-curated   (fn [curated?]
                         {:curated        curated?
                          :data_authority nil
-                         :legacy_input   [:jsonb_set [:- legacy-object ^:allow-raw-sql [:inline "data_authority"]]
+                         :legacy_input   [:jsonb_set [:- legacy-input-object ^:allow-raw-sql [:inline "data_authority"]]
                                           ^:allow-raw-sql [:inline "{curated}"]
                                           [:cast ^:allow-raw-sql [:inline (str curated?)] :jsonb]]})]
     (alter-index-tables!
