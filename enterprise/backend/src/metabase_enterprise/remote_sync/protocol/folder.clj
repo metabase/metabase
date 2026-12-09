@@ -26,21 +26,21 @@
 
 (set! *warn-on-reflection* true)
 
-(def ^:private no-follow-link-option
-  ^"[Ljava.nio.file.LinkOption;" (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
+(def ^:private ^"[Ljava.nio.file.LinkOption;" no-follow-link-option
+  (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
 
-(def ^:private no-follow-file-option
-  ^"[Ljava.nio.file.OpenOption;" (into-array OpenOption [LinkOption/NOFOLLOW_LINKS]))
+(def ^:private ^"[Ljava.nio.file.OpenOption;" no-follow-file-option
+  (into-array OpenOption [LinkOption/NOFOLLOW_LINKS]))
 
 (defn- folder-path
   "The real path of the folder at the `file:///` URL `url`, or nil when `url` is no such URL or the folder doesn't
   exist."
   ^Path [url]
   (when (and (string? url) (str/starts-with? url "file:///"))
-    (when-let [path (try
-                      (Paths/get (URI. url))
-                      (catch URISyntaxException _ nil)
-                      (catch IllegalArgumentException _ nil))]
+    (when-let [^Path path (try
+                            (Paths/get (URI. url))
+                            (catch URISyntaxException _ nil)
+                            (catch IllegalArgumentException _ nil))]
       (when (Files/isDirectory path (make-array LinkOption 0))
         (.toRealPath path (make-array LinkOption 0))))))
 

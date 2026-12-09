@@ -217,8 +217,8 @@
 (defrecord GitRepository [settings git]
   java.io.Closeable
   (close [_]
-    (when (realized? git)
-      (some-> ^Git (u/ignore-exceptions @git) .close)))
+    (when-let [^Git clone (when (realized? git) (u/ignore-exceptions @git))]
+      (.close clone)))
 
   protocol/Repository
   (has-version? [_ version]
