@@ -316,6 +316,48 @@
       (finally
         (delete-coordinate! coordinate)))))
 
+(deftest renewal-in-flight-at-release-is-not-reported-test
+  (doseq [[label finish-renewal] [["a renewal that finds the released row gone" (constantly false)]
+                                  ["a renewal that fails" #(throw (Exception. "connection closed"))]]]
+    (testing (str label " after the run ends is neither a lost lease nor a heartbeat error")
+      (let [coordinate (coordinate)
+            events     (atom [])
+            in-flight  (promise)
+            released   (promise)
+            finished   (promise)
+            release!   (mt/original-fn #'lease/release!)]
+        (try
+          (mt/with-dynamic-fn-redefs [analytics/inc!  (fn [metric & [labels]]
+                                                        (when (= :metabase-search/reindex-lease-events metric)
+                                                          (swap! events conj (:event labels))))
+                                      lease/release! (fn [claim]
+                                                       (u/prog1 (release! claim)
+                                                         (deliver released true)))
+                                      lease/renew!   (fn [_claim]
+                                                       (deliver in-flight true)
+                                                       (try
+                                                         ;; Ignore the heartbeat's cancellation, as a JDBC call does.
+                                                         (loop []
+                                                           (when-not (try
+                                                                       (deref released 10000 true)
+                                                                       (catch InterruptedException _ false))
+                                                             (recur)))
+                                                         (finish-renewal)
+                                                         (finally
+                                                           (deliver finished true))))]
+            (is (= {:acquired? true, :result :done}
+                   (lease/do-with-lease coordinate
+                                        (fn []
+                                          (deref in-flight 5000 nil)
+                                          :done)
+                                        {:heartbeat-interval-ms 5})))
+            (is (true? (deref finished 5000 false)))
+            ;; let the heartbeat handle the renewal's result
+            (Thread/sleep 100)
+            (is (= [:acquired] (remove #{:busy} @events))))
+          (finally
+            (delete-coordinate! coordinate)))))))
+
 (deftest analytics-failure-cannot-leak-lease-test
   (let [coordinate (coordinate)]
     (try
