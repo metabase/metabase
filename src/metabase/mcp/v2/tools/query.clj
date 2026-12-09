@@ -68,8 +68,8 @@
           query-input-keys))
 
 (defn- query-input
-  "Return the one query input the caller supplied. Strict MCP clients rely on this check
-   because their tool schemas cannot use `oneOf`."
+  "Return the one query input the caller supplied. Every client relies on this check, because no
+   published tool schema uses `oneOf`."
   [arguments]
   (let [provided (filterv #(get arguments %) query-input-keys)]
     (when-not (= 1 (count provided))
@@ -253,16 +253,6 @@
        payload))))
 
 ;;; -------------------------------------------------- The tool ----------------------------------------------------
-
-(defn with-required-query-input
-  "Require one populated query input in the JSON-text schema. The string `\"null\"` counts as omitted."
-  [tool]
-  (cond-> tool
-    (= "execute_query" (:name tool))
-    (assoc-in [:inputSchema :oneOf] (mapv (fn [k]
-                                            {:required   [(name k)]
-                                             :properties {k {:not {:const null-query-input}}}})
-                                          query-input-keys))))
 
 (def ^:private execute-query-args-schema
   [:map {:closed true}

@@ -678,11 +678,13 @@
          (is (nil? (:oneOf default)))
          (is (= "string" (get-in text [:properties :query :type])))
          (is (= "string" (get-in text [:properties :cursor :type])))
-         (is (empty? (:required text)))
-         (is (= [{:required ["query"], :properties {:query {:not {:const "null"}}}}
-                 {:required ["query_handle"], :properties {:query_handle {:not {:const "null"}}}}
-                 {:required ["cursor"], :properties {:cursor {:not {:const "null"}}}}]
-                (:oneOf text))))
+         (is (empty? (:required text))))
+       (testing "The schema leaves the one-input rule to the descriptions and the server"
+         (is (nil? (:oneOf text)))
+         (doseq [k [:query :query_handle :cursor]]
+           (is (str/includes? (get-in text [:properties k :description])
+                              "Exactly one of query | query_handle | cursor")
+               (name k))))
        (testing "A header on tools/list has no effect"
          (is (= default (listed-input-schema auth "opencode" "execute_query" nil header))))
        (testing "Other tools retain their schemas"
@@ -691,6 +693,28 @@
        (testing "Classic Copilot keeps its JSON-text query"
          (is (= "string" (get-in (listed-input-schema auth "mcs" "execute_query" header)
                                  [:properties :query :type]))))))))
+
+(deftest tools-list-schemas-have-no-root-combinators-test
+  (testing "The Anthropic API refuses a tool whose input schema has `oneOf`, `allOf` or `anyOf` at its root, and
+            OpenAI's strict mode refuses `oneOf`, so no session is sent one"
+    (v2.tu/do-with-bearer-token!
+     v2.tu/all-scopes
+     (fn [auth]
+       (doseq [[client-name headers] [["opencode" nil]
+                                      ["opencode" {"x-metabase-mcp-input-schema" "query-json-text"}]
+                                      ["claude-code" {"x-metabase-mcp-input-schema" "query-json-text"}]
+                                      ["mcs" {"x-metabase-mcp-input-schema" "query-json-text"}]]]
+         (testing (pr-str client-name headers)
+           (let [session-id (-> (mcp-request auth (jsonrpc-request "initialize" {:clientInfo {:name client-name}})
+                                             headers)
+                                (get-in [:headers "Mcp-Session-Id"]))
+                 tools      (-> (mcp-request auth (jsonrpc-request "tools/list") {"mcp-session-id" session-id})
+                                :body :result :tools)]
+             (is (some #(= "execute_query" (:name %)) tools))
+             (is (= []
+                    (for [{tool-name :name :keys [inputSchema]} tools
+                          :when (some #(contains? inputSchema %) [:oneOf :allOf :anyOf])]
+                      tool-name))))))))))
 
 (deftest tools-list-descriptions-fit-client-truncation-test
   (testing "GHY-4543: Claude Code (2.1.271) truncates each tool description at 2048 characters, silently dropping
@@ -1356,8 +1380,14 @@
                  last-page  (page (call! session (assoc args :query "null", :cursor (:next_cursor first-page))))]
              (is (= [2 1] (mapv :returned [first-page last-page])))
              (is (= [true false] (mapv :truncated [first-page last-page])))))
+         (testing "Null strings in every input leave no query input"
+           (let [result (call! session (assoc args :query "null"))]
+             (is (true? (:isError result)))
+             (is (str/includes? (-> result :content first :text) "Pass exactly one of query | query_handle | cursor."))))
          (testing "A real handle still conflicts with a fresh query"
-           (is (true? (:isError (call! session (assoc args :query_handle (str (random-uuid))))))))
+           (let [result (call! session (assoc args :query_handle (str (random-uuid))))]
+             (is (true? (:isError result)))
+             (is (str/includes? (-> result :content first :text) "Omit the other two."))))
          (testing "The default profile still rejects null strings as extra query inputs"
            (is (true? (:isError (call! (init {}) args))))))))))
 
