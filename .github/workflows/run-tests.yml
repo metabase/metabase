@@ -45,9 +45,9 @@ jobs:
   # The plan only ever narrows a PR's suites; every other run skips this and they run in full. A
   # planner failure does the same, so it must not fail the run either.
   create-test-plan:
+    if: false  # test-only branch: run only the driver tests
     needs: [gate, runners]
     name: Create test plan
-    if: ${{ github.event_name == 'pull_request' && needs.gate.outputs.verdict == 'defer' }}
     continue-on-error: true
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['run-tests - create-test-plan'] }}
     timeout-minutes: 10
@@ -66,10 +66,8 @@ jobs:
           stats-api-key: ${{ secrets.ENG_STATS_API_KEY }}
 
   uberjar:
+    if: false  # test-only branch: run only the driver tests
     needs: [gate, runners]
-    if: >-
-      ${{ needs.gate.outputs.verdict != 'force-skip'
-      && contains(fromJSON(needs.gate.outputs.matched), 'build_uberjar') }}
     # `actions: write` lets the build delete an uploaded JAR that turns out not to start.
     permissions:
       contents: read
@@ -80,11 +78,8 @@ jobs:
     secrets: inherit
 
   containerize:
+    if: false  # test-only branch: run only the driver tests
     needs: [uberjar, runners]
-    if: >-
-      ${{ (github.event_name == 'push' && github.ref_name == 'master')
-      || (github.event_name == 'pull_request'
-      && contains(github.event.pull_request.labels.*.name, 'build-docker-uberjar')) }}
     name: containerize (${{ matrix.edition }})
     strategy:
       matrix:
@@ -101,6 +96,7 @@ jobs:
 
   # Should only run when we push an image to metabase/metabase-head
   cross-version-tests:
+    if: false  # test-only branch: run only the driver tests
     name: Cross-version migration tests
     needs: [containerize, runners]
     uses: ./.github/workflows/cross-version.yml
@@ -110,6 +106,7 @@ jobs:
       digest: ${{ needs.containerize.outputs.digest-ee }}
 
   bundle-size:
+    if: false  # test-only branch: run only the driver tests
     needs: [uberjar, runners]
     uses: ./.github/workflows/bundle-size.yml
     with:
@@ -119,9 +116,9 @@ jobs:
   # Compile CLJS in parallel with the uberjar and pass it to each e2e group.
   # The compile is doesn't depend on MB_EDITION
   e2e-cljs:
+    if: false  # test-only branch: run only the driver tests
     name: Compile CLJS for e2e
     needs: [gate, runners]
-    if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'e2e_all') }}
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['run-tests - e2e-cljs'] }}
     timeout-minutes: 15
     steps:
@@ -144,10 +141,8 @@ jobs:
 
   # Built once and downloaded by every backend job that renders charts (backend and app-db suites).
   static-viz:
+    if: false  # test-only branch: run only the driver tests
     needs: [gate, runners]
-    if: >-
-      ${{ needs.gate.outputs.verdict != 'force-skip'
-      && needs.gate.outputs.verdict != 'stack-skip' }}
     uses: ./.github/workflows/static-viz.yml
     with:
       runner: ${{ fromJSON(needs.runners.outputs.map)['static-viz - build'] }}
@@ -155,13 +150,8 @@ jobs:
   # Same rule as e2e-tests: a `skipped` build still enters the suite, whose own gate decides. A failed
   # one keeps the suite out, so its required check stays pending instead of failing on a missing artifact.
   backend-tests:
+    if: false  # test-only branch: run only the driver tests
     needs: [gate, static-viz, runners]
-    if: |
-      !cancelled() &&
-      needs.gate.result == 'success' &&
-      needs.gate.outputs.verdict != 'force-skip' &&
-      needs.static-viz.result != 'failure' &&
-      needs.static-viz.result != 'cancelled'
     uses: ./.github/workflows/backend.yml
     with:
       runner-map: ${{ needs.runners.outputs.map }}
@@ -169,22 +159,17 @@ jobs:
 
   # These suites gate themselves; the only thing decided here is whether to call them at all.
   semantic-search-tests:
+    if: false  # test-only branch: run only the driver tests
     needs: [gate, runners]
-    if: ${{ needs.gate.outputs.verdict != 'force-skip' }}
     uses: ./.github/workflows/semantic-search.yml
     with:
       runner-map: ${{ needs.runners.outputs.map }}
     secrets: inherit
 
   app-db-tests:
+    if: false  # test-only branch: run only the driver tests
     needs: [gate, static-viz, runners]
     # Same rule as backend-tests.
-    if: |
-      !cancelled() &&
-      needs.gate.result == 'success' &&
-      needs.gate.outputs.verdict != 'force-skip' &&
-      needs.static-viz.result != 'failure' &&
-      needs.static-viz.result != 'cancelled'
     uses: ./.github/workflows/app-db.yml
     with:
       runner-map: ${{ needs.runners.outputs.map }}
@@ -199,11 +184,9 @@ jobs:
     secrets: inherit
 
   frontend-tests:
+    if: false  # test-only branch: run only the driver tests
     needs: [gate, create-test-plan, runners]
     # `!cancelled()` so a skipped planner (no plan) still runs the suite.
-    if: >-
-      ${{ !cancelled() && needs.gate.result == 'success'
-      && needs.gate.outputs.verdict != 'force-skip' }}
     uses: ./.github/workflows/frontend.yml
     secrets: inherit
     with:
@@ -212,11 +195,9 @@ jobs:
       test-plan-artifact-id: ${{ needs.create-test-plan.outputs.artifact-id }}
 
   loki-tests:
+    if: false  # test-only branch: run only the driver tests
     needs: [gate, create-test-plan, runners]
     # `!cancelled()` so a skipped planner (no plan) still runs the suite.
-    if: >-
-      ${{ !cancelled() && needs.gate.result == 'success'
-      && needs.gate.outputs.verdict != 'force-skip' }}
     uses: ./.github/workflows/loki.yml
     with:
       runner-map: ${{ needs.runners.outputs.map }}
@@ -224,6 +205,7 @@ jobs:
       test-plan-artifact-id: ${{ needs.create-test-plan.outputs.artifact-id }}
 
   e2e-tests:
+    if: false  # test-only branch: run only the driver tests
     needs: [gate, uberjar, e2e-cljs, create-test-plan, runners]
     # Skip e2e tests when the uberjar build failed or was cancelled — the
     # downstream tests can't fetch a missing artifact, and we don't want to
@@ -233,12 +215,6 @@ jobs:
     # `e2e-tests-result` check as success. When the uberjar genuinely failed,
     # this whole job is skipped, the inner required checks never report, and
     # branch protection blocks the merge as pending.
-    if: |
-      !cancelled() &&
-      needs.gate.result == 'success' &&
-      needs.gate.outputs.verdict != 'force-skip' &&
-      needs.uberjar.result != 'failure' &&
-      needs.uberjar.result != 'cancelled'
     uses: ./.github/workflows/e2e-tests.yml
     secrets: inherit
     with:
@@ -247,34 +223,28 @@ jobs:
       test-plan-artifact-id: ${{ needs.create-test-plan.outputs.artifact-id }}
 
   embedding-sdk-package:
+    if: false  # test-only branch: run only the driver tests
     needs: [gate, runners]
-    if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'build_embedding_sdk_package') }}
     uses: ./.github/workflows/embedding-sdk-package-build.yml
     with:
       runner: ${{ fromJSON(needs.runners.outputs.map)['embedding-sdk-package-build - build-sdk-package'] }}
     secrets: inherit
 
   sdk-tests:
+    if: false  # test-only branch: run only the driver tests
     needs: [gate, uberjar, embedding-sdk-package, runners]
     # Same rule as e2e-tests: a `skipped` artifact build still enters the suite, whose own gate then
     # skips every job and reports the required result check. A genuine failure keeps this job out, so
     # the check stays pending instead of being buried under missing-artifact errors. A failed gate
     # skips both builds for a reason the suite's own gate cannot see, so it has to keep this out too.
-    if: |
-      !cancelled() &&
-      needs.gate.result == 'success' &&
-      needs.uberjar.result != 'failure' &&
-      needs.uberjar.result != 'cancelled' &&
-      needs.embedding-sdk-package.result != 'failure' &&
-      needs.embedding-sdk-package.result != 'cancelled'
     uses: ./.github/workflows/embedding-sdk.yml
     with:
       runner-map: ${{ needs.runners.outputs.map }}
     secrets: inherit
 
   build-scripts-tests:
+    if: false  # test-only branch: run only the driver tests
     needs: [gate, runners]
-    if: ${{ needs.gate.outputs.verdict != 'force-skip' }}
     uses: ./.github/workflows/build-scripts.yml
     with:
       runner-map: ${{ needs.runners.outputs.map }}
