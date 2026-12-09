@@ -8,6 +8,7 @@
    [clojure.string :as str]
    [flatland.ordered.map :as ordered-map]
    [metabase-enterprise.remote-sync.protocol :as protocol]
+   [metabase-enterprise.remote-sync.protocol.util]
    [metabase.settings.core :as setting]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
@@ -19,28 +20,11 @@
    (org.eclipse.jgit.dircache DirCache DirCacheEditor DirCacheEditor$DeletePath DirCacheEditor$PathEdit DirCacheEntry)
    (org.eclipse.jgit.lib CommitBuilder Constants FileMode ObjectId PersonIdent Ref RefUpdate RefUpdate$Result Repository)
    (org.eclipse.jgit.revwalk RevWalk)
-   (org.eclipse.jgit.storage.file FileBasedConfig)
    (org.eclipse.jgit.transport PushResult RefSpec RemoteRefUpdate RemoteRefUpdate$Status
                                UsernamePasswordCredentialsProvider)
-   (org.eclipse.jgit.treewalk TreeWalk)
-   (org.eclipse.jgit.util FS SystemReader SystemReader$Delegate)))
+   (org.eclipse.jgit.treewalk TreeWalk)))
 
 (set! *warn-on-reflection* true)
-
-(defn- isolated-system-reader
-  "The JGit system reader that reads no user or system git configuration, such as `~/.gitconfig`."
-  []
-  (let [base (SystemReader/getInstance)
-        none (fn [^FS fs] (proxy [FileBasedConfig] [(io/file "_no_config_") fs] (load [] nil) (save [] nil)))]
-    (proxy [SystemReader$Delegate] [base]
-      (getenv [variable]
-        (if (= "GIT_CONFIG_NOSYSTEM" variable) "true" (.getenv base variable)))
-      (openUserConfig [_config fs]
-        (none fs))
-      (openSystemConfig [_config fs]
-        (none fs)))))
-
-(SystemReader/setInstance (isolated-system-reader))
 
 (defn- saved-settings
   "The saved settings of the remote: its `:git-sync-url`, `:git-sync-token` and `:git-sync-branch`."

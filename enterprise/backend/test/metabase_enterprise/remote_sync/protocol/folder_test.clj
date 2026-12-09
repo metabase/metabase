@@ -100,3 +100,28 @@
          (testing "a change to another file changes the version"
            (write! url "export/collections/a.yaml" "a: 2\n")
            (is (not= before (version! export)))))))))
+
+(deftest git-line-endings-test
+  (do-with-folder!
+   "a: 1\r\n"
+   (fn [url]
+     (let [crlf-id "f0a307cf36f0ab7dab231cf90bbf8537a5d31e95"
+           lf-id   "a8926a52d8dcba5c4386945476ab6a2ad008afd4"
+           ids     (fn []
+                     (remote-sync.tu/with-repository-settings [url]
+                       (with-open [repo (folder/repository)]
+                         (let [ids (protocol/file-ids repo (protocol/version repo nil))]
+                           [(get ids "collections/a.yaml")
+                            (get (protocol/read-blobs repo [(get ids "collections/a.yaml")])
+                                 (get ids "collections/a.yaml"))]))))]
+       (testing "outside a git working tree, a file keeps its line endings"
+         (is (= [crlf-id "a: 1\r\n"] (ids))))
+       (with-open [^Git git (.call (doto (Git/init) (.setDirectory (io/file (URI. url))) (.setInitialBranch "main")))]
+         (doto (.getConfig (.getRepository git))
+           (.setString "core" nil "autocrlf" "true")
+           (.save)))
+       (testing "in a git working tree with core.autocrlf, a file has the id and content that git commits"
+         (is (= [lf-id "a: 1\n"] (ids))))
+       (testing "an attribute that turns off the conversion keeps the line endings, as in git"
+         (write! url ".gitattributes" "*.yaml -text\n")
+         (is (= [crlf-id "a: 1\r\n"] (ids))))))))

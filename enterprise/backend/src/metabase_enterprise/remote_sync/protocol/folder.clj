@@ -1,6 +1,7 @@
 (ns metabase-enterprise.remote-sync.protocol.folder
   "A repository that is the folder on the disk of the server at the file URL in `git-sync-url`, read as it is at each
-  call: the files under the top-level folders of an export that git would see, except hidden ones. It has no branches:
+  call: the files under the top-level folders of an export that git would see, except hidden ones, with the line
+  endings that git would commit. It has no branches:
   the version of any branch is the version of the files of the folder, and nothing is written to it. Like the index of
   git, it keeps the blob id of a file for up to an hour by the file's path and [[stat-attributes]], unless the file
   changed less than [[racy-ms]] ago."
@@ -8,23 +9,26 @@
    [clojure.core.memoize :as memoize]
    [clojure.string :as str]
    [metabase-enterprise.remote-sync.protocol :as protocol]
+   [metabase-enterprise.remote-sync.protocol.util]
    [metabase.global-system.system :as system]
    [metabase.serialization.core :as serialization]
    [metabase.settings.core :as setting]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]])
   (:import
+   (java.io InputStream OutputStream)
    (java.net URI URISyntaxException)
    (java.nio.charset StandardCharsets)
    (java.nio.file FileSystems Files LinkOption OpenOption Path Paths)
    (java.nio.file.attribute FileTime)
    (java.util Collection)
-   (org.eclipse.jgit.lib Config FileMode ObjectReader Repository)
+   (org.eclipse.jgit.lib Config CoreConfig$EolStreamType FileMode ObjectReader Repository)
    (org.eclipse.jgit.storage.file FileRepositoryBuilder)
-   (org.eclipse.jgit.treewalk FileTreeIterator FileTreeIterator$NoGitlinksStrategy TreeWalk WorkingTreeIterator
-                              WorkingTreeOptions)
+   (org.eclipse.jgit.treewalk FileTreeIterator FileTreeIterator$NoGitlinksStrategy TreeWalk TreeWalk$OperationType
+                              WorkingTreeIterator WorkingTreeOptions)
    (org.eclipse.jgit.treewalk.filter AndTreeFilter NotIgnoredFilter PathFilterGroup TreeFilter)
-   (org.eclipse.jgit.util FS)))
+   (org.eclipse.jgit.util FS)
+   (org.eclipse.jgit.util.io EolStreamTypeUtil)))
 
 (set! *warn-on-reflection* true)
 
@@ -61,55 +65,77 @@
 
 (defn- tree-files
   "The regular files under the top-level folders of an export in the folder `root`, by path relative to `root`, that
-  `iterator` finds in its working tree, where `root` is under the folders named `prefix`: without the files and folders
-  that git ignores, `.git` folders and symbolic links, and, unlike git, without hidden files."
-  [^Path root ^WorkingTreeIterator iterator prefix]
-  (let [^ObjectReader no-reader nil
-        base                    (str/join (map #(str % "/") prefix))]
-    (with-open [walk (TreeWalk. no-reader)]
-      (.addTree walk iterator)
-      (.setRecursive walk true)
-      (.setFilter walk (AndTreeFilter/create ^"[Lorg.eclipse.jgit.treewalk.filter.TreeFilter;"
-                        (into-array TreeFilter [(PathFilterGroup/createFromStrings
-                                                 ^Collection (map #(str base %) serialization/legal-top-level-paths))
-                                                (not-hidden (count prefix))
-                                                (NotIgnoredFilter. 0)])))
-      (loop [files (sorted-map)]
-        (if (.next walk)
+  `walk` finds in the working tree of `iterator`, where `root` is under the folders named `prefix`: without the files
+  and folders that git ignores, `.git` folders and symbolic links, and, unlike git, without hidden files. Each file is
+  an entry: a map of its `:file` and its `:eol`, how git converts its line endings when it commits the file."
+  [^Path root ^TreeWalk walk ^WorkingTreeIterator iterator prefix]
+  (let [base (str/join (map #(str % "/") prefix))]
+    (.addTree walk iterator)
+    (.setRecursive walk true)
+    (.setFilter walk (AndTreeFilter/create ^"[Lorg.eclipse.jgit.treewalk.filter.TreeFilter;"
+                      (into-array TreeFilter [(PathFilterGroup/createFromStrings
+                                               ^Collection (map #(str base %) serialization/legal-top-level-paths))
+                                              (not-hidden (count prefix))
+                                              (NotIgnoredFilter. 0)])))
+    (loop [files (sorted-map)]
+      (if (.next walk)
+        (let [path (subs (.getPathString walk) (count base))]
           (recur (cond-> files
                    (= FileMode/TYPE_FILE (bit-and (.getRawMode walk 0) FileMode/TYPE_MASK))
-                   (assoc (subs (.getPathString walk) (count base))
-                          (.resolve root (subs (.getPathString walk) (count base))))))
-          files)))))
+                   (assoc path {:file (.resolve root path)
+                                :eol  (or (.getEolStreamType walk TreeWalk$OperationType/CHECKIN_OP)
+                                          CoreConfig$EolStreamType/DIRECT)}))))
+        files))))
 
-(defn- files
-  "The regular files under the top-level folders of an export in the folder `root`, by path relative to `root`, as git
-  sees them in the working tree of the git repository that holds `root`, or in `root` alone when none does (see
-  [[tree-files]]). A folder that is a git working tree of its own under `root` is read as a plain folder."
+(defn- folder-files
+  "The files of the folder `root`, as [[tree-files]] gives them, when no git repository holds `root`: git applies no
+  ignore files outside `root` and converts no line endings."
   [^Path root]
-  (let [builder (.findGitDir (FileRepositoryBuilder.) (.toFile root))]
-    (if (.getGitDir builder)
-      (with-open [^Repository repo (.build builder)]
-        (let [top (.toRealPath (.toPath (.getWorkTree repo)) (make-array LinkOption 0))]
-          (tree-files root
-                      (FileTreeIterator. repo FileTreeIterator$NoGitlinksStrategy/INSTANCE)
-                      (if (= top root) [] (map str (.relativize top root))))))
-      (tree-files root
-                  (FileTreeIterator. (.toFile root) FS/DETECTED (.get (Config.) WorkingTreeOptions/KEY)
-                                     FileTreeIterator$NoGitlinksStrategy/INSTANCE)
+  (let [^ObjectReader no-reader nil]
+    (with-open [walk (TreeWalk. no-reader)]
+      (tree-files root walk (FileTreeIterator. (.toFile root) FS/DETECTED (.get (Config.) WorkingTreeOptions/KEY)
+                                               FileTreeIterator$NoGitlinksStrategy/INSTANCE)
                   []))))
 
-(defn- read-bytes
-  "The content of `file`, which isn't read through a symbolic link."
-  ^bytes [^Path file]
-  (with-open [in (Files/newInputStream file no-follow-file-option)]
+(defn- files
+  "The files of the folder `root`, as [[tree-files]] gives them, as git sees them in the working tree of the git
+  repository that holds `root`, by that repository's ignore files, attributes and configuration, or as
+  [[folder-files]] gives them when no repository with a working tree does. A folder that is a git working tree of its
+  own under `root` is read as a plain folder."
+  [^Path root]
+  (let [builder (.findGitDir (FileRepositoryBuilder.) (.toFile root))]
+    (if-not (.getGitDir builder)
+      (folder-files root)
+      (with-open [^Repository repo (.build builder)]
+        (if (.isBare repo)
+          (folder-files root)
+          (with-open [walk (TreeWalk. repo)]
+            (let [top (.toRealPath (.toPath (.getWorkTree repo)) (make-array LinkOption 0))]
+              (tree-files root walk (FileTreeIterator. repo FileTreeIterator$NoGitlinksStrategy/INSTANCE)
+                          (if (= top root) [] (map str (.relativize top root)))))))))))
+
+(defn- open-content
+  "The stream of the content of the file of `entry`, not read through a symbolic link, with its line endings converted
+  as git converts them when it commits the file."
+  ^InputStream [{:keys [^Path file eol]}]
+  (EolStreamTypeUtil/wrapInputStream (Files/newInputStream file no-follow-file-option) eol))
+
+(defn- read-content
+  "The content of the file of `entry`, as [[open-content]] reads it."
+  ^bytes [entry]
+  (with-open [in (open-content entry)]
     (.readAllBytes in)))
 
 (defn- content-id
-  "The blob id of `file` of `size` bytes, read as a stream, and not through a symbolic link."
-  [^Path file size]
-  (with-open [in (Files/newInputStream file no-follow-file-option)]
-    (serialization/blob-id in size)))
+  "The blob id of the content of the file of `entry`, as [[open-content]] reads it, where the file has `size` bytes. A
+  file whose line endings git converts is read twice: once to find the size of its content, once to hash it."
+  [entry size]
+  (let [size (if (= CoreConfig$EolStreamType/DIRECT (:eol entry))
+               size
+               (with-open [in (open-content entry)]
+                 (.transferTo in (OutputStream/nullOutputStream))))]
+    (with-open [in (open-content entry)]
+      (serialization/blob-id in size))))
 
 (def ^:private ^String stat-attributes
   "The attributes that the blob id of a file is kept by, as the index of git keeps them: its size, its modification and
@@ -124,9 +150,10 @@
   2000)
 
 (defn- blob-id-cache
-  "A function of a file and its [[stat-attributes]] that returns the file's blob id, kept for up to an hour by the two."
+  "A function of an entry of [[tree-files]] and its file's [[stat-attributes]] that returns the blob id of its content,
+  kept for up to an hour by the two."
   []
-  (memoize/ttl (fn [^Path file stat] (content-id file (get stat "size")))
+  (memoize/ttl (fn [entry stat] (content-id entry (get stat "size")))
                :ttl/threshold (u/hours->ms 1)))
 
 (def ^:private kept-blob-ids
@@ -134,20 +161,20 @@
   (system/mutable-component-handle ::kept-blob-ids blob-id-cache))
 
 (defn- blob-id
-  "The blob id of `file`: the kept one while its [[stat-attributes]] don't change, unless its modification or change
-  time is less than [[racy-ms]] ago."
-  [^Path file]
+  "The blob id of the content of `entry`, an entry of [[tree-files]]: the kept one while the entry and its file's
+  [[stat-attributes]] don't change, unless the file's modification or change time is less than [[racy-ms]] ago."
+  [{:keys [^Path file] :as entry}]
   (let [stat    (Files/readAttributes file stat-attributes no-follow-link-option)
         changed (max (.toMillis ^FileTime (get stat "lastModifiedTime"))
                      (or (some-> ^FileTime (get stat "ctime") .toMillis) 0))]
     (if (< (u/now-epoch-ms) (+ changed racy-ms))
-      (content-id file (get stat "size"))
-      (@kept-blob-ids file stat))))
+      (content-id entry (get stat "size"))
+      (@kept-blob-ids entry stat))))
 
 (defn- current-ids
   "The blob id of each file of the folder `root`, by path in path order."
   [^Path root]
-  (into (sorted-map) (map (fn [[path file]] [path (blob-id file)])) (files root)))
+  (into (sorted-map) (map (fn [[path entry]] [path (blob-id entry)])) (files root)))
 
 (defn- version-of
   "The version of the files whose blob ids by path are `ids`."
@@ -203,13 +230,11 @@
   (read-blobs [_ ids]
     (if (empty? ids)
       {}
-      (let [^Path dir @root
-            paths     (into {} (map (fn [[path id]] [id path])) (current-ids dir))]
+      (let [entries (into {} (map (fn [[_path entry]] [(blob-id entry) entry])) (files @root))]
         (into {}
               (comp (distinct)
                     (map (fn [id]
-                           (let [content (when-let [^String path (get paths id)]
-                                           (read-bytes (.resolve dir path)))]
+                           (let [content (some-> (get entries id) read-content)]
                              (if (and content (= id (serialization/blob-id content)))
                                [id (String. ^bytes content StandardCharsets/UTF_8)]
                                (do (memoize/memo-clear! @kept-blob-ids)
