@@ -232,6 +232,15 @@ export function DefinitionEditor({
     const measures = withNewMeasures(measureItems, query, isV5);
     const matchingLogic = search(logic, query);
     // Panel placement: segments are picked in the row under the bar.
+    if (isV5) {
+      // New measure sits below Logic, right above Ask AI.
+      const isNew = (item: BarItem) => item.id.startsWith(NEW_MEASURE_PREFIX);
+      return [
+        ...measures.filter((item) => !isNew(item)),
+        ...matchingLogic,
+        ...measures.filter(isNew),
+      ];
+    }
     return [...measures, ...matchingLogic];
   };
 
