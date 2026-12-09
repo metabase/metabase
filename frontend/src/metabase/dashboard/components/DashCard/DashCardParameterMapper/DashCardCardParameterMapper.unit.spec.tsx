@@ -30,6 +30,7 @@ import Question from "metabase-lib/v1/Question";
 import type {
   Card,
   Database,
+  MetricDimension,
   Parameter,
   TestQuerySpec,
   TestStageWithSourceSpec,
@@ -317,94 +318,50 @@ describe("DashCardCardParameterMapper", () => {
     expect(screen.getByText("Section.Name")).toBeInTheDocument();
   });
 
-  it("shows only curated metric dimensions", async () => {
-    const card = createMockCard({
-      type: "metric",
-      dataset_query: Lib.createTestJsQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY),
+  describe("metric cards", () => {
+    const TITLE_OPTION: ParameterMappingOption = {
+      target: ["dimension", ["field", 1, null]],
+      icon: "string",
+      isForeign: true,
+      sectionName: "Product",
+      name: "Title",
+    };
+    const CATEGORY_OPTION: ParameterMappingOption = {
+      target: ["dimension", ["field", 2, null]],
+      icon: "string",
+      isForeign: true,
+      sectionName: "Product",
+      name: "Category",
+    };
+    const EMAIL_OPTION: ParameterMappingOption = {
+      target: ["dimension", ["field", 3, null]],
+      icon: "string",
+      isForeign: true,
+      sectionName: "User",
+      name: "Email",
+    };
+    const CATEGORY_DIMENSION = createMockMetricDimension({
+      id: "category",
+      display_name: "Product category",
+      sources: [{ type: "field", "field-id": 2 }],
     });
-    setupMetricDimensionsEndpoints(card.id, {
-      added: [
-        createMockMetricDimension({
-          id: "category",
-          display_name: "Product category",
-          sources: [{ type: "field", "field-id": 2 }],
-        }),
-        createMockMetricDimension({
-          id: "title",
-          display_name: "Product title",
-          sources: [{ type: "field", "field-id": 1 }],
-        }),
-      ],
-      addable: [],
-    });
-
-    setup({
-      card,
-      mappingOptions: [
-        {
-          target: ["dimension", ["field", 1, null]],
-          icon: "string",
-          isForeign: true,
-          sectionName: "Product",
-          name: "Title",
-        },
-        {
-          target: ["dimension", ["field", 2, null]],
-          icon: "string",
-          isForeign: true,
-          sectionName: "Product",
-          name: "Category",
-        },
-        {
-          target: ["dimension", ["field", 3, null]],
-          icon: "string",
-          isForeign: true,
-          sectionName: "User",
-          name: "Email",
-        },
-      ],
+    const TITLE_DIMENSION = createMockMetricDimension({
+      id: "title",
+      display_name: "Product title",
+      sources: [{ type: "field", "field-id": 1 }],
     });
 
-    await userEvent.click(await screen.findByText("Select…"));
+    type SetupMetricOpts = {
+      target?: MapperProps["target"];
+      dimensions?: MetricDimension[];
+      mappingOptions?: ParameterMappingOption[];
+    };
 
-    const options = screen.getAllByRole("option");
-    expect(options).toHaveLength(2);
-    expect(options[0]).toHaveTextContent("Product category");
-    expect(options[1]).toHaveTextContent("Product title");
-    // Curated dimensions drop the table sections and the fields left out of the curation
-    expect(screen.queryByText("Product")).not.toBeInTheDocument();
-    expect(screen.queryByText("User")).not.toBeInTheDocument();
-    expect(screen.queryByText("Email")).not.toBeInTheDocument();
-  });
-
-  describe("metric mapped to a column", () => {
-    const METRIC_MAPPING_OPTIONS: ParameterMappingOption[] = [
-      {
-        target: ["dimension", ["field", 1, null]],
-        icon: "string",
-        isForeign: true,
-        sectionName: "Product",
-        name: "Title",
-      },
-      {
-        target: ["dimension", ["field", 2, null]],
-        icon: "string",
-        isForeign: true,
-        sectionName: "Product",
-        name: "Category",
-      },
-    ];
-
-    const setupMetric = (
-      target: MapperProps["target"],
-      dimensions = [
-        createMockMetricDimension({
-          id: "category",
-          display_name: "Product category",
-          sources: [{ type: "field", "field-id": 2 }],
-        }),
-      ],
-    ) => {
+    const setupMetric = ({
+      target,
+      dimensions = [CATEGORY_DIMENSION],
+      mappingOptions = [TITLE_OPTION, CATEGORY_OPTION],
+    }: SetupMetricOpts = {}) => {
       const card = createMockCard({
         type: "metric",
         dataset_query: Lib.createTestJsQuery(
@@ -416,48 +373,79 @@ describe("DashCardCardParameterMapper", () => {
         added: dimensions,
         addable: [],
       });
-      setup({ card, mappingOptions: METRIC_MAPPING_OPTIONS, target });
+      setup({ card, mappingOptions, target });
     };
 
-    it("shows the dimension name of a column among the metric dimensions", async () => {
-      setupMetric(["dimension", ["field", 2, null]]);
+    const openPicker = async (button: HTMLElement) => {
+      // The picker opens once the metric dimensions have loaded
+      await waitFor(() =>
+        expect(button).toHaveAttribute("aria-disabled", "false"),
+      );
+      await userEvent.click(button);
+      return screen.findAllByRole("option");
+    };
+
+    it("shows only curated metric dimensions", async () => {
+      setupMetric({
+        dimensions: [CATEGORY_DIMENSION, TITLE_DIMENSION],
+        mappingOptions: [TITLE_OPTION, CATEGORY_OPTION, EMAIL_OPTION],
+      });
+
+      await userEvent.click(await screen.findByText("Select…"));
+
+      const options = screen.getAllByRole("option");
+      expect(options).toHaveLength(2);
+      expect(options[0]).toHaveTextContent("Product category");
+      expect(options[1]).toHaveTextContent("Product title");
+      // Curated dimensions drop the table sections and the fields left out of the curation
+      expect(screen.queryByText("Product")).not.toBeInTheDocument();
+      expect(screen.queryByText("User")).not.toBeInTheDocument();
+      expect(screen.queryByText("Email")).not.toBeInTheDocument();
+    });
+
+    it("shows the dimension name of a mapped column among the metric dimensions", async () => {
+      setupMetric({ target: CATEGORY_OPTION.target });
 
       expect(await screen.findByText("Product category")).toBeInTheDocument();
       expect(screen.queryByText(/unknown field/i)).not.toBeInTheDocument();
     });
 
-    it("shows a mapped column that is not among the metric dimensions (metabase#89583)", async () => {
-      setupMetric(["dimension", ["field", 1, null]]);
+    it("shows a mapped column that is not among the metric dimensions, and offers only the dimensions (metabase#89583)", async () => {
+      setupMetric({ target: TITLE_OPTION.target });
 
       expect(await screen.findByText("Product.Title")).toBeInTheDocument();
       expect(screen.queryByText(/unknown field/i)).not.toBeInTheDocument();
+      const options = await openPicker(
+        screen.getByRole("button", { name: /Product.Title/ }),
+      );
+      expect(options).toHaveLength(1);
+      expect(options[0]).toHaveTextContent("Product category");
     });
 
-    it("shows a mapped column of a metric without dimensions, and can disconnect it (metabase#89583)", async () => {
-      setupMetric(["dimension", ["field", 1, null]], []);
+    it("shows a mapped column of a metric without dimensions, in an enabled button with a disconnect button (metabase#89583)", async () => {
+      setupMetric({ target: TITLE_OPTION.target, dimensions: [] });
 
-      expect(await screen.findByText("Product.Title")).toBeInTheDocument();
+      const button = await screen.findByRole("button", {
+        name: /Product.Title/,
+      });
+      expect(button).toHaveAttribute("aria-disabled", "false");
       expect(screen.queryByText("No valid fields")).not.toBeInTheDocument();
       expect(
-        screen.getByRole("button", { name: "Disconnect" }),
+        within(button).getByRole("button", { name: "Disconnect" }),
       ).toBeInTheDocument();
     });
 
-    it("reports a mapped column that is not a column of the metric query", async () => {
-      setupMetric(["dimension", ["field", 3, null]]);
+    it("shows Unknown Field for a target that is not a column of the metric query", async () => {
+      setupMetric({ target: EMAIL_OPTION.target });
 
       const button = await screen.findByRole("button", {
         name: /unknown field/i,
       });
-      // The picker opens once the metric dimensions have loaded
+      // Still unknown once the metric dimensions have loaded
       await waitFor(() =>
         expect(button).toHaveAttribute("aria-disabled", "false"),
       );
       expect(button).toHaveTextContent(/unknown field/i);
-      await userEvent.click(button);
-      const options = await screen.findAllByRole("option");
-      expect(options).toHaveLength(1);
-      expect(options[0]).toHaveTextContent("Product category");
     });
   });
 

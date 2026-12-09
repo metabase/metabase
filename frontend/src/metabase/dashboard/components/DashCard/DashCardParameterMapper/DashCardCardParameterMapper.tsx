@@ -102,26 +102,20 @@ export function DashCardCardParameterMapper({
   const isAction = isActionDashCard(dashcard);
   const isNative = isQuestion && isNativeDashCard(dashcard);
 
-  // A Metric card stays mapped to a column after the column is removed from
-  // its dimensions, and the filter still applies to that column.
-  const selectedMappingOption =
+  const findMappingOption = (options: ParameterMappingOption[]) =>
     getMappingOptionByTarget(
-      visibleMappingOptions,
+      options,
       target,
       question,
       editingParameter ?? undefined,
-    ) ??
-    (isMetric
-      ? getMappingOptionByTarget(
-          mappingOptions,
-          target,
-          question,
-          editingParameter ?? undefined,
-        )
-      : undefined);
+    );
+  // A Metric card stays mapped to a column after the column is removed from
+  // its dimensions, and the filter still applies to that column.
+  const selectedMappingOption =
+    findMappingOption(visibleMappingOptions) ??
+    (isMetric ? findMappingOption(mappingOptions) : undefined);
   const isDisabled =
-    (visibleMappingOptions.length === 0 && selectedMappingOption == null) ||
-    isAction;
+    (visibleMappingOptions.length === 0 && !selectedMappingOption) || isAction;
 
   const layoutHeight = isMobile
     ? getMobileHeight(dashcard.card.display, dashcard.size_y)
