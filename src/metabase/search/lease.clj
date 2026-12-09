@@ -164,7 +164,7 @@
   (let [attempt-start-ns (System/nanoTime)
         where            (where-coordinate coordinate)
         {:keys [now expires_at]} (search.db/lease-times conn (.toMillis ^java.time.Duration lease-duration))
-        expiry           (search.db/lease-expiry conn where)
+        status           (search.db/lease-status conn where now)
         claim            (assoc where
                                 :owner owner
                                 :site-locale (or (:site-locale coordinate) (configured-site-locale))
@@ -175,12 +175,12 @@
                                 :last-renewal-start-ns attempt-start-ns)
         row              (select-keys claim [:owner :acquired_at :last_renewed_at :expires_at])]
     (when (and (pos? (time-left-ms deadline-ns))
-               (if expiry
-                 (and (not (t/after? expiry now))
-                      (pos? (search.db/take-over-expired-lease! conn where now row)))
-                 (try-insert-claim! conn claim)))
+               (case status
+                 "expired" (pos? (search.db/take-over-expired-lease! conn where now row))
+                 nil       (try-insert-claim! conn claim)
+                 false))
       (vreset! written? true)
-      (cond-> claim expiry (assoc :taken-over? true)))))
+      (cond-> claim (= status "expired") (assoc :taken-over? true)))))
 
 (defn- confirm-owner! [conn {:keys [engine version lang_code owner] :as claim} deadline-ns]
   ;; A lock wait can use up the acquisition budget or the new lease's lifetime before the write returns.

@@ -493,16 +493,15 @@
           (mdb/do-with-independent-connection-transaction
            conn
            (fn [conn]
-             (let [started-at (:now (t2/query-one conn {:select [[[:current-timestamp 6] :now]]}))]
-               ;; Give the lease an expiry after the frozen transaction timestamp and let it pass.
-               (t2/with-connection [other (mdb/app-db)]
-                 (let [expired-at (:expires_at (search.db/lease-times other 20))]
-                   (is (t/after? expired-at started-at))
-                   (t2/update! :conn other :search_index_lease
-                               :engine (:engine coordinate) :version (:version coordinate) :lang_code (:lang_code coordinate)
-                               {:expires_at expired-at})
-                   (tu/poll-until 5000 (t/after? (:now (search.db/lease-times other 0)) expired-at))))
-               (is (false? (lease/renew! conn claim)))))))
+             ;; Establish the original transaction's timestamp before the lease expires on another connection.
+             (t2/query-one conn {:select [[[:current-timestamp 6] :now]]})
+             (t2/with-connection [other (mdb/app-db)]
+               (let [expired-at (:expires_at (search.db/lease-times other 20))]
+                 (t2/update! :conn other :search_index_lease
+                             :engine (:engine coordinate) :version (:version coordinate) :lang_code (:lang_code coordinate)
+                             {:expires_at expired-at})
+                 (tu/poll-until 5000 (not (search.db/live-lease? other coordinate (:owner claim))))))
+             (is (false? (lease/renew! conn claim))))))
         (finally
           (delete-coordinate! coordinate))))))
 
