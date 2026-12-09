@@ -4,6 +4,8 @@ import {
   type ComboboxItem,
   type ComboboxLikeProps,
   type ComboboxLikeRenderOptionInput,
+  type ComboboxParsedItem,
+  type ComboboxParsedItemGroup,
   OptionsDropdown,
   type OptionsFilter,
   Pill,
@@ -14,6 +16,7 @@ import {
   type __InputWrapperProps,
   extractStyleProps,
   getParsedComboboxData,
+  isOptionsGroup as isMantineOptionsGroup,
 } from "@mantine/core";
 import cx from "classnames";
 import type { ReactNode } from "react";
@@ -24,6 +27,11 @@ import { Icon } from "../../icons";
 
 import S from "./MultiAutocomplete.module.css";
 import { useMultiAutocomplete } from "./use-multi-autocomplete";
+
+// Mantine's guard narrows to Primitive values; ours are strings, and its runtime check is the same
+const isOptionsGroup = isMantineOptionsGroup as (
+  item: ComboboxParsedItem<string>,
+) => item is ComboboxParsedItemGroup<string>;
 
 export type MultiAutocompleteRenderValueProps = {
   value: string;
@@ -106,7 +114,7 @@ export function MultiAutocomplete({
 
     return parsedData
       .map((item) => {
-        if ("group" in item) {
+        if (isOptionsGroup(item)) {
           return {
             ...item,
             items: [...item.items].sort((a, b) =>
@@ -117,8 +125,8 @@ export function MultiAutocomplete({
         return item;
       })
       .sort((a, b) => {
-        const aValue = "group" in a ? a.group : a.value;
-        const bValue = "group" in b ? b.group : b.value;
+        const aValue = isOptionsGroup(a) ? a.group : a.value;
+        const bValue = isOptionsGroup(b) ? b.group : b.value;
         return typeof aValue === "string" && typeof bValue === "string"
           ? sortComparator(aValue, bValue)
           : 0;
