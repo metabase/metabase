@@ -1,1 +1,1 @@
-export * from "./TableItemTestPage";
+export { TableItemTestPage, TableItemTestRunPage } from "./TableItemTestPage";

@@ -97,7 +97,7 @@ export function useDataModelMeasurePage(
       definition: Urls.dataStudioDataModelMeasure(urlParams),
       revisions: Urls.dataStudioDataModelMeasureRevisions(urlParams),
       dependencies: Urls.dataStudioDataModelMeasureDependencies(urlParams),
-      tests: Urls.dataStudioDataModelMeasureTestList(urlParams),
+      tests: Urls.dataTestList(Urls.dataStudioDataModelMeasure(urlParams)),
     };
   }, [hasTableRoute, databaseId, schemaName, tableId, measureId]);
 

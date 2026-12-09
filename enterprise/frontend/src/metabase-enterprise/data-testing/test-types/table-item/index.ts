@@ -1,2 +1,2 @@
-export * from "./TableItemLink";
-export * from "./use-table-item-test-urls-by-test";
+export { MeasureLink, SegmentLink } from "./TableItemLink";
+export { useTableItemTestUrlsByTest } from "./use-table-item-test-urls-by-test";

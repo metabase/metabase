@@ -4,11 +4,15 @@ import { Anchor, FixedSizeIcon, Group } from "metabase/ui";
 import type { MeasureTest, SegmentTest } from "metabase-types/api";
 
 import { useTableItemTestUrls } from "../../hooks/use-table-item-test-urls";
-import { TABLE_ITEMS, type TableItemKind } from "../../table-items";
+import {
+  TABLE_ITEMS,
+  type TableItemId,
+  type TableItemKind,
+} from "../../table-items";
 
 type TableItemLinkProps = {
   readonly kind: TableItemKind;
-  readonly itemId: number;
+  readonly itemId: TableItemId;
 };
 
 function TableItemLink({ kind, itemId }: TableItemLinkProps) {

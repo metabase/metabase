@@ -273,19 +273,6 @@ export function dataStudioPublishedTableMeasureRevisions(
   return `${dataStudioPublishedTableMeasure(tableId, measureId)}/revisions`;
 }
 
-export function dataStudioPublishedTableMeasureTestList(
-  tableId: TableId,
-  measureId: MeasureId,
-) {
-  return `${dataStudioPublishedTableMeasure(tableId, measureId)}/tests`;
-}
-
-export function dataStudioDataModelMeasureTestList(
-  params: DataModelMeasureParams,
-) {
-  return `${dataStudioDataModelMeasure(params)}/tests`;
-}
-
 export function newDataStudioDataModelMeasure({
   databaseId,
   schemaName,

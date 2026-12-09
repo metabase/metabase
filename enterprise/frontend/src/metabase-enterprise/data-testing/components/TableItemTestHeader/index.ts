@@ -1,1 +1,1 @@
-export * from "./TableItemTestHeader";
+export { TableItemTestHeader } from "./TableItemTestHeader";

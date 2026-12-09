@@ -2,9 +2,17 @@ import { t } from "ttag";
 
 import { useGetMeasureQuery, useGetSegmentQuery } from "metabase/api";
 import * as Urls from "metabase/urls";
-import type { DatabaseId, SchemaName, TableId } from "metabase-types/api";
+import type {
+  DatabaseId,
+  MeasureId,
+  SchemaName,
+  SegmentId,
+  TableId,
+} from "metabase-types/api";
 
 export type TableItemKind = "segment" | "measure";
+
+export type TableItemId = SegmentId | MeasureId;
 
 type DataModelTableParams = {
   readonly databaseId: DatabaseId;
@@ -20,10 +28,13 @@ type TableItemConfig = {
   readonly getNewItemLabel: () => string;
   readonly dataModelTab: "segments" | "measures";
   readonly getPublishedListUrl: (tableId: TableId) => string;
-  readonly getPublishedItemUrl: (tableId: TableId, itemId: number) => string;
+  readonly getPublishedItemUrl: (
+    tableId: TableId,
+    itemId: TableItemId,
+  ) => string;
   readonly getDataModelItemUrl: (
     params: DataModelTableParams,
-    itemId: number,
+    itemId: TableItemId,
   ) => string;
 };
 

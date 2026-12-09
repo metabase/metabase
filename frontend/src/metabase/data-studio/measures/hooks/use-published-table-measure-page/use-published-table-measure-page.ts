@@ -78,7 +78,9 @@ export function usePublishedTableMeasurePage(
         tableId,
         measureId,
       ),
-      tests: Urls.dataStudioPublishedTableMeasureTestList(tableId, measureId),
+      tests: Urls.dataTestList(
+        Urls.dataStudioPublishedTableMeasure(tableId, measureId),
+      ),
     };
   }, [tableId, measureId]);
 

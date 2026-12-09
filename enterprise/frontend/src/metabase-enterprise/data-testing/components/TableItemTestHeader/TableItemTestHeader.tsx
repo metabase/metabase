@@ -3,13 +3,17 @@ import { PublishedTableBreadcrumbs } from "metabase/data-studio/common/component
 import type { DataTestRun, Table } from "metabase-types/api";
 
 import type { TableItemTestUrls } from "../../hooks/use-table-item-test-urls";
-import { TABLE_ITEMS, type TableItemKind } from "../../table-items";
+import {
+  TABLE_ITEMS,
+  type TableItemId,
+  type TableItemKind,
+} from "../../table-items";
 import type { DataTest, DataTestTab } from "../../types";
 import { DataTestHeader } from "../DataTestHeader";
 
 type TableItemTestHeaderProps = {
   readonly kind: TableItemKind;
-  readonly item: { readonly id: number; readonly name: string };
+  readonly item: { readonly id: TableItemId; readonly name: string };
   readonly table: Table;
   readonly test: DataTest;
   readonly urls: TableItemTestUrls;

@@ -5,7 +5,11 @@ import * as Urls from "metabase/urls";
 import { getSchemaName } from "metabase-lib/v1/metadata/utils/schema";
 import type { DataTestId } from "metabase-types/api";
 
-import { TABLE_ITEMS, type TableItemKind } from "../../table-items";
+import {
+  TABLE_ITEMS,
+  type TableItemId,
+  type TableItemKind,
+} from "../../table-items";
 
 type TableItemTestRouteParams = {
   databaseId?: string;
@@ -16,18 +20,18 @@ type TableItemTestRouteParams = {
 export type TableItemTestUrls = {
   readonly location: "published-table" | "data-model";
   readonly itemListUrl: string;
-  readonly getItemUrl: (itemId: number) => string;
-  readonly getTestListUrl: (itemId: number) => string;
-  readonly getTestUrl: (itemId: number, testId: DataTestId) => string;
+  readonly getItemUrl: (itemId: TableItemId) => string;
+  readonly getTestListUrl: (itemId: TableItemId) => string;
+  readonly getTestUrl: (itemId: TableItemId, testId: DataTestId) => string;
   readonly getTestRunsUrl: (
-    itemId: number,
+    itemId: TableItemId,
     testId: DataTestId,
     params?: Urls.DataTestRunListParams,
   ) => string;
 };
 
 function getTestUrls(
-  getItemUrl: (itemId: number) => string,
+  getItemUrl: (itemId: TableItemId) => string,
 ): Pick<
   TableItemTestUrls,
   "getItemUrl" | "getTestListUrl" | "getTestUrl" | "getTestRunsUrl"
