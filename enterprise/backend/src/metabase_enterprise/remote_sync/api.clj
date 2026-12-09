@@ -1,6 +1,7 @@
 (ns metabase-enterprise.remote-sync.api
   "`/api/ee/remote-sync` endpoints."
   (:require
+   [clojure.set :as set]
    [metabase-enterprise.remote-sync.content :as content]
    [metabase-enterprise.remote-sync.db :as remote-sync.db]
    [metabase-enterprise.remote-sync.merge :as remote-sync.merge]
@@ -261,17 +262,37 @@
     (remote-sync.task/cancel-sync-task! (:id task))
     (present-task (remote-sync.task/most-recent-task))))
 
+(def ^:private deprecated-body-keys
+  "The request body keys that name the git integration settings by their names before the rename to `git-sync-*`, each
+  mapped to its current key."
+  {:remote-sync-url              :git-sync-url
+   :remote-sync-token            :git-sync-token
+   :remote-sync-type             :git-sync-type
+   :remote-sync-branch           :git-sync-branch
+   :remote-sync-auto-import      :git-sync-auto-import
+   :remote-sync-branch-read-only :git-sync-branch-read-only})
+
+(defn- body-with-current-keys
+  "`body` with each key of [[deprecated-body-keys]] renamed to its current key; a current key that `body` also has
+  keeps its own value."
+  [body]
+  (merge (set/rename-keys (select-keys body (keys deprecated-body-keys)) deprecated-body-keys)
+         (apply dissoc body (keys deprecated-body-keys))))
+
 (api.macros/defendpoint :post "/test-connection" :- ::remote-sync.schema/test-connection-response
   "Check that the repository at `git-sync-url` can be reached with `git-sync-token`, each the saved one when the body
-  leaves it out."
+  leaves it out. `remote-sync-url` and `remote-sync-token` are accepted for them, and lose to them when both are
+  given."
   [_route-params
    _query-params
    body :- [:map {:closed true}
             [:git-sync-url {:optional true} [:maybe :string]]
-            [:git-sync-token {:optional true} [:maybe :string]]]]
+            [:git-sync-token {:optional true} [:maybe :string]]
+            [:remote-sync-url {:optional true} [:maybe :string]]
+            [:remote-sync-token {:optional true} [:maybe :string]]]]
   (api/check-superuser)
   (try
-    (remote-sync.settings/check-repository body)
+    (remote-sync.settings/check-repository (body-with-current-keys body))
     {:status :success}
     (catch Exception e
       (throw (ex-info (tasks/error-message e) {:status-code 400} e)))))
@@ -285,10 +306,11 @@
    (remote-sync.settings/git-sync-branch-read-only)])
 
 (api.macros/defendpoint :put "/settings" :- ::remote-sync.schema/settings-update-response
-  "Update the remote sync settings, and which collections are synced."
+  "Update the remote sync settings, and which collections are synced. Each `git-sync-*` key is also accepted under its
+  `remote-sync-*` name, which loses to the `git-sync-*` key when both are given."
   [_route-params
    _query-params
-   {:keys [collections] :as settings}
+   body
    :- [:map {:closed true}
        [:git-sync-url {:optional true} [:maybe :string]]
        [:git-sync-token {:optional true} [:maybe :string]]
@@ -296,10 +318,17 @@
        [:git-sync-branch {:optional true} [:maybe :string]]
        [:git-sync-auto-import {:optional true} [:maybe :boolean]]
        [:git-sync-branch-read-only {:optional true} [:maybe :boolean]]
+       [:remote-sync-url {:optional true} [:maybe :string]]
+       [:remote-sync-token {:optional true} [:maybe :string]]
+       [:remote-sync-type {:optional true} [:maybe [:enum :read-only :read-write]]]
+       [:remote-sync-branch {:optional true} [:maybe :string]]
+       [:remote-sync-auto-import {:optional true} [:maybe :boolean]]
+       [:remote-sync-branch-read-only {:optional true} [:maybe :boolean]]
        [:collections {:optional true} [:maybe [:map-of pos-int? :boolean]]]]]
   (api/check-superuser)
   (api/check-400 (nil? (remote-sync.task/current-task)) (tru "A sync is already running. Try again when it finishes."))
-  (let [source (pull-source)]
+  (let [{:keys [collections] :as settings} (body-with-current-keys body)
+        source                             (pull-source)]
     (try
       (let [default-branch (remote-sync.settings/default-branch settings)]
         (t2/with-transaction [_conn]

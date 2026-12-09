@@ -180,6 +180,39 @@
       (mt/user-http-request :crowberto :post 400 "ee/remote-sync/test-connection"
                             {:git-sync-url (str url "-missing")}))))
 
+(deftest settings-accept-remote-sync-keys-test
+  (remote-sync.tu/with-repository [url]
+    (mt/with-temporary-setting-values [git-sync-url    nil
+                                       git-sync-token  nil
+                                       git-sync-branch nil
+                                       git-sync-type   :read-write]
+      (testing "settings sent under their remote-sync-* names are saved"
+        (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings"
+                              {:remote-sync-url url :remote-sync-type "read-write" :remote-sync-branch "main"})
+        (is (= [url "main" :read-write]
+               [(remote-sync.settings/git-sync-url)
+                (remote-sync.settings/git-sync-branch)
+                (remote-sync.settings/git-sync-type)])))
+      (testing "a remote-sync-* key alone is checked like its git-sync-* key"
+        (is (re-find #"The repository has no branch missing"
+                     (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings"
+                                           {:remote-sync-url url :remote-sync-branch "missing"}))))
+      (testing "a git-sync-* key wins over its remote-sync-* name in the same body"
+        (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings"
+                              {:git-sync-url url :git-sync-branch "main" :remote-sync-branch "missing"})
+        (is (= "main" (remote-sync.settings/git-sync-branch)))))))
+
+(deftest test-connection-accepts-remote-sync-keys-test
+  (remote-sync.tu/with-repository [url]
+    (testing "a remote-sync-url alone is the repository checked"
+      (is (re-find #"Couldn't find the repository"
+                   (mt/user-http-request :crowberto :post 400 "ee/remote-sync/test-connection"
+                                         {:remote-sync-url (str url "-missing")}))))
+    (testing "a git-sync-url wins over a remote-sync-url in the same body"
+      (is (= {:status "success"}
+             (mt/user-http-request :crowberto :post 200 "ee/remote-sync/test-connection"
+                                   {:git-sync-url url :remote-sync-url (str url "-missing")}))))))
+
 (deftest push-and-pull-test
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]
