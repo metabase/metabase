@@ -70,7 +70,7 @@ const configs = {
     "vite-6-data-app-host-app-e2e",
     "e2e/test-host-app/data-apps/**/*.cy.spec.{js,ts}",
   ),
-  ...getHostAppE2eConfig("next-15-app-router-host-app-e2e"),
+  ...getHostAppE2eConfig("next-16-app-router-host-app-e2e"),
   ...getHostAppE2eConfig("next-15-pages-router-host-app-e2e"),
   ...getHostAppE2eConfig("angular-20-host-app-e2e"),
 };
