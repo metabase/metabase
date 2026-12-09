@@ -13,6 +13,8 @@ export const KIND_ICONS: Record<Kind, IconName> = {
   number: "int",
   boolean: "io",
   date: "calendar",
+  country: "globe",
+  state: "location",
 };
 
 /** One term's side of a dimension. */

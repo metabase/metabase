@@ -190,13 +190,19 @@
 }
 
 .free[data-unmatchable="true"] {
-  color: var(--mb-color-text-disabled);
+  color: var(--mb-color-text-secondary);
   background: var(--mb-color-background_surface-disabled);
   cursor: not-allowed;
 }
 
 .free[data-unmatchable="true"]:hover {
   border-color: var(--mb-color-border-neutral);
+  color: var(--mb-color-text-secondary);
+}
+
+/* Disabled: the foreign key and icon drop to disabled, the column stays secondary. */
+.free[data-unmatchable="true"] .fk,
+.free[data-unmatchable="true"] svg {
   color: var(--mb-color-text-disabled);
 }
 

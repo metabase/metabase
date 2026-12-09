@@ -43,6 +43,8 @@ const KIND_ICONS: Record<Kind, IconName> = {
   number: "int",
   boolean: "io",
   date: "calendar",
+  country: "globe",
+  state: "location",
 };
 
 /** The author's edits: what's in the metric, in order, and each measure's dimension picked for one. */
@@ -835,6 +837,8 @@ const KIND_LABELS: Record<Kind, string> = {
   number: "Number",
   boolean: "Boolean",
   date: "Date",
+  country: "Country",
+  state: "State",
 };
 
 /** A measure's dimensions of this type first, then the others, each with its type's icon. */

@@ -81,6 +81,8 @@ const KIND_ICONS: Record<Kind, IconName> = {
   number: "int",
   boolean: "io",
   date: "calendar",
+  country: "globe",
+  state: "location",
 };
 
 /** "Orders → User → Source" */
@@ -959,6 +961,8 @@ const KIND_LABELS: Record<Kind, string> = {
   number: "Number",
   boolean: "Boolean",
   date: "Date",
+  country: "Country",
+  state: "State",
 };
 
 function columnOptions(options: Dimension[], kind: Kind | null) {

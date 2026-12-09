@@ -15,7 +15,13 @@ export const MEASURE_TABLES: Record<string, string> = {
   Reviews: "Reviews",
 };
 
-export type Kind = "string" | "number" | "boolean" | "date";
+export type Kind =
+  | "string"
+  | "number"
+  | "boolean"
+  | "date"
+  | "country"
+  | "state";
 
 /** A column a filter can read, by the label the bar shows. */
 export type ColumnSpec = {

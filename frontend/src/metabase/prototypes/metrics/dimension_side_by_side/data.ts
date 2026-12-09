@@ -54,7 +54,8 @@ const account = (table: string) => {
   const via = { fk: "Account", table: "Accounts" };
   return [
     column(table, "Plan", "string", via),
-    column(table, "Country", "string", via),
+    column(table, "Country", "country", via),
+    column(table, "State", "state", via),
     column(table, "Industry", "string", via),
   ];
 };
@@ -84,7 +85,20 @@ const term = (
 ): Term => ({ id, name, side, type, dimensions });
 
 const catalogTerm = (name: string, table: string, side: Term["side"]): Term =>
-  term(name, name, side, dimensionsOf(table));
+  term(name, name, side, dimensionsOf(table).map(asGeo));
+
+/** Country and State match only their own kind, like the real product's geo types. */
+const GEO_KINDS: Record<string, Kind> = { Country: "country", State: "state" };
+const asGeo = (dimension: Dimension): Dimension => {
+  const kind = GEO_KINDS[dimension.columns[0]?.column ?? ""];
+  return kind
+    ? {
+        ...dimension,
+        kind,
+        columns: dimension.columns.map((column) => ({ ...column, kind })),
+      }
+    : dimension;
+};
 
 /** Three revenue components over three cost components, each from its own table. */
 const SIX_TERMS: Term[] = [
