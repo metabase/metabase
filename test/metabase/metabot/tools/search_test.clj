@@ -2008,12 +2008,19 @@
                               :display                :table
                               :visualization_settings {}
                               :dataset_query          query})
-              [{model-id :id model-eid :entity_id} {metric-id :id} {multi-id :id}]
+              ;; VENUES joined to CATEGORIES, a table that the user cannot query below
+              joined-q     (lib/join venues-q
+                                     (lib/join-clause (lib.metadata/table mp (mt/id :categories))
+                                                      [(lib/= (lib.metadata/field mp (mt/id :venues :category_id))
+                                                              (lib.metadata/field mp (mt/id :categories :id)))]))
+              [{model-id :id model-eid :entity_id} {metric-id :id} {multi-id :id} {joined-id :id}]
               (mt/with-test-user :crowberto
                 (card/create-cards! [(card-row "ViewOnly Venues model" :model venues-q)
                                      (card-row "ViewOnly Venues count" :metric (lib/aggregate venues-q (lib/count)))
                                      (card-row "ViewOnly Venues multi-stage count" :metric
-                                               (-> venues-q lib/append-stage (lib/aggregate (lib/count))))]))
+                                               (-> venues-q lib/append-stage (lib/aggregate (lib/count))))
+                                     (card-row "ViewOnly Venues with categories count" :metric
+                                               (lib/aggregate joined-q (lib/count)))]))
               model-fields {:source_card_id                 model-id
                             :source_card_name               "ViewOnly Venues model"
                             :source_card_portable_entity_id model-eid}]
@@ -2022,9 +2029,11 @@
               (perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :unrestricted)
               (mt/with-test-user :rasta
                 (is (= {metric-id model-fields
-                        multi-id  {:source_unavailable true}}
-                       (searched-metric-sources "ViewOnly Venues" [metric-id multi-id]))
-                    "the single-stage metric gets the model; a multi-stage metric needs the bare table"))))
+                        multi-id  {:source_unavailable true}
+                        joined-id {:source_unavailable true}}
+                       (searched-metric-sources "ViewOnly Venues" [metric-id multi-id joined-id]))
+                    (str "the single-stage metric gets the model; a multi-stage metric needs the bare table; a metric "
+                         "whose own join reads CATEGORIES does not run on the model")))))
           (testing "with the table blocked, the readable model is not offered"
             (mt/with-no-data-perms-for-all-users!
               (perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :unrestricted)

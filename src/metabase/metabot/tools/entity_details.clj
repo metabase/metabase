@@ -534,10 +534,13 @@
                          (table-query-verdict table-query-verdicts source-table-id))
          source-table (when (:queryable? table-verdict)
                         (lib.metadata/table metadata-provider source-table-id))
-         ;; A single-stage metric also runs on a readable model on its table. The dimensions stay unshown: they are
-         ;; the table's columns, and the model's own fields are what the user may read.
-         source-model (when-not (:bare-table-only? required)
-                        (:model table-verdict))
+         ;; A single-stage metric also runs on a readable model on its table, unless its own query reads a table that
+         ;; the user cannot query. The dimensions stay unshown: they are the table's columns, and the model's own
+         ;; fields are what the user may read.
+         source-model (when-let [model (when-not (:bare-table-only? required)
+                                         (:model table-verdict))]
+                        (when (metabot.tools.u/metric-runnable-on-model? metadata-provider id (:id model))
+                          model))
          source-card (when (and source-card-id
                                 ;; Reading the metric is collection-based and does not imply permission to read
                                 ;; its source card.

@@ -686,16 +686,40 @@
                   model-id (ex-message e))
       false)))
 
+(defn metric-on-card-query
+  "Return the query that aggregates `metric`, lib metric metadata, in a stage on the card with `card-id`.
+
+    (metric-on-card-query mp orders-model-id orders-count) ;=> {:stages [{:source-card orders-model-id ...}]}
+
+  This is the query that the build checks for a metric on its source card."
+  [mp card-id metric]
+  (lib/aggregate (lib/query mp {:lib/type :mbql.stage/mbql :source-card card-id}) metric))
+
+(defn metric-runnable-on-model?
+  "Return whether the query processor lets the current user run the metric with `metric-id` in a stage on the model
+  with `model-id`, both read through `mp`.
+
+  A failure that is not a permission refusal, like a metric that does not fit the model, also returns false."
+  [mp metric-id model-id]
+  (try
+    (boolean (when-let [metric (lib.metadata/metric mp metric-id)]
+               (shared.content-store/card-sources-accessible? (metric-on-card-query mp model-id metric))))
+    (catch Exception e
+      (log/debugf "Skipping model %d as the source of metric %d, since it could not be checked: %s"
+                  model-id metric-id (ex-message e))
+      false)))
+
 (defn table-metric-models
   "Return `{table-id -> model}` for the tables among `table-ids` that the current user can view with unrestricted
   data access: the first readable model, by ID, whose query reads that table in its first stage and that the query
   processor lets the user run.
 
-    (table-metric-models [venues-id]) ;=> {venues-id {:id 12 :name \"Venues model\" :entity_id \"...\"}}
+    (table-metric-models [venues-id]) ;=> {venues-id {:id 12 :name \"Venues model\" :entity_id \"...\" :database_id 1}}
 
-  A metric on a table runs on such a model for a user who cannot query the table, since the model authorizes it.
-  Return nil when `table-ids` is empty, and under [[shared/curated-only?]], where the model is not checked for
-  curation."
+  A metric on a table can run on such a model for a user who cannot query the table, since the model authorizes it.
+  Check the metric itself with [[metric-runnable-on-model?]], or use [[metric-models]]: a metric whose own query
+  reads a table that the user cannot query does not run on the model. Return nil when `table-ids` is empty, and under
+  [[shared/curated-only?]], where the model is not checked for curation."
   [table-ids]
   (when (and (seq table-ids) (not (shared/curated-only?)))
     (let [models    (mi/readable (metabot.db/models-on-tables (vec (distinct table-ids))))
@@ -718,9 +742,30 @@
                        ;; last, since it preprocesses the model: a join or a saved question under the model can
                        ;; refuse a user who may view the table
                        (model-runnable? (db->mp database_id) id))
-                  (assoc table_id (select-keys model [:id :name :entity_id]))))
+                  (assoc table_id (select-keys model [:id :name :entity_id :database_id]))))
               {}
               models))))
+
+(defn metric-models
+  "Return `{metric-id -> model}` for the metrics of `metric-id->table-id` that the current user can run on the model
+  of [[table-metric-models]] on their table.
+
+    (metric-models {venues-count-id venues-id}) ;=> {venues-count-id {:id 12 :name \"Venues model\" ...}}
+
+  A metric that the query processor refuses on that model, like one whose own join reads a table that the user cannot
+  query, gets no model."
+  [metric-id->table-id]
+  (let [table-id->model (table-metric-models (vals metric-id->table-id))
+        ;; one metadata provider per database; a metric and the model on its table share one
+        db->mp          (into {}
+                              (map (juxt identity lib-be/application-database-metadata-provider))
+                              (distinct (map :database_id (vals table-id->model))))]
+    (into {}
+          (keep (fn [[metric-id table-id]]
+                  (when-let [{model-id :id db-id :database_id :as model} (get table-id->model table-id)]
+                    (when (metric-runnable-on-model? (db->mp db-id) metric-id model-id)
+                      [metric-id model]))))
+          metric-id->table-id)))
 
 (defn metric-source-fields
   "Return the LLM fields identifying a metric's usable source.
@@ -728,7 +773,7 @@
   A `source-card` with `:id`, `:name`, and `:entity_id` produces `:source_card_*` fields. A `source-table` with
   `:id`, `:schema`, and `:name` produces `:base_table_*` fields; `database-name` is needed for the portable FK.
   The caller must check access and supply the source selected by [[metric-required-source]], or a model of
-  [[table-metric-models]] when the user cannot query that table.
+  [[metric-models]] when the user cannot query that table.
   When neither is usable, return `{:source_unavailable true}` so the LLM knows to skip the metric."
   [{:keys [source-card source-table database-name]}]
   (cond

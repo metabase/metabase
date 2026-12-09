@@ -190,11 +190,12 @@
   Return base-table fields, source-card fields, or `:source_unavailable`, as selected by
   [[metabase.metabot.tools.util/metric-required-source]]. Check table query access or card read access separately
   from access to the metric itself. A single-stage metric on a table the user cannot query gets the source-card
-  fields of a model from [[metabase.metabot.tools.util/table-metric-models]] instead.
+  fields of a model from [[metabase.metabot.tools.util/metric-models]] instead.
 
   Requires `:database_name` on each result (see [[enrich-with-database-engines]]) to build portable FKs.
   Query count is fixed per search call, except that a multi-stage metric defined on a card also reads the cards it is
-  built on, and that [[metabase.metabot.tools.util/table-metric-models]] preprocesses its candidate models."
+  built on, and that [[metabase.metabot.tools.util/metric-models]] preprocesses its candidate models and each such
+  metric on its model."
   [results]
   (let [metric-ids (->> results (filter #(= "metric" (:type %))) (keep :id) distinct)
         card-id->source (when (seq metric-ids)
@@ -232,14 +233,14 @@
                                                            (not (contains? table-id->row (:table-id r))))
                                                   [metric-id (:table-id r)])))
                                         metric-id->required)
-        table-id->model (metabot.tools.u/table-metric-models (vals metric-id->model-table-id))]
+        metric-id->model (metabot.tools.u/metric-models metric-id->model-table-id)]
     (cond->> results
       (seq metric-ids)
       (mapv (fn [{:keys [id type database_name] :as result}]
               (if (= "metric" type)
                 (merge result (metabot.tools.u/metric-source-fields
                                {:source-card   (or (get source-card-id->row (get metric-id->source-card-id id))
-                                                   (get table-id->model (get metric-id->model-table-id id)))
+                                                   (get metric-id->model id))
                                 :source-table  (get table-id->row (get metric-id->table-id id))
                                 :database-name database_name}))
                 result))))))

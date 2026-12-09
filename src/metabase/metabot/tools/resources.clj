@@ -738,7 +738,7 @@
 (defn- card-runnable-without-database-read?
   "Whether the query processor lets the current user run a query on `card`, a model, question or metric.
 
-  A single-stage metric on a table also passes when [[tools.u/table-metric-models]] offers a model on that table, as
+  A single-stage metric on a table also passes when [[tools.u/metric-models]] offers it a model on that table, as
   search does."
   [card]
   (let [mp (lib-be/application-database-metadata-provider (:database_id card))]
@@ -751,7 +751,7 @@
                (boolean (and (= :table kind)
                              table-id
                              (not bare-table-only?)
-                             (contains? (tools.u/table-metric-models [table-id]) table-id))))))))
+                             (contains? (tools.u/metric-models {(:id card) table-id}) (:id card)))))))))
 
 (defn- check-card-resource
   "Require that the current user can read the card with `card-id` as a Metabot resource, and return the card.
