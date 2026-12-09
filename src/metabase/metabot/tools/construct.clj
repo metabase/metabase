@@ -1274,10 +1274,14 @@
            (str " (" (repr/query-path input-path) " in the input query)"))
          ". "
          (case reason
-           :later-stage-fields      "The notebook's Data step can select columns only in the first stage."
-           :join-source             "To make this join input editable, save its steps as a question and join to that question."
-           :after-ungrouped-summary "This step follows a summary with no grouping columns."
-           :ungrouped-summary       "The notebook hides sorting and row limits on summaries with no grouping columns."))))
+           :later-stage-fields
+           "The notebook's Data step can select columns only in the first stage."
+           :join-source
+           "To make this join input editable, save its steps as a question and join to that question."
+           :after-ungrouped-summary
+           "This step follows a summary with no grouping columns."
+           :ungrouped-summary
+           "The notebook hides sorting and row limits on summaries with no grouping columns."))))
 
 (defn- execute-representations-query*
   "Execute a notebook query in the canonical portable MBQL 5 representations format.
@@ -1317,10 +1321,9 @@
     7. Export that final numeric MBQL 5 back to the portable form for the LLM-facing
        `:query-json` / `query-content` output.
 
-  Returns a map with `:structured-output` and `:instructions` keys. `:repairs` in `:structured-output` names the
-  repair passes that changed the query ([[repr.repair/repairs]]). Throws with an
-  `:agent-error?` ex-data flag when the LLM input is invalid, so the outer tool wrapper can
-  surface a helpful message to the LLM without a stack trace.
+  Returns a map with `:structured-output` and `:instructions` keys.
+  The structured output lists repairs in `:repairs` and any notebook editability warnings in `:notebook-warnings`.
+  Throws with an `:agent-error?` ex-data flag when the model input is invalid.
 
   Per `repr-plan.md` step 13, there is no `source_entity` parameter — the query body carries
   everything needed. Per the step-14 follow-up, there is also no top-level `database:` in the
@@ -1518,8 +1521,8 @@
     :queries                [(structured->query-data structured)]
     :visualization_settings {:chart_type (if chart-type (name chart-type) "table")}}))
 
-(defn- tool-output
-  "The text the model sees: `result-xml` followed by `instruction-text`."
+(defn notebook-query-output
+  "Wrap the rendered result and instructions for the model, appending XML-escaped warning text to the instructions."
   [result-xml instruction-text warnings]
   (str "<result>\n" result-xml "\n</result>\n"
        "<instructions>\n" (te/lines instruction-text (map llm-shape/escape-xml-content warnings)) "\n</instructions>"))
@@ -1586,16 +1589,19 @@
                         :chart-type    chart-type
                         :queries-state {(:query-id structured) (:query structured)}})]
       (if-not show-chart?
-        {:output            (tool-output (llm-shape/query->xml (structured->query-data structured))
-                                         (hidden-chart-instructions (:chart-id chart) (:query-id structured))
-                                         (:notebook-warnings structured))
+        {:output            (notebook-query-output
+                             (llm-shape/query->xml (structured->query-data structured))
+                             (hidden-chart-instructions (:chart-id chart) (:query-id structured))
+                             (:notebook-warnings structured))
          :structured-output (assoc structured
                                    :result-type :query
                                    :chart-id    (:chart-id chart)
                                    :chart-type  (:chart-type chart))}
         (let [instruction-text (chart-instructions (:chart-id chart) (:query-id structured))]
-          {:output            (tool-output (structured->chart-xml structured (:chart-id chart) chart-type)
-                                           instruction-text (:notebook-warnings structured))
+          {:output            (notebook-query-output
+                               (structured->chart-xml structured (:chart-id chart) chart-type)
+                               instruction-text
+                               (:notebook-warnings structured))
            :structured-output (assoc structured
                                      :result-type   :query
                                      :chart-id      (:chart-id chart)

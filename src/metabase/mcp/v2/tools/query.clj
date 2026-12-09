@@ -69,7 +69,8 @@
     (first provided)))
 
 (defn- resolve-input
-  "Resolve the supplied input to `{:query <serialized MBQL map> :prompt <string-or-nil>}`.
+  "Return the serialized MBQL query and its optional prompt.
+   A fresh query also returns `:notebook-warnings`, a sequence of warning strings or nil.
 
    The fresh path rejects native stages up front, then runs the representations pipeline
    (validate → repair → resolve; permission-checked, teaching errors on unknown names) and
@@ -86,8 +87,9 @@
     :query
     (do
       (query-guards/reject-native-query! query)
-      (let [{:keys [query notebook-warnings]} (:structured-output (v2.queries/execute-representations-query query))]
-        {:query             (v2.query/strip-caller-keyset-markers (lib/prepare-for-serialization query))
+      (let [{resolved :query, :keys [notebook-warnings]}
+            (:structured-output (v2.queries/execute-representations-query query))]
+        {:query             (v2.query/strip-caller-keyset-markers (lib/prepare-for-serialization resolved))
          :prompt            prompt
          :notebook-warnings notebook-warnings}))
 
