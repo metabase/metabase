@@ -44,10 +44,11 @@
                (data-testing.permissions/may-read?))))
 
 (defn- missing-fixture-ids
+  "The entity ids of the test fixtures that `inputs` name and `fixture-exists?` does not hold."
   [inputs fixture-exists?]
   (into [] (remove fixture-exists?) (fixture-ids inputs)))
 
-(mu/defn runnable-inputs? :- [:sequential :boolean]
+(mu/defn runnable-flags :- [:sequential :boolean]
   "For each of `inputs-list`, whether [[resolve-inputs]] accepts those inputs for the current user: they name no test
   fixture, or the user may read test fixtures and every fixture named exists."
   [inputs-list :- [:sequential ::data-testing.schema/inputs]]

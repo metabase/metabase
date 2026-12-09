@@ -8,7 +8,7 @@ import {
   trackDataTestTriggerManualRun,
 } from "../../analytics";
 import { getDataTestTypeDefinition } from "../../test-types";
-import type { DataTest, PagedDataTestType } from "../../types";
+import type { DataTest, RoutedDataTestType } from "../../types";
 import {
   getRunDataTestCacheKey,
   getRunErrorMessage,
@@ -17,7 +17,7 @@ import {
 } from "../../utils";
 
 type DataTestRunButtonProps = {
-  readonly testType: PagedDataTestType;
+  readonly testType: RoutedDataTestType;
   readonly test: DataTest;
   readonly readOnly: boolean;
   readonly triggeredFrom: DataTestRunTriggeredFrom;

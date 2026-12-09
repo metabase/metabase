@@ -270,23 +270,26 @@
 
 (methodical/defmethod t2/batched-hydrate [::saved-test :can_run]
   "Add whether the current user passes these checks of a run of each saved test: the test's own model answers
-  `:can_query` true for it, its subject is not archived, and [[data-testing.fixture/runnable-inputs?]] accepts its
+  `:can_query` true for it, its subject is not archived, and [[data-testing.fixture/runnable-flags]] accepts its
   inputs. A `:can_query` already on the row is ignored, and a row loaded without its `:inputs` column gets false. A
   run of a test that passes these checks can still be refused for other reasons, such as an input that lacks a column
   the subject reads, or a subject whose query cannot be compiled for a test."
   [model k saved-tests]
   (let [{:keys [subject-key]} (saved-test-spec model)
-        queried               (t2/hydrate (map #(some-> % (dissoc :can_query)) saved-tests) :can_query)
+        queried               (vec (t2/hydrate (map #(some-> % (dissoc :can_query)) saved-tests) :can_query))
         queryable?            #(and (:can_query %) (contains? % :inputs))
         archived-subject?     (into #{}
                                     (comp (filter :archived) (map :id))
                                     (subjects-of model (filter queryable? queried)))
-        eligible              (filterv #(and (queryable? %) (not (archived-subject? (subject-key %)))) queried)
-        runnable?             (zipmap eligible (data-testing.fixture/runnable-inputs? (mapv :inputs eligible)))]
-    (mapv (fn [saved-test queried-test]
-            (some-> saved-test (assoc k (boolean (runnable? queried-test)))))
-          saved-tests
-          queried)))
+        eligible?             #(and (queryable? %) (not (archived-subject? (subject-key %))))
+        eligible-indexes      (into [] (keep-indexed (fn [i queried-test] (when (eligible? queried-test) i))) queried)
+        index->runnable?      (zipmap eligible-indexes
+                                      (data-testing.fixture/runnable-flags
+                                       (mapv #(:inputs (nth queried %)) eligible-indexes)))]
+    (into []
+          (map-indexed (fn [i saved-test]
+                         (some-> saved-test (assoc k (boolean (index->runnable? i))))))
+          saved-tests)))
 
 (defmethod mi/can-create? ::saved-test
   [model instance]

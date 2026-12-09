@@ -31,7 +31,7 @@ export type DataTestByType = {
   action: ActionTest;
 };
 
-export type PagedDataTestType = keyof DataTestByType;
+export type RoutedDataTestType = keyof DataTestByType;
 
 export type DataTestTab = "overview" | "runs";
 
@@ -86,7 +86,7 @@ export type DataTestTypeDefinition<T extends DataTest> = {
   }) => DataTestReadOnlyResult;
   getSubjectId: (test: T) => DataTestSubjectId;
   useTestUrls: () => DataTestUrls<T>;
-  testType: PagedDataTestType;
+  testType: RoutedDataTestType;
   getListLabel: () => string;
   getRunDescription: () => string;
   SubjectLink: ComponentType<{ test: T }>;
@@ -94,5 +94,5 @@ export type DataTestTypeDefinition<T extends DataTest> = {
 };
 
 export type DataTestTypeDefinitions = {
-  [K in PagedDataTestType]: DataTestTypeDefinition<DataTestByType[K]>;
+  [K in RoutedDataTestType]: DataTestTypeDefinition<DataTestByType[K]>;
 };

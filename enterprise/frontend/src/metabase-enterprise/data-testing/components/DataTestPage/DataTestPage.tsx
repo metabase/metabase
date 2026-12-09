@@ -5,12 +5,12 @@ import { PageContainer } from "metabase/common/data-studio/components/PageContai
 import { Center } from "metabase/ui";
 import type { DataTestRunDetail } from "metabase-types/api";
 
-import type { DataTestByType, PagedDataTestType } from "../../types";
+import type { DataTestByType, RoutedDataTestType } from "../../types";
 import { DataTestOverview } from "../DataTestOverview";
 import { DataTestRun } from "../DataTestRun";
 import { DataTestRuns } from "../DataTestRuns";
 
-type DataTestPageProps<K extends PagedDataTestType, S> = {
+type DataTestPageProps<K extends RoutedDataTestType, S> = {
   readonly testType: K;
   readonly view: "overview" | "runs" | "run";
   readonly subject: S | undefined;
@@ -21,7 +21,7 @@ type DataTestPageProps<K extends PagedDataTestType, S> = {
   readonly renderHeader: (subject: S, test: DataTestByType[K]) => ReactNode;
 };
 
-export function DataTestPage<K extends PagedDataTestType, S>({
+export function DataTestPage<K extends RoutedDataTestType, S>({
   testType,
   view,
   subject,

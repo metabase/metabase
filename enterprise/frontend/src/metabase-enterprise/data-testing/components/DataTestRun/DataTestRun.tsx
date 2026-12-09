@@ -4,17 +4,17 @@ import { Box, Flex, Stack, Text, Title } from "metabase/ui";
 import type { DataTestRunDetail } from "metabase-types/api";
 
 import { getDataTestTypeDefinition } from "../../test-types";
-import type { DataTestByType, PagedDataTestType } from "../../types";
+import type { DataTestByType, RoutedDataTestType } from "../../types";
 import { DataTestRunInfo } from "../DataTestRunInfo";
 import { DataTestRunResultSection } from "../DataTestRunResultSection";
 
-type DataTestRunProps<K extends PagedDataTestType> = {
+type DataTestRunProps<K extends RoutedDataTestType> = {
   testType: K;
   test: DataTestByType[K];
   run: DataTestRunDetail;
 };
 
-export function DataTestRun<K extends PagedDataTestType>({
+export function DataTestRun<K extends RoutedDataTestType>({
   testType,
   test,
   run,

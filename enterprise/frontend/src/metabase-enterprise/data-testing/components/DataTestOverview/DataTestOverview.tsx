@@ -4,18 +4,18 @@ import type { DataTestId } from "metabase-types/api";
 
 import { useDataTestWithPolling } from "../../hooks/use-data-test-with-polling";
 import { getDataTestTypeDefinition } from "../../test-types";
-import type { PagedDataTestType } from "../../types";
+import type { RoutedDataTestType } from "../../types";
 import { DataTestRunButton } from "../DataTestRunButton";
 
 import { DataTestRunSection } from "./DataTestRunSection";
 
-type DataTestOverviewProps<K extends PagedDataTestType> = {
+type DataTestOverviewProps<K extends RoutedDataTestType> = {
   testType: K;
   testId: DataTestId;
 };
 
 /** The last run of one test, a button to run it, and what the test checks. */
-export function DataTestOverview<K extends PagedDataTestType>({
+export function DataTestOverview<K extends RoutedDataTestType>({
   testType,
   testId,
 }: DataTestOverviewProps<K>) {

@@ -13,7 +13,7 @@ import type { DataTestId, DataTestRunWithUser } from "metabase-types/api";
 import { PAGE_SIZE } from "../../constants";
 import { useDataTestWithPolling } from "../../hooks/use-data-test-with-polling";
 import { getDataTestTypeDefinition } from "../../test-types";
-import type { PagedDataTestType } from "../../types";
+import type { RoutedDataTestType } from "../../types";
 import { getRunDataTestCacheKey } from "../../utils";
 import { DataTestRunButton } from "../DataTestRunButton";
 
@@ -24,7 +24,7 @@ import { getParsedParams } from "./utils";
 
 const EMPTY_RUNS: DataTestRunWithUser[] = [];
 
-type DataTestRunsProps<K extends PagedDataTestType> = {
+type DataTestRunsProps<K extends RoutedDataTestType> = {
   testType: K;
   testId: DataTestId;
 };
@@ -33,7 +33,7 @@ type DataTestRunsProps<K extends PagedDataTestType> = {
  * The run history of one test: filters and a paginated table of runs, each
  * opening the page of its run.
  */
-export function DataTestRuns<K extends PagedDataTestType>({
+export function DataTestRuns<K extends RoutedDataTestType>({
   testType,
   testId,
 }: DataTestRunsProps<K>) {

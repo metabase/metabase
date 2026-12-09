@@ -441,7 +441,7 @@ describe("SegmentTestListPage", () => {
     ).toBeInTheDocument();
     await userEvent.keyboard("{Escape}");
     await waitFor(() =>
-      expect(screen.queryByRole("menuitem")).not.toBeInTheDocument(),
+      expect(screen.queryAllByRole("menuitem")).toHaveLength(0),
     );
 
     await userEvent.click(within(refusedRow).getByLabelText("Test options"));

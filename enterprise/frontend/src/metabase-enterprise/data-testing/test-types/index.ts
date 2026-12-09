@@ -2,7 +2,7 @@ import type {
   DataTestByType,
   DataTestTypeDefinition,
   DataTestTypeDefinitions,
-  PagedDataTestType,
+  RoutedDataTestType,
 } from "../types";
 
 import { actionTestDefinition } from "./action/definition";
@@ -17,7 +17,7 @@ const DATA_TEST_TYPE_DEFINITIONS: DataTestTypeDefinitions = {
   action: actionTestDefinition,
 };
 
-export function getDataTestTypeDefinition<K extends PagedDataTestType>(
+export function getDataTestTypeDefinition<K extends RoutedDataTestType>(
   testType: K,
 ): DataTestTypeDefinition<DataTestByType[K]> {
   return DATA_TEST_TYPE_DEFINITIONS[testType];

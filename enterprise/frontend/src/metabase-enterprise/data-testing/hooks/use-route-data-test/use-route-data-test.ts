@@ -5,13 +5,13 @@ import { useParams } from "metabase/router";
 import * as Urls from "metabase/urls";
 
 import { getDataTestTypeDefinition } from "../../test-types";
-import type { DataTestSubjectId, PagedDataTestType } from "../../types";
+import type { DataTestSubjectId, RoutedDataTestType } from "../../types";
 
 type DataTestRouteParams = {
   testId: string;
 };
 
-export function useRouteDataTest<K extends PagedDataTestType>(
+export function useRouteDataTest<K extends RoutedDataTestType>(
   testType: K,
   subjectId: DataTestSubjectId | undefined,
 ) {

@@ -11,33 +11,34 @@ import {
 } from "metabase-enterprise/api";
 import type { DataTestId, DataTestRun } from "metabase-types/api";
 
-import type { PagedDataTestType } from "../../types";
+import type { RoutedDataTestType } from "../../types";
 
 type DataTestRunRouteParams = {
   runId: string;
 };
 
 export function useRouteDataTestRun(
-  testType: PagedDataTestType,
+  testType: RoutedDataTestType,
   testId: DataTestId | undefined,
 ) {
   const params = useParams<DataTestRunRouteParams>();
   const runId = Urls.extractEntityId(params.runId);
-  const { data: cachedRun, error: cachedError } =
+  const { currentData: cachedRun, error: cachedError } =
     dataTestRunApi.endpoints.getDataTestRun.useQueryState(runId ?? skipToken);
   const isCachedRunInProgress =
     cachedRun?.status === "started" &&
     !isRunOfAnotherTest(cachedRun, testType, testId) &&
     !isClientError(cachedError);
   const {
-    data: run,
-    isLoading,
+    currentData: run,
+    isFetching,
     error,
   } = useGetDataTestRunQuery(runId ?? skipToken, {
     pollingInterval: isCachedRunInProgress ? POLLING_INTERVAL : undefined,
     refetchOnMountOrArgChange: true,
   });
 
+  const isLoading = isFetching && run === undefined;
   const isMissing =
     runId === undefined || isRunOfAnotherTest(run, testType, testId);
   const notFoundError = !isLoading && isMissing ? t`Not found.` : undefined;
@@ -57,7 +58,7 @@ function isClientError(error: unknown) {
 
 function isRunOfAnotherTest(
   run: DataTestRun | undefined,
-  testType: PagedDataTestType,
+  testType: RoutedDataTestType,
   testId: DataTestId | undefined,
 ) {
   return (

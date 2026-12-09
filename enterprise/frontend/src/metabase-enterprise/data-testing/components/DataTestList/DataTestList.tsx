@@ -30,17 +30,17 @@ import type {
   DataTest,
   DataTestSubjectId,
   DataTestTypeDefinition,
-  PagedDataTestType,
+  RoutedDataTestType,
 } from "../../types";
 import { getRunErrorMessage, isFailedDataTestRunStatus } from "../../utils";
 
-type DataTestListProps<K extends PagedDataTestType> = {
+type DataTestListProps<K extends RoutedDataTestType> = {
   testType: K;
   subjectId: DataTestSubjectId;
 };
 
 /** The tests of one entity, such as a transform, with search and a menu for each. */
-export function DataTestList<K extends PagedDataTestType>({
+export function DataTestList<K extends RoutedDataTestType>({
   testType,
   subjectId,
 }: DataTestListProps<K>) {

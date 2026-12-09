@@ -402,6 +402,8 @@
     :segment ["ee/segment-test" :segment-id]))
 
 (defn can-run-flags
+  "The `can_run` that `user` gets for the test with `test-id`, a `test-type` test of the subject with `subject-id`:
+  under `:get` from the endpoint of the test, and under `:list` from the list of the subject's tests."
   [test-type user subject-id test-id]
   (let [[path subject-param] (list-endpoint test-type)]
     {:get  (:can_run (mt/user-http-request user :get 200 (str path "/" test-id)))

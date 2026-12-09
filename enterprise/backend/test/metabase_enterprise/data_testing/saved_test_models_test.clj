@@ -318,7 +318,7 @@
                                    (thunk)
                                    (call-count)))
                    hydration   (fn [k n]
-                                 (statements #(doall (t2/hydrate (vec (take n tests)) k))))
+                                 (statements #(doall (t2/hydrate (subvec tests 0 n) k))))
                    subject-k   {:can_run :can_query}
                    own         (fn [k n]
                                  (statements #(doall (t2/hydrate (subjects (vec (take n subject-ids)))
@@ -361,7 +361,7 @@
                    loads-of (fn [k n]
                               (reset! loads 0)
                               (mt/with-test-user :crowberto
-                                (doall (t2/hydrate (vec (take n tests)) k)))
+                                (doall (t2/hydrate (subvec tests 0 n) k)))
                               @loads)]
                (with-redefs [data-testing.models/saved-test-spec
                              (fn [model]
@@ -372,9 +372,10 @@
                                            (subjects ids)))))]
                  (testing "control: :can_query loads the subjects once"
                    (is (= 1 (loads-of :can_query 6))))
-                 (testing ":can_run loads the subjects as often for six tests as for one"
-                   (is (pos? (loads-of :can_run 1)))
-                   (is (= (loads-of :can_run 1) (loads-of :can_run 6)))))))))))))
+                 (testing (str ":can_run loads the subjects twice, for six tests as for one: once in the model's own "
+                               ":can_query, and once to read whether they are archived")
+                   (is (= 2 (loads-of :can_run 1)))
+                   (is (= 2 (loads-of :can_run 6)))))))))))))
 
 (deftest can-run-is-false-for-a-row-loaded-without-its-inputs-column-test
   (do-with-each-test-type!
@@ -391,14 +392,16 @@
 (deftest can-run-ignores-a-can-query-already-on-the-row-test
   (do-with-each-test-type!
    (fn [{:keys [model test-id]}]
-     (let [preset  (assoc (t2/select-one model :id test-id) :can_query true)
-           can-run (fn [user]
-                     (mt/with-test-user user
-                       (:can_run (t2/hydrate preset :can_run))))]
-       (testing "control: a user who may run the test"
-         (is (true? (can-run :crowberto))))
-       (testing "a user who may not"
-         (is (false? (can-run :rasta))))))))
+     (let [saved-test (t2/select-one model :id test-id)
+           can-run    (fn [user preset]
+                        (mt/with-test-user user
+                          (:can_run (t2/hydrate (assoc saved-test :can_query preset) :can_run))))]
+       (testing "a user who may run the test, whatever the row says"
+         (is (true? (can-run :crowberto true)))
+         (is (true? (can-run :crowberto false))))
+       (testing "a user who may not, whatever the row says"
+         (is (false? (can-run :rasta true)))
+         (is (false? (can-run :rasta false))))))))
 
 (defn- other-inputs
   "Inputs that differ from those of a test made with no inputs."
