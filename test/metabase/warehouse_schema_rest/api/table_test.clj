@@ -1742,13 +1742,12 @@
     (mt/with-temp [:model/Database {db-id :id}    {:name "by-name hidden database" :engine :h2 :details {}}
                    :model/Table    {table-id :id} {:db_id db-id :schema "S" :name "T"}]
       (let [params [:db "by-name hidden database" :schema "S" :table "T"]]
-        (with-redefs [audit/audit-db-id db-id]
-          (testing "the audit Database while the audit app is on"
-            (mt/with-premium-features #{:audit-app}
-              (is (=? {:id table-id}
-                      (apply mt/user-http-request :crowberto :get 200 "table/by-name" params)))))
-          (testing "the audit Database while the audit app is off"
-            (mt/with-premium-features #{}
+        (mt/with-premium-features #{}
+          (testing "the Table is found while the user can read the Database"
+            (is (=? {:id table-id}
+                    (apply mt/user-http-request :crowberto :get 200 "table/by-name" params))))
+          (testing "and not while it is the audit Database and the audit app is off"
+            (with-redefs [audit/audit-db-id db-id]
               (is (= "Not found."
                      (mt/user-http-request :crowberto :get 404 "database/by-name" :db "by-name hidden database")
                      (apply mt/user-http-request :crowberto :get 404 "table/by-name" params)

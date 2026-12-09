@@ -1249,13 +1249,12 @@
                    :model/Table    {table-id :id} {:db_id db-id :schema "S" :name "T"}
                    :model/Field    {field-id :id} {:table_id table-id :name "F"}]
       (let [params [:db "by-name hidden field database" :schema "S" :table "T" :field "F"]]
-        (with-redefs [audit/audit-db-id db-id]
-          (testing "the audit Database while the audit app is on"
-            (mt/with-premium-features #{:audit-app}
-              (is (=? {:id field-id}
-                      (apply mt/user-http-request :crowberto :get 200 "field/by-name" params)))))
-          (testing "the audit Database while the audit app is off"
-            (mt/with-premium-features #{}
+        (mt/with-premium-features #{}
+          (testing "the Field is found while the user can read the Database"
+            (is (=? {:id field-id}
+                    (apply mt/user-http-request :crowberto :get 200 "field/by-name" params))))
+          (testing "and not while it is the audit Database and the audit app is off"
+            (with-redefs [audit/audit-db-id db-id]
               (is (= "Not found."
                      (apply mt/user-http-request :crowberto :get 404 "field/by-name" params)
                      (apply mt/user-http-request :crowberto :put 404 "field/by-name" {:description "No"} params)))
