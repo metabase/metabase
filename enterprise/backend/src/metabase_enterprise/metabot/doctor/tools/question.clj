@@ -92,10 +92,7 @@
        (str "Newest runs of this question, newest first (up to " recent-run-count "):")]
       (or (seq (map (partial run-line database_id) runs)) ["- none stored"])
       [(str "Newest successful run started: "
-            ;; Read the history again only when no shown run succeeded.
-            (if-let [started-at (or (:started_at (first (remove :error runs)))
-                                    (when (= recent-run-count (count runs))
-                                      (queries/card-newest-success-started-at id)))]
+            (if-let [started-at (queries/card-newest-success-started-at id)]
               (doctor.common/format-time started-at)
               "none stored"))]
       (when (some (partial other-database? database_id) runs)

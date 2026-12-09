@@ -91,8 +91,9 @@
 
 (defn- connection-detail-value
   "The value of the connection detail `k` as Metabase can show it. For a string `:db` of any engine, it removes the
-  credential options from an H2 connection string such as `file:/data/h2;USER=sa;PASSWORD=secret`. It parses the
-  string as `metabase.driver.h2/connection-string->file+options` does, which is not in the `:api` of the driver module."
+  credential options from an H2 connection string such as `file:/data/h2;USER=sa;PASSWORD=secret`. It splits the
+  string as `metabase.driver.h2/connection-string->file+options` does, but it does not call that function: the function
+  throws on an option with no `=`, and the `:db` of another engine can be any string."
   [k v]
   (if (and (= :db k) (string? v))
     (->> (str/split v #";+")

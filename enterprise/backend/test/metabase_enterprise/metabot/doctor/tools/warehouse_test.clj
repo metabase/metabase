@@ -13,13 +13,17 @@
 (set! *warn-on-reflection* true)
 
 (defn- run-tool
-  "The output of `tool` for a superuser: with no arguments, or for the database with `database-id`."
+  "The output of `tool` for a superuser: with no arguments, for the database with `database-id`, or with the
+  arguments map `args`."
   ([tool]
+   (run-tool tool {}))
+  ([tool database-id-or-args]
    (mt/with-current-user (mt/user->id :crowberto)
-     (:output (tools.core/handle tool {} nil))))
-  ([tool database-id]
-   (mt/with-current-user (mt/user->id :crowberto)
-     (:output (tools.core/handle tool {:database_id database-id} nil)))))
+     (:output (tools.core/handle tool
+                                 (if (map? database-id-or-args)
+                                   database-id-or-args
+                                   {:database_id database-id-or-args})
+                                 nil)))))
 
 (def ^:private postgres-details
   {:host                    "warehouse.example.com"
@@ -207,10 +211,7 @@
             (is (re-find #"\(\d+ more databases are not listed\." out))
             (is (str/includes? out "To find one of them, call database_overview again with a part of its name"))))
         (testing "the name filter finds a database past the limit, case ignored"
-          (let [out (mt/with-current-user (mt/user->id :crowberto)
-                      (:output (tools.core/handle doctor.warehouse/database-overview-tool
-                                                  {:name "unusual WAREHOUSE"}
-                                                  nil)))]
+          (let [out (run-tool doctor.warehouse/database-overview-tool {:name "unusual WAREHOUSE"})]
             (is (str/includes? out "whose name contains \"unusual WAREHOUSE\" (1;"))
             (is (str/includes? out (str "- Doctor Unusual Warehouse (id " db-id ")")))
             (is (not (str/includes? out "more databases are not listed")))))))))
