@@ -655,7 +655,8 @@
 
    Optional parameters:
    - `dependent-types`: Dependency types to filter by. Can be single value or array.
-     If not provided, returns every type but saved tests and test fixtures. Example: ?dependent-types=card&dependent-types=dashboard
+     If not provided, returns every type but saved tests and test fixtures.
+     Example: ?dependent-types=card&dependent-types=dashboard
    - `dependent-card-types`: Card types to filter by when dependent-types includes :card.
      Ignored if dependent-types doesn't include :card. Example: ?dependent-card-types=question&dependent-card-types=model
    - `broken`: Return only broken entities (default: false)
@@ -812,10 +813,12 @@
 
 (api.macros/defendpoint :get "/graph/unreferenced" :- dependency-items-response
   "Returns a list of all unreferenced items in the instance.
-   An unreferenced item is one that is not a dependency of any other item.
+   An unreferenced item is one that no other item uses. An edge from a saved test is not a use, except an edge to a
+   test fixture.
 
    Accepts optional parameters for filtering:
-   - `types`: List of entity types to include (e.g., [:card :transform :snippet :dashboard])
+   - `types`: List of entity types to include (e.g., [:card :transform :snippet :dashboard]). If not provided, every
+     type but saved tests and test fixtures.
    - `card-types`: List of card types to include when filtering cards (e.g., [:question :model :metric])
    - `query`: Search string to filter by name or location
    - `include-personal-collections`: Controls whether items in personal collections are included (default: false)

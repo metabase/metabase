@@ -235,10 +235,9 @@
 (mu/defn- item-query-join :- [:map {:closed true}
                               [:join        ::funnysql.schema/clause.left-join]
                               [:join-filter ::funnysql.schema/expr]]
-  "The join and join-filter for `query-type`, restricting the joined-in dependency/finding-error rows to those
-  whose other-side entity passes `default-visible-restriction` (see [[edge-restriction-expr]]; this is independent of
-  any archived-items override applied to the item's own visibility), and the dependency rows to the uses that
-  [[uses-expr]] counts."
+  "The join and join-filter for `query-type`. The join keeps the Dependency and AnalysisFindingError rows that link the
+  item to an entity that passes `default-visible-restriction` (see [[edge-restriction-expr]]), whatever archived-items
+  override applies to the item's own visibility. Of the Dependency rows, it keeps the uses that [[uses-expr]] counts."
   [query-type                  :- [:enum :unreferenced :broken :breaking]
    entity-type                 :- ::deps.dependency-types/dependency-types
    default-visible-restriction :- ::dependencies.schema/edge-restriction]
@@ -249,7 +248,8 @@
                                  [:= :dep.to_entity_type (name entity-type)]]
                                 (remove nil?)
                                 [(uses-expr entity-type)
-                                 (edge-restriction-expr :dep.from_entity_type :dep.from_entity_id default-visible-restriction)])]
+                                 (edge-restriction-expr :dep.from_entity_type :dep.from_entity_id
+                                                        default-visible-restriction)])]
                    :join-filter [:= :dep.id nil]}
     :broken {:join [[(t2/table-name :model/AnalysisFinding) :af]
                     [:and
