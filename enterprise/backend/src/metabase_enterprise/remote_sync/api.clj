@@ -1,6 +1,7 @@
 (ns metabase-enterprise.remote-sync.api
   "`/api/ee/remote-sync` endpoints."
   (:require
+   [clojure.set :as set]
    [metabase-enterprise.remote-sync.content :as content]
    [metabase-enterprise.remote-sync.db :as remote-sync.db]
    [metabase-enterprise.remote-sync.merge :as remote-sync.merge]
@@ -28,17 +29,17 @@
 (defn- check-configured
   "Throws a 400 when remote sync is not configured."
   []
-  (api/check-400 (remote-sync.settings/remote-sync-enabled) (tru "Git integration isn''t set up.")))
+  (api/check-400 (remote-sync.settings/git-sync-enabled) (tru "Git integration isn''t set up.")))
 
 (defn- check-writable
   "Throws a 400 unless the current request can push its branch, which it can't on a read-only instance, nor when its
   branch is the synced branch and that branch is read-only."
   []
-  (api/check-400 (= :read-write (remote-sync.settings/remote-sync-type))
+  (api/check-400 (= :read-write (remote-sync.settings/git-sync-type))
                  (tru "You can only push when using git-backed version control."))
   (let [branch (remote-sync.settings/branch)]
-    (api/check-400 (not (and (remote-sync.settings/remote-sync-branch-read-only)
-                             (= branch (remote-sync.settings/remote-sync-branch))))
+    (api/check-400 (not (and (remote-sync.settings/git-sync-branch-read-only)
+                             (= branch (remote-sync.settings/git-sync-branch))))
                    (tru "The branch {0} is read-only. Changes reach it only through a reviewed pull request." branch))))
 
 (defn- check-worktrees-enabled
@@ -170,13 +171,13 @@
   "Whether the synced content of this instance changed since the last sync."
   []
   (api/check-superuser)
-  {:is_dirty (and (remote-sync.settings/remote-sync-enabled) (dirty?))})
+  {:is_dirty (and (remote-sync.settings/git-sync-enabled) (dirty?))})
 
 (api.macros/defendpoint :get "/dirty" :- ::remote-sync.schema/dirty-response
   "The synced content of this instance that changed since the last sync."
   []
   (api/check-superuser)
-  {:dirty (if (remote-sync.settings/remote-sync-enabled)
+  {:dirty (if (remote-sync.settings/git-sync-enabled)
             (dirty-items (local-changes))
             [])})
 
@@ -261,16 +262,28 @@
     (remote-sync.task/cancel-sync-task! (:id task))
     (present-task (remote-sync.task/most-recent-task))))
 
+(defn- body-with-current-keys
+  "`body` with each key that is a setting's `:deprecated-name` renamed to the setting's key; a setting key that `body`
+  also has keeps its own value."
+  [body]
+  (let [deprecated-keys (remote-sync.settings/deprecated-setting-keys)]
+    (merge (set/rename-keys (select-keys body (keys deprecated-keys)) deprecated-keys)
+           (apply dissoc body (keys deprecated-keys)))))
+
 (api.macros/defendpoint :post "/test-connection" :- ::remote-sync.schema/test-connection-response
-  "Check that the saved repository, or the one of `remote-sync-url` and `remote-sync-token`, can be reached."
+  "Check that the repository at `git-sync-url` can be reached with `git-sync-token`, each the saved one when the body
+  leaves it out. `remote-sync-url` and `remote-sync-token` are accepted for them, and lose to them when both are
+  given."
   [_route-params
    _query-params
    body :- [:map {:closed true}
+            [:git-sync-url {:optional true} [:maybe :string]]
+            [:git-sync-token {:optional true} [:maybe :string]]
             [:remote-sync-url {:optional true} [:maybe :string]]
             [:remote-sync-token {:optional true} [:maybe :string]]]]
   (api/check-superuser)
   (try
-    (remote-sync.settings/check-repository body)
+    (remote-sync.settings/check-repository (body-with-current-keys body))
     {:status :success}
     (catch Exception e
       (throw (ex-info (tasks/error-message e) {:status-code 400} e)))))
@@ -278,17 +291,24 @@
 (defn- pull-source
   "The remote sync settings that decide what the main app pulls when it keeps synced content read-only."
   []
-  [(remote-sync.settings/remote-sync-url)
-   (remote-sync.settings/remote-sync-branch)
-   (remote-sync.settings/remote-sync-type)
-   (remote-sync.settings/remote-sync-branch-read-only)])
+  [(remote-sync.settings/git-sync-url)
+   (remote-sync.settings/git-sync-branch)
+   (remote-sync.settings/git-sync-type)
+   (remote-sync.settings/git-sync-branch-read-only)])
 
 (api.macros/defendpoint :put "/settings" :- ::remote-sync.schema/settings-update-response
-  "Update the remote sync settings, and which collections are synced."
+  "Update the remote sync settings, and which collections are synced. Each `git-sync-*` key is also accepted under its
+  `remote-sync-*` name, which loses to the `git-sync-*` key when both are given."
   [_route-params
    _query-params
-   {:keys [collections] :as settings}
+   body
    :- [:map {:closed true}
+       [:git-sync-url {:optional true} [:maybe :string]]
+       [:git-sync-token {:optional true} [:maybe :string]]
+       [:git-sync-type {:optional true} [:maybe [:enum :read-only :read-write]]]
+       [:git-sync-branch {:optional true} [:maybe :string]]
+       [:git-sync-auto-import {:optional true} [:maybe :boolean]]
+       [:git-sync-branch-read-only {:optional true} [:maybe :boolean]]
        [:remote-sync-url {:optional true} [:maybe :string]]
        [:remote-sync-token {:optional true} [:maybe :string]]
        [:remote-sync-type {:optional true} [:maybe [:enum :read-only :read-write]]]
@@ -298,7 +318,8 @@
        [:collections {:optional true} [:maybe [:map-of pos-int? :boolean]]]]]
   (api/check-superuser)
   (api/check-400 (nil? (remote-sync.task/current-task)) (tru "A sync is already running. Try again when it finishes."))
-  (let [source (pull-source)]
+  (let [{:keys [collections] :as settings} (body-with-current-keys body)
+        source                             (pull-source)]
     (try
       (let [default-branch (remote-sync.settings/default-branch settings)]
         (t2/with-transaction [_conn]
@@ -314,12 +335,12 @@
                           (merge {:status-code 400} (ex-data e)))
                         e))))
     (events/publish-event! :event/remote-sync-settings-update
-                           {:details {:remote-sync-type (:remote-sync-type settings)}
+                           {:details {:remote-sync-type (:git-sync-type settings)}
                             :user-id api/*current-user-id*})
-    (if (and (remote-sync.settings/remote-sync-enabled)
-             (= :read-only (remote-sync.settings/remote-sync-type))
+    (if (and (remote-sync.settings/git-sync-enabled)
+             (= :read-only (remote-sync.settings/git-sync-type))
              (or (nil? (tasks/base-version)) (not= source (pull-source))))
-      (let [branch (remote-sync.settings/remote-sync-branch)
+      (let [branch (remote-sync.settings/git-sync-branch)
             task   (tasks/start! {:type "import" :branch branch :user-id api/*current-user-id*}
                                  (fn [report]
                                    (with-open [repo (remote-sync.settings/repository)]
@@ -403,7 +424,7 @@
       (analytics/track-event! :snowplow/simple_event
                               {:event        "remote_sync_worktree_created"
                                :target_id    (:id created)
-                               :event_detail (name (remote-sync.settings/remote-sync-type))})
+                               :event_detail (name (remote-sync.settings/git-sync-type))})
       (present-worktree (t2/hydrate created :creator :users)))))
 
 (api.macros/defendpoint :delete "/worktree/:id" :- ::api/generic-204-no-content
@@ -443,7 +464,7 @@
   (check-configured)
   (with-open [repo (remote-sync.settings/repository)]
     (protocol/fetch! repo)
-    (let [base-branch (remote-sync.settings/remote-sync-branch)
+    (let [base-branch (remote-sync.settings/git-sync-branch)
           base        (api/check-400 (protocol/version repo base-branch)
                                      (tru "The synced branch {0} doesn''t exist in the repository." base-branch))]
       (try
