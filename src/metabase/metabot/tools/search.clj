@@ -517,7 +517,9 @@
                                 ;; An engine may fold the queries into one search; a failure is then charged to
                                 ;; every query that search held.
                                 covered  (if (= 1 (count searches)) [queries] (map vector queries))]
-                            (mapv #(assoc %1 :queries %2) (run-searches ranked-fn search-engine searches search-models) covered)))
+                            (mapv #(assoc %1 :queries %2)
+                                  (run-searches ranked-fn search-engine searches search-models)
+                                  covered)))
         ;; NOTE: if we add more semantic engines, e.g. 3rd party vector dbs, we'll need to make this more maintainable
         semantic?       #{:search.engine/semantic}
         semantic-engine (u/seek semantic? (search.engine/active-engines))
