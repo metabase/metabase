@@ -172,7 +172,7 @@ const AGGREGATION = defineClauses(
       displayName: "Share",
       type: "aggregation",
       description: () =>
-        t`Returns the percentage of rows that match the condition, as a decimal`,
+        t`Returns the percentage of rows that match the condition, as a decimal.`,
       args: () => [
         {
           name: t`condition`,
@@ -763,7 +763,7 @@ const STRING = defineClauses(
       multiple: true,
       hasOptions: true,
       description: () =>
-        t`Returns true if the beginning of the \`$string1\` matches the \`$string2\` (or \`$string3\`, etc. if specified). Case-sensitive by default.\n\nFor example, \`startsWith([Course Name], "Computer Science")\` returns \`true\` for \`"Computer Science 101: An introduction"\`, but \`false\` for \`"Computer science 201: Data structures"\`, because the case of "science" doesn't match. \`startsWith([Course Name], "Computer Science", "case-insensitive")\` returns \`true\` for both.`,
+        t`Returns \`true\` if the beginning of the \`$string1\` matches the \`$string2\` (or \`$string3\`, etc. if specified). Case-sensitive by default.\n\nFor example, \`startsWith([Course Name], "Computer Science")\` returns \`true\` for \`"Computer Science 101: An introduction"\`, but \`false\` for \`"Computer science 201: Data structures"\`, because the case of "science" doesn't match. \`startsWith([Course Name], "Computer Science", "case-insensitive")\` returns \`true\` for both.`,
       args: () => [
         {
           name: t`string1`,
@@ -800,7 +800,7 @@ const STRING = defineClauses(
       multiple: true,
       hasOptions: true,
       description: () =>
-        t`Returns true if the end of the \`$string1\` matches the \`$string2\` (or \`$string3\`, etc. if specified). Case-sensitive by default.\n\nFor example, \`endsWith([Appetite], "hungry")\` returns \`true\` if \`Appetite\` is \`"Very hungry"\`.`,
+        t`Returns \`true\` if the end of the \`$string1\` matches the \`$string2\` (or \`$string3\`, etc. if specified). Case-sensitive by default.\n\nFor example, \`endsWith([Appetite], "hungry")\` returns \`true\` if \`Appetite\` is \`"Very hungry"\`.`,
       args: () => [
         {
           name: t`string1`,
@@ -959,7 +959,7 @@ const DATE = defineClauses(
       displayName: "intervalStartingFrom",
       type: "boolean",
       description: () =>
-        t`Returns true if a column's value falls within an interval, starting from an initial, offsetting interval.\n\nFor example, \`intervalStartingFrom([Created At], -3, "month", -1, "year")\` returns \`true\` for rows created in the three full months before the current month, one year ago.`,
+        t`Returns \`true\` if a column's value falls within an interval, starting from an initial, offsetting interval.\n\nFor example, \`intervalStartingFrom([Created At], -3, "month", -1, "year")\` returns \`true\` for rows created in the three full months before the current month, one year ago.`,
       args: () => [
         {
           name: t`column`,
@@ -1606,7 +1606,7 @@ const LOGICAL = defineClauses(
       type: "boolean",
       multiple: true,
       description: () =>
-        t`Returns true if \`$value1\` equals \`$value2\` (or \`$value3\`, etc. if specified).`,
+        t`Returns \`true\` if \`$value1\` equals \`$value2\` (or \`$value3\`, etc. if specified).`,
       args: () => [
         {
           name: t`value1`,

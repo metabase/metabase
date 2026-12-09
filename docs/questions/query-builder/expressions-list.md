@@ -450,6 +450,9 @@ Applies a collation to a text value, which changes how the text is sorted and co
 Syntax: `collate(text, collation)`
 
 - `text`: The column or text to apply the collation to.
+Syntax: `collate(value, collation)`
+
+- `value`: The column or text to apply the collation to.
 - `collation`: A [Snowflake collation specification](https://docs.snowflake.com/en/sql-reference/collation), like `"en-ci"`.
 
 Example: `collate([Name], "en-ci")` would compare and sort `Name` values using English rules, ignoring case, so `"apple"` and `"Apple"` would be treated as equal.
