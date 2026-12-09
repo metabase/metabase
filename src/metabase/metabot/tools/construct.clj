@@ -1564,7 +1564,7 @@
           ;; A query built only to be read needs run_query to read it, so without that the chart is the one way
           ;; the user sees anything and is always shown. Readability reads the app DB, so it is checked only when
           ;; it can change the delivery.
-          show-chart? (not (and (false? show_chart) (tools.run-query/results-readable?)))
+          show-chart? (not (and (not (true? show_chart)) (tools.run-query/results-readable?)))
           ;; A hidden query gets a chart too, which the user isn't shown, so its `chart_id` can go on a dashboard.
           chart       (create-chart-tools/create-chart
                        {:query-id      (:query-id structured)

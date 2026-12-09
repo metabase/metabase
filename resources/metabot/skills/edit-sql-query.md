@@ -12,7 +12,7 @@ Edit an existing SQL query by applying targeted string replacements. This update
 - `checklist` — a short plain-text note of what you checked before editing (columns exist, join keys match, dialect-specific functions). It is not shown to the user, but the call fails without it.
 - `edits` — a list of `{"old_string": …, "new_string": …}` replacements, applied in order. Each may also set `replace_all` (optional).
 - `title` — a short, human-friendly title for the query, shown above its results when the query is handed back as a link rather than proposed in the editor.
-- `show_chart` — offered only when you can read the results with `run_query`, and then required. Pass `true` when the user asked to see the data, a list or a chart. Pass `false` when you build the query only to read its values: the user is then shown nothing, so give them the values in your answer.
+- `show_chart` — offered only when you can read the results with `run_query`, and then defaults to `false`. Pass `true` when the user asked to see the data, a list or a chart. Leave it out, or pass `false`, when you build the query only to read its values: the user is then shown nothing, so give them the values in your answer.
 
 **Safety:**
 - An edit fails if `old_string` matches multiple locations (unless `replace_all=true`) — either add surrounding context to make the match unique, or set `replace_all=true`.

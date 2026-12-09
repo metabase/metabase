@@ -17,8 +17,9 @@
    still accepted, and its query is shown."
   [:show_chart {:optional true
                 :description (str "Pass true for a query the user should see: they asked to see the data, a list or "
-                                  "a chart. Pass false for a query you build only to read its values with run_query: "
-                                  "the user is then shown nothing, so give them the values in your answer.")}
+                                  "a chart. Leave it out, or pass false, for a query you build only to read its values "
+                                  "with run_query: the user is then shown nothing, so give them the values in your "
+                                  "answer. Defaults to false.")}
    [:maybe :boolean]])
 
 (defn- update-args-schema

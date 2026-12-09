@@ -659,9 +659,7 @@
         tools        (update-vals (reduce #(m/update-existing %1 %2 tools/without-show-chart)
                                           (tools/->entries (vals base-tools) memory-atom metabot profile-id)
                                           no-chart-arg)
-                                  (fn [tool]
-                                    (let [tool (tools/with-required-show-chart tool)]
-                                      (assoc tool :declaration (delay (self.schema/tool-function tool))))))
+                                  #(assoc % :declaration (delay (self.schema/tool-function %))))
         prompt-inputs (messages/system-prompt-inputs context profile tools)
         system-msg    (messages/system-message prompt-inputs)
         ;; Computed here, where the system message and the tools of the whole turn exist. Memory keeps it for

@@ -180,7 +180,7 @@
                           chart (assoc :chart-id (:chart-id chart) :chart-type (:chart-type chart)))
           readable?     (and (not code-edit?) (tools.run-query/sql-results-readable?))
           ;; Where the model cannot read the results, the chart is the one way the user sees anything.
-          delivery      (query-delivery buffer-id (and (false? show_chart) readable?))
+          delivery      (query-delivery buffer-id (and (not (true? show_chart)) readable?))
           instr         (case delivery
                           :editor instructions/query-loaded-in-editor-instructions
                           :hidden (instructions/query-hidden-instructions-for query-id
@@ -229,7 +229,7 @@
         query-id      (:query-id action-result)
         structured    (assoc action-result :result-type :query)
         buffer-id     (first-code-editor-buffer-id (some-> (:memory-atom ctx) deref))
-        hide-asked?   (false? show-chart)
+        hide-asked?   (not (true? show-chart))
         ;; The user's own query is always shown: the edit is stored under its ID, which stands for what is on their
         ;; screen, so a hidden edit would change it unseen.
         client-query? (contains? (shared/current-client-ids) query-id)
@@ -238,7 +238,7 @@
         delivery      (query-delivery buffer-id (and readable? (not client-query?)))
         instr         (instructions/with-sql-reference-warnings
                         (cond-> (instruction-fn query-id delivery (shared/tool-offered? "create_chart"))
-                          (and hide-asked? client-query?) (str "\n\n" instructions/client-query-shown-instruction)
+                          (and (false? show-chart) client-query?) (str "\n\n" instructions/client-query-shown-instruction)
                           (and readable? client-query?)   (str " " instructions/client-query-variant-instruction))
                         validation-result)]
     ;; The calls after this one in the same model response read this query before the agent loop stores the results
