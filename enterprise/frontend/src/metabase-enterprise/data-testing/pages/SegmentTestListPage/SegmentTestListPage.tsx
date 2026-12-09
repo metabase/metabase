@@ -33,7 +33,10 @@ export function PublishedTableSegmentTestListPage() {
   if (isLoading || error || !segment || !table || !tabUrls) {
     return (
       <Center h="100%">
-        <LoadingAndErrorWrapper loading={isLoading} error={error} />
+        <LoadingAndErrorWrapper
+          loading={isLoading}
+          error={error ?? (isLoading ? undefined : t`Not found.`)}
+        />
       </Center>
     );
   }
@@ -63,18 +66,13 @@ export function DataModelSegmentTestListPage() {
     useDataModelSegmentPage(params);
   const urls = useSegmentTestUrls();
 
-  if (urls === null) {
+  if (isLoading || error || !segment || !table || !tabUrls || !urls) {
     return (
       <Center h="100%">
-        <LoadingAndErrorWrapper error={t`Not found.`} />
-      </Center>
-    );
-  }
-
-  if (isLoading || error || !segment || !table || !tabUrls) {
-    return (
-      <Center h="100%">
-        <LoadingAndErrorWrapper loading={isLoading} error={error} />
+        <LoadingAndErrorWrapper
+          loading={isLoading}
+          error={error ?? (isLoading ? undefined : t`Not found.`)}
+        />
       </Center>
     );
   }

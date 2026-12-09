@@ -514,23 +514,7 @@
                      :model/CardTest    _                         {:card_id three-tests-card-id :inputs (fixture-input eid-1)}
                      :model/CardTest    _                         {:card_id three-tests-card-id :inputs (fixture-input eid-2)}
                      :model/CardTest    _                         {:card_id three-tests-card-id :inputs (fixture-input eid-3)}]
-        (mt/with-data-analyst-role! (mt/user->id :lucky)
-          (doseq [user [:crowberto :lucky]]
-            (testing user
-              (let [calls (fn [card-id]
-                            (t2/with-call-count [call-count]
-                              (let [listed (mt/user-http-request user :get 200 "ee/card-test" :card-id card-id)]
-                                {:can-run (map :can_run listed)
-                                 :calls   (call-count)})))]
-                (calls one-test-card-id)
-                (let [one   (calls one-test-card-id)
-                      three (calls three-tests-card-id)]
-                  (testing "premise: the lists hold one and three tests, each naming a fixture and each with can_run"
-                    (is (= [true] (:can-run one)))
-                    (is (= [true true true] (:can-run three))))
-                  (testing (str "GET /api/ee/card-test of a card with three tests sends as many statements as of a "
-                                "card with one")
-                    (is (= (:calls one) (:calls three)))))))))))))
+        (data-testing.test-util/check-list-statements-do-not-grow! :card one-test-card-id three-tests-card-id)))))
 
 (deftest card-run-endpoint-needs-native-queries-on-mbql-card-test
   (mt/test-driver :postgres
@@ -766,6 +750,32 @@
               (is (=? {:error-code "card-test.unreadable-fixture"}
                       (run :rasta 403 fixture-test-id)))
               (is (false? (can-run :rasta fixture-test-id))))))))))
+
+(deftest can-run-is-true-for-a-data-analyst-on-a-test-whose-input-names-a-fixture-test
+  (mt/test-driver :postgres
+    (do-with-a-card-a-data-analyst-may-read!
+     card
+     :query-builder-and-native
+     (fn [{:keys [card-id test-id]}]
+       (mt/with-temp [:model/TestFixture {fixture-eid :entity_id} (people-fixture "people")
+                      :model/CardTest    {fixture-test-id :id}    {:card_id      card-id
+                                                                   :inputs       (fixture-input fixture-eid)
+                                                                   :expectations expectations}]
+         (let [get-can-run (fn [user test-id]
+                             (:can_run (mt/user-http-request user :get 200 (str "ee/card-test/" test-id))))]
+           (testing "control: a user who is neither admin nor data analyst may run the test whose inputs are rows"
+             (is (true? (get-can-run :rasta test-id))))
+           (testing "an admin: true"
+             (is (= {:get true :list true} (can-run-flags :crowberto card-id fixture-test-id))))
+           (testing "a data analyst: true, and the run is accepted"
+             (is (= {:get true :list true} (can-run-flags :lucky card-id fixture-test-id)))
+             (mt/user-http-request :lucky :post 200 (str "ee/card-test/" fixture-test-id "/run")))
+           (testing (str "a user who is neither, with the same data and collection permissions: false, and the run "
+                         "is refused; the list refuses that user, who cannot enter Data Studio")
+             (is (false? (get-can-run :rasta fixture-test-id)))
+             (is (=? {:error-code "card-test.unreadable-fixture"}
+                     (mt/user-http-request :rasta :post 403 (str "ee/card-test/" fixture-test-id "/run"))))
+             (mt/user-http-request :rasta :get 403 "ee/card-test" :card-id card-id))))))))
 
 (deftest can-run-is-false-for-a-test-whose-fixture-is-missing-test
   (mt/test-driver :postgres

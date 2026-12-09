@@ -31,10 +31,11 @@ export function useRouteSegmentTest() {
     error: tableError,
   } = useLoadTableWithMetadata(segment?.table_id);
   const {
-    data: test,
-    isLoading: isLoadingTest,
+    currentData: test,
+    isFetching: isFetchingTest,
     error: testError,
   } = useGetSegmentTestQuery(testId ?? skipToken);
+  const isLoadingTest = isFetchingTest && test === undefined;
 
   const isLoading = isLoadingSegment || isLoadingTable || isLoadingTest;
   const isMissing =

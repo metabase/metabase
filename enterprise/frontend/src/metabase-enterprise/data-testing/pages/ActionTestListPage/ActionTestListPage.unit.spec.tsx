@@ -368,7 +368,7 @@ describe("ActionTestListPage", () => {
     ).toHaveAttribute("href", "/data-studio/actions/42/tests/5/runs");
   });
 
-  it("links to the runs of a test, without offering to run it, for users who can't run native queries on the database", async () => {
+  it(`offers "View runs" and not "Run test" for users who can't run native queries on the database`, async () => {
     setup({
       tests: [
         createMockActionTest({ id: 1, action_id: ACTION_ID, name: "Refunds" }),
@@ -386,7 +386,7 @@ describe("ActionTestListPage", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("links to the runs of a test, without offering to run it, when actions are disabled for the database", async () => {
+  it('offers "View runs" and not "Run test" when actions are disabled for the database', async () => {
     setup({
       tests: [
         createMockActionTest({ id: 1, action_id: ACTION_ID, name: "Refunds" }),

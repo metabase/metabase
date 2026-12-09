@@ -305,7 +305,7 @@ describe("CardTestListPage", () => {
     ).toHaveAttribute("href", Urls.dataStudioMetricTestRuns(CARD_ID, 5));
   });
 
-  it("links to the runs of a test, without offering to run it, when the user can run none of the tests", async () => {
+  it('offers "View runs" and not "Run test" when the user can run none of the tests', async () => {
     setup({
       tests: [
         createMockCardTest({

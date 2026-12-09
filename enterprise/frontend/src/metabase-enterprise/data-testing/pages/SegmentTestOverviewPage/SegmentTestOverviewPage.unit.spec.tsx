@@ -263,6 +263,29 @@ describe("SegmentTestOverviewPage", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("shows a loading indicator, not the previous test, while another test of the segment loads", async () => {
+    const { router } = setup();
+    expect(await screen.findAllByText("Refunds are excluded")).not.toHaveLength(
+      0,
+    );
+
+    act(() => {
+      router?.navigate(
+        Urls.dataStudioPublishedTableSegmentTest(
+          TABLE_ID,
+          SEGMENT_ID,
+          SLOW_TEST_ID,
+        ),
+      );
+    });
+
+    expect(await screen.findByTestId("loading-indicator")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("segment-test-overview"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("Refunds are excluded")).not.toBeInTheDocument();
+  });
+
   it("reloads the test when its segment is updated", async () => {
     const { store } = setup();
     await screen.findByRole("button", { name: /Run now/ });

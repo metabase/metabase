@@ -254,7 +254,7 @@ describe("TransformTestListPage", () => {
     ).toHaveAttribute("href", Urls.transformTestRuns(1, 5));
   });
 
-  it("links to the runs of a test, without offering to run it, for users who can't edit the transform", async () => {
+  it(`offers "View runs" and not "Run test" for users who can't edit the transform`, async () => {
     setup({
       tests: [createMockTransformTest({ id: 1, name: "Refunds" })],
       canWrite: false,

@@ -215,6 +215,58 @@ describe("SegmentTestListPage", () => {
     ).not.toBeInTheDocument();
   });
 
+  it.each([
+    {
+      id: "table id",
+      location: "data model",
+      initialRoute: Urls.dataStudioDataModelSegmentTestList(
+        DATA_MODEL_PARAMS,
+      ).replace(`/table/${TABLE_ID}/`, "/table/not-a-number/"),
+    },
+    {
+      id: "segment id",
+      location: "data model",
+      initialRoute: Urls.dataStudioDataModelSegmentTestList(
+        DATA_MODEL_PARAMS,
+      ).replace(`/segments/${SEGMENT_ID}/`, "/segments/not-a-number/"),
+    },
+    {
+      id: "table id",
+      location: "published table",
+      initialRoute: Urls.dataStudioPublishedTableSegmentTestList(
+        TABLE_ID,
+        SEGMENT_ID,
+      ).replace(`/tables/${TABLE_ID}/`, "/tables/not-a-number/"),
+    },
+    {
+      id: "segment id",
+      location: "published table",
+      initialRoute: Urls.dataStudioPublishedTableSegmentTestList(
+        TABLE_ID,
+        SEGMENT_ID,
+      ).replace(`/segments/${SEGMENT_ID}/`, "/segments/not-a-number/"),
+    },
+  ])(
+    "says not found when the $id of a $location URL is malformed",
+    async ({ initialRoute }) => {
+      setup({
+        tests: [
+          createMockSegmentTest({
+            id: 1,
+            segment_id: SEGMENT_ID,
+            name: "Refunds",
+          }),
+        ],
+        initialRoute,
+      });
+
+      expect(await screen.findByText("Not found.")).toBeInTheDocument();
+      expect(
+        screen.queryByRole("row", { name: /Refunds/ }),
+      ).not.toBeInTheDocument();
+    },
+  );
+
   it("shows a loading indicator while the tests load", async () => {
     setup({ listRequest: "slow" });
 
@@ -341,7 +393,7 @@ describe("SegmentTestListPage", () => {
     );
   });
 
-  it("links to the runs of a test, without offering to run it, when the user can run none of the tests", async () => {
+  it('offers "View runs" and not "Run test" when the user can run none of the tests', async () => {
     setup({
       tests: [
         createMockSegmentTest({

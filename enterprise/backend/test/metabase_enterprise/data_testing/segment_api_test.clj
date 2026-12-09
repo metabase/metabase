@@ -365,24 +365,8 @@
                      :model/SegmentTest _                            (fixture-body three-tests-segment-id eid-1)
                      :model/SegmentTest _                            (fixture-body three-tests-segment-id eid-2)
                      :model/SegmentTest _                            (fixture-body three-tests-segment-id eid-3)]
-        (mt/with-data-analyst-role! (mt/user->id :lucky)
-          (doseq [user [:crowberto :lucky]]
-            (testing user
-              (let [calls (fn [segment-id]
-                            (t2/with-call-count [call-count]
-                              (let [listed (mt/user-http-request user :get 200 "ee/segment-test"
-                                                                 :segment-id segment-id)]
-                                {:can-run (map :can_run listed)
-                                 :calls   (call-count)})))]
-                (calls one-test-segment-id)
-                (let [one   (calls one-test-segment-id)
-                      three (calls three-tests-segment-id)]
-                  (testing "premise: the lists hold one and three tests, each naming a fixture and each with can_run"
-                    (is (= [true] (:can-run one)))
-                    (is (= [true true true] (:can-run three))))
-                  (testing (str "GET /api/ee/segment-test of a segment with three tests sends as many statements as "
-                                "of a segment with one")
-                    (is (= (:calls one) (:calls three)))))))))))))
+        (data-testing.test-util/check-list-statements-do-not-grow!
+         :segment one-test-segment-id three-tests-segment-id)))))
 
 (deftest tests-of-an-archived-segment-test
   (mt/test-driver :postgres
