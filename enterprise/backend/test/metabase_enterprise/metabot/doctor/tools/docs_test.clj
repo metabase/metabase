@@ -7,7 +7,7 @@
    [metabase.metabot.tools.core :as tools.core]))
 
 (defn- search-output [& queries]
-  (:output (tools.core/handle doctor.tools.docs/search-docs-tool {:queries (vec queries)} nil)))
+  (:output (tools.core/call doctor.tools.docs/search-docs-tool {:queries (vec queries)} nil)))
 
 (defn- read-output [path]
   (:output (tools.core/handle doctor.tools.docs/read-doc-tool {:path path} nil)))
@@ -44,6 +44,25 @@
           (is (str/includes? out "Query \"zebra\":\nNo section matched. Try fewer or other keywords.")))
         (testing "a section that an earlier query listed shows only its path#anchor"
           (is (str/includes? out "- troubleshooting-guide/sync.md#sync-schedule (listed above)")))))))
+
+(deftest ^:parallel search-docs-declarations-test
+  (testing "the model is offered the batched form, which takes several queries"
+    (let [published (tools.core/validate-tool! doctor.tools.docs/search-docs-tool)]
+      (is (= "search_docs" (:name published)))
+      (is (str/includes? (:description published) "Put all the searches that you need now in one call."))
+      (is (= :queries (first (nth (:args published) 2)))))))
+
+(deftest ^:parallel search-docs-single-form-test
+  (docs-test/with-docs docs-test/fixture-pages
+    (fn []
+      (testing "the single form searches one query, and keeps its hits for the batched output"
+        (let [{:keys [output structured-output]}
+              (tools.core/handle doctor.tools.docs/search-docs-tool {:query "sync schedule"} nil)]
+          (is (str/includes? output "Query \"sync schedule\":\n- troubleshooting-guide/sync.md#sync-schedule: "))
+          (is (= "troubleshooting-guide/sync.md" (:path (first structured-output))))))
+      (testing "the batched output holds only the text, not the hits"
+        (is (= #{:output} (set (keys (tools.core/call doctor.tools.docs/search-docs-tool
+                                                      {:queries ["sync schedule" "filters"]} nil)))))))))
 
 (defn- hit-count
   "The number of hits in the block of `query` in the search output `out`."
@@ -103,4 +122,6 @@
   (docs-test/with-docs {}
     (fn []
       (is (= "The docs are not available on this instance." (search-output "sync")))
+      (testing "a call with several queries says it once"
+        (is (= "The docs are not available on this instance." (search-output "sync" "filters"))))
       (is (= "The docs are not available on this instance." (read-output "troubleshooting-guide/sync.md"))))))
