@@ -477,7 +477,7 @@
     (search.lease/do-with-mutation-connection
      (fn [conn]
        (when-not (= 1 (search.db/invalidate-active-completion! conn rebuild))
-         (throw (ex-info "Rebuild destination is no longer active" {:rebuild rebuild})))
+         (throw (ex-info "Rebuild destination is no longer active" {:rebuild rebuild, :type ::destination-replaced})))
        true))))
 
 (mu/defn complete-rebuild! :- :boolean
@@ -488,7 +488,7 @@
     (search.lease/do-with-mutation-connection
      (fn [conn]
        (when-not (= 1 (search.db/complete-rebuild! conn rebuild))
-         (throw (ex-info "Rebuild destination is no longer active" {:rebuild rebuild})))
+         (throw (ex-info "Rebuild destination is no longer active" {:rebuild rebuild, :type ::destination-replaced})))
        true))))
 
 (defn- activate-pending-table!
@@ -527,7 +527,7 @@
                               (when rebuild
                                 (when-not (and (= active pending)
                                                (= 1 (search.db/complete-rebuild! conn rebuild)))
-                                  (throw (ex-info "Rebuild destination is no longer pending" {:rebuild rebuild}))))
+                                  (throw (ex-info "Rebuild destination is no longer pending" {:rebuild rebuild, :type ::destination-replaced}))))
                               active)))]
               (when-not (= active pending)
                 ;; Another process replaced or retired our pending metadata between the sync and the fenced
