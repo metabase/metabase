@@ -1,6 +1,6 @@
 (ns metabase.prototype.semantic-layer
-  "Business definitions for the prototype dataset: segments, measures, metrics, glossary terms, AI context and column
-  descriptions. Some definitions are different from what an LLM guesses by default (for example, a recent customer
+  "Business definitions for the prototype dataset: segments, measures, metrics, saved questions, glossary terms, AI
+  context and column descriptions. Some definitions are different from what an LLM guesses by default (for example, a recent customer
   signed up in the last 45 days, not 30), so that the AI prototypes can show if they use the definitions.
 
   The definitions need an admin as their creator, so Metabase adds them at startup when an admin exists, and after
@@ -20,7 +20,11 @@
 
 (def version
   "Version of the definitions. Increment it to make existing instances update them on their next start."
-  3)
+  4)
+
+(def ^:private questions-collection-name
+  "The top-level Collection that holds the saved questions."
+  "Shop analytics")
 
 (def ^:private glossary
   [["Key account"
@@ -194,6 +198,97 @@
      {:table "stores" :name "Open stores"
       :aggregation (fn [field] (named "Count" (lib/count-where (field "is_open"))))}]))
 
+(defn- questions
+  "Saved question definitions. To add a question, add a map here and increment [[version]].
+
+  - `:table` and `:name`: the table the question starts from, and its name
+  - `:display`: the chart type, and `:settings` its visualization settings when the defaults do not fit
+  - `:query`: `(fn [query field related] query)`. `query` is the query of the table and `field` gives the metadata
+    of a column of the table by name. `(related fk-column-name column-name)` gives a column of the table that the
+    foreign key points to, to group by
+  - `:description`"
+  []
+  (let [by   (fn [column unit] (lib/with-temporal-bucket column unit))
+        sums (fn [query & clauses] (reduce lib/aggregate query clauses))]
+    [{:table "orders" :name "Revenue and orders by month" :display :combo
+      :description "The revenue, the number of orders and the average order value of every month."
+      :query (fn [query field _related]
+               (-> (sums query
+                         (named "Revenue" (lib/sum (field "total")))
+                         (named "Orders" (lib/count))
+                         (named "Average order value" (lib/avg (field "total"))))
+                   (lib/breakout (by (field "ordered_at") :month))))}
+     {:table "orders" :name "Revenue by sales channel" :display :bar
+      :query (fn [query field _related]
+               (-> (sums query
+                         (named "Revenue" (lib/sum (field "total")))
+                         (named "Discounts given" (lib/sum (field "discount"))))
+                   (lib/breakout (field "channel"))))}
+     {:table "orders" :name "Orders by status" :display :pie
+      :query (fn [query field _related]
+               (-> (lib/aggregate query (named "Orders" (lib/count)))
+                   (lib/breakout (field "status"))))}
+     {:table "orders" :name "Revenue by product category per quarter" :display :bar
+      :settings {:stackable.stack_type "stacked"}
+      :query (fn [query field related]
+               (-> (sums query
+                         (named "Revenue" (lib/sum (field "total")))
+                         (named "Units sold" (lib/sum (field "quantity"))))
+                   (lib/breakout (by (field "ordered_at") :quarter))
+                   (lib/breakout (related "product_id" "category"))))}
+     {:table "orders" :name "Revenue by US state" :display :map
+      :settings {:map.type "region" :map.region "us_states"}
+      :query (fn [query field _related]
+               (-> (sums query
+                         (named "Revenue" (lib/sum (field "total")))
+                         (named "Orders" (lib/count)))
+                   (lib/filter (lib/= (field "shipping_country") "US"))
+                   (lib/breakout (field "shipping_state"))))}
+     {:table "orders" :name "Delivery time by sales channel" :display :row
+      :query (fn [query field _related]
+               (-> (sums query
+                         (named "Average delivery time" (lib/avg (field "delivery_hours")))
+                         (named "Delivered orders" (lib/count)))
+                   (lib/filter (lib/= (field "status") "delivered"))
+                   (lib/breakout (field "channel"))))}
+     {:table "customers" :name "Sign-ups and churn by month" :display :line
+      :query (fn [query field _related]
+               (-> (sums query
+                         (named "Sign-ups" (lib/count))
+                         (named "Churned later" (lib/count-where (lib/not-null (field "churned_at")))))
+                   (lib/breakout (by (field "signed_up_at") :month))))}
+     {:table "customers" :name "Customers and lifetime value by plan" :display :bar
+      :query (fn [query field _related]
+               (-> (sums query
+                         (named "Customers" (lib/count))
+                         (named "Average lifetime value" (lib/avg (field "lifetime_value")))
+                         (named "Average satisfaction" (lib/avg (field "satisfaction_score"))))
+                   (lib/breakout (field "plan"))))}
+     {:table "support_tickets" :name "Support tickets by priority per month" :display :bar
+      :settings {:stackable.stack_type "stacked"}
+      :query (fn [query field _related]
+               (-> (sums query
+                         (named "Tickets" (lib/count))
+                         (named "Average resolution time" (lib/avg (field "resolution_hours"))))
+                   (lib/breakout (by (field "created_at") :month))
+                   (lib/breakout (field "priority"))))}
+     {:table "reviews" :name "Product ratings by month" :display :combo
+      :query (fn [query field _related]
+               (-> (sums query
+                         (named "Average rating" (lib/avg (field "rating")))
+                         (named "Reviews" (lib/count))
+                         (named "Negative reviews" (lib/count-where (lib/<= (field "rating") 2))))
+                   (lib/breakout (by (field "created_at") :month))))}
+     {:table "web_events" :name "Web traffic by device per week" :display :area
+      :settings {:stackable.stack_type "stacked"}
+      :query (fn [query field _related]
+               (-> (sums query
+                         (named "Sessions" (lib/distinct (field "session_id")))
+                         (named "Purchases" (lib/count-where (lib/= (field "event_type") "purchase"))))
+                   (lib/filter (lib/= (field "is_bot") false))
+                   (lib/breakout (by (field "occurred_at") :week))
+                   (lib/breakout (field "device"))))}]))
+
 (def ^:private segment-ai-contexts
   {"Recent customers" {:instructions "Use this segment for every request about recent or new customers, unless the user gives an explicit time range."
                        :synonyms     ["new customers" "newcomers" "recent signups" "new signups"]
@@ -212,6 +307,19 @@
     (fn [field-name]
       (lib.metadata/field mp (or (get ids field-name)
                                  (throw (ex-info "Unknown prototype field" {:field field-name})))))))
+
+(defn- related-column-fn
+  "A function that gives the column `column-name` of the table that the foreign key `fk-column-name` of the Table
+  `table-id` points to, as a column that `query` can group by."
+  [query table-id]
+  (let [fk-ids (prototype.db/field-ids-by-name table-id)]
+    (fn [fk-column-name column-name]
+      (or (some (fn [column]
+                  (when (and (= (:fk-field-id column) (get fk-ids fk-column-name))
+                             (= (:name column) column-name))
+                    column))
+                (lib/breakoutable-columns query))
+          (throw (ex-info "Unknown related prototype field" {:fk fk-column-name :field column-name}))))))
 
 (defn- add-related-dimensions!
   "Add the dimensions of `related`, in the form of `:related` in [[metrics]], to the metric `metric-id` on the
@@ -264,6 +372,18 @@
           (when default-unit
             (metrics/update-dimension! :metadata/metric metric-id dimension-id
                                        {:default_temporal_unit default-unit})))))
+    (let [collection-id (prototype.db/top-level-collection-id! questions-collection-name)]
+      (doseq [{table-name :table, question-name :name, :keys [description display settings query]} (questions)
+              :let [table-id    (get table-ids table-name)
+                    table-query (table-query mp table-id)]]
+        (prototype.db/upsert-question! collection-id question-name
+                                       {:description description
+                                        :definition  (query table-query
+                                                            (field-fn mp table-id)
+                                                            (related-column-fn table-query table-id))
+                                        :display     display
+                                        :settings    (or settings {})
+                                        :creator-id  admin-id})))
     (doseq [[term definition] glossary]
       (prototype.db/upsert-glossary-entry! term definition admin-id))
     (doseq [[table-name ai-context] table-ai-contexts]

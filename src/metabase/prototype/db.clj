@@ -141,6 +141,40 @@
                                               :collection_id          collection-id
                                               :creator_id             creator-id}])))))
 
+(defn top-level-collection-id!
+  "The id of the top-level Collection named `collection-name`. Creates it when there is none."
+  [collection-name]
+  (or (t2/select-one-pk :model/Collection
+                        :name              collection-name
+                        :location          "/"
+                        :personal_owner_id nil
+                        :archived          false)
+      (t2/insert-returning-pk! :model/Collection {:name collection-name})))
+
+(defn upsert-question!
+  "Insert or update the saved question named `question-name` in the Collection `collection-id`. `definition` is its
+  query, `display` its chart type and `settings` its visualization settings. Returns its id."
+  [collection-id question-name {:keys [description definition display settings creator-id]}]
+  (if-let [id (t2/select-one-pk :model/Card
+                                :type          :question
+                                :collection_id collection-id
+                                :name          question-name)]
+    (do (queries.card/update-cards! [{:id                     id
+                                      :description            description
+                                      :dataset_query          definition
+                                      :display                display
+                                      :visualization_settings settings
+                                      :archived               false}])
+        id)
+    (:id (first (queries.card/create-cards! [{:name                   question-name
+                                              :type                   :question
+                                              :description            description
+                                              :dataset_query          definition
+                                              :display                display
+                                              :visualization_settings settings
+                                              :collection_id          collection-id
+                                              :creator_id             creator-id}])))))
+
 (defn metric-dimension-id
   "The id of the dimension of the metric `metric-id` on the column `column-name`, or nil."
   [metric-id column-name]
