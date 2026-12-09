@@ -1,6 +1,6 @@
 (ns metabase-enterprise.remote-sync.protocol.util
-  "Reads of the objects of a JGit repository, which the git and the folder repositories share. Loading it stops JGit
-  from reading the user and system git configuration, such as `~/.gitconfig`."
+  "Reads of the objects of a JGit repository. Loading this namespace stops JGit from reading the user and system git
+  configuration, such as `~/.gitconfig`."
   (:require
    [clojure.java.io :as io]
    [flatland.ordered.map :as ordered-map]

@@ -1,10 +1,7 @@
 (ns metabase-enterprise.remote-sync.protocol.folder
   "A repository that is a folder on the disk of the server, read as git would commit it: the files under the top-level
-  folders of an export that its `.gitignore` files don't ignore. A fetch takes a snapshot of the folder into a git
-  repository in a temporary directory, whose index keeps the size and modification time of each file, so that it reads
-  only the files that changed since the last snapshot. A snapshot is a commit with no parent and a fixed author, date
-  and message, so that the same files have the same version on every server. The repository has no branches: a read
-  of any branch reads the folder, and nothing is written to it."
+  folders of an export. A fetch takes a snapshot of the folder into a git repository in a temporary directory. The
+  repository has no branches: a read of any branch reads the last snapshot, and a write throws."
   (:require
    [buddy.core.codecs :as codecs]
    [buddy.core.hash :as buddy-hash]
@@ -52,7 +49,8 @@
   (PersonIdent. "Metabase" "folder@metabase.com" (Date. 0) (TimeZone/getTimeZone "UTC")))
 
 (defn- open
-  "The git repository, in a temporary directory of its own, whose work tree is the folder `root`, created when missing."
+  "The git repository whose work tree is the folder `root`. The repository lives in a temporary directory of its own,
+  and is created when missing."
   ^Repository [^Path root]
   (let [dir  (io/file (System/getProperty "java.io.tmpdir") "metabase-folder-1"
                       (codecs/bytes->hex (buddy-hash/sha1 (str root))))
@@ -69,7 +67,7 @@
                                 (sort serialization/legal-top-level-paths))))
 
 (defn- unreadable-error
-  "The error for the file or folder `path` of the folder, which the server can't read."
+  "The error saying that the server can't read the file or folder at `path` in the folder."
   [path]
   (ex-info (tru "The server can''t read {0} in the folder." (str path)) {:path (str path)}))
 
@@ -112,8 +110,7 @@
   (some #(when (instance? class %) %) (take-while some? (iterate #(.getCause ^Throwable %) e))))
 
 (defn- update-index-once-unlocked!
-  "Runs [[update-index!]], once more after removing the lock of the index of `repo` when the lock was held: no snapshot
-  in this process holds it, as each holds [[snapshot-lock]], so another process or one that stopped part way left it."
+  "Runs [[update-index!]]. When the index of `repo` is locked, removes the lock and runs [[update-index!]] once more."
   [^Repository repo ^Status status]
   (try
     (update-index! repo status)

@@ -271,9 +271,9 @@
            (apply dissoc body (keys deprecated-keys)))))
 
 (api.macros/defendpoint :post "/test-connection" :- ::remote-sync.schema/test-connection-response
-  "Check that the repository at `git-sync-url` can be reached, in the `git` mode with `git-sync-token`. Each of the two
-  is the saved one when the body leaves it out. `remote-sync-url` and `remote-sync-token` are accepted for them, and
-  lose to them when both are given."
+  "Check that the repository at `git-sync-url` can be reached; the `git` mode reaches it with `git-sync-token`. Each of
+  the two is the saved one when the body leaves it out. `remote-sync-url` and `remote-sync-token` are accepted for
+  them, and lose to them when both are given."
   [_route-params
    _query-params
    body :- [:map {:closed true}

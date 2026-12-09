@@ -60,7 +60,6 @@ import { SettingsForm } from "./SettingsForm";
 
 const REPOSITORY_URL = "https://github.com/acme/metabase.git";
 const FOLDER_URL = "file:///srv/metabase";
-const STAGING_FOLDER_URL = "file:///srv/metabase-staging";
 
 const UNSYNCED_DEPENDENCIES_ERROR =
   createMockRemoteSyncUnsyncedDependenciesErrorData({
@@ -1080,7 +1079,7 @@ describe("SettingsForm", () => {
     });
 
     it("describes folder when branch is saved", async () => {
-      setup({ ...FOLDER_OPTS, branch: STAGING_FOLDER_URL });
+      setup({ ...FOLDER_OPTS, branch: "main" });
 
       expect(
         await screen.findByText(

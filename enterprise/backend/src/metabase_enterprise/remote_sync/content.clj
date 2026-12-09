@@ -145,8 +145,8 @@
             (remote-sync/exported-models)))))
 
 (defn- parse-entity-yaml
-  "The entity of the YAML file at `path` whose content is `yaml`, throwing an error that names the file, line and column
-  but quotes none of its content when the YAML is invalid."
+  "The entity of the YAML file at `path` whose content is `yaml`. For invalid YAML, throws an error that names the file,
+  and the line and column when the parser gives them, but quotes none of the file's content."
   [path yaml]
   (try
     (serialization/parse-entity-yaml yaml)
