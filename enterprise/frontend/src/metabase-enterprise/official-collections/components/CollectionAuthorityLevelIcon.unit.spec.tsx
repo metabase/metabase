@@ -69,7 +69,7 @@ describe("CollectionAuthorityLevelIcon", () => {
         <CollectionAuthorityLevelIcon collection={OFFICIAL_COLLECTION} />,
         {
           storeInitialState: createMockState({
-            settings: mockSettings({ "remote-sync-enabled": true }),
+            settings: mockSettings({ "git-sync-enabled": true }),
           }),
         },
       );

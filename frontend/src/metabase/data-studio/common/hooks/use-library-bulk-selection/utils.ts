@@ -1,12 +1,12 @@
 import {
   canonicalCollectionId,
+  isLibraryRootOrSubCollection,
   isRootCollection,
 } from "metabase/common/collections/utils";
 import type {
   CollectionData,
   TreeItem,
 } from "metabase/data-studio/common/types";
-import { PLUGIN_LIBRARY } from "metabase/plugins";
 import type { SelectionState } from "metabase/ui";
 import type {
   CollectionId,
@@ -75,7 +75,7 @@ export function getItemSection(item: TreeItem): LibrarySection | null {
     if (data.namespace === "data-actions") {
       return "actions";
     }
-    if (PLUGIN_LIBRARY.isLibraryCollectionType(data.type)) {
+    if (isLibraryRootOrSubCollection(data)) {
       switch (data.type) {
         case "library-metrics":
           return "metrics";
@@ -93,8 +93,7 @@ export function isSectionRoot(item: TreeItem): boolean {
   }
   const { data } = item;
   return (
-    (data.is_library_root === true &&
-      PLUGIN_LIBRARY.isLibraryCollectionType(data.type)) ||
+    (data.is_library_root === true && isLibraryRootOrSubCollection(data)) ||
     isRootCollection({ id: data.id })
   );
 }

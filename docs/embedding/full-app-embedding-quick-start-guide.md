@@ -183,7 +183,7 @@ If your JWT group names and your Metabase group names don't match, select **Manu
 
 Metabase saves each mapping as soon as you add it.
 
-![Mapping user attributes to groups.](./images/sync-groups.png)
+![Mapping user attributes to groups.](https://cdn.metabase.com/docs/038b655e68c71593cce78944910262c96f111713ebb2d2c5e792da47a0868eae/sync-groups.png)
 
 ### CHECKPOINT: verify that Metabase assigns people to groups when they log in
 
@@ -203,7 +203,7 @@ Metabase ships with two initial groups: "Admins" and "All Users". By default, Me
 
 To reset permissions for the All users group, click the **grid** icon and go to **Admin** > **Permissions**. Under the **Data** tab, go to **Groups** and select **All Users**. For the **Sample Database** in the **View data** column, select "Blocked". Click **Save changes** and a modal will pop up summarizing what you're changing. Click **Yes**.
 
-![Resetting permissions of the All Users group to](./images/all-users.png)
+![Resetting permissions of the All Users group to](https://cdn.metabase.com/docs/73e138e058ac57906d2700c2833076558c1f6096315b649d2c6a2d938135d427/all-users.png)
 
 ### Allow view access to the automatically generated dashboards collection
 
@@ -231,7 +231,7 @@ In Metabase, go to **Admin** > **Permissions**. Under the **Data** tab on the le
 
 Metabase will display a list of the tables in the database. Next, change **View data access** for the "Invoices" table to **Row and column security**.
 
-![Adding row and column security to a table.](./images/secured-invoices-table.png)
+![Adding row and column security to a table.](https://cdn.metabase.com/docs/386b00a6c67a19646e3fba08dd332dbc50513acffd6de5230948c17e9ec2249e/secured-invoices-table.png)
 
 Next, Metabase will prompt you with a modal to associate a column in that table with a user attribute.
 

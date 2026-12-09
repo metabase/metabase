@@ -10,7 +10,7 @@ redirect_from:
 
 # Metabase documentation
 
-![Metabase dashboard](./images/metabase-product-screenshot.png)
+![Metabase dashboard](https://cdn.metabase.com/docs/b6425f1eb36010d85845ce6b69f84a947262002069a8531de23efb3697e38620/metabase-product-screenshot.png)
 
 Metabase is an open-source business intelligence platform. You can use Metabase to ask questions about your data, or embed Metabase in your app to let your customers explore their data on their own.
 

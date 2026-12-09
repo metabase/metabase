@@ -148,9 +148,7 @@
   "Returns true if the item belongs to an official collection. False otherwise. Assumes that `:authority_level` exists
   if the item can be placed in a collection."
   [{:keys [authority_level]}]
-  (boolean
-   (when authority_level
-     (#{"official"} authority_level))))
+  (boolean (#{"official"} authority_level)))
 
 (defn- verified?
   "Return true if the item is verified, false otherwise. Assumes that `:moderated_status` is hydrated."

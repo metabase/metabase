@@ -2,11 +2,11 @@ import { t } from "ttag";
 
 import {
   isExamplesCollection,
+  isLibraryRootOrSubCollection,
   isRootPersonalCollection,
   isSyncedCollection,
 } from "metabase/common/collections/utils";
 import type { NavbarCollection } from "metabase/nav/types";
-import { PLUGIN_LIBRARY } from "metabase/plugins";
 import type { CollectionId } from "metabase-types/api";
 
 type GetNavbarCollectionsOpts = {
@@ -29,7 +29,7 @@ export function getNavbarCollections({
   const regularCollections = rootCollections.filter(
     (collection) =>
       !isExamplesCollection(collection) &&
-      !PLUGIN_LIBRARY.isLibraryCollectionType(collection.type) &&
+      !isLibraryRootOrSubCollection(collection) &&
       !isSyncedCollection(collection, { isRemoteSyncEnabled }),
   );
   const collections = [

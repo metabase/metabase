@@ -20,7 +20,7 @@ import { NavbarErrorView } from "./NavbarErrorView";
 import { NavbarLoadingView } from "./NavbarLoadingView";
 import { OfficialCollectionsSection } from "./OfficialCollectionsSection";
 import { TrashTree } from "./TrashTree";
-import { useNavbarLoadingState, useNavbarShortcut } from "./hooks";
+import { useNavbarData, useNavbarShortcut } from "./hooks";
 
 export function MainNavbar() {
   const isOpen = useSelector(getIsNavbarOpen);
@@ -49,7 +49,7 @@ export function MainNavbar() {
 }
 
 function NavbarContent() {
-  const { isLoading, isError } = useNavbarLoadingState();
+  const { data, isLoading, isError } = useNavbarData();
   const handleItemSelect = useCloseNavbarOnSmallScreen();
   const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
   const hasSyncedCollections =
@@ -66,18 +66,58 @@ function NavbarContent() {
   return (
     <ErrorBoundary>
       <Box flex={1}>
-        <HomeSection />
-        <GettingStartedSection />
-        <BookmarksSection />
-        <ExternalCollectionsSection />
-        <LibrarySection />
-        {hasSyncedCollections && <OfficialCollectionsSection />}
-        <CollectionsSection />
-        {PLUGIN_DATA_APPS.isEnabled && (
-          <PLUGIN_DATA_APPS.MainNavbarSection onItemSelect={handleItemSelect} />
+        <HomeSection navbarSelection={data.navbarSelection} />
+        <GettingStartedSection
+          rootCollections={data.rootCollections}
+          canAddData={data.canAddData}
+          navbarSelection={data.navbarSelection}
+          treeSelection={data.treeSelection}
+        />
+        <BookmarksSection
+          bookmarks={data.bookmarks}
+          navbarSelection={data.navbarSelection}
+        />
+        <ExternalCollectionsSection
+          hasExternalCollections={data.hasExternalCollections}
+          sharedTenantCollections={data.sharedTenantCollections}
+          canCreateSharedCollection={data.canCreateSharedCollection}
+          canAccessTenantSpecificCollections={
+            data.canAccessTenantSpecificCollections
+          }
+          treeSelection={data.treeSelection}
+        />
+        <LibrarySection
+          libraryCollections={data.libraryCollections}
+          treeSelection={data.treeSelection}
+        />
+        {hasSyncedCollections && (
+          <OfficialCollectionsSection
+            rootCollections={data.rootCollections}
+            treeSelection={data.treeSelection}
+          />
         )}
-        <DataSection />
-        <TrashTree />
+        <CollectionsSection
+          rootCollection={data.rootCollection}
+          rootCollections={data.rootCollections}
+          sharedTenantCollections={data.sharedTenantCollections}
+          hasExternalCollections={data.hasExternalCollections}
+          navbarSelection={data.navbarSelection}
+          treeSelection={data.treeSelection}
+        />
+        {PLUGIN_DATA_APPS.isEnabled && (
+          <PLUGIN_DATA_APPS.MainNavbarSection
+            dataApps={data.dataApps}
+            onItemSelect={handleItemSelect}
+          />
+        )}
+        <DataSection
+          links={data.dataLinks}
+          navbarSelection={data.navbarSelection}
+        />
+        <TrashTree
+          trashCollection={data.trashCollection}
+          treeSelection={data.treeSelection}
+        />
       </Box>
     </ErrorBoundary>
   );

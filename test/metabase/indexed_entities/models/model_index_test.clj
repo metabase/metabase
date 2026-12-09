@@ -5,6 +5,8 @@
    [clojure.set :as set]
    [clojure.test :refer :all]
    [clojurewerkz.quartzite.scheduler :as qs]
+   [malli.error :as me]
+   [metabase.driver.util :as driver.u]
    [metabase.events.test-util :as events.tu]
    [metabase.indexed-entities.models.model-index :as model-index]
    [metabase.indexed-entities.task.index-values :as task.index-values]
@@ -16,6 +18,7 @@
    [metabase.test :as mt]
    [metabase.test.util :as tu]
    [metabase.util :as u]
+   [metabase.util.malli.registry :as mr]
    [toucan2.core :as t2]))
 
 (defmacro with-scheduler-setup! [& body]
@@ -173,6 +176,53 @@
               :deletions #{remove-1 remove-2 change-1 change-2}}
              (model-index/find-changes {:current-index already-indexed
                                         :source-values fresh-values}))))))
+
+(deftest ^:parallel ^:mb/driver-tests fetch-values-test
+  (mt/test-drivers (disj (mt/normal-drivers) :mongo)
+    (mt/dataset test-data
+      (doseq [[scenario query [field-refs]]
+              (remove nil?
+                      [[:mbql (mt/mbql-query products {:fields [$id $title]})]
+                       [:mbql-custom-column (mt/mbql-query products
+                                              {:expressions
+                                               {"inc-id"
+                                                [:+ $id 1]
+                                                "full-name"
+                                                [:concat $title "custom"]}})
+                        [[[:expression "inc-id"] [:expression "full-name"]]]]
+                       [:native (mt/native-query
+                                 (qp.compile/compile
+                                  (mt/mbql-query products {:fields [$id $title]})))]
+                       (when (driver.u/supports? (:engine (mt/db)) :left-join (mt/db))
+                         [:join (mt/mbql-query people
+                                  {:joins [{:fields       :all,
+                                            :source-table $$orders,
+                                            :condition    [:=
+                                                           $people.id
+                                                           &Orders.orders.user_id],
+                                            :alias        "Orders"}
+                                           {:fields       :all,
+                                            :source-table $$products,
+                                            :condition    [:=
+                                                           &Orders.orders.product_id
+                                                           &Products.products.id],
+                                            :alias        "Products"}]})
+                          [(mt/$ids [&Products.products.id &Products.products.title])]])])]
+        (mt/with-temp [:model/Card model (mt/card-with-source-metadata-for-query
+                                          query)]
+          (testing (str "scenario: " scenario)
+            (let [[pk-ref value-ref] (or field-refs
+                                         (->> model :result_metadata (map :field_ref)))
+                  [error values]  (#'model-index/fetch-values {:id        1
+                                                               :model_id  (u/the-id model)
+                                                               :pk_ref    pk-ref
+                                                               :value_ref value-ref})]
+              (is (nil? error))
+              (is (> (count values) 0))
+              ;; oracle returns BigDecimal ids so need `number?` rather than `int?`
+              (is (mr/validate [:sequential [:tuple number? string?]] values)
+                  (-> (mr/explain [:sequential [:tuple number? string?]] values)
+                      (me/humanize))))))))))
 
 (deftest value-for-pk-test
   (mt/dataset test-data
