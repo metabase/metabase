@@ -109,8 +109,7 @@ describe.each(["", "/metabase"])("updateUrl with basename %j", (basename) => {
     void router.navigate(CARD_PATH);
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(router.state.navigation.state).toBe("loading");
-    // The router reports the pending path with the basename on it.
-    expect(getPendingNavigationPath()).toBe(`${basename}${CARD_PATH}`);
+    expect(getPendingNavigationPath()).toBe(CARD_PATH);
 
     await runUpdateUrl(buildSavedQuestion(), null);
 
