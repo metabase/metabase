@@ -263,9 +263,10 @@
               :limit    limit}))
 
 (mu/defn card-newest-success-started-at
-  "When the newest QueryExecution of the Card with `card-id` that succeeded started, or nil. The order and the limit,
-  not `max`, let the database walk the `(card_id, started_at)` index back and stop at the first success."
+  "When the newest QueryExecution of the Card with `card-id` that succeeded started, or nil."
   [card-id :- ::lib.schema.id/card]
+  ;; The order and the limit, not `max`, let the database walk the `(card_id, started_at)` index back and stop at the
+  ;; first success.
   (t2/select-one-fn :started_at [:model/QueryExecution :started_at]
                     :card_id card-id
                     :error   nil

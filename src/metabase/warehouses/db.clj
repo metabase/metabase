@@ -63,7 +63,7 @@
   [database-ids :- [:sequential ::lib.schema.id/database]]
   (mdb/select-batched-map #(t2/select-fn->fn :id identity :model/Database :id [:in %]) database-ids))
 
-(mu/defn non-audit-databases
+(mu/defn non-audit-non-destination-databases
   "The id, name, engine, initial sync status, sync schedule and sample and stub flags of each Database that is neither
   the audit Database nor a routing destination, ordered by name. It does not check the current user."
   []

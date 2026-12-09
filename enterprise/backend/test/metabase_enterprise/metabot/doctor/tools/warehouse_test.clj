@@ -90,7 +90,8 @@
                    :model/TaskHistory _           {:db_id        db-id
                                                    :task         "sync-tables"
                                                    :status       :failed
-                                                   :task_details {:message "ERROR: relation \"x\" does not exist\n  Hint: check it"}}]
+                                                   :task_details {:message (str "ERROR: relation \"x\" does not exist\n"
+                                                                                "  Hint: check it")}}]
       (is (re-find #"(?m)^- sync-tables: failed, started .*: ERROR: relation \"x\" does not exist Hint: check it$"
                    (run-tool doctor.warehouse/database-status-tool db-id))))))
 
@@ -119,7 +120,8 @@
                                                      :status       :failed
                                                      :started_at   (t/minus now (t/days 2))
                                                      :ended_at     (t/minus now (t/days 2))
-                                                     :task_details {:message "ERROR: permission denied for table orders"}}]
+                                                     :task_details {:message
+                                                                    "ERROR: permission denied for table orders"}}]
         (mt/with-model-cleanup [:model/TaskHistory]
           (t2/insert! :model/TaskHistory
                       (for [hours (range 1 8)]
@@ -183,7 +185,8 @@
 (deftest database-status-h2-credentials-test
   (testing "the USER and PASSWORD options of an H2 connection string are not shown, whatever their case"
     (mt/with-temp [:model/Database {db-id :id} {:engine  :h2
-                                                :details {:db "file:/data/h2;user=sa;IFEXISTS=TRUE;PASSWORD=h2-secret"}}]
+                                                :details {:db (str "file:/data/h2;user=sa;IFEXISTS=TRUE;"
+                                                                   "PASSWORD=h2-secret")}}]
       (let [out (run-tool doctor.warehouse/database-status-tool db-id)]
         (is (str/includes? out "- db: file:/data/h2;IFEXISTS=TRUE"))
         (is (not (str/includes? out "h2-secret")))
@@ -307,4 +310,5 @@
             (is (>= 500 (count (str/replace out (str "Metabase cannot connect to Remote (id " db-id "): ") "")))))))))
   (testing "a stub database is not tested"
     (mt/with-temp [:model/Database {db-id :id} {:name "Stub" :engine :h2 :details {:db "mem:stub"} :is_stub true}]
-      (is (str/includes? (run-tool doctor.warehouse/check-database-connection-tool db-id) "placeholder connection details")))))
+      (is (str/includes? (run-tool doctor.warehouse/check-database-connection-tool db-id)
+                         "placeholder connection details")))))

@@ -102,8 +102,8 @@
         [(str "A run \"on database id\" ran on a destination database of database routing. The sync above is the "
               "sync of the question's database. Call database_status with the id of the destination database for its "
               "connection and sync.")])
-      [(str "The runs are those of this saved question, from its page, dashboards and subscriptions, for as long as the "
-            "instance keeps query history. An edited, unsaved version of the question writes no run here.")
+      [(str "The runs are those of this saved question, from its page, dashboards and subscriptions, for as long as "
+            "the instance keeps query history. An edited, unsaved version of the question writes no run here.")
        (str "A table stays active in Metabase until a sync does not find it. A table that was renamed or dropped "
             "after the newest sync is still active. A sync marks a table not active when the table was renamed or "
             "dropped, when the schema filter leaves it out, or when the database user of Metabase can no longer see "

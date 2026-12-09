@@ -1,7 +1,8 @@
 (ns metabase-enterprise.metabot.doctor.tools.common
   "What all doctor tools share. The doctor's tools are read-only. Each namespace under `doctor.tools` holds the tools
-  of one area of the instance, for example `instance` and `warehouse`. The doctor gets one tool more for each problem
-  that it learns to diagnose.
+  of one area of the instance, for example `instance` and `warehouse`. Each tool reads one thing of the instance, for
+  example one database or one question, and a skill tells the model how to diagnose one problem. So a new problem
+  gets a skill, and changes a tool only when the tool does not show the state that the skill needs.
 
   Each tool requires `agent:doctor:read`. No Metabot permission grants this scope, so only a superuser, whose scope set
   is unrestricted, gets these tools. The profile also refuses other users, but the scope keeps the tools closed if a

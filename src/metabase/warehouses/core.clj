@@ -13,7 +13,7 @@
 
 (p/import-vars
  [metabase.warehouses.db
-  non-audit-databases]
+  non-audit-non-destination-databases]
  [metabase.warehouses.provider-detection
   detect-provider-from-database]
  [metabase.warehouses.settings

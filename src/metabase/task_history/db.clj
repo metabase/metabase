@@ -195,7 +195,8 @@
   [:id :task :status :started_at :ended_at :task_details])
 
 (mu/defn database-task-histories
-  "Up to `limit` TaskHistory rows of the Database with `db-id` and the task names `tasks`, newest first."
+  "Up to `limit` TaskHistory rows of the Database with `db-id` and the task names `tasks`, newest first. It does not
+  check the current user: the caller makes sure that the user may read task history."
   [db-id :- ms/PositiveInt
    tasks :- [:set {:min 1} ms/NonBlankString]
    limit :- ms/PositiveInt]
@@ -206,7 +207,8 @@
 
 (mu/defn database-failed-task-histories
   "The newest `per-task` failed TaskHistory rows of each task name of the Database with `db-id` that started at
-  `failed-since` or later, newest first. One task that fails often does not push the failures of the other tasks out."
+  `failed-since` or later, newest first. One task that fails often does not push the failures of the other tasks out.
+  It does not check the current user: the caller makes sure that the user may read task history."
   [db-id        :- ms/PositiveInt
    per-task     :- ms/PositiveInt
    failed-since :- ms/TemporalInstant]
@@ -239,10 +241,12 @@
    failed-since :- ms/TemporalInstant]
   (let [recent-failure? [:and [:= :status [:literal "failed"]] [:>= :started_at failed-since]]]
     (mdb/select-batched #(t2/query {:select   [:db_id
-                                               [[:max [:case [:and [:= :task sync-task] [:= :status [:literal "success"]]]
+                                               [[:max [:case [:and [:= :task sync-task]
+                                                              [:= :status [:literal "success"]]]
                                                        :ended_at]]
                                                 :last_sync_ended_at]
-                                               [[:sum [:case recent-failure? [:inline 1] :else [:inline 0]]] :failed_count]
+                                               [[:sum [:case recent-failure? [:inline 1] :else [:inline 0]]]
+                                                :failed_count]
                                                [[:max [:case recent-failure? :started_at]] :newest_failed_at]]
                                     :from     (t2/table-name :model/TaskHistory)
                                     :where    [:in :db_id %]

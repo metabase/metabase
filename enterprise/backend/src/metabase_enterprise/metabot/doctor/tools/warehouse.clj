@@ -27,9 +27,9 @@
   "The connection details that a doctor tool may show, in this order. It is an allowlist: the sensitive fields of a
   driver (`driver.u/sensitive-fields`) are a denylist, which misses a password in `additional-options` and a secret
   that a driver declares as a `:string` property without adding it to the default set. A key that a driver names
-  differently is not shown. The `*-filters-*` keys hold the schema
-  filter, under the name of the driver's `:schema-filters` property. An H2 `:db` value is a connection string that
-  can hold credentials, so [[connection-detail-value]] removes them."
+  differently is not shown. The `*-filters-*` keys hold the schema filter, under the name of the driver's
+  `:schema-filters` property. An H2 `:db` value is a connection string that can hold credentials, so
+  [[connection-detail-value]] removes them."
   [:host :hostname :port :dbname :db :service-name :sid :catalog :http-path :region :workgroup :s3_staging_dir
    :user :role :account :warehouse :project-id
    :ssl :ssl-mode :tunnel-enabled :tunnel-host :tunnel-port :tunnel-user
@@ -147,10 +147,10 @@
     (or (seq (connection-detail-lines db)) ["- none of the common ones are set"])
     [(str "Initial sync: " (or initial_sync_status "unknown"))]
     (task-lines (str "Newest sync and scan operations of this database, newest first (up to " recent-task-count "):")
-                (task-history/for-database id sync-operation-tasks recent-task-count))
+                (task-history/database-task-histories id sync-operation-tasks recent-task-count))
     (task-lines (str "Failed tasks of this database in the last " failure-days " days, of every job and sync step, "
                      "newest first (up to " failed-task-count " of each task):")
-                (task-history/failed-for-database id failed-task-count (failed-since)))
+                (task-history/database-failed-task-histories id failed-task-count (failed-since)))
     (auto-sync-lines)
     ["Each sync step has its own row. A `sync` row can say success while one of its steps failed."
      "A scheduled sync that cannot connect writes no row at all. So no failed rows does not show that sync works."])))
@@ -200,14 +200,16 @@
   [message chain]
   (if-let [root (some-> (last chain) (doctor.common/error-text max-root-cause-length))]
     (let [outer (butlast chain)
-          head  (str message " Exceptions, outermost first:" (when (seq outer) (str " " (str/join " <- " outer) " <-")))]
+          head  (str message " Exceptions, outermost first:"
+                     (when (seq outer) (str " " (str/join " <- " outer) " <-")))]
       (str (doctor.common/error-text head (- doctor.common/max-error-length 1 (count root))) " " root))
     (doctor.common/error-text message)))
 
 (defn- connection-error
   "The error text of a connection test of `db` with its stored details, or nil when Metabase connects. It is the test
-  that a scheduled sync runs. With `:throw-exceptions`, the test returns true or throws. A failure can have no message,
-  for example when the driver throws an exception with no message.
+  that a scheduled sync runs. A stub database has placeholder details, so it is not tested and the text says so. With
+  `:throw-exceptions`, the test returns true or throws. A failure can have no message, for example when the driver
+  throws an exception with no message.
 
   The text is the message of the driver, then the exception chain, as [[connection-error-text]] makes it. The message
   of a driver is for a person who edits the connection form, and it can hide the cause: the chain has it, for example
@@ -279,7 +281,7 @@
   with its sync state and its failed tasks of the last [[failure-days]] days, the databases with failed tasks first,
   as text for the model."
   [name-filter]
-  (let [dbs       (cond->> (warehouses/non-audit-databases)
+  (let [dbs       (cond->> (warehouses/non-audit-non-destination-databases)
                     name-filter (filter #(str/includes? (u/lower-case-en (:name %)) (u/lower-case-en name-filter))))
         summaries (task-history/sync-summaries-for-databases
                    (map :id dbs) "sync" (failed-since))
