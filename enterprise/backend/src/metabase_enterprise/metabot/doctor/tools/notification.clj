@@ -11,6 +11,7 @@
   channel the email addresses and group names of its recipients, its Slack channel or its webhook channel.
   [[metabase-enterprise.metabot.doctor.redact]] tells which data is not redacted, and why."
   (:require
+   [clojure.java.io :as io]
    [clojure.string :as str]
    [metabase-enterprise.metabot.doctor.tools.common :as doctor.common]
    [metabase.channel.core :as channel]
@@ -26,7 +27,8 @@
    [metabase.util.quoting :as quoting]
    [metabase.util.string :as u.str])
   (:import
-   (java.net URI)))
+   (java.net URL URLDecoder)
+   (java.nio.charset StandardCharsets)))
 
 (set! *warn-on-reflection* true)
 
@@ -74,20 +76,21 @@
     [(str "- Slack app token set: no. Metabase sends no Slack message. It skips each Slack message of an alert or a "
           "dashboard subscription, and writes no task history row for it.")])))
 
-(defn- parse-uri
-  "`url` as a URI, or nil when it is not a valid URI."
-  ^URI [url]
+(defn- parse-url
+  "`url` as a `java.net.URL`, or nil when it is not a URL. The webhook send reads the URL the same way, so a host that
+  `java.net.URI` refuses, such as one with an underscore, is read here too."
+  ^URL [url]
   (try
-    (URI. (str url))
+    (some-> url io/as-url)
     (catch Exception _
       nil)))
 
 (defn- url-origin
   "The scheme, host and port of `url`, without its user info, path and query, which can hold a token."
   [url]
-  (let [uri (parse-uri url)]
-    (if (some-> uri .getHost)
-      (str (.getScheme uri) "://" (.getHost uri) (when (pos? (.getPort uri)) (str ":" (.getPort uri))))
+  (let [url (parse-url url)]
+    (if (seq (some-> url .getHost))
+      (str (.getProtocol url) "://" (.getHost url) (when (pos? (.getPort url)) (str ":" (.getPort url))))
       "not a valid URL")))
 
 (def ^:private max-name-length
@@ -143,8 +146,8 @@
   "The parts of a webhook `url` that the doctor replaces in error texts: the URL and its user info. The host
   stays, as `notification_channels` also shows it."
   [url]
-  (cons url (when-let [uri (parse-uri url)]
-              [(.getRawUserInfo uri) (.getUserInfo uri)])))
+  (cons url (when-let [user-info (some-> (parse-url url) .getUserInfo)]
+              [user-info (URLDecoder/decode user-info StandardCharsets/UTF_8)])))
 
 (mu/defn secret-values :- [:vector :string]
   "The configured values that error texts can quote and that the doctor does not show: the SMTP host, user and

@@ -116,9 +116,21 @@
   (are [url expected] (= expected (#'doctor.notification/url-origin url))
     "https://hooks.example.com/a/b?c=d" "https://hooks.example.com"
     "http://u:p@10.0.0.1:8080/x"        "http://10.0.0.1:8080"
+    "http://alert_receiver:9000/hook"    "http://alert_receiver:9000"
     "not a url"                          "not a valid URL"
     "http://bad host/x"                  "not a valid URL"
+    "http:///no-host"                    "not a valid URL"
     nil                                  "not a valid URL"))
+
+(deftest ^:parallel url-secrets-test
+  (testing "the user info of a webhook URL is a secret as written and decoded, also with an underscore in the host"
+    (is (= ["http://u:p%40ss@alert_receiver:9000/hook" "u:p%40ss" "u:p@ss"]
+           (#'doctor.notification/url-secrets "http://u:p%40ss@alert_receiver:9000/hook"))))
+  (testing "a URL with a bad escape, which the webhook send also refuses, is the only secret"
+    (is (= ["http://u:p%zz@hooks.example.com"]
+           (#'doctor.notification/url-secrets "http://u:p%zz@hooks.example.com"))))
+  (testing "a URL with no user info is the only secret"
+    (is (= ["https://hooks.example.com/T0K3N"] (#'doctor.notification/url-secrets "https://hooks.example.com/T0K3N")))))
 
 ;;; -------------------------------------------- alerts_and_subscriptions --------------------------------------------
 
