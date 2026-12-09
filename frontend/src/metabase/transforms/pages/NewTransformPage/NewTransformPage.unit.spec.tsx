@@ -371,9 +371,7 @@ describe("NewTransformPage", () => {
     it("can save into a schema that holds no tables (metabase#68378)", async () => {
       setup();
       await startTransform("SQL query");
-      await userEvent.click(
-        await screen.findByRole("option", { name: "Writable Postgres12" }),
-      );
+      // The only enabled database is picked on its own.
       expect(
         await within(await screen.findByTestId("gui-builder-data")).findByText(
           "Writable Postgres12",
@@ -424,10 +422,7 @@ describe("NewTransformPage", () => {
       setup();
       await startTransform("SQL query");
 
-      // The database popover opens on its own while no database is picked.
-      await userEvent.click(
-        await screen.findByRole("option", { name: "Writable Postgres12" }),
-      );
+      // The only enabled database is picked on its own.
       const databaseTrigger = await within(
         await screen.findByTestId("gui-builder-data"),
       ).findByText("Writable Postgres12", {}, { timeout: 5000 });
