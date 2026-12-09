@@ -134,15 +134,18 @@
 (declare ^:private load-children!)
 
 (defn- load-items!
-  "Writes the load `items` of `model`, loads their child entities (see [[metabase.serialization.spec]]), calls the
-  `:update!` of `model` with the rows `{pk id}` of the items whose children it inserted, updated or deleted, and
-  passes the items to [[after-load]], in `store` with `opts`. Returns the loaded items, each with whether it or a
-  child of it was `:written?`."
+  "Writes the load `items` of `model`, loads their child entities (see [[metabase.serialization.spec]]), but not those
+  under the [[serialization.entity/refused-child-keys]] of its entity, calls the `:update!` of `model` with the rows
+  `{pk id}` of the items whose children it inserted, updated or deleted, and passes the items to [[after-load]], in
+  `store` with `opts`. Returns the loaded items, each with whether it or a child of it was `:written?`."
   [model store items opts]
   (let [pk      (serialization.spec/primary-key model)
         items   (write! model items)
+        refused (mapv (comp (serialization.entity/refused-child-keys model) :entity) items)
         changed (into #{}
-                      (mapcat (fn [[k child-model]] (load-children! child-model store items k opts)))
+                      (mapcat (fn [[k child]]
+                                (load-children! child store (keep-indexed #(when-not (contains? (refused %1) k) %2) items)
+                                                k opts)))
                       (serialization.spec/children model))]
     (when (seq changed)
       (serialization.writes/update! model (mapv (fn [id] {pk id}) changed)))
@@ -150,11 +153,12 @@
     (mapv #(cond-> % (contains? changed (get-in % [:instance pk])) (assoc :written? true)) items)))
 
 (defn- load-children!
-  "Loads the entities under `k` in the entities of the loaded parent `items` as rows of `model` that hold their parent's
-  primary key, deleting first the children of these parents that none matches on the identity of `model`. A parent
-  whose entity lacks `k`, like one loading without the keys that close a dependency cycle, keeps its children. Returns
-  the primary keys of the parents whose children it inserted, updated or deleted, at any depth."
-  [model store items k opts]
+  "Loads the entities under `k` in the entities of the loaded parent `items` as rows of the model of `child`, a child of
+  their spec, that hold their parent's primary key, deleting first the children of these parents that none matches on
+  the identity of that model. A parent whose entity lacks `k`, like one loading without the keys that close a
+  dependency cycle, keeps its children. Returns the primary keys of the parents whose children it inserted, updated or
+  deleted, at any depth."
+  [{model :model} store items k opts]
   (let [parent-key (:key (serialization.spec/parent model))
         items      (filter #(contains? (:entity %) k) items)
         parent-pks (into #{} (map (comp :id :instance)) items)
