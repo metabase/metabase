@@ -360,11 +360,40 @@
         non-nil                [:in column non-nil]
         has-nil?               [:= column nil]))))
 
+(defn- pk-lookup-filter
+  "WHERE clause restricting the `information_schema` view `view` to the tables that [[describe-fields-sql]] describes."
+  [view schema-names table-names]
+  (let [col #(keyword (str view "." %))]
+    [:and
+     [:raw (str view ".table_schema !~ '^information_schema|catalog_history|pg_'")]
+     (nullable-in (col "table_schema") schema-names)
+     (when table-names [:in (col "table_name") table-names])]))
+
 (defmethod sql-jdbc.sync/describe-fields-sql :postgres
   ;; The implementation is based on `getColumns` in https://github.com/pgjdbc/pgjdbc/blob/fcc13e70e6b6bb64b848df4b4ba6b3566b5e95a3/pgjdbc/src/main/java/org/postgresql/jdbc/PgDatabaseMetaData.java
   [driver & {:keys [schema-names table-names]}]
   (sql/format
-   {:union-all
+   ;; MATERIALIZED makes Postgres compute each CTE once. Inline, the planner misestimates the PRIMARY KEY filter on
+   ;; table_constraints at about one row, then reruns key_column_usage, or the whole PK lookup, once per row of the
+   ;; other side. On catalogs with thousands of tables that takes minutes (#82569).
+   {:with [[:tc {:select [:constraint_name :table_schema :table_name]
+                 :from   [:information_schema.table_constraints]
+                 :where  [:and
+                          [:= :constraint_type [:inline "PRIMARY KEY"]]
+                          (pk-lookup-filter "table_constraints" schema-names table-names)]}
+            :materialized]
+           [:kc {:select [:constraint_name :table_schema :table_name :column_name]
+                 :from   [:information_schema.key_column_usage]
+                 :where  (pk-lookup-filter "key_column_usage" schema-names table-names)}
+            :materialized]
+           [:pk {:select [:tc.table_schema :tc.table_name :kc.column_name]
+                 :from   [:tc]
+                 :join   [:kc [:and
+                               [:= :tc.constraint_name :kc.constraint_name]
+                               [:= :tc.table_schema :kc.table_schema]
+                               [:= :tc.table_name :kc.table_name]]]}
+            :materialized]]
+    :union-all
     [{:select [[:c.column_name :name]
                [[:case
                  [:in :c.udt_schema [[:inline "public"] [:inline "pg_catalog"]]]
@@ -398,17 +427,7 @@
                [[:= :is_nullable [:inline "YES"]]
                 :database-is-nullable]]
       :from [[:information_schema.columns :c]]
-      :left-join [[{:select [:tc.table_schema
-                             :tc.table_name
-                             :kc.column_name]
-                    :from [[:information_schema.table_constraints :tc]]
-                    :join [[:information_schema.key_column_usage :kc]
-                           [:and
-                            [:= :tc.constraint_name :kc.constraint_name]
-                            [:= :tc.table_schema :kc.table_schema]
-                            [:= :tc.table_name :kc.table_name]]]
-                    :where [:= :tc.constraint_type [:inline "PRIMARY KEY"]]}
-                   :pk]
+      :left-join [:pk
                   [:and
                    [:= :c.table_schema :pk.table_schema]
                    [:= :c.table_name :pk.table_name]

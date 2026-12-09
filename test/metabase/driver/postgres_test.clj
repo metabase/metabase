@@ -1562,6 +1562,62 @@
       (is (not (re-find #"\"table_schema\" IS NULL" normal-schema-sql))
           "non-nil-only schemas should not have IS NULL on table_schema"))))
 
+(defn- create-pk-detection-db!
+  "Creates the `describe-fields-pk-test` database: primary keys of one and two columns, a table without one, a UNIQUE
+  constraint, two tables of the same name in different schemas, and a materialized view. Returns its details."
+  []
+  (tx/drop-if-exists-and-create-db! :postgres "describe-fields-pk-test")
+  (let [details (mt/dbdef->connection-details :postgres :db {:database-name "describe-fields-pk-test"})]
+    (exec! (sql-jdbc.conn/connection-details->spec :postgres details)
+           ["CREATE SCHEMA other;"
+            "CREATE TABLE public.composite_pk (a INTEGER, b INTEGER, c INTEGER, PRIMARY KEY (a, b));"
+            "CREATE TABLE public.single_pk (id INTEGER PRIMARY KEY, a INTEGER);"
+            "CREATE TABLE public.no_pk (id INTEGER, a INTEGER UNIQUE);"
+            "CREATE TABLE other.single_pk (id INTEGER, a INTEGER PRIMARY KEY);"
+            "CREATE MATERIALIZED VIEW public.mv AS SELECT 1 AS id;"])
+    details))
+
+(deftest describe-fields-detects-primary-keys-test
+  (testing "describe-fields marks exactly the primary key columns, matched by schema, table and column (#82569)"
+    (mt/test-driver :postgres
+      (let [details (create-pk-detection-db!)]
+        (mt/with-temp [:model/Database database {:engine :postgres, :details details}]
+          (let [pk-columns (fn [& args]
+                             (into #{}
+                                   (map (juxt :table-schema :table-name :name (comp boolean :pk?)))
+                                   (apply driver/describe-fields :postgres (driver.u/lib-database (:id database)) args)))]
+            (is (= #{["other"  "single_pk"    "a"  true]
+                     ["other"  "single_pk"    "id" false]
+                     ["public" "composite_pk" "a"  true]
+                     ["public" "composite_pk" "b"  true]
+                     ["public" "composite_pk" "c"  false]
+                     ["public" "mv"           "id" false]
+                     ["public" "no_pk"        "a"  false]
+                     ["public" "no_pk"        "id" false]
+                     ["public" "single_pk"    "a"  false]
+                     ["public" "single_pk"    "id" true]}
+                   (pk-columns)))
+            (testing "filtered by schema and table"
+              (is (= #{["other" "single_pk" "a"  true]
+                       ["other" "single_pk" "id" false]}
+                     (pk-columns :schema-names ["other"] :table-names ["single_pk"]))))))))))
+
+(deftest describe-fields-scans-primary-keys-once-test
+  (testing "describe-fields-sql reads table_constraints and key_column_usage once each, and joins them once, as
+            materialized CTEs, whatever plan the planner would prefer (#82569)"
+    (mt/test-driver :postgres
+      (let [details (create-pk-detection-db!)
+            spec    (sql-jdbc.conn/connection-details->spec :postgres details)
+            plan    (fn [args]
+                      (let [[sql & params] (sql-jdbc.sync/describe-fields-sql :postgres args)]
+                        (str/join "\n" (map (keyword "query plan")
+                                            (jdbc/query spec (into [(str "EXPLAIN " sql)] params))))))]
+        (doseq [args [{} {:schema-names ["public"] :table-names ["single_pk"]}]]
+          (testing (pr-str args)
+            (let [plan (plan args)]
+              (doseq [cte ["tc" "kc" "pk"]]
+                (is (re-find (re-pattern (str "CTE Scan on " cte "\\b")) plan) plan)))))))))
+
 ;; API tests are in [[metabase.actions-rest.api-test]]
 (deftest ^:parallel actions-maybe-parse-sql-violate-not-null-constraint-test
   (testing "violate not null constraint"
