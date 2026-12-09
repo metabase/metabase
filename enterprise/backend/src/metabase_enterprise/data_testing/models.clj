@@ -3,8 +3,10 @@
    [java-time.api :as t]
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
+   [metabase-enterprise.data-testing.fixture :as data-testing.fixture]
    [metabase-enterprise.data-testing.models.data-test-run :as data-testing.models.data-test-run]
    [metabase-enterprise.data-testing.models.test-suite :as test-suite]
+   [metabase-enterprise.data-testing.permissions :as data-testing.permissions]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.data-testing.serialization :as data-testing.serialization]
@@ -223,9 +225,8 @@
 
 (defmulti saved-test-spec
   "The `::saved-test-spec` of the saved-test `model`. Every saved-test model derives from `::saved-test` and gives its
-  spec once. The methods on `::saved-test` (the `:last_run`, `:can_read`, `:can_write` and `:can_query` hydrations,
-  `mi/can-create?` and `mi/can-update?`) and the functions [[check-edit]] and [[check-revert]] read from it what
-  differs between the models. A model whose rule is not the shared one defines its own method for that rule."
+  spec once. The methods on `::saved-test` and the functions [[check-edit]] and [[check-revert]] read from the spec
+  what differs between the models. A model whose rule is not the shared one defines its own method for that rule."
   {:arglists '([model])}
   keyword)
 
@@ -267,6 +268,33 @@
                           {:subject-key    subject-key
                            :subjects       (subjects-of model saved-tests)
                            :subject->db-id database-id}))))
+
+(methodical/defmethod t2/batched-hydrate [::saved-test :can_run]
+  "Add whether the current user passes these checks of a run of each saved test: [[assoc-can-query]] answers true for
+  it, its subject is not archived, and, when an input names a test fixture, the user may read test fixtures and
+  every fixture that the inputs name exists. A run of a test that passes them can still be refused for other reasons,
+  such as an input that lacks a column the subject reads, a subject whose query cannot be compiled for a test, or, on
+  a Database with routing, a user whose routing names no destination."
+  [model k saved-tests]
+  (let [{:keys [subject-key database-id]} (saved-test-spec model)
+        answered                          (assoc-can-query saved-tests k
+                                                           {:subject-key    subject-key
+                                                            :subjects       (remove :archived
+                                                                                    (subjects-of model saved-tests))
+                                                            :subject->db-id database-id})
+        fixture-ids                       #(data-testing.fixture/fixture-ids (:inputs %))
+        named-fixture-ids                 (into [] (comp (filter k) (mapcat fixture-ids) (distinct)) answered)
+        usable-fixture-id?                (if (and (seq named-fixture-ids) (data-testing.permissions/may-read?))
+                                            (into #{}
+                                                  (map :entity_id)
+                                                  (data-testing.db/test-fixtures-by-entity-ids named-fixture-ids
+                                                                                               [:entity_id]))
+                                            #{})]
+    (mapv (fn [saved-test]
+            (cond-> saved-test
+              (and (k saved-test) (not (every? usable-fixture-id? (fixture-ids saved-test))))
+              (assoc k false)))
+          answered)))
 
 (defmethod mi/can-create? ::saved-test
   [model instance]

@@ -1,20 +1,27 @@
+import { useField } from "formik";
 import { t } from "ttag";
 
 import { FormRadioGroup } from "metabase/forms";
 import { useSelector } from "metabase/redux";
 import { getApplicationName } from "metabase/selectors/whitelabel";
 import { Radio, Stack } from "metabase/ui";
+import type { RemoteSyncType } from "metabase-types/api";
+
+import { UnpushedChangesAlert } from "../UnpushedChangesAlert";
 
 type SyncTypeRadioGroupProps = {
   label?: string;
   hasNonDefaultWorktrees: boolean;
+  hasUnpushedChanges: boolean;
 };
 
 export function SyncTypeRadioGroup({
   label,
   hasNonDefaultWorktrees,
+  hasUnpushedChanges,
 }: SyncTypeRadioGroupProps) {
   const applicationName = useSelector(getApplicationName);
+  const [{ value: type }] = useField<RemoteSyncType>("type");
 
   return (
     <FormRadioGroup name="type" label={label}>
@@ -33,6 +40,11 @@ export function SyncTypeRadioGroup({
           label={t`Use git-backed version control`}
           description={t`${applicationName} acts as a git client, allowing both pushing and pulling to the git repo.`}
         />
+        {type === "read-only" && hasUnpushedChanges && (
+          <UnpushedChangesAlert>
+            {t`Publishing from git discards them when you save. Push them first to keep them.`}
+          </UnpushedChangesAlert>
+        )}
       </Stack>
     </FormRadioGroup>
   );
