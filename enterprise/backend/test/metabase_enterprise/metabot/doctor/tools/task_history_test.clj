@@ -1,0 +1,186 @@
+(ns metabase-enterprise.metabot.doctor.tools.task-history-test
+  (:require
+   [clojure.string :as str]
+   [clojure.test :refer :all]
+   [java-time.api :as t]
+   [metabase-enterprise.metabot.doctor.tools.task-history :as doctor.task-history]
+   [metabase.channel.core :as channel]
+   [metabase.metabot.tools.core :as tools.core]
+   [metabase.notification.core :as notification]
+   [metabase.notification.send :as notification.send]
+   [metabase.notification.test-util :as notification.tu]
+   [metabase.task-history.core :as task-history]
+   [metabase.test :as mt]
+   [metabase.util :as u]
+   [metabase.util.json :as json]))
+
+(set! *warn-on-reflection* true)
+
+(defn- run-tool [tool args]
+  (mt/with-current-user (mt/user->id :crowberto)
+    (:output (tools.core/handle tool args nil))))
+
+(defn- rows
+  "The rows of a tool `out`put, from its lines of JSON."
+  [out]
+  (for [line (str/split-lines out)
+        :when (str/starts-with? line "{")]
+    (json/decode+kw line)))
+
+(defn- record-send!
+  "Write a row of `task` with `details` the way the notification send does: a success, or the failure `error`."
+  [task details & [error]]
+  (try
+    (task-history/with-task-history {:task task :task_details details}
+      (when error (throw error)))
+    (catch Exception _ nil)))
+
+(defmacro ^:private with-alert-run
+  "Run `body` in a task run of the alert 42 on the question `card-id`."
+  [card-id & body]
+  `(task-history/with-task-run {:run_type :alert :entity_type :card :entity_id ~card-id :notification_id 42}
+     ~@body))
+
+(defn- do-with-toucan-card!
+  "Call `f` with the id of a new question \"Toucan sightings\", and delete the rows that it writes."
+  [f]
+  (mt/with-model-cleanup [:model/TaskHistory :model/TaskRun]
+    (mt/with-temp [:model/Card {card-id :id} {:name "Toucan sightings"}]
+      (f card-id))))
+
+(deftest task-history-rows-test
+  (testing "it gives the count of the matches and each row as JSON, with its run and no stack trace"
+    (do-with-toucan-card!
+     (fn [card-id]
+       (with-alert-run card-id
+         (record-send! "notification-send" {:notification_id 42 :notification_type :notification/card})
+         (record-send! "channel-send" {:notification_id 42 :channel_type :channel/slack}
+                       (ex-info "Slack API error: invalid_auth" {:error-type :slack/invalid-token})))
+       (let [out (run-tool doctor.task-history/task-history-tool {:entity_type "card" :entity_id card-id})]
+         (is (str/starts-with? out "2 rows match. The newest 2 follow, newest first, one JSON object per line:"))
+         (is (=? [{:task         "channel-send"
+                   :status       "failed"
+                   :run_type     "alert"
+                   :entity_type  "card"
+                   :entity_id    card-id
+                   :entity_name  "Toucan sightings"
+                   :notification_id 42
+                   :task_details {:message       "Slack API error: invalid_auth"
+                                  :ex-data       {:error-type "slack/invalid-token"}
+                                  :original-info {:channel_type "channel/slack"}}}
+                  {:task "notification-send" :status "success" :task_details {:notification_id 42}}]
+                 (rows out)))
+         (is (not-any? #(contains? (:task_details %) :stacktrace) (rows out)))
+         (testing "a nil value is left out"
+           (is (not-any? #(contains? % :db_id) (rows out)))))))))
+
+(deftest task-history-filters-test
+  (do-with-toucan-card!
+   (fn [card-id]
+     (with-alert-run card-id
+       (record-send! "notification-send" {:notification_id 42})
+       (record-send! "channel-send" {:notification_id 42} (ex-info "receiver is down" {})))
+     (mt/with-temp [:model/TaskHistory {sync-id :id} {:task       "sync"
+                                                      :status     :success
+                                                      :started_at (t/minus (t/offset-date-time) (t/hours 3))
+                                                      :ended_at   (t/offset-date-time)}]
+       (let [read  (fn [args] (rows (run-tool doctor.task-history/task-history-tool args)))
+             tasks (fn [args] (map :task (read args)))
+             ids   (fn [args] (set (map :id (read args))))]
+         (testing "it narrows to the tasks, the status, the run and the start time"
+           (is (= ["channel-send"] (tasks {:task ["channel-send"] :notification_id 42})))
+           (is (= ["channel-send"] (tasks {:status "failed" :notification_id 42})))
+           (is (= ["channel-send" "notification-send"] (tasks {:run_type "alert" :entity_id card-id})))
+           (is (not (contains? (ids {:hours 1 :task ["sync"] :limit 100}) sync-id)))
+           (is (contains? (ids {:hours 4 :task ["sync"] :limit 100}) sync-id)))
+         (testing "it gives at most `limit` rows, and the count of all matches"
+           (let [out (run-tool doctor.task-history/task-history-tool {:notification_id 42 :limit 1})]
+             (is (str/starts-with? out "2 rows match. The newest 1 follow"))
+             (is (= 1 (count (rows out))))))
+         (testing "a time that it cannot read gives the form to use"
+           (is (= "since is not a time with an offset, such as 2026-12-08T08:00:00Z: yesterday"
+                  (run-tool doctor.task-history/task-history-tool {:since "yesterday"})))))))))
+
+(deftest task-history-no-match-test
+  (testing "when no row matches, it lists the task names"
+    (is (str/starts-with? (run-tool doctor.task-history/task-history-tool {:notification_id Integer/MAX_VALUE})
+                          "No rows match. The task names in the task history: "))))
+
+(deftest task-history-scrubs-secrets-test
+  (testing "task_details do not show the configured SMTP host, credentials and webhook URL and auth info"
+    (mt/with-temporary-setting-values [email-smtp-host     "smtp.example.com"
+                                       email-smtp-username "mailer-user"
+                                       email-smtp-password "hunter2-smtp"
+                                       slack-app-token     "xoxb-1234567890-secret"]
+      (do-with-toucan-card!
+       (fn [card-id]
+         (mt/with-temp [:model/Channel _ {:name    "Heron hook"
+                                          :type    :channel/http
+                                          :details {:url         "https://u:pw@hooks.example.com/T0K3N?key=abc"
+                                                    :auth-method "header"
+                                                    :auth-info   {"Authorization" "Bearer s3cret"}}}]
+           (with-alert-run card-id
+             (record-send! "channel-send" {:channel_type :channel/email}
+                           (ex-info (str "Couldn't connect to host, port: SMTP.example.com, 587; "
+                                         "535 auth failed for mailer-user with hunter2-smtp") {}))
+             (record-send! "channel-send" {:channel_type :channel/slack}
+                           (ex-info "token xoxb-1234567890-secret refused" {}))
+             ;; the task history stores 247 characters and `...`, so it cuts the password after `hunter`
+             (record-send! "notification-send" {:notification_id 42}
+                           (ex-info (str (apply str (repeat 240 "x")) " hunter2-smtp") {}))
+             (record-send! "channel-send" {:channel_type :channel/http}
+                           (ex-info "Invalid webhook URL" {:url  "https://u:pw@hooks.example.com/T0K3N?key=abc"
+                                                           :body "sent Bearer s3cret to hooks.example.com"})))
+           (let [out (run-tool doctor.task-history/notification-task-history-tool {:notification_id 42})]
+             (is (str/includes? out (str "Couldn't connect to host, port: [redacted], 587; 535 auth failed for "
+                                         "[redacted] with [redacted]")))
+             (is (str/includes? out "token [redacted] refused"))
+             (testing "the ex-data is redacted too, and the webhook host stays, as notification_channels shows it"
+               (is (=? {:url "[redacted]" :body "sent [redacted] to hooks.example.com"}
+                       (some (comp :ex-data :task_details) (rows out)))))
+             (testing "the start of a secret at the end of a cut error is replaced"
+               (is (str/includes? out "x [redacted]..."))
+               (is (not (str/includes? out "hunter"))))
+             (doseq [secret ["smtp.example.com" "mailer-user" "hunter2-smtp" "xoxb-1234567890-secret" "T0K3N"
+                             "s3cret" "u:pw"]]
+               (is (not (str/includes? (u/lower-case-en out) (u/lower-case-en secret))) secret)))))))))
+
+(deftest notification-task-history-real-send-test
+  (testing (str "the rows of a real send: a failed channel send, and a message that failed before the send, which has "
+                "a failed-handlers entry and no channel-send row")
+    (notification.tu/with-notification-testing-setup!
+      (mt/with-model-cleanup [:model/TaskHistory :model/TaskRun]
+        (mt/with-temp [:model/Channel {hook-id :id} {:name    "Kestrel hook"
+                                                     :type    :channel/http
+                                                     :details {:url "https://hooks.example.com" :auth-method "none"}}]
+          (notification.tu/with-card-notification
+            [n {:card     {:name "Kestrel sightings"}
+                :handlers [{:channel_type :channel/http :channel_id hook-id}]}]
+            (mt/with-dynamic-fn-redefs [notification.send/should-skip-retry? (constantly true)]
+              (with-redefs [channel/render-notification (constantly [{:message "stub"}])
+                            channel/send!               (fn [& _] (throw (ex-info "receiver is down" {})))]
+                (u/ignore-exceptions (notification/send-notification! n :notification/sync? true))))
+            (with-redefs [channel/render-notification (fn [& _] (throw (ex-info "cannot build the message" {})))]
+              (u/ignore-exceptions (notification/send-notification! n :notification/sync? true)))
+            (mt/with-temp [:model/TaskHistory _ {:task "sync" :status :success :started_at (t/offset-date-time)
+                                                 :ended_at (t/offset-date-time)}]
+              (let [out (run-tool doctor.task-history/notification-task-history-tool {:notification_id (:id n)})
+                    by-run (group-by :run_id (rows out))]
+                (is (str/starts-with? out "3 rows match."))
+                (is (not-any? #{"sync"} (map :task (rows out))))
+                (testing "the run of the failed channel send has the channel-send row and the entry"
+                  (is (some (fn [[_ rs]]
+                              (and (some #(and (= "channel-send" (:task %))
+                                               (= "receiver is down" (-> % :task_details :message)))
+                                         rs)
+                                   (some #(= [{:channel_id hook-id :message "receiver is down"}]
+                                             (map (fn [e] (select-keys e [:channel_id :message]))
+                                                  (-> % :task_details :ex-data :failed-handlers)))
+                                         rs)))
+                            by-run)))
+                (testing "the run of the message that failed before the send has only the entry"
+                  (is (some (fn [[_ rs]]
+                              (and (= ["notification-send"] (map :task rs))
+                                   (= "cannot build the message"
+                                      (-> rs first :task_details :ex-data :failed-handlers first :message))))
+                            by-run)))))))))))
