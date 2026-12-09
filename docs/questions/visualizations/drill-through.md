@@ -7,7 +7,7 @@ summary: Click on charts, column headers, and table cells to filter, zoom in, se
 
 Drill-through lets you explore data in your Metabase by clicking a chart, a column header, or a table cell. Each click opens a menu with options like **Filter by this value**, **See these records**, **Break out by**, and **Zoom in**. Selecting one of these options generates a new query and visualizes the result.
 
-![Drill-through menu](../images/drill-through-menu.png)
+![Drill-through menu](https://cdn.metabase.com/docs/e1b98c011d1643005e280397e85eedb8669005eef98d40643820f1e5a26cf0f8/drill-through-menu.png)
 
 ## How drill-through works
 
@@ -41,7 +41,7 @@ To drill-through a table, click either:
 
 #### Column headers
 
-![Drill-through column header menu](../images/drill-through-column-header-menu.png)
+![Drill-through column header menu](https://cdn.metabase.com/docs/869d7cc79cacdeca4c5dcffeebf37aba46c2771f0b02ae0ece45c9cdde545dc1/drill-through-column-header-menu.png)
 
 | Option                                              | When it appears                                                          |
 | --------------------------------------------------- | ------------------------------------------------------------------------ |

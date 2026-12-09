@@ -511,6 +511,8 @@
 (def SearchContext
   "Map with the various allowed search parameters, used to construct the SQL query."
   [:map {:closed true}
+   ;; Called at results dispatch for every engine attempted, including nested fallbacks.
+   [:on-engine {:optional true} fn?]
    ;; display related
    [:calculate-available-models? {:optional true} :boolean]
    ;;

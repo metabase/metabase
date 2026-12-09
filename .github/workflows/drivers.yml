@@ -1051,9 +1051,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # `host-slot` spreads the jobs of one run over the Redshift clusters: jobs in different slots get different
+        # clusters, and the cluster of a slot moves on by one with every run and attempt (see
+        # `metabase.test.data.redshift/test-run-host`). There are four clusters. Jobs that share a cluster slow each
+        # other down, the OSS Part 2 and EE Part 2 jobs most of all, so those two get a slot to themselves; the pairs
+        # that share a slot are the ones that showed no effect on each other.
         job:
           - name: Redshift Upload Tests
             skip: ${{ github.event_name == 'pull_request' }} # FIXME: temporary to alleviate pressure on redshift instances
+            host-slot: 0
             test-args: >-
               :only-tags [:mb/upload-tests]
               :fail-fast? true
@@ -1066,6 +1072,7 @@ jobs:
           # exactly one of them -- so nothing stops running when a namespace is added.
           - name: Redshift EE (Excluding Upload Tests) Part 1
             skip: false
+            host-slot: 0
             test-args: >-
               :namespace-pattern '"^metabase-enterprise[.].*"'
               :only-tags [:mb/driver-tests]
@@ -1075,6 +1082,7 @@ jobs:
               :partition/index 0
           - name: Redshift EE (Excluding Upload Tests) Part 2
             skip: false
+            host-slot: 1
             test-args: >-
               :namespace-pattern '"^metabase-enterprise[.].*"'
               :only-tags [:mb/driver-tests]
@@ -1084,6 +1092,7 @@ jobs:
               :partition/index 1
           - name: Redshift OSS (Excluding Upload Tests) Part 1
             skip: false
+            host-slot: 2
             test-args: >-
               :namespace-pattern '"^(?:metabase[.]|hooks[.]).*"'
               :only-tags [:mb/driver-tests]
@@ -1093,6 +1102,7 @@ jobs:
               :partition/index 0
           - name: Redshift OSS (Excluding Upload Tests) Part 2
             skip: false
+            host-slot: 3
             test-args: >-
               :namespace-pattern '"^(?:metabase[.]|hooks[.]).*"'
               :only-tags [:mb/driver-tests]
@@ -1102,6 +1112,7 @@ jobs:
               :partition/index 1
           - name: Redshift Transforms Python Tests
             skip: false
+            host-slot: 2
             test-args: >-
               :only-tags [:mb/transforms-python-test]
               :fail-fast? true
@@ -1114,6 +1125,7 @@ jobs:
       MB_REDSHIFT_TEST_DB: testdb
       MB_REDSHIFT_TEST_DB_ROUTING: dev
       MB_REDSHIFT_TEST_HOSTS: ${{ secrets.MB_REDSHIFT_TEST_HOSTS }}
+      MB_REDSHIFT_TEST_HOST_SLOT: ${{ matrix.job.host-slot }}
       MB_REDSHIFT_TEST_PASSWORD: ${{ secrets.MB_REDSHIFT_TEST_PASSWORD }}
     name: ${{ matrix.job.name }}
     steps:

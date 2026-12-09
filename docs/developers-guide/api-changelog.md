@@ -7,6 +7,15 @@ summary: Breaking changes to the Metabase API, listed by release.
 
 ## Metabase 0.67.0
 
+- The git integration settings are renamed from `remote-sync-*` to `git-sync-*`, for example `remote-sync-url` to
+  `git-sync-url`; `remote-sync-git-timeout-seconds` becomes `git-sync-timeout-seconds`. `GET /api/setting`,
+  `GET /api/session/properties` and the other endpoints that return settings return them under the new names.
+  The old names still work as input: in the request bodies of `PUT /api/ee/remote-sync/settings` and
+  `POST /api/ee/remote-sync/test-connection`, in `PUT /api/setting`, `GET /api/setting/:key` and
+  `PUT /api/setting/:key`, in `config.yml`, and as env vars such as `MB_REMOTE_SYNC_URL`. Where a request or a
+  `config.yml` gives both names of a setting, the new name wins. `/api/setting` and `config.yml` now accept the old
+  name of every setting renamed with `:deprecated-name`, not only these.
+
 - `PUT /api/table/:id`, `PUT /api/table`, and `POST /api/data-studio/table/edit` no longer accept `authoritative` for
   `data_authority`, and return `400 Bad Request` for it. A migration changes the existing `authoritative` tables:
   uploaded tables become `ingested`, and other tables become `unconfigured`. Responses no longer contain

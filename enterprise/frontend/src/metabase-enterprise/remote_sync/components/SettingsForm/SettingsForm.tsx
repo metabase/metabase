@@ -107,7 +107,7 @@ type SettingsFormProps = {
 
 export function SettingsForm(props: SettingsFormProps) {
   const isTenantsEnabled = useSetting("use-tenants");
-  const isEnabled = useSetting("remote-sync-enabled");
+  const isEnabled = useSetting("git-sync-enabled");
   const {
     data: settingsDetails,
     error: settingsDetailsError,
@@ -352,7 +352,7 @@ function PageFormBody({
   hasUnpushedChanges,
 }: PageFormBodyProps) {
   const { values } = useFormikContext<SettingsFormValues>();
-  const autoImportRate = useSetting("remote-sync-auto-import-rate");
+  const autoImportRate = useSetting("git-sync-auto-import-rate");
 
   return (
     <Form>
@@ -534,7 +534,7 @@ type ActionsSectionProps = {
 };
 
 function ActionsSection({ hasNonDefaultWorktrees }: ActionsSectionProps) {
-  const isEnabled = useSetting("remote-sync-enabled");
+  const isEnabled = useSetting("git-sync-enabled");
   const isReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
 
   if (!isEnabled) {
@@ -591,7 +591,7 @@ type FormFooterProps = {
 
 function FormFooter({ onCancel }: FormFooterProps) {
   const { values, dirty } = useFormikContext<SettingsFormValues>();
-  const isEnabled = useSetting("remote-sync-enabled");
+  const isEnabled = useSetting("git-sync-enabled");
 
   return (
     <>

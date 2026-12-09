@@ -28,7 +28,7 @@ Upload a custom icon. SVG or PNG with a transparent background gives the cleanes
 
 ## Show Metabot illustrations
 
-![Metabot illustrations](./images/metabot-illustrations.png)
+![Metabot illustrations](https://cdn.metabase.com/docs/705a20735dd798c99a396168fc221b49645d7ba8bb0894af57d15e7667f6763a/metabot-illustrations.png)
 
 This toggle controls whether the default decorative illustrations show in the Metabot chat sidebar.
 

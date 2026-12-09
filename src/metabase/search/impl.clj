@@ -583,6 +583,13 @@
              item))
          search-results)))
 
+(defn paginate-results
+  "Select the requested page from the ranked search results."
+  [search-ctx ranked]
+  (cond->> ranked
+    (some? (:offset-int search-ctx)) (drop (:offset-int search-ctx))
+    (some? (:limit-int search-ctx)) (take (:limit-int search-ctx))))
+
 (defn search-results
   "Paginate `ranked` per `search-ctx`, hydrate and serialize that page, and wrap it in the search
   API response shape. `ranked` is any ranked seq of normalized index records — the output of
@@ -598,9 +605,7 @@
   ;; performance — the ranked set is already capped by `max-filtered-results` — but doing the
   ;; slice here lets downstream steps amortize their batch hydrations over ~limit rows instead
   ;; of the full cap.
-  (let [paginated-results (cond->> ranked
-                            (some? (:offset-int search-ctx)) (drop (:offset-int search-ctx))
-                            (some? (:limit-int search-ctx)) (take (:limit-int search-ctx))
+  (let [paginated-results (cond->> (paginate-results search-ctx ranked)
                             true hydrate-dashboards
                             true hydrate-user-metadata
                             (:include-metadata? search-ctx) (add-metadata)

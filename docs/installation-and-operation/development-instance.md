@@ -30,7 +30,7 @@ While it's true that you can use your production token to test multiple Metabase
 
 The UI for development instances, including the UI for all its exports and notifications, is watermarked.
 
-![Watermark banner](./images/watermark-banner.png)
+![Watermark banner](https://cdn.metabase.com/docs/21aeeb14869feb3ecadaa99f5e1e631e48dc38b756655d3d45c0c482c8c1b6b2/watermark-banner.png)
 
 ## Creating a development instance
 
@@ -41,7 +41,7 @@ If you're on a Pro or Enterprise plan, you can purchase a development instance o
 3. Click **+ New instance**.
 4. Select **Development instance**.
 
-![Create development instance](./images/create-development-instance.png)
+![Create development instance](https://cdn.metabase.com/docs/7ac53f37f25b06de552252dde555b673d3e3938c8a01510160e3b4c0a12e9086/create-development-instance.png)
 
 You can choose a Cloud instance or get a token for a self-hosted development instance.
 
