@@ -3,15 +3,16 @@
    [clojure.set :as set]
    [clojure.test :refer :all]
    [metabase.app-db.core :as mdb]
+   [metabase.app-db.query :as mdb.query]
    [metabase.serialization.core :as serialization]
    [metabase.sync.db :as sync.db]
-   [metabase.sync.metadata-sync.pages :as pages]
    [metabase.sync.metadata-sync.tables :as tables]
    [metabase.sync.metadata-sync.wire :as wire]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util.malli.registry :as mr]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2]
+   [toucan2.pipeline :as t2.pipeline]))
 
 (use-fixtures :once (fixtures/initialize :db))
 
@@ -189,17 +190,22 @@
                  :model/Field    _           {:table_id t-1 :name "id" :base_type :type/Integer}
                  :model/Field    _           {:table_id t-2 :name "id" :base_type :type/Integer}
                  :model/Field    _           {:table_id t-3 :name "id" :base_type :type/Integer}]
-    (let [expected (entries db-id)
-          id-lists (atom [])
-          query    (mt/original-fn #'sync.db/described-fields)]
-      (mt/with-dynamic-fn-redefs [sync.db/described-fields (fn [table-ids]
-                                                             (swap! id-lists conj table-ids)
-                                                             (query table-ids))]
-        (with-redefs [pages/query-batch-size 2]
+    (let [expected   (entries db-id)
+          statements (atom [])
+          execute    t2.pipeline/*transduce-execute*]
+      (binding [t2.pipeline/*transduce-execute* (fn [rf query-type model query]
+                                                  (swap! statements conj query)
+                                                  (execute rf query-type model query))]
+        (with-redefs [mdb.query/select-partition-size 2]
           (testing "the entries are the same as with one query for all Tables"
             (is (= expected (entries db-id))))
           (testing "the Fields are read once per batch, with no more Table ids than the batch size"
-            (is (= [1 2] (sort (map count @id-lists))))))))))
+            (is (= [1 2]
+                   (->> @statements
+                        (keep #(re-find #"(?i)from [\"`]?metabase_field[\"`]? .*table_id[\"`]? in \(([^)]*)\)"
+                                        (str (first %))))
+                        (map #(count (re-seq #"[^,\s]+" (second %))))
+                        sort)))))))))
 
 (deftest row-count-is-not-in-the-entry-test
   (mt/with-temp [:model/Database {db-id :id}  {}
@@ -370,3 +376,21 @@
       (testing "and a different column gives a different hash"
         (t2/update! :model/Table :id t-2 {:description "Other"})
         (is (not= (hash-of db-1) (hash-of db-2)))))))
+
+(deftest the-order-of-the-field-rows-does-not-change-the-entry-test
+  (mt/with-temp [:model/Database {db-id :id} {}
+                 :model/Table    {t :id}     {:db_id db-id :schema "public" :name "events"}
+                 :model/Field    {a :id}     {:table_id t :name "a" :base_type :type/Dictionary :database_position 0}
+                 :model/Field    {b :id}     {:table_id t :name "b" :base_type :type/Dictionary :database_position 1}
+                 :model/Field    _           {:table_id t :name "id" :base_type :type/Integer :parent_id a
+                                              :database_position 0}
+                 :model/Field    _           {:table_id t :name "id" :base_type :type/Integer :parent_id b
+                                              :database_position 0}]
+    (let [table (first (tables/selection db-id nil))
+          read  (mt/original-fn #'sync.db/described-fields)
+          entry #(first (tables/entries [table]))]
+      (testing "nested Fields with one name and position under two parents have a fixed order"
+        (is (= [["a"] ["b"] ["a" "id"] ["b" "id"]] (map :path (:fields (entry)))))
+        (is (= (tables/entry-hash (entry))
+               (mt/with-dynamic-fn-redefs [sync.db/described-fields (comp reverse read)]
+                 (tables/entry-hash (entry)))))))))

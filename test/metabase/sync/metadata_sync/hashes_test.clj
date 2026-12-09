@@ -13,6 +13,7 @@
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
    [metabase.util.json :as json]
+   [metabase.warehouse-schema.models.field-values :as field-values]
    [toucan2.core :as t2]
    [toucan2.pipeline :as t2.pipeline]))
 
@@ -164,6 +165,18 @@
                  :tables_token (token-of orders)}
                 (t2/select-one :model/MetadataSyncHashCache :table_id orders)))))))
 
+(deftest a-table-deleted-while-hashing-takes-no-other-tables-hash-test
+  (mt/with-temp [:model/Database {db-id :id}  {}
+                 :model/Table    {orders :id} {:db_id db-id :name "orders"}
+                 :model/Field    _            {:table_id orders :name "id" :base_type :type/Integer}
+                 :model/Table    {people :id} {:db_id db-id :name "people"}
+                 :model/Field    _            {:table_id people :name "name" :base_type :type/Text}]
+    (let [selected (tables/selection db-id nil)
+          expected (expected-hash db-id "people")]
+      (t2/delete! :model/Table :id orders)
+      (testing "a Table deleted after it was selected gets no hash, and the next Table gets its own"
+        (is (= {people expected} (hashes/table-hashes! selected)))))))
+
 (def ^:private stale-hash (apply str (repeat 64 "0")))
 
 (defn- make-stored-hash-stale! [table-id]
@@ -278,6 +291,20 @@
         (t2/update! :model/Table :id orders {:estimated_row_count 11})
         (is (not= before (stats-token-of orders)))))))
 
+(deftest stats-token-stays-when-field-values-are-only-read-test
+  (mt/with-temp [:model/Database    {db-id :id}  {}
+                 :model/Table       {orders :id} {:db_id db-id :name "orders"}
+                 :model/Field       {status :id} {:table_id orders :name "status" :base_type :type/Text
+                                                  :has_field_values :list}
+                 :model/FieldValues {values :id} {:field_id status :type :full :values ["open" "closed"]}]
+    ;; stamped earlier: a test runs in one transaction, where the app DB's now does not move
+    (t2/update! (t2/table-name :model/FieldValues) :id values {:updated_at #t "2020-01-01T00:00:00Z"})
+    (let [before (stats-token-of orders)]
+      (testing "a read of field values, which stamps when they were last used, does not move the stats token"
+        (field-values/touch-field-values! {:id values})
+        (is (some? (t2/select-one-fn :last_used_at :model/FieldValues :id values)))
+        (is (= before (stats-token-of orders)))))))
+
 (deftest stats-token-moves-with-the-field-values-test
   (mt/with-temp [:model/Database    {db-id :id}  {}
                  :model/Table       {orders :id} {:db_id db-id :name "orders"}
@@ -323,15 +350,38 @@
     (let [tables (tables/selection db-id nil)
           _      (hashes/table-hashes! tables)
           result (hashes/table-stats-hashes! tables)]
-      (testing "each Table with stats gets the hash of its entry and its size; a Table with no stats gets none"
-        (is (= {orders (expected-stats db-id "orders")} result)))
+      (testing "each Table gets the hash of its entry and its size, an empty entry for a Table with no stats"
+        (is (= {orders (expected-stats db-id "orders")
+                people (expected-stats db-id "people")} result)))
       (testing "each stats hash is stored with its token, on the Table's hash row"
         (is (=? {:stats_hash  (get-in result [orders :hash])
                  :stats_token (stats-token-of orders)
                  :stats_size  pos-int?}
                 (t2/select-one :model/MetadataSyncHashCache :table_id orders)))
-        (is (=? {:stats_hash nil :stats_token (stats-token-of people) :stats_size nil}
+        (is (=? {:stats_hash  (get-in result [people :hash]) :stats_token (stats-token-of people) :stats_size pos-int?}
                 (t2/select-one :model/MetadataSyncHashCache :table_id people)))))))
+
+(deftest stats-are-built-in-batches-of-bounded-field-values-test
+  (mt/with-temp [:model/Database {db-id :id} {}]
+    (doseq [table-name ["a" "b" "c" "d"]]
+      (let [table-id (t2/insert-returning-pk! :model/Table {:db_id db-id :name table-name :active true})]
+        (doseq [field-name ["x" "y"]]
+          (let [field-id (t2/insert-returning-pk! :model/Field {:table_id table-id :name field-name
+                                                                :base_type :type/Text :database_type "TEXT"
+                                                                :has_field_values :list})]
+            (t2/insert! :model/FieldValues {:field_id field-id :type :full :values ["1" "2"]})))))
+    (t2/insert! :model/Table {:db_id db-id :name "e" :active true})
+    (let [tables  (tables/selection db-id nil)
+          batches (atom [])
+          build   (mt/original-fn #'stats/table-stats)]
+      (hashes/table-hashes! tables)
+      (with-redefs [hashes/max-batch-field-values 5]
+        (mt/with-dynamic-fn-redefs [stats/table-stats (fn [batch]
+                                                        (swap! batches conj (mapv :name batch))
+                                                        (build batch))]
+          (testing "the stats of a batch hold no more :full FieldValues rows than the limit"
+            (is (= 5 (count (hashes/table-stats-hashes! tables))))
+            (is (= [["a" "b"] ["c" "d" "e"]] @batches))))))))
 
 (defn- reads-field-values-rows?
   "Whether the statement `{:model :query}` reads FieldValues rows, and not only a count or a time of them."

@@ -53,8 +53,8 @@
                  :model/Field       {gone :id}    {:table_id orders :name "gone" :base_type :type/Text :active false}
                  :model/FieldValues _             {:field_id retired :type :full :values ["a"]}
                  :model/FieldValues _             {:field_id gone :type :full :values ["b"]}]
-    (testing "the values of a Field that is not described are left out, and a Table with no stats has no entry"
-      (is (= {} (stats/table-stats (tables db-id)))))))
+    (testing "the values of a Field that is not described are left out, and a Table with no stats has an empty entry"
+      (is (= {orders {:field_values []}} (stats/table-stats (tables db-id)))))))
 
 (deftest values-of-fields-that-may-have-none-are-not-sent-test
   (mt/with-temp [:model/Database    {db-id :id}  {}

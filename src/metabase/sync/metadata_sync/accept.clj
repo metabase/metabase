@@ -298,10 +298,29 @@
 (def ^:private none
   {:values_dropped 0 :tables_skipped 0 :left_out 0})
 
+(defn- entry-key
+  "The `[schema name]` key of the entry `entry`, or nil when it has none that can be read."
+  [entry]
+  (when (and (map? entry)
+             (string? (:name entry))
+             (or (nil? (:schema entry)) (string? (:schema entry))))
+    [(:schema entry) (:name entry)]))
+
+(defn- with-skipped
+  "`batch` with `:skipped`, the keys of the `left-out` entries, so that the merge neither retires their Tables nor
+  clears what they hold. When one of them has no key that can be read, the batch covers nothing instead, and the merge
+  retires and clears nothing."
+  [batch left-out]
+  (let [left-out-keys (map entry-key left-out)]
+    (if (some nil? left-out-keys)
+      (assoc batch :covers [] :skipped #{})
+      (assoc batch :skipped (set left-out-keys)))))
+
 (defn- accepted-batch
   "`[batch counts]`: the batch as this Metabase applies it to the Database with `database-id`, without the entries,
   values and links it does not take or cannot read, and counts of what it left out; or nil for a batch of a type it
-  does not know, or one it cannot read."
+  does not know, or one it cannot read. A tables, links or stats batch gets the keys of the entries it left out
+  (see [[with-skipped]])."
   [database-id {batch-type :type :as batch}]
   (case batch-type
     "database" (when (mr/validate ::wire/database-batch batch)
@@ -309,18 +328,26 @@
                    [batch (assoc none :values_dropped dropped)]))
     "tables"   (when (mr/validate ::entries-batch batch)
                  (let [[readable unreadable] ((juxt filter remove) table-entry? (:tables batch))
-                       accepted              (mapv #(accepted-table database-id %) readable)]
-                   [(assoc batch :tables (into [] (comp (keep identity) (map first)) accepted))
+                       accepted              (mapv #(accepted-table database-id %) readable)
+                       not-taken             (keep (fn [[entry taken]] (when-not taken entry))
+                                                   (map vector readable accepted))]
+                   [(-> batch
+                        (assoc :tables (into [] (comp (keep identity) (map first)) accepted))
+                        (with-skipped (concat unreadable not-taken)))
                     (assoc none
                            :values_dropped (transduce (keep second) + 0 accepted)
                            :tables_skipped (+ (count unreadable) (count (remove some? accepted)))
                            :left_out       (transduce (keep #(get % 2)) + 0 accepted))]))
     "links"    (when (mr/validate ::entries-batch batch)
                  (let [[entries left-out] (accepted-links (:tables batch))]
-                   [(assoc batch :tables entries) (assoc none :left_out left-out)]))
+                   [(-> batch
+                        (assoc :tables entries)
+                        (with-skipped (remove #(mr/validate ::links-entry %) (:tables batch))))
+                    (assoc none :left_out left-out)]))
     "stats"    (when (mr/validate ::entries-batch batch)
                  (let [[readable unreadable] ((juxt filter remove) #(mr/validate ::wire/stats-table %) (:tables batch))]
-                   [(assoc batch :tables (vec readable)) (assoc none :left_out (count unreadable))]))
+                   [(-> batch (assoc :tables (vec readable)) (with-skipped unreadable))
+                    (assoc none :left_out (count unreadable))]))
     nil))
 
 (defn accepted-response

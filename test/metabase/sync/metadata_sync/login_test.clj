@@ -40,6 +40,10 @@
     (testing "a query that lists no privileges leaves every Table unknown"
       (with-privileges! [] #(login/read-values! db-id))
       (is (= {"orders" nil "people" nil "secret" nil "half" nil} (writability db-id))))
+    (testing "or as it was: an empty list says nothing about the login, and sync does not trust one either"
+      (t2/update! :model/Table {:db_id db-id :name "people"} {:is_writable true})
+      (with-privileges! [] #(login/read-values! db-id))
+      (is (= {"orders" nil "people" true "secret" nil "half" nil} (writability db-id))))
     (testing (str "a Table is writable with insert, update and delete; a Table the query does not list, or lists "
                   "only for a role, is not")
       (with-privileges! [(privilege "orders" :insert true :update true :delete true)
@@ -70,7 +74,7 @@
                  :model/Table    {orders :id} {:db_id db-id :schema "PUBLIC" :name "orders"}]
     ;; stamped earlier: a test runs in one transaction, where the app DB's now does not move
     (t2/update! (t2/table-name :model/Table) {:id orders} {:updated_at #t "2020-01-01T00:00:00Z"})
-    (merge/store-hashes! :tables_hash [[orders "a-hash"]])
+    (merge/store-hashes! :tables_hash [[orders "a-hash"]] {})
     (let [token-before (t2/select-one-fn :tables_token :model/MetadataSyncMergedHash :table_id orders)]
       (with-privileges! [(privilege "orders" :insert true :update true :delete true)]
         #(login/read-values! db-id))

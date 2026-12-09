@@ -9,6 +9,7 @@
    [buddy.core.hash :as buddy-hash]
    [metabase.util :as u]
    [metabase.util.json :as json]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]))
 
 (mr/def ::key
@@ -20,16 +21,22 @@
   [:re #"^[0-9a-f]{64}$"])
 
 (mr/def ::range
-  "A range of Table keys: `:from` inclusive, `:to` exclusive, and nil for an open end."
-  [:map {:closed true}
+  "A range of Table keys: `:from` inclusive, `:to` exclusive, and nil for an open end. Open, as the maps of the wire
+  are: a key that only a newer version sends is ignored."
+  [:map
    [:from [:maybe ::key]]
    [:to   [:maybe ::key]]])
 
 (mr/def ::block
-  "One of a receiver's blocks: the key it starts at and the hash of its entries."
-  [:map {:closed true}
+  "One of a receiver's blocks: the key it starts at and the hash of its entries. Open, as the maps of the wire are."
+  [:map
    [:start ::key]
    [:hash  :string]])
+
+(mr/def ::entry
+  "A Table in the order of its Database's Tables: its key, the hash of its entry, and its number of Fields. On a
+  receiver the hash can be empty: it has none for the Table."
+  [:tuple ::key :string nat-int?])
 
 (def max-block-tables
   "The most Tables in one block."
@@ -75,10 +82,10 @@
   [a b]
   (compare a b))
 
-(defn block-hash
+(mu/defn block-hash :- ::hash
   "The hash of the `[key hash]` `entries` of a block, in their order, as lowercase hex. The entries are encoded as JSON
   arrays, so the boundaries between names are part of the input and a nil schema differs from an empty one."
-  [entries]
+  [entries :- [:sequential [:tuple ::key :string]]]
   (-> (mapv (fn [[[table-schema table-name] table-hash]] [table-schema table-name table-hash]) entries)
       json/encode
       buddy-hash/sha256
@@ -99,14 +106,18 @@
              {:blocks [] :current [] :fields 0}
              entries))))
 
-(defn receiver-blocks
+(mu/defn receiver-blocks :- [:sequential ::block]
   "The blocks a receiver sends for the Tables whose metadata it has from the sender, from their
   `[key hash field-count]` `entries` sorted with [[key-compare]]: each block is `{:start key :hash block-hash}`. A
   block holds at most `:max-tables` Tables and `:max-fields` Fields, [[max-block-tables]] and [[max-block-fields]] by
   default. A Table is never split, so a Table wider than the Field limit is a block by itself."
-  ([entries]
+  ([entries :- [:sequential ::entry]]
    (receiver-blocks entries {}))
-  ([entries {:keys [max-tables max-fields] :or {max-tables max-block-tables max-fields max-block-fields}}]
+  ([entries :- [:sequential ::entry]
+    {:keys [max-tables max-fields] :or {max-tables max-block-tables max-fields max-block-fields}}
+    :- [:map
+        [:max-tables {:optional true} pos-int?]
+        [:max-fields {:optional true} pos-int?]]]
    (mapv (fn [block]
            {:start (ffirst block)
             :hash  (block-hash (map (juxt first second) block))})
@@ -127,9 +138,10 @@
                            :hash start-hash})
                         blocks)))))
 
-(defn covered?
+(mu/defn covered? :- :boolean
   "Whether the Table key `k` is inside one of the ranges `covered`."
-  [covered k]
+  [covered :- [:sequential ::range]
+   k       :- ::key]
   (boolean
    (some (fn [{:keys [from to]}]
            (and (or (nil? from) (not (neg? (key-compare k from))))
@@ -176,7 +188,10 @@
                                                     (inc sent)
                                                     more)))))
 
-(defn changes
+(mu/defn changes :- [:map
+                     [:tables  [:sequential ::key]]
+                     [:covered [:sequential ::range]]
+                     [:more    :boolean]]
   "Which of the sender's Tables to send, given the sender's `[key hash field-count]` `entries` sorted with
   [[key-compare]] and the receiver's `:blocks`. `:field-limit` defaults to [[response-field-limit]]. `:min-tables`, 2
   by default, is the fewest Tables of the first differing range of an answer that it sends before it stops at the
@@ -186,11 +201,23 @@
   Table of the range, whole, until the answer passes the soft limit. Returns `{:tables keys :covered ranges :more
   boolean}`: `:covered` are the ranges the receiver has in full after the answer, and `:more` says that something
   that differs was not sent."
-  [entries {:keys [blocks field-limit min-tables] :or {field-limit response-field-limit min-tables 2}}]
+  [entries :- [:sequential ::entry]
+   {:keys [blocks field-limit min-tables] :or {field-limit response-field-limit min-tables 2}}
+   :- [:map
+       [:blocks      {:optional true} [:maybe [:sequential ::block]]]
+       [:field-limit {:optional true} pos-int?]
+       [:min-tables  {:optional true} pos-int?]]]
   (let [block-ranges (ranges blocks)]
     (-> (reduce (fn [acc [block-range in-range]]
-                  (if (= (:hash block-range) (block-hash (map (juxt first second) in-range)))
+                  (cond
+                    ;; a full answer has `:more`, and no later range can change it
+                    (:more acc)
+                    (reduced acc)
+
+                    (= (:hash block-range) (block-hash (map (juxt first second) in-range)))
                     acc
+
+                    :else
                     (send-range acc block-range in-range field-limit min-tables)))
                 {:tables [] :covered [] :more false :fields 0}
                 (map vector block-ranges (split-by-ranges entries block-ranges)))

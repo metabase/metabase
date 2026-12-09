@@ -2,7 +2,7 @@
   "The receiver's side of a copy: the request to send to the other Metabase, and how its answer is applied.
 
   A copy is a loop that something outside Metabase runs, since no Metabase calls another: build a request with
-  [[request]], send it to the other Metabase's `POST /api/warehouse/metadata/changes`, and give the answer to
+  [[request!]], send it to the other Metabase's `POST /api/warehouse/metadata/changes`, and give the answer to
   [[apply-response!]], again while its result has `more`. The receiver's stored hashes of what it merged are the only
   state: each request is built from them, so a copy that was cut short goes on from what was applied, and an answer
   applied again writes nothing.
@@ -16,6 +16,7 @@
   Answers hold warehouse metadata, and field values are rows of the customer's tables, so nothing here logs them."
   (:require
    [clojure.string :as str]
+   [medley.core :as m]
    [metabase.driver.sync :as driver.s]
    [metabase.driver.util :as driver.u]
    [metabase.lib.schema.id :as lib.schema.id]
@@ -27,6 +28,7 @@
    [metabase.sync.metadata-sync.merge-links :as merge-links]
    [metabase.sync.metadata-sync.merge-stats :as merge-stats]
    [metabase.sync.metadata-sync.pages :as pages]
+   [metabase.sync.metadata-sync.tables :as tables]
    [metabase.sync.metadata-sync.wire :as wire]
    [metabase.sync.util :as sync-util]
    [metabase.util :as u]
@@ -67,14 +69,20 @@
       (not (str/blank? inclusion)) {:type "inclusion" :patterns inclusion}
       (not (str/blank? exclusion)) {:type "exclusion" :patterns exclusion})))
 
+(def ^:private no-hash
+  "The hash in a block of a Table that is in it with no stored hash of the block's kind: one that only the receiver
+  has, or one that a write that was not a merge's changed. No entry has it, so the sender sends the Table's block, and
+  the merge makes the Table equal to the sender's, or retires it."
+  "")
+
 (defn- kind-blocks
-  "The blocks of the merged `tables` that have a hash in `hash-column`, each weighing `weight` of the Table."
-  [tables hash-column weight]
+  "The blocks of a kind for `tables`: each Table that `in-blocks?` takes is in a block, with its hash in
+  `hash-column`, or [[no-hash]] when it has none, and weighs `weight` of the Table."
+  [tables hash-column weight in-blocks?]
   (blocks/receiver-blocks
    (->> tables
-        (keep (fn [table]
-                (when-let [table-hash (get table hash-column)]
-                  [(pages/table-key table) table-hash (weight table)])))
+        (filter in-blocks?)
+        (map (fn [table] [(pages/table-key table) (or (get table hash-column) no-hash) (weight table)]))
         (sort-by first blocks/key-compare)
         vec)))
 
@@ -88,8 +96,9 @@
   "`tables`, rows of [[sync.db/active-merged-tables]], each without the hashes of what changed since the last merge
   into it by a write that was not a merge's: an admin's edit, or the receiver's own sync, for example. When the app DB
   rows of the Table, its Fields or their settings changed, it loses every hash; when only its row count or field
-  values changed, its stats hash. Those stored hashes are deleted too, so the sender sends the Table again, and the
-  merges make it equal to the sender's."
+  values changed, its stats hash. Those stored hashes are cleared too, in one transaction, so the sender sends the
+  Table again, and the merges make it equal to the sender's. The cleared rows take the current tokens, so a merge
+  can tell a write made after this request from one made before it."
   [tables]
   (let [hashed        (filterv (some-fn :tables_hash :links_hash :stats_hash) tables)
         table-ids     (mapv :id hashed)
@@ -100,15 +109,21 @@
                             (comp (remove (comp changed :id)) (filter :stats_hash) (filter stats-moved?))
                             hashed)
         stats-ids     (into #{} (map :id) stats-changed)
-        forgotten     (into changed stats-ids)]
-    (doseq [batch (partition-all pages/query-batch-size forgotten)]
-      (sync.db/delete-merged-hash-rows! (vec batch)))
-    (doseq [batch (partition-all pages/query-batch-size stats-changed)]
-      (sync.db/insert-merged-hash-rows!
-       (mapv (fn [table]
-               (-> (select-keys table [:tables_hash :links_hash :tables_token :stats_token])
-                   (assoc :table_id (:id table) :stats_hash nil)))
-             batch)))
+        forgotten     (filterv (comp (some-fn changed stats-ids) :id) hashed)]
+    (t2/with-transaction [_conn]
+      (doseq [batch (partition-all pages/query-batch-size forgotten)]
+        (let [batch  (vec batch)
+              tokens (merge/tokens-before (mapv :id batch))]
+          (sync.db/delete-merged-hash-rows! (mapv :id batch))
+          (sync.db/insert-merged-hash-rows!
+           (mapv (fn [{table-id :id :as table}]
+                   (merge {:table_id   table-id
+                           :tables_hash (when-not (changed table-id) (:tables_hash table))
+                           :links_hash  (when-not (changed table-id) (:links_hash table))
+                           :stats_hash  nil
+                           :field_count (:field_count table)}
+                          (tokens table-id)))
+                 batch)))))
     (for [{table-id :id :as table} tables]
       (cond
         (changed table-id)   (assoc table :tables_hash nil :links_hash nil :stats_hash nil)
@@ -117,17 +132,20 @@
 
 (defn- known!
   "What the receiver has of the Database `database`: the blocks of each kind of its active Tables, from their stored
-  merged hashes, and the hash of its database values. A Table weighs its described Fields in a tables block, and one
-  in a links or stats block, as the sender counts them."
+  merged hashes, and the hash of its database values. A Table weighs its Fields in a tables block, and one in a links
+  or stats block, as the sender counts them: a merged Table the sender's count of its Fields, stored when it was
+  merged, and another Table its described Fields."
   [{database-id :id :as database}]
   (let [tables       (forget-changed! (sync.db/active-merged-tables database-id))
         field-counts (u/index-by :table_id :field_count (sync.db/described-field-counts database-id))]
-    {:tables   (kind-blocks tables :tables_hash #(field-counts (:id %) 0))
-     :links    (kind-blocks tables :links_hash (constantly 1))
-     :stats    (kind-blocks tables :stats_hash (constantly 1))
+    ;; every Table a sender can send is in the tables blocks, and every merged one in the links and stats blocks,
+    ;; for which the sender sends an entry of each kind
+    {:tables   (kind-blocks tables :tables_hash #(or (:field_count %) (field-counts (:id %) 0)) tables/sendable?)
+     :links    (kind-blocks tables :links_hash (constantly 1) :tables_hash)
+     :stats    (kind-blocks tables :stats_hash (constantly 1) :tables_hash)
      :database (wire/database-hash (wire/database-values database))}))
 
-(mu/defn request :- ::wire/request
+(mu/defn request! :- ::wire/request
   "The request to send to the other Metabase for the metadata of the Database with `database-id`. It names the Database
   by name and engine, and by its id here, which the answer repeats, with its schema filters, and what the receiver has
   of it. First it deletes the stored hashes of what a write that was not a merge's changed since the last merge (see
@@ -239,11 +257,17 @@
          (apply str (for [frame (take logged-frames (.getStackTrace ^Throwable (last causes)))]
                       (str "\n  at " frame))))))
 
+(defn- read-only-refusal
+  "The cause of `e` that says this Metabase is in read-only mode, or nil."
+  [e]
+  (m/find-first #(= 403 (:status-code (ex-data %))) (u/full-exception-chain e)))
+
 (defn- apply-batches!
   "Apply the `batches` of an answer to the Database `database` in one transaction, and return the summed counts. A
   write that fails rolls back the whole answer, and is refused with a code of its own and a message with none of the
-  answer's values; the cause stays on the exception. The failure is logged as [[failure-description]] gives it. With
-  `last?`, the Database counts as synced in the same transaction."
+  answer's values; the cause stays on the exception. The failure is logged as [[failure-description]] gives it. A
+  write that read-only mode refuses keeps its own 403. With `last?`, the Database counts as synced in the same
+  transaction."
   [database batches last?]
   (try
     (t2/with-transaction [_conn]
@@ -251,6 +275,8 @@
         (when last?
           (sync-util/set-initial-database-sync-complete! database))))
     (catch Exception e
+      (when-let [refusal (read-only-refusal e)]
+        (throw refusal))
       (log/errorf "An answer for Database %d could not be applied: %s" (:id database) (failure-description e))
       (throw (ex-info (tru "The answer of the other Metabase could not be applied, and nothing of it was written.")
                       {:status-code 422 :error-code "metadata-sync-apply-failed"}
@@ -263,7 +289,7 @@
    [:counts   ::counts]])
 
 (mu/defn apply-response! :- ::result
-  "Apply the other Metabase's `response` to a [[request]] for the Database with `database-id`, and return whether
+  "Apply the other Metabase's `response` to a [[request!]] for the Database with `database-id`, and return whether
   there is more to ask for (`:more`), whether the answer changed what the next request is built from (`:progress`),
   and counts of what it did. A caller asks again while `:more`; when `:more` is true and `:progress` false, the next
   answer would be the same, and the caller stops with an error. An answer applied again writes nothing, so it has no

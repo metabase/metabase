@@ -26,17 +26,12 @@
    [toucan2.pipeline :as t2.pipeline])
   (:import
    (clojure.lang ExceptionInfo)
-   (java.lang.management ManagementFactory MemoryPoolMXBean MemoryType)
    (java.text Normalizer Normalizer$Form)
    (java.util Random)))
 
 (set! *warn-on-reflection* true)
 
 (use-fixtures :once (fixtures/initialize :db))
-
-(def last-results
-  "The numbers of the last run of each case, by case name, to read in the REPL."
-  (atom {}))
 
 ;;; ------------------------------------------------ Fixture ------------------------------------------------
 
@@ -223,8 +218,9 @@
     specs))
 
 (defn horror-specs
-  "The hard shapes, scaled by `n`: one schema with `(* 30 n)` Tables of one to three Fields and `n` of none; three
-  Tables of `wide` Fields and one of `widest`; Tables and Fields with the longest names the app DB allows; Tables that
+  "The hard shapes, scaled by `n`: one schema with `(* 30 n)` Tables of one to three Fields, `n` of none, and `n` with
+  an FK to the first; three Tables of `wide` Fields and one of `widest`; Tables and Fields with the longest names a
+  sender sends, and, where the app DB holds it, a Table with a longer name, which it does not send; Tables that
   differ only by case; a nil and an empty schema (the app DB's unique index takes them as one, so not with one
   name); a FieldValues row near the size limit; and names that a
   database collation and Clojure sort differently."
@@ -242,12 +238,18 @@
     (vec (concat
           (for [i (range (* 30 n))] (small "many" (format "t%06d" i) (inc (mod i 3))))
           (for [i (range n)] (small "many" (format "empty_%06d" i) 0))
+          (for [i (range n)]
+            {:schema "many" :name (format "fk_%06d" i)
+             :fields [{:name "id" :type-index 0 :distinct-count 1}
+                      {:name "first_id" :type-index 0 :distinct-count 1 :fk ["many" "t000000"]}]})
           [(wide-one "wide_a" wide) (wide-one "wide_b" wide) (wide-one "wide_c" wide) (wide-one "widest" widest)]
           (for [i (range 5)]
             {:schema (long-of (str "long_schema_" i "_") 254)
-             :name   (long-of (str "long_table_" i "_") (if (= :mysql (mdb/db-type)) 254 256))
+             :name   (long-of (str "long_table_" i "_") 254)
              :fields (vec (for [f (range 3)] {:name (long-of (str "long_field_" f "_") 254) :type-index 1
                                               :distinct-count 1}))})
+          (when-not (= :mysql (mdb/db-type))
+            [(small "long" (long-of "too_long_table_" 256) 1)])
           [(small "case" "Orders" 2) (small "case" "orders" 3) (small "case" "ORDERS" 4)
            {:schema "case" :name "fields"
             :fields [{:name "id" :type-index 0 :distinct-count 1} {:name "ID" :type-index 1 :distinct-count 1}
@@ -263,24 +265,12 @@
 
 ;;; ------------------------------------------------ Measuring ------------------------------------------------
 
-(defn- heap-pools []
-  (filter #(= MemoryType/HEAP (.getType ^MemoryPoolMXBean %)) (ManagementFactory/getMemoryPoolMXBeans)))
-
-(defn- used-heap-mb []
-  (System/gc)
-  (quot (.getUsed (.getHeapMemoryUsage (ManagementFactory/getMemoryMXBean))) 1048576))
-
 (defn- measure
-  "Call `thunk` and return `[result {:ms :heap-before-mb :heap-after-mb :peak-mb}]`. The peak is the sum of the heap
-  pools' peaks, so it is an upper bound."
+  "Call `thunk` and return `[result {:ms milliseconds}]`."
   [thunk]
-  (let [before (used-heap-mb)
-        _      (doseq [^MemoryPoolMXBean pool (heap-pools)] (.resetPeakUsage pool))
-        start  (System/nanoTime)
-        result (thunk)
-        ms     (quot (- (System/nanoTime) start) 1000000)
-        peak   (quot (reduce + (map #(.getUsed (.getPeakUsage ^MemoryPoolMXBean %)) (heap-pools))) 1048576)]
-    [result {:ms ms :heap-before-mb before :heap-after-mb (used-heap-mb) :peak-mb peak}]))
+  (let [start  (System/nanoTime)
+        result (thunk)]
+    [result {:ms (quot (- (System/nanoTime) start) 1000000)}]))
 
 (defn- utf8-bytes [^String s]
   (alength (.getBytes s "UTF-8")))
@@ -306,7 +296,7 @@
 (def ^:private empty-tally
   {:statements 0 :writes 0 :max-params 0 :max-params-sql nil :max-sql-chars 0 :write-samples []})
 
-(defn- sender-answer
+(defn- sender-answer!
   "What the sender's Database named `sender-name` answers to the JSON `body`, as an HTTP answer. Both Databases are in
   one app DB here, where two cannot have one name, so the request is answered for the sender's name and the answer
   gets the name of the request back."
@@ -314,7 +304,7 @@
   (try
     (let [request (json/decode+kw body)]
       {:status 200
-       :body   (json/encode (assoc (send/changes-response (assoc request :database sender-name))
+       :body   (json/encode (assoc (send/changes-response! (assoc request :database sender-name))
                                    :database (:database request)))})
     (catch ExceptionInfo e
       (let [{:keys [status-code error-code]} (ex-data e)]
@@ -346,7 +336,7 @@
   requests and the summed counts."
   [receiver-id exchange!]
   (loop [requests 1 counts {}]
-    (let [{:keys [status body]}          (exchange! (json/encode (receive/request receiver-id)))
+    (let [{:keys [status body]}          (exchange! (json/encode (receive/request! receiver-id)))
           _                              (when (not= 200 status)
                                            (throw (ex-info "the sender refused the request" {:status status})))
           {:keys [more progress] :as result} (receive/apply-response! receiver-id (json/decode+kw body))
@@ -368,7 +358,7 @@
         exchange! (fn [body]
                     (reset! side :sender)
                     (let [start  (System/nanoTime)
-                          answer (try (sender-answer sender-name body)
+                          answer (try (sender-answer! sender-name body)
                                       (finally (reset! side :receiver)))]
                       (swap! exchanges conj (assoc (exchange-numbers body answer)
                                                    :sender-ms (quot (- (System/nanoTime) start) 1000000)))
@@ -384,7 +374,7 @@
 
 (defn summary
   "The numbers of a measured copy, in one map."
-  [{:keys [result exchanges tallies ms heap-before-mb heap-after-mb peak-mb]}]
+  [{:keys [result exchanges tallies ms]}]
   (let [most (fn [k] (reduce max 0 (map k exchanges)))
         sum  (fn [k] (reduce + (map k exchanges)))]
     {:requests           (:requests result)
@@ -405,9 +395,6 @@
      :max-sql-chars       (max (get-in tallies [:receiver :max-sql-chars]) (get-in tallies [:sender :max-sql-chars]))
      :sender-ms           (sum :sender-ms)
      :ms                 ms
-     :heap-before-mb     heap-before-mb
-     :heap-after-mb      heap-after-mb
-     :peak-mb            peak-mb
      :counts             (:counts result)
      :write-samples      (get-in tallies [:receiver :write-samples])}))
 
@@ -490,7 +477,6 @@
     numbers))
 
 (defn- record! [case-name phase numbers]
-  (swap! last-results assoc-in [case-name phase] numbers)
   ;; a fresh test JVM writes these to logs/test-log.json
   (log/infof "Metadata copy %s %s: %s" (name case-name) (name phase) (pr-str (dissoc numbers :write-samples))))
 
@@ -523,8 +509,8 @@
                                              {:name "name" :type-index 1 :distinct-count 1}]}])))
 
 (defn run-realistic!
-  "Build the realistic case with `opts` (see [[realistic-specs]]), copy it three times, check each copy, and return the
-  numbers by phase."
+  "Build the realistic case with `opts` (see [[realistic-specs]]), copy it three times, and check each copy. The
+  numbers of each phase are logged."
   [case-name opts]
   (do-with-sender-and-receiver!
    (fn [sender-id sender-name receiver]
@@ -553,12 +539,13 @@
                      (:counts changed))))
            (testing "and writes only what changed"
              (is (< (:receiver-writes changed) 100) (pr-str (:write-samples changed)))))
-         (assert-round-trip! sender-id (:id receiver))
-         (@last-results case-name))))))
+         (assert-round-trip! sender-id (:id receiver)))))))
 
 (deftest realistic-small-test
   (testing "a realistic Database of a few hundred Tables copies, round-trips, and a small change sends a few blocks"
-    (run-realistic! :realistic-small {:schemas 3 :tables-per-schema 40})))
+    ;; small blocks, so that the limits on what a small change sends are below the size of the Database
+    (with-redefs [blocks/max-block-tables 10]
+      (run-realistic! :realistic-small {:schemas 3 :tables-per-schema 40}))))
 
 ;;; ------------------------------------------------ Horror Show ------------------------------------------------
 
@@ -567,8 +554,8 @@
   200)
 
 (defn run-horror-show!
-  "Build the Horror Show with `opts` (see [[horror-specs]]), copy it, add Tables after each wide one and copy again, and
-  return the numbers by phase."
+  "Build the Horror Show with `opts` (see [[horror-specs]]), copy it, add Tables after each wide one and copy again. The
+  numbers of each phase are logged."
   [case-name opts]
   (do-with-sender-and-receiver!
    (fn [sender-id sender-name receiver]
@@ -582,6 +569,17 @@
          (assert-limits! first-copy)
          (testing "the copy ends in a bounded number of requests"
            (is (<= (:requests first-copy) max-requests)))
+         (let [receiver-tables (t2/select-fn-vec (juxt :schema :name) :model/Table :db_id (:id receiver))]
+           (testing "the Tables with the longest names a sender sends arrive, and one with a longer name does not"
+             (is (= 5 (count (filter (fn [[table-schema table-name]]
+                                       (and (some-> table-schema (str/starts-with? "long_schema_")) (= 254 (count table-name))))
+                                     receiver-tables))))
+             (is (not-any? #(< 254 (count (second %))) receiver-tables))))
+         (testing "the FKs arrive"
+           (is (= (:n opts) (t2/count :model/Field {:join  [[:metabase_table :t] [:= :t.id :metabase_field.table_id]]
+                                                    :where [:and
+                                                            [:= :t.db_id (:id receiver)]
+                                                            [:not= :metabase_field.fk_target_field_id nil]]}))))
          (assert-round-trip! sender-id (:id receiver))
          (record! case-name :second-copy (second-copy! sender-name receiver))
          (add-sender-tables! sender-id
@@ -595,8 +593,7 @@
            (testing "Tables added after the wide ones arrive, in a bounded number of requests"
              (is (<= (:requests grown) 10))
              (is (=? {:tables_inserted 12} (:counts grown)))))
-         (assert-round-trip! sender-id (:id receiver))
-         (@last-results case-name))))))
+         (assert-round-trip! sender-id (:id receiver)))))))
 
 (deftest horror-show-small-test
   (testing "each hard shape, scaled down with the block and response limits, copies and ends"

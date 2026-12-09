@@ -55,7 +55,7 @@
     (when (not= known-hash value-hash)
       [(merge {:type "database" :hash value-hash} values)])))
 
-(mu/defn changes-response :- ::wire/response
+(mu/defn changes-response! :- ::wire/response
   "The answer to `request`: what differs between the Database it names and the receiver's blocks in `known`, up to a
   soft limit, and whether there is more. The database values come first, when their hash differs from the
   receiver's. Every answer names the request's Database and engine, and repeats its `receiver_database_id`."
@@ -68,9 +68,9 @@
                  (str wire/format-version))
             {:status-code 400})))
   (let [{database-id :id :as database} (served-database database-name engine)
-        {:keys [batches more]}         (changes/changes database-id
-                                                        {:schema-filter schema-filter
-                                                         :known         (select-keys known [:tables :links :stats])})]
+        {:keys [batches more]}         (changes/changes! database-id
+                                                         {:schema-filter schema-filter
+                                                          :known         (select-keys known [:tables :links :stats])})]
     {:format_version       wire/format-version
      :database             database-name
      :engine               engine

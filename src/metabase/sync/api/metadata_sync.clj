@@ -50,7 +50,7 @@
    body :- ::wire/request]
   (api/check-superuser)
   (mdb/with-default-worktree-scope
-    (send/changes-response body)))
+    (send/changes-response! body)))
 
 (api.macros/defendpoint :post "/metadata/request" :- ::wire/request
   "The request to send to the other Metabase's `POST /api/warehouse/metadata/changes` for the metadata of the Database
@@ -68,7 +68,7 @@
                                   [:database_id ::lib.schema.id/database]]]
   (api/check-superuser)
   (mdb/with-default-worktree-scope
-    (receive/request database-id)))
+    (receive/request! database-id)))
 
 (mr/def ::answer
   "The other Metabase's answer, open so that the receiver sees every key it has: an answer of another version is then

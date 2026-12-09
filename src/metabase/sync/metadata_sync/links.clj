@@ -8,7 +8,6 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.sync.db :as sync.db]
    [metabase.sync.metadata-sync.blocks :as blocks]
-   [metabase.sync.metadata-sync.pages :as pages]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -50,7 +49,7 @@
   "The FK links of the Tables with `table-ids`, as `[table-id link]`, whose target is in `tables-by-id`."
   [table-ids tables-by-id]
   (for [{:keys [table_id field_name target_table_id target_field_name user_set]}
-        (pages/in-batches sync.db/fk-links-of-tables table-ids)
+        (sync.db/fk-links-of-tables table-ids)
         :let  [link-target (target tables-by-id target_table_id target_field_name)]
         :when link-target]
     [table_id (cond-> {:kind "fk" :field [field_name] :target link-target}
@@ -69,6 +68,7 @@
                    (vec (sort-by (juxt :field :kind) (map second entries)))))))
 
 (mu/defn links-hash :- ::blocks/hash
-  "The hash of a Table's `links`, in the order of [[table-links]], made like the hash of an entry."
-  [links :- [:sequential {:min 1} ::link]]
+  "The hash of a Table's `links`, in the order of [[table-links]], made like the hash of an entry. A Table with no
+  links has the hash of none."
+  [links :- [:sequential ::link]]
   (blocks/content-hash links))

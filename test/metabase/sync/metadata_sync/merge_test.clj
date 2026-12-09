@@ -2,9 +2,9 @@
   (:require
    [clojure.test :refer :all]
    [metabase.app-db.core :as mdb]
+   [metabase.app-db.query :as mdb.query]
    [metabase.sync.db :as sync.db]
    [metabase.sync.metadata-sync.merge :as merge]
-   [metabase.sync.metadata-sync.pages :as pages]
    [metabase.sync.metadata-sync.tables :as tables]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -309,7 +309,7 @@
       (let [table-entries       (for [i (range 25)]
                                   {:schema "s" :name (format "t%02d" i)
                                    :fields [{:path ["id"] :base_type "type/Integer" :database_type "INT4"}]})
-            [counts statements] (with-redefs [pages/query-batch-size 10]
+            [counts statements] (with-redefs [mdb.query/select-partition-size 10]
                                   (counting-statements #(merge! db-id table-entries)))]
         (is (=? {:tables_inserted 25} counts))
         (let [lookups (filter #(re-find #"(?i)[\"`]name[\"`] in \(" (str (first %))) statements)]
@@ -461,3 +461,195 @@
                            (assoc :display_name "Typed" :user_set ["display_name"])
                            (assoc :description "Another"))])
         (is (=? {:display_name "Orders" :description "Another"} (table-row db-id "orders")))))))
+
+(defn- mark-defective-duplicate!
+  "Mark the row with `id` of the app DB table of `model` as a legacy defective duplicate. The models leave the flag out
+  of what they read and write."
+  [model id]
+  (t2/query-one {:update (t2/table-name model) :set {:is_defective_duplicate true} :where [:= :id id]}))
+
+(deftest defective-duplicates-take-no-entry-test
+  (mt/with-temp [:model/Database {db-id :id}    {}
+                 :model/Table    {table-id :id} {:db_id db-id :schema "public" :name "orders" :active false}
+                 :model/Field    {total :id}    {:table_id table-id :name "total" :base_type :type/Decimal
+                                                 :active false}]
+    ;; a legacy duplicate has the key of another row, which H2's unique indexes refuse, so only the flag is set here
+    (mark-defective-duplicate! :model/Table table-id)
+    (mark-defective-duplicate! :model/Field total)
+    (testing "a Table that is a defective duplicate is not one that an entry merges into"
+      (is (= {} (merge/tables-by-key db-id [["public" "orders"]]))))
+    (testing "nor is a Field that is a defective duplicate"
+      (is (= [] (sync.db/fields-of-tables [table-id]))))))
+
+(deftest a-sensitive-field-takes-no-fingerprint-test
+  (doseq [[what hide!] [["hidden through its settings row"
+                         (fn [field-id]
+                           (t2/insert! :model/FieldUserSettings {:field_id field-id :visibility_type :sensitive})
+                           (t2/update! :model/Field :id field-id {:visibility_type :sensitive}))]
+                        ["hidden before settings rows, with none"
+                         (fn [field-id]
+                           (t2/update! (t2/table-name :model/Field) :id field-id {:visibility_type "sensitive"}))]]]
+    (testing what
+      (mt/with-temp [:model/Database {db-id :id} {}]
+        (merge! db-id [orders-entry])
+        (let [{table-id :id} (table-row db-id "orders")
+              total-id       (:id (field-row table-id "total"))]
+          (hide! total-id)
+          (merge! db-id [(update-in orders-entry [:fields 1] assoc
+                                    :visibility_type "normal"
+                                    :description "Changed"
+                                    :fingerprint {:global {:distinct-count 10}
+                                                  :type   {:type/Number {:min 1.0 :max 9.5}}}
+                                    :fingerprint_version 5
+                                    :last_analyzed "2026-01-02T03:04:05Z")])
+          (testing "the sender's other values arrive"
+            (is (=? {:description "Changed"} (field-row table-id "total"))))
+          (testing "the Field stays sensitive, and takes none of the sender's analysis of its column"
+            (is (=? {:visibility_type :sensitive :fingerprint nil :fingerprint_version 0 :last_analyzed nil}
+                    (field-row table-id "total"))))
+          (testing "and its settings row marks it as sensitive"
+            (is (=? {:visibility_type :sensitive}
+                    (t2/select-one :model/FieldUserSettings :field_id total-id)))))))))
+
+(deftest a-change-the-table-model-refuses-is-not-written-to-the-settings-row-test
+  (mt/with-temp [:model/Database {db-id :id} {}]
+    (merge! db-id [orders-entry])
+    (let [{table-id :id} (table-row db-id "orders")]
+      (t2/update! (t2/table-name :model/Table) :id table-id {:data_source "metabase-transform"})
+      (testing "a data source that a user set on the sender does not replace a transform's"
+        (is (=? {:tables_updated 1}
+                (merge! db-id [(assoc orders-entry :data_source "ingested" :description "Changed"
+                                      :user_set ["data_source" "description"])])))
+        (is (=? {:data_source :metabase-transform :description "Changed"} (table-row db-id "orders")))
+        (is (=? {:description "Changed"} (t2/select-one :model/TableUserSettings :table_id table-id)))))))
+
+(deftest a-table-with-no-schema-takes-the-senders-empty-schema-test
+  (mt/with-temp [:model/Database {db-id :id} {}]
+    (merge! db-id [(dissoc orders-entry :schema)])
+    (testing "the unique index takes a nil schema as the empty one, so the Table keeps its row"
+      (is (=? {:tables_updated 1 :tables_inserted 0} (merge! db-id [(assoc orders-entry :schema "")]))))
+    (testing "and takes the sender's schema, so its stored hash is for its own key"
+      (is (= "" (:schema (table-row db-id "orders"))))
+      (is (=? {:tables_unchanged 1} (merge! db-id [(assoc orders-entry :schema "")]))))))
+
+(deftest a-new-field-order-keeps-the-senders-positions-test
+  (let [field (fn [field-name position database-position]
+                {:path [field-name] :base_type "type/Text" :database_type "TEXT"
+                 :position position :database_position database-position})]
+    (mt/with-temp [:model/Database {db-id :id} {}]
+      (merge! db-id [{:schema "public" :name "orders" :field_order "database"
+                      :fields [(field "c" 0 0) (field "a" 1 1) (field "b" 2 2)]}])
+      (let [{table-id :id} (table-row db-id "orders")]
+        (testing (str "a field order the sender changed, in the copy that adds a Field, gives each Field the sender's "
+                      "position, also one whose position did not change")
+          (merge! db-id [{:schema "public" :name "orders" :field_order "alphabetical"
+                          :fields [(field "a" 0 1) (field "aa" 1 3) (field "b" 2 2) (field "c" 3 0)]}])
+          (is (= {"a" 0 "aa" 1 "b" 2 "c" 3}
+                 (t2/select-fn->fn :name :position :model/Field :table_id table-id))))))))
+
+(deftest a-json-field-that-unfolds-wakes-no-nested-field-the-sender-does-not-have-test
+  (mt/with-temp [:model/Database {db-id :id}    {}
+                 :model/Table    {table-id :id} {:db_id db-id :schema "public" :name "events"}
+                 :model/Field    {payload :id}  {:table_id table-id :name "payload" :base_type :type/JSON
+                                                 :database_type "JSON" :json_unfolding false}
+                 :model/Field    _              {:table_id table-id :name "kind" :base_type :type/Text
+                                                 :database_type "TEXT" :parent_id payload
+                                                 :nfc_path ["payload" "kind"] :active false}
+                 :model/Field    _              {:table_id table-id :name "gone" :base_type :type/Text
+                                                 :database_type "TEXT" :parent_id payload
+                                                 :nfc_path ["payload" "gone"] :active false}]
+    (testing "a JSON Field that unfolds on the sender makes its nested Fields as the sender has them"
+      (merge! db-id [{:schema "public" :name "events"
+                      :fields [{:path ["payload"] :base_type "type/JSON" :database_type "JSON" :json_unfolding true}
+                               {:path ["payload" "kind"] :base_type "type/Text" :database_type "TEXT"
+                                :nfc_path ["payload" "kind"]}]}])
+      (is (= {"payload" true "kind" true "gone" false}
+             (t2/select-fn->fn :name :active :model/Field :table_id table-id))))))
+
+(deftest a-coercion-a-user-cleared-keeps-the-effective-type-test
+  (mt/with-temp [:model/Database          {sender :id}   {}
+                 :model/Database          {receiver :id} {}
+                 :model/Table             {orders :id}   {:db_id sender :schema "public" :name "orders"}
+                 :model/Field             {created :id}  {:table_id orders :name "created" :base_type :type/Text
+                                                          :effective_type :type/Text :database_type "TEXT"}
+                 :model/FieldUserSettings _              {:field_id              created
+                                                          :coercion_strategy     nil
+                                                          :effective_type        :type/Text}]
+    (let [sent (entries sender)]
+      (merge/merge-tables! receiver {:covers everything :tables sent})
+      (let [field-id (t2/select-one-pk :model/Field :name "created"
+                                       :table_id (t2/select-one-pk :model/Table :db_id receiver :name "orders"))]
+        (testing "a coercion that a user cleared on the sender leaves the receiver's Field its effective type"
+          (is (= :type/Text (t2/select-one-fn :effective_type :model/Field :id field-id))))
+        (testing "and the receiver's settings row too"
+          (is (=? {:effective_type :type/Text}
+                  (t2/select-one :model/FieldUserSettings :field_id field-id))))
+        (testing "and the receiver gives the same entries back"
+          (is (= (map #(dissoc % :hash) sent) (map #(dissoc % :hash) (entries receiver)))))))))
+
+(deftest a-field-the-sender-hid-as-sensitive-is-sensitive-on-a-published-table-test
+  (mt/with-temp [:model/Database   {db-id :id}         {}
+                 :model/Collection {collection-id :id} {}]
+    (let [analysed  (update orders-entry :fields
+                            (partial mapv #(assoc % :fingerprint {:global {:distinct-count 3}} :fingerprint_version 5)))
+          sensitive (update orders-entry :fields
+                            (partial mapv #(assoc % :visibility_type "sensitive" :user_set ["visibility_type"])))]
+      (merge! db-id [analysed])
+      (let [{table-id :id} (table-row db-id "orders")
+            total-id       (:id (field-row table-id "total"))]
+        (publish! table-id collection-id)
+        (t2/insert! :model/FieldUserSettings {:field_id total-id :visibility_type :details-only})
+        (is (some? (:fingerprint (field-row table-id "id"))))
+        (merge! db-id [sensitive])
+        (testing "a Field that only the sender set"
+          (is (=? {:visibility_type :sensitive :fingerprint nil} (field-row table-id "id"))))
+        (testing "a Field that the receiver set to another visibility"
+          (is (=? {:visibility_type :sensitive :fingerprint nil} (field-row table-id "total"))))
+        (testing "the receiver's settings row is not written"
+          (is (=? {:visibility_type :details-only} (t2/select-one :model/FieldUserSettings :field_id total-id))))
+        (testing "another visibility that only the sender set still gets its default on a published Table"
+          (merge! db-id [(assoc-in analysed [:fields 0] (assoc (get-in analysed [:fields 0])
+                                                               :path ["created"]
+                                                               :visibility_type "details-only"
+                                                               :user_set ["visibility_type"]))])
+          (is (=? {:visibility_type :normal} (field-row table-id "created"))))))))
+
+(deftest a-field-hidden-before-settings-rows-stays-sensitive-on-a-published-table-test
+  (mt/with-temp [:model/Database   {db-id :id}         {}
+                 :model/Collection {collection-id :id} {}]
+    (merge! db-id [orders-entry])
+    (let [{table-id :id} (table-row db-id "orders")
+          total-id       (:id (field-row table-id "total"))]
+      (publish! table-id collection-id)
+      (t2/update! (t2/table-name :model/Field) {:id total-id} {:visibility_type "sensitive"})
+      (merge! db-id [(assoc orders-entry :description "Changed")])
+      (testing "a Field that the receiver hid with no settings row stays sensitive"
+        (is (= 0 (t2/count :model/FieldUserSettings :field_id total-id)))
+        (is (=? {:visibility_type :sensitive} (field-row table-id "total")))))))
+
+(deftest a-nested-field-merges-under-the-parent-its-entry-merges-into-test
+  (mt/with-temp [:model/Database {db-id :id} {}]
+    ;; the Fields go with the Database, not one by one: the merge adds a child to one of them
+    (let [table-id (t2/insert-returning-pk! :model/Table {:db_id db-id :schema "public" :name "events" :active true})
+          field!   (fn [field]
+                     (t2/insert-returning-pk! :model/Field (merge {:table_id      table-id
+                                                                   :base_type     :type/Text
+                                                                   :database_type "TEXT"}
+                                                                  field)))
+          retired  (field! {:name "Payload" :active false})
+          old-kind (field! {:name "kind" :parent_id retired :active false})
+          payload  (field! {:name "payload"})]
+      (merge! db-id [{:schema "public" :name "events"
+                      :fields [{:path ["payload"] :base_type "type/Text" :database_type "TEXT"}
+                               {:path ["payload" "kind"] :base_type "type/Text" :database_type "TEXT"}]}])
+      (testing "a nested Field does not merge into one under a retired parent whose name differs by case"
+        (is (= [payload] (t2/select-fn-vec :parent_id :model/Field :table_id table-id :name "kind" :active true)))
+        (is (false? (t2/select-one-fn :active :model/Field :id old-kind)))))))
+
+(deftest a-merged-table-counts-as-synced-test
+  (mt/with-temp [:model/Database {db-id :id}    {}
+                 :model/Table    {table-id :id} {:db_id db-id :schema "public" :name "orders"
+                                                 :initial_sync_status "incomplete"}]
+    (merge! db-id [orders-entry])
+    (testing "a Table that the receiver had before its first sync ended counts as synced once it is merged"
+      (is (= "complete" (t2/select-one-fn :initial_sync_status :model/Table :id table-id))))))

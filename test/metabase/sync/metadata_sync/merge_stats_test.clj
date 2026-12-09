@@ -1,6 +1,7 @@
 (ns metabase.sync.metadata-sync.merge-stats-test
   (:require
    [clojure.test :refer :all]
+   [metabase.sync.metadata-sync.hashes :as hashes]
    [metabase.sync.metadata-sync.merge :as merge]
    [metabase.sync.metadata-sync.merge-stats :as merge-stats]
    [metabase.sync.metadata-sync.stats :as stats]
@@ -45,28 +46,30 @@
 (deftest stats-replace-the-row-count-and-the-values-test
   (mt/with-temp [:model/Database {db-id :id} {}]
     (merge-tables! db-id)
-    (is (=? {:stats_tables_updated 1}
+    (is (=? {:stats_tables_updated 1 :field_values_inserted 1 :field_values_updated 0}
             (merge-stats! db-id {:estimated_row_count 3
                                  :field_values        [{:field ["status"] :values ["a" "b"]}]})))
     (is (=? {:estimated_row_count 3} (orders db-id)))
     (is (= {"status" ["a" "b"]} (full-values db-id)))
     (testing "new values and a new row count replace the old"
-      (merge-stats! db-id {:estimated_row_count 5
-                           :field_values        [{:field ["status"] :values ["c"]}
-                                                 {:field ["kind"] :values ["x"] :has_more_values true}]})
+      (is (=? {:stats_tables_updated 1 :field_values_inserted 1 :field_values_updated 1}
+              (merge-stats! db-id {:estimated_row_count 5
+                                   :field_values        [{:field ["status"] :values ["c"]}
+                                                         {:field ["kind"] :values ["x"] :has_more_values true}]})))
       (is (=? {:estimated_row_count 5} (orders db-id)))
       (is (= {"status" ["c"] "kind" ["x"]} (full-values db-id)))
       (is (true? (t2/select-one-fn :has_more_values :model/FieldValues
                                    :field_id (t2/select-one-pk :model/Field :table_id (:id (orders db-id)) :name "kind")
                                    :type :full))))
     (testing "values the sender does not send are left alone"
-      (merge-stats! db-id {:estimated_row_count 5 :field_values [{:field ["status"] :values ["d"]}]})
+      (is (=? {:field_values_inserted 0 :field_values_updated 1}
+              (merge-stats! db-id {:estimated_row_count 5 :field_values [{:field ["status"] :values ["d"]}]})))
       (is (= {"status" ["d"] "kind" ["x"]} (full-values db-id))))
     (testing "the same stats again write nothing"
-      (is (=? {:stats_tables_updated 0}
+      (is (=? {:stats_tables_updated 0 :field_values_inserted 0 :field_values_updated 0}
               (merge-stats! db-id {:estimated_row_count 5 :field_values [{:field ["status"] :values ["d"]}]}))))
     (testing "a Table in the covered ranges with no entry loses its row count, and keeps its values"
-      (is (=? {:stats_tables_cleared 1} (merge-stats! db-id nil)))
+      (is (=? {:stats_tables_cleared 1 :field_values_inserted 0 :field_values_updated 0} (merge-stats! db-id nil)))
       (is (=? {:estimated_row_count nil} (orders db-id)))
       (is (= {"status" ["d"] "kind" ["x"]} (full-values db-id))))))
 
@@ -90,3 +93,17 @@
         (is (= ["new"] (get (full-values db-id) "kind"))))
       (testing "a sensitive Field keeps the values of its existing row"
         (is (= ["old"] (get (full-values db-id) "status")))))))
+
+(deftest an-edit-before-the-merge-is-not-taken-for-the-merges-test
+  (mt/with-temp [:model/Database {db-id :id} {}]
+    (merge-tables! db-id)
+    (let [{table-id :id} (orders db-id)]
+      ;; an edit on the receiver after its request was made, before the answer is applied; stamped later: a test runs
+      ;; in one transaction, where the app DB's now does not move
+      (t2/update! :model/Field {:table_id table-id :name "status"}
+                  {:description "Edited" :updated_at #t "2037-01-01T00:00:00Z"})
+      (merge-stats! db-id {:estimated_row_count 3 :field_values []})
+      (testing "a merge that does not undo the edit does not store the token of the edit, so the next request sees it"
+        (is (= "Edited" (t2/select-one-fn :description :model/Field :table_id table-id :name "status")))
+        (is (not= (get (hashes/change-tokens [table-id]) table-id)
+                  (t2/select-one-fn :tables_token :model/MetadataSyncMergedHash :table_id table-id)))))))

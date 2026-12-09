@@ -126,3 +126,19 @@ databaseChangeLog:
                   type: varchar(254)
                   constraints:
                     nullable: true
+
+  - changeSet:
+      id: ecxoss
+      author: nvoxland
+      comment: Add metadata_sync_merged_hash.field_count
+      changes:
+        - addColumn:
+            tableName: metadata_sync_merged_hash
+            columns:
+              - column:
+                  remarks: The count of the Fields in the Table's entry that was last merged, as the other instance
+                    counts them; null when none was
+                  name: field_count
+                  type: int
+                  constraints:
+                    nullable: true

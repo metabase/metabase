@@ -3,6 +3,7 @@
    [clojure.test :refer :all]
    [metabase.config.core :as config]
    [metabase.search.core :as search]
+   [metabase.sync.db :as sync.db]
    [metabase.sync.metadata-sync.accept :as accept]
    [metabase.sync.metadata-sync.blocks :as blocks]
    [metabase.sync.metadata-sync.receive :as receive]
@@ -49,12 +50,12 @@
 (defn- through-json [x]
   (json/decode+kw (json/encode x)))
 
-(defn- sender-answer
+(defn- sender-answer!
   "The answer of the sender's Database named `sender-name` to `request`, through JSON both ways, as the app carries it.
   The sender and the receiver are in one app DB here, where two Databases cannot have one name. So the request is
   sent with the sender's name, and the answer gets the name of the request back."
   [sender-name request]
-  (-> (send/changes-response (through-json (assoc request :database sender-name)))
+  (-> (send/changes-response! (through-json (assoc request :database sender-name)))
       (assoc :database (:database request))
       through-json))
 
@@ -113,9 +114,9 @@
    (seed! sender-name receiver-id identity))
   ([sender-name receiver-id carry]
    (loop [rounds 1 counts {}]
-     (let [request                       (receive/request receiver-id)
+     (let [request                       (receive/request! receiver-id)
            {:keys [more progress] :as r} (receive/apply-response! receiver-id
-                                                                  (carry (sender-answer sender-name request)))
+                                                                  (carry (sender-answer! sender-name request)))
            counts                        (merge-with + counts (:counts r))]
        (cond
          (not more)     {:rounds rounds :counts counts}
@@ -182,26 +183,26 @@
               :receiver_database_id db-id
               :format_versions      [wire/format-version]
               :known                {:tables [] :links [] :stats [] :database (wire/database-hash {})}}
-             (receive/request db-id))))
+             (receive/request! db-id))))
     (testing "with its schema filters, when its driver has them"
       (is (=? {:engine "postgres" :schema_filters {:type "inclusion" :patterns "PUBLIC"}}
-              (receive/request pg-id))))))
+              (receive/request! pg-id))))))
 
 (deftest request-blocks-hold-active-merged-tables-test
   (do-with-sender-and-receiver!
    (fn [_tables sender-name receiver-id _sender]
      (seed! sender-name receiver-id)
-     (let [{:keys [known]} (receive/request receiver-id)]
+     (let [{:keys [known]} (receive/request! receiver-id)]
        (testing "after a copy, the receiver has one block of each kind, from the hashes it stored"
          (is (=? [{:start ["PUBLIC" "orders"] :hash string?}] (:tables known)))
          (is (= 1 (count (:links known))))
          (is (= 1 (count (:stats known)))))
        (testing "and the sender finds that nothing differs"
          (is (= {:batches [] :more false}
-                (select-keys (sender-answer sender-name (receive/request receiver-id)) [:batches :more])))))
+                (select-keys (sender-answer! sender-name (receive/request! receiver-id)) [:batches :more])))))
      (testing "an inactive Table is not in the blocks, so its block is sent again, and the copy makes it active"
        (t2/update! :model/Table {:db_id receiver-id :name "leads"} {:active false})
-       (is (=? {:batches [{:type "tables"}]} (sender-answer sender-name (receive/request receiver-id))))
+       (is (=? {:batches [{:type "tables"}]} (sender-answer! sender-name (receive/request! receiver-id))))
        (seed! sender-name receiver-id)
        (is (true? (t2/select-one-fn :active :model/Table :db_id receiver-id :name "leads")))))))
 
@@ -227,10 +228,11 @@
                  :fields_inserted       7
                  :fields_updated        0
                  :fields_retired        0
-                 :link_tables_updated   1
+                 ;; each Table gets a links and a stats entry, also one with none
+                 :link_tables_updated   3
                  :link_tables_cleared   0
                  :fks_changed           1
-                 :stats_tables_updated  1
+                 :stats_tables_updated  3
                  :stats_tables_cleared  0
                  :field_values_inserted 1
                  :field_values_updated  0}
@@ -254,7 +256,7 @@
 (deftest synced-only-after-the-last-answer-test
   (do-with-sender-and-receiver!
    (fn [_tables sender-name receiver-id _sender]
-     (let [first-answer (sender-answer sender-name (receive/request receiver-id))]
+     (let [first-answer (sender-answer! sender-name (receive/request! receiver-id))]
        (is (true? (:more first-answer)))
        (receive/apply-response! receiver-id first-answer)
        (testing "an answer with more leaves the Database's first sync incomplete"
@@ -263,10 +265,10 @@
 (deftest a-copy-cut-short-goes-on-from-what-was-applied-test
   (do-with-sender-and-receiver!
    (fn [_tables sender-name receiver-id sender]
-     (receive/apply-response! receiver-id (sender-answer sender-name (receive/request receiver-id)))
+     (receive/apply-response! receiver-id (sender-answer! sender-name (receive/request! receiver-id)))
      (testing "a copy that stopped after its first answer goes on from the hashes it stored"
        (let [{:keys [rounds counts]} (seed! sender-name receiver-id)]
-         (is (=? {:tables_inserted 0 :link_tables_updated 1 :stats_tables_updated 1} counts))
+         (is (=? {:tables_inserted 0 :link_tables_updated 3 :stats_tables_updated 3} counts))
          (is (= 2 rounds))))
      (is (= (metadata sender) (metadata receiver-id))))))
 
@@ -301,9 +303,26 @@
          (is (= "from the sender" (description))))
        (testing "a copy after the receiver wrote its own field values gives it the sender's values again"
          (t2/update! :model/FieldValues {:field_id receiver-total :type :full}
-                     {:values ["from the receiver"] :updated_at #t "2039-01-01T00:00:00Z"})
+                     {:values ["from the receiver"] :updated_at #t "2037-06-01T00:00:00Z"})
          (seed! sender-name receiver-id)
-         (is (= ["1" "2"] (t2/select-one-fn :values :model/FieldValues :field_id receiver-total :type :full))))))))
+         (is (= ["1" "2"] (t2/select-one-fn :values :model/FieldValues :field_id receiver-total :type :full)))
+         (testing "and a copy after that sends nothing"
+           (is (= {:batches [] :more false}
+                  (select-keys (sender-answer! sender-name (receive/request! receiver-id)) [:batches :more])))))))))
+
+(deftest a-failure-while-forgetting-loses-no-hashes-test
+  (do-with-sender-and-receiver!
+   (fn [_tables sender-name receiver-id _sender]
+     (seed! sender-name receiver-id)
+     (let [orders (t2/select-one-pk :model/Table :db_id receiver-id :name "orders")
+           stored #(t2/select-one :model/MetadataSyncMergedHash :table_id orders)
+           before (stored)]
+       ;; a change of the row count only, so the Table keeps its tables hash and loses its stats hash
+       (t2/update! (t2/table-name :model/Table) :id orders {:estimated_row_count 99})
+       (testing "a failure between the delete and the insert of the stored hashes rolls the delete back"
+         (mt/with-dynamic-fn-redefs [sync.db/insert-merged-hash-rows! (fn [_] (throw (ex-info "boom" {})))]
+           (is (thrown-with-msg? ExceptionInfo #"boom" (receive/request! receiver-id))))
+         (is (= (:tables_hash before) (:tables_hash (stored)))))))))
 
 (defn- with-a-field-name-too-long-in
   "A `carry` for [[seed!]]: the first Field of the Table named `table-name` gets a name longer than this version's app
@@ -335,6 +354,75 @@
              (is (= (select-keys (metadata sender) others)
                     (select-keys (metadata receiver-id) others))))))))))
 
+;; Tables with no stored hash
+
+(deftest a-table-with-no-hash-is-sent-again-test
+  (do-with-sender-and-receiver!
+   (fn [tables sender-name receiver-id _sender]
+     (seed! sender-name receiver-id)
+     (testing "a Table edited on the receiver, which so loses its hashes, is retired once the sender drops it"
+       (t2/update! :model/Table {:db_id receiver-id :name "leads"}
+                   {:description "edited on the receiver" :updated_at #t "2037-01-01T00:00:00Z"})
+       (t2/update! :model/Table :id (tables "leads") {:active false})
+       (seed! sender-name receiver-id)
+       (is (false? (t2/select-one-fn :active :model/Table :db_id receiver-id :name "leads"))))
+     (testing "a Table that only the receiver has is retired by the next copy"
+       (add-tables! receiver-id [["PUBLIC" "mine" ["id"]]])
+       (seed! sender-name receiver-id)
+       (is (false? (t2/select-one-fn :active :model/Table :db_id receiver-id :name "mine"))))
+     (testing "a Table that no sender sends is not in the blocks, and stays"
+       (add-tables! receiver-id [["mb__isolation_abc_1" "public__orders" ["id"]]])
+       (is (= {:batches [] :more false}
+              (select-keys (sender-answer! sender-name (receive/request! receiver-id)) [:batches :more])))
+       (is (true? (t2/select-one-fn :active :model/Table :db_id receiver-id :name "public__orders")))))))
+
+(deftest links-and-stats-the-sender-does-not-have-are-cleared-test
+  (do-with-sender-and-receiver!
+   (fn [_tables sender-name receiver-id _sender]
+     (seed! sender-name receiver-id)
+     (let [table-id (fn [table-name] (t2/select-one-pk :model/Table :db_id receiver-id :name table-name))
+           email    (field-id (table-id "leads") "email")]
+       (testing "an FK added on the receiver, on a Table that has no links on the sender, is cleared by the next copy"
+         (t2/update! :model/Field :id email {:fk_target_field_id (field-id (table-id "people") "id")
+                                             :semantic_type      :type/FK
+                                             :updated_at         #t "2037-01-01T00:00:00Z"})
+         (seed! sender-name receiver-id)
+         (is (nil? (t2/select-one-fn :fk_target_field_id :model/Field :id email))))
+       (testing "a row count set on the receiver, on a Table that has no stats on the sender, is cleared by the next copy"
+         (t2/update! :model/Table :id (table-id "people") {:estimated_row_count 99})
+         (seed! sender-name receiver-id)
+         (is (nil? (t2/select-one-fn :estimated_row_count :model/Table :id (table-id "people")))))
+       (testing "and a copy after that sends nothing"
+         (is (= {:batches [] :more false}
+                (select-keys (sender-answer! sender-name (receive/request! receiver-id)) [:batches :more]))))))))
+
+(deftest an-entry-the-receiver-cannot-read-changes-nothing-of-its-table-test
+  (do-with-sender-and-receiver!
+   (fn [_tables sender-name receiver-id _sender]
+     (seed! sender-name receiver-id)
+     (let [orders     (t2/select-one-pk :model/Table :db_id receiver-id :name "orders")
+           user-id    (field-id orders "user_id")
+           fk-target  #(t2/select-one-fn :fk_target_field_id :model/Field :id user-id)
+           row-count  #(t2/select-one-fn :estimated_row_count :model/Table :id orders)
+           active?    #(t2/select-one-fn :active :model/Table :db_id receiver-id :name %)
+           apply!     #(receive/apply-response! receiver-id (answer-of receiver-id %))]
+       (testing "a Table whose tables entry it cannot read is not retired"
+         (apply! {:type   "tables"
+                  :covers [{:from ["SALES" ""] :to nil}]
+                  :tables [{:schema "SALES" :name "leads" :fields "not a list"}]})
+         (is (true? (active? "leads"))))
+       (testing "a Table whose links entry it cannot read keeps its links"
+         (apply! {:type "links" :tables [{:schema "PUBLIC" :name "orders" :links "not a list"}]})
+         (is (some? (fk-target))))
+       (testing "a Table whose stats entry it cannot read keeps its row count"
+         (apply! {:type "stats" :tables [{:schema "PUBLIC" :name "orders" :estimated_row_count "many"}]})
+         (is (= 3 (row-count))))
+       (testing "an entry with no key it can read makes the batch retire and clear nothing"
+         (apply! {:type "tables" :tables ["not an entry"]})
+         (is (true? (active? "orders")))
+         (apply! {:type "links" :tables ["not an entry"]})
+         (is (some? (fk-target))))))))
+
 ;;; ------------------------------------------------ Refusals ------------------------------------------------
 
 (defn- refusal! [database-id response]
@@ -347,7 +435,7 @@
 (deftest refusals-write-nothing-test
   (do-with-sender-and-receiver!
    (fn [_tables sender-name receiver-id _sender]
-     (let [good (sender-answer sender-name (receive/request receiver-id))]
+     (let [good (sender-answer! sender-name (receive/request! receiver-id))]
        (testing "another format version, newer or the first one"
          (is (= {:status-code 422 :error-code "metadata-sync-format-version-differs"}
                 (refusal! receiver-id (assoc good :format_version (inc wire/format-version)))))
@@ -374,12 +462,12 @@
       (mt/with-temp [:model/Database {db-id :id} values]
         (is (= {:status-code 400 :error-code "metadata-sync-database-not-loadable"}
                (refusal! db-id {:format_version wire/format-version :batches []})))
-        (is (thrown-with-msg? ExceptionInfo #"does not take" (receive/request db-id)))))))
+        (is (thrown-with-msg? ExceptionInfo #"does not take" (receive/request! db-id)))))))
 
 (deftest a-failure-while-applying-writes-nothing-test
   (do-with-sender-and-receiver!
    (fn [_tables sender-name receiver-id _sender]
-     (let [good (sender-answer sender-name (receive/request receiver-id))]
+     (let [good (sender-answer! sender-name (receive/request! receiver-id))]
        (mt/with-dynamic-fn-redefs [field/create-fields! (fn [_rows]
                                                           (throw (ex-info "the app DB refused orders" {})))]
          (testing "a write that fails refuses the whole answer, with its own code"
@@ -405,7 +493,7 @@
 (deftest a-failure-while-applying-is-logged-test
   (do-with-sender-and-receiver!
    (fn [_tables sender-name receiver-id _sender]
-     (let [good (sender-answer sender-name (receive/request receiver-id))]
+     (let [good (sender-answer! sender-name (receive/request! receiver-id))]
        (mt/with-dynamic-fn-redefs [field/create-fields!
                                    (fn [_rows]
                                      (throw (ex-info "the app DB refused orders" {}
@@ -1024,3 +1112,37 @@
         (receive/apply-response! receiver-id (one-table-answer receiver-id)))
       (is (= [[:model/Table (t2/select-one-pk :model/Table :db_id receiver-id)]]
              (map (juxt t2/model :id) @queued))))))
+
+(deftest a-merged-table-weighs-the-senders-fields-test
+  (with-redefs [blocks/max-block-fields 3]
+    (do-with-sender-and-receiver!
+     (fn [_tables sender-name receiver-id _sender]
+       (seed! sender-name receiver-id)
+       (let [block-starts #(mapv :start (get-in (receive/request! receiver-id) [:known :tables]))
+             before       (block-starts)
+             people       (t2/select-one-pk :model/Table :db_id receiver-id :name "people")]
+         (t2/update! :model/Field {:table_id people} {:active false})
+         (testing "a Table with fewer Fields on the receiver than on the sender weighs the sender's in a block"
+           (is (= before (block-starts)))))))))
+
+(deftest a-range-with-a-key-this-version-does-not-know-is-applied-test
+  (do-with-sender-and-receiver!
+   (fn [_tables sender-name receiver-id sender]
+     (testing "an answer whose covered ranges have a key this version does not know is applied, so a newer sender is
+              not refused"
+       (seed! sender-name receiver-id
+              (fn [answer]
+                (update answer :batches
+                        (fn [batches]
+                          (mapv (fn [batch] (update batch :covers #(mapv (fn [r] (assoc r :a_later_key 1)) %)))
+                                batches)))))
+       (is (= (metadata sender) (metadata receiver-id)))))))
+
+(deftest an-apply-in-read-only-mode-is-refused-as-read-only-test
+  (do-with-sender-and-receiver!
+   (fn [_tables sender-name receiver-id _sender]
+     (let [answer (sender-answer! sender-name (receive/request! receiver-id))]
+       (mt/with-temporary-setting-values [read-only-mode true]
+         (testing "the 403 of read-only mode is not hidden behind the 422 of an answer that could not be applied"
+           (is (= 403 (try (receive/apply-response! receiver-id answer)
+                           (catch Exception e (:status-code (ex-data e))))))))))))

@@ -77,7 +77,13 @@
   (mt/with-temp [:model/Database {db-name :name} {:initial_sync_status "complete"}]
     (testing "a request with a key this version does not know is answered, so a newer receiver is not refused"
       (is (=? {:batches sequential?}
-              (mt/user-http-request :crowberto :post 200 changes-url (request db-name {:a_later_key [1 2 3]})))))))
+              (mt/user-http-request :crowberto :post 200 changes-url (request db-name {:a_later_key [1 2 3]})))))
+    (testing "and so is one with such a key in a block"
+      (is (=? {:batches sequential?}
+              (mt/user-http-request :crowberto :post 200 changes-url
+                                    (request db-name {:known {:tables [{:start      ["PUBLIC" "orders"]
+                                                                        :hash       (apply str (repeat 64 "a"))
+                                                                        :a_later_key 1}]}})))))))
 
 (deftest engine-is-required-test
   (mt/with-temp [:model/Database {db-name :name} {:initial_sync_status "complete"}]

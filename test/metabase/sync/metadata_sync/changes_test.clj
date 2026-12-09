@@ -51,13 +51,23 @@
                          :covers [{:from nil :to nil}]
                          :tables (mapv with-hash (tables/entries (tables/selection db-id nil)))}]
               :more    true}
-             (changes/changes db-id {}))))))
+             (changes/changes! db-id {}))))))
+
+(deftest a-table-deleted-while-answering-is-left-out-test
+  (mt/with-temp [:model/Database {db-id :id} {}]
+    (add-tables! db-id some-tables)
+    (let [selected (tables/selection db-id nil)
+          expected (mapv with-hash (tables/entries (rest selected)))]
+      (t2/delete! :model/Table :id (:id (first selected)))
+      (testing "a Table deleted after it was selected is left out, and each other Table is sent with its own entry"
+        (mt/with-dynamic-fn-redefs [tables/selection (constantly selected)]
+          (is (= expected (:tables (first (:batches (changes/changes! db-id {})))))))))))
 
 (deftest schema-filter-test
   (mt/with-temp [:model/Database {sender :id} {}]
     (add-tables! sender some-tables)
     (is (= #{["sales" "leads"] ["sales" "notes"]}
-           (set (sent-keys (changes/changes sender {:schema-filter {:type "inclusion" :patterns "sales"}})
+           (set (sent-keys (changes/changes! sender {:schema-filter {:type "inclusion" :patterns "sales"}})
                            "tables"))))))
 
 (defn- equal-receiver-blocks!
@@ -73,8 +83,7 @@
                                   vec))]
     {:tables (blocks/receiver-blocks (entries (fn [{id :id}] (let [{:keys [hash field-count]} (table-hashes id)]
                                                                [hash field-count]))))
-     :links  (blocks/receiver-blocks (entries (fn [{id :id}] (when-let [ls (table-links id)]
-                                                               [(links/links-hash ls) 1]))))}))
+     :links  (blocks/receiver-blocks (entries (fn [{id :id}] [(links/links-hash (table-links id [])) 1])))}))
 
 (deftest kinds-are-sent-in-order-test
   (mt/with-temp [:model/Database    {sender :id} {}
@@ -87,16 +96,17 @@
     (t2/update! :model/Field :id status {:fk_target_field_id person})
     (let [known (equal-receiver-blocks! sender)]
       (testing "while a tables block differs, only tables are sent"
-        (is (=? {:batches [{:type "tables"}] :more true} (changes/changes sender {}))))
+        (is (=? {:batches [{:type "tables"}] :more true} (changes/changes! sender {}))))
       (testing "when no tables block differs, the links are sent"
         (is (=? {:batches [{:type   "links"
                             :covers [{:from nil :to nil}]
                             :tables [{:schema "public" :name "orders"
                                       :hash   string?
                                       :links  [{:kind "fk" :field ["status"]
-                                                :target {:schema "public" :table "people" :field ["id"]}}]}]}]
+                                                :target {:schema "public" :table "people" :field ["id"]}}]}
+                                     {:schema "public" :name "people" :hash string? :links []}]}]
                  :more    true}
-                (changes/changes sender {:known (select-keys known [:tables])}))))
+                (changes/changes! sender {:known (select-keys known [:tables])}))))
       (testing "when no links block differs either, the stats are sent, and that is the end"
         (is (=? {:batches [{:type   "stats"
                             :covers [{:from nil :to nil}]
@@ -104,15 +114,24 @@
                                       :field_values [{:field ["status"] :values ["a"]}]}
                                      {:schema "public" :name "people" :hash string? :estimated_row_count 2}]}]
                  :more    false}
-                (changes/changes sender {:known known}))))
-      (testing "when nothing differs, nothing is sent"
-        (let [stats-blocks (blocks/receiver-blocks
-                            (->> (hashes/table-stats-hashes! (tables/selection sender nil))
-                                 (map (fn [[table-id {:keys [hash]}]]
-                                        [(pages/table-key (t2/select-one :model/Table :id table-id)) hash 1]))
-                                 (sort-by first blocks/key-compare)))]
+                (changes/changes! sender {:known known}))))
+      (let [stats-blocks #(blocks/receiver-blocks
+                           (->> (hashes/table-stats-hashes! (tables/selection sender nil))
+                                (map (fn [[table-id {:keys [hash]}]]
+                                       [(pages/table-key (t2/select-one :model/Table :id table-id)) hash 1]))
+                                (sort-by first blocks/key-compare)))]
+        (testing "when nothing differs, nothing is sent"
           (is (= {:batches [] :more false}
-                 (changes/changes sender {:known (assoc known :stats stats-blocks)}))))))))
+                 (changes/changes! sender {:known (assoc known :stats (stats-blocks))}))))
+        (testing "nor when each Table is a block of its own"
+          (with-redefs [blocks/max-block-tables 1]
+            (let [known (assoc (equal-receiver-blocks! sender) :stats (stats-blocks))]
+              (is (= [2 2 2] (map (comp count known) [:tables :links :stats])))
+              (is (= {:batches [] :more false}
+                     (changes/changes! sender {:known known})))
+              (testing "and only the block that differs is sent"
+                (is (=? {:batches [{:type "tables" :tables [{:name "people"}]}]}
+                        (changes/changes! sender {:known (assoc-in known [:tables 1 :hash] "other")})))))))))))
 
 (deftest a-changed-table-sends-its-block-only-test
   (mt/with-temp [:model/Database {sender :id} {}]
@@ -123,14 +142,14 @@
                   {:description "Leads" :updated_at #t "2037-01-01T00:00:00Z"})
       (testing "the one block of the receiver differs, and its whole range is sent again"
         (is (=? {:batches [{:type "tables" :covers [{:from nil :to nil}]}] :more true}
-                (changes/changes sender {:known known})))
+                (changes/changes! sender {:known known})))
         (is (= "Leads"
                (:description (first (filter (comp #{"leads"} :name)
-                                            (:tables (first (:batches (changes/changes sender {:known known}))))))))))
+                                            (:tables (first (:batches (changes/changes! sender {:known known}))))))))))
       (testing "a Table that is gone is not sent, and its range is covered, so the receiver retires it"
         (t2/update! :model/Table {:db_id sender :name "notes"} {:active false})
         (is (= #{[nil "loose"] ["public" "orders"] ["sales" "leads"]}
-               (set (sent-keys (changes/changes sender {:known known}) "tables"))))))))
+               (set (sent-keys (changes/changes! sender {:known known}) "tables"))))))))
 
 (deftest a-wide-table-does-not-stall-test
   (mt/with-temp [:model/Database {sender :id} {}]
@@ -138,8 +157,8 @@
     (testing "an answer stops past the soft limit, after two Tables of a range, and says there is more"
       (with-redefs [blocks/response-field-limit 10]
         (is (=? {:batches [{:type "tables" :covers [{:from nil :to ["s" "z"]}]}] :more true}
-                (changes/changes sender {})))
-        (is (= [["s" "a"] ["s" "wide"]] (sent-keys (changes/changes sender {}) "tables")))))))
+                (changes/changes! sender {})))
+        (is (= [["s" "a"] ["s" "wide"]] (sent-keys (changes/changes! sender {}) "tables")))))))
 
 (deftest an-answer-with-tables-builds-no-links-or-stats-test
   (mt/with-temp [:model/Database    {sender :id} {}
@@ -148,7 +167,7 @@
                                                   :has_field_values :list}
                  :model/FieldValues _            {:field_id status :type :full :values ["a"]}]
     ;; the first request computes and stores the hashes
-    (changes/changes sender {})
+    (changes/changes! sender {})
     (let [calls       (atom [])
           table-stats (mt/original-fn #'stats/table-stats)
           table-links (mt/original-fn #'links/table-links)]
@@ -161,5 +180,5 @@
                                   hashes/stats-tokens (fn [& _] (swap! calls conj :stats-tokens) {})]
         (testing "an answer that sends tables says there is more, and builds no links or stats to say so"
           (is (=? {:batches [{:type "tables"}] :more true}
-                  (changes/changes sender {})))
+                  (changes/changes! sender {})))
           (is (= [] @calls)))))))

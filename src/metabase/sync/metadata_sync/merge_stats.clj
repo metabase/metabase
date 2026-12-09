@@ -10,7 +10,6 @@
    [metabase.sync.db :as sync.db]
    [metabase.sync.metadata-sync.blocks :as blocks]
    [metabase.sync.metadata-sync.merge :as merge]
-   [metabase.sync.metadata-sync.pages :as pages]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -85,7 +84,8 @@
     (let [merged      (merge/merged-tables database-id)
           applied     (merge/tables-to-apply :stats_hash merged batch {})
           applied-ids (mapv (comp :id second) applied)
-          fields      (pages/in-batches sync.db/top-level-fields-of-tables applied-ids)
+          before      (merge/tokens-before applied-ids)
+          fields      (sync.db/top-level-fields-of-tables applied-ids)
           index       (merge/field-index fields)
           current     (field-values/batched-get-latest-full-field-values (mapv :id fields))
           {:keys [row-counts creates updates]}
@@ -99,7 +99,7 @@
         (field-values/create-field-values! creates))
       (when (seq updates)
         (field-values/update-field-values! updates))
-      (merge/store-hashes! :stats_hash (for [[entry {table-id :id}] applied] [table-id (:hash entry)]))
+      (merge/store-hashes! :stats_hash (for [[entry {table-id :id}] applied] [table-id (:hash entry)]) before)
       {:stats_tables_updated  (count (filter (comp :hash first) applied))
        :stats_tables_cleared  (count (remove (comp :hash first) applied))
        :field_values_inserted (count creates)

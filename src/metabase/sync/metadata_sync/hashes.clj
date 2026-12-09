@@ -17,7 +17,7 @@
    [metabase.util.malli.registry :as mr]
    [toucan2.core :as t2]))
 
-(def stored-hash-max-age
+(def ^:private stored-hash-max-age
   "How long a stored hash is reused while its token does not move. Some raw SQL writes do not move `updated_at`, so a
   hash is computed again after this time anyway, plus the spread of [[max-age-of]]."
   (t/hours 24))
@@ -67,14 +67,38 @@
   "The columns of the stats token rows that make a stats token, in order."
   [:row_count :field_values_updated_sum :field_values_count])
 
+(defn- stats-token-rows
+  "The stats token row of each Table with `table-ids`, by Table id."
+  [table-ids]
+  (u/index-by :table_id (token-rows table-ids [sync.db/table-row-counts sync.db/full-field-values-token-groups])))
+
 (mu/defn stats-tokens :- [:map-of ::lib.schema.id/table :string]
   "A stats token for each Table with `table-ids`. It moves with the hash version, the Table's row count, and each
   write that moves an `updated_at` or the count of the sent `:full` FieldValues rows. [[stored-hash-max-age]] limits
   how long another change goes unseen. Compare tokens for equality only."
   [table-ids :- [:sequential ::lib.schema.id/table]]
-  (into {}
-        (map (fn [row] [(:table_id row) (token row stats-token-parts)]))
-        (token-rows table-ids [sync.db/table-row-counts sync.db/full-field-values-token-groups])))
+  (update-vals (stats-token-rows table-ids) #(token % stats-token-parts)))
+
+(def max-batch-field-values
+  "The most `:full` FieldValues rows that the stats of one batch of Tables are built from. A row holds up to about
+  100,000 characters, so a batch holds up to about 20 MB of values. A Table with more rows is a batch by itself."
+  200)
+
+(defn- stats-batches
+  "`tables` cut into batches of at most [[pages/query-batch-size]] Tables and [[max-batch-field-values]] `:full`
+  FieldValues rows, as `values-count` gives them for a Table id."
+  [tables values-count]
+  (let [close (fn [{:keys [batches current]}] (cond-> batches (seq current) (conj current)))]
+    (close
+     (reduce (fn [{:keys [batches current rows] :as acc} {table-id :id :as table}]
+               (let [table-rows (values-count table-id)]
+                 (if (and (seq current)
+                          (or (>= (count current) pages/query-batch-size)
+                              (> (+ rows table-rows) max-batch-field-values)))
+                   {:batches (close acc) :current [table] :rows table-rows}
+                   {:batches batches :current (conj current table) :rows (+ rows table-rows)})))
+             {:batches [] :current [] :rows 0}
+             tables))))
 
 (mr/def ::table-hash
   [:map {:closed true}
@@ -119,7 +143,7 @@
 (defn- stored-rows
   "The stored hash rows of the Tables with `table-ids`, by Table id."
   [table-ids]
-  (u/index-by :table_id (pages/in-batches sync.db/hash-cache-rows table-ids)))
+  (u/index-by :table_id (sync.db/hash-cache-rows table-ids)))
 
 (defn- good-hashes
   "The hashes of the stored `rows` that are still good: computed from the token in `tokens`, by Table id, and younger
@@ -148,9 +172,12 @@
         stale     (filterv (comp not stored :id) tables)
         computed  (into {}
                         (mapcat (fn [batch]
-                                  (map (fn [table entry] [(:id table) (table-hash entry)])
-                                       batch
-                                       (tables/entries (vec batch)))))
+                                  ;; by key: a Table deleted since it was selected has no entry
+                                  (let [entry-of (u/index-by pages/table-key (tables/entries (vec batch)))]
+                                    (for [table batch
+                                          :let  [entry (entry-of (pages/table-key table))]
+                                          :when entry]
+                                      [(:id table) (table-hash entry)]))))
                         (partition-all pages/query-batch-size stale))]
     (when (seq computed)
       (store-hashes! computed tokens rows))
@@ -183,12 +210,13 @@
 (mu/defn table-stats-hashes! :- [:map-of ::lib.schema.id/table ::stats-hash]
   "The stats hash and the size of the stats entry of each of `tables`, which are rows from [[tables/selection]], by
   Table id. A Table with no stats has no hash. Each Table's stats are stored on its row of the hash cache, so call
-  [[table-hashes!]] first. The entries are built [[pages/query-batch-size]] Tables at a time and not kept: a caller
+  [[table-hashes!]] first. The entries are built a batch at a time (see [[stats-batches]]) and not kept: a caller
   builds the ones it sends again."
   [tables :- [:sequential ::sync.db/described-table]]
-  (let [table-ids (mapv :id tables)
-        tokens    (stats-tokens table-ids)
-        rows      (stored-rows table-ids)
+  (let [table-ids  (mapv :id tables)
+        token-rows (stats-token-rows table-ids)
+        tokens     (update-vals token-rows #(token % stats-token-parts))
+        rows       (stored-rows table-ids)
         good?     (fn [{table-id :id}]
                     (let [{stored-token :stats_token} (rows table-id)]
                       (and stored-token (= stored-token (tokens table-id)))))
@@ -206,7 +234,8 @@
                                                        {:hash (stats/stats-hash entry)
                                                         :size (stats/stats-size entry)})])
                                          batch))))
-                        (partition-all pages/query-batch-size (filterv (complement good?) tables)))]
+                        (stats-batches (filterv (complement good?) tables)
+                                       #(get-in token-rows [% :field_values_count] 0)))]
     (when (seq computed)
       (store-stats! computed tokens rows))
     (merge stored (into {} (filter val) computed))))

@@ -32147,8 +32147,7 @@
         "type" : "object"
       },
       "metabase.sync.metadata-sync.blocks.block" : {
-        "additionalProperties" : false,
-        "description" : "One of a receiver's blocks: the key it starts at and the hash of its entries.",
+        "description" : "One of a receiver's blocks: the key it starts at and the hash of its entries. Open, as the maps of the wire are.",
         "properties" : {
           "hash" : {
             "type" : "string"
@@ -32181,8 +32180,7 @@
         "type" : "array"
       },
       "metabase.sync.metadata-sync.blocks.range" : {
-        "additionalProperties" : false,
-        "description" : "A range of Table keys: `:from` inclusive, `:to` exclusive, and nil for an open end.",
+        "description" : "A range of Table keys: `:from` inclusive, `:to` exclusive, and nil for an open end. Open, as the maps of the wire\n  are: a key that only a newer version sends is ignored.",
         "properties" : {
           "from" : {
             "anyOf" : [ {
@@ -32465,8 +32463,7 @@
         "type" : "object"
       },
       "metabase.sync.metadata-sync.tables.schema-filter" : {
-        "additionalProperties" : false,
-        "description" : "Which schemas of a Database to send, in the form of a Database's own schema filters.",
+        "description" : "Which schemas of a Database to send, in the form of a Database's own schema filters. Open, as the maps of the wire\n  are.",
         "properties" : {
           "patterns" : {
             "type" : "string"

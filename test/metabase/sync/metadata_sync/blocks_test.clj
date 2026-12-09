@@ -4,7 +4,12 @@
    [clojure.test.check.clojure-test :refer [defspec]]
    [clojure.test.check.generators :as gen]
    [clojure.test.check.properties :as prop]
-   [metabase.sync.metadata-sync.blocks :as blocks]))
+   [metabase.sync.metadata-sync.blocks :as blocks]
+   [metabase.sync.metadata-sync.tables :as tables]
+   [metabase.test :as mt]
+   [metabase.util.malli.registry :as mr])
+  (:import
+   (clojure.lang ExceptionInfo)))
 
 (deftest ^:parallel key-order-test
   (testing "Tables sort by schema, nil first, then by name, compared in Clojure"
@@ -124,6 +129,17 @@
   (testing "the default soft limit is 20,000 Fields"
     (is (= 20000 blocks/response-field-limit))
     (is (= 2 (count (:tables (blocks/changes (entries [19999 1 1]) {})))))))
+
+(deftest an-answer-at-the-limit-compares-no-more-ranges-test
+  (let [es       (entries (repeat 300 1))
+        blocks   (blocks/receiver-blocks es)
+        sender   (with-hash-of es ["s" "t000"] h2)
+        hashed   (atom 0)
+        original (mt/original-fn #'blocks/block-hash)]
+    (mt/with-dynamic-fn-redefs [blocks/block-hash (fn [entries] (swap! hashed inc) (original entries))]
+      (testing "once an answer reaches its limit, the ranges after it are not hashed: the answer has `:more` already"
+        (is (=? {:more true} (blocks/changes sender {:blocks blocks :field-limit 50})))
+        (is (= 1 @hashed))))))
 
 ;;; ------------------------------------------------ Properties ------------------------------------------------
 
@@ -260,3 +276,17 @@
     (is (not= (blocks/content-hash [1 2]) (blocks/content-hash [2 1]))))
   (testing "the hash is a lowercase hex SHA-256"
     (is (re-matches #"[0-9a-f]{64}" (blocks/content-hash {:a 1})))))
+
+(deftest a-block-or-range-with-a-key-this-version-does-not-know-is-read-test
+  (testing "a block and a range with a key that only a newer version sends are read, so that version is not refused"
+    (is (mr/validate ::blocks/block {:start ["PUBLIC" "orders"] :hash "a-hash" :a_later_key 1}))
+    (is (mr/validate ::blocks/range {:from nil :to ["PUBLIC" "orders"] :a_later_key 1}))
+    (testing "and so is a schema filter"
+      (is (mr/validate ::tables/schema-filter {:type "inclusion" :patterns "sales" :a_later_key 1})))))
+
+(deftest ^:parallel malformed-entries-are-refused-test
+  (testing "an entry with no hash, or with its values in another order, is an error and not a wrong comparison"
+    (is (thrown? ExceptionInfo (blocks/block-hash [[["s" "t"] nil]])))
+    (is (thrown? ExceptionInfo (blocks/receiver-blocks [[["s" "t"] 1 h1]])))
+    (is (thrown? ExceptionInfo (blocks/changes [[["s" "t"] nil 1]] {:blocks []})))
+    (is (thrown? ExceptionInfo (blocks/covered? [{:from "s" :to nil}] ["s" "t"])))))

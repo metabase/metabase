@@ -1136,8 +1136,13 @@
                   (is (= canonical (rows out-name))))
                 (testing "only the Tables of the workspace's input schemas: the request sends its schema filter"
                   (is (= #{tbl-schema} (t2/select-fn-set :schema :model/Table :db_id receiver :active true))))
-                (testing "a second seed writes nothing"
-                  (is (=? {:counts {:tables_inserted 0 :fields_inserted 0 :fks_changed 0}} (seed!))))
+                (testing "a second seed takes one round and writes nothing"
+                  (is (=? {:rounds 1
+                           :counts {:tables_inserted      0 :tables_updated       0 :tables_retired 0
+                                    :fields_inserted      0 :fields_updated       0 :fields_retired 0
+                                    :link_tables_updated  0 :fks_changed          0
+                                    :stats_tables_updated 0 :field_values_updated 0}}
+                          (seed!))))
                 (mt/with-db (t2/select-one :model/Database :id receiver)
                   (let [mp (mt/metadata-provider)]
                     (mt/with-temp [:model/Transform transform

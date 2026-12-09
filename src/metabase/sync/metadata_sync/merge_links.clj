@@ -9,7 +9,6 @@
    [metabase.sync.db :as sync.db]
    [metabase.sync.metadata-sync.blocks :as blocks]
    [metabase.sync.metadata-sync.merge :as merge]
-   [metabase.sync.metadata-sync.pages :as pages]
    [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
@@ -124,14 +123,15 @@
     (let [merged      (merge/merged-tables database-id)
           applied     (merge/tables-to-apply :links_hash merged batch {:links []})
           applied-ids (mapv (comp :id second) applied)
+          before      (merge/tokens-before applied-ids)
           target-ids  (into [] (comp (mapcat (comp :links first)) (keep (comp :id merged target-key))) applied)
-          fields      (pages/in-batches sync.db/top-level-fields-of-tables (vec (distinct (concat applied-ids
-                                                                                                  target-ids))))
+          fields      (sync.db/top-level-fields-of-tables (vec (distinct (concat applied-ids
+                                                                                 target-ids))))
           index       (merge/field-index fields)
           by-table    (group-by :table_id fields)
-          settings    (u/index-by :field_id (pages/in-batches sync.db/field-user-settings-of-fields
-                                                              (into [] (comp (mapcat by-table) (map :id))
-                                                                    applied-ids)))
+          settings    (u/index-by :field_id (sync.db/field-user-settings-for-fields
+                                             (into [] (comp (mapcat by-table) (map :id))
+                                                   applied-ids)))
           published   (merge/published-table-ids applied-ids)
           plans       (for [[entry {table-id :id}] applied
                             :let  [wanted (wanted-targets table-id (fk-links entry) index merged)]
@@ -145,7 +145,8 @@
             stored  (for [[entry table] applied
                           :let [waits? (some (comp retired target-key) (fk-links entry))]]
                       [entry table (when-not waits? (:hash entry))])]
-        (merge/store-hashes! :links_hash (for [[_entry {table-id :id} links-hash] stored] [table-id links-hash]))
+        (merge/store-hashes! :links_hash (for [[_entry {table-id :id} links-hash] stored] [table-id links-hash])
+                             before)
         ;; an entry held back for a retired target and applied again stores what was stored, so it is no progress
         {:link_tables_updated (count (filter (fn [[entry table links-hash]]
                                                (and (:hash entry) (not= links-hash (:links_hash table))))

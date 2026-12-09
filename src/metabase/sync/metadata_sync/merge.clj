@@ -37,8 +37,9 @@
 
 (mr/def ::batch
   [:map
-   [:covers [:sequential ::blocks/range]]
-   [:tables [:sequential [:merge ::tables/table [:map [:hash :string]]]]]])
+   [:covers  [:sequential ::blocks/range]]
+   [:tables  [:sequential [:merge ::tables/table [:map [:hash :string]]]]]
+   [:skipped {:optional true} [:set [:tuple [:maybe :string] :string]]]])
 
 (mr/def ::counts
   [:map {:closed true}
@@ -120,22 +121,30 @@
                  field-entry
                  (field-defaults (peek (:path field-entry)) (accept/row-value field-entry :base_type))))
 
-(defn- without-refused-changes
-  "`changes` to the Table `existing` without the ones the Table model refuses outside of serialization, which would fail
-  the whole answer: `data_authority` back to `unconfigured`, and `data_source` to or from `metabase-transform`. The
-  sender never sends `metabase-transform`."
-  [changes existing]
-  (let [refused (cond-> #{}
-                  (and (= :unconfigured (:data_authority changes))
-                       (not= :unconfigured (some-> (:data_authority existing) keyword)))
-                  (conj :data_authority)
+(defn- refused-columns
+  "The columns of `values`, a Table entry or changes to the Table `existing`, that the Table model refuses outside of
+  serialization, which would fail the whole answer: `data_authority` back to `unconfigured`, and `data_source` to or
+  from `metabase-transform`. The sender never sends `metabase-transform`."
+  [values existing]
+  (cond-> #{}
+    (and (= :unconfigured (some-> (:data_authority values) keyword))
+         (not= :unconfigured (some-> (:data_authority existing) keyword)))
+    (conj :data_authority)
 
-                  (and (contains? changes :data_source)
-                       (= :metabase-transform (some-> (:data_source existing) keyword)))
-                  (conj :data_source))]
+    (and (contains? values :data_source)
+         (= :metabase-transform (some-> (:data_source existing) keyword)))
+    (conj :data_source)))
+
+(defn- without-refused
+  "The Table `entry` without the [[refused-columns]] for the Table `existing`, in its values and in its `user_set`, so
+  that neither the Table's row nor its settings row is written with them."
+  [entry existing]
+  (let [refused (refused-columns entry existing)]
     (doseq [column refused]
       (log/warnf "Not merging %s of Table %d: the Table model refuses the change" (name column) (:id existing)))
-    (apply dissoc changes refused)))
+    (cond-> (apply dissoc entry refused)
+      (and (seq refused) (contains? entry :user_set))
+      (update :user_set (fn [user-set] (vec (remove (into #{} (map name) refused) user-set)))))))
 
 ;;; ------------------------------------------------ Lookups ------------------------------------------------
 
@@ -144,15 +153,21 @@
   [{table-schema :schema table-name :name}]
   [(or table-schema "") table-name])
 
+(defn- untouched-keys
+  "The [[unique-key]]s of the Tables that a merge of `batch` neither retires nor clears: the ones it has an entry for,
+  and the ones the receiver left out of it, in `:skipped`."
+  [{:keys [tables skipped]}]
+  (into #{}
+        (map unique-key)
+        (concat tables (for [[table-schema table-name] skipped] {:schema table-schema :name table-name}))))
+
 (defn tables-by-key
-  "The Table of the Database with `database-id` that each of `table-keys` merges into, by [[unique-key]], looked up
-  [[pages/query-batch-size]] names at a time. Defective duplicates are left out, so the unique index on Tables allows
-  one Table per key. The name is compared again here: the app DB's collation can ignore case."
+  "The Table of the Database with `database-id` that each of `table-keys` merges into, by [[unique-key]]. Defective
+  duplicates are left out, so the unique index on Tables allows one Table per key. The name is compared again here: the app DB's collation can ignore case."
   [database-id table-keys]
   (let [wanted (into #{} (map (fn [[table-schema table-name]] (unique-key {:schema table-schema :name table-name})))
                      table-keys)]
-    (->> (pages/in-batches #(sync.db/tables-named database-id %) (distinct (map second table-keys)))
-         (remove :is_defective_duplicate)
+    (->> (sync.db/tables-named database-id (distinct (map second table-keys)))
          (filter (comp wanted unique-key))
          (u/index-by unique-key))))
 
@@ -279,20 +294,28 @@
 
 (defn- match-fields
   "The Field of `existing` that each of `field-entries` merges into, or nil, in the same order. A Field matches by its
-  exact name path first, then by its lower-cased path, as sync matches names. Each Field matches at most once."
+  exact name path first, then by its lower-cased path, as sync matches names. A nested Field matches only under the
+  Field that its parent's entry merges into: the Table can also have a retired parent whose name differs by case. Each
+  Field matches at most once."
   [field-entries existing]
   (let [paths      (tables/field-paths existing)
+        index-of   (into {} (map-indexed (fn [i {:keys [path]}] [(vec path) i])) field-entries)
+        ;; the parent of an entry is matched before it
+        order      (sort-by #(count (:path (nth field-entries %))) (range (count field-entries)))
+        parent-id  (fn [matches i]
+                     (some-> (not-empty (pop (vec (:path (nth field-entries i))))) index-of matches :id))
         match-pass (fn [[matches used] index-fn key-fn]
                      (let [index (group-by (comp index-fn paths :id) existing)]
                        (reduce (fn [[matches used] i]
                                  (if-let [match (and (nil? (matches i))
                                                      (->> (index (key-fn (nth field-entries i)))
                                                           (remove (comp used :id))
+                                                          (filter #(= (:parent_id %) (parent-id matches i)))
                                                           preferred-field))]
                                    [(assoc matches i match) (conj used (:id match))]
                                    [matches used]))
                                [matches used]
-                               (range (count field-entries)))))
+                               order)))
         [matches _] (-> [(vec (repeat (count field-entries) nil)) #{}]
                         (match-pass identity (comp vec :path))
                         (match-pass lower-path (comp lower-path :path)))]
@@ -303,28 +326,32 @@
   the receiver's own settings decide the columns that a user can set. `receiver-set` are the columns that the receiver's
   settings row marks as set. Returns `:entry`, the entry to write, in which a column that only the sender marks as set
   has no value, so that it gets its default, and `:keep`, the columns not to write. The merge writes no settings row for
-  such a Table.
+  such a Table. A sensitive `:visibility_type` is written whatever the receiver's settings say: a column that either
+  side hid as sensitive is not shown.
 
   On a Table that is not published, the sender wins: the entry is written as it is, and its settings rows follow the
   sender's. A Field that the receiver hid as sensitive is the one exception, which the Table merge applies before it
   calls this function (see [[keeping-sensitive]])."
   [published? entry receiver-set]
   (if published?
-    (let [sender-set (into #{} (map keyword) (:user_set entry))]
-      {:entry (-> (apply dissoc entry (remove receiver-set sender-set))
+    (let [sender-set (into #{} (map keyword) (:user_set entry))
+          always     (if (= "sensitive" (:visibility_type entry)) #{:visibility_type} #{})]
+      {:entry (-> (apply dissoc entry (remove (into always receiver-set) sender-set))
                   (dissoc :user_set))
-       :keep  receiver-set})
+       :keep  (into #{} (remove always) receiver-set)})
     {:entry entry :keep #{}}))
 
 (defn- keeping-sensitive
-  "`field-entry` as the merge writes it over a Field whose settings row is `settings`: sensitive and marked as set, when
-  the receiver's settings row sets it sensitive. A copy never shows the values of a column that an admin of the
+  "`field-entry` as the merge writes it over the Field `field`, whose settings row is `settings`, when the receiver hid
+  it as sensitive, in the settings row or, for a Field hidden before settings rows, in the Field: sensitive, marked as
+  set, and without the sender's analysis of its column. A copy never shows the values of a column that an admin of the
   receiver hid as sensitive, on any Table."
-  [field-entry settings]
-  (if (= :sensitive (some-> (:visibility_type settings) keyword))
+  [field-entry field settings]
+  (if (some #(= :sensitive (some-> (:visibility_type %) keyword)) [settings field])
     (-> field-entry
         (assoc :visibility_type "sensitive")
-        (update :user_set #(vec (distinct (conj (vec %) "visibility_type")))))
+        (update :user_set #(vec (distinct (conj (vec %) "visibility_type"))))
+        tables/without-analysis-of-sensitive)
     field-entry))
 
 (defn- written-changes
@@ -338,37 +365,50 @@
   Fields by `[table-id path]`, the Fields to retire, and the settings items of the Table and of its matched Fields.
   `settings` is the Table's settings row and `field-settings` the Fields', by Field id."
   [entry current existing settings field-settings]
-  (let [table-id   (:id current)
+  (let [entry      (without-refused entry current)
+        table-id   (:id current)
         published? (true? (:is_published settings))
         rule       (fn [e stored user-set] (published-rule published? e (user-set stored)))
         {table-entry :entry
          table-keep  :keep} (rule entry settings warehouse-schema.user-settings/user-set-table-columns)
         table-changes (-> (table-values table-entry)
-                          (assoc :active true)
+                          ;; the unique index takes a nil schema as the empty one, so either can match the other
+                          (assoc :active true :schema (:schema entry) :initial_sync_status "complete")
                           (written-changes table-keep current)
-                          (without-refused-changes current))
+                          (as-> changes (apply dissoc changes (refused-columns changes current))))
         matches    (match-fields (:fields entry) existing)
         matched    (into #{} (keep :id) matches)
         pairs      (map (fn [field-entry field]
-                          [(cond-> field-entry field (keeping-sensitive (field-settings (:id field)))) field])
+                          [(cond-> field-entry field (keeping-sensitive field (field-settings (:id field)))) field])
                         (:fields entry) matches)
         field-rule (fn [field-entry field]
                      (rule field-entry
                            (field-settings (:id field))
-                           warehouse-schema.user-settings/user-set-field-columns))]
+                           warehouse-schema.user-settings/user-set-field-columns))
+        ;; a new field order makes the Table model set the position of every Field of the Table, so each matched
+        ;; Field is written with the sender's position, also one whose stored position is the sender's already
+        reordered?  (contains? table-changes :field_order)
+        updates    (vec (for [[field-entry current] pairs
+                              :when current
+                              :let  [{e :entry k :keep} (field-rule field-entry current)
+                                     values  (assoc (field-values e)
+                                                    :name   (peek (vec (:path field-entry)))
+                                                    :active true)
+                                     changes (cond-> (written-changes values k current)
+                                               (and reordered? (not (k :position)))
+                                               (assoc :position (:position values)))]
+                              :when (seq changes)]
+                          (assoc changes :id (:id current))))
+        ;; a JSON Field that starts to unfold makes the Field model set every Field nested in it active, so a nested
+        ;; Field that the entry does not have is retired again
+        names-by-id (into {} (map (juxt :id :name)) existing)
+        unfolded   (into #{}
+                         (keep (fn [{:keys [id json_unfolding]}] (when (true? json_unfolding) (names-by-id id))))
+                         updates)]
     {:published?     published?
      :table-update   (when (seq table-changes) (assoc table-changes :id table-id))
      :table-item     [table-id entry settings]
-     :updates        (vec (for [[field-entry current] pairs
-                                :when current
-                                :let  [{e :entry k :keep} (field-rule field-entry current)
-                                       changes (written-changes (assoc (field-values e)
-                                                                       :name   (peek (vec (:path field-entry)))
-                                                                       :active true)
-                                                                k
-                                                                current)]
-                                :when (seq changes)]
-                            (assoc changes :id (:id current))))
+     :updates        updates
      :inserts        (vec (for [[field-entry current] pairs
                                 :when (nil? current)]
                             [table-id (vec (:path field-entry)) (:entry (field-rule field-entry nil))]))
@@ -379,7 +419,9 @@
                                 :when current]
                             [(:id current) field-entry (field-settings (:id current))]))
      :retired        (vec (for [field existing
-                                :when (and (:active field) (not (matched (:id field))))]
+                                :when (and (not (matched (:id field)))
+                                           (or (:active field)
+                                               (unfolded (first (:nfc_path field)))))]
                             {:id (:id field) :active false}))}))
 
 (defn- update-tables!
@@ -389,11 +431,11 @@
   (if (empty? pairs)
     {:fields_inserted 0 :fields_updated 0 :fields_retired 0}
     (let [table-ids      (mapv (comp :id second) pairs)
-          existing       (group-by :table_id (pages/in-batches sync.db/fields-of-tables table-ids))
+          existing       (group-by :table_id (sync.db/fields-of-tables table-ids))
           all-fields     (into [] cat (vals existing))
-          settings       (u/index-by :table_id (pages/in-batches sync.db/table-user-settings-of-tables table-ids))
-          field-settings (u/index-by :field_id (pages/in-batches sync.db/field-user-settings-of-fields
-                                                                 (mapv :id all-fields)))
+          settings       (u/index-by :table_id (sync.db/table-user-settings-for-tables table-ids))
+          field-settings (u/index-by :field_id (sync.db/field-user-settings-for-fields
+                                                (mapv :id all-fields)))
           plans          (for [[entry {table-id :id :as current}] pairs]
                            (table-plan entry current (existing table-id []) (settings table-id) field-settings))
           followed       (remove :published? plans)
@@ -431,26 +473,46 @@
 
 ;;; ------------------------------------------------ Hashes ------------------------------------------------
 
+(defn tokens-before
+  "The change token and stats token of each Table with `table-ids`, by Table id: what [[store-hashes!]] needs, read
+  before a merge writes."
+  [table-ids]
+  (into {}
+        (mapcat (fn [batch]
+                  (let [batch        (vec batch)
+                        tokens       (hashes/change-tokens batch)
+                        stats-tokens (hashes/stats-tokens batch)]
+                    (for [table-id batch]
+                      [table-id {:tables_token (tokens table-id) :stats_token (stats-tokens table-id)}]))))
+        (partition-all pages/query-batch-size table-ids)))
+
 (defn store-hashes!
-  "Store `hash-column` of each Table in `hashes`, `[table-id hash]` pairs, keeping the other hashes stored for it, with
-  the Table's change token and stats token after the merge's writes. A write that moves either token is one that the
-  receiver did not merge, and the receiver then asks for the Table again (see
+  "Store `hash-column` of each Table in `hashes`, `[table-id hash]` pairs, or `[table-id hash columns]` with other
+  columns to store, such as `:field_count`, keeping the other hashes stored for it, with the Table's change token and
+  stats token after the merge's writes. `before` are the tokens from [[tokens-before]],
+  read before those writes. A stored token that is not the one in `before` is kept: a write that was not a merge's
+  moved it after the request was made, and the next request must still see that write (see
   [[metabase.sync.metadata-sync.receive]])."
-  [hash-column hashes]
+  [hash-column hashes before]
   (doseq [batch (partition-all pages/query-batch-size hashes)]
-    (let [table-ids    (mapv first batch)
-          stored       (u/index-by :table_id (sync.db/merged-hash-rows table-ids))
-          tokens       (hashes/change-tokens table-ids)
-          stats-tokens (hashes/stats-tokens table-ids)]
+    (let [table-ids (mapv first batch)
+          stored    (u/index-by :table_id (sync.db/merged-hash-rows table-ids))
+          after     (tokens-before table-ids)
+          token     (fn [table-id column]
+                      (let [kept (get-in stored [table-id column])]
+                        (if (and kept (not= kept (get-in before [table-id column])))
+                          kept
+                          (get-in after [table-id column]))))]
       (when (seq stored)
         (sync.db/delete-merged-hash-rows! (vec (keys stored))))
       (sync.db/insert-merged-hash-rows!
-       (mapv (fn [[table-id table-hash]]
-               (assoc (merge {:table_id table-id :tables_hash nil :links_hash nil :stats_hash nil}
-                             (stored table-id))
+       (mapv (fn [[table-id table-hash columns]]
+               (assoc (merge {:table_id table-id :tables_hash nil :links_hash nil :stats_hash nil :field_count nil}
+                             (stored table-id)
+                             columns)
                       hash-column   table-hash
-                      :tables_token (tokens table-id)
-                      :stats_token  (stats-tokens table-id)))
+                      :tables_token (token table-id :tables_token)
+                      :stats_token  (token table-id :stats_token)))
              batch)))))
 
 (mu/defn update-tables-keeping-tokens!
@@ -458,15 +520,16 @@
   write gets the token after it, so that the next request does not take the write for an edit (see
   [[metabase.sync.metadata-sync.receive]])."
   [changes :- [:sequential [:map [:id ::lib.schema.id/table]]]]
-  (let [table-ids (mapv :id changes)
-        before    (hashes/change-tokens table-ids)
-        current   (filterv #(= (:tables_token %) (before (:table_id %)))
-                           (pages/in-batches sync.db/merged-hash-rows table-ids))]
-    (table/update-tables! changes)
-    (let [after (hashes/change-tokens (mapv :table_id current))]
-      (doseq [batch (partition-all pages/query-batch-size current)]
-        (sync.db/delete-merged-hash-rows! (mapv :table_id batch))
-        (sync.db/insert-merged-hash-rows! (mapv #(assoc % :tables_token (after (:table_id %))) batch))))))
+  (t2/with-transaction [_conn]
+    (let [table-ids (mapv :id changes)
+          before    (hashes/change-tokens table-ids)
+          current   (filterv #(= (:tables_token %) (before (:table_id %)))
+                             (sync.db/merged-hash-rows table-ids))]
+      (table/update-tables! changes)
+      (let [after (hashes/change-tokens (mapv :table_id current))]
+        (doseq [batch (partition-all pages/query-batch-size current)]
+          (sync.db/delete-merged-hash-rows! (mapv :table_id batch))
+          (sync.db/insert-merged-hash-rows! (mapv #(assoc % :tables_token (after (:table_id %))) batch)))))))
 
 (defn merged-tables
   "The active Tables of the Database with `database-id`, with their stored hashes, by [[unique-key]]."
@@ -481,10 +544,11 @@
   - each entry whose Table was merged, and whose hash differs from the one stored in `hash-column`, or no hash is
     stored;
   - `none`, an entry with no content, with each merged Table inside the batch's `:covers` that the batch has no entry
-    for and that has a stored hash in `hash-column`."
-  [hash-column merged {:keys [covers tables]} none]
+    for, that the receiver did not leave out of it (see [[untouched-keys]]), and that has a stored hash in
+    `hash-column`."
+  [hash-column merged {:keys [covers tables] :as batch} none]
   (let [merged?  (fn [table] (some? (:tables_hash table)))
-        in-batch (into #{} (map unique-key) tables)]
+        in-batch (untouched-keys batch)]
     (into (vec (for [entry (m/distinct-by unique-key tables)
                      :let  [table (merged (unique-key entry))]
                      :when (and (merged? table) (not= (:hash entry) (get table hash-column)))]
@@ -519,7 +583,7 @@
   [table-ids]
   (into #{}
         (comp (filter (comp true? :is_published)) (map :table_id))
-        (pages/in-batches sync.db/table-user-settings-of-tables (vec table-ids))))
+        (sync.db/table-user-settings-for-tables (vec table-ids))))
 
 ;;; ------------------------------------------------ Merge ------------------------------------------------
 
@@ -527,29 +591,38 @@
   "Merge the tables `batch` into the Database with `database-id`, and return counts of what it did. Each of `:tables`
   is a Table's entry with its `:hash`; an entry that is not [[tables/sendable?]] is left out, since no sender sends
   one. `:covers` are the ranges of Table keys that the batch describes in full: an active Table inside them that the
-  batch does not have is retired. The writes are in one transaction."
+  batch does not have, and that the receiver did not leave out of it, is retired. The writes are in one transaction."
   [database-id :- ::lib.schema.id/database
    batch       :- ::batch]
   (let [entries (into [] (comp (filter tables/sendable?) (m/distinct-by unique-key)) (:tables batch))]
     (t2/with-transaction [_conn]
       (let [existing       (tables-by-key database-id (map pages/table-key entries))
+            before         (tokens-before (mapv :id (vals existing)))
             stored         (into {}
                                  (map (juxt :table_id :tables_hash))
-                                 (pages/in-batches sync.db/merged-hash-rows (mapv :id (vals existing))))
+                                 (sync.db/merged-hash-rows (mapv :id (vals existing))))
             current        (comp existing unique-key)
             unchanged?     (fn [entry]
                              (let [table (current entry)]
-                               (and (:active table) (= (:hash entry) (stored (:id table))))))
-            [new old]      ((juxt remove filter) current entries)
-            to-update      (into [] (comp (remove unchanged?) (map (juxt identity current))) old)
-            {:keys [ids fields]} (insert-tables! database-id new)
+                               (and (:active table)
+                                    (= (:schema entry) (:schema table))
+                                    (= (:hash entry) (stored (:id table))))))
+            [added matched]      ((juxt remove filter) current entries)
+            to-update      (into [] (comp (remove unchanged?) (map (juxt identity current))) matched)
+            {:keys [ids fields]} (insert-tables! database-id added)
             field-counts   (update-tables! to-update)
-            written        (concat (for [entry new] [(ids (pages/table-key entry)) (:hash entry)])
-                                   (for [[entry {table-id :id}] to-update] [table-id (:hash entry)]))]
-        (store-hashes! :tables_hash written)
+            ;; the receiver weighs a merged Table by the sender's count of its Fields, as the sender does
+            field-count    (fn [entry] {:field_count (count (:fields entry))})
+            written        (concat (for [entry added]
+                                     [(ids (pages/table-key entry)) (:hash entry) (field-count entry)])
+                                   (for [[entry {table-id :id}] to-update]
+                                     [table-id (:hash entry) (field-count entry)]))]
+        (store-hashes! :tables_hash written before)
         (merge field-counts
-               {:tables_inserted  (count new)
+               {:tables_inserted  (count added)
                 :tables_updated   (count to-update)
-                :tables_unchanged (- (count old) (count to-update))
-                :tables_retired   (retire-tables! database-id (:covers batch) (into #{} (map unique-key) entries))}
+                :tables_unchanged (- (count matched) (count to-update))
+                :tables_retired   (retire-tables! database-id
+                                                  (:covers batch)
+                                                  (untouched-keys (assoc batch :tables entries)))}
                (update field-counts :fields_inserted + fields))))))

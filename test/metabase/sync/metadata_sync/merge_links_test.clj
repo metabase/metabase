@@ -61,16 +61,17 @@
 (deftest links-replace-the-fk-targets-test
   (mt/with-temp [:model/Database {db-id :id} {}]
     (merge-tables! db-id)
-    (is (=? {:link_tables_updated 1} (merge-links! db-id [(fk "person_id") (fk "seller_id")])))
+    (is (= {:link_tables_updated 1 :link_tables_cleared 0 :fks_changed 2}
+           (merge-links! db-id [(fk "person_id") (fk "seller_id")])))
     (is (= {"id" nil "person_id" "people" "seller_id" "people"} (targets db-id)))
     (is (= (links/links-hash [(fk "person_id") (fk "seller_id")]) (links-hash db-id "orders")))
     (testing "a link that is gone is cleared"
-      (merge-links! db-id [(fk "person_id")])
+      (is (= {:link_tables_updated 1 :link_tables_cleared 0 :fks_changed 1} (merge-links! db-id [(fk "person_id")])))
       (is (= {"id" nil "person_id" "people" "seller_id" nil} (targets db-id))))
     (testing "the same links again write nothing"
-      (is (=? {:link_tables_updated 0} (merge-links! db-id [(fk "person_id")]))))
+      (is (= {:link_tables_updated 0 :link_tables_cleared 0 :fks_changed 0} (merge-links! db-id [(fk "person_id")]))))
     (testing "a Table in the covered ranges with no entry loses its links and its links hash"
-      (is (=? {:link_tables_cleared 1} (merge-links! db-id nil)))
+      (is (= {:link_tables_updated 0 :link_tables_cleared 1 :fks_changed 1} (merge-links! db-id nil)))
       (is (= {"id" nil "person_id" nil "seller_id" nil} (targets db-id)))
       (is (nil? (links-hash db-id "orders"))))))
 

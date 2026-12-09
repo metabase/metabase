@@ -26,8 +26,8 @@
   and the answer gets the name of the request back."
   [sender-name receiver-id]
   (loop [rounds 1]
-    (let [request  (receive/request receiver-id)
-          response (-> (send/changes-response (through-json (assoc request :database sender-name)))
+    (let [request  (receive/request! receiver-id)
+          response (-> (send/changes-response! (through-json (assoc request :database sender-name)))
                        (assoc :database (:database request))
                        through-json)
           {:keys [more progress]} (receive/apply-response! receiver-id response)]

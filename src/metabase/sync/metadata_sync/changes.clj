@@ -51,8 +51,10 @@
   (let [hash-of                              (into {} (map (juxt first second)) entries)
         {sent :tables :keys [covered more]}  (blocks/changes entries {:blocks (:tables known)})
         sent-tables                          (into [] (keep (u/index-by pages/table-key selected)) sent)
-        built                                (zipmap (map pages/table-key sent-tables) (tables/entries sent-tables))]
-    {:batches (batch "tables" covered (mapv (fn [k] (assoc (built k) :hash (hash-of k))) sent))
+        built                                (u/index-by pages/table-key (tables/entries sent-tables))]
+    {:batches (batch "tables" covered (into []
+                                            (keep (fn [k] (some-> (built k) (assoc :hash (hash-of k)))))
+                                            sent))
      :more    more}))
 
 (defn- links-changes
@@ -64,10 +66,10 @@
   stops at the limit, and each answer makes progress."
   [selected known]
   (let [table-links                         (links/table-links selected selected)
+        ;; a Table with no links is sent with none, so the receiver clears links that only it has
         links-by-key                        (into {}
-                                                  (keep (fn [{table-id :id :as table}]
-                                                          (when-let [table-links (table-links table-id)]
-                                                            [(pages/table-key table) table-links])))
+                                                  (map (fn [{table-id :id :as table}]
+                                                         [(pages/table-key table) (table-links table-id [])]))
                                                   selected)
         hashes                              (update-vals links-by-key links/links-hash)
         entries                             (vec (sort-by first blocks/key-compare
@@ -84,7 +86,7 @@
                                            sent))
      :more    more}))
 
-(def stats-bytes-per-field
+(def ^:private stats-bytes-per-field
   "The size of a stats entry, in bytes as JSON, that weighs as much as one Field of an entry for the soft limit of an
   answer. A Field's entry is about this size, so an answer of stats is about as large as an answer of tables:
   [[blocks/response-field-limit]] times this, about 10 MB."
@@ -93,7 +95,7 @@
 (defn- stats-weight [size]
   (max 1 (long (Math/ceil (/ (double size) stats-bytes-per-field)))))
 
-(defn- stats-changes
+(defn- stats-changes!
   "The stats batch for `selected`, or none, and `:more`. It reads the stored hashes to compare, and builds the entries
   of the sent Tables only. A Table's weight for the soft limit is the size of its stats entry over
   [[stats-bytes-per-field]].
@@ -121,7 +123,7 @@
                                            sent-tables))
      :more    more}))
 
-(mu/defn changes :- ::answer
+(mu/defn changes! :- ::answer
   "The next part of what differs between the Database with `database-id` and a receiver that has the blocks in
   `[:known :tables]`, `[:known :links]` and `[:known :stats]`. `:schema-filter` selects the Tables, as in
   [[tables/selection]].
@@ -136,6 +138,8 @@
   (let [{:keys [schema-filter known]} request
         selected                      (tables/selection database-id schema-filter)
         table-hashes                  (hashes/table-hashes! selected)
+        ;; a Table deleted since it was selected has no hash, and is left out
+        selected                      (filterv (comp table-hashes :id) selected)
         entries                       (mapv (fn [{table-id :id :as table}]
                                               (let [{entry-hash :hash :keys [field-count]} (table-hashes table-id)]
                                                 [(pages/table-key table) entry-hash field-count]))
@@ -147,4 +151,4 @@
       (let [links-answer (links-changes selected known)]
         (if (seq (:batches links-answer))
           (assoc links-answer :more true)
-          (stats-changes selected known))))))
+          (stats-changes! selected known))))))
