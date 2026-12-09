@@ -33,6 +33,8 @@
    (java.time OffsetDateTime ZonedDateTime)
    (java.util.regex Pattern)))
 
+(set! *warn-on-reflection* true)
+
 (api-scope/defscope agent-doctor-read "agent:doctor:read"
   (deferred-tru "Read the status of this Metabase instance"))
 
@@ -80,7 +82,7 @@
   [value]
   (when (> (count value) min-cut-length)
     (Pattern/compile (str "(?:" (str/join "|" (for [n (range (dec (count value)) (dec min-cut-length) -1)]
-                                                 (Pattern/quote (subs value 0 n))))
+                                                (Pattern/quote (subs value 0 n))))
                           ")(?=\\.\\.\\.$)")
                      Pattern/CASE_INSENSITIVE)))
 
