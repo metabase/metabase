@@ -31,8 +31,8 @@
                                 :metabase/discourage-wall-clock-arithmetic                 2
                                 :metabase/modules                                          15
                                 :metabase/namespace-name                                   3
-                                :metabase/validate-defendpoint-has-response-schema         327
-                                :metabase/validate-defendpoint-query-params-use-kebab-case 48
+                                :metabase/validate-defendpoint-has-response-schema         333
+                                :metabase/validate-defendpoint-query-params-use-kebab-case 44
                                 :metabase/validate-defendpoint-route-uses-kebab-case       42
                                 :non-arg-vec-return-type-hint                              1
                                 :reduce-without-init                                       3

@@ -124,6 +124,7 @@ export function getDataStudioMetadataRoutes() {
           <Route index element={<PLUGIN_DEPENDENCIES.DependencyGraphPage />} />
         </Route>
       )}
+      {PLUGIN_DATA_TESTING.getDataModelMeasureTestRoutes()}
       <Route
         path="database/:databaseId/schema/:schemaId/table/:tableId"
         element={redirect(
