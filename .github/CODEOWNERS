@@ -65,7 +65,7 @@ bin/ui-package @metabase/devex
 # .clj-kondo/config.edn @metabase/devex
 
 # @metabase/cloud-ops
-src/metabase/analytics/prometheus.clj @metabase/cloud-ops
+src/metabase/analytics/prometheus/metrics.clj @metabase/cloud-ops
 
 # @metabase/metabot
 # Backend modules are in the generated block below.
