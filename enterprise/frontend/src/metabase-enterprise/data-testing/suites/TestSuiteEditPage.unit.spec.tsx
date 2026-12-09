@@ -297,4 +297,15 @@ describe("TestSuiteEditPage", () => {
       result: "failure",
     });
   });
+
+  it("removes a test with the keyboard", async () => {
+    setup({ suite: SUITE });
+
+    await screen.findByLabelText("Name");
+    screen.getAllByRole("button", { name: "Remove" })[0].focus();
+    await userEvent.keyboard("{Enter}");
+
+    expect(screen.getAllByRole("button", { name: "Remove" })).toHaveLength(1);
+    expect(screen.queryByText(PAID_ORDERS_TEST.name)).not.toBeInTheDocument();
+  });
 });

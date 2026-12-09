@@ -360,7 +360,12 @@ function MemberRow({
           </Text>
         )}
       </Stack>
-      <ActionIcon variant="subtle" aria-label={t`Remove`} onClick={onRemove}>
+      <ActionIcon
+        variant="subtle"
+        aria-label={t`Remove`}
+        onClick={onRemove}
+        onKeyDown={(event) => event.stopPropagation()}
+      >
         <Icon name="close" />
       </ActionIcon>
     </Group>
