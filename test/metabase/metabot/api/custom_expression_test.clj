@@ -171,8 +171,11 @@
            (mt/user-http-request :rasta :post 200 endpoint
                                  (request-body (cond-> {:mode mode :metrics nil :measures nil}
                                                  source (assoc :source source))))
-           (is (= (str @prompt-var (when source @#'custom-expression/edit-rules))
-                  (:system (llm-prompts calls))))))))))
+           (let [system (:system (llm-prompts calls))]
+             (is (= (str @prompt-var (when source @#'custom-expression/edit-rules))
+                    system))
+             (is (= (some? source)
+                    (str/includes? system "Apply the request to the current formula"))))))))))
 
 (deftest generate-cleans-llm-output-test
   (testing "generate cleans the expression and name the LLM returns"
@@ -630,7 +633,7 @@
     (f)))
 
 (deftest generate-metabot-permission-test
-  (testing "generate returns a 403 without the metabot permission"
+  (testing "generate returns a 403 without the natural-language query permission"
     (do-without-nlq-permission
      #(doseq [overrides [{} {:mode "filter" :metrics nil :measures nil :source "[Total] > 100"}]]
         (testing (pr-str overrides)
@@ -986,8 +989,8 @@
 
 (deftest generate-source-size-limit-test
   (testing "generate caps the length of the current formula"
-    (check-size-limit {:source (string-of-length @#'custom-expression/max-source-chars)}
-                      {:source (string-of-length (inc @#'custom-expression/max-source-chars))})))
+    (check-size-limit {:source (string-of-length 2000)}
+                      {:source (string-of-length 2001)})))
 
 (deftest generate-table-name-size-limit-test
   (testing "generate caps the length of the table name"

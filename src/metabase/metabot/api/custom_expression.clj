@@ -179,11 +179,11 @@
    "checked per row that must be true or false, and it keeps the rows where it is true. It must not use aggregation "
    "functions.\n\n"
    shared-rules
-   "Combine comparisons and true/false functions with and, or and not. A column or value on its own is not a filter "
-   "unless the column is true/false. The name describes the rows the filter keeps.\n\n"
+   "Combine comparisons and true/false functions with and, or and not. A column or value on its own is a filter only "
+   "when it is true/false. The name describes the rows the filter keeps.\n\n"
    "Examples:\n"
    "\"big orders\" -> {\"expression\": \"[Total] > 100\", \"name\": \"Orders over 100\"}\n"
-   "\"discounted\" -> {\"expression\": \"notNull([Discount])\", \"name\": \"Discounted orders\"}\n"
+   "\"discounted\" -> {\"expression\": \"[Discount] > 0\", \"name\": \"Discounted orders\"}\n"
    "\"created this year\" -> {\"expression\": \"year([Created At]) = year(now())\", \"name\": \"Created this year\"}\n"
    "\"gmail users\" -> {\"expression\": \"endsWith([User → Email], \\\"@gmail.com\\\")\", \"name\": \"Gmail users\"}"))
 
@@ -374,7 +374,7 @@
    {:role "user" :content (user-message request)}])
 
 (mu/defn- generate :- ::response-schema
-  "Draft a custom expression and result-column name for `request`, or revise its `:source`.
+  "Draft a custom expression and a name for it from `request`.
 
   The request map follows `::request-schema`:
 
