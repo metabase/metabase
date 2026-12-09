@@ -558,18 +558,17 @@
       (f worktree-id))))
 
 (deftest instance-cleanups-delete-the-default-worktrees-remappings-test
-  (testing "a cleanup of the instance's workspace, called in a worktree, deletes the default worktree's remappings and
-            keeps the worktree's"
+  (testing "a cleanup of the instance's workspace deletes the default worktree's remappings and keeps the worktree's"
     (testing "when workspace mode is turned off"
       (do-with-instance-and-worktree-remappings!
        (fn [worktree-id]
          (mdb/with-worktree-scope worktree-id (ws.settings/workspaces-enabled! false))
          (is (= #{[worktree-id "ws_tree"]} (remapping-rows))))))
-    (testing "when an update of the Database changes its workspace schema"
+    (testing "when an update of the Database, which only the default worktree can make, changes its workspace schema"
       (do-with-instance-and-worktree-remappings!
        (fn [worktree-id]
          (mt/user-http-request :crowberto :put 200 (str "database/" (mt/id))
-                               (worktree.tu/worktree-request-options worktree-id)
+                               (worktree.tu/worktree-request-options mdb/default-worktree-id)
                                {:settings {:database-workspace-schema "ws_main_2"}})
          (is (= #{[worktree-id "ws_tree"]} (remapping-rows))))))
     (testing "when the instance's workspace gets another schema"

@@ -3,10 +3,12 @@
   (:require
    [clojure.test :refer :all]
    [metabase.collections.models.collection :as collection]
+   [metabase.config.core :as config]
    [metabase.data-studio.db :as data-studio.db]
    [metabase.events.core :as events]
    [metabase.events.test-util :as events.tu]
    [metabase.permissions.models.permissions-group :as perms-group]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.sync.core :as sync]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -751,3 +753,20 @@
           (is (= [{:id unpublished :is_published false}]
                  (map #(select-keys % [:id :is_published])
                       (:unpublished_upstream_tables (selection no-settings))))))))))
+
+(deftest scans-of-tables-in-a-worktree-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mt/with-temp [:model/Database    {db-id :id}    {:engine :h2 :details (:details (mt/db))}
+                     :model/Table       {table-id :id} {:db_id db-id}
+                     :model/Field       {field-id :id} {:table_id table-id}
+                     :model/FieldValues _              {:field_id field-id :values [1 2]}]
+        (let [opts    (worktree.tu/worktree-request-options worktree-id)
+              request #(mt/user-http-request :crowberto :post 400 (str "data-studio/table/" %) opts
+                                             {:table_ids [table-id]})]
+          (testing "a worktree other than the default one can't sync or scan Tables"
+            (is (= "Syncs and field value scans can only be run in the default worktree." (request "sync-schema")))
+            (is (= "Syncs and field value scans can only be run in the default worktree." (request "rescan-values"))))
+          (testing "a worktree other than the default one can't discard the field values of Tables"
+            (is (= "Field values can only be discarded in the default worktree." (request "discard-values")))
+            (is (t2/exists? :model/FieldValues :field_id field-id))))))))

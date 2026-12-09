@@ -16,9 +16,16 @@
    [metabase.sync.sync-metadata.tables :as sync-metadata.tables]
    [metabase.sync.task.sync-database :as task.sync-database]
    [metabase.sync.worktree-copy :as worktree-copy]
+   [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.warehouse-schema.schema :as warehouse-schema.schema]
    [metabase.warehouses.schema :as warehouses.schema]))
+
+(defn check-default-worktree
+  "Throws a 400 in a remote sync worktree other than the default one, for a request to sync a Database or scan its field
+  values. Sync records metadata that belongs to every worktree, so it runs only for a request in the default one."
+  []
+  (mdb/check-default-worktree (tru "Syncs and field value scans can only be run in the default worktree.")))
 
 (mu/defn analyze-db!
   "Perform in-depth analysis on the data for all Tables in the Database with `database-id`."

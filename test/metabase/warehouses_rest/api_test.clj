@@ -23,6 +23,7 @@
    [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.premium-features.core :as premium-features]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.request.core :as request]
    [metabase.secrets.core :as secret]
    [metabase.settings.core :as setting :refer [defsetting]]
@@ -3747,3 +3748,34 @@
                          (request-statement-count :get 200 path)))]
           (is (= (counts ["S0" "S1"])
                  (counts ["S0" "S1" "S2" "S3" "S4" "S5" "S6" "S7"]))))))))
+
+(deftest database-changes-and-syncs-in-a-worktree-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mt/with-temp [:model/Database {db-id :id} {:name "Unchanged" :engine :h2 :details (:details (mt/db))}
+                     :model/Table    {table-id :id} {:db_id db-id}
+                     :model/Field    {field-id :id} {:table_id table-id}
+                     :model/FieldValues _ {:field_id field-id :values [1 2]}]
+        (mt/with-model-cleanup [:model/Database]
+          (let [opts       (worktree.tu/worktree-request-options worktree-id)
+                request    (fn [method url body]
+                             (mt/user-http-request :crowberto method 400 url opts body))
+                db-count   (t2/count :model/Database)
+                changed    "Databases can only be added, changed or deleted in the default worktree."
+                synced     "Syncs and field value scans can only be run in the default worktree."
+                discarded  "Field values can only be discarded in the default worktree."]
+            (testing "a worktree other than the default one can't add, change or delete a Database"
+              (is (= changed (request :post "database" {:name "New" :engine "h2" :details (:details (mt/db))})))
+              (is (= changed (request :post "database/sample_database" {})))
+              (is (= changed (request :put (str "database/" db-id) {:name "Changed"})))
+              (is (= changed (request :post (format "database/%d/stub" db-id) {})))
+              (is (= changed (request :post (format "database/%d/dismiss_spinner" db-id) {})))
+              (is (= changed (request :delete (str "database/" db-id) {})))
+              (is (= db-count (t2/count :model/Database)))
+              (is (= "Unchanged" (t2/select-one-fn :name :model/Database :id db-id))))
+            (testing "a worktree other than the default one can't sync or scan a Database"
+              (is (= synced (request :post (format "database/%d/sync_schema" db-id) {})))
+              (is (= synced (request :post (format "database/%d/rescan_values" db-id) {}))))
+            (testing "a worktree other than the default one can't discard field values"
+              (is (= discarded (request :post (format "database/%d/discard_values" db-id) {})))
+              (is (t2/exists? :model/FieldValues :field_id field-id)))))))))

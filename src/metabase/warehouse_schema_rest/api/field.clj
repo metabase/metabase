@@ -253,6 +253,7 @@
    FieldValues."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
+  (sync/check-default-worktree)
   (analytics/track-event! :snowplow/simple_event {:event "field_manual_scan" :target_id id})
   (let [field  (api/write-check (warehouse-schema-rest.db/field id))
         ;; Grant full permissions so that permission checks pass during sync. If a user has DB detail perms
@@ -274,6 +275,7 @@
    Database is set up to automatically sync FieldValues, they will be recreated during the next cycle."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
+  (field-values/check-discard-in-default-worktree)
   (field-values/delete-field-values! (field-values/ids-of-fields [(u/the-id (api/write-check (warehouse-schema-rest.db/field id)))]))
   {:status :success})
 

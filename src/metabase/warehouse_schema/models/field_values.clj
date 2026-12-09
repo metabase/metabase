@@ -738,6 +738,12 @@
 
 ;;; ----------------------------------------------------- Writes -----------------------------------------------------
 
+(defn check-discard-in-default-worktree
+  "Throws a 400 in a remote sync worktree other than the default one, for a request to discard FieldValues: they belong
+  to every worktree."
+  []
+  (mdb/check-default-worktree (tru "Field values can only be discarded in the default worktree.")))
+
 (mu/defn delete-field-values! :- :nil
   "Delete the FieldValues with `ids` in one transaction, publishing their delete event."
   [ids :- [:sequential ms/PositiveInt]]

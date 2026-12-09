@@ -1180,3 +1180,19 @@
                      (mt/user-http-request :crowberto :post 400 (format "field/%d/values" field-id) opts
                                            {:values [[1 "one"] [2 "two"]]})))
               (is (not (t2/exists? :model/FieldValues :field_id field-id :type :full))))))))))
+
+(deftest scans-of-a-field-in-a-worktree-test
+  (when config/ee-available?
+    (mt/test-driver :h2
+      (worktree.tu/with-worktree [worktree-id]
+        (mt/with-temp [:model/Database    {db-id :id}    {}
+                       :model/Table       {table-id :id} {:db_id db-id}
+                       :model/Field       {field-id :id} {:table_id table-id :base_type :type/Integer :has_field_values :list}
+                       :model/FieldValues _              {:field_id field-id :values [1 2]}]
+          (let [opts    (worktree.tu/worktree-request-options worktree-id)
+                request #(mt/user-http-request :crowberto :post 400 (format "field/%d/%s" field-id %) opts {})]
+            (testing "a worktree other than the default one can't scan a Field"
+              (is (= "Syncs and field value scans can only be run in the default worktree." (request "rescan_values"))))
+            (testing "a worktree other than the default one can't discard a Field's values"
+              (is (= "Field values can only be discarded in the default worktree." (request "discard_values")))
+              (is (t2/exists? :model/FieldValues :field_id field-id)))))))))
