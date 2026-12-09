@@ -564,6 +564,24 @@
               (fn [channels]
                 (map #(dissoc % :recipients) channels)))))
 
+(defn unreadable-card-ids
+  "The ids among `card-ids` of the Cards the current user cannot read."
+  [card-ids]
+  (if (seq card-ids)
+    (into #{} (comp (remove mi/can-read?) (map :id)) (t2/hydrate (pulse.db/cards (vec (distinct card-ids))) :can_read))
+    #{}))
+
+(def ^:private hidden-card-keys
+  "The keys a Card of a Pulse keeps when the current user cannot read the Card: its id and its PulseCard options."
+  [:id :include_csv :include_xls :format_rows :pivot_results :dashboard_card_id :dashboard_id :parameter_mappings])
+
+(defn hide-unreadable-cards
+  "`pulses` with each of their `:cards` that the current user cannot read reduced to its id and its PulseCard options."
+  [pulses]
+  (let [unreadable (unreadable-card-ids (into [] (comp (mapcat :cards) (keep :id)) pulses))
+        hide       (fn [card] (cond-> card (contains? unreadable (:id card)) (select-keys hidden-card-keys)))]
+    (mapv #(m/update-existing % :cards (partial mapv hide)) pulses)))
+
 (defn maybe-strip-pulses-sensitive-metadata
   "[[maybe-strip-sensitive-metadata]] for `pulses`, with the permissions of the Collections they are in read
   together."
@@ -572,16 +590,18 @@
         owners      (map #(if (is-alert? %) (get alert-cards (:id %)) %) pulses)
         _           (run! check-collection-key owners)
         permitted   (collection-ids-permitting (map :collection_id owners) :read)]
-    (map (fn [pulse owner]
-           (if (contains? permitted (:collection_id owner))
-             pulse
-             (strip-sensitive-metadata pulse)))
-         pulses
-         owners)))
+    (hide-unreadable-cards
+     (map (fn [pulse owner]
+            (if (contains? permitted (:collection_id owner))
+              pulse
+              (strip-sensitive-metadata pulse)))
+          pulses
+          owners))))
 
 (defn maybe-strip-sensitive-metadata
   "If the current user does not have collection read permissions for the pulse, but can still read the pulse due to
-  being the creator or a recipient, we return it with some metadata removed."
+  being the creator or a recipient, we return it with some metadata removed. Either way, the Cards the current user
+  cannot read keep only their id and PulseCard options."
   [pulse]
   (first (maybe-strip-pulses-sensitive-metadata [pulse])))
 

@@ -67,9 +67,7 @@
                          (mi/readable %)
                          (mi/writable %)))
                      models.pulse/maybe-filter-pulses-recipients)
-        pulses  (if creator-or-recipient
-                  (models.pulse/maybe-strip-pulses-sensitive-metadata pulses)
-                  pulses)
+        pulses  (models.pulse/maybe-strip-pulses-sensitive-metadata pulses)
         pulses  (t2/hydrate pulses :can_write)
         queries (pulse.db/card-queries (into #{}
                                              (comp (mapcat :cards) (remove :dataset_query) (map :id))
@@ -114,11 +112,11 @@
                             collection_id))))))
 
 (defn- without-unreadable-dashboard-cards
-  "`cards` without those the current user cannot read when `dashboard-id` is non-nil, else `cards`. Keeps a ref with no
-  `:id`, or with the id of no Card, for the permission checks to judge."
+  "When `dashboard-id` is non-nil, `cards` without those the current user cannot read; otherwise `cards`. A ref with no
+  `:id`, or whose `:id` names no Card, is kept."
   [dashboard-id cards]
-  (if-let [ids (and dashboard-id (not-empty (into [] (keep :id) cards)))]
-    (let [unreadable (into #{} (comp (remove mi/can-read?) (map :id)) (t2/hydrate (pulse.db/cards ids) :can_read))]
+  (if dashboard-id
+    (let [unreadable (models.pulse/unreadable-card-ids (keep :id cards))]
       (into [] (remove (comp unreadable :id)) cards))
     cards))
 
@@ -130,13 +128,14 @@
   dashboard's. View access to the dashboard is enough to subscribe to it:
   https://github.com/metabase/metabase/pull/17722
 
-  A dashboard subscription leaves out the `cards` the current user cannot read; any other Pulse with such a card is
+  A dashboard subscription may hold `cards` the current user cannot read: they are stored, the response shows only their
+  id and options, and a send skips them while its creator cannot read them. Any other Pulse with such a card is
   refused."
   [cards channels requested]
   (perms/check-has-application-permission :subscription false)
-  (let [pulse-data (without-collection-for-dashboard-subscription requested)
-        cards      (without-unreadable-dashboard-cards (:dashboard_id requested) cards)]
-    (api/create-check :model/Pulse (assoc pulse-data :cards cards))
+  (let [pulse-data (without-collection-for-dashboard-subscription requested)]
+    (api/create-check :model/Pulse (assoc pulse-data
+                                          :cards (without-unreadable-dashboard-cards (:dashboard_id requested) cards)))
     ;; Check after the permission checks, so the error tells a caller nothing about a dashboard they cannot read.
     ;; Check `requested`, not `pulse-data`: for a dashboard subscription, `pulse-data` has both collection keys set
     ;; to nil.
@@ -147,9 +146,10 @@
       (collection/maybe-reconcile-collection-position! (select-keys pulse-data [:collection_id :collection_position]))
       ;; ok, now create the Pulse
       (api/check-500
-       (first (models.pulse/create-pulses! [(assoc pulse-data
-                                                   :cards    (mapv models.pulse/card->ref cards)
-                                                   :channels channels)]))))))
+       (first (models.pulse/hide-unreadable-cards
+               (models.pulse/create-pulses! [(assoc pulse-data
+                                                    :cards    (mapv models.pulse/card->ref cards)
+                                                    :channels channels)])))))))
 
 (def ^:private PulseChannelRecipient
   [:map {:closed true}
@@ -301,8 +301,10 @@
 
   A dashboard subscription stays in the collection of its dashboard, and it has no pin position. Throw a 400 when
   `pulse-updates` has a different `:collection_id` or `:collection_position`. Values equal to the stored ones are
-  accepted and ignored. Its `:cards` lose those the current user cannot read; any other Pulse given such a card is
-  refused."
+  accepted and ignored.
+
+  A dashboard subscription may be given `:cards` the current user cannot read, as for
+  [[create-pulse-with-perm-checks!]]. Any other Pulse given such a card is refused."
   [id {:keys [cards] :as pulse-updates}]
   ;; Validate `:cards` up front so a bad card ref is a clean 400, not a 500. This fn is called
   ;; directly (e.g. from the agent API), not only through the PUT endpoint whose schema already
@@ -321,10 +323,8 @@
     (let [;; Drop the unchanged keys before every check below: the collection check would demand write access to the old
           ;; and the requested collection, and `before-update` throws on any change to `:collection_id`.
           pulse-updates (cond->> pulse-updates
-                          (:dashboard_id pulse-before-update) (drop-unchanged-collection-keys pulse-before-update))
-          pulse-updates (m/update-existing pulse-updates :cards
-                                           (partial without-unreadable-dashboard-cards (:dashboard_id pulse-before-update)))]
-      (check-card-read-permissions (:cards pulse-updates))
+                          (:dashboard_id pulse-before-update) (drop-unchanged-collection-keys pulse-before-update))]
+      (check-card-read-permissions (without-unreadable-dashboard-cards (:dashboard_id pulse-before-update) cards))
       (let [pulse-updates (maybe-add-recipients pulse-updates pulse-before-update)]
         (t2/with-transaction [_conn]
           ;; If the collection or position changed with this update, we might need to fixup the old and/or new collection,
@@ -333,7 +333,7 @@
           ;; ok, now update the Pulse
           (models.pulse/update-pulse! id (select-keys pulse-updates [:name :cards :channels :skip_if_empty :collection_id
                                                                      :collection_position :archived :parameters]))))))
-  (models.pulse/retrieve-pulse id))
+  (first (models.pulse/hide-unreadable-cards [(models.pulse/retrieve-pulse id)])))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
