@@ -31,7 +31,6 @@ const cleanForSnapshot = (element: Element) => {
     node.removeAttribute("aria-controls");
     node.removeAttribute("aria-describedby");
     node.removeAttribute("aria-labelledby");
-    node.removeAttribute("data-orientation");
   });
 
   return clone;
