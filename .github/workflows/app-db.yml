@@ -214,6 +214,13 @@ jobs:
     # Shared by every app DB job below via `*app-db-test-steps`.
     steps: &app-db-test-steps
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      - name: Log runner CPU and memory
+        if: >-
+          ${{ github.event.pull_request.head.repo.full_name == github.repository
+          && github.head_ref == 'experiment/app-db-speedup-slow-tests' && matrix.version.name == 'MySQL 9' }}
+        run: |
+          lscpu | grep -E 'Model name|^CPU\(s\):' || true
+          free -h || true
       - name: Test ${{ matrix.version.name }}
         id: test-driver
         uses: ./.github/actions/test-driver
