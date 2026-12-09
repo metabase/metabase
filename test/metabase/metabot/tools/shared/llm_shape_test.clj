@@ -109,6 +109,10 @@
       (is (str/includes? xml "### Dimensions"))
       (is (str/includes? xml "The following dimensions can be used for filter- or group-by operations"))
       (is (str/includes? xml "metabase://metric/42/dimensions/{field_id}"))
+      (is (str/includes? xml "Before you filter on a categorical dimension"))
+      (is (str/includes? xml "{field_id}`. A group-by alone does not need it."))
+      (is (not (str/includes? xml "do not need this")))
+      (is (not (str/includes? xml "Before using any field in comparisons")))
       (is (str/includes? xml "The metric is stored in the following collection"))
       (is (str/includes? xml "Default Time Dimension Field: date"))
       (is (str/ends-with? (str/trim xml) "</metric>"))))
@@ -320,6 +324,10 @@
       (is (str/includes? xml "Foreign key fields from related tables"))
       (is (str/includes? xml "<related-table"))
       (is (str/includes? xml "metabase://table/10/fields/{field_id}"))
+      (is (str/includes? xml "Before you filter on a categorical field"))
+      (is (str/includes? xml "{field_id}`. A group-by alone does not need it."))
+      (is (not (str/includes? xml "do not need this")))
+      (is (not (str/includes? xml "Before using any field in comparisons")))
       (is (str/ends-with? (str/trim xml) "</table>"))))
   (testing "includes measures and segments when present"
     (let [table {:id 10
@@ -368,6 +376,10 @@
       (is (str/includes? xml "### Fields"))
       (is (str/includes? xml "The following fields are available in this model"))
       (is (str/includes? xml "metabase://model/5/fields/{field_id}"))
+      (is (str/includes? xml "Before you filter on a categorical field"))
+      (is (str/includes? xml "{field_id}`. A group-by alone does not need it."))
+      (is (not (str/includes? xml "do not need this")))
+      (is (not (str/includes? xml "Before using any field in comparisons")))
       ;; Python closes with </model>
       (is (str/ends-with? (str/trim xml) "</model>")))))
 

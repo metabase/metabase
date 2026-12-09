@@ -1,5 +1,6 @@
 (ns metabase.metabot.agent.prompt-gating-test
   (:require
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [metabase.metabot.agent.prompts :as prompts]
    [metabase.metabot.scope :as scope]
@@ -462,3 +463,70 @@
             (is (re-find #"tell the user that you can't combine it in one query" rendered))
             (is (not (re-find #"construct_notebook_query" rendered)))
             (is (not (re-find #"run_query" rendered)))))))))
+
+(def ^:private grounding-templates
+  "The system prompts that include the grounding snippet, without the NLQ fallback template."
+  ["embedding-next.selmer"
+   "internal.selmer"
+   "natural-language-querying-only.selmer"
+   "slackbot.selmer"
+   "sql-querying-only.selmer"])
+
+(defn- check-grounding-sample-value-rule
+  "Check that `rendered` asks for sample values before a filter or a fixed value, and not before a group-by alone."
+  [rendered]
+  (is (not (str/includes? rendered "filter or group by a categorical field")))
+  (is (str/includes? rendered "A group-by alone needs no samples, because the database finds the values."))
+  (is (str/includes? rendered "For a group-by, read them only when several columns could match."))
+  (is (str/includes? rendered (str "Before you filter on a categorical field, or write one of its values into a query "
+                                   "(for example in a `case` expression), sample its values first")))
+  (testing "the similar-columns rule, the exception and the reason stay"
+    (is (str/includes? rendered (str "don't pick by name resemblance. Read their descriptions and sample values and "
+                                     "choose the one whose semantics match the request.")))
+    (is (str/includes? rendered
+                       "For numeric, date, or free-text fields where the user's intent maps onto the schema directly"))
+    (is (str/includes? rendered "a query that silently returns zero rows"))))
+
+(deftest ^:parallel sample-values-not-read-for-a-group-by-test
+  (doseq [template grounding-templates]
+    (testing template
+      (check-grounding-sample-value-rule (render-template template all-yes-perms active-sql-tool-names)))))
+
+(def ^:private nlq-sample-value-clause
+  (str "to confirm its fields before building, and read the sample values of a categorical field before you filter "
+       "on it or write one of its values into the query, or when you must choose between similar fields"))
+
+(deftest ^:parallel sample-value-rule-in-profile-prompts-test
+  (testing "natural-language-querying-only.selmer"
+    (let [rendered (render-template "natural-language-querying-only.selmer" all-yes-perms active-sql-tool-names)]
+      (is (str/includes? rendered nlq-sample-value-clause))
+      (is (not (str/includes? rendered "confirm its fields and sample values before building")))))
+  (testing "sql-querying-only.selmer"
+    (let [rendered (render-template "sql-querying-only.selmer" all-yes-perms active-sql-tool-names)]
+      (is (str/includes? rendered
+                         "- Verify the format of categorical fields you will filter on (codes vs names, casing, etc.)"))
+      (is (str/includes? rendered (str "- Sample the values of categorical columns that you will filter on or write "
+                                       "into the query (for example in a CASE expression)")))
+      (is (str/includes? rendered (str "- **Always verify actual field values first** - never guess. Numeric amounts, "
+                                       "ranges on date or timestamp columns and searches in free-text columns need "
+                                       "no sample check.")))
+      (is (not (str/includes? rendered "- Sample data to see actual values")))
+      (is (str/includes? rendered "- Never assume field names or formats - always verify"))))
+  (testing "slackbot.selmer"
+    (let [rendered (render-template "slackbot.selmer" all-yes-perms active-sql-tool-names)]
+      (is (str/includes? rendered (str "4. **Validate field formats** - Before you filter on a categorical field, or "
+                                       "write one of its values into a query, check its actual values to understand "
+                                       "their structure")))
+      (is (str/includes? rendered (str "available fields, their formats and relationships. Before you filter on a "
+                                       "categorical field, check its actual values. This prevents")))
+      (is (not (str/includes? rendered "Before any filtering, check actual field values")))
+      (is (not (str/includes? rendered "relationships, and actual values")))
+      (is (str/includes? rendered "For categorical filters, check actual field values")))))
+
+;; https://github.com/metabase/metabase/pull/83372 plans to delete natural-language-querying-fallback.selmer;
+;; delete this test with it.
+(deftest ^:parallel nlq-fallback-sample-value-rule-test
+  (let [rendered (render-template "natural-language-querying-fallback.selmer" all-yes-perms active-sql-tool-names)]
+    (check-grounding-sample-value-rule rendered)
+    (is (str/includes? rendered nlq-sample-value-clause))
+    (is (not (str/includes? rendered "confirm its fields and sample values before building")))))
