@@ -164,6 +164,35 @@
         (finally
           (delete-coordinate! coordinate))))))
 
+(deftest postgres-ends-an-idle-standalone-renewal-test
+  (when (= :postgres (mdb/db-type))
+    (let [coordinate  (coordinate)
+          claim       (lease/try-acquire! coordinate {:lease-duration (t/seconds 5)})
+          lock-owner! (mt/original-fn #'search.db/lock-lease-owner!)
+          renew-row!  (mt/original-fn #'search.db/renew-lease!)]
+      (try
+        (t2/with-connection [conn (mdb/app-db)]
+          (set-postgres-session-timeouts! conn {:idle-ms 0, :lock-ms 0})
+          (mt/with-dynamic-fn-redefs [search.db/lock-lease-owner! (fn [conn coordinate owner]
+                                                                    (is (= {:idle-ms 5000, :lock-ms 1250}
+                                                                           (search.db/postgres-fence-timeouts-ms conn)))
+                                                                    (lock-owner! conn coordinate owner))
+                                      search.db/renew-lease!      (fn [conn coordinate owner duration-ms]
+                                                                    ;; Pause after the owner-row lock and before renewal sends its UPDATE.
+                                                                    (let [pid (postgres-backend-pid conn)]
+                                                                      (t2/with-connection [observer (mdb/app-db)]
+                                                                        (is (true? (tu/poll-until 15000
+                                                                                                  (not (postgres-backend-exists? observer pid)))))))
+                                                                    (renew-row! conn coordinate owner duration-ms))]
+            (is (thrown? Exception (lease/renew! conn claim)))))
+        (let [replacement (lease/try-acquire! coordinate)]
+          (is (:taken-over? replacement))
+          (is (false? (lease/release! claim)))
+          (when replacement
+            (is (true? (lease/release! replacement)))))
+        (finally
+          (delete-coordinate! coordinate))))))
+
 (deftest postgres-fence-lock-timeout-rolls-back-mutation-test
   (when (= :postgres (mdb/db-type))
     (let [{:keys [version lang_code] :as coordinate} (coordinate)
