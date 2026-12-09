@@ -342,7 +342,7 @@
     ;; The test helpers that run searches on the deprecated in-place engine, which is removed in 0.68.0, allowed only
     ;; in the namespaces that used them when it was deprecated.
     metabase.search.test-util/with-legacy-search
-    {:namespaces ["^(?:metabase-enterprise\\.data-apps\\.search-test|metabase\\.metabot\\.cache-prefix-test|metabase\\.metabot\\.tools\\.search-test|metabase\\.search\\.api-test|metabase\\.search\\.filter-test|metabase\\.search\\.query-count-test|metabase\\.search\\.test-util)$"]}
+    {:namespaces ["^(?:metabase-enterprise\\.data-apps\\.search-test|metabase\\.metabot\\.cache-prefix-test|metabase\\.metabot\\.tools\\.search-test|metabase\\.search\\.api-test|metabase\\.search\\.filter-test|metabase\\.search\\.query-count-test|metabase\\.search\\.test-util|metabase\\.testing-api\\.api-test)$"]}
     metabase.search.test-util/with-appdb-search-and-legacy-search
     {:namespaces ["^(?:metabase-enterprise\\.data-apps\\.checks-test|metabase-enterprise\\.database-routing\\.search-test|metabase-enterprise\\.metabot\\.tools\\.semantic-search-test|metabase-enterprise\\.transforms\\.api-test|metabase\\.documents\\.search-test|metabase\\.metabot\\.tools\\.search-test|metabase\\.search\\.api-test|metabase\\.transforms-rest\\.api\\.transform-test)$"]}
     metabase.search.test-util/with-appdb-search-if-available-otherwise-legacy
