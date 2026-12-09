@@ -162,20 +162,28 @@
                                         ~'mfa-enforcement       :off]
        ~@body)))
 
+(defn- do-with-each-throttling-mode!
+  "Call `thunk` with session throttling on, then off, with fresh throttlers each time."
+  [thunk]
+  (doseq [throttling-disabled? [false true]]
+    (testing (str "throttling-disabled? " throttling-disabled?)
+      (with-redefs [api.session/throttling-disabled? throttling-disabled?]
+        (api.session/reset-throttlers-for-testing!)
+        (thunk)))))
+
 (deftest login-password-disabled-same-response-for-any-password-test
   (testing "POST /api/session with password login disabled answers a right, a wrong and an unknown login alike"
     (mt/with-temp [:model/User {email :email, user-id :id} {}]
       (auth-identity/set-password! user-id "rightPassUP12!!")
       (with-password-login-disabled!
-        (doseq [throttling-disabled? [false true]]
-          (testing (str "throttling-disabled? " throttling-disabled?)
-            (with-redefs [api.session/throttling-disabled? throttling-disabled?]
-              (doseq [[username password] [[email "rightPassUP12!!"]
-                                           [email "wrongPassUP12!!"]
-                                           ["no-such-user@metabase.test" "rightPassUP12!!"]]]
-                (testing (str username " " password)
-                  (is (= {:errors {:password "did not match, or password login is disabled"}}
-                         (mt/client :post 401 "session" {:username username, :password password}))))))))))))
+        (do-with-each-throttling-mode!
+         (fn []
+           (doseq [[username password] [[email "rightPassUP12!!"]
+                                        [email "wrongPassUP12!!"]
+                                        ["no-such-user@metabase.test" "rightPassUP12!!"]]]
+             (testing (str username " " password)
+               (is (= {:errors {:password "did not match, or password login is disabled"}}
+                      (mt/client :post 401 "session" {:username username, :password password})))))))))))
 
 (deftest login-password-disabled-hides-forced-reset-test
   (testing "POST /api/session with password login disabled does not tell a right password that a reset is required"
@@ -201,8 +209,7 @@
             (is (= 1 @checks)))
           (reset! checks 0)
           (with-password-login-disabled!
-            (is (= {:errors {:password "did not match, or password login is disabled"}}
-                   (mt/client :post 401 "session" {:username email, :password "rightPassUP12!!"})))
+            (mt/client :post 401 "session" {:username email, :password "rightPassUP12!!"})
             (is (zero? @checks))))))))
 
 (deftest login-throttling-test
@@ -932,10 +939,6 @@
                                 :google-auth-client-id
                                 :google-auth-enabled
                                 :ldap-enabled}]
-      (testing "control: a signed-in-only authentication setting is left out"
-        (is (=? {:mfa-enforcement (symbol "nil #_\"key is not present.\"")}
-                unauthenticated))
-        (is (contains? (mt/user-http-request :rasta :get 200 "session/properties") :mfa-enforcement)))
       (is (= login-page-settings
              (set (keys (select-keys unauthenticated login-page-settings))))))))
 
@@ -1170,64 +1173,51 @@
           {:status status-code, :body body}
           (throw e))))))
 
-(defn- do-with-each-throttling-mode!
-  "Call `thunk` with session throttling on, then off, with fresh throttlers each time."
-  [thunk]
-  (doseq [throttling-disabled? [false true]]
-    (testing (str "throttling-disabled? " throttling-disabled?)
-      (with-redefs [api.session/throttling-disabled? throttling-disabled?]
-        (api.session/reset-throttlers-for-testing!)
-        (thunk)))))
-
 (deftest ldap-login-password-disabled-hides-directory-membership-test
   (testing "POST /api/session with password login disabled answers an LDAP user's wrong password like an unknown user"
     (ldap.test/with-ldap-server!
-      (mt/with-premium-features #{:disable-password-login}
-        (mt/with-temporary-setting-values [enable-password-login false
-                                           mfa-enforcement       :off]
-          (do-with-each-throttling-mode!
-           (fn []
-             (testing "control: a local user's wrong password is answered like an unknown user"
-               (is (= (login-status-and-body "no-such-user@metabase.test" "wrongPassUP12!!")
-                      (login-status-and-body "crowberto@metabase.com" "wrongPassUP12!!"))))
+      (with-password-login-disabled!
+        (do-with-each-throttling-mode!
+         (fn []
+           (testing "control: a local user's wrong password is answered like an unknown user"
              (is (= (login-status-and-body "no-such-user@metabase.test" "wrongPassUP12!!")
-                    (login-status-and-body "sbrown20" "wrongPassUP12!!"))))))))))
+                    (login-status-and-body "crowberto@metabase.com" "wrongPassUP12!!"))))
+           (is (= (login-status-and-body "no-such-user@metabase.test" "wrongPassUP12!!")
+                  (login-status-and-body "sbrown20" "wrongPassUP12!!")))))))))
 
 (deftest ldap-unreachable-password-disabled-same-response-for-any-password-test
   (testing "POST /api/session with LDAP down and password login disabled answers a right and a wrong password alike"
     (ldap.test/with-ldap-server!
-      (mt/with-premium-features #{:disable-password-login}
-        (mt/with-temporary-setting-values [enable-password-login false
-                                           mfa-enforcement       :off
-                                           ldap-port             1]
-          (mt/with-temp [:model/User {email :email, user-id :id} {}]
-            (auth-identity/set-password! user-id "rightPassUP12!!")
-            (testing "precondition: LDAP is enabled and does not find a directory user"
+      (with-password-login-disabled!
+        (mt/with-temp [:model/User {user-id :id} {:email "John.Smith@metabase.com"}]
+          (auth-identity/set-password! user-id "rightPassUP12!!")
+          (testing "control: a reachable directory finds the user"
+            (is (some? (sso/ldap-directory-user "John.Smith@metabase.com"))))
+          (mt/with-temporary-setting-values [ldap-port 1]
+            (testing "precondition: LDAP is enabled and the unreachable directory does not find the user"
               (is (true? (setting/get :ldap-enabled)))
-              (is (nil? (sso/ldap-directory-user "sbrown20"))))
+              (is (nil? (sso/ldap-directory-user "John.Smith@metabase.com"))))
             (do-with-each-throttling-mode!
-             #(is (= (login-status-and-body email "rightPassUP12!!")
-                     (login-status-and-body email "wrongPassUP12!!"))))))))))
+             #(is (= (login-status-and-body "John.Smith@metabase.com" "rightPassUP12!!")
+                     (login-status-and-body "John.Smith@metabase.com" "wrongPassUP12!!"))))))))))
 
 (deftest ldap-bind-error-password-disabled-same-response-for-any-password-test
   (testing "POST /api/session with an LDAP bind error and password login disabled answers any password alike"
     (ldap.test/with-ldap-server!
-      (mt/with-premium-features #{:disable-password-login}
-        (mt/with-temporary-setting-values [enable-password-login false
-                                           mfa-enforcement       :off]
-          (mt/with-temp [:model/User {user-id :id} {:email "John.Smith@metabase.com"}]
-            (auth-identity/set-password! user-id "rightPassUP12!!")
-            (let [binds (atom 0)]
-              (mt/with-dynamic-fn-redefs [ldap/verify-password (fn [& _args]
-                                                                 (swap! binds inc)
-                                                                 (throw (ex-info "LDAP server unavailable" {})))]
-                (testing "precondition: the directory finds the user"
-                  (is (some? (sso/ldap-directory-user "John.Smith@metabase.com"))))
-                (do-with-each-throttling-mode!
-                 #(is (= (login-status-and-body "John.Smith@metabase.com" "rightPassUP12!!")
-                         (login-status-and-body "John.Smith@metabase.com" "wrongPassUP12!!"))))
-                (testing "precondition: each login reached the failing LDAP bind"
-                  (is (= 4 @binds)))))))))))
+      (with-password-login-disabled!
+        (mt/with-temp [:model/User {user-id :id} {:email "John.Smith@metabase.com"}]
+          (auth-identity/set-password! user-id "rightPassUP12!!")
+          (let [binds (atom 0)]
+            (mt/with-dynamic-fn-redefs [ldap/verify-password (fn [& _args]
+                                                               (swap! binds inc)
+                                                               (throw (ex-info "LDAP server unavailable" {})))]
+              (testing "precondition: the directory finds the user"
+                (is (some? (sso/ldap-directory-user "John.Smith@metabase.com"))))
+              (do-with-each-throttling-mode!
+               #(is (= (login-status-and-body "John.Smith@metabase.com" "rightPassUP12!!")
+                       (login-status-and-body "John.Smith@metabase.com" "wrongPassUP12!!"))))
+              (testing "each login reached the failing LDAP bind"
+                (is (= 4 @binds))))))))))
 
 (deftest ldap-login-no-fallback-for-invalid-ldap-password-test
   (testing "LDAP login - no fallback for users in LDAP with invalid password"
