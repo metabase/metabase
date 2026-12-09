@@ -50,7 +50,7 @@
 
 ;; Install the queue node-affinity `DriverDelegate` when Quartz's JDBC properties are set.
 ;; This registers here rather than in `metabase.mq.init` because the delegate belongs to this backend alone.
-;; If the affinity subclass can't be loaded, `install-delegate!` falls back to the plain per-database delegate.
+;; If the affinity subclass can't be loaded, `install-delegate!` keeps the secure per-database delegate already set.
 (app-db.quartz/register-jdbc-property-setter! quartz-affinity/install-delegate!)
 
 (def ^:private job-group
