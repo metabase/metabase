@@ -459,6 +459,13 @@
   (let [root (collection.root/hydrated-root-collection collection-namespace)]
     (map #(collection.root/hydrate-root-collection % root) entities)))
 
+(defn- subject-summary
+  "What a saved-test node shows of its subject `subject`: its id, its name, and the id, name and personal flag of its
+  collection when hydrated."
+  [subject]
+  (cond-> (select-keys subject [:id :name])
+    (:collection subject) (assoc :collection (select-keys (:collection subject) [:id :name :is_personal]))))
+
 (mu/defn- hydrate-entities :- [:sequential Entity]
   "`entities` of the entity type `entity-type`, hydrated with what the dependency graph responses show."
   [entity-type :- ::deps.dependency-types/dependency-types
@@ -494,8 +501,10 @@
                 (not api/*is-superuser?*) (map #(select-keys % [:id :slug :name])))
     (:transform-test :card-test :segment-test :measure-test :action-test)
     (let [subject-k (second (saved-test-subject-keys entity-type))]
-      (map #(update % subject-k select-keys [:id :name])
-           (t2/hydrate entities :creator :last_run subject-k)))
+      (map #(update % subject-k subject-summary)
+           (t2/hydrate entities :creator :last_run (if (#{:card-test :action-test} entity-type)
+                                                     [subject-k [:collection :is_personal]]
+                                                     subject-k))))
     :test-fixture (t2/hydrate entities :creator)))
 
 (mu/defn- fetch-and-hydrate-nodes :- [:map-of ::deps.schema/node Entity]
@@ -611,9 +620,12 @@
         (string-matches-query? (entity-location entity) q))))
 
 (mu/defn- in-personal-collection? :- [:maybe :boolean]
-  "Returns true if `entity` is in a personal collection."
+  "Returns true if `entity` is in a personal collection, or is a saved test whose subject is."
   [entity :- ::entity-node]
-  (get-in entity [:data :collection :is_personal]))
+  (let [[_ subject-k] (saved-test-subject-keys (keyword (:type entity)))]
+    (get-in entity (if subject-k
+                     [:data subject-k :collection :is_personal]
+                     [:data :collection :is_personal]))))
 
 (mu/defn- sort-dependents :- [:sequential ::entity-node]
   "Sort `entities` by `sort-column` in `sort-direction`."
