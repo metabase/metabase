@@ -15,6 +15,7 @@ import {
   waitFor,
   within,
 } from "__support__/ui";
+import { checkNotNull } from "metabase/utils/types";
 
 import {
   MOCK_ADAPTER,
@@ -289,9 +290,9 @@ describe("FilterBar", () => {
         value: [or(leaf(mockSegment("A")), leaf(mockSegment("B")))],
       });
       act(() => {
-        const editor = getTiptapEditor();
-        editor?.view.focus();
-        editor?.state.doc.descendants((node, pos) => {
+        const editor = checkNotNull(getTiptapEditor());
+        editor.view.focus();
+        editor.state.doc.descendants((node, pos) => {
           if (node.type.name === "connector") {
             editor.commands.setNodeSelection(pos);
           }
@@ -543,9 +544,9 @@ describe("FilterBar", () => {
     it("moves the draft after then once a Summaries column is picked", async () => {
       await setup({ value: [leaf(mockSegment("Active users"))] });
       act(() => {
-        const editor = getTiptapEditor();
-        editor?.view.focus();
-        editor?.commands.setTextSelection(editor.state.doc.content.size);
+        const editor = checkNotNull(getTiptapEditor());
+        editor.view.focus();
+        editor.commands.setTextSelection(editor.state.doc.content.size);
       });
       await typeText("count");
       await userEvent.keyboard("{Enter}");

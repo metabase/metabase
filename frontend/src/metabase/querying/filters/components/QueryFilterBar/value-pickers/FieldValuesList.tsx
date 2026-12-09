@@ -38,7 +38,7 @@ const FreeTextMessage = ({
 }) => {
   const text = query.trim();
   if (text !== "") {
-    return <PickerMessage>{t`Press Enter to use “${text}”`}</PickerMessage>;
+    return <PickerMessage>{t`Press Enter to add “${text}”`}</PickerMessage>;
   } else if (fallback) {
     return <PickerMessage>{fallback}</PickerMessage>;
   }

@@ -288,7 +288,7 @@ describe("QueryFilterBar", () => {
 
       await typeText("Gear");
 
-      expect(screen.getByText("Press Enter to use “Gear”")).toBeInTheDocument();
+      expect(screen.getByText("Press Enter to add “Gear”")).toBeInTheDocument();
       await userEvent.keyboard("{Enter}");
       expect(getFilterValues(getNewQuery())).toEqual([["Gear"]]);
     });
@@ -327,7 +327,7 @@ describe("QueryFilterBar", () => {
       await typeText("zed");
 
       expect(
-        await screen.findByText("Press Enter to use “zed”"),
+        await screen.findByText("Press Enter to add “zed”"),
       ).toBeInTheDocument();
       await userEvent.keyboard("{Enter}");
       expect(getFilterValues(getNewQuery())).toEqual([["zed"]]);
@@ -368,7 +368,7 @@ describe("QueryFilterBar", () => {
       await typeText("secret");
 
       expect(
-        await screen.findByText("Press Enter to use “secret”"),
+        await screen.findByText("Press Enter to add “secret”"),
       ).toBeInTheDocument();
       await userEvent.keyboard("{Enter}");
       expect(getFilterValues(getNewQuery())).toEqual([["secret"]]);
@@ -384,7 +384,7 @@ describe("QueryFilterBar", () => {
       await typeText("Acme");
 
       expect(
-        await screen.findByText("Press Enter to use “Acme”"),
+        await screen.findByText("Press Enter to add “Acme”"),
       ).toBeInTheDocument();
       await userEvent.keyboard("{Enter}");
       expect(getFilterValues(getNewQuery())).toEqual([["Acme"]]);
@@ -398,7 +398,7 @@ describe("QueryFilterBar", () => {
       await typeText("bob");
 
       expect(
-        await screen.findByText("Press Enter to use “bob”"),
+        await screen.findByText("Press Enter to add “bob”"),
       ).toBeInTheDocument();
       await userEvent.keyboard("{Enter}");
       expect(getFilterValues(getNewQuery())).toEqual([["bob"]]);

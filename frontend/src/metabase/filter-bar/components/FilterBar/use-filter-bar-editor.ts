@@ -104,10 +104,8 @@ export const useFilterBarEditor = <F>({
     error,
     hasFilters,
     clear: () => {
-      if (editor) {
-        setValue(editor, []);
-        onChange([]);
-      }
+      setValue(editor, []);
+      onChange([]);
     },
     suggestion,
     listKeysRef,

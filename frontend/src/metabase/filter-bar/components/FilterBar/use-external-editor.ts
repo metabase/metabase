@@ -9,18 +9,18 @@ import type { ExternalEditorView } from "../FilterPopover/types";
 export const useExternalEditor = <F>(adapter: FilterBarAdapter<F>) => {
   const [request, setRequest] = useState<ExternalEditorRequest<F> | null>(null);
 
-  const close = (editor: Editor | null) => {
+  const close = (editor: Editor) => {
     setRequest(null);
-    editor?.commands.focus();
+    editor.commands.focus();
   };
 
-  const dismiss = (editor: Editor | null) => {
+  const dismiss = (editor: Editor) => {
     if (request) {
       close(editor);
     }
   };
 
-  const render = (editor: Editor | null): ExternalEditorView | null =>
+  const render = (editor: Editor): ExternalEditorView | null =>
     request && {
       pos: request.pos,
       content: adapter.stage(request.targetStage).renderExternalEditor({
