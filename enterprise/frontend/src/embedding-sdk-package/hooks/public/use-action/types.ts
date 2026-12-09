@@ -299,16 +299,18 @@ type HttpActionValueTypes = {
 };
 
 /**
- * An `enum`'s values, or the TypeScript type of the value's `type`, which a
- * result field may be alone.
+ * A list's readonly array of its items' values, an `enum`'s values, or the
+ * TypeScript type of the value's `type`, which a result field may be alone.
  */
 type HttpActionValue<TSchema> = TSchema extends keyof HttpActionValueTypes
   ? HttpActionValueTypes[TSchema]
-  : TSchema extends { values: readonly (infer TValue)[] }
-    ? TValue
-    : TSchema extends { type: infer TType extends keyof HttpActionValueTypes }
-      ? HttpActionValueTypes[TType]
-      : never;
+  : TSchema extends { type: "list"; items: infer TItems }
+    ? readonly HttpActionValue<TItems>[]
+    : TSchema extends { values: readonly (infer TValue)[] }
+      ? TValue
+      : TSchema extends { type: infer TType extends keyof HttpActionValueTypes }
+        ? HttpActionValueTypes[TType]
+        : never;
 
 /** The parameters of `TDefinition` a caller sets: those that aren't hidden. */
 type HttpActionCallerParameter<TDefinition extends HttpActionDefinition> =

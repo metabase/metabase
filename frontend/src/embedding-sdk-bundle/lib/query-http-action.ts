@@ -12,7 +12,7 @@ import {
 import type {
   BaseEntityId,
   HttpActionRead,
-  ParametersForActionExecution,
+  HttpActionTestParameters,
   QueryHttpActionPagesRequest,
   QueryHttpActionRequest,
 } from "metabase-types/api";
@@ -70,7 +70,7 @@ const getQueryArgs = ({
   id: definition.entity_id as BaseEntityId,
   // Forwarded unchanged: the SDK keeps the parameter bag loose, and the
   // endpoint validates the values server-side.
-  parameters: parameters as ParametersForActionExecution,
+  parameters: parameters as HttpActionTestParameters,
 });
 
 const getPagesArgs = ({
@@ -149,8 +149,9 @@ export const queryHttpAction =
  * for the list: its first page, the next page with `direction`, or every page
  * again with `fresh` or `skipMemory`. Each page is a read like
  * `queryHttpAction`'s, so a page another reader holds comes from memory. A
- * list whose last read failed, or one of whose pages expired, is read again.
- * A read without `direction`, `fresh` or `skipMemory` keeps the list until
+ * list whose last read failed, or one of whose pages expired, is read again,
+ * and so is a list whose refetch failed, when its next page is read. A read
+ * without `direction`, `fresh` or `skipMemory` keeps the list until
  * `release`.
  */
 export const queryHttpActionPages =
@@ -168,15 +169,21 @@ export const queryHttpActionPages =
       preview: getHttpActionPreview(reduxStore, target.definition),
     };
     const isRefetch = fresh === true || skipMemory === true;
-    // RTK never checks an infinite entry's own `forceRefetch`.
-    const isStale = () => {
-      const { data, status } = queryHttpActionPagesEndpoint.select(args)(
-        reduxStore.getState(),
-      );
-      return (
-        status === QueryStatus.rejected ||
-        (data?.pages.some((page) => !isUnexpiredRead(page)) ?? false)
-      );
+    const getReadOptions = () => {
+      const { data, isError, isFetchNextPageError } =
+        queryHttpActionPagesEndpoint.select(args)(reduxStore.getState());
+      // A failed refetch keeps the list it had, so the page that failed is
+      // the next page, which only reading the list again reaches.
+      const readDirection =
+        isError && !isFetchNextPageError ? undefined : direction;
+      // RTK never checks an infinite entry's own `forceRefetch`.
+      const isStale =
+        isError ||
+        (data?.pages.some((page) => !isUnexpiredRead(page)) ?? false);
+      return {
+        direction: readDirection,
+        forceRefetch: isRefetch || (readDirection === undefined && isStale),
+      };
     };
 
     return startRead(
@@ -189,10 +196,9 @@ export const queryHttpActionPages =
       () =>
         reduxStore.dispatch(
           queryHttpActionPagesEndpoint.initiate(args, {
+            ...getReadOptions(),
             subscribe: direction === undefined && !isRefetch,
-            direction,
             initialPageParam: args.parameters,
-            forceRefetch: isRefetch || (direction === undefined && isStale()),
           }),
         ),
     );

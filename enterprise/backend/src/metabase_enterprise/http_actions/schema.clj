@@ -45,6 +45,24 @@
          [:hidden      {:optional true} :boolean]]
         entries))
 
+(mr/def ::http-action.list-items
+  "What each item of a list parameter is: a `type` and that type's limits, which `items` takes in place of the
+  parameter's own. There are no lists of lists, and no booleans."
+  (let [item-types (dissoc parameter-types "boolean")]
+    (into [:multi {:dispatch (fn [items] (some-> (when (map? items) (:type items)) u/qualified-name))}]
+          (concat
+           (for [[type-name row] item-types]
+             [type-name (into [:map {:closed true} [:type [:= type-name]]]
+                              (concat (limit-entries row true) (limit-entries row false)))])
+           [[::mc/default [:map [:type (into [:enum] (keys item-types))]]]]))))
+
+(mr/def ::http-action.list-default
+  "The default of a list parameter. Its items' type is a sibling's, `items.type`, which the schema can't read, so the
+  value check types the items; every item type is a string or a number in JSON."
+  [:sequential [:any {:json-schema {:anyOf [{:type "string"} {:type "number"}]}}]])
+
+(def ^:private item-count [:int {:min 0 :max 1000}])
+
 (mr/def ::http-action.parameter
   "A typed parameter of an HTTP action, which the server checks a value against before the call. `hidden` with a
   `default` makes a fixed value the caller can't set."
@@ -53,7 +71,12 @@
          (for [[type-name {:keys [value] :as row}] parameter-types]
            [type-name (apply http-action-parameter type-name
                              (concat (limit-entries row true) [[:default {:optional true} value]] (limit-entries row false)))])
-         [[::mc/default [:map [:type (into [:enum] (keys parameter-types))]]]])))
+         [["list" (http-action-parameter "list"
+                                         [:items [:ref ::http-action.list-items]]
+                                         [:min_items {:optional true} item-count]
+                                         [:max_items {:optional true} item-count]
+                                         [:default {:optional true} [:ref ::http-action.list-default]])]
+          [::mc/default [:map [:type (into [:enum] (concat (keys parameter-types) ["list"]))]]]])))
 
 (mr/def ::http-action.path
   "The part of an action's URL after its service's: empty, or a `/` and more but not `//`, with no query or fragment,

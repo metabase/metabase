@@ -14,6 +14,7 @@ import type {
   ExecuteUnsavedActionRequest,
   GetActionRequest,
   HttpActionRead,
+  HttpActionTestParameters,
   ListActionsRequest,
   ParametersForActionExecution,
   PrefetchActionValuesRequest,
@@ -304,7 +305,7 @@ export const actionApi = Api.injectEndpoints({
     queryHttpActionPages: builder.infiniteQuery<
       HttpActionRead,
       QueryHttpActionPagesRequest,
-      ParametersForActionExecution
+      HttpActionTestParameters
     >({
       infiniteQueryOptions: {
         // Unused: each read passes its first page's parameters.

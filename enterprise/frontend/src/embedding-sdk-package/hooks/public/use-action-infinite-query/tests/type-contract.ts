@@ -57,6 +57,25 @@ export function useTypedNextParamsResult() {
   });
 }
 
+export function useFetchAllPagesOption() {
+  useActionInfiniteQuery(LINEAR_PROJECTS, {
+    params: { first: 50 },
+    getNextParams: () => null,
+    fetchAllPages: true,
+  });
+  useActionInfiniteQuery(LINEAR_PROJECTS, {
+    params: { first: 50 },
+    getNextParams: () => null,
+    fetchAllPages: { pageLimit: 5 },
+  });
+  useActionInfiniteQuery(LINEAR_PROJECTS, {
+    params: { first: 50 },
+    getNextParams: () => null,
+    // @ts-expect-error the page limit is `pageLimit`
+    fetchAllPages: { maxPages: 5 },
+  });
+}
+
 // A definition doesn't show its service's cache, so the server refuses a read of an action that keeps no result.
 export function usePagesOfAnyDefinition() {
   return useActionInfiniteQuery(REQUEST_DISCOUNT, {

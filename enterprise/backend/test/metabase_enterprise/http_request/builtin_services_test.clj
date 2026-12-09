@@ -16,8 +16,16 @@
 
 (deftest ^:parallel builtin-services-valid-test
   (let [services (builtin-services/all)]
-    (testing "Metabase ships the Slack services, each keyed by its file's name"
-      (is (= #{"slack" "slack_webhook"} (set (map :builtin services)))))
+    (testing "Metabase ships the Slack and Linear services, each keyed by its file's name"
+      (is (= #{"linear" "slack" "slack_webhook"} (set (map :builtin services)))))
+    (testing "Linear's GraphQL API takes a personal key as it is, at the API root an instance can move, and its reads
+              keep a result for 5 minutes"
+      (is (=? {:secrets  [{:name "linear_api_key" :allowed_hosts ["https://api.linear.app"]}]
+               :env      [{:name "linear_api_url" :default "https://api.linear.app"}]
+               :request  {:url     "{{env.linear_api_url}}/graphql"
+                          :headers {:Authorization "{{secrets.linear_api_key}}"}}
+               :response {:cache {:ttl_seconds 300}}}
+              (first (filter #(= "linear" (:builtin %)) services)))))
     (doseq [{:keys [builtin] :as service} services]
       (testing (str builtin " is a valid service file, whose definition has no problems")
         (is (nil? (me/humanize (mr/explain ::http-request.schema/external-service (dissoc service :builtin)))))

@@ -414,7 +414,7 @@ describe("HttpActionPage", () => {
       );
     });
 
-    it("shows an enum's values and the defaults and visibility set", async () => {
+    it("shows an enum's values, a list's items and the limits, defaults and visibility set", async () => {
       setup({
         initialRoute: "/data-studio/apps/deal-desk/actions/1/parameters",
         action: createMockHttpAction({
@@ -429,6 +429,13 @@ describe("HttpActionPage", () => {
                 default: "open",
                 hidden: true,
                 description: "The deal's stage",
+              },
+              {
+                slug: "amounts",
+                type: "list",
+                items: { type: "integer", min: 0 },
+                min_items: 1,
+                default: [],
               },
             ],
           },
@@ -445,6 +452,19 @@ describe("HttpActionPage", () => {
       ]) {
         expect(within(stage).getByText(text)).toBeInTheDocument();
       }
+      const amounts = getRegion("Amounts");
+      for (const text of [
+        "List of Integer",
+        "Default: an empty list",
+        "Minimum: 0",
+        "No maximum",
+        "Minimum items: 1",
+        "Maximum items: 100",
+      ]) {
+        expect(within(amounts).getByText(text)).toBeInTheDocument();
+      }
+      expect(within(amounts).getByText("Default")).toBeInTheDocument();
+      expect(within(amounts).queryByText("Hidden")).not.toBeInTheDocument();
     });
   });
 

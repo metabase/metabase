@@ -124,14 +124,21 @@ function getEnvColumns(
         if (original.stored !== undefined) {
           return <Ellipsified>{original.stored.value}</Ellipsified>;
         }
-        return defaultValue === undefined ? (
-          <Text c="text-secondary">{t`Not set`}</Text>
-        ) : (
+        return defaultValue === undefined ? null : (
           <Text c="text-secondary">
             {t`Default: ${getUrlWithoutScheme(defaultValue)}`}
           </Text>
         );
       },
     },
+    getStatusColumn(
+      ({ name, stored }) => (
+        <HttpRequestValueStatusBadge
+          isSet={stored !== undefined}
+          defaultLabel={defaults.has(name) ? t`Default in use` : undefined}
+        />
+      ),
+      100,
+    ),
   ];
 }

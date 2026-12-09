@@ -1,0 +1,34 @@
+collection_id: U6nFIuNdfNoGKXe39FJZ6
+description: Send a list of tags to the echo endpoint, as a repeated query key and as a JSON array
+entity_id: cjKVq_da8civVM5GaJJaT
+http_action:
+  parameters:
+  - items:
+      max_length: 50
+      type: string
+    required: true
+    slug: tags
+    type: list
+  request:
+    body:
+      content:
+        tags: '{{params.tags}}'
+      type: json
+    method: POST
+    path: /echo/deals/42/tags
+    query:
+      tag: '{{params.tags}}'
+  response:
+    cache: false
+    result:
+      query:
+        path: rawQuery
+        type: string
+      tags:
+        path: body.tags
+        type: json
+  service: crmservicehttpaction1
+name: addDealTags
+type: http_action
+serdes/meta:
+- model: Action

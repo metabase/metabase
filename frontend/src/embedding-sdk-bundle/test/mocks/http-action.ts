@@ -68,6 +68,26 @@ export const REQUEST_DISCOUNT = {
   },
 } as const;
 
+export const TAG_ISSUES = {
+  entity_id: "tagIssues000000000001",
+  name: "tagIssues",
+  type: "http_action",
+  http_action: {
+    service: "crmService00000000001",
+    parameters: [
+      { slug: "ids", type: "list", items: { type: "integer" }, required: true },
+      {
+        slug: "kinds",
+        type: "list",
+        items: { type: "enum", values: ["bug", "task"] },
+      },
+      { slug: "priority", type: "enum", values: ["low", "high"] },
+      { slug: "title", type: "string" },
+    ],
+    request: { method: "PUT", path: "/issues/tags" },
+  },
+} as const;
+
 export const LINEAR_PROJECTS_EXECUTE_PATH = `path:/api/action/${LINEAR_PROJECTS.entity_id}/execute`;
 
 export const RUN_PATH = "path:/api/ee/http-action/run";

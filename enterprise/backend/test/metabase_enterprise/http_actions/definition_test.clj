@@ -122,6 +122,36 @@
       (is (=? {:service crm-service-eid :secrets ["other" "token"] :env ["base"]}
               (merged {:query {:key "{{secrets.other}}"}}))))))
 
+(deftest list-parameter-validation-test
+  (let [ids  {:slug "ids" :type "list" :items {:type "integer" :min 1}}
+        with (fn [parameter] (update-in (request-discount) [:http_action :parameters] conj parameter))]
+    (testing "a list parameter is accepted"
+      (doseq [parameter [ids
+                         (assoc ids :max_items 50)
+                         (assoc ids :default [1 2])
+                         {:slug "kinds" :type "list" :items {:type "enum" :values ["a" "b"]}}]]
+        (testing (pr-str parameter)
+          (is (nil? (http-actions.resolve/validate! [(with parameter)] false))))))
+    (testing "each rule refuses the parameter, naming where"
+      (doseq [[k message parameter]
+              [["http_action.parameters[5].default" "Item 2: This value must be an integer."
+                (assoc ids :default [1 "x"])]
+               ["http_action.parameters[5].min_items" "min_items can't be more than max_items."
+                (assoc ids :min_items 5 :max_items 2)]
+               ["http_action.parameters[5].min_items" "min_items can't be more than 100 without max_items."
+                (assoc ids :min_items 150)]]]
+        (is (= message (get (errors-of! (with parameter)) (keyword k))))))
+    (testing "a parameter the schema refuses is keyed under the parameter"
+      (doseq [parameter [(assoc ids :items {:type "boolean"})
+                         (assoc ids :items {:type "list" :items {:type "string"}})
+                         (dissoc ids :items)
+                         (assoc ids :items {:type "integer" :slug "x"})
+                         (assoc ids :max_items 1001)
+                         (assoc ids :min_items -1)
+                         (assoc ids :default "a")]]
+        (testing (pr-str parameter)
+          (is (refuses! "http_action.parameters[5]" (with parameter))))))))
+
 (deftest failure-when-schema-test
   (let [with-conditions #(assoc-in (request-discount) [:http_action :response :failure_when] %)]
     (testing "each form of condition, and none, is accepted"

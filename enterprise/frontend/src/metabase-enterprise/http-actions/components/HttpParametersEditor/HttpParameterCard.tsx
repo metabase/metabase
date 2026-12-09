@@ -1,8 +1,9 @@
-import { t } from "ttag";
+import { c, t } from "ttag";
 
 import { MetadataRow } from "metabase/common/data-studio/components/AboutSidebar/MetadataRow";
 import { Badge, Code, Text } from "metabase/ui";
 import { titleize } from "metabase/utils/formatting/strings";
+import type { HttpActionParameter } from "metabase-types/api";
 
 import type { ParameterItem } from "../../utils";
 import {
@@ -11,6 +12,7 @@ import {
   ValueSourceBadge,
 } from "../HttpActionForm";
 import {
+  DEFAULT_MAX_LIST_ITEMS,
   DEFAULT_MAX_STRING_LENGTH,
   type HttpParameterLimitField,
   type HttpParameterLimits,
@@ -41,9 +43,7 @@ export function HttpParameterCard({
       details={
         <>
           <Code>{`{{params.${parameter.slug}}}`}</Code>
-          <Text c="text-secondary">
-            {getParameterTypeLabel(parameter.type)}
-          </Text>
+          <Text c="text-secondary">{getTypeLabel(parameter)}</Text>
           {!isUsed && (
             <Badge variant="light" color="warning">
               {t`Not used`}
@@ -65,24 +65,46 @@ export function HttpParameterCard({
         </MetadataRow>
       )}
       {parameter.type === "enum" && <ValuesRow values={parameter.values} />}
+      {parameter.type === "list" && parameter.items.type === "enum" && (
+        <ValuesRow values={parameter.items.values} />
+      )}
       <MetadataRow icon="bookmark" muted={parameter.default === undefined}>
         {parameter.default !== undefined
           ? getDefaultText(parameter.default)
           : t`No default`}
       </MetadataRow>
+      {parameter.type === "list" && (
+        <LimitRows
+          type={parameter.items.type}
+          limits={getParameterLimits(parameter.items)}
+        />
+      )}
       <LimitRows type={parameter.type} limits={getParameterLimits(parameter)} />
     </DefinitionItem>
   );
 }
 
+function getTypeLabel(parameter: HttpActionParameter): string {
+  if (parameter.type !== "list") {
+    return getParameterTypeLabel(parameter.type);
+  }
+  const itemTypeLabel = getParameterTypeLabel(parameter.items.type);
+  return c("{0} is the type of each item of a list, such as Integer")
+    .t`List of ${itemTypeLabel}`;
+}
+
 function getDefaultText(value: HttpParameterValue): string {
+  if (Array.isArray(value)) {
+    const items = value.join(", ");
+    return value.length > 0 ? t`Default: ${items}` : t`Default: an empty list`;
+  }
   if (typeof value === "boolean") {
     return value ? t`Default: true` : t`Default: false`;
   }
   return t`Default: ${value}`;
 }
 
-/** The values an enum can have. */
+/** The values an enum, or each item of a list of enums, can have. */
 function ValuesRow({ values }: { values: readonly string[] }) {
   const valueList = values.join(", ");
   return (
@@ -93,14 +115,14 @@ function ValuesRow({ values }: { values: readonly string[] }) {
 }
 
 type LimitRowsProps = {
-  /** The type of the parameter. */
+  /** The type of the parameter, or of a list's items. */
   type: HttpParameterType;
   limits: HttpParameterLimits;
 };
 
 /**
  * A row of each limit a parameter of `type` can have: the one it sets, else the server's cap, else none. A minimum and a
- * maximum for a number, and a maximum length for a string.
+ * maximum for a number, a maximum length for a string, and a minimum and a maximum number of items for a list.
  */
 function LimitRows({ type, limits }: LimitRowsProps) {
   const texts = getLimitTexts();
@@ -152,6 +174,14 @@ function getLimitTexts(): Record<HttpParameterLimitField, LimitText> {
     max_length: {
       format: (limit) => t`Maximum length: ${limit}`,
       unset: { defaultLimit: DEFAULT_MAX_STRING_LENGTH },
+    },
+    min_items: {
+      format: (limit) => t`Minimum items: ${limit}`,
+      unset: { message: t`No minimum number of items` },
+    },
+    max_items: {
+      format: (limit) => t`Maximum items: ${limit}`,
+      unset: { defaultLimit: DEFAULT_MAX_LIST_ITEMS },
     },
   };
 }
