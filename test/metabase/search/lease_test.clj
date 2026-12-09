@@ -75,8 +75,17 @@
         (t2/query {:drop-table [:if-exists table]})
         (delete-coordinate! coordinate)))))
 
-(defn- postgres-backend-pid [conn]
-  (:pid (t2/query-one conn {:select [[[:pg-backend-pid] :pid]]})))
+(defn- postgres-backend-pid [^Connection conn]
+  (with-open [statement (.createStatement conn)
+              result    (.executeQuery statement "SELECT pg_catalog.pg_backend_pid()")]
+    (.next result)
+    (.getInt result 1)))
+
+(defn- postgres-backend-exists? [^Connection conn pid]
+  (with-open [statement (.prepareStatement conn "SELECT 1 FROM pg_catalog.pg_stat_activity WHERE pid = ?")]
+    (.setInt statement 1 (int pid))
+    (with-open [result (.executeQuery statement)]
+      (.next result))))
 
 (defn- set-postgres-session-idle-timeout! [^Connection conn timeout-ms]
   (with-open [statement (.createStatement conn)]
@@ -141,9 +150,7 @@
                                 (is (= 5000 (search.db/postgres-idle-transaction-timeout-ms conn)))
                                 (t2/with-connection [observer (mdb/app-db)]
                                   (is (true? (tu/poll-until 15000
-                                                            (nil? (t2/query-one observer {:select [:pid]
-                                                                                          :from   [:pg_catalog.pg_stat_activity]
-                                                                                          :where  [:= :pid pid]}))))))
+                                                            (not (postgres-backend-exists? observer pid))))))
                                 ;; Report the server-terminated connection to the pool before returning it.
                                 (postgres-backend-pid conn)))))))
             (with-open [conn (.getConnection pool)]
