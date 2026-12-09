@@ -13,6 +13,7 @@
    [metabase.search.appdb.specialization.postgres :as specialization.postgres]
    [metabase.search.config :as search.config]
    [metabase.search.db :as search.db]
+   [metabase.search.deadline :as deadline]
    [metabase.search.engine :as search.engine]
    [metabase.search.filter :as search.filter]
    [metabase.search.hierarchy :as search.hierarchy]
@@ -206,7 +207,8 @@
             (when-not created?
               (search.index/clear-active-table! (:table rebuild)))
             (u/prog1 (populate-index! rebuild :except-writes)
-              (search.index/complete-rebuild! rebuild))))))))
+              (search.index/complete-rebuild! rebuild)
+              (deadline/committed!))))))))
 
 (defmethod search.engine/sync-from-restored-db! :search.engine/appdb [_]
   (search.index/sync-from-restored-db!))
@@ -231,10 +233,12 @@
           (search.index/clear-active-table! table))
         (u/prog1 (populate-index! rebuild true)
           (if in-place?
-            (search.index/complete-rebuild! rebuild)
+            (do (search.index/complete-rebuild! rebuild)
+                (deadline/committed!))
             (do
               (when-not (search.index/activate-table! rebuild)
                 (throw (ex-info "Search rebuild destination could not be activated" {:rebuild rebuild})))
+              (deadline/committed!)
               (search.index/delete-obsolete-tables!))))))
     (catch Throwable e
       (if (search.lease/expected-abort? e)

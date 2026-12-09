@@ -88,6 +88,29 @@
         (is (= ::deadline/exceeded (deref worker 5000 ::timeout)))
         (is (= :next (deadline/do-with-run identity (constantly :next))))))))
 
+(deftest ^:parallel committed-run-outlives-its-deadline-test
+  (doseq [[description commit-first?] [["a deadline during cleanup after the commit" true]
+                                       ["a deadline between the commit and its record" false]]]
+    (testing description
+      (let [callbacks (atom [])
+            events    (atom [])]
+        (mt/with-dynamic-fn-redefs [search.settings/search-reindex-timeout-minutes (constantly 60)
+                                    deadline/schedule! (fn [_ f] (swap! callbacks conj f) nil)
+                                    deadline/report!   (fn [_ event] (swap! events conj event))]
+          (try
+            (is (= :cleaned
+                   (deadline/do-with-run (identity-key)
+                                         (fn []
+                                           (when commit-first? (deadline/committed!))
+                                           ((first @callbacks))
+                                           (when-not commit-first? (deadline/committed!))
+                                           (deadline/check!)
+                                           (is (false? (.isInterrupted (Thread/currentThread))))
+                                           :cleaned))))
+            (is (= (if commit-first? [] [:timeout]) @events))
+            (finally
+              (Thread/interrupted))))))))
+
 (deftest ^:parallel expired-run-rejects-new-work-before-timer-test
   (let [context {:identity   (identity-key)
                  :run-id     "expired-test"

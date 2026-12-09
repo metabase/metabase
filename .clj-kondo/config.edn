@@ -255,6 +255,7 @@
      metabase.util/reduce!
      ;; Deadline tests isolate run identities and dynamic contexts; scheduling and metrics are thread-safe.
      metabase.search.deadline/check!
+     metabase.search.deadline/committed!
      metabase.search.deadline/report!
      metabase.search.deadline/schedule!
      metabase.util/run-count!
