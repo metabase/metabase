@@ -301,6 +301,13 @@ describe("theme scales", () => {
       }
     });
 
+    it("keeps collapsed Collapse content mounted with display: none, as in Mantine 8", () => {
+      const components = getThemeOverrides().components ?? {};
+      expect(
+        getExtendedComponentTheme(components.Collapse).defaultProps,
+      ).toMatchObject({ keepMountedMode: "display-none" });
+    });
+
     it("preserves Mantine defaults affected by the spacing scale", () => {
       const components = getThemeOverrides().components ?? {};
       const expectedDefaults = {

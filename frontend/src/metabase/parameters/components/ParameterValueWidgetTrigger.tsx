@@ -54,7 +54,6 @@ function ParameterValueWidgetTriggerInner(
   if (mimicMantine) {
     return (
       <Box
-        display="flex"
         pos="relative"
         w="100%"
         className={S.TriggerContainer}
