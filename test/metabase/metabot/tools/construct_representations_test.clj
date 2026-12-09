@@ -3667,8 +3667,13 @@
             (testing (str (type tool) " " args)
               (let [result (tools/handle tool (assoc args :query query) {})
                     output (tools/render-text (:output result))]
-                (is (str/includes? output "stages[0].joins[0].stages[0].aggregation"))
-                (is (str/includes? output "stages[0].joins[0].stages[0].breakout"))))))))))
+                (is (< -1
+                       (str/index-of output "Notebook editing notes.")
+                       (str/index-of output "stages[0].joins[0].stages[0].aggregation")))
+                (is (str/includes? output "stages[0].joins[0].stages[0].breakout")))))
+          (testing "no notes without warnings"
+            (is (not (str/includes? (construct/notebook-query-output "result" "instructions" nil)
+                                    "Notebook editing notes")))))))))
 
 (deftest ref-through-unknown-join-alias-explained-test
   (testing "a by-name ref through an alias no join has is explained as an unresolved reference"

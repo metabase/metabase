@@ -1524,11 +1524,20 @@
     :queries                [(structured->query-data structured)]
     :visualization_settings {:chart_type (if chart-type (name chart-type) "table")}}))
 
+(def ^:private notebook-warnings-lead
+  (str "Notebook editing notes. The query is valid and runs as written. Act on these notes only if the user asked "
+       "for a question they can edit in the notebook: then change the query, or tell them which part they cannot "
+       "edit. Otherwise do not mention them, and do not save anything to work around them unless the user asks."))
+
 (defn notebook-query-output
   "Wrap the rendered result and instructions for the model, appending XML-escaped warning text to the instructions."
   [result-xml instruction-text warnings]
   (str "<result>\n" result-xml "\n</result>\n"
-       "<instructions>\n" (te/lines instruction-text (map llm-shape/escape-xml-content warnings)) "\n</instructions>"))
+       "<instructions>\n"
+       (te/lines instruction-text
+                 (when (seq warnings)
+                   ["" notebook-warnings-lead (map llm-shape/escape-xml-content warnings)]))
+       "\n</instructions>"))
 
 ;;; ---------------------------------------- Main tool ----------------------------------------
 
