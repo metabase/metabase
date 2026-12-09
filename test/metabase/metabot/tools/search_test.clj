@@ -166,10 +166,13 @@
      {"orders"  (for [id [1 2 3]] {:id id :model "card" :name (str "Orders " id)})
       "reports" (for [id (range 1 1001)] {:id id :model "card" :name (str "Report " id)})}
      (fn []
-       (testing "a page cut short gives the total as a lower bound, since search caps the ranked pool"
-         (is (= ["Showing 1 of at least 1000 results. To see more, raise `limit` (max 50) or make the queries more specific."]
-                (result-notes (:output (invoke-search [#'search/search-tool]
-                                                      {:keyword_queries ["reports"] :limit 1}))))))
+       (testing "pagination advice respects the maximum limit"
+         (doseq [[limit hint] [[1 "Raise `limit` (max 50) to check more close candidates."]
+                               [50 (str "More close candidates were retrieved. "
+                                        "Use a more specific query to narrow the search.")]]]
+           (is (= [(str "Results on this page: " limit) hint]
+                  (result-notes (:output (invoke-search [#'search/search-tool]
+                                                        {:keyword_queries ["reports"], :limit limit})))))))
        (testing "a page that holds every match gives the total"
          (is (= ["Total results: 3"]
                 (result-notes (:output (invoke-search [#'search/search-tool] {:keyword_queries ["orders"]}))))))
@@ -214,11 +217,59 @@
          (testing "weak hits page with the others, but don't count towards the total that promises more results"
            (is (=? {:total 3 :strong-total 1}
                    (meta (search/search {:semantic-queries ["sales pipeline"] :limit 1})))))
+         (testing "a truncated page gives the retrieved count when all remaining hits are weak"
+           (doseq [limit [1 2]]
+             (let [notes (result-notes (:output (invoke-search [#'search/search-tool]
+                                                               {:semantic_queries ["sales pipeline"], :limit limit})))]
+               (is (= (str "Showing " limit " of 3 retrieved results (1 close match).") (first notes))))))
          (testing "a page of only weak hits says that nothing is a close match"
            (let [notes (result-notes (:output (invoke-search [#'search/search-tool]
                                                              {:semantic_queries ["far away"]})))]
              (is (= ["Total results: 1" "<no-close-matches>"] (take 2 notes)))
              (is (= "</no-close-matches>" (last notes))))))))))
+
+(deftest stale-document-page-count-test
+  (mt/with-premium-features #{:semantic-search}
+    (mt/with-test-user :rasta
+      (let [deleted {:id Integer/MAX_VALUE, :model "document", :name "Deleted"}
+            weak    {:id 1, :model "card", :name "Forecast", :weak_match true}]
+        (do-with-search-stub!
+         [:search.engine/semantic]
+         {"mixed"      [deleted weak]
+          "stale"      [deleted]
+          "short page" [(dissoc weak :weak_match) deleted (assoc weak :id 2)]
+          "truncated"  [deleted (dissoc weak :weak_match)]
+          "stale tail" [(dissoc weak :weak_match) deleted (update deleted :id dec)]}
+         (fn []
+           (let [page (fn [query limit] (invoke-search [#'search/search-tool]
+                                                       {:semantic_queries [query], :limit limit}))]
+             (doseq [[query summary note] [["mixed" "Total results: 1" "<no-close-matches>"]
+                                           ["stale" "Total results: 0" "<no-results>"]]]
+               (let [notes (result-notes (:output (invoke-search [#'search/search-tool] {:semantic_queries [query]})))]
+                 (is (= [summary note] (take 2 notes)))))
+             (testing "a full first page can be followed entirely by stale candidates"
+               (is (= ["Results on this page: 1" "Raise `limit` (max 50) to check more close candidates."]
+                      (result-notes (:output (page "stale tail" 1)))))
+               (is (= ["Forecast"] (mapv :name (get-in (page "stale tail" 3) [:structured-output :data])))))
+             (testing "a larger page can recover a close hit after a stale first hit"
+               (is (= ["Showing 0 of 2 retrieved candidates." "<no-results>"
+                       "Raise `limit` (max 50) to check more close candidates." "</no-results>"]
+                      (result-notes (:output (page "truncated" 1)))))
+               (is (= ["Forecast"] (mapv :name (get-in (page "truncated" 2) [:structured-output :data])))))
+             (testing "a shortened page distinguishes visible hits from retrieved candidates"
+               (let [result (page "short page" 2)]
+                 (is (= ["Showing 1 of 3 retrieved candidates."
+                         "Raise `limit` (max 50) to check the remaining candidates."]
+                        (result-notes (:output result))))))
+             (testing "an empty first page can still have weak candidates beyond the limit"
+               (let [result (page "mixed" 1)]
+                 (let [results (search/search {:semantic-queries ["mixed"], :limit 1, :debug? true})]
+                   (is (empty? results))
+                   (is (=? {:candidates 2, :close_candidates 1, :page_candidates 1, :visible 0, :beyond_page 1}
+                           (:search-debug (meta results)))))
+                 (is (= ["Showing 0 of 2 retrieved candidates." "<no-results>"
+                         "Raise `limit` (max 50) to check the remaining candidates." "</no-results>"]
+                        (result-notes (:output result)))))))))))))
 
 (deftest weak-hits-do-not-reorder-strong-ones-test
   (testing "a weak hit ranked above strong ones in a query's list leaves their fused order as it is without it"

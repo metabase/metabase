@@ -1093,16 +1093,22 @@
   "How many vector hits `:floor` tops a search up to when the search context names no `:vector-k`."
   10)
 
+(defn- vector-k
+  "How many vector hits `:floor` tops `search-context` up to."
+  [search-context]
+  (or (:vector-k search-context) default-vector-k))
+
 (defn- select-vector-hits
   "Keep the vector hits of `docs` that the `:vector-selection` of `search-context` asks for, in their order.
   Mark the kept hits past [[max-cosine-distance]] with `:weak_match`.
-  A hit the keyword arm also matched is always kept and never weak.
+  Every keyword hit is kept and stays strong. Under `:floor`, a keyword hit among the nearest `:vector-k` vector hits
+  takes one of the `:vector-k` places.
   `docs` have passed the semantic engine's read and collection checks, so `:floor` tops up with hits the user can read.
   The search pipeline checks more after this, such as query permission on a table, so a kept hit can still be dropped
   for a user who may read it but not query it."
   [search-context docs]
   (let [rule        (or (:vector-selection search-context) :cutoff)
-        k           (or (:vector-k search-context) default-vector-k)
+        k           (vector-k search-context)
         doc-key     (juxt :model :id)
         vector-only (filter #(and (::distance %) (not (::keyword-match? %))) docs)
         strong?     #(<= (::distance %) max-cosine-distance)
@@ -1386,7 +1392,7 @@
            :raw-count (count raw-results)})))))
 
 (defn- row-present?
-  "Whether a single `(model, id)` row survives `where` against the index `table`."
+  "Whether the source contains a row with this model and id that satisfies the optional filter."
   [db table model id where]
   (some? (jdbc/execute-one! db (sql-format-quoted
                                 {:select [[[:inline 1] :one]]
@@ -1411,7 +1417,8 @@
 (defn diagnose-row
   "Engine-owned diagnostic stages for the semantic index: returns `{:type ..., :details ...}` for the first of
   `:missing-from-index` / `:filtered` / `:not-matching` that drops `(model, id)`, or `:candidate` if it survives
-  every engine-owned stage. The caller ([[metabase.search.debug]]) handles the engine-independent stages."
+  every engine-owned stage. Under `:floor`, `:needs-ranked-search` defers the verdict on a far hit to the ranked
+  search."
   [db index search-context model id]
   (let [table (keyword (:table-name index))
         row   (jdbc/execute-one! db (sql-format-quoted
@@ -1468,11 +1475,18 @@
                                               :vector-results-limit (semantic-settings/semantic-search-results-limit)
                                               :vector-arm-rank (vector-arm-rank db index embedding search-context model id)))
                     cutoff    (distance-cutoff search-context)]
-                ;; A row beyond the cosine cutoff is dropped by the vector arm; the keyword arm may still surface it
-                ;; via RRF, so treat it as a candidate within the cutoff and only call it not-matching past it.
-                (if (and distance cutoff (> distance cutoff))
-                  {:type :not-matching :details (assoc details :max-cosine-distance cutoff)}
-                  {:type :candidate :details details})))))))))
+                (cond
+                  (and distance cutoff (> distance cutoff))
+                  (let [keyword-hit? (row-present? db [(keyword-search-query index search-context) :hits] model id nil)]
+                    {:type    (if keyword-hit? :candidate :not-matching)
+                     :details (assoc details :max-cosine-distance cutoff)})
+
+                  (and (= :floor (:vector-selection search-context)) distance (> distance max-cosine-distance))
+                  {:type    :needs-ranked-search
+                   :details (assoc details :vector-k (vector-k search-context))}
+
+                  :else
+                  {:type :candidate, :details details})))))))))
 
 (comment
   (def embedding-model (embedding/get-configured-model))
