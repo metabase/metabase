@@ -109,8 +109,8 @@
   [entries]
   (let [max-length (quot max-read-length (count entries))]
     (str/join "\n\n" (for [{:keys [item structured-output]} entries
-                            :let [path (:path item)]]
-                        (str "<doc path=\"" path "\">\n" (doc-text path structured-output max-length) "\n</doc>")))))
+                           :let [path (:path item)]]
+                       (str "<doc path=\"" path "\">\n" (doc-text path structured-output max-length) "\n</doc>")))))
 
 (defrecord SearchDocsTool []
   tools/Tool
