@@ -42,9 +42,9 @@ const GroupHeader = ({
     aria-expanded={!isCollapsed}
     onMouseEnter={onHover}
   >
-    <Flex align="center" gap="sm" flex={1}>
+    <Flex align="center" gap="sm" flex={1} miw={0}>
       <Icon name={icon} className={S.groupIcon} />
-      <Text fw="bold" c="inherit" flex={1}>
+      <Text fw="bold" c="inherit" flex={1} truncate>
         {label}
       </Text>
       <Icon name={isCollapsed ? "chevronright" : "chevrondown"} size={12} />
@@ -60,15 +60,15 @@ type GroupRowProps<T> = {
 const GroupRow = <T,>({ row, onHover }: GroupRowProps<T>) =>
   match(row)
     .with({ type: "label" }, ({ label }) => (
-      <Text size="sm" c="text-secondary" px="sm" py="xs">
+      <Text size="sm" c="text-secondary" px="sm" py="xs" truncate>
         {label}
       </Text>
     ))
     .with({ type: "item" }, ({ key, label, icon, hint }) => (
       <Combobox.Option value={key} onMouseEnter={onHover}>
-        <Flex align="center" gap="sm" flex={1}>
+        <Flex align="center" gap="sm" flex={1} miw={0}>
           {icon && <Icon name={icon} />}
-          <Text c="inherit" flex={1}>
+          <Text c="inherit" flex={1} truncate>
             {label}
           </Text>
           {hint && <Text className={S.hint}>{hint}</Text>}
