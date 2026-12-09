@@ -215,17 +215,16 @@
   [id   :- ::lib.schema.id/transform
    body :- ::update-body]
   (let [transform (t2/with-transaction [_conn]
-                    (let [old           (api/read-check :model/Transform id)
-                          new           (merge old body)
-                          definition    (transforms.u/->definition new)
-                          target-fields #(-> % :target (select-keys [:schema :name]))]
+                    (let [old        (api/read-check :model/Transform id)
+                          new        (merge old body)
+                          definition (transforms.u/->definition new)]
                       (api/update-check old body)
                       ;; we must validate on a full transform object
                       (check-feature-enabled! definition)
                       (check-references definition (written-parts body))
                       (transform.model/update-transform! id (cond-> (dissoc body :tag_ids)
                                                               (contains? body :tag_ids) (assoc :tag_ids (:tag_ids body))))
-                      (api/check (not (and (not= (target-fields old) (target-fields new))
+                      (api/check (not (and (transforms-base.u/target-identifiers-changed? (:target old) (:target new))
                                            (transforms-base.u/planned-target-table-exists? new)))
                                  409
                                  (deferred-tru "A table with that name already exists.")))
@@ -243,7 +242,8 @@
 (mu/defn delete-transforms-folder! :- :nil
   "Delete the transforms folder `collection`, its subfolders and every Transform in them. With `delete-tables?`,
   drop the output table of each Transform first. Throws a 400 unless `collection` is in the transforms namespace,
-  and a 403 unless the current user can write the folder, every subfolder and every Transform inside; nothing is
+  and a 403 unless the current user can write the folder, every subfolder and every Transform inside, and with
+  `delete-tables?` a 400 unless every target satisfies [[transforms-base.u/check-target-identifiers]]; nothing is
   deleted then. Returns nil."
   [collection     :- :metabase.collections.schema/collection
    delete-tables? :- :boolean]
@@ -261,6 +261,7 @@
     ;; transform). A failed drop stops the delete with every Transform row in place, so the user can retry; the tables
     ;; dropped before it stay dropped. `delete-target-table!` needs the Transform row to find its target.
     (when delete-tables?
+      (run! transforms-base.u/check-target-identifiers (keep :target transforms))
       (run! transforms-base.u/delete-target-table! transforms))
     (t2/with-transaction [_]
       (transform.model/delete-transforms! (mapv :id transforms))

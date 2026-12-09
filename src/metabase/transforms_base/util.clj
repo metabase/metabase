@@ -240,6 +240,21 @@
     (when (driver/table-exists? driver database {:schema default-schema :name (:name table)})
       default-schema)))
 
+(mu/defn check-target-identifiers :- :nil
+  "Throws a 400 when the `:schema` or the `:name` of `target` contains a `.` or a `/`."
+  [{:keys [schema name]} :- ::transforms-base.schema/transform-target]
+  ;; The target travels as a `:schema/name` keyword, and drivers split that keyword into identifiers at each `.` and
+  ;; `/`, so such a name cannot be used as one identifier.
+  (when (some #(and % (re-find #"[./]" %)) [schema name])
+    (throw (ex-info (i18n/tru "A target schema or table name cannot contain a period or a slash.")
+                    {:status-code 400})))
+  nil)
+
+(defn target-identifiers-changed?
+  "Whether targets `old` and `new` differ in schema or name, a missing `:schema` being a nil one."
+  [old new]
+  (not= ((juxt :schema :name) old) ((juxt :schema :name) new)))
+
 (mu/defn qualified-table-name :- :keyword
   "Return the transform target as a `:schema/name` (or bare `:name`) HoneySQL
    identifier. Consumers downstream rely on `name`/`namespace` to extract the
@@ -601,8 +616,10 @@
             (t2/hydrate :db))))
 
 (mu/defn target-table-exists? :- :boolean
-  "Test if the target table of a transform already exists."
+  "Test if the target table of a transform already exists. Throws a 400 for a target that
+  [[check-target-identifiers]] refuses."
   [{:keys [target] :as transform} :- ::transforms-base.schema/transform]
+  (check-target-identifiers target)
   (let [db-id (transforms-base.i/target-db-id transform)
         {driver :engine :as database} (driver.u/lib-database db-id)]
     (driver/table-exists? driver database target)))
@@ -747,8 +764,9 @@
   outside it. With no row, the drop names the workspace copy for a database with a workspace
   schema, and throws a 409 when another target's row already holds that copy name. For a database
   with no workspace schema (outside workspace mode, or not in the workspace config), it names the
-  canonical table when workspace mode is off, and throws a 400 when workspace mode is on. A throw
-  leaves the warehouse and the app-db Table row unchanged.
+  canonical table when workspace mode is off, and throws a 400 when workspace mode is on. It also
+  throws a 400 for a target that [[check-target-identifiers]] refuses. A throw leaves the warehouse
+  and the app-db Table row unchanged.
 
   The app-db Table row to deactivate is the canonical `:target`, since that is what sync
   surfaces. It is deactivated when the drop names the canonical table, and when a
@@ -762,6 +780,7 @@
         (if-let [{driver :engine :as database} (when (transforms-base.db/database-exists? database-id)
                                                  (driver.u/lib-database database-id))]
           (let [target      (update target :type keyword)
+                _           (check-target-identifiers target)
                 drop-target (isolated-drop-target database-id target)]
             (driver.conn/with-write-connection
               (driver/drop-transform-target! driver database drop-target))

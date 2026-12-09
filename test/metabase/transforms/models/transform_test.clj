@@ -29,6 +29,7 @@
    [metabase.transforms.models.transform-tag :as transform-tag]
    [metabase.transforms.query-test-util :as query-test-util]
    [metabase.transforms.schema :as transforms.schema]
+   [metabase.util :as u]
    [metabase.util.malli.registry :as mr]
    [toucan2.core :as t2]
    [toucan2.jdbc.query :as t2.jdbc.query]))
@@ -222,6 +223,119 @@
        (mt/with-temp [:model/Transform {id :id} (python-transform-writing-to (mt/id))]
          (is (= 400 (status-code-of #(transform/update-transforms! [{:id id :target {:type "table" :name "retargeted" :database audit-db}}]))))
          (is (= 400 (status-code-of #(transform/update-transforms! [{:id id :target {:type "table" :name "retargeted" :database dest-db}}])))))))))
+
+(def ^:private refused-identifiers
+  "Target schemas and names with a `.` or a `/`, by what each holds."
+  {"a period in the name"   {:schema "PUBLIC" :name "new.transform"}
+   "a slash in the name"    {:schema "PUBLIC" :name "other/transform"}
+   "a period in the schema" {:schema "other.PUBLIC" :name "transform"}
+   "a slash in the schema"  {:schema "other/PUBLIC" :name "transform"}})
+
+(defn- with-target-identifiers
+  "`transform` with the schema and name of its target replaced by those of `identifiers`."
+  [transform identifiers]
+  (update transform :target merge identifiers))
+
+(deftest create-checks-target-identifiers-test
+  (testing "creating a Transform whose target schema or name has a `.` or a `/` is refused (#75973)"
+    (mt/with-model-cleanup [:model/Transform]
+      (doseq [[what identifiers] refused-identifiers]
+        (testing what
+          (let [row (with-target-identifiers (mt/with-temp-defaults :model/Transform) identifiers)]
+            (is (= 400 (status-code-of #(transform/create-transforms! [row]))))
+            (is (not (t2/exists? :model/Transform :name (:name row)))))))
+      (testing "an ordinary schema and name are accepted"
+        (let [row (with-target-identifiers (mt/with-temp-defaults :model/Transform)
+                    {:schema "PUBLIC" :name "new_transform"})]
+          (is (= "new_transform" (get-in (first (transform/create-transforms! [row])) [:target :name]))))))))
+
+(deftest update-checks-target-identifiers-test
+  (testing "giving a Transform a target schema or name with a `.` or a `/` is refused (#75973)"
+    (mt/with-temp [:model/Transform {id :id target :target} {}]
+      (doseq [[what identifiers] refused-identifiers
+              :let [new-target (merge target identifiers)]]
+        (testing what
+          (testing "by update-transforms!"
+            (is (= 400 (status-code-of #(transform/update-transforms! [{:id id :target new-target}])))))
+          (testing "by update-transform!"
+            (is (= 400 (status-code-of #(transform/update-transform! id {:target new-target})))))
+          (is (= target (t2/select-one-fn :target :model/Transform :id id)))))
+      (testing "an ordinary schema and name are accepted"
+        (transform/update-transform! id {:target (merge target {:schema "PUBLIC" :name "renamed_transform"})})
+        (is (= "renamed_transform" (t2/select-one-fn (comp :name :target) :model/Transform :id id)))))))
+
+(deftest stored-target-with-refused-identifiers-stays-editable-test
+  (testing "a Transform stored with a `.` in its target name keeps it through updates that do not change it (#75973)"
+    (mt/with-temp [:model/Transform {id :id target :target} {:target {:type     "table"
+                                                                      :schema   "PUBLIC"
+                                                                      :name     "stored.transform"
+                                                                      :database (mt/id)}}]
+      (testing "an update without the target"
+        (transform/update-transforms! [{:id id :name "Renamed stored transform"}])
+        (is (= "Renamed stored transform" (t2/select-one-fn :name :model/Transform :id id))))
+      (testing "an update that sends the stored target unchanged"
+        (transform/update-transform! id {:description "resent" :target target})
+        (is (= "resent" (t2/select-one-fn :description :model/Transform :id id))))
+      (testing "an update that changes the target but keeps its schema and name"
+        (transform/update-transform! id {:target (assoc target :type "table-incremental"
+                                                        :target-incremental-strategy {:type "append"})})
+        (is (= "table-incremental" (t2/select-one-fn (comp :type :target) :model/Transform :id id))))
+      (testing "a stored target without a schema, resent with a nil schema as the frontend does"
+        (mt/with-temp [:model/Transform {schemaless-id :id schemaless :target} {:target {:type     "table"
+                                                                                         :name     "stored.schemaless"
+                                                                                         :database (mt/id)}}]
+          (transform/update-transform! schemaless-id {:description "resent" :target (assoc schemaless :schema nil)})
+          (is (= "resent" (t2/select-one-fn :description :model/Transform :id schemaless-id)))))
+      (testing "the target can be renamed to an ordinary name, and not back"
+        (transform/update-transform! id {:target (assoc target :name "stored_transform")})
+        (is (= "stored_transform" (t2/select-one-fn (comp :name :target) :model/Transform :id id)))
+        (is (= 400 (status-code-of #(transform/update-transform! id {:target target}))))))))
+
+(deftest import-checks-target-identifiers-test
+  (testing (str "importing a Transform whose target schema or name has a `.` or a `/` is refused, as a new or a "
+                "changed Transform (#75973)")
+    (mt/with-model-cleanup [:model/Transform]
+      (let [id     (:id (first (transform/create-transforms! [(mt/with-temp-defaults :model/Transform)])))
+            entity (first (serialization/export-batch :model/Transform [(t2/select-one :model/Transform :id id)]))
+            stored (t2/select-one-fn :target :model/Transform :id id)]
+        (doseq [[what identifiers] refused-identifiers
+                :let [refused (with-target-identifiers entity identifiers)]]
+          (testing what
+            (testing "onto the existing Transform"
+              (is (= 400 (status-code-of #(serialization/load :model/Transform [refused]))))
+              (is (= stored (t2/select-one-fn :target :model/Transform :id id))))
+            (testing "as a new Transform"
+              (let [new-entity (assoc refused :entity_id (u/generate-nano-id) :name "Imported new transform")]
+                (is (= 400 (status-code-of #(serialization/load :model/Transform [new-entity]))))
+                (is (not (t2/exists? :model/Transform :entity_id (:entity_id new-entity))))))))
+        (testing "an ordinary schema and name are imported"
+          (serialization/load :model/Transform
+                              [(with-target-identifiers entity {:schema "PUBLIC" :name "imported_transform"})])
+          (is (= "imported_transform" (t2/select-one-fn (comp :name :target) :model/Transform :id id))))))))
+
+(deftest import-with-a-refused-target-loads-nothing-test
+  (testing "an import that holds a Transform whose target name has a `.` loads none of its entities (#75973)"
+    (mt/with-model-cleanup [:model/Transform]
+      (let [rows     (transform/create-transforms! [(mt/with-temp-defaults :model/Transform)
+                                                    (mt/with-temp-defaults :model/Transform)])
+            [ordinary refused] (vec (serialization/export-batch :model/Transform rows))
+            refused  (with-target-identifiers refused {:schema "PUBLIC" :name "imported.transform"})
+            load-all (fn [entities & opts]
+                       (apply serialization/load-all
+                              (map serialization/key-of entities)
+                              (partial mapv (into {} (map (juxt serialization/key-of identity)) entities))
+                              opts))
+            stored?  #(t2/exists? :model/Transform :entity_id (:entity_id %))]
+        (transform/delete-transforms! (mapv :id rows))
+        (testing "by default the whole import is refused"
+          (is (= 400 (some (comp :status-code ex-data)
+                           (take-while some? (iterate ex-cause (try (load-all [ordinary refused]) nil
+                                                                    (catch Throwable t t)))))))
+          (is (not-any? stored? [ordinary refused])))
+        (testing "with continue-on-error, the other entities load and the refused Transform is left out"
+          (is (= 1 (count (load-all [ordinary refused] :continue-on-error true))))
+          (is (stored? ordinary))
+          (is (not (stored? refused))))))))
 
 (deftest schema-checks-source-and-target-test
   (testing "target without a name"

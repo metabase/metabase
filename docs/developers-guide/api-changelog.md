@@ -13,6 +13,12 @@ summary: Breaking changes to the Metabase API, listed by release.
   `authoritative`. Uploads are created as `ingested`. Table results from `GET /api/search` no longer contain
   `data_authority`.
 
+- `POST /api/transform` and `PUT /api/transform/:id` return `400 Bad Request` for a target whose `schema` or `name`
+  contains `.` or `/`. A `PUT` that leaves the stored target's schema and name unchanged still succeeds. For a
+  transform stored with such a target, `POST /api/transform/:id/run` starts a run that fails with that message, and
+  `DELETE /api/transform/:id/table` and `DELETE /api/transform/collection/:id?delete-tables=true` return
+  `400 Bad Request`.
+
 ## Metabase 0.66.0
 
 - Transform jobs have `can_execute` in place of `can_query` in the responses of `GET /api/transform-job`,

@@ -260,6 +260,9 @@
   Computes `source-range-params` once upfront, saves them to the run record, and passes them
   to `run-transform!` which receives `cancel-chan` and `source-range-params` as arguments.
 
+  For a target that [[transforms-base.u/check-target-identifiers]] refuses, fails the run with its message and throws
+  its 400 before touching the warehouse.
+
   Options:
   - `:ex-message-fn` change how caught exceptions are presented to the user in run logs, by default the same as clojure.core/ex-message"
   [run-id    :- ms/PositiveInt
@@ -273,6 +276,12 @@
                       ::transforms-base.schema/execute-base-result]
    & {:keys [ex-message-fn] :or {ex-message-fn ex-message}} :- [:maybe [:map {:closed true}
                                                                         [:ex-message-fn {:optional true} [:=> [:cat (ms/InstanceOfClass Throwable)] [:maybe :string]]]]]]
+  ;; Outside the run's own catch, so that `ex-message-fn` does not replace the message the user must act on.
+  (try
+    (transforms-base.u/check-target-identifiers (:target transform))
+    (catch Throwable t
+      (transform-run/fail-started-run! run-id {:message (ex-message t)})
+      (throw t)))
   ;; local run is responsible for status, using canceling lifecycle
   (let [cancel-chan          (a/promise-chan)
         transform-timeout    (transforms.settings/transform-timeout)
