@@ -454,3 +454,53 @@
         (let [tables (into [] (:tables (driver/describe-database driver/*driver* (lib.metadata/database (mt/metadata-provider)))))]
           (is (seq tables))
           (is (empty? (filter #(re-find #"SELECT privileges confirmed" (str (:message %))) (log-messages)))))))))
+
+(deftest ^:parallel row-count-estimates-test
+  (testing "The counts by key, without the rows whose count is nil or 0, as on Postgres"
+    (is (= {["s" "venues"] 100
+            ["o" "venues"] 18000
+            ["s" "big"]    7}
+           (sql-jdbc.sync/row-count-estimates
+            (juxt :schema :name) :n
+            [{:schema "s" :name "venues" :n 100}
+             {:schema "o" :name "venues" :n (biginteger 18000)}
+             {:schema "s" :name "big" :n 7M}
+             {:schema "s" :name "empty" :n 0}
+             {:schema "s" :name "a_view" :n nil}])))))
+
+(driver/register! ::estimating-driver, :parent :sql-jdbc, :abstract? true)
+
+(defmethod driver/database-supports? [::estimating-driver :metadata/table-row-count-estimates]
+  [driver _feature _database]
+  (= driver ::estimating-driver))
+
+(driver/register! ::child-of-estimating-driver, :parent ::estimating-driver, :abstract? true)
+
+(deftest ^:parallel with-row-count-estimates-test
+  (let [tables [{:schema "s" :name "venues"} {:schema "s" :name "empty"}]
+        with-estimates (fn [driver read-estimates table-key]
+                         (into [] (sql-jdbc.sync/with-row-count-estimates
+                                    driver "database d" read-estimates table-key tables)))]
+    (testing "A table with no estimate gets nil, so that sync clears a stored one"
+      (is (= [{:schema "s" :name "venues" :estimated_row_count 100}
+              {:schema "s" :name "empty" :estimated_row_count nil}]
+             (with-estimates ::estimating-driver (constantly {["s" "venues"] 100}) (juxt :schema :name)))))
+    (testing "The key of a table is the caller's, such as the name alone"
+      (is (= [{:schema "s" :name "venues" :estimated_row_count 100}
+              {:schema "s" :name "empty" :estimated_row_count nil}]
+             (with-estimates ::estimating-driver (constantly {"venues" 100}) :name))))
+    (testing "A driver without :metadata/table-row-count-estimates, such as a child of one with it, reads none"
+      (let [read? (atom false)]
+        (is (= tables
+               (with-estimates ::child-of-estimating-driver #(do (reset! read? true) {"venues" 100}) :name)))
+        (is (false? @read?))))))
+
+(deftest with-row-count-estimates-failed-read-test
+  (testing "A failed read is logged with the database; the tables come without the key, so sync keeps the estimates"
+    (let [tables [{:schema "s" :name "venues"}]]
+      (mt/with-log-messages-for-level [messages [metabase.driver.sql-jdbc.sync.describe-database :warn]]
+        (is (= tables
+               (into [] (sql-jdbc.sync/with-row-count-estimates
+                          ::estimating-driver "database d" #(throw (ex-info "no estimates" {})) :name tables))))
+        (is (some #(= "Could not read the row count estimates of the tables of database d" (:message %))
+                  (messages)))))))

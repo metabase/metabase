@@ -17,8 +17,15 @@
    (java.io ByteArrayInputStream ByteArrayOutputStream)
    (java.nio.charset StandardCharsets)
    (org.apache.batik.anim.dom SAXSVGDocumentFactory SVGOMDocument)
-   (org.apache.batik.transcoder TranscoderInput TranscoderOutput)
+   (org.apache.batik.bridge BridgeContext EmbededExternalResourceSecurity NoLoadScriptSecurity UserAgent)
+   (org.apache.batik.bridge.svg12 SVG12BridgeContext)
+   (org.apache.batik.transcoder
+    SVGAbstractTranscoder
+    SVGAbstractTranscoder$SVGAbstractTranscoderUserAgent
+    TranscoderInput
+    TranscoderOutput)
    (org.apache.batik.transcoder.image PNGTranscoder)
+   (org.apache.batik.util ParsedURL)
    (org.w3c.dom Element Node)))
 
 (set! *warn-on-reflection* true)
@@ -82,7 +89,6 @@
   (let [s (sanitize-svg s)
         factory (SAXSVGDocumentFactory. "org.apache.xerces.parsers.SAXParser")]
     (with-open [is (ByteArrayInputStream. (.getBytes ^String s StandardCharsets/UTF_8))]
-      ;; The document deliberately gets no base URI so that Batik will not fetch any external references or local files
       (.createDocument factory nil is))))
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
@@ -126,12 +132,31 @@
   Defaults to white to ensure charts are readable in dark mode email clients."
   java.awt.Color/WHITE)
 
+(defn- no-external-resources-user-agent
+  ^UserAgent [^SVGAbstractTranscoder transcoder]
+  (proxy [SVGAbstractTranscoder$SVGAbstractTranscoderUserAgent] [transcoder]
+    (getExternalResourceSecurity [^ParsedURL resource-url _document-url]
+      (EmbededExternalResourceSecurity. resource-url))
+    (getScriptSecurity [^String script-type _script-url _document-url]
+      (NoLoadScriptSecurity. script-type))))
+
 (defn- reusing-buffers-transcoder
   "A [[PNGTranscoder]] whose output ARGB raster is borrowed from the shared [[metabase.channel.render.image-buffer]]
   pool instead of freshly allocated. Batik calls `createImage` once to mint the (often several-MB) result buffer; we
   hand it a pooled one and record it in `acquired` (a 1-element atom) so the caller can release it after `transcode`."
   ^PNGTranscoder [acquired]
   (proxy [PNGTranscoder] []
+    ;; Not `createUserAgent`: Batik calls that from the constructor, before a proxy's overrides exist.
+    (createBridgeContext
+      ([]
+       (BridgeContext. (no-external-resources-user-agent this)))
+      ([document-or-version]
+       (let [user-agent (no-external-resources-user-agent this)]
+         (if (or (= "1.2" document-or-version)
+                 (and (instance? SVGOMDocument document-or-version)
+                      (.isSVG12 ^SVGOMDocument document-or-version)))
+           (SVG12BridgeContext. user-agent)
+           (BridgeContext. user-agent)))))
     (createImage [w h]
       (let [img (image-buffer/acquire w h)]
         (reset! acquired img)

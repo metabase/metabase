@@ -534,6 +534,20 @@
         (is (=? 59
                 (venues-with-price {:default 1, :value 2})))))))
 
+(deftest ^:parallel false-value-is-not-replaced-by-default-test
+  (testing "a :value of false filters on false instead of falling back to :default or being dropped"
+    (let [mp    meta/metadata-provider
+          query (as-> (lib/query mp (meta/table-metadata :products)) q
+                  (lib/expression q "Bool" (lib/= (meta/field-metadata :products :id) 1)))]
+      (doseq [param [{:value false} {:value false, :default true}]]
+        (testing (pr-str param)
+          (is (=? {:stages [{:filters [[:= {} [:expression {:base-type :type/Boolean} "Bool"] false]]}]}
+                  (expand-parameters
+                   (assoc query :parameters
+                          [(merge {:type   :category
+                                   :target [:dimension (lib.convert/->legacy-MBQL-ref (lib/expression-ref query "Bool"))]}
+                                  param)])))))))))
+
 (deftest ^:parallel time-granularity-parameters-test
   (testing "time granularity parameters should update the matching clause in the breakouts and order-by clauses"
     (let [by-unit  (fn [unit]

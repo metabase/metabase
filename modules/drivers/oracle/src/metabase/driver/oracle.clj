@@ -814,6 +814,33 @@
     "XDB"
     "XS$NULL"})
 
+(defn- query-row-count-estimates
+  "The row count estimates of the tables that the user of `conn` can see, by schema and table name, without the
+  temporary tables and the tables of the excluded system schemas."
+  [driver ^Connection conn]
+  (let [excluded (vec (sql-jdbc.sync/excluded-schemas driver))]
+    (sql-jdbc.sync/row-count-estimates
+     (juxt :owner :table_name) :num_rows
+     ;; Oracle fills `NUM_ROWS` only when it collects statistics on the table, and `ALL_TABLES` has no views. The
+     ;; statistics of a temporary table can count rows that this session never sees. Leaving out the excluded schemas
+     ;; keeps the result small.
+     (jdbc/query {:connection conn}
+                 (into [(str "SELECT owner, table_name, num_rows FROM all_tables"
+                             " WHERE num_rows > 0 AND temporary = 'N'"
+                             " AND owner NOT IN (" (str/join ", " (repeat (count excluded) "?")) ")")]
+                       excluded)
+                 {:timeout sql-jdbc.sync/row-count-estimates-timeout-seconds}))))
+
+(defmethod driver/database-supports? [:oracle :metadata/table-row-count-estimates]
+  [driver _feature _db]
+  (= driver :oracle))
+
+(defmethod sql-jdbc.sync/active-tables :oracle
+  [driver ^Connection conn & args]
+  (sql-jdbc.sync/with-row-count-estimates driver (str "user " (.getUserName (.getMetaData conn)))
+    #(query-row-count-estimates driver conn) (juxt :schema :name)
+    (apply (get-method sql-jdbc.sync/active-tables :sql-jdbc) driver conn args)))
+
 (defmethod driver/escape-entity-name-for-metadata :oracle
   [_ entity-name]
   (str/replace entity-name "/" "//"))

@@ -1,7 +1,6 @@
 import { useMemo } from "react";
 import { t } from "ttag";
 
-import { useListCollectionItemsQuery } from "metabase/api";
 import { CollapseSection } from "metabase/common/components/CollapseSection";
 import ErrorBoundary from "metabase/common/components/ErrorBoundary";
 import {
@@ -10,23 +9,27 @@ import {
 } from "metabase/nav/components/Sidebar";
 import { useSelector } from "metabase/redux";
 import { getIsRemoteSyncEnabled } from "metabase/settings";
+import type { CollectionItem } from "metabase-types/api";
 
-import { CollectionTree } from "../CollectionTree";
-import { ROOT_COLLECTIONS_REQUEST } from "../constants";
+import {
+  CollectionTree,
+  type CollectionTreeSelection,
+} from "../CollectionTree";
 
 import { getOfficialCollections } from "./utils";
 
-export function OfficialCollectionsSection() {
+type OfficialCollectionsSectionProps = {
+  rootCollections: CollectionItem[];
+  treeSelection: CollectionTreeSelection;
+};
+
+export function OfficialCollectionsSection({
+  rootCollections,
+  treeSelection,
+}: OfficialCollectionsSectionProps) {
   const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
-  const { data: rootCollections } = useListCollectionItemsQuery(
-    ROOT_COLLECTIONS_REQUEST,
-  );
   const collections = useMemo(
-    () =>
-      getOfficialCollections({
-        rootCollections: rootCollections?.data ?? [],
-        isRemoteSyncEnabled,
-      }),
+    () => getOfficialCollections({ rootCollections, isRemoteSyncEnabled }),
     [rootCollections, isRemoteSyncEnabled],
   );
 
@@ -47,6 +50,7 @@ export function OfficialCollectionsSection() {
         >
           <CollectionTree
             collections={collections}
+            treeSelection={treeSelection}
             aria-label="official-collection-tree"
           />
         </CollapseSection>

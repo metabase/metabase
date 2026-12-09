@@ -7,6 +7,17 @@ summary: Changes to the Metabase driver interface, listed by release.
 
 ## Metabase 0.66.0
 
+- New driver feature `:metadata/table-row-count-estimates`. A driver declares it when its `describe-database` gives
+  each table an `:estimated_row_count` from the database's catalog. For a driver that declares it, sync keeps a
+  table's stored estimate when the table comes without the key, as when the driver could not read the estimates in
+  that sync; an explicit nil clears the estimate. For any other driver, a table without the key clears it. Sync may
+  call `database-supports?` for this feature with a nil database. Postgres, MotherDuck, MySQL, SQL Server, Oracle,
+  ClickHouse and Snowflake declare it for themselves only (`(= driver :mysql)` and so on). MySQL, SQL Server, Oracle,
+  ClickHouse and Snowflake read the estimates only when the driver declares the feature, so a child of one of them
+  gets no estimates until it declares the feature. The new helpers
+  `metabase.driver.sql-jdbc.sync/with-row-count-estimates` and `metabase.driver.sql-jdbc.sync/row-count-estimates`
+  add the estimates of a catalog query to a driver's tables.
+
 - `metabase.driver/revoke-workspace-read-access!` `[driver database workspace schemas]` -- new multimethod, the
   inverse of `grant-workspace-read-access!`, called when input schemas are removed from a live workspace. A driver that
   supports `:workspace` and whose workspaces have input schemas must implement it; Postgres, Redshift, ClickHouse and

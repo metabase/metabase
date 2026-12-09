@@ -168,13 +168,47 @@
        (tables-set)
        (set)))
 
+(def ^:private max-schemas-in-filter
+  "The most databases that the row count query names. Above this many, it reads all of `system.tables`, which keeps the
+  query under ClickHouse's maximum query size."
+  1000)
+
+(defn- query-row-count-estimates
+  "The row counts of the tables of the databases `schemas`, by database and table name."
+  [driver db schemas]
+  (let [named? (<= (count schemas) max-schemas-in-filter)]
+    (sql-jdbc.execute/do-with-connection-with-options
+     driver db nil
+     (fn [^Connection conn]
+       (sql-jdbc.sync/row-count-estimates
+        (juxt :database :name) :total_rows
+        ;; `total_rows` is NULL when ClickHouse cannot tell the count quickly, as for a view; the MergeTree family
+        ;; can. It counts rows that a lightweight `DELETE` marked or that a merge would collapse, which is close
+        ;; enough for an estimate. The query has no time limit: the ClickHouse JDBC driver sends a statement timeout
+        ;; as the setting `max_execution_time`, which a user with `readonly = 1` cannot change. The query reads only
+        ;; metadata. `system.tables` shows a table on which the user has any grant, such as `INSERT`, so such a table
+        ;; gets a count, as it is in the table list, although the user cannot `SELECT` it. A user without access
+        ;; management cannot read `system.grants` to tell those tables apart.
+        (jdbc/query {:connection conn}
+                    (into [(cond-> "SELECT database, name, total_rows FROM system.tables WHERE total_rows > 0"
+                             named? (str " AND database IN (" (str/join ", " (repeat (count schemas) "?")) ")"))]
+                          (when named? schemas))))))))
+
+(defmethod driver/database-supports? [:clickhouse :metadata/table-row-count-estimates]
+  [driver _feature _db]
+  (= driver :clickhouse))
+
 (defmethod driver/describe-database* :clickhouse
   [driver db]
   (let [{:keys [enable-multiple-db]} (driver.conn/effective-details db)
-        tables (if (boolean enable-multiple-db)
-                 (get-all-tables-in-all-dbs driver db)
-                 (get-tables-in-db driver db))]
-    {:tables tables}))
+        tables  (if (boolean enable-multiple-db)
+                  (get-all-tables-in-all-dbs driver db)
+                  (get-tables-in-db driver db))
+        schemas (into [] (comp (keep :schema) (distinct)) tables)]
+    {:tables (set (sql-jdbc.sync/with-row-count-estimates
+                    driver (format "Database %d '%s'" (:id db) (:name db))
+                    #(when (seq schemas) (query-row-count-estimates driver db schemas)) (juxt :schema :name)
+                    tables))}))
 
 (defn- ^:private is-db-required?
   [field]

@@ -29,6 +29,8 @@ type SidebarCollectionLinkProps = {
   hasChildren: boolean;
   onSelect: () => void;
   onToggleExpand: () => void;
+  onPointerEnter?: () => void;
+  onPointerLeave?: () => void;
 };
 
 export const SidebarCollectionLink = forwardRef<
@@ -36,7 +38,11 @@ export const SidebarCollectionLink = forwardRef<
   SidebarCollectionLinkProps
 >(function SidebarCollectionLink(props, ref) {
   return (
-    <div data-testid="sidebar-collection-link-root">
+    <div
+      data-testid="sidebar-collection-link-root"
+      onPointerEnter={props.onPointerEnter}
+      onPointerLeave={props.onPointerLeave}
+    >
       {props.collection.non_navigable ? (
         <SidebarCollectionLinkContent {...props} isHovered={false} ref={ref} />
       ) : (

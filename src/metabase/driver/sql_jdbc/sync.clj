@@ -49,6 +49,9 @@
  [sql-jdbc.describe-database
   describe-database
   fast-active-tables
-  post-filtered-active-tables]
+  post-filtered-active-tables
+  row-count-estimates
+  row-count-estimates-timeout-seconds
+  with-row-count-estimates]
  [sql-jdbc.dbms-version
   dbms-version])

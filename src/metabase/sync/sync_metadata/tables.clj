@@ -149,7 +149,8 @@
           :display_name            (or (:display_name table)
                                        (warehouse-schema.humanization/name->human-readable-name (:name table)))
           :name                    (:name table)
-          :is_writable             (:is_writable table)}
+          :is_writable             (:is_writable table)
+          :estimated_row_count     (:estimated_row_count table)}
          (when (:field_order table)
            {:field_order (:field_order table)})
          (when (:data_source table)
@@ -287,6 +288,16 @@
 
                                   (not= :hidden (:data_layer new-table))
                                   (dissoc :data_layer)
+
+                                  ;; keep the stored row count estimate when the driver's table map has no
+                                  ;; `:estimated_row_count` key, for example when it could not read the estimates; an
+                                  ;; explicit nil clears it. A driver without estimates clears it at every sync, since
+                                  ;; no sync of that driver can correct a value that another source stored.
+                                  (and (not (contains? table-metadata :estimated_row_count))
+                                       (driver.u/supports? (:engine metabase-database)
+                                                           :metadata/table-row-count-estimates
+                                                           metabase-database))
+                                  (dissoc :estimated_row_count)
 
                                   ;; don't mark computed tables as writable — they are derived
                                   ;; and should never be editable, regardless of what the driver reports

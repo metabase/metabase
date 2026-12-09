@@ -1595,3 +1595,88 @@
                    nil
                    (catch clojure.lang.ExceptionInfo e
                      (ex-data e))))))))
+
+(deftest table-row-count-estimates-test
+  (mt/test-driver :mysql
+    (testing "describe-database gives venues its row count estimate, from information_schema.TABLES"
+      (let [tables (into [] (:tables (driver/describe-database :mysql (lib.metadata/database (mt/metadata-provider)))))
+            venues (m/find-first (comp #{"venues"} :name) tables)]
+        (is (pos-int? (:estimated_row_count venues)))))
+    (testing "when the estimates cannot be read, the tables come without them"
+      (mt/with-dynamic-fn-redefs [mysql/query-row-count-estimates (fn [_conn] (throw (ex-info "no estimates" {})))]
+        (let [tables (into [] (:tables (driver/describe-database :mysql (lib.metadata/database (mt/metadata-provider)))))]
+          (is (seq tables))
+          (is (not-any? #(contains? % :estimated_row_count) tables)))))))
+
+(deftest row-count-estimates-come-from-the-current-database-only-test
+  (mt/test-driver :mysql
+    (let [database (lib.metadata/database (mt/metadata-provider))
+          spec     (sql-jdbc.conn/db->pooled-connection-spec database)
+          catalog  #(-> (jdbc/query spec [(str "SELECT TABLE_ROWS AS table_rows FROM information_schema.TABLES"
+                                               " WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'venues'")])
+                        first :table_rows long)]
+      (try
+        (jdbc/execute! spec ["CREATE DATABASE IF NOT EXISTS row_count_estimates_other"])
+        (jdbc/execute! spec ["CREATE TABLE IF NOT EXISTS row_count_estimates_other.venues (id INT PRIMARY KEY)"])
+        (jdbc/execute! spec ["INSERT IGNORE INTO row_count_estimates_other.venues VALUES (1), (2), (3)"])
+        (jdbc/execute! spec ["ANALYZE TABLE row_count_estimates_other.venues"])
+        (let [venues (m/find-first (comp #{"venues"} :name)
+                                   (into [] (:tables (driver/describe-database :mysql database))))]
+          (testing "premise: the estimate of venues in the synced database is not 3"
+            (is (not= 3 (catalog))))
+          (testing "venues gets the estimate of the synced database, not of a same-named table in another database"
+            (is (= (catalog) (:estimated_row_count venues)))))
+        (finally
+          (jdbc/execute! spec ["DROP DATABASE IF EXISTS row_count_estimates_other"]))))))
+
+(deftest row-count-estimates-query-has-a-time-limit-test
+  (testing "The estimate query is sent with a 15 second limit"
+    (let [opts (atom nil)]
+      (mt/with-dynamic-fn-redefs [jdbc/query (fn [_db _sql-params & [options]] (reset! opts options) [])]
+        (#'mysql/query-row-count-estimates (reify java.sql.Connection (getCatalog [_] "sales"))))
+      (is (= 15 (:timeout @opts))))))
+
+(deftest row-count-estimates-query-strips-the-vitess-routing-suffix-test
+  (testing "On a PlanetScale replica connection the bound database is `<db>@replica`, which no TABLE_SCHEMA matches"
+    (doseq [[catalog expected] [["sales@replica" "sales"]
+                                ["sales@primary" "sales"]
+                                ["sales" "sales"]]]
+      (testing catalog
+        (let [params (atom nil)
+              conn   (reify java.sql.Connection
+                       (getCatalog [_] catalog))]
+          (mt/with-dynamic-fn-redefs [jdbc/query (fn [_db sql-params & _] (reset! params (vec (rest sql-params))) [])]
+            (#'mysql/query-row-count-estimates conn))
+          (is (= [expected] @params)))))))
+
+(deftest row-count-estimates-leave-out-system-versioned-tables-test
+  (mt/test-driver :mysql
+    (when (mysql/mariadb? (mt/db))
+      (let [database (lib.metadata/database (mt/metadata-provider))
+            spec     (sql-jdbc.conn/db->pooled-connection-spec database)]
+        (try
+          (jdbc/execute! spec ["CREATE TABLE row_count_versioned (id INT PRIMARY KEY, v INT) WITH SYSTEM VERSIONING"])
+          (jdbc/execute! spec ["INSERT INTO row_count_versioned VALUES (1, 1), (2, 2), (3, 3)"])
+          (jdbc/execute! spec ["UPDATE row_count_versioned SET v = v + 1"])
+          (jdbc/execute! spec ["UPDATE row_count_versioned SET v = v + 1"])
+          (jdbc/execute! spec ["ANALYZE TABLE row_count_versioned"])
+          (let [table (m/find-first (comp #{"row_count_versioned"} :name)
+                                    (into [] (:tables (driver/describe-database :mysql database))))]
+            (testing "premise: the catalog counts the history rows of the table"
+              (is (< 3 (-> (jdbc/query spec [(str "SELECT TABLE_ROWS AS n FROM information_schema.TABLES"
+                                                  " WHERE TABLE_SCHEMA = DATABASE()"
+                                                  " AND TABLE_NAME = 'row_count_versioned'")])
+                           first :n))))
+            (testing "a system-versioned table gets no estimate, since the catalog counts its history rows"
+              (is (some? table))
+              (is (nil? (:estimated_row_count table)))))
+          (finally
+            (jdbc/execute! spec ["DROP TABLE IF EXISTS row_count_versioned"])))))))
+
+(driver/register! ::mysql-child, :parent :mysql)
+
+(deftest ^:parallel table-row-count-estimates-feature-test
+  (testing "MySQL declares row count estimates"
+    (is (true? (driver/database-supports? :mysql :metadata/table-row-count-estimates nil))))
+  (testing "a child of :mysql does not inherit them, since its engine may have no such catalog"
+    (is (false? (driver/database-supports? ::mysql-child :metadata/table-row-count-estimates nil)))))
