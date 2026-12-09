@@ -3614,6 +3614,21 @@
           (is (=? {:agent-error? true :status-code 400} (ex-data e)))
           (is (str/includes? (ex-message e) "join \"First\" doesn't return \"nope\"")))))))
 
+(deftest repaired-filter-notebook-warning-test
+  (with-mp-and-stubs!
+    (fn []
+      (let [query  {:lib/type "mbql/query"
+                    :stages   [{:lib/type     "mbql.stage/mbql"
+                                :source-table ["Sample" "PUBLIC" "ORDERS"]
+                                :aggregation  [["count" {}]]
+                                :filters      [["<" {} ["field" {} ["Sample" "PUBLIC" "ORDERS" "TOTAL"]] 50]
+                                               [">" {} ["aggregation" {} 0] 10]]}]}
+            result (tools/handle construct/construct-notebook-query-tool {:query query} {})
+            stages (get-in result [:structured-output :query-json "stages"])
+            output (tools/render-text (:output result))]
+        (is (= [["<"] [">"]] (mapv #(mapv first (get % "filters")) stages)))
+        (is (str/includes? output "stages[1].filters (stages[0].filters in the input query)"))))))
+
 (deftest projected-fields-in-later-stage-warning-test
   (with-mp-and-stubs!
     (fn []
