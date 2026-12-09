@@ -1,6 +1,5 @@
 (ns metabase.search.db
-  "Application database queries for the search module. Every function here is a direct Toucan 2 call with no
-  additional logic, so no other namespace in the module runs a query itself (connection and transaction handling still use `toucan2.core`)."
+  "Application database statements for the search module. Callers handle connections, transactions and business logic."
   (:require
    [honey.sql.helpers :as sql.helpers]
    [metabase.api.common :as api]
@@ -21,7 +20,9 @@
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]
-   [toucan2.jdbc.options :as jdbc.options]))
+   [toucan2.jdbc.options :as jdbc.options])
+  (:import
+   (java.sql Connection)))
 
 (set! *warn-on-reflection* true)
 
@@ -592,15 +593,16 @@
 (defn postgres-idle-transaction-timeout-ms
   "Read the PostgreSQL idle transaction timeout on `conn`. Zero means unlimited."
   [conn]
-  (:timeout_ms (t2/query-one conn ["SELECT setting::bigint AS timeout_ms
-                                  FROM pg_catalog.pg_settings
-                                  WHERE name = 'idle_in_transaction_session_timeout'"])))
+  (:timeout_ms (t2/query-one conn {:select [[[:cast :setting :bigint] :timeout_ms]]
+                                   :from   [:pg_catalog.pg_settings]
+                                   :where  [:= :name "idle_in_transaction_session_timeout"]})))
 
 (defn set-local-postgres-idle-transaction-timeout!
   "Set the PostgreSQL idle transaction timeout in the current transaction on `conn`."
-  [conn timeout-ms]
+  [^Connection conn timeout-ms]
   ;; Use literal SET LOCAL so transaction pooling proxies can recognize its scope.
-  (t2/query conn (str "SET LOCAL idle_in_transaction_session_timeout = " (long timeout-ms))))
+  (with-open [statement (.createStatement conn)]
+    (.execute statement (str "SET LOCAL idle_in_transaction_session_timeout = " (long timeout-ms)))))
 
 (def ^:private LeaseCoordinate
   [:map {:closed true}

@@ -16,6 +16,7 @@
    [metabase.util.i18n :as i18n]
    [toucan2.core :as t2])
   (:import
+   (java.sql Connection)
    (java.util.concurrent CountDownLatch TimeUnit)
    (java.util.concurrent.locks ReentrantReadWriteLock)))
 
@@ -75,7 +76,11 @@
         (delete-coordinate! coordinate)))))
 
 (defn- postgres-backend-pid [conn]
-  (:pid (t2/query-one conn ["SELECT pg_backend_pid() AS pid"])))
+  (:pid (t2/query-one conn {:select [[[:pg-backend-pid] :pid]]})))
+
+(defn- set-postgres-session-idle-timeout! [^Connection conn timeout-ms]
+  (with-open [statement (.createStatement conn)]
+    (.execute statement (str "SET idle_in_transaction_session_timeout = " (long timeout-ms)))))
 
 (deftest postgres-fence-idle-timeout-is-transaction-local-test
   (when (= :postgres (mdb/db-type))
@@ -86,7 +91,7 @@
       (try
         (with-open [pool (mdb/single-connection-pool-data-source :postgres (mdb/data-source))]
           (let [pid (with-open [conn (.getConnection pool)]
-                      (t2/query conn "SET idle_in_transaction_session_timeout = 120000")
+                      (set-postgres-session-idle-timeout! conn 120000)
                       (postgres-backend-pid conn))]
             (testing "An unleased transaction leaves the session limit alone"
               (with-open [conn (.getConnection pool)]
@@ -111,7 +116,7 @@
                   (is (= 120000 (read-limit conn)))))
               (testing "The fence preserves a shorter configured timeout"
                 (with-open [conn (.getConnection pool)]
-                  (t2/query conn "SET idle_in_transaction_session_timeout = 5000")
+                  (set-postgres-session-idle-timeout! conn 5000)
                   (is (= 5000 (lease/do-in-fenced-transaction! conn read-limit))))))))
         (finally
           (delete-coordinate! coordinate))))))
@@ -127,7 +132,7 @@
                 (with-open [conn (.getConnection pool)]
                   [(postgres-backend-pid conn) (search.db/postgres-idle-transaction-timeout-ms conn)])]
             (with-open [conn (.getConnection pool)]
-              (t2/query conn "SET idle_in_transaction_session_timeout = 0")
+              (set-postgres-session-idle-timeout! conn 0)
               (binding [lease/*lease-context* context]
                 (is (thrown? Exception
                              (lease/do-in-fenced-transaction!
@@ -136,10 +141,11 @@
                                 (is (= 5000 (search.db/postgres-idle-transaction-timeout-ms conn)))
                                 (t2/with-connection [observer (mdb/app-db)]
                                   (is (true? (tu/poll-until 15000
-                                                            (nil? (t2/query-one observer
-                                                                                ["SELECT 1 FROM pg_stat_activity WHERE pid = ?" pid]))))))
+                                                            (nil? (t2/query-one observer {:select [:pid]
+                                                                                          :from   [:pg_catalog.pg_stat_activity]
+                                                                                          :where  [:= :pid pid]}))))))
                                 ;; Report the server-terminated connection to the pool before returning it.
-                                (t2/query-one conn ["SELECT 1"])))))))
+                                (postgres-backend-pid conn)))))))
             (with-open [conn (.getConnection pool)]
               (is (not= pid (postgres-backend-pid conn)))
               (is (= default-limit (search.db/postgres-idle-transaction-timeout-ms conn))))))
@@ -409,7 +415,7 @@
                        #(do
                           ;; This test holds the fence past expiry to exercise the contender's lock-wait budget.
                           (when (= :postgres (mdb/db-type))
-                            (t2/query % "SET LOCAL idle_in_transaction_session_timeout = 0"))
+                            (search.db/set-local-postgres-idle-transaction-timeout! % 0))
                           (deliver fence-held true)
                           @allow-write
                           (t2/insert! :conn % :model/SearchIndexMetadata
