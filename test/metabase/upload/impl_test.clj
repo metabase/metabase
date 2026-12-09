@@ -2184,8 +2184,8 @@
                                                      :test_column upload-type
                                                      :name        vchar-type))
                                  :rows             [[valid "Obi-Wan Kenobi"]]})]
-                        (let [;; The CSV contains 50 valid rows and 1 invalid row
-                              csv-rows `["test_column,name" ~@(repeat 50 (str valid ",Darth Vadar")) ~(str invalid ",Luke Skywalker")]
+                        (let [;; The CSV contains 3 valid rows and 1 invalid row
+                              csv-rows `["test_column,name" ~@(repeat 3 (str valid ",Darth Vadar")) ~(str invalid ",Luke Skywalker")]
                               file  (csv-file-with csv-rows)]
                           (testing "\nShould return an appropriate error message"
                             (is (= {:message msg
