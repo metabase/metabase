@@ -19,8 +19,10 @@
    (java.nio.file FileSystems Files LinkOption OpenOption Path Paths)
    (java.nio.file.attribute FileTime)
    (java.util Collection)
-   (org.eclipse.jgit.lib Config FileMode ObjectReader)
-   (org.eclipse.jgit.treewalk FileTreeIterator FileTreeIterator$NoGitlinksStrategy TreeWalk WorkingTreeOptions)
+   (org.eclipse.jgit.lib Config FileMode ObjectReader Repository)
+   (org.eclipse.jgit.storage.file FileRepositoryBuilder)
+   (org.eclipse.jgit.treewalk FileTreeIterator FileTreeIterator$NoGitlinksStrategy TreeWalk WorkingTreeIterator
+                              WorkingTreeOptions)
    (org.eclipse.jgit.treewalk.filter AndTreeFilter NotIgnoredFilter PathFilterGroup TreeFilter)
    (org.eclipse.jgit.util FS)))
 
@@ -44,38 +46,58 @@
       (when (Files/isDirectory path (make-array LinkOption 0))
         (.toRealPath path (make-array LinkOption 0))))))
 
-(def ^:private not-hidden
-  "The tree filter that leaves out each file and folder whose name starts with a dot."
+(defn- not-hidden
+  "The tree filter that leaves out each file and folder, `depth` folders or more below the top of the tree, whose name
+  starts with a dot."
+  [depth]
   (proxy [TreeFilter] []
     (include [^TreeWalk walk]
-      (not (str/starts-with? (.getNameString walk) ".")))
+      (or (< (.getDepth walk) depth)
+          (not (str/starts-with? (.getNameString walk) "."))))
     (shouldBeRecursive []
       false)
     (clone []
       this)))
 
-(defn- files
-  "The regular files under the top-level folders of an export in the folder `root`, by path relative to `root`, as git
-  sees them in a working tree: without the files that a `.gitignore` ignores, the folders it ignores, `.git` folders
-  and symbolic links. Unlike git, it also leaves out hidden files, and reads a folder that is a git working tree of its
-  own as a plain folder."
-  [^Path root]
-  (let [^ObjectReader no-reader nil]
+(defn- tree-files
+  "The regular files under the top-level folders of an export in the folder `root`, by path relative to `root`, that
+  `iterator` finds in its working tree, where `root` is under the folders named `prefix`: without the files and folders
+  that git ignores, `.git` folders and symbolic links, and, unlike git, without hidden files."
+  [^Path root ^WorkingTreeIterator iterator prefix]
+  (let [^ObjectReader no-reader nil
+        base                    (str/join (map #(str % "/") prefix))]
     (with-open [walk (TreeWalk. no-reader)]
-      (.addTree walk (FileTreeIterator. (.toFile root) FS/DETECTED (.get (Config.) WorkingTreeOptions/KEY)
-                                        FileTreeIterator$NoGitlinksStrategy/INSTANCE))
+      (.addTree walk iterator)
       (.setRecursive walk true)
       (.setFilter walk (AndTreeFilter/create ^"[Lorg.eclipse.jgit.treewalk.filter.TreeFilter;"
                         (into-array TreeFilter [(PathFilterGroup/createFromStrings
-                                                 ^Collection serialization/legal-top-level-paths)
-                                                not-hidden
+                                                 ^Collection (map #(str base %) serialization/legal-top-level-paths))
+                                                (not-hidden (count prefix))
                                                 (NotIgnoredFilter. 0)])))
       (loop [files (sorted-map)]
         (if (.next walk)
           (recur (cond-> files
                    (= FileMode/TYPE_FILE (bit-and (.getRawMode walk 0) FileMode/TYPE_MASK))
-                   (assoc (.getPathString walk) (.resolve root (.getPathString walk)))))
+                   (assoc (subs (.getPathString walk) (count base))
+                          (.resolve root (subs (.getPathString walk) (count base))))))
           files)))))
+
+(defn- files
+  "The regular files under the top-level folders of an export in the folder `root`, by path relative to `root`, as git
+  sees them in the working tree of the git repository that holds `root`, or in `root` alone when none does (see
+  [[tree-files]]). A folder that is a git working tree of its own under `root` is read as a plain folder."
+  [^Path root]
+  (let [builder (.findGitDir (FileRepositoryBuilder.) (.toFile root))]
+    (if (.getGitDir builder)
+      (with-open [^Repository repo (.build builder)]
+        (let [top (.toRealPath (.toPath (.getWorkTree repo)) (make-array LinkOption 0))]
+          (tree-files root
+                      (FileTreeIterator. repo FileTreeIterator$NoGitlinksStrategy/INSTANCE)
+                      (if (= top root) [] (map str (.relativize top root))))))
+      (tree-files root
+                  (FileTreeIterator. (.toFile root) FS/DETECTED (.get (Config.) WorkingTreeOptions/KEY)
+                                     FileTreeIterator$NoGitlinksStrategy/INSTANCE)
+                  []))))
 
 (defn- read-bytes
   "The content of `file`, which isn't read through a symbolic link."

@@ -9,7 +9,8 @@
    (java.io File)
    (java.net URI)
    (java.nio.file Files)
-   (java.nio.file.attribute FileAttribute)))
+   (java.nio.file.attribute FileAttribute)
+   (org.eclipse.jgit.api Git)))
 
 (set! *warn-on-reflection* true)
 
@@ -81,3 +82,21 @@
            (is (= "29e181ebb88626236ef10f2af5bc94781c8061f1"
                   (get (protocol/file-ids repo (protocol/version repo nil))
                        "custom_viz_plugins/plugin/icon.bin")))))))))
+
+(deftest git-working-tree-test
+  (do-with-folder!
+   "a: 1\n"
+   (fn [url]
+     (let [top (io/file (URI. url))]
+       (.close ^Git (.call (doto (Git/init) (.setDirectory top) (.setInitialBranch "main"))))
+       (write! url ".git/info/exclude" "export/collections/excluded.yaml\n")
+       (write! url "export/collections/a.yaml" "a: 1\n")
+       (write! url "export/collections/excluded.yaml" "1")
+       (let [export (str url "/export")
+             before (version! export)]
+         (testing "inside a git working tree, a change to a file that the repository excludes keeps the version"
+           (write! url "export/collections/excluded.yaml" "2")
+           (is (= before (version! export))))
+         (testing "a change to another file changes the version"
+           (write! url "export/collections/a.yaml" "a: 2\n")
+           (is (not= before (version! export)))))))))
