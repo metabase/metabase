@@ -50,7 +50,8 @@
       (is (not (contains? ids inner))))))
 
 (deftest card-runs-test
-  (let [now (t/offset-date-time)
+  ;; In whole seconds, because an app DB stores `started_at` with less precision than the clock gives.
+  (let [now (t/truncate-to (t/offset-date-time) :seconds)
         run (fn [card-id hours-ago error]
               (cond-> {:card_id card-id :context :question :started_at (t/minus now (t/hours hours-ago))}
                 error (assoc :error error)))]
