@@ -94,6 +94,11 @@
                 (search.engine/delete! :search.engine/appdb "card" ["2"]))
               (is (= "Renamed before publication" (:name (search.db/index-row pending "card" "1"))))
               (is (nil? (search.db/index-row pending "card" "2"))))
+            (testing "A write still reaches the rebuilding table when the active table is gone"
+              (search.db/drop-search-index-table-if-exists! old-active)
+              (mc/with-bindings {handle peer-cache}
+                (search.engine/update! :search.engine/appdb [(document "1" "Renamed without an active table")]))
+              (is (= "Renamed without an active table" (:name (search.db/index-row pending "card" "1")))))
             (is (true? (search.index/activate-table! rebuild)))
             (testing "A peer with a retired cached active name writes to the promoted table"
               (mc/with-bindings {handle peer-cache}

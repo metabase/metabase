@@ -529,9 +529,12 @@
   [conn]
   (if *mocking-tables*
     @indexes-component
-    (let [{:keys [pending] :as tables} (update-vals (search-index-metadata/indexes conn :appdb (index-version)) keyword)]
+    (let [{:keys [active pending] :as tables} (update-vals (search-index-metadata/indexes conn :appdb (index-version))
+                                                           keyword)]
       ;; A lease reserves the pending name before creating its table. Its rebuild scans after that table exists.
+      ;; An active row can outlive its table, and a write to it would throw before the pending table got the batch.
       (cond-> tables
+        (and active (not (exists? conn active)))   (dissoc :active)
         (and pending (not (exists? conn pending))) (dissoc :pending)))))
 
 (defn- safe-batch-upsert!
