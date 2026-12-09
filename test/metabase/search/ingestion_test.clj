@@ -182,6 +182,37 @@
                  (into [] (#'search.ingestion/query->documents
                            (for [id [1 2 3]] {:id id, :model "card"}))))))))))
 
+(deftest rebuild-budget-grows-with-the-document-count-test
+  (mt/with-dynamic-fn-redefs [search.ingestion/->document (fn [m _]
+                                                            (if (< (:id m) 15)
+                                                              (throw (ex-info "bad document" {}))
+                                                              m))]
+    (binding [search.ingestion/*fail-on-error* true]
+      (testing "1% of a large rebuild may fail, beyond the floor of 10"
+        (is (= 1485 (count (into [] (#'search.ingestion/query->documents
+                                     (for [id (range 1500)] {:id id, :model "card"})))))))
+      (testing "one more failure than 1% aborts"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"failed to build 15 of 1400 documents"
+                              (into [] (#'search.ingestion/query->documents
+                                        (for [id (range 1400)] {:id id, :model "card"})))))))))
+
+(deftest rebuild-survives-a-failed-attribute-query-test
+  (testing "A failed attribute query does not abort the transaction that streams a rebuild's records"
+    (binding [search.ingestion/*fail-on-error* true]
+      (mt/with-dynamic-fn-redefs [search.ingestion/execute-batch-function-attrs
+                                  (fn [records]
+                                    (t2/query {:select [:*] :from [:no_such_table_for_search_attributes]})
+                                    (repeat (count records) {}))
+                                  search.ingestion/->document (fn
+                                                                ([m] m)
+                                                                ([m _] m))]
+        (t2/with-transaction [_conn]
+          (is (= [1 2 3]
+                 (map :id (into [] (#'search.ingestion/query->documents
+                                    (for [id [1 2 3]] {:id id, :model "card"}))))))
+          (testing "and the transaction can still query"
+            (is (= 1 (:one (t2/query-one {:select [[1 :one]]}))))))))))
+
 (deftest rebuild-indexes-card-with-malformed-native-query-test
   (binding [search.ingestion/*disable-updates* true
             search.ingestion/*fail-on-error*   true]
