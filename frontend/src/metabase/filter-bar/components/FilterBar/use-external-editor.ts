@@ -26,11 +26,9 @@ export const useExternalEditor = <F>(adapter: FilterBarAdapter<F>) => {
       content: adapter.stage(request.targetStage).renderExternalEditor?.({
         ...request,
         onChange: (filter) => {
-          if (editor) {
-            const { pos, targetStage } = request;
-            const content = adapter.stage(targetStage).toPill(filter);
-            placePillAt(editor, pos, pillToken(filter, content), targetStage);
-          }
+          const { pos, targetStage } = request;
+          const content = adapter.stage(targetStage).toPill(filter);
+          placePillAt(editor, pos, pillToken(filter, content), targetStage);
           close(editor);
         },
         onClose: () => close(editor),
