@@ -132,16 +132,18 @@
         (throw (changed-error)))))
 
   (read-blobs [_ ids]
-    (let [paths (into {} (map (fn [[path id]] [id path])) (current-ids root))]
-      (into {}
-            (map (fn [id]
-                   (let [content (when-let [^String path (get paths id)]
-                                   (read-file (.resolve root path)))]
-                     (if (and content (= id (serialization/blob-id content)))
-                       [id content]
-                       (do (memoize/memo-clear! kept-blob-id)
-                           (throw (changed-error)))))))
-            (distinct ids))))
+    (if (empty? ids)
+      {}
+      (let [paths (into {} (map (fn [[path id]] [id path])) (current-ids root))]
+        (into {}
+              (map (fn [id]
+                     (let [content (when-let [^String path (get paths id)]
+                                     (read-file (.resolve root path)))]
+                       (if (and content (= id (serialization/blob-id content)))
+                         [id content]
+                         (do (memoize/memo-clear! kept-blob-id)
+                             (throw (changed-error)))))))
+              (distinct ids)))))
 
   (fetch! [_]
     nil)
