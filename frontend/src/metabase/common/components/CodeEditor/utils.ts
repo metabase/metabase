@@ -22,6 +22,7 @@ import _ from "underscore";
 
 import { markdownMarkHighlighting } from "metabase/ui/syntax";
 
+import { graphql } from "./graphql";
 import type { CodeLanguage } from "./types";
 
 export function useExtensions({
@@ -60,6 +61,8 @@ export function getLanguageExtension(
   switch (language) {
     case "clojure":
       return StreamLanguage.define(clojure);
+    case "graphql":
+      return StreamLanguage.define(graphql);
     case "html":
       return html();
     case "json":

@@ -17,15 +17,15 @@
          (assoc (ex-data e) :message (ex-message e)))))
 
 (defn- rejected
-  "The ex-data and message of a 400 `upstream-rejected` for `status`."
-  [status message]
-  {:status-code 400 :error-code "upstream-rejected" :upstream-status status :message message})
+  "The ex-data and message of a 400 `upstream-rejected` for `status`, with `more`."
+  [status message & {:as more}]
+  (merge {:status-code 400 :error-code "upstream-rejected" :upstream-status status :message message} more))
 
-(def ^:private html {"Content-Type" "text/html"})
+(def ^:private html {"content-type" "text/html"})
 
 (def ^:private map-response-cases
   "`[description spec upstream secrets expected]`, `expected` being the result, or the ex-data plus `:message`, of
-  [[response/map-response]]."
+  [[response/map-response]]; compared with `=?` when `expected` is wrapped in `(list '=? x)`."
   [;; projection
    ["only declared fields, by path or by name"
     {:result {:request_id {:path "id"} :status {:type :enum}}}
@@ -49,7 +49,7 @@
     {} (response 400 "bad thing" :headers {"content-type" "text/plain; charset=utf-8"}) []
     (rejected 400 "bad thing")]
    ["a text body over 500 characters gives the generic message"
-    {} (response 400 (apply str (repeat 501 "x")) :headers {"Content-Type" "text/plain"}) []
+    {} (response 400 (apply str (repeat 501 "x")) :headers {"content-type" "text/plain"}) []
     (rejected 400 "The request failed with status 400")]
    ["a 5xx is a 502" {} (response 503 "") []
     {:status-code 502 :error-code "upstream-unavailable" :upstream-status 503
@@ -62,12 +62,84 @@
      :message "The response is larger than 2 MB."}]
    ;; a secret with control characters, echoed raw
    ["masked in a JSON error message" {:error_message "message"} (response 400 {:message "got line1\nline2\tend done"})
-    ["line1\nline2\tend"] (rejected 400 "got *** done")]])
+    ["line1\nline2\tend"] (rejected 400 "got *** done")]
+   ;; failure_when: a value that isn't empty
+   ["a value that isn't empty matches"
+    {:error_message "errors[0].message" :failure_when [{:path "errors"}]} (response 200 {:errors [{:message "m"}]}) []
+    (rejected 200 "m" :failure-condition {:index 0 :path "errors"})]
+   ["0 is a value" {:failure_when [{:path "errors"}]} (response 200 {:errors 0}) []
+    (list '=? {:error-code "upstream-rejected" :failure-condition {:index 0}})]
+   ["no value doesn't match" {:failure_when [{:path "errors"}]} (response 200 {:data {}}) [] {:result {}}]
+   ["the first match is named, with the path as written"
+    {:failure_when [{:path "errors"} {:path "data['x.y']"}]} (response 200 {:data {"x.y" 1}}) []
+    (list '=? {:failure-condition {:index 1 :path "data['x.y']"}})]
+   ["an empty list has no conditions" {:failure_when []} (response 200 {:errors ["e"]}) [] {:result {}}]
+   ;; failure_when: equals
+   ["equals"
+    {:error_message "error" :failure_when [{:path "ok" :equals false}]}
+    (response 200 {:ok false :error "channel_not_found"}) []
+    (rejected 200 "channel_not_found" :failure-condition {:index 0 :path "ok"})]
+   ["equals, the message masked"
+    {:error_message "error" :failure_when [{:path "ok" :equals false}]} (response 200 {:ok false :error "bad s3cr3t"})
+    ["s3cr3t"] (list '=? {:message "bad ***"})]
+   ["a stored object's keywordized keys compare as strings"
+    {:failure_when [{:path "a" :equals {:b 1}}]} (response 200 "{\"a\":{\"b\":1}}") []
+    (list '=? {:failure-condition {:index 0 :path "a"}})]
+   ["numbers compare by value" {:failure_when [{:path "n" :equals 1}]} (response 200 "{\"n\":1.0}") []
+    (list '=? {:failure-condition {:index 0 :path "n"}})]
+   ["nested values compare as JSON"
+    {:failure_when [{:path "a" :equals [1 {:b "x"}]}]} (response 200 "{\"a\":[1.0,{\"b\":\"x\"}]}") []
+    (list '=? {:failure-condition {:index 0 :path "a"}})]
+   ["a string doesn't equal a number" {:failure_when [{:path "n" :equals 1}]}
+    (response 200 "{\"n\":\"1\"}") [] {:result {}}]
+   ;; failure_when: absent
+   ["absent matches a missing value" {:failure_when [{:path "data" :absent true}]} (response 200 {}) []
+    (list '=? {:status-code 400 :error-code "upstream-rejected" :upstream-status 200
+               :failure-condition {:index 0 :path "data"}})]
+   ["absent matches null" {:failure_when [{:path "data.projects" :absent true}]}
+    (response 200 {:data {:projects nil}}) []
+    (list '=? {:failure-condition {:index 0 :path "data.projects"}})]
+   ["absent doesn't match a value" {:failure_when [{:path "data" :absent true}]}
+    (response 200 {:data {}}) [] {:result {}}]
+   ;; failure_when: messages, statuses and bodies
+   ["a match without error_message in a JSON body" {:failure_when [{:path "ok" :equals false}]}
+    (response 200 {:ok false}) []
+    (list '=? {:message "The service reported an error."})]
+   ["a short text body still comes first"
+    {:failure_when [{:path "ok" :equals false}]}
+    (response 200 "{\"ok\":false}" :headers {"content-type" "text/plain"}) []
+    (list '=? {:message "{\"ok\":false}"})]
+   ["a status that isn't a success is the plain rejection, which no condition names"
+    {:error_message "error" :failure_when [{:path "ok" :equals false}]}
+    (response 422 {:ok false :error "invalid_auth"}) []
+    (rejected 422 "invalid_auth")]
+   ["a body that isn't JSON matches nothing" {:failure_when [{:path "data" :absent true}]}
+    (response 204 "") [] {:result {}}]
+   ["an HTML body matches nothing"
+    {:failure_when [{:path "data" :absent true}]} (response 200 "<html>" :headers html) [] {:result {}}]
+   ["with result fields an HTML body is still an invalid response"
+    {:failure_when [{:path "data" :absent true}] :result {:a :string}} (response 200 "<html>" :headers html) []
+    {:status-code 502 :error-code "upstream-invalid-response" :upstream-status 200
+     :message "The response isn't JSON, so its result fields can't be read."}]])
 
 (deftest ^:parallel map-response-test
   (doseq [[description spec upstream secrets expected] map-response-cases]
     (testing description
-      (is (= expected (outcome spec upstream secrets))))))
+      (if (and (seq? expected) (= '=? (first expected)))
+        (is (=? (second expected) (outcome spec upstream secrets)))
+        (is (= expected (outcome spec upstream secrets))))))
+  (testing "an empty or missing value doesn't match a bare condition"
+    (doseq [v [[] nil false "" {}]]
+      (testing (pr-str v)
+        (is (= {:result {}} (outcome {:failure_when [{:path "errors"}]} (response 200 {:errors v}) []))))))
+  (testing "another value, or none, doesn't equal"
+    (doseq [body [{:ok true} {} {:ok "false"} {:ok nil}]]
+      (testing (pr-str body)
+        (is (= {:result {}} (outcome {:failure_when [{:path "ok" :equals false}]} (response 200 body) []))))))
+  (testing "a number beyond the range of a double, which decodes as an infinite one, equals no finite number"
+    (doseq [body ["{\"n\":1e400}" "{\"n\":-1e400}" "{\"n\":[1e400]}"]]
+      (testing body
+        (is (= {:result {}} (outcome {:failure_when [{:path "n" :equals 1}]} (response 200 body) [])))))))
 
 (deftest ^:parallel message-capped-and-masked-test
   (let [m (:message (outcome {:error_message "message"}
@@ -77,3 +149,20 @@
     (is (not (str/includes? m "s3cr3t")))
     (is (= 1000 (count m)))
     (is (not (re-find #"\p{Cntrl}" m)))))
+
+(deftest ^:parallel effective-response-test
+  (let [graphql #(response/effective-response {:method "POST" :body {:type "graphql" :query "{ a }"}} %)
+        result  {:a {:path "data.a" :type "integer"}}]
+    (testing "a graphql body fails on any errors and reads its message from the first"
+      (is (= {:failure_when [{:path "errors"}] :error_message "errors[0].message" :result result}
+             (graphql {:result result})))
+      (is (= {:failure_when [{:path "errors"}] :error_message "errors[0].message"}
+             (graphql nil))))
+    (testing "each default applies only where the response has no key of its own"
+      (is (= {:error_message "message" :failure_when [{:path "errors"}]}
+             (graphql {:error_message "message"})))
+      (is (= {:failure_when [] :error_message "errors[0].message"}
+             (graphql {:failure_when []}))))
+    (testing "another body type gets neither"
+      (is (= {:result result}
+             (response/effective-response {:method "POST" :body {:type "json" :content {}}} {:result result}))))))

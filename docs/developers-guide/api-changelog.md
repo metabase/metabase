@@ -196,13 +196,28 @@ summary: Breaking changes to the Metabase API, listed by release.
     answer is a `200` with
     `request: {method, url, headers, body, content_type}`, the request as sent, `response: {status, headers, body,
     content_type, truncated}`, the raw response when one arrived, and either `result`, the declared result fields, or
-    `error: {message, error-code}` when the request failed. A whole `body` of a JSON media type (`application/json`,
-    or one ending in `+json`) is its JSON value, with the `content_type` `application/json`. Any other `body` is its
-    text, with its media type as `content_type`: `text/plain` for JSON that was cut or doesn't parse, and null without
-    one. A request without a body has a null `body` and `content_type`. The values of the secrets that the request
-    uses, and of the `X-Metabase-Identity` header, are `***`
-    everywhere in it. What stops the request from being built, such as invalid parameters or a secret that isn't set,
-    is answered as an error of the endpoint. A data app can't call it: it answers `403`.
+    `error: {message, error-code}` when the request failed. When a success status failed because a condition of the
+    response's `failure_when` matched its body, `error` also has `failure-condition: {index, path}`, the condition's
+    index in `failure_when` and its `path`; the execute endpoint's error never names it. A whole `body` of a JSON
+    media type (`application/json`, or one ending in `+json`) is its JSON value, with the `content_type`
+    `application/json`. Any other `body` is its text, with its media type as `content_type`: `text/plain` for JSON
+    that was cut or doesn't parse, and null without one. A request without a body has a null `body` and
+    `content_type`. The values of the secrets that the request uses, and of the `X-Metabase-Identity` header, are
+    `***` everywhere in it. What stops the request from being built, such as invalid parameters or a secret that isn't
+    set, is answered as an error of the endpoint. A data app can't call it: it answers `403`.
+  - The new `POST /api/ee/apps/generate/http-actions` takes, for superusers only, `{collection, actions}`: the entity id
+    of a data app's collection, and the HTTP actions its `metabase.http-actions.ts` defines, by export name, each with
+    the keys of its YAML file (`entity_id`, `name`, `description`, `type` and `http_action`), templates as written.
+    It answers `[{path, contents, status}]`, sorted by `path`: for each action, the name and text of its YAML file in
+    the collection's directory as a remote-sync export writes them once a pull reads the file, so that the next pull
+    finds it unchanged, and `{status, reasons}`, as `GET /api/action` would give them for the action once imported.
+    It saves nothing. It answers `400` with `errors` by export name for each definition without `entity_id`, of
+    another type, with a key that a definition doesn't hold, or that a save would refuse, and for each whose entity id
+    or file another's would be too.
+  - The new `POST /api/ee/http-action/generate-service` takes, for superusers only, `{contents}`, the text of the YAML
+    file of an HTTP service, and answers `{path, contents}`: the file's path in the synced repository and its text as
+    a remote-sync export writes them once a pull reads the file. It saves nothing. Text that isn't the YAML of a
+    service, a key that a pull would drop, and a definition that a save would refuse are answered `400`.
   - A dashcard can't hold an HTTP action: `PUT /api/dashboard/:id` answers a dashcard with the `action_id` of one with
     `400`, and a serialization import refuses it.
   - The new `/api/ee/http-service` endpoints read, for superusers only, the services that HTTP actions call: `GET`
