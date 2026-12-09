@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Workspaces manager API (parent Metabase)
-  version: 2026-12-08
+  version: 2026-12-09
   description: |
     The API a caller uses to create a workspace on the parent Metabase. The callers are MB Code (Metabase Code, the
     desktop app) and CI.
@@ -52,8 +52,9 @@ info:
       release branch) reads by its numbers: `v1.67.0-SNAPSHOT` is 1.67.
     - Any other tag (`vLOCAL_DEV`, `vUNKNOWN`), or none, is a build of no release. Read it as having every feature,
       also when the build predates one.
-    The workspaces API needs Metabase 1.66 or later. changeWorkspaceSchemas ships in 1.67.0 and in a 1.66.x patch
-    (backport #89030; the patch number is not known yet). So a client of a 1.66 parent reads the workspace first.
+    The workspaces API needs Metabase 1.66 or later. changeWorkspaceSchemas ships in 1.67.0 and in 1.66.0 (backport
+    #89030). Among the 1.66.0 betas, `.3-beta` and later have it; the three before it do not, and their tags read as
+    1.66.0 too. So a client of a 1.66 parent reads the workspace first.
     When the workspace lists the `database_id`, the client tries the route, and a 404 from it means "not built". The
     route also answers 404 for a `database_id` that the workspace does not list, so a 404 alone does not tell the two
     apart.
@@ -754,8 +755,8 @@ paths:
         Adds the schemas `add` to the input schemas of one database of the workspace and removes the schemas
         `remove` (blocking). The parent revokes the workspace user's read access on each removed schema, grants it on
         each added schema, then records the new `input_schemas`. Output namespaces, workspace users and table
-        remappings do not change. `GET /{id}/config` reflects the new list. Metabase 1.67.0 and a 1.66.x patch
-        have this route: see "Release version" in the description.
+        remappings do not change. `GET /{id}/config` reflects the new list. Metabase 1.67.0 and 1.66.0 have this
+        route, but not the first three 1.66.0 betas: see "Release version" in the description.
 
         A running sidecar keeps working without a restart. To sync the new list there, the caller sets the sidecar
         database's schema filter (on ClickHouse, its database filter) with `PUT /api/database/{id}`, then syncs it
