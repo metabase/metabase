@@ -85,7 +85,6 @@ const SCALE_PROPS_TO_SCALES = {
   ml: Object.keys(SPACING_SCALE),
   mr: Object.keys(SPACING_SCALE),
   gap: Object.keys(SPACING_SCALE),
-  gutter: Object.keys(SPACING_SCALE),
   spacing: Object.keys(SPACING_SCALE),
 } as const;
 
@@ -306,7 +305,7 @@ describe("theme scales", () => {
       const components = getThemeOverrides().components ?? {};
       const expectedDefaults = {
         Card: { padding: "lg" },
-        Grid: { gutter: "lg" },
+        Grid: { gap: "lg" },
         Group: { gap: "lg" },
         SimpleGrid: { spacing: "lg" },
         Stack: { gap: "lg" },
