@@ -91,11 +91,6 @@ export const CheckboxValueList = ({
 
   const { selectOption, resetSelectedOption } = store;
 
-  const toggle = (values: string[]) => {
-    resetSelectedOption();
-    onChange(values);
-  };
-
   useEffect(() => {
     if (isSearching && hasItems) {
       selectOption(0);
@@ -134,7 +129,12 @@ export const CheckboxValueList = ({
           type="auto"
           styles={{ content: { minWidth: 0 } }} // only autosize vertically
         >
-          <Combobox.Options px="lg" py="md">
+          <Combobox.Options
+            px="lg"
+            py="md"
+            // clear keyboard-managed highlight when selecting by clicking
+            onMouseDown={resetSelectedOption}
+          >
             {allowSelectAll && !isSearching && (
               <Row
                 label={t`Select all`}
@@ -142,7 +142,7 @@ export const CheckboxValueList = ({
                 isIndeterminate={isSelectedAllIndeterminate}
                 isStacked
                 onClick={() =>
-                  toggle(isSelectedAll ? [] : items.map(({ value }) => value))
+                  onChange(isSelectedAll ? [] : items.map(({ value }) => value))
                 }
               />
             )}
@@ -151,7 +151,7 @@ export const CheckboxValueList = ({
                 key={value}
                 label={label}
                 isChecked={isChecked}
-                onClick={() => toggle(toggleValue(selectedValues, value))}
+                onClick={() => onChange(toggleValue(selectedValues, value))}
               />
             ))}
           </Combobox.Options>

@@ -248,15 +248,40 @@ describe("CheckboxValueList", () => {
       expect(onChange).not.toHaveBeenCalled();
     });
 
-    it("checks every value with Enter on Select all, then leaves the next Enter to the host", () => {
+    it("checks every value with Enter on Select all", () => {
       const { onChange, pressKey } = setup();
 
       expect(pressKey("ArrowDown")).toBe(true);
       expect(pressKey("Enter")).toBe(true);
-      expect(pressKey("Enter")).toBe(false);
 
       expect(onChange).toHaveBeenCalledTimes(1);
       expect(onChange).toHaveBeenLastCalledWith(["1", "2", "3"]);
+    });
+
+    it("keeps the highlight on Enter, so the arrow keys continue from the toggled row", () => {
+      const { onChange, pressKey, update } = setup();
+
+      pressKey("ArrowDown");
+      pressKey("ArrowDown");
+      expect(pressKey("Enter")).toBe(true);
+      expect(onChange).toHaveBeenLastCalledWith(["1"]);
+      update({ selectedValues: ["1"] });
+
+      pressKey("ArrowDown");
+      expect(pressKey("Enter")).toBe(true);
+      expect(onChange).toHaveBeenCalledTimes(2);
+      expect(onChange).toHaveBeenLastCalledWith(["1", "2"]);
+    });
+
+    it("clears the highlight on a click", async () => {
+      const { onChange, pressKey } = setup();
+
+      pressKey("ArrowDown");
+      await userEvent.click(screen.getByRole("option", { name: "Apple" }));
+
+      expect(pressKey("Enter")).toBe(false);
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(onChange).toHaveBeenLastCalledWith(["2"]);
     });
 
     it("does not highlight a hovered row", async () => {
