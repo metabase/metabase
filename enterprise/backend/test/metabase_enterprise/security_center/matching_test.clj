@@ -545,8 +545,8 @@
                       :published_at      #t "2026-03-24T00:00:00Z"
                       :updated_at        #t "2026-03-24T00:00:00Z"})]
       (mt/with-temp [:model/SecurityAdvisory _ (advisory "SC-3584-THROW-OUT" [{:min "1.52.0" :fixed "1.58.42"}
-                                                                             {:min "1.59.0" :fixed "1.64.8"}
-                                                                             {:min "1.65.0" :fixed "1.65.6"}])
+                                                                              {:min "1.59.0" :fixed "1.64.8"}
+                                                                              {:min "1.65.0" :fixed "1.65.6"}])
                      :model/SecurityAdvisory _ (advisory "SC-3584-THROW-IN" [{:min "1.65.0" :fixed "1.65.9"}])]
         (with-redefs [config/mb-version-info            {:tag "v1.65.8"}
                       matching/execute-matching-query! (fn [_] (throw (Exception. "boom")))]
