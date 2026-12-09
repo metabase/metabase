@@ -2092,6 +2092,12 @@
   (testing "a child of :sqlserver does not inherit them, since its engine may have no such catalog"
     (is (false? (driver/database-supports? ::sqlserver-child :metadata/table-row-count-estimates nil)))))
 
+(deftest ^:parallel table-random-sample-feature-test
+  (testing "SQL Server declares the better sample"
+    (is (true? (driver/database-supports? :sqlserver :table-random-sample nil))))
+  (testing "a child of :sqlserver does not inherit it, since its engine may have no TABLESAMPLE"
+    (is (false? (driver/database-supports? ::sqlserver-child :table-random-sample nil)))))
+
 (defn- do-with-revoke-fixture!
   "Calls `f` with a provisioned workspace that has been granted schema `:b`, which holds a table `t` of one row, and with
   two database users without a login: `:grantor` and `:harmless`. Each name holds a per-run id. Tears everything down

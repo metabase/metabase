@@ -87,8 +87,7 @@
                               :describe-is-generated                  true
                               :workspace                              true
                               :table-privileges                       true
-                              :stage-ctes                             true
-                              :table-random-sample                    true}]
+                              :stage-ctes                             true}]
   (defmethod driver/database-supports? [:sqlserver feature] [_driver _feature _db] supported?))
 
 (defmethod driver/qualified-name-components :sqlserver
@@ -1068,11 +1067,17 @@
            " TABLESAMPLE SYSTEM (" (.toPlainString (.stripTrailingZeros ^BigDecimal (bigdec percent))) " PERCENT)"]]
     ((get-method sql.qp/table-sample->honeysql :sql) driver table-expr table-sample)))
 
-;; `TABLESAMPLE` can't be used with views. A table needs a row count estimate for the block sample, and the SQL Server
-;; driver does not give one yet, so the block sample declines for every table.
+;; for SQL Server itself only, since a child's engine may have no `TABLESAMPLE`
+(defmethod driver/database-supports? [:sqlserver :table-random-sample]
+  [driver _feature _db]
+  (= driver :sqlserver))
+
+;; `TABLESAMPLE` can't be used with views. The block sample needs a row count estimate, which a view does not get
+;; (`sys.tables` has no views), so the block sample declines for views.
 (defmethod driver/table-random-sample :sqlserver
   [_driver table fields rff opts]
   (table-rows-sample/block-sample table fields rff opts))
+
 (defn- query-row-count-estimates
   "The row count estimates of the tables of the database of `conn`, by schema and table name."
   [^Connection conn]

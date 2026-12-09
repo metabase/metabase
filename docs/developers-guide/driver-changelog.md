@@ -39,13 +39,15 @@ summary: Changes to the Metabase driver interface, listed by release.
 - New multimethod `metabase.driver/table-random-sample` and feature flag `:table-random-sample`, false by default. A
   driver that supports the flag gives sync a better sample of a table's rows for fingerprints than the first rows, and
   says how it read them: `{:method :block | :row | :first-rows | :unspecified, :fraction f, :runs n, :result r}`. The
-  options are open and include `:rows` (the sample size), `:row-count` (the row count estimate) and `:truncation-size`.
-  Sync calls this method only for a driver that supports the flag and has a `table-random-sample` method on its own
-  keyword; an inherited method is not called. So a child driver keeps its own `table-rows-sample` unless it defines
-  both. `table-rows-sample` does not change and stays the fallback: sync uses it when the new method throws an
-  Exception that is not a connection failure, returns the wrong shape, or takes longer than its time limit, and then
-  for the rest of the run for that database. An Error, an interrupt and a connection failure are rethrown. Sync stores
-  the method with each fingerprint, in `metabase_field.fingerprint_origin`.
+  options, `:metabase.driver/table-random-sample.options`, are `:rows` (the sample size), `:row-count` (the row count
+  estimate) and `:truncation-size`; the options and the result are closed maps. The sample uses the engine's own
+  sampling syntax, so declare the flag for the driver itself, as `(= driver :my-driver)`: sync calls the method only
+  for a driver that supports the flag, so a child driver keeps its own `table-rows-sample` unless it declares the flag
+  too. `table-rows-sample` does not change and stays the fallback: sync uses it when the new method throws an
+  Exception that is not a connection failure, returns the wrong shape, or takes longer than the time limit of the
+  fingerprint step's driver calls, and then for the rest of the run for that database. An Error, an interrupt and a
+  connection failure are rethrown. Sync stores the method with each fingerprint, in
+  `metabase_field.fingerprint_origin`.
 
 - New multimethod `metabase.driver.sql.query-processor/table-sample->honeysql`, for a SQL driver's built-in block
   sample (such as `TABLESAMPLE SYSTEM`). It returns the `FROM` item for a compiled table identifier and

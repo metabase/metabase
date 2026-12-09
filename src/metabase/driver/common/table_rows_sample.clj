@@ -48,7 +48,7 @@
 (mu/defn block-sample-percent :- [:maybe [:double {:min 0 :max 100}]]
   "The percent of a table that a block sample reads to give about `rows` rows, from the row count estimate
   `row-count`. Nil when there is no estimate."
-  [{:keys [rows row-count]} :- [:map [:rows pos-int?] [:row-count {:optional true} [:maybe :int]]]]
+  [{:keys [rows row-count]} :- [:and ::driver/table-random-sample.options [:map [:rows pos-int?]]]]
   (when (some-> row-count pos?)
     (min 100.0 (/ (* 100.0 rows) row-count))))
 
@@ -136,7 +136,9 @@
          (vswap! counter inc)
          (rf acc row))))))
 
-(mu/defn block-sample :- [:map [:method :keyword]]
+(mu/defn block-sample :- [:or
+                          ::driver/table-random-sample.result
+                          [:map {:closed true} [:method [:= :first-rows]]]]
   "The [[metabase.driver/table-random-sample]] of a driver that implements
   [[metabase.driver.sql.query-processor/table-sample->honeysql]]: about `(:rows opts)` rows from about
   [[block-sample-percent]] of the table. Declines, so that sync reads the first rows, when the table has no row count
@@ -145,7 +147,7 @@
   [table                   :- :metabase.warehouse-schema.schema/table
    fields                  :- [:maybe [:sequential :metabase.warehouse-schema.schema/field]]
    rff                     :- fn?
-   {:keys [rows] :as opts} :- [:map [:rows pos-int?]]]
+   {:keys [rows] :as opts} :- [:and ::driver/table-random-sample.options [:map [:rows pos-int?]]]]
   (if-let [percent (block-sample-percent opts)]
     (let [limit  (* block-sample-limit-factor rows)
           n-read (volatile! 0)

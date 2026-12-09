@@ -1177,9 +1177,9 @@
     ;; Only applies to queries compiled with `:stage-ctes`.
     :stage-ctes/nest-single-row-aggregation
     ;;
-    ;; Does this driver read a better sample than the first rows with [[table-random-sample]]? Sync calls that method
-    ;; only on a driver that has one on its own keyword, never an inherited one, so a child driver keeps its own
-    ;; [[table-rows-sample]] unless it defines both.
+    ;; Does this driver read a better sample than the first rows with [[table-random-sample]]? The sample uses the
+    ;; engine's own sampling syntax, so a driver declares it for itself only, as `(= driver :my-driver)`, and a child
+    ;; driver keeps its own [[table-rows-sample]] unless it declares the feature too.
     :table-random-sample
     ;;
     ;; Does this driver give statistics of a table from its database's catalog with [[table-statistics]]? The
@@ -1842,9 +1842,21 @@
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)
 
+(mr/def ::table-random-sample.options
+  "The options of [[table-random-sample]]:
+  - `:rows`: about how many rows to read.
+  - `:row-count`: the row count estimate of the table, or nil.
+  - `:truncation-size`: as for [[table-rows-sample]]."
+  [:map
+   {:closed true}
+   [:rows            {:optional true} pos-int?]
+   [:row-count       {:optional true} [:maybe :int]]
+   [:truncation-size {:optional true} [:maybe pos-int?]]])
+
 (mr/def ::table-random-sample.result
   "A sample, as [[table-random-sample]] returns it."
   [:map
+   {:closed true}
    [:method   :keyword]
    [:result   :any]
    [:fraction {:optional true} [:maybe number?]]
@@ -1862,13 +1874,10 @@
   To decline for a table, for example a view, return `{:method :first-rows}` with no `:result`: sync then reads the
   first rows with [[table-rows-sample]], outside the time limit of the better sample.
 
-  `opts` is open; a driver ignores a key it does not know:
-  `:rows`: about how many rows to read.
-  `:row-count`: the row count estimate of the table, or nil.
-  `:truncation-size`: as for [[table-rows-sample]].
+  `opts` is `::table-random-sample.options`: `:rows`, about how many rows to read; `:row-count`, the row count
+  estimate of the table, or nil; and `:truncation-size`, as for [[table-rows-sample]].
 
-  Sync calls this only for a driver that supports `:table-random-sample` and has a method of its own; it never calls an
-  inherited method. [[table-rows-sample]] stays the fallback: sync uses it for a driver without the feature, and when
+  Sync calls this only for a driver that supports `:table-random-sample`. [[table-rows-sample]] stays the fallback: sync uses it for a driver without the feature, and when
   this method throws an Exception that is not a connection failure, returns a value that is not
   `::table-random-sample.result`, or takes too long. An Error, an interrupt and a connection failure are rethrown."
   {:arglists '([driver table fields rff opts]), :added "0.66.0"}

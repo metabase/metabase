@@ -126,10 +126,11 @@
    table    :- ::warehouse-schema.schema/table
    fields   :- [:sequential ::warehouse-schema.schema/field]]
   (let [driver (driver.u/database->driver (:db_id table))]
-    (or (when-not (fingerprint-run/off? :catalog (:db_id table))
-          (let [database (or database (driver.u/lib-database (:db_id table)))]
-            (when (driver.u/supports? driver :table-statistics database)
-              (catalog-answer driver database table fields))))
+    (or (when (and (not (fingerprint-run/off? :catalog (:db_id table)))
+                   (fingerprint-run/supports? driver :table-statistics (:db_id table) database))
+          (catalog-answer driver
+                          (or database (driver.u/lib-database (:db_id table)))
+                          table fields))
         {})))
 
 (defn- leaf-paths
@@ -274,9 +275,9 @@
 
 (defn- read-sample
   "The sample of `table` that [[sample/sample]] reads, or the first rows, with the method `:first-rows`, when a better
-  sample gave no fingerprints."
-  [table fields rff opts]
-  (let [how      (sample/sample table fields rff opts)
+  sample gave no fingerprints. `database` is the Lib metadata of the Database of `table`, or nil."
+  [database table fields rff opts]
+  (let [how      (sample/sample database table fields rff opts)
         no-data? (fn [fingerprints]
                    (every? #(= :no-data-fingerprints (fingerprint-outcome %)) fingerprints))]
     ;; A better sample with no rows, for example of a table whose row count estimate is old, gives no fingerprints; the
@@ -296,7 +297,7 @@
                        (analyze/fingerprint-fields fields))
         how          (tracing/with-span :sync "sync.fingerprint.sample" {:sync/table       (:name table)
                                                                          :sync/field-count (count fields)}
-                       (read-sample table fields rff {:truncation-size *truncation-size*}))
+                       (read-sample database table fields rff {:truncation-size *truncation-size*}))
         fingerprints (:result how)
         origin       (sample-origin table how)
         catalog      (catalog-statistics database table (vec fields))]
@@ -468,7 +469,7 @@
   [database        :- ::lib.schema.metadata/database
    log-progress-fn :- LogProgressFn]
   (if (driver.u/supports? (:engine database) :fingerprint database)
-    (fingerprint-run/do-with-run #(sample/do-with-run (fn [] (fingerprint-fields-for-db!* database log-progress-fn))))
+    (fingerprint-run/do-with-run #(fingerprint-fields-for-db!* database log-progress-fn))
     (empty-stats-map 0)))
 
 (def ^:private max-refingerprint-field-count
@@ -482,12 +483,10 @@
    log-progress-fn :- LogProgressFn]
   (binding [*refingerprint?* true]
     (fingerprint-run/do-with-run
-     (fn []
-       (sample/do-with-run
-        #(fingerprint-fields-for-db!* database
-                                      log-progress-fn
-                                      (fn [stats-acc]
-                                        (< (:fingerprints-attempted stats-acc) max-refingerprint-field-count))))))))
+     #(fingerprint-fields-for-db!* database
+                                   log-progress-fn
+                                   (fn [stats-acc]
+                                     (< (:fingerprints-attempted stats-acc) max-refingerprint-field-count))))))
 
 (mu/defn refingerprint-field!
   "Refingerprint a field"
