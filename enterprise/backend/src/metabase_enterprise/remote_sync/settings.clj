@@ -7,6 +7,7 @@
    [metabase-enterprise.remote-sync.dependencies :as remote-sync.dependencies]
    [metabase-enterprise.remote-sync.models.remote-sync-worktree :as remote-sync-worktree]
    [metabase-enterprise.remote-sync.protocol :as protocol]
+   [metabase-enterprise.remote-sync.protocol.file-system :as file-system]
    [metabase-enterprise.remote-sync.protocol.git :as git]
    [metabase.app-db.core :as mdb]
    [metabase.collections.core :as collections]
@@ -30,6 +31,19 @@
   :getter (fn [] (some? (setting/get :git-sync-url)))
   :audit :never
   :doc false)
+
+(defsetting git-sync-mode
+  (deferred-tru "Where git integration keeps the synced content: in a git repository (git), or in folders on the disk of the server (file-system), which this instance only pulls from: the folder at the repository URL, a file URL, when no branch is set, and otherwise the folder at the branch, the file URL of another folder.")
+  :feature :remote-sync
+  :type :keyword
+  :visibility :admin
+  :export? false
+  :encryption :no
+  :default :git
+  :setter :none
+  :getter (fn []
+            (if (= :file-system (setting/get-value-of-type :keyword :git-sync-mode)) :file-system :git))
+  :audit :never)
 
 (defsetting git-sync-branch
   (deferred-tru "The branch of the repository to sync with, such as `main`.")
@@ -74,7 +88,10 @@
   :encryption :no
   :default :read-only
   :getter (fn []
-            (if (= :read-write (setting/get-value-of-type :keyword :git-sync-type)) :read-write :read-only))
+            (if (and (= :git (git-sync-mode))
+                     (= :read-write (setting/get-value-of-type :keyword :git-sync-type)))
+              :read-write
+              :read-only))
   :setter (fn [new-value]
             (let [new-value (or new-value :read-only)
                   valid-types #{:read-only :read-write}
@@ -161,10 +178,18 @@
     (remote-sync.db/worktree-branch worktree-id)
     (setting/get :git-sync-branch)))
 
+(defn- repository-of
+  "The repository at `url`, as the mode says: a git repository authenticated with `token`, or a folder. The caller must
+  close it."
+  ^java.io.Closeable [url token]
+  (case (git-sync-mode)
+    :git         (git/repository url token)
+    :file-system (file-system/repository url)))
+
 (defn repository
   "The repository of the remote sync settings, which the caller must close."
   ^java.io.Closeable []
-  (git/repository (setting/get :git-sync-url) (setting/get :git-sync-token)))
+  (repository-of (setting/get :git-sync-url) (setting/get :git-sync-token)))
 
 (defn- token
   "The token `settings` give, the saved one when they give none or give it obfuscated."
@@ -186,16 +211,19 @@
 
 (defn check-repository
   "Throws unless the repository at the `:git-sync-url` of `settings`, the saved one by default, can be reached with
-  their token, and has their `:git-sync-branch` when they give one."
+  their token, and has their `:git-sync-branch` when they give one, which in the `file-system` mode is the file URL of
+  a folder."
   [settings]
-  (let [url (or (:git-sync-url settings) (setting/get :git-sync-url))]
+  (let [url    (or (:git-sync-url settings) (setting/get :git-sync-url))
+        branch (:git-sync-branch settings)]
     (when (str/blank? url)
       (throw (ex-info (tru "Git integration isn''t set up.") {})))
     (check-url url)
-    (let [branches (with-open [repo (git/repository url (token settings))]
-                     (protocol/branches repo))
-          branch   (:git-sync-branch settings)]
-      (when (and (not (str/blank? branch)) (not (some #{branch} branches)))
+    (with-open [repo (repository-of url (token settings))]
+      (when-not (case (git-sync-mode)
+                  :git         (let [branches (protocol/branches repo)]
+                                 (or (str/blank? branch) (some #{branch} branches)))
+                  :file-system (protocol/version repo branch))
         (throw (ex-info (tru "The repository has no branch {0}." branch) {:branch branch}))))))
 
 (defn default-branch
@@ -207,7 +235,7 @@
                  (setting/get :git-sync-branch))]
     (when (and (not (str/blank? url)) (str/blank? branch))
       (check-url url)
-      (with-open [repo (git/repository url (token settings))]
+      (with-open [repo (repository-of url (token settings))]
         (protocol/default-branch repo)))))
 
 (def ^:private setting-keys
