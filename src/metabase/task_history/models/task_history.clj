@@ -107,11 +107,6 @@
                        :newest_failed_at   newest_failed_at}]))
         (task-history.db/database-sync-summaries db-ids sync-task failed-since)))
 
-(def ^:private notification-send-tasks
-  "The task names that the send of an alert or a dashboard subscription writes: one `notification-send` row for each
-  send, and one `channel-send` row for each message to a channel."
-  #{"notification-send" "channel-send"})
-
 (def ^:private entity-type->names-fn
   {:database  task-history.db/database-names-by-id
    :card      task-history.db/card-names-by-id
@@ -130,17 +125,14 @@
                       [[entity-type id] entity-name]))]
     (map #(assoc % :entity_name (get names [(:entity_type %) (:entity_id %)])) rows)))
 
-(mu/defn notification-sends
-  "Up to `limit` `notification-send` and `channel-send` TaskHistory rows that started at `since` or later, newest
-  first, optionally narrowed to `status`. Each row also has its `run_id`, and the `run_type`, `entity_type` (a
-  keyword), `entity_id` and `entity_name` of its TaskRun. These are nil when it has no run or the entity is gone. It
-  does not check the current user: the caller makes sure that the user may read task history."
-  [since  :- ms/TemporalInstant
-   status :- [:maybe ::task-history.schema/task-history.status]
-   limit  :- ms/PositiveInt]
-  (->> (task-history.db/task-histories-with-runs notification-send-tasks since status limit)
-       with-entity-names
-       vec))
+(mu/defn matching-rows :- [:map [:total nat-int?] [:rows [:sequential :map]]]
+  "The count of the TaskHistory rows that match `filters`, and up to `limit` of them, newest first. Each row also has
+  its `run_id`, and the `run_type`, `entity_type` (a keyword), `entity_id`, `notification_id` and `entity_name` of its
+  TaskRun. These are nil when it has no run or the entity is gone. It does not check the current user: the caller makes
+  sure that the user may read task history."
+  [filters :- ::task-history.schema/task-history.filters
+   limit   :- ms/PositiveInt]
+  (update (task-history.db/task-histories-matching filters limit) :rows #(vec (with-entity-names %))))
 
 (defn unique-tasks
   "Return _vector_ of all unique tasks' names in alphabetical order."
