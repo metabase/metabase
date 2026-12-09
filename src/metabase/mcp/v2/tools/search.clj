@@ -438,20 +438,23 @@
   (if (empty? entity-types)
     ;; The engine reads an empty type list as every Metabot search model, transforms included.
     {:rows [] :total 0}
-    (let [results (search/with-operation :mcp
-                    #(metabot.search/search
-                      (cond-> {:term-queries     (vec term_queries)
-                               :semantic-queries (vec semantic_queries)
-                               :entity-types     (vec entity-types)
-                               :archived         (true? archived)
-                               :limit            limit
-                               :offset           offset
-                               :telemetry-caller :mcp}
-                        created_by    (assoc :created-by #{api/*current-user-id*})
-                        collection-id (assoc :collection-id collection-id))))]
-      {:rows         (add-collection-paths (vec results))
-       :total        (:total (meta results))
-       :strong-total (:strong-total (meta results))})))
+    (search/with-operation :mcp
+      (fn []
+        (let [results (metabot.search/search
+                       (cond-> {:term-queries     (vec term_queries)
+                                :semantic-queries (vec semantic_queries)
+                                :entity-types     (vec entity-types)
+                                :archived         (true? archived)
+                                :limit            limit
+                                :offset           offset
+                                :telemetry-caller :mcp}
+                         created_by    (assoc :created-by #{api/*current-user-id*})
+                         collection-id (assoc :collection-id collection-id)))]
+          ;; The operation's outcome reads failed queries from the result's metadata.
+          (with-meta {:rows         (add-collection-paths (vec results))
+                      :total        (:total (meta results))
+                      :strong-total (:strong-total (meta results))}
+                     (select-keys (meta results) [:failed-queries])))))))
 
 ;;; -------------------------------------------------- The tool ----------------------------------------------------
 

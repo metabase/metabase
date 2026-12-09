@@ -198,7 +198,7 @@
                      {:description "Number of updates on the search indexing queue."})
    (prometheus/histogram :metabase-search/operation-duration-ms
                          {:description (str "Application search duration in milliseconds, once per API handler, "
-                                            "Metabot search or MCP search call.")
+                                            "Metabot search or ranked MCP search.")
                           :labels      [:caller :outcome]
                           ;; Three edges per decade (1, 2.5, 5), so a percentile read from these buckets is within a
                           ;; factor of 2.5 anywhere in the range. 30000 replaces 25000 because it is the search-permit

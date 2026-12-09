@@ -6,6 +6,7 @@
    [metabase.collections.test-utils :as collections.tu]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.mcp.db :as mcp.db]
    [metabase.mcp.v2.message :as message]
    [metabase.mcp.v2.projections :as projections]
    [metabase.mcp.v2.registry :as registry]
@@ -500,15 +501,28 @@
       (is (= 30 (:total (engine-results {} ["question" "dashboard"] nil 20 0)))))))
 
 (deftest engine-results-records-mcp-operation-test
-  (let [seen-caller (atom nil)]
+  (let [seen-caller (atom nil)
+        outcomes    (fn [system]
+                      (into {}
+                            (for [outcome ["success" "partial" "error"]]
+                              [outcome (:count (mt/metric-value system :metabase-search/operation-duration-ms
+                                                                {:caller "mcp", :outcome outcome}))])))]
     (mt/with-prometheus-system! [_ system]
       (mt/with-dynamic-fn-redefs [metabot.search/search (fn [ctx]
                                                           (reset! seen-caller (:telemetry-caller ctx))
                                                           (with-meta [] {:total 0}))]
         (engine-results {:term_queries ["orders"]} ["question"] nil 20 0))
+      (mt/with-dynamic-fn-redefs [metabot.search/search (constantly (with-meta [] {:total 0, :failed-queries ["x"]}))]
+        (engine-results {:term_queries ["orders" "x"]} ["question"] nil 20 0))
+      (testing "a failure after the search, while adding collection paths, is still an error"
+        (mt/with-dynamic-fn-redefs [metabot.search/search               (constantly (with-meta [{:collection {:id 1}}]
+                                                                                               {:total 1}))
+                                    mcp.db/collection-id->name+location (fn [_] (throw (ex-info "lookup failed" {})))]
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"lookup failed"
+                                (engine-results {:term_queries ["orders"]} ["question"] nil 20 0)))))
       (is (= :mcp @seen-caller))
-      (is (= 1.0 (:count (mt/metric-value system :metabase-search/operation-duration-ms
-                                          {:caller "mcp", :outcome "success"})))))))
+      (is (= {"success" 1.0, "partial" 1.0, "error" 1.0}
+             (outcomes system))))))
 
 (deftest search-has-no-transform-type-test
   (testing "GHY-4746: MCP v2 has no transforms. search refuses the type, and a search that omits type never asks
