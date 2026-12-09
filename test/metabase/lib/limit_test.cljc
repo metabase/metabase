@@ -206,3 +206,15 @@
                                            [(lib/= (meta/field-metadata :orders :product-id)
                                                    (meta/field-metadata :products :id))]))
                 (assoc :constraints {:max-results 10, :max-results-bare-rows 5})))))))
+
+(deftest ^:parallel with-table-sample-test
+  (testing "the sample goes on the first stage, which reads the source table, and nil removes it"
+    (let [query (-> (lib.tu/venues-query)
+                    (lib/aggregate (lib/count))
+                    lib/append-stage
+                    (lib/with-table-sample {:percent 2.5}))]
+      (is (=? {:stages [{:source-table (meta/id :venues), :table-sample {:percent 2.5}}
+                        {:table-sample (symbol "nil #_\"key is not present.\"")}]}
+              query))
+      (is (=? {:stages [{:table-sample (symbol "nil #_\"key is not present.\"")} {}]}
+              (lib/with-table-sample query nil))))))

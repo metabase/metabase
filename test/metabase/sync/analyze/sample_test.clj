@@ -1,11 +1,18 @@
 (ns metabase.sync.analyze.sample-test
   (:require
+   [clojure.core.async :as a]
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.driver :as driver]
    [metabase.driver.common.table-rows-sample :as table-rows-sample]
+   [metabase.driver.util :as driver.u]
+   [metabase.lib.metadata :as lib.metadata]
+   [metabase.query-processor.pipeline :as qp.pipeline]
    [metabase.sync.analyze.fingerprint :as sync.fingerprint]
    [metabase.sync.analyze.sample :as sample]
+   [metabase.sync.core :as sync]
    [metabase.test :as mt]
+   [metabase.util.quick-task :as quick-task]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -14,91 +21,83 @@
   "The drivers whose better sample was asked for."
   (atom []))
 
-(driver/register! ::better, :parent :h2)
+(defn- register-sampler!
+  "Register `driver`, a child of `:h2` that supports `:table-random-sample`, whose [[driver/table-random-sample]]
+  records the call in [[better-calls]] and returns `(sample table fields rff opts)`."
+  [driver sample]
+  (driver/register! driver, :parent :h2)
+  (defmethod driver/database-supports? [driver :table-random-sample]
+    [_driver _feature _database]
+    true)
+  (defmethod driver/table-random-sample driver
+    [d table fields rff opts]
+    (swap! better-calls conj {:driver d :opts opts})
+    (sample table fields rff opts)))
 
-(defmethod driver/database-supports? [::better :table-random-sample]
-  [driver _feature _database]
-  (= driver ::better))
+(defn- first-rows-of
+  "The rows of `table` that [[table-rows-sample/table-rows-sample]] reads, reduced with `rff`."
+  [table fields rff opts]
+  (table-rows-sample/table-rows-sample table fields rff (select-keys opts [:truncation-size])))
 
-(defmethod driver/table-random-sample ::better
-  [driver table fields rff opts]
-  (swap! better-calls conj {:driver driver :opts opts})
-  {:method   :block
-   :runs     7
-   :fraction 0.5
-   :result   (table-rows-sample/table-rows-sample table fields rff (select-keys opts [:truncation-size]))})
+(register-sampler! ::better
+                   (fn [table fields rff opts]
+                     {:method :block, :runs 7, :fraction 0.5, :result (first-rows-of table fields rff opts)}))
 
-;; A child of a driver with a better sample, which does not declare the feature for itself.
+;; A child of a driver with a better sample, with no method of its own.
 (driver/register! ::better-child, :parent ::better)
 
-(driver/register! ::failing, :parent :h2)
+(register-sampler! ::failing (fn [_table _fields _rff _opts] (throw (ex-info "no sample for you" {}))))
 
-(defmethod driver/database-supports? [::failing :table-random-sample]
-  [driver _feature _database]
-  (= driver ::failing))
+(register-sampler! ::slow (fn [_table _fields _rff _opts] (Thread/sleep 3000) {:method :block :result []}))
 
-(defmethod driver/table-random-sample ::failing
-  [driver _table _fields _rff _opts]
-  (swap! better-calls conj {:driver driver})
-  (throw (ex-info "no sample for you" {})))
+(register-sampler! ::bad-shape (fn [_table _fields _rff _opts] {:method :block :runs 7.5 :result []}))
 
-(driver/register! ::slow, :parent :h2)
+(register-sampler! ::erroring (fn [_table _fields _rff _opts] (throw (AssertionError. "a bug, not a failed sample"))))
 
-(defmethod driver/database-supports? [::slow :table-random-sample]
-  [driver _feature _database]
-  (= driver ::slow))
-
-(defmethod driver/table-random-sample ::slow
-  [driver _table _fields _rff _opts]
-  (swap! better-calls conj {:driver driver})
-  (Thread/sleep 3000)
-  {:method :block :result []})
-
-(driver/register! ::bad-shape, :parent :h2)
-
-(defmethod driver/database-supports? [::bad-shape :table-random-sample]
-  [driver _feature _database]
-  (= driver ::bad-shape))
-
-(defmethod driver/table-random-sample ::bad-shape
-  [driver _table _fields _rff _opts]
-  (swap! better-calls conj {:driver driver})
-  {:method :block :runs 7.5 :result []})
-
-(driver/register! ::erroring, :parent :h2)
-
-(defmethod driver/database-supports? [::erroring :table-random-sample]
-  [driver _feature _database]
-  (= driver ::erroring))
-
-(defmethod driver/table-random-sample ::erroring
-  [_driver _table _fields _rff _opts]
-  (throw (AssertionError. "a bug, not a failed sample")))
-
-(driver/register! ::empty-better, :parent :h2)
-
-(defmethod driver/database-supports? [::empty-better :table-random-sample]
-  [driver _feature _database]
-  (= driver ::empty-better))
-
-(defmethod driver/table-random-sample ::empty-better
-  [_driver _table _fields rff _opts]
-  (let [rf (rff nil)]
-    {:method :block :result (rf (rf))}))
+(register-sampler! ::empty-better (fn [_table _fields rff _opts]
+                                    (let [rf (rff nil)]
+                                      {:method :block :result (rf (rf))})))
 
 ;; A driver that declines the better sample for every table, and leaves the first rows to sync.
-(driver/register! ::declining, :parent :h2)
+(register-sampler! ::declining (fn [_table _fields _rff _opts] {:method :first-rows}))
 
-(defmethod driver/database-supports? [::declining :table-random-sample]
-  [driver _feature _database]
-  (= driver ::declining))
+;; A driver that returns the reduced rows themselves, not a map.
+(register-sampler! ::not-a-map (fn [table fields rff opts] (first-rows-of table fields rff opts)))
 
-(defmethod driver/table-random-sample ::declining
-  [driver _table _fields _rff _opts]
-  (swap! better-calls conj {:driver driver})
-  {:method :first-rows})
+;; A driver that returns its rows under a key other than :result.
+(register-sampler! ::rows-outside-result (fn [_table _fields _rff _opts]
+                                           {:method :block :rows [["SECRET-VALUE-4711" 42]]}))
 
-;; A parent that declares the flag for its children too, which the rules say not to do.
+;; A driver whose warehouse cannot be reached.
+(register-sampler! ::unreachable (fn [_table _fields _rff _opts]
+                                   (throw (java.net.ConnectException. "warehouse is down"))))
+
+(def ^:private slow-sample-seen
+  "What the better sample of `::cancel-observing` saw: its cancel channel, and a promise delivered on its interrupt."
+  (atom {}))
+
+;; A slow driver that records the cancel channel it runs with, and whether its thread is interrupted.
+(register-sampler! ::cancel-observing (fn [_table _fields _rff _opts]
+                                        (swap! slow-sample-seen assoc :canceled-chan qp.pipeline/*canceled-chan*)
+                                        (try
+                                          (Thread/sleep 3000)
+                                          (catch InterruptedException _
+                                            (some-> @slow-sample-seen :interrupted (deliver true))))
+                                        {:method :block :result []}))
+
+;; A driver that reports a row count estimate for every table, and that, like a block sample, declines a table with
+;; no estimate.
+(register-sampler! ::estimating (fn [table fields rff opts]
+                                  (if (:row-count opts)
+                                    {:method :block :result (first-rows-of table fields rff opts)}
+                                    {:method :first-rows})))
+
+(defmethod driver/describe-database* ::estimating
+  [driver database]
+  (update ((get-method driver/describe-database* :h2) driver database)
+          :tables #(into #{} (map (fn [table] (assoc table :estimated_row_count 1000000))) %)))
+
+;; A parent that declares the flag for its children too, and a child of it with no method of its own.
 (driver/register! ::flag-for-all, :parent :h2)
 
 (defmethod driver/database-supports? [::flag-for-all :table-random-sample]
@@ -119,7 +118,7 @@
   (reset! better-calls [])
   (mt/with-temp-copy-of-db
     (t2/update! :model/Database :id (mt/id) {:engine driver})
-    (sample/do-with-better-sample-run
+    (sample/do-with-run
      (fn []
        (mapv (fn [table-key]
                (let [table  (cond-> (t2/select-one :model/Table :id (mt/id table-key))
@@ -128,9 +127,12 @@
                  (:method (sample/sample table fields (constantly conj) {:truncation-size 1234}))))
              [:venues :checkins])))))
 
+(deftest ^:parallel the-sample-size-is-the-first-rows-sample-size-test
+  (is (= table-rows-sample/max-sample-rows @#'sample/sample-rows)))
+
 (deftest a-driver-with-the-feature-gives-the-sample-test
   (mt/test-driver :h2
-    (testing "a driver that supports :table-random-sample for itself gives the sample"
+    (testing "a driver that supports :table-random-sample, with a method of its own, gives the sample"
       (is (= [:block :block] (sample-with-driver ::better :row-count 1000000)))
       (testing "with the sample size, the row count estimate and the truncation size"
         (is (= {:rows 10000 :row-count 1000000 :truncation-size 1234} (:opts (first @better-calls))))))
@@ -140,11 +142,22 @@
     (testing "a table with no row count estimate gets the better sample"
       (is (= [:block :block] (sample-with-driver ::better))))))
 
+(deftest a-run-reads-the-database-once-test
+  (mt/test-driver :h2
+    (testing "within a run, whether the driver supports the better sample is read once per Database, not per table"
+      (let [reads (atom 0)
+            read  (mt/original-fn #'driver.u/lib-database)]
+        (mt/with-dynamic-fn-redefs [driver.u/lib-database (fn [database-id]
+                                                            (swap! reads inc)
+                                                            (read database-id))]
+          (is (= [:block :block] (sample-with-driver ::better :row-count 1000000))))
+        (is (= 1 @reads))))))
+
 (deftest drivers-without-the-feature-keep-table-rows-sample-test
   (mt/test-driver :h2
-    (testing "a driver without the feature reads with table-rows-sample, as before"
+    (testing "a driver without the feature reads with table-rows-sample"
       (is (= [:unspecified :unspecified] (sample-with-driver :h2 :row-count 1000000))))
-    (testing "a child of a driver with the feature does not inherit it, and keeps its own table-rows-sample"
+    (testing "a child of a driver with the feature, with no method of its own, keeps its own table-rows-sample"
       (is (= [:unspecified :unspecified] (sample-with-driver ::better-child :row-count 1000000)))
       (is (= [] @better-calls)))))
 
@@ -159,21 +172,46 @@
     (testing "a better sample of the wrong shape gives the first rows, and is not tried again in the run"
       (is (= [:unspecified :unspecified] (sample-with-driver ::bad-shape :row-count 1000000)))
       (is (= 1 (count @better-calls))))
-    (testing "an Error is not a failed sample: it fails the step"
+    (testing "an Error is not a failed sample: sample rethrows it"
       (is (thrown-with-msg? AssertionError #"a bug"
                             (sample-with-driver ::erroring :row-count 1000000))))))
 
-(deftest an-empty-better-sample-falls-back-to-first-rows-test
+(deftest a-better-sample-that-is-not-a-map-gives-the-first-rows-test
   (mt/test-driver :h2
-    (testing "a better sample with no rows gives no fingerprints, so the step reads the first rows instead"
-      (mt/with-temp-copy-of-db
-        (t2/update! :model/Database :id (mt/id) {:engine ::empty-better})
-        (t2/update! :model/Table :id (mt/id :venues) {:estimated_row_count 1000000})
-        (binding [sync.fingerprint/*refingerprint?* true]
-          (sync.fingerprint/fingerprint-table! (t2/select-one :model/Table :id (mt/id :venues))))
-        (is (=? {:fingerprint        {:global {:distinct-count pos-int?}}
-                 :fingerprint_origin {:method :unspecified}}
-                (t2/select-one [:model/Field :fingerprint :fingerprint_origin] :id (mt/id :venues :name))))))))
+    (testing "a better sample that is not a map gives the first rows, and is not tried again in the run"
+      (is (= [:unspecified :unspecified] (sample-with-driver ::not-a-map :row-count 1000000)))
+      (is (= 1 (count @better-calls))))))
+
+(deftest the-wrong-shape-warning-logs-no-warehouse-values-test
+  (mt/test-driver :h2
+    (testing "a better sample of the right shape logs no warning"
+      (is (= [] (mt/with-log-messages-for-level [messages [metabase.sync.analyze.sample :warn]]
+                  (sample-with-driver ::better :row-count 1000000)
+                  (messages)))))
+    (testing "a better sample of the wrong shape is logged without the values that the driver put outside :result"
+      (let [warnings (mt/with-log-messages-for-level [messages [metabase.sync.analyze.sample :warn]]
+                       (sample-with-driver ::rows-outside-result :row-count 1000000)
+                       (mapv :message (messages)))]
+        (is (= 1 (count warnings)))
+        (is (not-any? #(str/includes? % "SECRET-VALUE-4711") warnings))
+        (testing "and names what is wrong"
+          (is (str/includes? (first warnings) ":result")))))))
+
+(deftest the-first-sync-of-a-database-gives-new-tables-the-better-sample-test
+  (mt/test-driver :h2
+    (let [venues      #(t2/select-one :model/Table :db_id % :name "VENUES")
+          name-origin #(t2/select-one-fn :fingerprint_origin :model/Field :table_id (:id (venues %)) :name "NAME")]
+      (testing "a table that has the driver's row count estimate when the analyze step runs gets the better sample"
+        (mt/with-temp [:model/Database {db-id :id} {:engine ::estimating :details (:details (mt/db))}]
+          (sync/sync-db-metadata! db-id)
+          (sync/sync-db-metadata! db-id)
+          (is (= 1000000 (:estimated_row_count (venues db-id))))
+          (sync/analyze-db! db-id)
+          (is (=? {:method :block :row-count 1000000} (name-origin db-id)))))
+      (testing "the first full sync of a database fingerprints its new tables with the better sample"
+        (mt/with-temp [:model/Database {db-id :id} {:engine ::estimating :details (:details (mt/db))}]
+          (sync/sync-database! db-id)
+          (is (=? {:method :block :row-count 1000000} (name-origin db-id))))))))
 
 (deftest a-failing-better-sample-falls-back-for-the-rest-of-the-run-test
   (mt/test-driver :h2
@@ -184,6 +222,89 @@
       (mt/with-temporary-setting-values [fingerprint-sample-timeout-seconds 1]
         (is (= [:unspecified :unspecified] (sample-with-driver ::slow :row-count 1000000)))
         (is (= 1 (count @better-calls)))))))
+
+(deftest a-slow-better-sample-is-canceled-test
+  (mt/test-driver :h2
+    (mt/with-temporary-setting-values [fingerprint-sample-timeout-seconds 1]
+      (reset! slow-sample-seen {:interrupted (promise)})
+      (is (= [:unspecified :unspecified] (sample-with-driver ::cancel-observing :row-count 1000000)))
+      (testing "the better sample runs with a cancel channel, and the time limit puts a value on it"
+        (is (some? (:canceled-chan @slow-sample-seen)))
+        (is (some? (some-> (:canceled-chan @slow-sample-seen) a/poll!))))
+      (testing "the thread of the better sample is interrupted"
+        (is (true? (deref (:interrupted @slow-sample-seen) 2000 false)))))))
+
+(deftest an-unreachable-warehouse-fails-the-step-test
+  (mt/test-driver :h2
+    (mt/with-temp-copy-of-db
+      (t2/update! :model/Database :id (mt/id) {:engine ::unreachable})
+      (reset! better-calls [])
+      (sample/do-with-run
+       (fn []
+         (doseq [table-key [:venues :checkins]]
+           (testing (str "an unreachable warehouse fails the sample of " table-key ", and does not turn the better "
+                         "sample off for the run")
+             (let [table (assoc (t2/select-one :model/Table :id (mt/id table-key)) :estimated_row_count 1000000)]
+               (is (thrown-with-msg? java.net.ConnectException #"warehouse is down"
+                                     (sample/sample table (t2/select :model/Field :table_id (:id table))
+                                                    (constantly conj) {})))))))))
+    (is (= 2 (count @better-calls)))))
+
+(defn- unfingerprint!
+  "Make the fields of the tables with `table-keys` need a fingerprint again."
+  [& table-keys]
+  (doseq [table-key table-keys]
+    (t2/update! :model/Field {:table_id (mt/id table-key)} {:fingerprint_version 0})))
+
+(deftest the-db-fingerprint-passes-are-each-one-run-test
+  (mt/test-driver :h2
+    (is (nil? @#'sample/*run*))
+    (testing "fingerprint-fields-for-db! asks a failing driver once for all its tables"
+      (mt/with-temp-copy-of-db
+        (t2/update! :model/Database :id (mt/id) {:engine ::failing})
+        (unfingerprint! :venues :checkins)
+        (reset! better-calls [])
+        (sync.fingerprint/fingerprint-fields-for-db! (lib.metadata/database (mt/metadata-provider)) (constantly nil))
+        (is (= 1 (count @better-calls)))))
+    (testing "refingerprint-fields-for-db! asks a failing driver once for all its tables"
+      (mt/with-temp-copy-of-db
+        (t2/update! :model/Database :id (mt/id) {:engine ::failing})
+        (reset! better-calls [])
+        (sync.fingerprint/refingerprint-fields-for-db! (lib.metadata/database (mt/metadata-provider)) (constantly nil))
+        (is (= 1 (count @better-calls)))))))
+
+(deftest the-background-resync-of-unhidden-tables-is-one-run-test
+  (mt/test-driver :h2
+    (testing "the re-sync of tables that become visible asks a failing driver once for all its tables"
+      (mt/with-temp-copy-of-db
+        (t2/update! :model/Database :id (mt/id) {:engine ::failing})
+        (unfingerprint! :venues :checkins)
+        (reset! better-calls [])
+        (mt/with-dynamic-fn-redefs [quick-task/submit-task! (fn [task] (task))]
+          (sync/sync-tables-in-background! (t2/select :model/Table :id [:in [(mt/id :venues) (mt/id :checkins)]])))
+        (is (= 1 (count @better-calls)))))))
+
+(deftest a-table-of-exactly-the-sample-size-reads-its-first-rows-test
+  (mt/test-driver :h2
+    (testing "an estimate equal to the sample size, 10,000 rows, reads the first rows without asking the driver"
+      (is (= [:unspecified :unspecified] (sample-with-driver ::failing :row-count 10000)))
+      (is (= [] @better-calls)))
+    (testing "an estimate one row larger asks the driver"
+      (is (= [:unspecified :unspecified] (sample-with-driver ::failing :row-count 10001)))
+      (is (= 1 (count @better-calls))))))
+
+(deftest an-empty-better-sample-writes-first-rows-fingerprints-test
+  (mt/test-driver :h2
+    (testing "a better sample with no rows makes the step write fingerprints from the first rows, as :first-rows"
+      (mt/with-temp-copy-of-db
+        (t2/update! :model/Database :id (mt/id) {:engine ::empty-better})
+        (t2/update! :model/Table :id (mt/id :venues) {:estimated_row_count 1000000})
+        (t2/update! :model/Field :id (mt/id :venues :name) {:fingerprint nil :fingerprint_origin nil})
+        (binding [sync.fingerprint/*refingerprint?* true]
+          (sync.fingerprint/fingerprint-table! (t2/select-one :model/Table :id (mt/id :venues))))
+        (is (=? {:fingerprint        {:global {:distinct-count pos-int?}}
+                 :fingerprint_origin {:method :first-rows :row-count 1000000}}
+                (t2/select-one [:model/Field :fingerprint :fingerprint_origin] :id (mt/id :venues :name))))))))
 
 (deftest fingerprint-records-the-sample-method-test
   (mt/test-driver :h2

@@ -21,7 +21,8 @@
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
    [metabase.util.json :as json]
-   [metabase.util.snake-hating-map :as snake-hating-map])
+   [metabase.util.snake-hating-map :as snake-hating-map]
+   [toucan2.core :as t2])
   (:import
    (java.sql SQLException)
    (javax.net.ssl SSLSocketFactory)))
@@ -511,6 +512,14 @@
               (is (false? (driver.u/supports? :test-driver feature db)))
               (is (= []
                      (log-messages))))))))))
+
+(deftest ^:parallel table-random-sample-is-not-an-api-feature-test
+  (testing "the API features of a database leave out :table-random-sample, which only sync reads"
+    (mt/with-temp [:model/Database {db-id :id} {:engine :postgres, :details {}}]
+      (let [features (set (:features (t2/select-one :model/Database :id db-id)))]
+        (is (contains? features :expressions))
+        (is (driver.u/supports? :postgres :table-random-sample (driver.u/lib-database db-id)))
+        (is (not (contains? features :table-random-sample)))))))
 
 (deftest features-batched-matches-per-feature-test
   (testing "bounding the whole scan instead of each check does not change which features come back"

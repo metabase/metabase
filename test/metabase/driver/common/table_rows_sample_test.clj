@@ -9,6 +9,7 @@
    [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
    [metabase.query-processor :as qp]
+   [metabase.query-processor.pipeline :as qp.pipeline]
    [metabase.sync.analyze.fingerprint :as fingerprint]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
@@ -44,8 +45,42 @@
       (is (=? {:stages [{:source-table (meta/id :orders)
                          :table-sample {:percent 2.5}}]}
               (#'table-rows-sample/table-rows-sample-query mp table fields {:table-sample {:percent 2.5}})))
-      (is (not (contains? (first (:stages (#'table-rows-sample/table-rows-sample-query mp table fields nil)))
-                          :table-sample))))))
+      (is (=? {:stages [{:table-sample (symbol "nil #_\"key is not present.\"")}]}
+              (#'table-rows-sample/table-rows-sample-query mp table fields nil))))))
+
+(defn table-random-sample-with-sqls
+  "Call the [[driver/table-random-sample]] of `driver` on `fields` of `table` with `opts`, reducing with `conj`, and
+  return what it returns with `:sqls`, the native SQL of each query that it ran. For the drivers' tests of their block
+  sample."
+  [driver table fields opts]
+  (let [sqls    (atom [])
+        execute qp.pipeline/*execute*]
+    (binding [qp.pipeline/*execute* (fn [driver query respond]
+                                      (swap! sqls conj (get-in query [:stages 0 :native]))
+                                      (execute driver query respond))]
+      (assoc (driver/table-random-sample driver table fields (constantly conj) opts)
+             :sqls @sqls))))
+
+(deftest block-sample-reports-what-it-read-test
+  (let [table      (t2/select-one :model/Table :id (mt/id :venues))
+        fields     [(t2/select-one :model/Field :id (mt/id :venues :name))]
+        block-read (fn [row-count]
+                     (mt/with-dynamic-fn-redefs [table-rows-sample/table-rows-sample
+                                                 (fn [_table _fields rff _opts]
+                                                   (let [rf (rff nil)]
+                                                     (rf (reduce rf (rf) (repeat row-count [1])))))]
+                       (table-rows-sample/block-sample table fields (constantly conj)
+                                                       {:rows 1000 :row-count 1000000})))]
+    (testing "a sample of about the sample size is a block sample of the planned fraction"
+      (is (=? {:method :block :fraction 0.001 :result #(= 900 (count %))} (block-read 900))))
+    (testing "a sample with under a tenth of the rows it should have declines, so that sync reads the first rows"
+      (is (= {:method :first-rows} (block-read 99)))
+      (is (= {:method :first-rows} (block-read 0)))
+      (is (=? {:method :block} (block-read 100))))
+    (testing "a sample that reaches its limit holds the start of the table, so it is reported as the first rows"
+      (is (=? {:method :first-rows :result #(= 2000 (count %))} (block-read 2000)))
+      (is (= #{:method :result} (set (keys (block-read 2000)))))
+      (is (=? {:method :block} (block-read 1999))))))
 
 (deftest ^:parallel block-sample-percent-test
   (testing "the percent of the table to sample, from the sample size and the row count estimate"

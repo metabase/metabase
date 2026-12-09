@@ -15,6 +15,7 @@
    [metabase.driver :as driver]
    [metabase.driver-api.core :as driver-api]
    [metabase.driver.common :as driver.common]
+   [metabase.driver.common.table-rows-sample-test :as table-rows-sample-test]
    [metabase.driver.sql :as driver.sql]
    [metabase.driver.sql-jdbc :as driver.sql-jdbc]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
@@ -28,7 +29,6 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.premium-features.core :as premium-features]
    [metabase.query-processor.compile :as qp.compile]
-   [metabase.query-processor.pipeline :as qp.pipeline]
    [metabase.query-processor.preprocess :as qp.preprocess]
    ;; binds mock metadata providers via the ambient store, which the code under test reads
    ^{:clj-kondo/ignore [:deprecated-namespace]} [metabase.query-processor.store :as qp.store]
@@ -2345,13 +2345,13 @@
       (let [mp    (mt/metadata-provider)
             query (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
                       (lib/limit 10)
-                      (assoc-in [:stages 0 :table-sample] {:percent 2.5}))]
+                      (lib/with-table-sample {:percent 2.5}))]
         (is (re-find #"FROM \"dbo\"\.\"venues\" TABLESAMPLE SYSTEM \(2\.5 PERCENT\)"
                      (:query (qp.compile/compile query))))))
     (testing "a very small percent is a plain decimal"
       (let [mp    (mt/metadata-provider)
             query (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
-                      (assoc-in [:stages 0 :table-sample] {:percent 5.0E-5}))]
+                      (lib/with-table-sample {:percent 5.0E-5}))]
         (is (re-find #"TABLESAMPLE SYSTEM \(0\.00005 PERCENT\)"
                      (:query (qp.compile/compile query))))))))
 
@@ -2361,14 +2361,7 @@
     (mt/with-test-user :crowberto
       (let [table  (t2/select-one :model/Table :id (mt/id :venues))
             fields [(t2/select-one :model/Field :id (mt/id :venues :name))]
-            sample (fn [opts]
-                     (let [sqls    (atom [])
-                           execute qp.pipeline/*execute*]
-                       (binding [qp.pipeline/*execute* (fn [driver query respond]
-                                                         (swap! sqls conj (get-in query [:stages 0 :native]))
-                                                         (execute driver query respond))]
-                         (assoc (driver/table-random-sample :sqlserver table fields (constantly conj) opts)
-                                :sqls @sqls))))]
+            sample #(table-rows-sample-test/table-random-sample-with-sqls :sqlserver table fields %)]
         (testing "the driver reads a block sample of about the sample size, with a limit it does not usually reach"
           (is (driver.u/supports? :sqlserver :table-random-sample (mt/db)))
           (let [{:keys [method fraction result sqls]} (sample {:rows 100 :row-count 100})]
