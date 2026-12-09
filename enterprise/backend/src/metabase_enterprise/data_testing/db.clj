@@ -362,6 +362,14 @@
   ;; A `:where` map, since Toucan would read a `:inputs` key-value condition's value as inputs to encode.
   (t2/select model {:where [:like :inputs (str "%" text "%")]}))
 
+(mu/defn saved-test-ids-with-inputs-containing-any :- [:sequential ms/PositiveInt]
+  "The ids of the saved tests of `model` whose stored inputs contain one of `texts`, and possibly more, as
+  [[saved-tests-with-inputs-containing]] matches each text."
+  [model :- saved-test-model
+   texts :- [:sequential :string]]
+  (app-db/select-batched #(t2/select-pks-vec model {:where (into [:or] (for [text %] [:like :inputs (str "%" text "%")]))})
+                         texts))
+
 (mu/defn delete-suite-members-of-tests! :- :nil
   "Remove the `test-type` tests with `entity-ids` from every TestSuite."
   [test-type  :- ::data-testing.schema/test-type

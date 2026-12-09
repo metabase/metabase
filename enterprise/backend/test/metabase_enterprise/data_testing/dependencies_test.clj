@@ -1,15 +1,23 @@
 (ns metabase-enterprise.data-testing.dependencies-test
   (:require
    [clojure.test :refer :all]
+   [java-time.api :as t]
    [medley.core :as m]
+   [metabase-enterprise.data-testing.models :as data-testing.models]
    [metabase-enterprise.data-testing.models.card-test :as card-test]
+   [metabase-enterprise.data-testing.models.measure-test :as measure-test]
+   [metabase-enterprise.data-testing.models.segment-test :as segment-test]
+   [metabase-enterprise.data-testing.models.test-fixture :as test-fixture]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
+   [metabase-enterprise.dependencies.api :as deps.api]
    [metabase-enterprise.dependencies.calculation :as deps.calculation]
+   [metabase-enterprise.dependencies.dependency-types :as deps.dependency-types]
    [metabase-enterprise.dependencies.test-util :as deps.test]
    [metabase.events.test-util :as events.tu]
    [metabase.permissions.core :as perms]
    [metabase.test :as mt]
    [metabase.util :as u]
+   [metabase.warehouses.models.database :as database]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -268,3 +276,367 @@
             (is (true? (listed?)))
             (t2/update! :model/Card :id card-id {:archived true})
             (is (false? (listed?)))))))))
+
+(defn- create-card-test!
+  "Creates a card test of `card-id` through its batched write function, and returns its id."
+  [card-id test-name inputs]
+  (:id (first (card-test/create-card-tests! [{:card_id      card-id
+                                              :creator_id   (mt/user->id :crowberto)
+                                              :name         test-name
+                                              :inputs       inputs
+                                              :expectations []}]))))
+
+(defn- create-fixture!
+  "Creates the test fixture with entity id `fixture-eid` through its batched write function, and returns its id."
+  [fixture-eid]
+  (:id (first (test-fixture/create-test-fixtures! [{:entity_id  fixture-eid
+                                                    :name       "fixture"
+                                                    :creator_id (mt/user->id :crowberto)
+                                                    :columns    [{:name "id" :cast_type "INTEGER"}]
+                                                    :rows       [{"id" 1}]}]))))
+
+(deftest ^:synchronized fixture-created-after-test-edge-test
+  (mt/with-premium-features #{:dependencies :transforms-testing}
+    (mt/with-temp [:model/Card {card-id :id} {:dataset_query (data-testing.test-util/table-query :orders)}]
+      (mt/with-model-cleanup [:model/CardTest :model/TestFixture :model/Dependency :model/DependencyStatus]
+        (let [input     (fn [fixture-eid] (fixture-input (table-ref :venues) fixture-eid))
+              before-id (create-fixture! "edgeFixtureBefore0001")
+              control   (create-card-test! card-id "control" [(input "edgeFixtureBefore0001")])
+              later     (create-card-test! card-id "later" [(input "edgeFixtureLater00001")])]
+          (deps.test/synchronously-run-dependency-job!)
+          (testing "a test created after the fixture it names has an edge to the fixture"
+            (is (= #{[:card card-id] [:table (mt/id :venues)] [:test-fixture before-id]}
+                   (edges-from :card-test control))))
+          (testing "a test whose fixture does not exist yet has no edge to it"
+            (is (= #{[:card card-id] [:table (mt/id :venues)]}
+                   (edges-from :card-test later))))
+          (let [later-id (create-fixture! "edgeFixtureLater00001")]
+            (deps.test/synchronously-run-dependency-job!)
+            (testing "a fixture created after the test that names it gets an edge from the test"
+              (is (= #{[:card card-id] [:table (mt/id :venues)] [:test-fixture later-id]}
+                     (edges-from :card-test later)))))
+          (testing "a fixture deleted after the edge was stored loses the edge"
+            (test-fixture/delete-test-fixtures! [before-id])
+            (deps.test/synchronously-run-dependency-job!)
+            (is (= #{[:card card-id] [:table (mt/id :venues)]}
+                   (edges-from :card-test control)))))))))
+
+(deftest ^:synchronized fixture-writes-statement-count-test
+  (testing "the event consumers of creating and deleting fixtures run a number of statements that does not grow with
+            the fixtures"
+    (mt/with-premium-features #{:dependencies :transforms-testing}
+      (mt/with-temp [:model/Card {card-id :id} {:dataset_query (data-testing.test-util/table-query :orders)}]
+        (mt/with-model-cleanup [:model/CardTest :model/TestFixture :model/Dependency :model/DependencyStatus]
+          (let [counted (fn [n]
+                          (let [eids (mapv #(format "countFixture%02d%07d" n %) (range n))]
+                            (create-card-test! card-id "names them" (mapv #(fixture-input (table-ref :venues) %) eids))
+                            (let [created (atom nil)
+                                  create  (events.tu/delivery-statement-count!
+                                           #(reset! created (test-fixture/create-test-fixtures!
+                                                             (mapv (fn [eid]
+                                                                     {:entity_id  eid
+                                                                      :name       eid
+                                                                      :creator_id (mt/user->id :crowberto)
+                                                                      :columns    [{:name "id" :cast_type "INTEGER"}]
+                                                                      :rows       []})
+                                                                   eids))))]
+                              [create
+                               (events.tu/delivery-statement-count!
+                                #(test-fixture/delete-test-fixtures! (mapv :id @created)))])))]
+            (counted 1)
+            (is (= (counted 2) (counted 6)))))))))
+
+(deftest ^:synchronized subject-moved-database-edge-test
+  (mt/with-premium-features #{:dependencies :transforms-testing}
+    (mt/with-temp [:model/Card     {card-id :id}       {:dataset_query (data-testing.test-util/table-query :orders)}
+                   :model/Database {other-db :id}      {:engine :h2 :default_schema "PUBLIC" :details {}}
+                   :model/Table    {other-orders :id}  {:db_id other-db :schema "PUBLIC" :name "ORDERS" :active true}]
+      (mt/with-model-cleanup [:model/CardTest :model/Dependency :model/DependencyStatus]
+        (let [test-id (create-card-test! card-id "moves" [(rows-input (table-ref :orders))])]
+          (deps.test/synchronously-run-dependency-job!)
+          (testing "a test of a card has an edge to the table in the card's database"
+            (is (= #{[:card card-id] [:table (mt/id :orders)]}
+                   (edges-from :card-test test-id))))
+          (mt/user-http-request :crowberto :put 200 (str "card/" card-id)
+                                {:dataset_query {:database other-db
+                                                 :type     :native
+                                                 :native   {:query "SELECT * FROM ORDERS"}}})
+          (deps.test/synchronously-run-dependency-job!)
+          (testing "after the card moves to another database, the test has an edge to that database's table"
+            (is (= #{[:card card-id] [:table other-orders]}
+                   (edges-from :card-test test-id)))))))))
+
+(deftest ^:synchronized subject-change-recomputes-test
+  (mt/with-premium-features #{:dependencies :transforms-testing}
+    (mt/with-temp [:model/Card {card-a :id} {:dataset_query (data-testing.test-util/table-query :orders)}
+                   :model/Card {card-b :id} {:dataset_query (data-testing.test-util/table-query :orders)}]
+      (mt/with-model-cleanup [:model/CardTest :model/Dependency :model/DependencyStatus]
+        (let [test-id (create-card-test! card-a "moved" [(rows-input (table-ref :orders))])]
+          (deps.test/synchronously-run-dependency-job!)
+          (testing "premise: the test has an edge to its first card"
+            (is (= #{[:card card-a] [:table (mt/id :orders)]}
+                   (edges-from :card-test test-id))))
+          (card-test/update-card-tests! [{:id test-id :card_id card-b}])
+          (deps.test/synchronously-run-dependency-job!)
+          (testing "the job computes a test's edges again when an update moves it to another subject"
+            (is (= #{[:card card-b] [:table (mt/id :orders)]}
+                   (edges-from :card-test test-id)))))))))
+
+(defn- unreferenced
+  "The `[type id]` of each node that `GET /graph/unreferenced` lists to `user` for `params`."
+  [user & params]
+  (into #{}
+        (map (juxt :type :id))
+        (:data (apply mt/user-http-request user :get 200 "ee/dependencies/graph/unreferenced" params))))
+
+(deftest ^:synchronized unreferenced-default-without-hidden-types-test
+  (testing "with no hidden types, GET /graph/unreferenced still leaves tests out unless asked for their type"
+    (mt/with-premium-features #{:dependencies :transforms-testing}
+      (mt/with-temp [:model/Card     {card-id :id} {:name          "Visible card qh"
+                                                    :dataset_query (data-testing.test-util/table-query :orders)}
+                     :model/CardTest {test-id :id} {:card_id      card-id
+                                                    :name         "Visible test qh"
+                                                    :inputs       [(rows-input (table-ref :orders))]
+                                                    :expectations []}]
+        (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
+          (deps.test/synchronously-run-dependency-job!)
+          (with-redefs-fn {#'deps.api/hidden-types #{}
+                           #'deps.api/shown-types  deps.dependency-types/dependency-types}
+            (fn []
+              (testing "controls: the card is listed by default, and the test when asked for its type"
+                (is (contains? (unreferenced :crowberto :query "qh") ["card" card-id]))
+                (is (contains? (unreferenced :crowberto :query "qh" :types "card-test") ["card-test" test-id])))
+              (is (not (contains? (unreferenced :crowberto :query "qh") ["card-test" test-id]))))))))))
+
+(defn- graph-node
+  "The node of type `entity-type` and id `id` in the response of `GET /graph` for it, as `user`."
+  [user entity-type id]
+  (m/find-first #(= [(name entity-type) id] ((juxt :type :id) %))
+                (:nodes (mt/user-http-request user :get 200 "ee/dependencies/graph" :id id :type (name entity-type)))))
+
+(deftest ^:synchronized dependents-count-of-hidden-dependents-test
+  (testing "GET /graph gives a card whose only dependent is a test the dependents_count of a card with no dependents,
+            and a card with a test and a question the count of the question alone"
+    (mt/with-premium-features #{:dependencies :transforms-testing}
+      (mt/with-temp [:model/Card     {lone-id :id}   {:dataset_query (data-testing.test-util/table-query :orders)}
+                     :model/Card     {tested-id :id} {:dataset_query (data-testing.test-util/table-query :orders)}
+                     :model/Card     {mixed-id :id}  {:dataset_query (data-testing.test-util/table-query :orders)}
+                     :model/Card     _               {:type          :question
+                                                      :dataset_query (mt/mbql-query nil {:source-table (str "card__" mixed-id)})}
+                     :model/CardTest _               {:card_id tested-id :inputs [] :expectations []}
+                     :model/CardTest _               {:card_id mixed-id :inputs [] :expectations []}]
+        (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
+          (deps.test/synchronously-run-dependency-job!)
+          (let [lone   (graph-node :crowberto :card lone-id)
+                tested (graph-node :crowberto :card tested-id)
+                mixed  (graph-node :crowberto :card mixed-id)]
+            (testing "premise: each card is a node of the response"
+              (is (some? lone))
+              (is (some? tested))
+              (is (some? mixed)))
+            (testing "a card with no dependents has a null dependents_count"
+              (is (nil? (:dependents_count lone))))
+            (testing "a card whose only dependent is a test has no entry, and is null like that card"
+              (is (= (contains? lone :dependents_count) (contains? tested :dependents_count)))
+              (is (nil? (:dependents_count tested))))
+            (testing "a card with a test and a question counts the question only"
+              (is (= {:question 1} (:dependents_count mixed))))))))))
+
+(deftest ^:synchronized fixture-listed-to-data-analyst-test
+  (testing "GET /graph/unreferenced lists a fixture to a data analyst while advanced permissions are on, and not to a
+            user without the role"
+    (mt/with-temp [:model/TestFixture {fixture-id :id} {:name         "Analyst fixture qd"
+                                                        :columns      [{:name "id" :cast_type "INTEGER"}]
+                                                        :fixture_rows [{"id" 1}]}]
+      (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
+        (let [listed? (fn []
+                        (contains? (unreferenced :lucky :query "qd" :types "test-fixture") ["test-fixture" fixture-id]))]
+          (mt/with-premium-features (conj data-testing.test-util/data-analyst-features :dependencies)
+            (deps.test/synchronously-run-dependency-job!)
+            (testing "a user without the role does not list it"
+              (is (false? (listed?))))
+            (mt/with-data-analyst-role! (mt/user->id :lucky)
+              (testing "a data analyst lists it"
+                (is (true? (listed?))))
+              (testing "without advanced permissions, a data analyst does not"
+                (mt/with-premium-features #{:dependencies :transforms-testing}
+                  (is (false? (listed?))))))))))))
+
+(defn- with-instances
+  "Calls `f` with `n` instances of `model`, each created from `(attrs)`, and deletes them after."
+  [model n attrs f]
+  (if (zero? n)
+    (f [])
+    (mt/with-temp [model instance (attrs)]
+      (with-instances model (dec n) attrs #(f (cons instance %))))))
+
+(defn- hydration-statements
+  "The number of statements that computing the dependencies of `n` saved tests of `test-model` and `entity-type` takes,
+  each test for a subject of its own, which `subject-attrs` creates as a `subject-model`."
+  [{:keys [test-model entity-type subject-model subject-attrs subject-key]} input n]
+  (with-instances subject-model n subject-attrs
+    (fn [subjects]
+      (let [tests (mapv #(t2/insert-returning-instance! test-model {subject-key   (:id %)
+                                                                    :creator_id   (mt/user->id :crowberto)
+                                                                    :name         "counted"
+                                                                    :inputs       [input]
+                                                                    :expectations []})
+                        subjects)]
+        (try
+          (events.tu/statement-count! #(deps.calculation/hydrate-entities entity-type tests))
+          (finally
+            (t2/delete! test-model :id [:in (map :id tests)])))))))
+
+(deftest distinct-subjects-statement-count-test
+  (testing "computing the dependencies of tests of distinct cards reads the app DB a number of times that does not grow
+            with them"
+    (let [spec {:test-model :model/CardTest :entity-type :card-test :subject-model :model/Card
+                :subject-attrs #(hash-map :dataset_query (data-testing.test-util/table-query :orders))
+                :subject-key :card_id}
+          input (rows-input (table-ref :orders))]
+      (hydration-statements spec input 1)
+      (is (= (hydration-statements spec input 2) (hydration-statements spec input 6))))))
+
+(deftest other-subject-types-statement-count-test
+  (testing "computing the dependencies of transform, segment and measure tests of distinct subjects reads the app DB a
+            number of times that does not grow with them"
+    (data-testing.test-util/with-transforms-enabled #{:transforms :transforms-testing :dependencies}
+      (let [input (rows-input (table-ref :orders))]
+        (doseq [[description spec]
+                {"transform tests" {:test-model :model/TransformTest :entity-type :transform-test
+                                    :subject-model :model/Transform :subject-key :transform_id
+                                    :subject-attrs #(data-testing.test-util/id-transform :venues)}
+                 "segment tests"   {:test-model :model/SegmentTest :entity-type :segment-test
+                                    :subject-model :model/Segment :subject-key :segment_id
+                                    :subject-attrs #(data-testing.test-util/from-google-segment)}
+                 "measure tests"   {:test-model :model/MeasureTest :entity-type :measure-test
+                                    :subject-model :model/Measure :subject-key :measure_id
+                                    :subject-attrs #(data-testing.test-util/from-google-measure)}}]
+          (testing description
+            (hydration-statements spec input 1)
+            (is (= (hydration-statements spec input 2) (hydration-statements spec input 6)))))))))
+
+(deftest action-tests-statement-count-test
+  (testing "computing the dependencies of action tests of distinct actions reads the app DB a number of times that does
+            not grow with them"
+    (mt/with-actions-test-data-and-actions-enabled
+      (let [input   (rows-input (table-ref :categories))
+            counted (fn counted [n action-ids]
+                      (if (zero? n)
+                        (let [tests (mapv #(t2/insert-returning-instance! :model/ActionTest {:action_id    %
+                                                                                             :creator_id   (mt/user->id :crowberto)
+                                                                                             :name         "counted"
+                                                                                             :inputs       [input]
+                                                                                             :expectations []})
+                                          action-ids)]
+                          (try
+                            (events.tu/statement-count! #(deps.calculation/hydrate-entities :action-test tests))
+                            (finally
+                              (t2/delete! :model/ActionTest :id [:in (map :id tests)]))))
+                        (mt/with-actions [_                   {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
+                                          {:keys [action-id]} {}]
+                          (counted (dec n) (conj action-ids action-id)))))]
+        (counted 1 [])
+        (is (= (counted 2 []) (counted 6 [])))))))
+
+(deftest ^:synchronized batched-writes-recompute-test
+  (testing "for each subject type, the job stores the edges of a test that a batched write function created, and
+            computes them again after a batched update of its inputs"
+    (data-testing.test-util/with-transforms-enabled #{:transforms :transforms-testing :dependencies}
+      (mt/with-temp [:model/Transform {transform-id :id} (data-testing.test-util/id-transform :venues)
+                     :model/Segment   {segment-id :id}   (data-testing.test-util/from-google-segment)
+                     :model/Measure   {measure-id :id}   (data-testing.test-util/from-google-measure)]
+        (mt/with-model-cleanup [:model/TransformTest :model/SegmentTest :model/MeasureTest
+                                :model/Dependency :model/DependencyStatus]
+          (doseq [[entity-type subject-type subject-key subject-id create! update!]
+                  [[:transform-test :transform :transform_id transform-id
+                    data-testing.models/create-transform-tests! data-testing.models/update-transform-tests!]
+                   [:segment-test :segment :segment_id segment-id
+                    segment-test/create-segment-tests! segment-test/update-segment-tests!]
+                   [:measure-test :measure :measure_id measure-id
+                    measure-test/create-measure-tests! measure-test/update-measure-tests!]]]
+            (testing entity-type
+              (let [[{test-id :id}] (create! [{subject-key   subject-id
+                                               :creator_id   (mt/user->id :crowberto)
+                                               :name         "batched"
+                                               :inputs       [(rows-input (table-ref :orders))]
+                                               :expectations []}])]
+                (deps.test/synchronously-run-dependency-job!)
+                (is (= #{[subject-type subject-id] [:table (mt/id :orders)]}
+                       (edges-from entity-type test-id)))
+                (update! [{:id test-id :inputs [(rows-input (table-ref :venues))]}])
+                (deps.test/synchronously-run-dependency-job!)
+                (is (= #{[subject-type subject-id] [:table (mt/id :venues)]}
+                       (edges-from entity-type test-id)))))))))))
+
+(deftest ^:synchronized graph-node-creator-and-last-run-test
+  (testing "GET /graph gives a test node its creator and its newest run, and a fixture node its creator"
+    (mt/with-premium-features #{:dependencies :transforms-testing}
+      (let [later #(t/plus (t/instant) (t/minutes %))]
+        (mt/with-temp [:model/Card        {card-id :id}    {:dataset_query (data-testing.test-util/table-query :orders)}
+                       :model/CardTest    {test-id :id}    {:card_id      card-id
+                                                            :creator_id   (mt/user->id :rasta)
+                                                            :inputs       []
+                                                            :expectations []}
+                       :model/CardTest    {no-run-id :id}  {:card_id      card-id
+                                                            :creator_id   (mt/user->id :rasta)
+                                                            :inputs       []
+                                                            :expectations []}
+                       :model/DataTestRun _                {:test_id test-id :test_type :card :status :error
+                                                            :start_time (later 1)}
+                       :model/DataTestRun {newest-id :id}  {:test_id test-id :test_type :card :status :error
+                                                            :start_time (later 2)}
+                       :model/TestFixture {fixture-id :id} {:name       "Creator fixture"
+                                                            :creator_id (mt/user->id :rasta)
+                                                            :columns    [{:name "id" :cast_type "INTEGER"}]
+                                                            :fixture_rows [{"id" 1}]}]
+          (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
+            (deps.test/synchronously-run-dependency-job!)
+            (let [creator {:id (mt/user->id :rasta) :email "rasta@metabase.com"}]
+              (testing "a test node has its creator and the newest of its runs"
+                (let [{:keys [data]} (graph-node :crowberto :card-test test-id)]
+                  (is (=? creator (:creator data)))
+                  (is (= newest-id (:id (:last_run data))))))
+              (testing "a test node with no run has a null last_run"
+                (let [{:keys [data]} (graph-node :crowberto :card-test no-run-id)]
+                  (is (=? creator (:creator data)))
+                  (is (nil? (:last_run data)))))
+              (testing "a fixture node has its creator"
+                (is (=? creator (:creator (:data (graph-node :crowberto :test-fixture fixture-id)))))))))))))
+
+(defn- schemaless-input-edges
+  "Runs `check` with the id of a card test whose input names `ORDERS` without a schema, and the id of the table
+  `PUBLIC.ORDERS`, when the card's database has the default schema `default-schema`."
+  [default-schema check]
+  (mt/with-premium-features #{:dependencies :transforms-testing}
+    (mt/with-temp [:model/Database {db-id :id}    {:engine :h2 :default_schema default-schema :details {}}
+                   :model/Table    {table-id :id} {:db_id db-id :schema "PUBLIC" :name "ORDERS" :active true}
+                   :model/Card     {card-id :id}  {:dataset_query {:database db-id
+                                                                   :type     :native
+                                                                   :native   {:query "SELECT * FROM ORDERS"}}}]
+      (mt/with-model-cleanup [:model/CardTest :model/Dependency :model/DependencyStatus]
+        (let [test-id (create-card-test! card-id "bare" [(rows-input {:name "ORDERS"})])]
+          (check {:db-id db-id :card-id card-id :table-id table-id :test-id test-id}))))))
+
+(deftest ^:synchronized schemaless-input-with-default-schema-edge-test
+  (testing "with the default schema recorded, an input without a schema has an edge to the table of that name in it"
+    (schemaless-input-edges
+     "PUBLIC"
+     (fn [{:keys [card-id table-id test-id]}]
+       (deps.test/synchronously-run-dependency-job!)
+       (is (= #{[:card card-id] [:table table-id]}
+              (edges-from :card-test test-id)))))))
+
+(deftest ^:synchronized schemaless-input-without-default-schema-edge-test
+  (schemaless-input-edges
+   nil
+   (fn [{:keys [db-id card-id table-id test-id]}]
+     (deps.test/synchronously-run-dependency-job!)
+     (testing "with no default schema recorded, an input without a schema has no edge to a table in a schema"
+       (is (= #{[:card card-id]}
+              (edges-from :card-test test-id))))
+     (database/update-databases! [{:id db-id :default_schema "PUBLIC"}])
+     (deps.test/synchronously-run-dependency-job!)
+     (testing "after sync records the default schema, the test has the edge"
+       (is (= #{[:card card-id] [:table table-id]}
+              (edges-from :card-test test-id)))))))

@@ -5,6 +5,7 @@
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.fixture :as data-testing.fixture]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
+   [metabase-enterprise.data-testing.test-type :as data-testing.test-type]
    [metabase-enterprise.data-testing.util :as data-testing.util]
    [metabase.dependencies.core :as dependencies]
    [metabase.lib-be.core :as lib-be]
@@ -13,7 +14,8 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.util :as u]
-   [metabase.util.malli :as mu]))
+   [metabase.util.malli :as mu]
+   [metabase.util.malli.schema :as ms]))
 
 (def ^:private test-type->entity-type
   "The entity type of each saved-test model's nodes, by the test type of the model."
@@ -138,13 +140,27 @@
                              (subject-items-fn (dissoc opts :card-types)))]
     (data-testing.db/dependency-saved-test-items model subject-key subject-items)))
 
+(mu/defn saved-tests-naming-fixtures :- [:map-of :keyword [:set ms/PositiveInt]]
+  "Returns the saved tests, as `{entity-type #{id}}`, whose inputs may name one of the TestFixtures `fixtures`."
+  [fixtures :- [:sequential [:map [:entity_id :string]]]]
+  (let [entity-ids (into [] (comp (map :entity_id) (distinct)) fixtures)]
+    (into {}
+          (keep (fn [[test-type entity-type]]
+                  (when-let [ids (not-empty (set (data-testing.db/saved-test-ids-with-inputs-containing-any
+                                                  (:model (data-testing.test-type/spec test-type))
+                                                  entity-ids)))]
+                    [entity-type ids])))
+          test-type->entity-type)))
+
 (mu/defn saved-test-spec :- dependencies/Spec
   "The dependencies spec of the saved-test model `model`, whose saved-test spec is `test-spec`."
-  [model                                         :- :keyword
-   {:keys [test-type subject-key] :as test-spec} :- :map]
-  {:type               (test-type->entity-type test-type)
-   :dependent-only?    true
-   :items              #(items model test-spec %)
-   :hydrate            #(hydrate test-spec %)
-   :dependencies       saved-test-dependencies
-   :dependency-columns #{subject-key :inputs}})
+  [model                                                          :- :keyword
+   {:keys [test-type subject-key database-columns] :as test-spec} :- :map]
+  {:type                  (test-type->entity-type test-type)
+   :dependent-only?       true
+   :items                 #(items model test-spec %)
+   :hydrate               #(hydrate test-spec %)
+   :dependencies          saved-test-dependencies
+   :dependency-columns    #{subject-key :inputs}
+   :dependency-columns-of {test-type database-columns}
+   :reads-default-schema? true})

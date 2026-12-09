@@ -117,6 +117,7 @@
    :subject           data-testing.db/measure
    :subjects          data-testing.db/measures-by-ids
    :database-id       measure-database-id
+   :database-columns  #{:definition}
    :validate-test     validate-test
    :check-testable    data-testing.subject.measure/check-testable
    :refuses-archived? true})

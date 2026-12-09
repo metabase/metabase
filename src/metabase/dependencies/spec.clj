@@ -37,7 +37,15 @@
   - `:part-of`, for a model whose rows are parts of an entity, `{:type entity-type :key column}`: the entity of the type
     whose id the column holds, or with `:via [model column]` the one whose id that column holds of the row of that
     model whose id the column holds.
-  - `:part-columns`, with `:part-of`, the columns whose update changes the entity the row is a part of."
+  - `:part-columns`, with `:part-of`, the columns whose update changes the entity the row is a part of.
+  - `:dependency-columns-of`, `{entity-type columns}`: an update of an entity of `entity-type` that changes one of
+    `columns`, or any update of one written with its parts, has the dependency job compute again the dependencies of
+    the entities of this model that depend on it.
+  - `:reads-default-schema?`, true for an entity whose dependencies read the default schema of a Database. A change of
+    any Database's default schema has the dependency job compute again the dependencies of every such entity.
+  - `:named-by`, a fn of a vector of rows of the model, created or deleted, returning `{entity-type #{entity-id}}`:
+    the entities that may name one of the rows without a foreign key. The dependency job computes their dependencies
+    again."
   (:require
    [toucan2.model :as t2.model]))
 
@@ -64,7 +72,10 @@
                                           [:type :keyword]
                                           [:key  :keyword]
                                           [:via  {:optional true} [:tuple :keyword :keyword]]]]
-   [:part-columns       {:optional true} [:set :keyword]]])
+   [:part-columns       {:optional true} [:set :keyword]]
+   [:dependency-columns-of {:optional true} [:map-of :keyword [:set :keyword]]]
+   [:reads-default-schema? {:optional true} :boolean]
+   [:named-by           {:optional true} ifn?]])
 
 (defmulti spec
   "The dependencies spec of `model`, or nil when the dependency graph reads nothing of the model."

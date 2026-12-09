@@ -205,6 +205,10 @@
    [:database-id
     {:description "A function from a subject to the id of the Database a run of its tests sends SQL to, or nil."}
     ifn?]
+   [:database-columns
+    {:description (str "The columns of the subject whose update can change what `:database-id` returns. Every update "
+                       "of a subject written with its parts counts, whatever the columns.")}
+    [:set :keyword]]
    [:validate-test
     {:description (str "A function of a subject id and a test definition that throws the typed refusal of a test "
                        "that could not run.")}
@@ -485,6 +489,7 @@
    :subject            data-testing.db/transform
    :subjects           data-testing.db/transforms
    :database-id        transforms-base.i/source-db-id
+   :database-columns   #{:source}
    :validate-test      validate-test
    :remote-sync-guard? true})
 

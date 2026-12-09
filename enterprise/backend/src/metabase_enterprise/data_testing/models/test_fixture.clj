@@ -8,6 +8,7 @@
    [clojure.string :as str]
    [malli.error :as me]
    [metabase-enterprise.data-testing.db :as data-testing.db]
+   [metabase-enterprise.data-testing.dependencies :as data-testing.dependencies]
    [metabase-enterprise.data-testing.fixture :as data-testing.fixture]
    [metabase-enterprise.data-testing.permissions :as data-testing.permissions]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
@@ -172,4 +173,5 @@
 (defmethod dependencies/spec :model/TestFixture [_model]
   {:type                    :test-fixture
    :used-by-dependent-only? true
-   :items                   dependency-items})
+   :items                   dependency-items
+   :named-by                data-testing.dependencies/saved-tests-naming-fixtures})

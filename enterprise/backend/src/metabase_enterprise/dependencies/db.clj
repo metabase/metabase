@@ -604,22 +604,30 @@
 
 (mu/defn- mark-dependents-stale!
   "Count one more write in the statuses in the status `model` of the entities directly depending on the entities
-  `entity-type` `entity-ids`, in one UPDATE per 1,000 of them."
-  [model       :- StatusModel
-   entity-type :- ::dependencies.schema/entity-type
-   entity-ids  :- [:set ms/PositiveInt]]
-  (let [table (t2/table-name model)]
-    (doseq [batch (partition-all 1000 entity-ids)]
-      (t2/query {:update table
-                 :set    (assoc fresh-attempts :stale one-more-write)
-                 :where  [:exists ^:allow-subquery
-                          {:select [1]
-                           :from   [[(t2/table-name :model/Dependency) :d]]
-                           :where  [:and
-                                    [:= :d.to_entity_type (name entity-type)]
-                                    [:in :d.to_entity_id batch]
-                                    [:= :d.from_entity_type (u/qualified-key table :entity_type)]
-                                    [:= :d.from_entity_id (u/qualified-key table :entity_id)]]}]}))))
+  `entity-type` `entity-ids`, or only of those of `dependent-type`, in one UPDATE per 1,000 of them."
+  ([model       :- StatusModel
+    entity-type :- ::dependencies.schema/entity-type
+    entity-ids  :- [:set ms/PositiveInt]]
+   (mark-dependents-stale! model entity-type entity-ids nil))
+  ([model          :- StatusModel
+    entity-type    :- ::dependencies.schema/entity-type
+    entity-ids     :- [:set ms/PositiveInt]
+    dependent-type :- [:maybe ::dependencies.schema/entity-type]]
+   (let [table (t2/table-name model)]
+     (doseq [batch (partition-all 1000 entity-ids)]
+       (t2/query {:update table
+                  :set    (assoc fresh-attempts :stale one-more-write)
+                  :where  (cond-> [:and
+                                   [:exists ^:allow-subquery
+                                    {:select [1]
+                                     :from   [[(t2/table-name :model/Dependency) :d]]
+                                     :where  [:and
+                                              [:= :d.to_entity_type (name entity-type)]
+                                              [:in :d.to_entity_id batch]
+                                              [:= :d.from_entity_type (u/qualified-key table :entity_type)]
+                                              [:= :d.from_entity_id (u/qualified-key table :entity_id)]]}]]
+                            dependent-type
+                            (conj [:= (u/qualified-key table :entity_type) (name dependent-type)]))})))))
 
 (mu/defn- record-failure! :- :boolean
   "Record that a job failed to process the entity `entity-type` `entity-id`, giving up on it until a write changes it
@@ -637,6 +645,21 @@
   again."
   [type->ids :- ::dependencies.schema/type->ids]
   (mark-stale! :model/DependencyStatus type->ids))
+
+(mu/defn mark-dependents-dependency-statuses-stale!
+  "Mark the DependencyStatuses of the entities of `dependent-type` directly depending on the entities `entity-type`
+  `entity-ids` stale."
+  [dependent-type :- ::dependencies.schema/entity-type
+   entity-type    :- ::dependencies.schema/entity-type
+   entity-ids     :- [:set ms/PositiveInt]]
+  (mark-dependents-stale! :model/DependencyStatus entity-type entity-ids dependent-type))
+
+(mu/defn mark-type-dependency-statuses-stale!
+  "Mark the DependencyStatuses of every entity of `entity-type` stale, in one UPDATE."
+  [entity-type :- ::dependencies.schema/entity-type]
+  (t2/query {:update (t2/table-name :model/DependencyStatus)
+             :set    (assoc fresh-attempts :stale one-more-write)
+             :where  [:= :entity_type (name entity-type)]}))
 
 (mu/defn mark-data-app-dependency-statuses-stale!
   "Mark the DependencyStatuses of the DataApps whose resource collection is one of the Collections with

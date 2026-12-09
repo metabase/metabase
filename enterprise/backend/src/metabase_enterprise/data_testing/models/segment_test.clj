@@ -118,6 +118,7 @@
    :subject           data-testing.db/segment
    :subjects          data-testing.db/segments-by-ids
    :database-id       segment-database-id
+   :database-columns  #{:definition}
    :validate-test     validate-test
    :check-testable    data-testing.subject.segment/check-testable
    :refuses-archived? true})

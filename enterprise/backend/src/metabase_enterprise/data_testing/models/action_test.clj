@@ -204,6 +204,7 @@
    :subject           data-testing.db/action
    :subjects          data-testing.db/actions-by-ids
    :database-id       :database_id
+   :database-columns  #{}
    :validate-test     validate-test
    :refuses-archived? true})
 
