@@ -274,13 +274,14 @@
   (metabot-row metabot.config/internal-metabot-id))
 
 (defn- declares-show-chart?
-  "Whether the turn's `tools` declare `show_chart` on the tool named `tool-name`."
+  "How the turn's `tools` declare `show_chart` on the tool named `tool-name`: `:required`, `:optional`, or false when
+   the model is not told about it."
   [tools tool-name]
-  (-> (get tools tool-name)
-      :declaration
-      deref
-      (get-in [:parameters :properties])
-      (contains? :show_chart)))
+  (let [{:keys [properties required]} (-> (get tools tool-name) :declaration deref :parameters)]
+    (cond
+      (not (contains? properties :show_chart))         false
+      (some #{:show_chart "show_chart"} required)       :required
+      :else                                            :optional)))
 
 (defn- init-agent-as-admin
   "Initializes a turn with every Metabot permission, as the agent loop would for an admin. Returns its tools and
@@ -325,8 +326,8 @@
                    :model/MetabotConversation {someone :id} {:user_id (mt/user->id :crowberto)}]
       (mt/with-temporary-setting-values [metabot-query-execution-enabled? true]
         (mt/with-current-user rasta
-          (testing "the user's own conversation offers run_query, says results can be read, and declares show_chart"
-            (is (= {:tool? true, :prompt? true, :show-chart? true} (offered own))))
+          (testing "the user's own conversation offers run_query, says results can be read, and requires show_chart"
+            (is (= {:tool? true, :prompt? true, :show-chart? :required} (offered own))))
           (testing "a conversation other people can read does none of them"
             (testing "a Slack thread"
               (is (= {:tool? false, :prompt? false, :show-chart? false} (offered thread))))
@@ -368,9 +369,9 @@
                    :model/MetabotConversation {someone :id} {:user_id (mt/user->id :crowberto)}]
       (mt/with-temporary-setting-values [metabot-query-execution-enabled? true]
         (mt/with-current-user rasta
-          (testing "with SQL execution on, the user's own conversation declares show_chart on every SQL tool"
+          (testing "with SQL execution on, the user's own conversation requires show_chart on every SQL tool"
             (mt/with-temporary-setting-values [metabot-sql-execution-enabled? true]
-              (is (= (all-of true) (declared own)))))
+              (is (= (all-of :required) (declared own)))))
           (testing "with SQL execution off, no SQL tool declares it"
             (mt/with-temporary-setting-values [metabot-sql-execution-enabled? false]
               (is (= (all-of false) (declared own)))))

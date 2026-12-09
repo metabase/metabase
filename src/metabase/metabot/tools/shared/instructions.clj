@@ -111,11 +111,15 @@ Reference items using: [name](metabase://type/id)")
        "`show_chart: false`) and run that query with `run_query`."))
 
 (defn query-hidden-instructions-for
-  "Instructions for a query, SQL or notebook, that the model asked not to show the user."
-  [query-id]
+  "Instructions for a query, SQL or notebook, that the model asked not to show the user. When `create-chart?`, the
+   create_chart tool is offered, and the model is told it can show the query with it rather than build it again."
+  [query-id create-chart?]
   (str "The user has not been shown this query.\n"
        "- To read its values, call `run_query` with `query_id` `" query-id "`, then give the user the values in "
        "your answer.\n"
+       (when create-chart?
+         (str "- If the user asked to see this data or a chart, show it to them: call `create_chart` with `query_id` `"
+              query-id "` in `data_source`. Don't build the query again.\n"))
        "- If the user wants to open the query, link it using `[Link text](metabase://query/" query-id ")`.\n"
        not-saved-instruction))
 
@@ -128,7 +132,7 @@ Reference items using: [name](metabase://type/id)")
   "The delivery line for an updated query, by how it reached the user.
    That is `:editor` when it is proposed in their open editor buffer for them to accept or reject.
    It is `:link` when it is handed back as a query they open themselves, and `:hidden` when it is not shown at all."
-  [query-id delivery]
+  [query-id delivery create-chart?]
   (case delivery
     :editor (str "- The updated query is proposed in the user's SQL editor for them to accept or reject — "
                  "tell them it's waiting there, do not offer a link")
@@ -136,29 +140,31 @@ Reference items using: [name](metabase://type/id)")
                  "`[Updated Query](metabase://query/" query-id ")` "
                  "where Updated Query is a meaningful link text\n"
                  not-saved-instruction)
-    :hidden (query-hidden-instructions-for query-id)))
+    :hidden (query-hidden-instructions-for query-id create-chart?)))
 
 (defn edit-sql-query-instructions-for
   "Generate instructions for an edited SQL query.
-   The `delivery` argument is how the result reached the user, as [[delivery-instruction]] takes it."
-  [query-id delivery]
+   The `delivery` argument is how the result reached the user, and `create-chart?` whether create_chart is offered, as
+   [[delivery-instruction]] takes them."
+  [query-id delivery create-chart?]
   (str "The updated query is shown in the result data above.\n\n"
        "After you have edited the query, do a thorough analysis of the query to find any potential errors.\n\n"
        "**If the returned SQL query is NOT correct:**\n\n"
        "- Make further refinements using this tool again\n\n"
        "**If the returned SQL query is correct:**\n\n"
-       (delivery-instruction query-id delivery)))
+       (delivery-instruction query-id delivery create-chart?)))
 
 (defn replace-sql-query-instructions-for
   "Generate instructions for a replaced SQL query.
-   The `delivery` argument is how the result reached the user, as [[delivery-instruction]] takes it."
-  [query-id delivery]
+   The `delivery` argument is how the result reached the user, and `create-chart?` whether create_chart is offered, as
+   [[delivery-instruction]] takes them."
+  [query-id delivery create-chart?]
   (str "The updated query is shown in the result data above.\n\n"
        "After you have replaced the query, do a thorough analysis of the query to find any potential errors.\n\n"
        "**If the returned SQL query is NOT correct:**\n\n"
        "- Make further refinements using this tool or edit_sql_query again\n\n"
        "**If the returned SQL query is correct:**\n\n"
-       (delivery-instruction query-id delivery)))
+       (delivery-instruction query-id delivery create-chart?)))
 
 (def sql-dialect-checklist
   "Dialect differences to check after SQL syntax validation fails."
