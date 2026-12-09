@@ -30,9 +30,8 @@ export type ExtensionContext<F> = {
   getAdapter: () => FilterBarAdapter<F>;
   openExternalEditor: (request: ExternalEditorRequest<F>) => void;
   onSuggestionChange: (suggestion: DraftSuggestion<F> | null) => void;
-  onSuggestionKeyDown: KeyHandler;
   onValuePickerChange: (info: ValuePickerInfo | null) => void;
-  onValuePickerKeyDown: KeyHandler;
+  onPopoverKeyDown: KeyHandler;
 };
 
 type EditorExtensionsOptions<F> = {

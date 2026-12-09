@@ -1,5 +1,5 @@
 import type { Editor } from "@tiptap/core";
-import { useCallback, useRef, useState } from "react";
+import { type Ref, useCallback, useState } from "react";
 import _ from "underscore";
 
 import {
@@ -9,9 +9,11 @@ import {
 } from "../../editor";
 import type { FilterBarAdapter, KeyHandler } from "../../types";
 
-export const useValuePicker = <F>(adapter: FilterBarAdapter<F>) => {
+export const useValuePicker = <F>(
+  adapter: FilterBarAdapter<F>,
+  popoverKeyHandlerRef: Ref<KeyHandler>,
+) => {
   const [info, setInfo] = useState<ValuePickerInfo | null>(null);
-  const keysRef = useRef<KeyHandler | null>(null);
 
   const update = useCallback(
     (next: ValuePickerInfo | null) =>
@@ -25,14 +27,13 @@ export const useValuePicker = <F>(adapter: FilterBarAdapter<F>) => {
       parts: info.parts,
       query: info.query,
       inputIndex: info.inputIndex,
-      keys: keysRef,
+      keys: popoverKeyHandlerRef,
       onChange: ({ values, shouldCommit }) =>
         updateDraftValues(context, editor, values, shouldCommit),
     });
 
   return {
     update,
-    keysRef,
     render,
   };
 };

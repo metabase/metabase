@@ -33,28 +33,22 @@ export const useFilterBarEditor = <F>({
     onReplace: resetErrors,
   });
 
+  const popoverKeyHandlerRef = useRef<KeyHandler | null>(null);
+
   const externalEditor = useExternalEditor(adapter);
-  const valuePicker = useValuePicker(adapter);
+  const valuePicker = useValuePicker(adapter, popoverKeyHandlerRef);
 
   const adapterRef = useLatest(adapter);
-  const listKeysRef = useRef<KeyHandler | null>(null);
   const extensionContext = useMemo(
     (): ExtensionContext<F> => ({
       getAdapter: () => adapterRef.current,
       openExternalEditor: externalEditor.open,
       onSuggestionChange: setSuggestion,
-      onSuggestionKeyDown: (event) => listKeysRef.current?.(event) ?? false,
       onValuePickerChange: valuePicker.update,
-      onValuePickerKeyDown: (event) =>
-        valuePicker.keysRef.current?.(event) ?? false,
+      onPopoverKeyDown: (event) =>
+        popoverKeyHandlerRef.current?.(event) ?? false,
     }),
-    [
-      adapterRef,
-      externalEditor.open,
-      listKeysRef,
-      valuePicker.update,
-      valuePicker.keysRef,
-    ],
+    [adapterRef, externalEditor.open, valuePicker.update],
   );
   const extensions = useMemo(
     () => createExtensions(extensionContext),
@@ -108,7 +102,7 @@ export const useFilterBarEditor = <F>({
       onChange([]);
     },
     suggestion,
-    listKeysRef,
+    popoverKeyHandlerRef,
     dismissExternalEditor: () => externalEditor.dismiss(editor),
     externalEditor: externalEditor.render(editor),
     valuePicker: valuePicker.render(editor, extensionContext),

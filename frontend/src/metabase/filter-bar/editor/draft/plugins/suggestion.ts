@@ -82,7 +82,7 @@ export const createDraftSuggestion = <F>(context: ExtensionContext<F>) => {
           render: () => ({
             onStart: report,
             onUpdate: report,
-            onKeyDown: ({ event }) => context.onSuggestionKeyDown(event),
+            onKeyDown: ({ event }) => context.onPopoverKeyDown(event),
             onExit: () => context.onSuggestionChange(null),
           }),
         }),

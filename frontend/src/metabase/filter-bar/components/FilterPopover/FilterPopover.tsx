@@ -82,12 +82,12 @@ type FilterPopoverProps<F> = {
   suggestion: DraftSuggestion<F> | null;
   externalEditor: ExternalEditorView | null;
   valuePicker: ReactNode;
-  listKeys: Ref<KeyHandler>;
+  keyHandlerRef: Ref<KeyHandler>;
   onDismiss: () => void;
 };
 
 export const FilterPopover = <F,>(props: FilterPopoverProps<F>) => {
-  const { editor, listKeys, onDismiss } = props;
+  const { editor, keyHandlerRef, onDismiss } = props;
   const view = getPopoverView(props);
 
   return (
@@ -128,7 +128,7 @@ export const FilterPopover = <F,>(props: FilterPopoverProps<F>) => {
                 groups={groups}
                 query={suggestion.query}
                 exact={exact}
-                keys={listKeys}
+                keys={keyHandlerRef}
                 footer={step === "column" && <LogicOperatorsFooter />}
                 onPick={suggestion.pick}
               />

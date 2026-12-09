@@ -71,7 +71,7 @@ export const createDraftValuePicker = <F>(context: ExtensionContext<F>) =>
             handleKeyDown: (_view, event) =>
               !event.isComposing &&
               readValuePickerInfo(editor) !== null &&
-              context.onValuePickerKeyDown(event),
+              context.onPopoverKeyDown(event),
           },
         }),
       ];
