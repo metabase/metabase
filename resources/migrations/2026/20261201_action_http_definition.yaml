@@ -1,0 +1,19 @@
+## HTTP actions: the definition of an HTTP action, as JSON, on the action row
+
+databaseChangeLog:
+  - changeSet:
+      id: tors79
+      author: Timofei
+      comment: Add action.http_action
+      changes:
+        - addColumn:
+            tableName: action
+            columns:
+              - column:
+                  name: http_action
+                  type: ${text.type}
+                  remarks: JSON definition of an action of type http_action
+      rollback:
+        - dropColumn:
+            tableName: action
+            columnName: http_action

@@ -6,6 +6,7 @@
    [metabase.actions.args :as actions.args]
    [metabase.actions.audit :as actions.audit]
    [metabase.actions.db :as actions.db]
+   [metabase.actions.http-action :as actions.http-action]
    [metabase.actions.models :as action]
    [metabase.actions.schema :as actions.schema]
    [metabase.analytics.core :as analytics]
@@ -29,18 +30,41 @@
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
+   [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [metabase.workspaces.core :as workspaces]
    [toucan2.core :as t2]))
 
 (def ^:private RequestParameters
-  "Parameters as passed in from an endpoint, of shape `{<parameter-id> <value>}`."
-  [:maybe [:map-of ::lib.schema.parameter/id ::lib.schema.parameter/parameter.value]])
+  "Parameters as passed in from an endpoint, of shape `{<parameter-id> <value>}`. A value may be any JSON value, which
+  [[execute-action!]] checks, so that a bad one gets a 400 that names its parameter."
+  [:maybe [:map-of ::lib.schema.parameter/id ::actions.schema/execute-parameter-value]])
+
+(defn- check-parameter-values
+  "Throws a 400 `invalid-parameters` whose `:errors` name, by parameter id, each value of `request-parameters` that is
+  neither a scalar nor a list of scalars."
+  [request-parameters]
+  (when-let [errors (not-empty
+                     (into {}
+                           (keep (fn [[id value]]
+                                   (when-not (mr/validate ::lib.schema.parameter/parameter.value value)
+                                     [id (tru "This value must be a string, a number, a boolean, null or a list of them.")])))
+                           request-parameters))]
+    (let [message (tru "The parameters are invalid: {0}" (actions.http-action/errors-summary errors))]
+      ;; the message in the data too, since the API's error handling sends only the `:errors` of an error that has them
+      (throw (ex-info message {:status-code 400 :error-code "invalid-parameters" :message message :errors errors})))))
 
 (def ^:private ExecuteActionOpts
   [:map {:closed true}
    [:context             {:optional true} [:maybe :keyword]]
-   [:dashboard-id        {:optional true} [:maybe ms/PositiveInt]]])
+   [:dashboard-id        {:optional true} [:maybe ms/PositiveInt]]
+   ;; any keyword: the HTTP branch refuses a grant no endpoint gives, as production doesn't check this schema
+   [:http-grant          {:optional true} [:maybe :keyword]]
+   [:data-app            {:optional true} [:maybe [:map
+                                                   [:id        {:optional true} ms/PositiveInt]
+                                                   [:slug      {:optional true} [:maybe :string]]
+                                                   [:entity_id {:optional true} [:maybe :string]]]]]
+   [:client-request-id   {:optional true} [:maybe :string]]])
 
 (defn- check-action-read-perms
   "Throws a permissions error unless the current user, when there is one, can read `action`."
@@ -306,7 +330,10 @@
   (with-default-values action (remap-parameter-keys action request-parameters)))
 
 (mu/defn execute-action!
-  "Execute the given action with the given parameters of shape `{<parameter-id> <value>}."
+  "Execute the given action with the given parameters of shape `{<parameter-id> <value>}`. An HTTP action runs only
+  under the grant an endpoint puts in `opts`, as [[actions.http-action/execute!]] says, and checks each value against
+  its parameter's type. Any other action throws a 400 `invalid-parameters`, whose `:errors` name the parameters, for a
+  value that is neither a scalar nor a list of scalars."
   ([action              :- ::actions.schema/action.executable
     request-parameters  :- RequestParameters]
    (execute-action! action request-parameters nil))
@@ -314,13 +341,18 @@
     request-parameters  :- RequestParameters
     opts                :- [:maybe ExecuteActionOpts]]
    (workspaces/check-not-in-workspace-mode! "Actions")
-   (let [request-parameters (with-default-values action request-parameters)]
-     (case (:type action)
-       :implicit
-       (execute-implicit-action! action request-parameters opts)
-       :query
-       (execute-custom-action! action request-parameters opts)
-       (throw (ex-info (tru "Unknown action type {0}." (name (:type action :unknown))) action))))))
+   (if (actions.http-action/http-type? action)
+     ;; refused without a grant, so dashcards, public links and every other caller of this function are refused
+     ;; without having to be found
+     (actions.http-action/execute! action request-parameters opts)
+     (let [_                  (check-parameter-values request-parameters)
+           request-parameters (with-default-values action request-parameters)]
+       (case (:type action)
+         :implicit
+         (execute-implicit-action! action request-parameters opts)
+         :query
+         (execute-custom-action! action request-parameters opts)
+         (throw (ex-info (tru "Unknown action type {0}." (name (:type action :unknown))) action)))))))
 
 (mu/defn execute-dashcard!
   "Execute the given action in the dashboard/dashcard context with the given parameters

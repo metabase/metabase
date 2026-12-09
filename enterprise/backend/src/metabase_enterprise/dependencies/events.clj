@@ -57,8 +57,9 @@
   "An atom of what the writes of a batch mark when it ends: `:dependency` and `:analysis`, the entities whose own
   statuses go stale, as `{entity-type #{entity-id}}`; `:transitive`, the measures and snippets whose every transitive
   dependent goes stale, as `{entity-type [entity]}`; `:dependents`, the entities whose direct dependents go stale;
-  `:data-app-collections`, the resource collections of the data apps whose dependencies go stale; `:remapped-tables`
-  and `:remap-targets`."
+  `:data-app-collections`, the resource collections of the data apps whose dependencies go stale; `:http-actions?`,
+  whether the dependencies of every HTTP action go stale; `:http-services`, the entity ids of the services whose
+  dependencies go stale; `:remapped-tables` and `:remap-targets`."
   [:fn {:error/message "an atom"} #(instance? clojure.lang.IAtom %)])
 
 (def ^:private Lookups
@@ -239,6 +240,22 @@
    collection-ids :- [:sequential [:maybe ms/PositiveInt]]]
   (swap! batched update :data-app-collections (fnil into #{}) (remove nil?) collection-ids))
 
+(mu/defn- mark-http-request-row!
+  "Have `batched` mark what creating or deleting `row` of `model` changes of the HTTP actions and services: of a
+  service, every HTTP action, as they find their service by entity id; of a secret or env value, the service it is
+  stored under."
+  [batched :- Marks
+   model   :- :keyword
+   row     :- [:map]]
+  (case model
+    :model/HttpService
+    (swap! batched assoc :http-actions? true)
+
+    (:model/HttpRequestSecret :model/HttpRequestEnv)
+    (swap! batched update :http-services (fnil conj #{}) (:service_entity_id row))
+
+    nil))
+
 (mu/defn- mark-update! :- :boolean
   "Mark the statuses the update `event` makes stale: the entity's own, by the columns each job reads or on any update of
   an entity written with its parts, and what reads its output when that changes, returning whether it marked anything."
@@ -281,8 +298,9 @@
 (defn- flush-marks!
   "Mark, with a number of statements that does not grow with the writes of the batch, the statuses that `marks`
   hold: the entities' own, the transitive dependents of the measures and snippets, the dependents, the data apps of the
-  resource collections, the remapped Tables and the remap targets."
-  [{:keys [dependency analysis transitive dependents data-app-collections remapped-tables remap-targets]}]
+  resource collections, the HTTP actions, the services, the remapped Tables and the remap targets."
+  [{:keys [dependency analysis transitive dependents data-app-collections http-actions? http-services remapped-tables
+           remap-targets]}]
   (when (seq dependency)
     (models.dependency-status/mark-dependency-statuses-stale! dependency))
   (when (seq analysis)
@@ -297,6 +315,10 @@
       (models.analysis-finding-status/mark-analysis-finding-statuses-stale! dependents)))
   (when (seq data-app-collections)
     (models.dependency-status/mark-data-app-dependency-statuses-stale! (vec data-app-collections)))
+  (when http-actions?
+    (models.dependency-status/mark-http-action-dependency-statuses-stale!))
+  (when (seq http-services)
+    (models.dependency-status/mark-http-service-dependency-statuses-stale! (vec http-services)))
   (doseq [[entity-type entity-ids] dependents]
     (models.result-metadata-status/mark-dependents-result-metadata-statuses-stale! entity-type entity-ids)
     (models.analysis-finding-status/mark-dependents-analysis-finding-statuses-stale! entity-type entity-ids))
@@ -316,6 +338,7 @@
    row     :- [:map]]
   (when (:part-of (dependencies/spec model))
     (mark-part-owner! batched (part-owner lookups model row)))
+  (mark-http-request-row! batched model row)
   (case model
     (:model/Action :model/Card) (mark-data-apps! batched [(:collection_id row)])
     :model/Dimension            (mark-dimension! batched lookups row)
@@ -331,6 +354,7 @@
    row     :- [:map]]
   (when (:part-of (dependencies/spec model))
     (mark-part-owner! batched (part-owner lookups model row)))
+  (mark-http-request-row! batched model row)
   (case model
     (:model/Action :model/Card) (mark-data-apps! batched [(:collection_id row)])
     :model/Dimension            (mark-dimension! batched lookups row)

@@ -1,0 +1,156 @@
+(ns metabase-enterprise.http-actions.definition-test
+  (:require
+   [clojure.test :refer :all]
+   [metabase-enterprise.http-actions.definition :as http-actions.definition]
+   [metabase-enterprise.http-actions.resolve :as http-actions.resolve]
+   [metabase-enterprise.http-actions.test-util
+    :refer [crm-service-eid request-discount thrown with-crm-service]]
+   [metabase-enterprise.http-request.core :as http-request]
+   [metabase.test :as mt])
+  (:import
+   (clojure.lang ExceptionInfo)
+   (java.net URL)))
+
+(set! *warn-on-reflection* true)
+
+(use-fixtures :each (fn [thunk] (mt/with-premium-features #{:data-apps} (with-crm-service (thunk)))))
+
+(defn- errors-of!
+  ([action]
+   (errors-of! action false))
+  ([action import?]
+   (:errors (thrown #(http-actions.resolve/validate! [action] import?)))))
+
+(def ^:private bad-paths
+  "Paths a save refuses: one without a leading `/`, which would extend the service's host, one that starts a new
+  authority, and one with a query or a fragment."
+  ["chat.postMessage" "@evil.example" ".evil.example/x" "//evil.example/x" "/x?y=1" "/x#top"])
+
+(deftest validation-matrix-test
+  (let [valid   (request-discount)
+        request (fn [f & args] (apply update-in valid [:http_action :request] f args))]
+    (testing "the fixture is valid"
+      (is (nil? (http-actions.resolve/validate! [valid] false))))
+    (testing "each rule refuses the definition, naming where"
+      (doseq [[k action]
+              (concat
+               [[:http_action.service (update valid :http_action dissoc :service)]
+                [:http_action.service (assoc-in valid [:http_action :service] "not an entity id")]
+                [:http_action.service (assoc-in valid [:http_action :service] "missingservice0000001")]
+                [:http_action.parameters (request assoc-in [:query :q] "{{params.undeclared}}")]
+                [:http_action.request.url (request assoc :url "https://api.example.com/x")]
+                [:http_action.response.error_message
+                 (assoc-in valid [:http_action :response :error_message] "errors.0.text")]
+                [:name (assoc valid :name "9x")]
+                [:http_action.request.timeout_ms (request assoc :timeout_ms 40000)]
+                [:http_action.request.sign_identity (request assoc :sign_identity true)]
+                [:http_action.request.body (request update :body dissoc :type)]
+                [:http_action.request.body.content (request update :body dissoc :content)]
+                [:http_action.request.body.content (request assoc :body {:type "form" :content "a=b"})]
+                [:http_action.request.method (request assoc :method "TRACE")]
+                [:http_action.parameters
+                 (update-in valid [:http_action :parameters] conj {:slug "deal_id" :type "string"})]
+                [(keyword "http_action.parameters[0].max_length")
+                 (assoc-in valid [:http_action :parameters 0 :max_length] 5)]
+                [:http_action.secrets (assoc-in valid [:http_action :secrets] ["crm_api_token"])]]
+               (for [path bad-paths]
+                 [:http_action.request.path (request assoc :path path)]))]
+        (testing (pr-str k action)
+          (is (contains? (errors-of! action) k)))))
+    (testing "the messages of one key are joined as sentences"
+      (is (= {:name (str "Should be at most 254 characters. "
+                         "Must start with a letter and hold only letters, digits and underscores.")}
+             (errors-of! (assoc valid :name (apply str "9" (repeat 300 "x")))))))))
+
+(deftest hidden-parameter-needs-default-test
+  (let [action (-> (request-discount)
+                   (assoc-in [:http_action :parameters 3] {:slug "priority" :type "enum" :values ["low"] :hidden true})
+                   (assoc-in [:http_action :request :query :q] "{{params.undeclared}}"))]
+    (testing "a hidden parameter without a default is refused next to the definition's other errors"
+      (is (=? {(keyword "http_action.parameters[3]") "A hidden parameter needs a default."
+               :http_action.parameters               #".*params\.undeclared.*"}
+              (errors-of! action))))
+    (testing "in the user's language"
+      (mt/with-mock-i18n-bundles! {"es" {:messages {"A hidden parameter needs a default." "Falta un valor."}}}
+        (mt/with-user-locale "es"
+          (is (= "Falta un valor." (get (errors-of! action) (keyword "http_action.parameters[3]")))))))))
+
+(deftest merge-definition-test
+  (let [service {:secrets  [{:name "token" :description "The token"}]
+                 :env      [{:name "base" :default "https://api.example"}]
+                 :request  {:url           "{{env.base}}/v1"
+                            :headers       {:Authorization "Bearer {{secrets.token}}" :Accept "application/json"}
+                            :timeout_ms    5000
+                            :sign_identity true}
+                 :response {:error_message "error" :success_status [200]}}
+        action  {:service crm-service-eid
+                 :request {:method "GET" :path "/items"}}
+        merged  #(http-actions.resolve/merge-definition service (update action :request merge %))]
+    (testing "the URL is the service's followed by the action's path"
+      (is (= "{{env.base}}/v1/items" (get-in (merged {}) [:request :url])))
+      (is (= "{{env.base}}/v1" (get-in (merged {:path ""}) [:request :url])))
+      (is (= "{{env.base}}/v1" (get-in (http-actions.resolve/merge-definition
+                                        service (update action :request dissoc :path))
+                                       [:request :url]))))
+    (testing "the action's headers are added, and one named as a service's header, ignoring case, replaces it"
+      (is (= {:authorization "b" :Accept "application/json" :X "c"}
+             (get-in (merged {:headers {:authorization "b" :X "c"}}) [:request :headers]))))
+    (testing "each response key the action sets replaces the service's"
+      (is (= {:error_message "error" :success_status [200] :result {:id "string"}}
+             (:response (http-actions.resolve/merge-definition
+                         service (assoc action :response {:result {:id "string"}})))))
+      (is (= {:error_message "message" :success_status [200]}
+             (:response (http-actions.resolve/merge-definition
+                         service (assoc action :response {:error_message "message"}))))))
+    (testing "the timeout is the action's when it sets one, else the service's"
+      (is (=? {:timeout_ms 5000} (:request (merged {}))))
+      (is (=? {:timeout_ms 1000} (:request (merged {:timeout_ms 1000})))))
+    (testing "the identity is the service's alone, whatever a stored action says"
+      (is (true? (get-in (merged {:sign_identity false}) [:request :sign_identity])))
+      (is (not (contains? (:request (http-actions.resolve/merge-definition
+                                     (update service :request dissoc :sign_identity)
+                                     (assoc-in action [:request :sign_identity] true)))
+                          :sign_identity))))
+    (testing "the secrets and env values are the names the merged request uses"
+      (is (=? {:service crm-service-eid :secrets ["other" "token"] :env ["base"]}
+              (merged {:query {:key "{{secrets.other}}"}}))))))
+
+(deftest path-cannot-move-host-test
+  (testing "a path that could move the request off the service's host is refused"
+    (doseq [path bad-paths]
+      (testing path
+        (is (contains? (errors-of! (assoc-in (request-discount) [:http_action :request :path] path))
+                       :http_action.request.path)))))
+  (testing "every path a save accepts keeps the service's origin, whatever the values"
+    (let [service {:request {:url "https://api.example.com"}}]
+      (doseq [path  ["" "/" "/x" "/x/{{params.a}}" "/{{params.a}}" "/%2F%2Fevil.example" "/x@evil.example"
+                     "/.evil.example" "/\\evil.example"]
+              value ["evil.example" "/evil.example" "@evil.example" "//evil.example"]]
+        (testing [path value]
+          (let [definition (http-actions.resolve/merge-definition
+                            service
+                            {:service    crm-service-eid
+                             :parameters [{:slug "a" :type "string"}]
+                             :request    {:method "GET" :path path}})]
+            (when (empty? (http-actions.definition/effective-problems [:http_action] definition))
+              (when-let [rendered (try
+                                    (http-request/render-request (:request definition) {:params {"a" value}})
+                                    (catch ExceptionInfo _ nil))]
+                (is (= "api.example.com" (.getHost (URL. ^String (:url rendered)))))))))))))
+
+(deftest missing-service-test
+  (let [action (assoc-in (request-discount) [:http_action :service] "missingservice0000001")]
+    (testing "an API write refuses an action whose service is missing"
+      (is (=? {:http_action.service #".*missing.*"} (errors-of! action))))
+    (testing "an import stores it"
+      (is (nil? (http-actions.resolve/validate! [action] true))))
+    (testing "running it answers not-configured"
+      (is (=? {:status-code 400 :error-code "not-configured" :missing-service true}
+              (thrown #(http-actions.resolve/resolve-action (update action :type keyword))))))))
+
+(deftest unexpected-resolve-error-propagates-test
+  (testing "an error that isn't a refusal of the definition doesn't make the action valid: it propagates"
+    (mt/with-dynamic-fn-redefs [http-actions.definition/effective-problems (fn [_ _] (throw (ex-info "a defect" {})))]
+      (let [action (update (request-discount) :type keyword)]
+        (doseq [f [#(http-actions.resolve/validate! [%] false) http-actions.resolve/check-draft]]
+          (is (thrown-with-msg? ExceptionInfo #"a defect" (f action))))))))

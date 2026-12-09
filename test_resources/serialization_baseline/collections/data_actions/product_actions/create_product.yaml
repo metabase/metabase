@@ -1,0 +1,26 @@
+collection_id: dAtAaCtIoNsFoLdEr0001
+creator_id: admin@example.com
+description: Creates a product
+entity_id: tAbLeAcTiOn00ExAmPlE1
+implicit:
+- kind: row/create
+  table_id:
+  - Sample Database
+  - PUBLIC
+  - PRODUCTS
+name: Create Product
+parameter_mappings: []
+parameters:
+- id: title
+  slug: title
+  target:
+  - variable
+  - - template-tag
+    - title
+  type: string/=
+query: []
+type: implicit
+visualization_settings:
+  name: Create product
+serdes/meta:
+- model: Action

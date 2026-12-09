@@ -1,0 +1,14 @@
+name: CRM
+entity_id: crmservicehttpaction1
+secrets:
+  - name: crm_api_token
+    description: The CRM's API token
+env:
+  - name: crm_base_url
+    description: The CRM's URL
+request:
+  url: "{{env.crm_base_url}}"
+  headers:
+    Authorization: "Bearer {{secrets.crm_api_token}}"
+serdes/meta:
+  - model: HttpService

@@ -50,13 +50,14 @@
 (mr/def ::job-opts
   "Options of a dependency job batch: `threads` is how many entities it computes at the same time, 1 when absent;
   `reported-only?` takes only entities that are neither archived nor internal content, `depended-on-only?` only
-  cards that an entity the analysis checks depends on, directly or through what it expands inline, and
-  `synced-only?` only entities remote sync syncs."
+  cards that an entity the analysis checks depends on, directly or through what it expands inline,
+  `synced-only?` only entities remote sync syncs, and `http-actions-only?` only HTTP actions."
   [:map {:closed true}
-   [:threads           {:optional true} ms/PositiveInt]
-   [:reported-only?    {:optional true} :boolean]
-   [:depended-on-only? {:optional true} :boolean]
-   [:synced-only?      {:optional true} :boolean]])
+   [:threads            {:optional true} ms/PositiveInt]
+   [:reported-only?     {:optional true} :boolean]
+   [:depended-on-only?  {:optional true} :boolean]
+   [:synced-only?       {:optional true} :boolean]
+   [:http-actions-only? {:optional true} :boolean]])
 
 (mr/def ::findings-opts
   "Options of a drain and of the findings it makes current: `synced-only?` narrows them to the entities remote sync

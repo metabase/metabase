@@ -8,6 +8,7 @@
    [metabase-enterprise.dependencies.models.dependency-status :as deps.dependency-status]
    [metabase-enterprise.dependencies.schema :as deps.schema]
    [metabase-enterprise.dependencies.task.dependency :as task.dependency]
+   [metabase-enterprise.http-request.schema]
    [metabase-enterprise.sandbox.schema]
    [metabase.actions.schema :as actions.schema]
    [metabase.api.common :as api]
@@ -54,7 +55,10 @@
    :segment   [:name :description :created_at :creator :creator_id :table :table_id]
    :measure   [:name :description :created_at :creator :creator_id :table :table_id]
    :action    [:name :description :type :model_id :parameters :created_at :creator :creator_id :collection :collection_id]
-   :data-app  [:slug :name :description :created_at]})
+   :data-app  [:slug :name :description :created_at]
+   :http-action-secret  [:name :created_at]
+   :http-action-env     [:name :created_at]
+   :http-action-service [:name :created_at]})
 
 (mr/def ::data-value
   :metabase.util.malli/value)
@@ -71,7 +75,7 @@
 (mr/def ::usages
   [:map-of
    [:enum :table :snippet :transform :dashboard :document :sandbox :segment :question :model :metric :measure :action
-    :data-app]
+    :data-app :http-action-service]
    ::deps.dependency-types/entity-id])
 
 (mr/def ::normalized-finding-error
@@ -193,6 +197,27 @@
     [:type [:= :data-app]]
     [:data (fields-for :data-app)]]])
 
+(mr/def ::http-action-secret-entity
+  [:merge ::base-entity
+   [:map
+    [:id   ms/PositiveInt]
+    [:type [:= :http-action-secret]]
+    [:data (fields-for :http-action-secret)]]])
+
+(mr/def ::http-action-env-entity
+  [:merge ::base-entity
+   [:map
+    [:id   ms/PositiveInt]
+    [:type [:= :http-action-env]]
+    [:data (fields-for :http-action-env)]]])
+
+(mr/def ::http-action-service-entity
+  [:merge ::base-entity
+   [:map
+    [:id   ms/PositiveInt]
+    [:type [:= :http-action-service]]
+    [:data (fields-for :http-action-service)]]])
+
 (mr/def ::entity
   [:multi {:dispatch :type}
    [:table     [:ref ::table-entity]]
@@ -205,7 +230,10 @@
    [:segment   [:ref ::segment-entity]]
    [:measure   [:ref ::measure-entity]]
    [:action    [:ref ::action-entity]]
-   [:data-app  [:ref ::data-app-entity]]])
+   [:data-app  [:ref ::data-app-entity]]
+   [:http-action-secret  [:ref ::http-action-secret-entity]]
+   [:http-action-env     [:ref ::http-action-env-entity]]
+   [:http-action-service [:ref ::http-action-service-entity]]])
 
 (mr/def ::entity-data
   "The `:data` of an `::entity` as the helpers that filter and sort entities read it: the keys of `entity-keys`, each
@@ -240,7 +268,9 @@
    :metabase.segments.schema/segment
    :metabase.measures.schema/measure
    ::actions.schema/action
-   :metabase.data-apps.schema/data-app])
+   :metabase.data-apps.schema/data-app
+   :metabase-enterprise.http-request.schema/secret
+   :metabase-enterprise.http-request.schema/env])
 
 (mu/defn- entity-value :- ::entity
   [entity-type :- ::deps.dependency-types/dependency-types
@@ -282,7 +312,11 @@
    :segment   [:id :name :description :created_at :creator_id :table_id]
    :measure   [:id :name :description :created_at :creator_id :table_id]
    :action    [:id :name :description :type :model_id :parameters :created_at :creator_id :collection_id]
-   :data-app  [:id :slug :name :description :created_at]})
+   :data-app  [:id :slug :name :description :created_at]
+   ;; never a secret's value
+   :http-action-secret  [:id :name :created_at]
+   :http-action-env     [:id :name :created_at]
+   :http-action-service [:id :name :created_at]})
 
 (mr/def ::include-archived-items
   [:enum :exclude :all :only])
@@ -428,7 +462,8 @@
                          (dependencies.db/action-root-namespace (nil? (:model_id %)))))))
     ;; Like the data-app API, which gives a non-admin only an app's names.
     :data-app (cond->> entities
-                (not api/*is-superuser?*) (map #(select-keys % [:id :slug :name])))))
+                (not api/*is-superuser?*) (map #(select-keys % [:id :slug :name])))
+    (:http-action-secret :http-action-env :http-action-service) entities))
 
 (mu/defn- fetch-and-hydrate-nodes :- [:map-of ::deps.schema/node Entity]
   "Fetches and hydrates entities for the given nodes.
@@ -473,17 +508,26 @@
                          [:to_entity_type ::deps.dependency-types/dependency-types]
                          [:to_entity_id ::deps.dependency-types/entity-id]]]]])
 
+(mu/defn- compute-pending-dependencies! :- :nil
+  "Compute the dependencies awaiting computation on a node whose scheduler is disabled, and, for a service, secret or env
+  value, those of the HTTP actions and services on any node: the lists of them read their users right after a write."
+  [entity-type :- ::deps.dependency-types/dependency-types]
+  (task.dependency/drain-unless-scheduled!)
+  (when (#{:http-action-secret :http-action-env :http-action-service} entity-type)
+    (task.dependency/compute-pending-http-actions!)))
+
 (api.macros/defendpoint :get "/graph" :- ::graph-response
   "This endpoint takes an :id and a supported entity :type, and returns a graph of all its upstream dependencies.
   The graph is represented by a list of :nodes and a list of :edges. Each node has an :id, :type, :data (which
   depends on the node type), and a map of :dependent_counts per entity type. Each edge is a :model/Dependency. On a
-  node whose scheduler is disabled, the dependencies awaiting computation are computed first."
+  node whose scheduler is disabled, the dependencies awaiting computation are computed first, and for a secret or env
+  value, those of the HTTP actions on any node."
   [_route-params
    {:keys [id type]} :- [:map {:closed true}
                          [:id {:optional true} ms/PositiveInt]
                          [:type {:optional true} ::deps.dependency-types/dependency-types]]]
   (api/read-check (dependencies.db/entity type id))
-  (task.dependency/drain-unless-scheduled!)
+  (compute-pending-dependencies! type)
   (let [starting-nodes [[type id]]
         upstream-graph (readable-graph-dependencies {:include-archived-items :all})
         downstream-graph (graph/cached-graph (readable-graph-dependents))
@@ -594,7 +638,8 @@
    - `sort-column`: Column to sort by - name, location, or view-count (default: name)
    - `sort-direction`: Sort direction - asc or desc (default: asc)
 
-   On a node whose scheduler is disabled, the dependencies awaiting computation are computed first."
+   On a node whose scheduler is disabled, the dependencies awaiting computation are computed first, and for a secret
+   or env value, those of the HTTP actions on any node."
   [_route-params
    {:keys [id type dependent-types dependent-card-types broken
            query include-personal-collections sort-column sort-direction]
@@ -602,7 +647,7 @@
          sort-column :name
          sort-direction :asc}} :- dependents-args]
   (api/read-check (dependencies.db/entity type id))
-  (task.dependency/drain-unless-scheduled!)
+  (compute-pending-dependencies! type)
   (let [downstream-graph (graph/cached-graph (readable-graph-dependents {:broken broken}))
         nodes (vec (-> (graph/children-of downstream-graph [[type id]])
                        (get [type id])))

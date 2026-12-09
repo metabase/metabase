@@ -758,6 +758,48 @@
   [stored changes]
   (into {} (remove (fn [[k v]] (= (get stored k ::absent) v))) changes))
 
+(defn taken-name-ignoring-case
+  "The `:name` of the first of `rows`, those a write gives names, that, ignoring case, another of `rows` gives too or a
+  stored row with another `:id` has; nil when there is none. `named-ignoring-case`, called once, takes the lower-cased
+  names and returns the `:id` and `:name` of the stored rows with one of them. A row without a `:name`, an update that
+  keeps its name, is skipped."
+  [rows named-ignoring-case]
+  (let [lower  (comp u/lower-case-en :name)
+        named  (filter :name rows)
+        counts (frequencies (map lower named))
+        stored (group-by lower (named-ignoring-case (vec (keys counts))))]
+    (:name (u/seek (fn [row]
+                     (or (< 1 (counts (lower row)))
+                         (some #(not= (:id %) (:id row)) (stored (lower row)))))
+                   named))))
+
+(defn check-names-at-commit!
+  "Throws a 400 with the `message` of a name just before the outermost transaction commits, rolling it back, when,
+  ignoring case, more than one row has a name that one of `rows` gives, so a write, or a whole import, can free a name
+  and give it to another row in any order. Call it in a transaction, from each write that gives rows of the kind
+  `check-key` names. `named-ignoring-case`, called once at the commit in the worktree scope of the first such write, takes
+  the lower-cased names and returns the `:name` of the rows with one of them. A row without a `:name`, an update that
+  keeps its name, is skipped."
+  [check-key named-ignoring-case message rows]
+  (when-let [names (seq (keep :name rows))]
+    (let [state (or (mdb/transaction-state)
+                    (throw (ex-info "Names are only checked at the commit of a transaction." {:check check-key})))
+          scope (mdb/worktree-scope)
+          k     [::names-at-commit check-key scope]
+          [before] (swap-vals! state update k
+                               (fn [lower->name]
+                                 (reduce #(update %1 (u/lower-case-en %2) (fn [kept] (or kept %2))) lower->name names)))]
+      (when-not (contains? before k)
+        (mdb/do-before-commit
+         (fn []
+           (let [lower->name (get @state k)
+                 counts      (frequencies (map (comp u/lower-case-en :name)
+                                               (mdb/do-with-worktree-scope
+                                                scope #(named-ignoring-case (vec (keys lower->name))))))]
+             (when-let [taken (some (fn [[lower n]] (when (< 1 n) (lower->name lower))) (sort counts))]
+               (let [msg (message taken)]
+                 (throw (ex-info msg {:status-code 400 :errors {:name msg}})))))))))))
+
 (defn do-after-select
   "Do [[toucan2.tools.after-select]] stuff for row map `object` using methods for `modelable`."
   [modelable row-map]
