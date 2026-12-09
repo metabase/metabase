@@ -80,6 +80,7 @@ function TestSuiteTable({ suites }: { suites: TestSuite[] }) {
   return (
     <Stack>
       <TextInput
+        aria-label={t`Search test suites`}
         placeholder={t`Search...`}
         leftSection={<Icon name="search" />}
         bdrs="sm"
