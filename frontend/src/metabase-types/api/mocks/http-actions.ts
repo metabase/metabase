@@ -23,6 +23,7 @@ const createMockHttpActionBase = (
   created_at: new Date().toISOString(),
   updated_at: new Date().toISOString(),
   can_write: false,
+  cache_invalidated_at: null,
 });
 
 /** The entity id of [[createMockHttpService]]'s service, which [[createMockHttpAction]] names. */

@@ -51,6 +51,8 @@ export const requestDiscount = defineHttpAction({
         status: { type: "enum", values: ["approved", "pending_approval"] },
         approved_by: "string",
       },
+      // it writes, with an idempotency key, so it keeps no result of the service's cache
+      cache: false,
     },
   },
 });

@@ -52,6 +52,7 @@ export const toActionExecuteError = (error: unknown): ActionExecuteError => {
         : undefined;
     const errorCode = isObject(data) ? data["error-code"] : undefined;
     const upstreamStatus = isObject(data) ? data["upstream-status"] : undefined;
+    const retryAfter = isObject(data) ? data["retry-after"] : undefined;
 
     return {
       status,
@@ -62,6 +63,7 @@ export const toActionExecuteError = (error: unknown): ActionExecuteError => {
         ...(typeof upstreamStatus === "number" ? { upstreamStatus } : {}),
       },
       isCancelled: isAbort || Boolean(isCancelled),
+      ...(typeof retryAfter === "number" ? { retryAfter } : {}),
     };
   }
 

@@ -16,6 +16,7 @@ export {
   type DataAppActionMock,
   type DataAppActionMockCall,
   type DataAppActionMockError,
+  type DataAppHttpActionMockError,
 } from "./data-apps/public/testing/data-app-actions";
 export {
   mockDataAppQuery,

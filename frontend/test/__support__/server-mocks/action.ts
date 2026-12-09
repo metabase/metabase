@@ -63,8 +63,9 @@ export function setupActionsEndpoints(actions: WritebackAction[]) {
 }
 
 /**
- * The list answers the HTTP type and one `archived` state per call, as the backend does; the list and
- * `GET /api/action/:id` serve the stored actions. `getActions` returns them, and `setActions` replaces them, as an
+ * The list answers the HTTP type and one `archived` state per call, as the backend does, and
+ * `POST /api/ee/http-action/:id/cache/invalidate` sets the action's `cache_invalidated_at` to now; the list and
+ * `GET /api/action/:id` then serve the stored actions. `getActions` returns them, and `setActions` replaces them, as an
  * import does.
  */
 export function setupHttpActionsEndpoints(initialActions: HttpAction[]) {
@@ -82,6 +83,17 @@ export function setupHttpActionsEndpoints(initialActions: HttpAction[]) {
 
   initialActions.forEach(({ id }) => {
     fetchMock.get(`path:/api/action/${id}`, () => findAction(id));
+    fetchMock.post(
+      `path:/api/ee/http-action/${id}/cache/invalidate`,
+      () => {
+        const update = { cache_invalidated_at: new Date().toISOString() };
+        actions = actions.map((action) =>
+          action.id === id ? { ...action, ...update } : action,
+        );
+        return update;
+      },
+      { name: `http-action-${id}-cache-invalidate` },
+    );
   });
 
   return {

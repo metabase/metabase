@@ -73,6 +73,11 @@ export function HttpRequestActionPage({
               response={response}
               inherited={service?.response}
               isGraphqlBody={bodyType === "graphql"}
+              actionCache={{
+                action,
+                mayWrite: request.method === "POST" && bodyType !== "graphql",
+              }}
+              testRun={testState.lastRun?.run}
             />
           ))
           .with("test", () => (
@@ -83,6 +88,11 @@ export function HttpRequestActionPage({
                 bodyType,
                 response?.failure_when ?? service?.response?.failure_when,
               )}
+              // an action caches what its service does, unless it turns that off
+              isCaching={
+                service?.response?.cache !== undefined &&
+                response?.cache !== false
+              }
               state={testState}
               onStateChange={setTestState}
             />

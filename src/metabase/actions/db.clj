@@ -143,10 +143,10 @@
    :http_action])
 
 (mu/defn http-actions
-  "The id, name, type and definition of each HTTP action of the worktree this thread works in, only those `archived?`
-  says when it is given."
+  "The id, entity id, name, type and definition of each HTTP action of the worktree this thread works in, only those
+  `archived?` says when it is given."
   [{:keys [archived?]} :- [:map [:archived? {:optional true} :boolean]]]
-  (t2/select [:model/Action :id :name :type :http_action]
+  (t2/select [:model/Action :id :entity_id :name :type :http_action]
              {:where (cond-> [:and [:in :type actions.schema/http-type-names]]
                        (some? archived?) (conj [:= :archived archived?]))}))
 
@@ -197,6 +197,14 @@
   [updates :- [:sequential :map]]
   (app-db/update-grouped! :model/Action updates)
   nil)
+
+(mu/defn set-cache-invalidated-at! :- :int
+  "Set `cache_invalidated_at` of the HTTP action with `action-id` to `invalidated-at` with a statement against its table,
+  which leaves `updated_at` as it is, returning the number updated: 0 when no HTTP action has that id."
+  [action-id      :- ::lib.schema.id/action
+   invalidated-at :- ms/TemporalInstant]
+  (t2/update! (t2/table-name :model/Action) :id action-id :type [:in actions.schema/http-type-names]
+              {:cache_invalidated_at invalidated-at}))
 
 (mu/defn insert-query-actions!
   "Insert the QueryAction `rows` and return the inserted instances."

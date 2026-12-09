@@ -38,11 +38,28 @@
   (let [replaced (into #{} (map (comp u/lower-case-en u/qualified-name)) (keys action))]
     (not-empty (merge (into {} (remove (comp replaced u/lower-case-en u/qualified-name key)) service) action))))
 
+(defn- merge-cache
+  "The cache of an action whose own `cache` narrows its service's `service-cache`: none when either keeps none, else the
+  smaller TTL, so a service lowered later lowers its actions too."
+  [service-cache cache]
+  (cond
+    (or (nil? service-cache) (false? cache)) nil
+    (nil? cache)                             service-cache
+    :else                                    {:ttl_seconds (min (:ttl_seconds service-cache) (:ttl_seconds cache))}))
+
+(defn- merge-response
+  "The response an action reads: each of its keys over `service-response`'s, but `:cache`, which [[merge-cache]] merges."
+  [service-response response]
+  (let [cache (merge-cache (:cache service-response) (:cache response))]
+    (cond-> (merge (dissoc service-response :cache) (dissoc response :cache))
+      cache (assoc :cache cache))))
+
 (mu/defn merge-definition :- ::http-actions.schema/effective-definition
   "What the HTTP action with the stored definition `definition` runs, given `service`, the definition columns of its
   service: the service's URL followed by the action's path, the service's headers with the action's added and
   replacing those of the same name, ignoring case, the action's timeout and response keys over the service's, the
-  service's identity, and the names of the secrets and env values the request then uses."
+  service's identity, the cache the service keeps, lowered or turned off by the action's, and the names of the secrets
+  and env values the request then uses."
   [{service-request :request service-response :response} :- [:map [:request :map]]
    {:keys [service parameters request response]}         :- [:map [:service :string]]]
   (let [headers         (merge-headers (:headers service-request) (:headers request))
@@ -52,7 +69,7 @@
                           true    (assoc :url (str (:url service-request) (:path request)))
                           headers (assoc :headers headers))
         names           (http-request/template-names merged-request)
-        merged-response (not-empty (merge service-response response))]
+        merged-response (not-empty (merge-response service-response response))]
     (cond-> {:service service
              :secrets (vec (sort (:secrets names)))
              :env     (vec (sort (:env names)))
@@ -100,12 +117,30 @@
 
 ;;; ------------------------------------------------- Validation ---------------------------------------------------
 
+(defn- cache-narrowing-errors
+  "The error of the HTTP `action`'s own cache TTL against its service's, by the key of its path: a TTL for a service that
+  keeps no result, or one above the service's. Checked when the action is written only: a service lowered later lowers
+  the action's cache instead, as [[merge-cache]] says."
+  [action services]
+  (let [{:keys [service response]} (:http_action action)
+        ttl-seconds                 (get-in response [:cache :ttl_seconds])
+        service-ttl                 (get-in (services service) [:response :cache :ttl_seconds])]
+    (when-let [message (cond
+                         ;; the schema refuses a TTL that isn't a whole number
+                         (or (not (int? ttl-seconds)) (nil? (services service))) nil
+                         (nil? service-ttl)
+                         (tru "The service doesn''t cache its result, so its actions can''t.")
+                         (> ttl-seconds service-ttl)
+                         (tru "ttl_seconds can only lower the service''s {0}." (str service-ttl)))]
+      {:http_action.response.cache message})))
+
 (defn- action-errors
   "The errors of the HTTP action `action`, by the key of their path, given `services`, the services by entity id. A
   missing service isn't one for an import, which stores the action broken until its service comes."
   [action services import?]
   (merge
    (definition/errors (definition/column-problems action))
+   (cache-narrowing-errors action services)
    (try
      (resolved action services)
      nil

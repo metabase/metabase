@@ -45,7 +45,7 @@
 (defn effective-problems
   "The problems of `definition`, the effective definition of an HTTP action, its definition merged with its service's,
   each at the path in the action's definition, `path` leading to it."
-  [path {:keys [parameters request]}]
+  [path {:keys [parameters request response]}]
   (let [at    #(into path %&)
         ;; nil when a template doesn't parse, which `request-template-errors` reports
         names (http-request/template-names request)
@@ -56,7 +56,9 @@
      (when-let [twice (repeated slugs)]
        [[(at :parameters) (tru "Each parameter needs its own slug: {0}." twice)]])
      (mapcat (fn [i p] (parameter/parameter-problems (at :parameters i) p)) (range) parameters)
-     (undeclared-problems (at :parameters) (:params names) slugs))))
+     (undeclared-problems (at :parameters) (:params names) slugs)
+     (when-let [message (and (:cache response) (http-request/write-reason request names))]
+       [[(at :response :cache) (str message " " (tru "Set the action''s cache to false to keep no result."))]]))))
 
 (defn- secret-problems
   "The problem of each part of `request`, the request of a stored `http_action` at `path`, that names a secret, but

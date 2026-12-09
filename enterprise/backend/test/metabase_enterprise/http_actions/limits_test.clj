@@ -8,13 +8,15 @@
 (set! *warn-on-reflection* true)
 
 (deftest tier-limits-test
-  (doseq [[tier limit check!] [[:calls 60 limits/check-call!]]]
+  (doseq [[tier limit check!] [[:calls 120 limits/check-call!]
+                               [:upstream 60 limits/charge-upstream!]]]
     (testing (str tier ": " limit " a minute per user")
       (with-limits {}
         (mt/with-test-user :rasta
           (dotimes [_ limit]
             (check!))
-          (is (=? {:status-code 429 :error-code "too-many-requests" :retry-after pos-int?}
+          (is (=? {:status-code 429 :error-code "too-many-requests" :retry-after pos-int?
+                   :metabase.actions.audit/unrecorded? true}
                   (thrown check!))))
         (mt/with-test-user :lucky
           (check!))))))
