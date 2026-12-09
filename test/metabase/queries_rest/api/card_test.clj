@@ -6840,6 +6840,14 @@
         (is (= {"series" "#EF8C8C"} (:display.colors analysis)))
         (is (nil? (mr/explain :metabase.lib.schema/product-analysis analysis)))))))
 
+(deftest product-analysis-query-metadata-test
+  (mt/with-full-data-perms-for-all-users!
+    (mt/with-model-cleanup [:model/Card]
+      (let [card-id (create-analysis-card! (orders-habit-analysis))]
+        (is (contains? (into #{} (map :id)
+                             (:tables (mt/user-http-request :crowberto :get 200 (format "card/%d/query_metadata" card-id))))
+                       (mt/id :orders)))))))
+
 (deftest product-analysis-revert-test
   (mt/with-full-data-perms-for-all-users!
     (mt/with-model-cleanup [:model/Card]
