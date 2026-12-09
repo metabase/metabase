@@ -65,16 +65,16 @@
   (cons
    "Slack:"
    (if (channel.settings/slack-configured?)
-    ["- Slack app token set: yes"
-     (str "- Slack refused the token: "
-          (case (channel.settings/slack-token-valid?)
-            false (str "yes. A Slack request answered that the token is invalid or revoked, and Metabase does not "
-                       "retry such a send. Only a token saved in Admin > Settings > Slack clears this, so it can be "
-                       "about an earlier token when the token comes from the MB_SLACK_APP_TOKEN environment variable.")
-            true  "no, the token was valid when it was saved"
-            nil   "not known, no request has said so"))]
-    [(str "- Slack app token set: no. Metabase sends no Slack message. It skips each Slack message of an alert or a "
-          "dashboard subscription, and writes no task history row for it.")])))
+     ["- Slack app token set: yes"
+      (str "- Slack refused the token: "
+           (case (channel.settings/slack-token-valid?)
+             false (str "yes. A Slack request answered that the token is invalid or revoked, and Metabase does not "
+                        "retry such a send. Only a token saved in Admin > Settings > Slack clears this, so it can be "
+                        "about an earlier token when the token comes from the MB_SLACK_APP_TOKEN environment variable.")
+             true  "no, the token was valid when it was saved"
+             nil   "not known, no request has said so"))]
+     [(str "- Slack app token set: no. Metabase sends no Slack message. It skips each Slack message of an alert or a "
+           "dashboard subscription, and writes no task history row for it.")])))
 
 (defn- parse-url
   "`url` as a `java.net.URL`, or nil when it is not a URL. The webhook send reads the URL the same way, so a host that
@@ -247,23 +247,24 @@
       ["  - no channels"]))
 
 (defn- subscription-channel-line
-  "One channel of a dashboard subscription."
-  [{:keys [channel_type enabled details recipients] :as channel}]
-  (if (= :slack channel_type)
-    (channel-line "Slack" enabled (subscription-cron-text channel) (slack-text (some-> (:channel details) vector)))
+  "One channel of a dashboard subscription. `webhook-names` maps the id of each webhook channel to its name."
+  [webhook-names {:keys [channel_type channel_id enabled details recipients] :as channel}]
+  (case channel_type
+    :slack (channel-line "Slack" enabled (subscription-cron-text channel) (slack-text (some-> (:channel details) vector)))
+    :http  (channel-line (channel-label webhook-names :channel/http channel_id) enabled (subscription-cron-text channel))
     (channel-line (name channel_type) enabled (subscription-cron-text channel)
                   (recipients-text (keep :email recipients) nil))))
 
 (defn- subscription-lines
-  "A dashboard subscription and its channels."
-  [{subscription-name :name :keys [id dashboard_id archived skip_if_empty channels]}]
+  "A dashboard subscription and its channels. `webhook-names` maps the id of each webhook channel to its name."
+  [webhook-names {subscription-name :name :keys [id dashboard_id archived skip_if_empty channels]}]
   (cons (str "- " (quoted-name subscription-name) " (subscription id " id ")"
              (if dashboard_id (str " on dashboard id " dashboard_id) ", with no dashboard")
              (when archived ", archived")
              (when skip_if_empty
                (str ", skips empty results: it leaves out the questions with no results, and sends nothing when "
                     "all of them have none")))
-        (channel-lines subscription-channel-line channels)))
+        (channel-lines (partial subscription-channel-line webhook-names) channels)))
 
 (def ^:private send-condition-text
   {:has_result "when the question has results"
@@ -334,7 +335,11 @@
     (str/join
      "\n"
      (concat
-      (section "Dashboard subscriptions, the archived ones last" subscriptions subscription-lines query)
+      (section "Dashboard subscriptions, the archived ones last" subscriptions
+               (partial subscription-lines (into {}
+                                                 (comp (filter #(= :channel/http (:type %))) (map (juxt :id :name)))
+                                                 (models.channel/channels)))
+               query)
       (section "Alerts on questions" alerts alert-lines query)
       [(str "A subscription, an alert or a channel that is turned off sends nothing. An alert that sends only once "
             "turns itself off after it sends.")
