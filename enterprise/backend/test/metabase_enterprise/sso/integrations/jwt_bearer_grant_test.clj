@@ -5,7 +5,7 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.mcp.test-util :as mcp.tu]
-   [metabase-enterprise.sso.test-setup :as sso.test-setup]
+   [metabase-enterprise.sso.test-setup :as sso.test-setup :refer [jwt-assertion jwt-bearer-grant]]
    [metabase.auth-identity.core :as auth-identity]
    [metabase.config.core :as config]
    [metabase.mcp.core :as mcp]
@@ -21,12 +21,7 @@
 
 (use-fixtures :once (fixtures/initialize :test-users))
 
-(use-fixtures :each (fn [thunk]
-                      (oauth-server.tu/reset-token-throttlers!)
-                      (try
-                        (thunk)
-                        (finally
-                          (oauth-server.tu/reset-token-throttlers!)))))
+(use-fixtures :each oauth-server.tu/fresh-token-throttlers-fixture!)
 
 (defmacro ^:private with-jwt-bearer-setup!
   "Run `body` with JWT authentication set up, deleting the tokens and audit rows it creates."
@@ -35,28 +30,10 @@
      (mt/with-model-cleanup [:model/OAuthAccessToken :model/AuditLog]
        ~@body)))
 
-(defn- assertion
-  "Return a JWT carrying `claims`, signed with the JWT authentication secret.
-
-  Unless `claims` says otherwise, it's issued now and expires in a minute."
-  [claims]
-  (let [now (buddy-util/now)]
-    (jwt/sign (merge {:iat now, :exp (+ now 60)} claims) sso.test-setup/default-jwt-secret)))
-
-(defn- token-response
-  "POST a JWT bearer grant request with `params` to the token endpoint and return the response.
-
-  The response must have `status`."
-  [status params]
-  (binding [client/*url-prefix* ""]
-    (client/client-full-response :post status "oauth/token"
-                                 {:request-options {:headers {"content-type" "application/x-www-form-urlencoded"}}}
-                                 (merge {:grant_type "urn:ietf:params:oauth:grant-type:jwt-bearer"} params))))
-
 (defn- token!
   "Exchange a JWT naming `email` for a token, with the extra request `params`, and return the token response."
   [email & {:as params}]
-  (:body (token-response 200 (merge {:assertion (assertion {:email email})} params))))
+  (:body (jwt-bearer-grant 200 (merge {:assertion (jwt-assertion {:email email})} params))))
 
 (defn- mcp-request
   "Send the JSON-RPC `method` with `params` to the MCP endpoint and return the response.
@@ -84,10 +61,10 @@
 (deftest exchange-test
   (testing "the exchange returns an MCP token and provisions the user named in the JWT as JWT login does"
     (with-jwt-bearer-setup!
-      (let [response (token-response 200 {:assertion (assertion {:email      "jwt-bearer@metabase.com"
-                                                                 :first_name "Jay"
-                                                                 :last_name  "Bird"
-                                                                 :plan       "pro"})})
+      (let [response (jwt-bearer-grant 200 {:assertion (jwt-assertion {:email      "jwt-bearer@metabase.com"
+                                                                       :first_name "Jay"
+                                                                       :last_name  "Bird"
+                                                                       :plan       "pro"})})
             user     (t2/select-one [:model/User :id :type :first_name :last_name :sso_source :jwt_attributes]
                                     :email "jwt-bearer@metabase.com")]
         (testing "every MCP scope, for an hour, bound to the MCP endpoint, with no refresh token"
@@ -123,7 +100,7 @@
                                            jwt-group-mappings   {"analysts" [group-id]}
                                            jwt-attribute-groups "groups"]
           (let [email "jwt-bearer-groups@metabase.com"]
-            (token-response 200 {:assertion (assertion {:email email, :groups ["analysts"]})})
+            (jwt-bearer-grant 200 {:assertion (jwt-assertion {:email email, :groups ["analysts"]})})
             (is (t2/exists? :model/PermissionsGroupMembership
                             :user_id (t2/select-one-pk :model/User :email email), :group_id group-id))))))))
 
@@ -148,7 +125,7 @@
     (let [email   "jwt-bearer-provisioning@metabase.com"
           refused (fn []
                     (mt/with-temporary-setting-values [jwt-user-provisioning-enabled? false]
-                      (:body (token-response 400 {:assertion (assertion {:email email})}))))]
+                      (:body (jwt-bearer-grant 400 {:assertion (jwt-assertion {:email email})}))))]
       (testing "a JWT for an unknown user is refused without provisioning when provisioning is off"
         (is (=? {:error "invalid_grant"} (refused)))
         (is (not (t2/exists? :model/User :email email))))
@@ -181,28 +158,28 @@
             (testing email
               (let [before (state id)]
                 (is (=? {:error "invalid_grant"}
-                        (:body (token-response 400 {:assertion (assertion {:email      email
-                                                                           :first_name "Mallard"
-                                                                           :last_name  "Duck"
-                                                                           :plan       "pro"})}))))
+                        (:body (jwt-bearer-grant 400 {:assertion (jwt-assertion {:email      email
+                                                                                 :first_name "Mallard"
+                                                                                 :last_name  "Duck"
+                                                                                 :plan       "pro"})}))))
                 (is (= before (state id)))
                 (is (not (t2/exists? :model/OAuthAccessToken :user_id id)))))))))))
 
 (deftest exchange-refusal-test
   (with-jwt-bearer-setup!
     (let [email  "jwt-bearer-refused@metabase.com"
-          signed (assertion {:email email})]
+          signed (jwt-assertion {:email email})]
       (doseq [[description error params]
               [["no assertion"           "invalid_request" {}]
                ["the wrong secret"       "invalid_grant"   {:assertion (jwt/sign {:email email} "not-the-secret")}]
                ["an algorithm not HS256" "invalid_grant"   {:assertion (jwt/sign {:email email}
                                                                                  sso.test-setup/default-jwt-secret
                                                                                  {:alg :hs512})}]
-               ["a stale iat"            "invalid_grant"   {:assertion (assertion {:email email
-                                                                                   :iat   (- (buddy-util/now) 300)})}]
-               ["an expired exp"         "invalid_grant"   {:assertion (assertion {:email email
-                                                                                   :exp   (- (buddy-util/now) 60)})}]
-               ["no email claim"         "invalid_grant"   {:assertion (assertion {:first_name "Jay"})}]
+               ["a stale iat"            "invalid_grant"   {:assertion (jwt-assertion {:email email
+                                                                                       :iat   (- (buddy-util/now) 300)})}]
+               ["an expired exp"         "invalid_grant"   {:assertion (jwt-assertion {:email email
+                                                                                       :exp   (- (buddy-util/now) 60)})}]
+               ["no email claim"         "invalid_grant"   {:assertion (jwt-assertion {:first_name "Jay"})}]
                ["mb:full"                "invalid_scope"   {:assertion signed, :scope "mb:full"}]
                ["an unknown scope"       "invalid_scope"   {:assertion signed, :scope "agent:query:run agent:all"}]
                ["an empty scope"         "invalid_scope"   {:assertion signed, :scope ""}]
@@ -211,7 +188,7 @@
                ["a malformed resource"   "invalid_target"  {:assertion signed, :resource "not a uri"}]]]
         (testing description
           (is (=? {:error error, :error_description string?}
-                  (:body (token-response 400 params))))))
+                  (:body (jwt-bearer-grant 400 params))))))
       (testing "refused requests don't provision the user or issue a token"
         (is (not (t2/exists? :model/User :email email)))
         (is (not (t2/exists? :model/OAuthAccessToken :client_id "metabase-jwt-bearer")))))))
@@ -227,24 +204,24 @@
                ["an iat in the future" {:iat (+ now 120), :exp (+ now 180)} "The JWT has an iat claim in the future."]]]
         (testing (str "an assertion with " description " is refused without provisioning anyone")
           (is (= {:error "invalid_grant", :error_description error-description}
-                 (:body (token-response 400 {:assertion (sign claims)}))))
+                 (:body (jwt-bearer-grant 400 {:assertion (sign claims)}))))
           (is (not (t2/exists? :model/User :email email)))))
       (testing "an iat less than a minute ahead of Metabase's clock is accepted"
         (is (=? {:access_token string?}
-                (:body (token-response 200 {:assertion (sign {:iat (+ now 30), :exp (+ now 90)})}))))))))
+                (:body (jwt-bearer-grant 200 {:assertion (sign {:iat (+ now 30), :exp (+ now 90)})}))))))))
 
 (deftest exchange-refusal-reason-test
   (testing "a refused login tells the caller why in `error_description`"
     (with-jwt-bearer-setup!
       (is (=? {:error "invalid_grant", :error_description "This login is only for personal accounts."}
-              (:body (token-response 400 {:assertion (assertion {:email (t2/select-one-fn :email :model/User
-                                                                                          :id config/internal-mb-user-id)})})))))))
+              (:body (jwt-bearer-grant 400 {:assertion (jwt-assertion {:email (t2/select-one-fn :email :model/User
+                                                                                                :id config/internal-mb-user-id)})})))))))
 
 (deftest exchange-refusal-withheld-reason-test
   (with-jwt-bearer-setup!
     (let [email   "jwt-bearer-withheld@metabase.com"
           refusal (fn [claims]
-                    (:body (token-response 400 {:assertion (assertion (assoc claims :email email))})))]
+                    (:body (jwt-bearer-grant 400 {:assertion (jwt-assertion (assoc claims :email email))})))]
       (testing "a JWT that fails verification gets a fixed description instead of the verifier's message"
         (is (= {:error "invalid_grant", :error_description "The JWT could not be verified."}
                (refusal {:exp (- (buddy-util/now) 60)}))))
@@ -263,7 +240,7 @@
     (let [email   "jwt-bearer-unsupported@metabase.com"
           refused (fn []
                     (is (=? {:error "unsupported_grant_type"}
-                            (:body (token-response 400 {:assertion (assertion {:email email})}))))
+                            (:body (jwt-bearer-grant 400 {:assertion (jwt-assertion {:email email})}))))
                     (is (not (t2/exists? :model/User :email email)))
                     (is (not (t2/exists? :model/OAuthAccessToken :client_id "metabase-jwt-bearer")))
                     (is (not (t2/exists? :model/AuditLog :topic "mcp-jwt-token-issued")))
@@ -289,32 +266,32 @@
             (testing "a user whose groups don't allow MCP is refused, and gets an account but no token or audit row"
               (is (= {:error             "unsupported_grant_type"
                       :error_description "MCP access is not enabled for this user's groups."}
-                     (:body (token-response 400 {:assertion (assertion {:email email})}))))
+                     (:body (jwt-bearer-grant 400 {:assertion (jwt-assertion {:email email})}))))
               (let [user-id (t2/select-one-pk :model/User :email email)]
                 (is (some? user-id))
                 (is (not (t2/exists? :model/OAuthAccessToken :user_id user-id)))
                 (is (not (t2/exists? :model/AuditLog :topic "mcp-jwt-token-issued" :user_id user-id)))))
             (testing "once the JWT syncs the user into a group that allows MCP, they get a token that MCP accepts"
-              (let [{:keys [access_token]} (:body (token-response 200 {:assertion (assertion {:email  email
-                                                                                              :groups ["agents"]})}))]
+              (let [{:keys [access_token]} (:body (jwt-bearer-grant 200 {:assertion (jwt-assertion {:email  email
+                                                                                                    :groups ["agents"]})}))]
                 (is (some? (mcp-session access_token)))))))))))
 
 (deftest exchange-refusal-throttling-test
   (testing "a verified JWT's refusals don't count toward the token limits, unlike an unverified JWT's"
     (with-jwt-bearer-setup!
       (mcp.tu/with-group-level-mode
-        (let [verified   [["unsupported_grant_type" #(assertion {:email "jwt-bearer-no-mcp@metabase.com"})]
-                          ["invalid_grant"          #(assertion {:first_name "Jay"})]]
+        (let [verified   [["unsupported_grant_type" #(jwt-assertion {:email "jwt-bearer-no-mcp@metabase.com"})]
+                          ["invalid_grant"          #(jwt-assertion {:first_name "Jay"})]]
               unverified [["invalid_grant" #(jwt/sign {:email "jwt-bearer-forged@metabase.com"} "not-the-secret")]
-                          ["invalid_grant" #(assertion {:email "jwt-bearer-expired@metabase.com"
-                                                        :exp   (- (buddy-util/now) 60)})]]]
+                          ["invalid_grant" #(jwt-assertion {:email "jwt-bearer-expired@metabase.com"
+                                                            :exp   (- (buddy-util/now) 60)})]]]
           (doseq [[client-id limit] [[nil 50] ["jwt-bearer-backend" 10]]]
             (testing (if client-id "with a client ID" "without a client ID")
               (oauth-server.tu/reset-token-throttlers!)
               (letfn [(check []
                         (let [error (fn [status sign]
-                                      (get-in (token-response status (cond-> {:assertion (sign)}
-                                                                       client-id (assoc :client_id client-id)))
+                                      (get-in (jwt-bearer-grant status (cond-> {:assertion (sign)}
+                                                                         client-id (assoc :client_id client-id)))
                                               [:body :error]))]
                           (doseq [[expected sign] (take (inc limit) (cycle verified))]
                             (is (= expected (error 400 sign))))
@@ -338,7 +315,7 @@
       (oauth-server.tu/reset-token-throttlers!)
       (with-redefs [auth-identity/login! (fn [& _] (throw (ex-info "boom" {})))]
         (is (= "invalid_grant"
-               (get-in (token-response 400 {:assertion (assertion {:email "jwt-bearer-boom@metabase.com"})})
+               (get-in (jwt-bearer-grant 400 {:assertion (jwt-assertion {:email "jwt-bearer-boom@metabase.com"})})
                        [:body :error])))
         (is (= 1 (count @(:attempts @#'api.oauth/token-ip-throttler))))))))
 
@@ -348,7 +325,7 @@
       (mt/with-temporary-setting-values [jwt-user-provisioning-enabled? false]
         (dotimes [_ (:attempts-threshold @#'api.oauth/token-ip-throttler)]
           (is (= "invalid_grant"
-                 (get-in (token-response 400 {:assertion (assertion {:email "jwt-bearer-unprovisioned@metabase.com"})})
+                 (get-in (jwt-bearer-grant 400 {:assertion (jwt-assertion {:email "jwt-bearer-unprovisioned@metabase.com"})})
                          [:body :error])))))
       (is (=? {:access_token string?} (token! "jwt-bearer-after-refusals@metabase.com"))))))
 

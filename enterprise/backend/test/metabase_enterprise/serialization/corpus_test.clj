@@ -208,9 +208,25 @@
              (serialization/yaml-content entity)
              ids))))
 
+(def ^:private swap-kinds
+  "The kind of an entity of a model whose kinds of entities hold different keys, by model: HTTP actions hold a definition
+  and none of the keys of the other actions."
+  {:model/Action #(= "http_action" (some-> (:type %) name))})
+
+(defn- next-of-kind
+  "Each of `entities`, entities of `model`, paired with the next one of its kind in [[swap-kinds]], the last one with the
+  first."
+  [model entities]
+  (let [kind  (get swap-kinds model (constantly nil))
+        nexts (into {}
+                    (mapcat (fn [is] (map vector is (concat (rest is) (take 1 is)))))
+                    (vals (group-by (comp kind entities) (range (count entities)))))]
+    (map #(nth entities (nexts %)) (range (count entities)))))
+
 (defn- swapped-files
-  "`files` with each entity that holds the values of the next one of its model: an earlier version of the same entities,
-  with other values, other children, and values where there are none. Those that others refer to stay as they are."
+  "`files` with each entity that holds the values of the next one of its model and kind: an earlier version of the same
+  entities, with other values, other children, and values where there are none. Those that others refer to stay as they
+  are."
   [files]
   (letfn [(referenced? [{entity-name :name}]
             (str/ends-with? (str entity-name) "referenced"))
@@ -222,9 +238,10 @@
               (merge (select-keys entity fixed) (apply dissoc (rename-children model other) fixed))))]
     (update-entities files
                      (fn [model entities]
-                       (map (fn [entity other] (if (referenced? entity) entity (swapped model entity other)))
-                            entities
-                            (concat (rest entities) (take 1 entities)))))))
+                       (let [entities (vec entities)]
+                         (map (fn [entity other] (if (referenced? entity) entity (swapped model entity other)))
+                              entities
+                              (next-of-kind model entities)))))))
 
 (deftest import-over-other-files-test
   (let [files (read-files "import_export/input")]

@@ -28,15 +28,16 @@
     (thunk)))
 
 (defn- schema-entries
-  "The entries `schema` declares, across every branch of a `:multi`."
+  "The entries `schema` declares, across every branch of a `:multi`, and in the first schema of an `:and`."
   [schema]
   (let [schema (mc/deref-all (mr/resolve-schema schema))]
-    (if (= :multi (mc/type schema))
-      (mapcat (fn [[_ _ branch]] (mc/entries (mc/deref-all branch))) (mc/children schema))
+    (case (mc/type schema)
+      :multi (mapcat (fn [[_ _ branch]] (mc/entries (mc/deref-all branch))) (mc/children schema))
+      :and   (schema-entries (first (mc/children schema)))
       (mc/entries schema))))
 
 (defn- schema-keys
-  "The keys `schema` declares, across every branch of a `:multi`."
+  "The keys `schema` declares, across every branch of a `:multi`, and in the first schema of an `:and`."
   [schema]
   (set (map first (schema-entries schema))))
 

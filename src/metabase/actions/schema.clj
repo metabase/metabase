@@ -3,6 +3,7 @@
    [metabase.actions.types :as actions.types]
    [metabase.lib-be.schema :as lib-be.schema]
    [metabase.lib.schema.actions :as lib.schema.actions]
+   [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.parameter :as lib.schema.parameter]
    [metabase.lib.schema.visualization :as lib.schema.visualization]
@@ -57,13 +58,14 @@
 (def ^:private execute-parameter-values-message
   (deferred-tru "value must map parameter ids to scalar values."))
 
-(def ^:private execute-parameter-value
-  "A parameter value on an execute request. [[::lib.schema.parameter/parameter.value]] would do, but its normalizer
-  turns a collection into `nil` while the request is decoded, and the action would then run with the parameter missing
-  instead of the request being rejected."
-  [:or
-   [:ref ::lib.schema.parameter/parameter.value.scalar]
-   [:sequential [:ref ::lib.schema.parameter/parameter.value.scalar]]])
+;; Any JSON value, as decoding would drop the entry of a value the schema refuses and run the action without it;
+;; `execute-action!` checks the value. The JSON schema says what runs.
+(mr/def ::execute-parameter-value
+  "A parameter value on an execute request: a string, a number, a boolean, null or a list of them."
+  (let [scalar {:anyOf [{:type "string"} {:type "number"} {:type "boolean"} {:type "null"}]}]
+    [:maybe
+     {:json-schema {:anyOf (conj (:anyOf scalar) {:type "array" :items scalar})}}
+     [:ref ::lib.schema.common/open-json]]))
 
 (mr/def ::execute-parameter-values
   "Parameter values for executing an action, keyed by the action's parameter names -- string-keyed, like every map whose
@@ -71,7 +73,7 @@
   (parameter-values-schema
    {:decoded-key-schema :string
     :key-schema         :string
-    :value-schema       execute-parameter-value
+    :value-schema       [:ref ::execute-parameter-value]
     :message            execute-parameter-values-message
     :decode             (fn [m] (cond-> m (map? m) (update-keys name)))}))
 
@@ -79,7 +81,7 @@
   (parameter-values-schema
    {:decoded-key-schema :string
     :key-schema         [:ref ::lib.schema.parameter/id]
-    :value-schema       execute-parameter-value
+    :value-schema       [:ref ::execute-parameter-value]
     :message            execute-parameter-values-message}))
 
 (mr/def ::type
@@ -87,7 +89,8 @@
    {:decode/normalize keyword
     :description      (deferred-tru "Unsupported action type")}
    :implicit
-   :query])
+   :query
+   :http_action])
 
 (mr/def ::implicit-action.kind
   [:enum
@@ -166,6 +169,8 @@
    :can_write              :boolean
    :query                  [:sequential {:default []} [:ref ::external-query-action]]
    :implicit               [:sequential {:default []} [:ref ::external-implicit-action]]
+   ;; an HTTP action's definition, which the write functions check with the data apps feature
+   :http_action            ::lib.schema.common/open-json.object
    :serdes/meta            ::models.schema/external-meta})
 
 (def ^:private request-properties
@@ -179,7 +184,7 @@
    {:required         [:id]
     :optional         [:model_id :collection_id :description :parameters :parameter_mappings :visualization_settings
                        :public_uuid :public_uuid_prefix :made_public_by_id :creator_id :entity_id :database_id
-                       :legacy_query :table_id :creator :collection :model]
+                       :legacy_query :table_id :creator :collection :model :http_action]
     :optional-not-nil [:name :type :archived :archived_directly :created_at :updated_at :dataset_query :kind
                        :can_write]}))
 
@@ -191,7 +196,7 @@
    {:required         [:id]
     :optional         [:model_id :collection_id :description :parameters :parameter_mappings :visualization_settings
                        :public_uuid :public_uuid_prefix :made_public_by_id :creator_id :entity_id :database_id
-                       :legacy_query :table_id]
+                       :legacy_query :table_id :http_action]
     :optional-not-nil [:name :type :archived :archived_directly :created_at :updated_at :dataset_query :kind]}))
 
 (mr/def ::action.create
@@ -201,7 +206,7 @@
    {:required         [:name :type]
     :optional         [:model_id :collection_id :description :parameters :parameter_mappings :visualization_settings
                        :public_uuid :public_uuid_prefix :made_public_by_id :creator_id :entity_id :database_id
-                       :legacy_query :table_id]
+                       :legacy_query :table_id :http_action]
     :optional-not-nil [:archived :archived_directly :created_at :updated_at :dataset_query :kind]}))
 
 (mr/def ::action.executable
@@ -210,7 +215,8 @@
 
 (mr/def ::action.create-request
   "Schema for the REST API body that creates an Action, without the columns the server populates."
-  (let [optional [:model_id :collection_id :description :parameters :parameter_mappings :visualization_settings :table_id]]
+  (let [optional [:model_id :collection_id :description :parameters :parameter_mappings :visualization_settings :table_id
+                  :http_action]]
     [:multi {:dispatch #(= :query (keyword (:type %)))}
      [true  (mu/map-of request-properties {:required         [:name :type :dataset_query]
                                            :optional         optional
@@ -228,7 +234,7 @@
   (mu/map-of
    request-properties
    {:optional         [:model_id :collection_id :description :parameters :parameter_mappings :visualization_settings
-                       :table_id]
+                       :table_id :http_action]
     :optional-not-nil [:id :name :type :archived :archived_directly :dataset_query :kind]}))
 
 (mr/def ::query-action
@@ -292,13 +298,19 @@
    [:effects          {:optional true} [:maybe [:sequential [:tuple qualified-keyword? ::execution.row-diff]]]]])
 
 (mr/def ::external-action
-  "An Action as serialization writes it, with portable references in place of ids."
+  "An Action as serialization writes it, with portable references in place of ids. An HTTP action holds its definition
+  in place of `query` and `implicit` entries, and none of the columns of the actions that run on a model."
   [:schema {:registry lib-be.schema/external-registry}
-   (mu/map-of
-    properties
-    {:required [:name :type :archived :archived_directly :entity_id :query :implicit]
-     :optional [:model_id :collection_id :description :parameters :parameter_mappings :visualization_settings
-                :public_uuid :made_public_by_id :creator_id :serdes/meta]})])
+   [:multi {:dispatch #(if (= :http_action (some-> (:type %) keyword)) :http_action :details)}
+    [:http_action (mu/map-of
+                   properties
+                   {:required [:name :type :archived :archived_directly :entity_id :http_action]
+                    :optional [:collection_id :description :creator_id :serdes/meta]})]
+    [:details (mu/map-of
+               properties
+               {:required [:name :type :archived :archived_directly :entity_id :query :implicit]
+                :optional [:model_id :collection_id :description :parameters :parameter_mappings :visualization_settings
+                           :public_uuid :made_public_by_id :creator_id :serdes/meta]})]]])
 
 (mr/def ::external-query-action
   "A QueryAction as serialization writes it, with portable references in place of ids."
