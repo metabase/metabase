@@ -29,7 +29,7 @@ export function TestSuiteRunsPage() {
     isLoading: isLoadingRuns,
     error: runsError,
   } = useListTestSuiteRunsQuery(
-    suite != null
+    suite !== undefined
       ? { id: suite.id, offset: page * PAGE_SIZE, limit: PAGE_SIZE }
       : skipToken,
   );

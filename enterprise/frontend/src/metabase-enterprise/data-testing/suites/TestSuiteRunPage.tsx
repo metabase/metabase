@@ -7,7 +7,7 @@ import { usePageTitle } from "metabase/hooks/use-page-title";
 import { useParams } from "metabase/router";
 import { Box, Card, Center, Flex, Stack, Text, Title } from "metabase/ui";
 import { useGetTestSuiteRunQuery } from "metabase-enterprise/api";
-import type { TestSuiteRun } from "metabase-types/api";
+import type { TestSuite, TestSuiteRun } from "metabase-types/api";
 
 import { DataTestRunInfo } from "../components/DataTestRunInfo";
 
@@ -25,7 +25,7 @@ export function TestSuiteRunPage() {
     isLoading: isLoadingRun,
     error: runError,
   } = useGetTestSuiteRunQuery(
-    suite != null ? { id: suite.id, runId: Number(runId) } : skipToken,
+    suite !== undefined ? { id: suite.id, runId: Number(runId) } : skipToken,
   );
   usePageTitle(suite?.name ?? t`Test suite`);
 
@@ -59,7 +59,7 @@ export function TestSuiteRunPage() {
           {run.members != null ? (
             <Card withBorder p={0} shadow="none">
               <SuiteMemberTable
-                rows={getRunMemberRows(run)}
+                rows={getRunMemberRows(run, suite)}
                 catalog={catalog}
                 resultLabel={t`Result`}
                 emptyMessage={t`This run had no tests`}
@@ -77,14 +77,29 @@ export function TestSuiteRunPage() {
   );
 }
 
-function getRunMemberRows(run: TestSuiteRun): SuiteMemberRow[] {
-  return (run.members ?? []).map((outcome) => ({
-    id: getSuiteTestKey(outcome.test_type, outcome.test_entity_id),
-    testType: outcome.test_type,
-    testEntityId: outcome.test_entity_id,
-    memberStatus: outcome.status === "forbidden" ? "unreadable" : "missing",
-    outcome,
-  }));
+function getRunMemberRows(
+  run: TestSuiteRun,
+  suite: TestSuite,
+): SuiteMemberRow[] {
+  const suiteMemberStatuses = new Map(
+    suite.members.map((member) => [
+      getSuiteTestKey(member.test_type, member.test_entity_id),
+      member.status,
+    ]),
+  );
+  return (run.members ?? []).map((outcome) => {
+    const key = getSuiteTestKey(outcome.test_type, outcome.test_entity_id);
+    return {
+      id: key,
+      testType: outcome.test_type,
+      testEntityId: outcome.test_entity_id,
+      memberStatus:
+        outcome.status === "forbidden"
+          ? "unreadable"
+          : (suiteMemberStatuses.get(key) ?? "missing"),
+      outcome,
+    };
+  });
 }
 
 function getMissingMembersMessage(run: TestSuiteRun) {
@@ -94,6 +109,6 @@ function getMissingMembersMessage(run: TestSuiteRun) {
     case "timeout":
       return t`This run timed out before its tests finished, so it has no results.`;
     default:
-      return t`This run stopped before its tests ran, so it has no results.`;
+      return t`This run ended with an error before it recorded its results.`;
   }
 }

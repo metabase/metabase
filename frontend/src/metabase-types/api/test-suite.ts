@@ -1,6 +1,7 @@
 import type {
   DataTestId,
   DataTestRunId,
+  DataTestRunStatus,
   DataTestRunUser,
 } from "./data-test-run";
 import type { PaginationRequest, PaginationResponse } from "./pagination";
@@ -64,12 +65,7 @@ export type TestSuiteRunMember = TestSuiteRunStoredMember & {
   name?: string;
 };
 
-export type TestSuiteRunStatus =
-  | "started"
-  | "passed"
-  | "failed"
-  | "error"
-  | "timeout";
+export type TestSuiteRunStatus = DataTestRunStatus;
 
 export type TestSuiteRun = {
   id: TestSuiteRunId;

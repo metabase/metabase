@@ -14,6 +14,7 @@ import {
   listTag,
   provideTestSuiteListTags,
   provideTestSuiteTags,
+  tag,
 } from "./tags";
 
 export const testSuiteApi = EnterpriseApi.injectEndpoints({
@@ -41,11 +42,11 @@ export const testSuiteApi = EnterpriseApi.injectEndpoints({
         listTag("test-suite"),
         idTag("test-suite", id),
         idTag("test-suite-run", id),
-        listTag("transform-test"),
-        listTag("card-test"),
-        listTag("segment-test"),
-        listTag("action-test"),
-        listTag("measure-test"),
+        tag("transform-test"),
+        tag("card-test"),
+        tag("segment-test"),
+        tag("action-test"),
+        tag("measure-test"),
         listTag("data-test-run"),
       ],
     }),

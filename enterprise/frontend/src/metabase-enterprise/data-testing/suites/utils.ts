@@ -78,17 +78,17 @@ export function formatPassedCount(
 
 export function getSuiteRunErrorMessage(error: unknown) {
   if (isNetworkError(error)) {
-    return t`The suite didn't run because the server couldn't be reached. Check that it's running, then try again.`;
+    return t`The suite run failed because the server couldn't be reached. Check that the server is running, and look at the suite's runs before you try again.`;
   }
   const serverMessage =
     isObject(error) && isObject(error.data)
       ? findErrorMessage(error.data)
       : undefined;
   if (serverMessage != null) {
-    return t`The suite didn't run: ${serverMessage}`;
+    return t`The suite run failed: ${serverMessage}`;
   }
   const status = getErrorStatus(error);
   return status != null
-    ? t`The suite didn't run because the server returned an error (${status}). Try again.`
-    : t`The suite didn't run. Try again.`;
+    ? t`The suite run failed with a server error (${status}). Check the suite's runs before you try again.`
+    : t`The suite run failed. Check the suite's runs before you try again.`;
 }

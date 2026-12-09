@@ -135,7 +135,7 @@ describe("TestSuiteListPage", () => {
     expect(await screen.findByText("Suite page")).toBeInTheDocument();
   });
 
-  it("explains how to create a suite when there are none", async () => {
+  it("says when there are no suites", async () => {
     setup({ suites: [] });
 
     expect(await screen.findByText("No test suites yet")).toBeInTheDocument();
