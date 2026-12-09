@@ -559,12 +559,18 @@
              (drawn-text! "السعر 100 دولار")))
       (is (= (str (v "؟") (v "حالك") " " (v "كيف") " " (v "،") (v "مرحبا"))
              (drawn-text! "مرحبا، كيف حالك؟"))))
-    (testing "Arabic inside a left-to-right paragraph: the Arabic run and its number are reversed as one run"
+    (testing "Arabic inside a left-to-right paragraph: the Arabic words and the number after them read right to left as one run; the digits keep their order"
       (is (= (str "Metabase 2026 " (v "بكم") " " (v "مرحبا") ".")
              (drawn-text! "Metabase مرحبا بكم 2026."))))
     (testing "a right-to-left word whose style changes mid-word draws its pieces right to left"
+      ;; each piece is shaped alone, so the letters do not join across the style change
       (is (= (str (v "با") (v "مرح"))
-             (drawn-text! "**مرح**با"))))))
+             (drawn-text! "**مرح**با"))))
+    (testing "Arabic under a left-to-right override is drawn joined, in its logical order"
+      ;; U+202D LEFT-TO-RIGHT OVERRIDE ... U+202C POP DIRECTIONAL FORMATTING
+      (let [shaped #(#'font/shape-arabic %)]
+        (is (= (str "abc \u202D" (shaped "مرحبا") " " (shaped "بكم") "\u202C def")
+               (drawn-text! "abc \u202Dمرحبا بكم\u202C def")))))))
 
 (deftest ^:parallel effective-display-test
   (testing "a non-visualizer card uses its own display"

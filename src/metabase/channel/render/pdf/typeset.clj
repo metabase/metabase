@@ -4,7 +4,7 @@
   heights) that `metabase.channel.render.pdf` then draws.
 
   The pipeline is runs -> words ([[runs->words]]) -> measured items ([[->measured-item]]) -> wrapped lines
-  ([[words->lines]], via the greedy [[pack-units->lines]]), with RTL word reordering ([[reorder-bidi-items]]) and
+  ([[words->lines]], via the greedy [[pack-units->lines]]), with bidi reordering ([[reorder-bidi-items]]) and
   block/line height measurement ([[block-height]], [[fit-scale]])."
   (:require
    [clojure.string :as str]

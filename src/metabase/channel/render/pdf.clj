@@ -212,8 +212,8 @@
 
 (defn- draw-md-line!
   "Draw one wrapped markdown line within the box `[x, x+content-w]`, flushed per `align`
-  (`:left` / `:center` / `:right`). The `items` (words) are reordered to their left-to-right *visual* order on the
-  page via [[typeset/reorder-bidi-items]]."
+  (`:left` / `:center` / `:right`). The `items` are split into bidi level runs and put in their left-to-right
+  *visual* order on the page by [[typeset/reorder-bidi-items]]."
   [^PDPageContentStream cs x content-w align baseline items]
   (reduce #(draw-md-item! cs %1 baseline %2)
           ;; Starting `x` is the box left plus the slack (box width minus line width) apportioned by `align`.
