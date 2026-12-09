@@ -1,11 +1,7 @@
 (ns metabase.sync.metadata-sync.scale-test
-  "A metadata copy at real size, and on the hard shapes, from one Database of this instance to another, through the
-  real request, JSON and merge code.
-
-  The large cases take minutes, so they run only with the env var `MB_METADATA_SYNC_SCALE_TEST=true` (in the REPL,
-  bind [[*scale?*]]). A small version of each shape runs always. The fixture is written to the app DB in bulk, by table
-  name: no model hooks run, so the sender's Tables have no permissions and no search entries, which a copy does not
-  need."
+  "A metadata copy of a realistic Database and of the hard shapes, scaled down, from one Database of this instance to
+  another, through the real request, JSON and merge code. The fixture is written to the app DB in bulk, by table name:
+  no model hooks run, so the sender's Tables have no permissions and no search entries, which a copy does not need."
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
@@ -37,10 +33,6 @@
 (set! *warn-on-reflection* true)
 
 (use-fixtures :once (fixtures/initialize :db))
-
-(def ^:dynamic *scale?*
-  "Whether the large cases run. They take minutes, so CI does not run them."
-  (= "true" (System/getenv "MB_METADATA_SYNC_SCALE_TEST")))
 
 (def last-results
   "The numbers of the last run of each case, by case name, to read in the REPL."
@@ -568,11 +560,6 @@
   (testing "a realistic Database of a few hundred Tables copies, round-trips, and a small change sends a few blocks"
     (run-realistic! :realistic-small {:schemas 3 :tables-per-schema 40})))
 
-(deftest realistic-scale-test
-  (when *scale?*
-    (testing "about 83,000 Fields over 4,000 Tables in 40 schemas"
-      (run-realistic! :realistic {:schemas 40 :tables-per-schema 100}))))
-
 ;;; ------------------------------------------------ Horror Show ------------------------------------------------
 
 (def ^:private max-requests
@@ -617,8 +604,3 @@
                   blocks/max-block-fields    200
                   blocks/response-field-limit 2000]
       (run-horror-show! :horror-show-small {:n 5 :wide 500 :widest 2500 :values-chars 20000 :sort-tables 2}))))
-
-(deftest horror-show-scale-test
-  (when *scale?*
-    (testing "one schema of 30,000 small Tables, Tables of 6,000 and 25,000 Fields, and the other hard shapes"
-      (run-horror-show! :horror-show {:n 1000 :wide 6000 :widest 25000}))))

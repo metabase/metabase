@@ -13,7 +13,7 @@
 databaseChangeLog:
   - changeSet:
       id: y7cb1u
-      author: Nathan Voxland
+      author: nvoxland
       comment: Add metadata_sync_hash_cache
       changes:
         - createTable:
@@ -76,7 +76,7 @@ databaseChangeLog:
 
   - changeSet:
       id: pxrfqd
-      author: Nathan Voxland
+      author: nvoxland
       comment: Add metadata_sync_merged_hash
       changes:
         - createTable:
