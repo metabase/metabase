@@ -2,17 +2,17 @@
 id: troubleshoot-email
 title: Emails of alerts and subscriptions do not arrive
 description: The test email fails, emails never arrive, or dashboard subscriptions or alerts stopped arriving by email, for everyone or for some recipients.
-tools: [notification_channels, notification_sends, alerts_and_subscriptions]
+tools: [notification_channels, notification_task_history, alerts_and_subscriptions]
 priority: 50
 ---
 Ask one question at a time, and skip any the admin has already answered.
 
 Check first:
-- Call `notification_channels`. If it says that no SMTP host is set, that is the cause: Metabase sends no email, and no email failure shows in `notification_sends`. Tell the admin, and stop looking for other causes.
+- Call `notification_channels`. If it says that no SMTP host is set, that is the cause: Metabase sends no email, and writes no task history row for it. Tell the admin, and stop looking for other causes.
 - Call `read_logs` with the namespace `metabase.channel.email` and level `warn`. When the SMTP settings were saved and the connection failed, it has "Problem connecting to mail server" with the reason.
-- Call `notification_sends`. Look at the `email` lines of the alert or subscription that the admin means, and at failed email sends of the others. If you cannot tell which one they mean, list the ones it shows with email, and ask.
+- Call `notification_task_history` with status `failed` for the last days, and with the `notification_id` of the alert or subscription that the admin means. Look at the rows with channel type `channel/email`. If you cannot tell which one they mean, list the alerts and subscriptions of the failed email rows, and ask.
 - A successful email send only means that the SMTP server accepted the email. It does not show that it reached the inbox.
-- If the alert or subscription is not in `notification_sends`, or when you need its recipients, call `alerts_and_subscriptions` with its name. An alert that sends only when its question has results sends nothing when there are none.
+- If the alert or subscription has no rows, or when you need its recipients, call `alerts_and_subscriptions` with its name. An alert that sends only when its question has results sends nothing when there are none.
 - Do not ask whether this is Metabase Cloud or self-hosted: `instance_status` gives the hosting.
 
 Unless they asked for the list, ask these first, in this order, skipping any a check already answered:
@@ -27,7 +27,7 @@ No SMTP host
 Test email fails, or email sends fail
 - The SMTP host, port, security or credentials are wrong. When SMTP settings are saved and the connection fails, the server logs have "Problem connecting to mail server" with the reason, and up to four "Error testing SMTP connection" lines, because Metabase tries each security option. The first of those lines is for the settings that they entered. `read_logs` with the namespace `metabase.channel.email` gives these lines.
 - Self-hosted: a firewall blocks outgoing mail from the Metabase server to the SMTP port.
-- The SMTP server refuses the sender address or limits how many emails it accepts. The error of the failed send in `notification_sends` says so.
+- The SMTP server refuses the sender address or limits how many emails it accepts. The error of the failed send in `notification_task_history` says so.
 
 Test email works, but emails don't arrive
 - The SMTP server accepts the email, but it is filtered as spam or rejected later. Ask them to check the spam folder and the logs of the mail server.
@@ -36,7 +36,7 @@ It is turned off, archived or deleted
 - `alerts_and_subscriptions` shows it. Its output says when Metabase turns off, archives or deletes one by itself, and whom it emails about it, so ask whether someone got such an email.
 
 Only one alert or subscription, or only some recipients
-- Its sends fail. `notification_sends` gives the error of its newest failed send.
+- Its sends fail. `notification_task_history` with its `notification_id` gives the error of each failed send.
 - The recipient is not on the list of the alert or subscription, their address has a typo, or their user account is deactivated. `alerts_and_subscriptions` lists the email addresses of each channel, and the deactivated users of an alert.
 
 Docs pages for this problem:
