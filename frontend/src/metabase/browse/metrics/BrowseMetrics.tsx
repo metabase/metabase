@@ -14,10 +14,6 @@ import { trackMetricCreateStarted } from "metabase/common/data-studio/analytics"
 import { useDocsUrl } from "metabase/common/hooks";
 import { getIsContentVerificationEnabled } from "metabase/common/moderation/selectors";
 import { canUserCreateQueries } from "metabase/current-user";
-import {
-  type MetricFilterSettings,
-  PLUGIN_CONTENT_VERIFICATION,
-} from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import {
   ActionIcon,
@@ -36,10 +32,11 @@ import { isWithinIframe } from "metabase/utils/iframe";
 
 import S from "../components/BrowseContainer.module.css";
 
+import { MetricFilterControls } from "./MetricFilterControls";
 import { MetricsTable } from "./MetricsTable";
 import { trackNewMetricInitiated } from "./analytics";
 import { getDefaultMetricFilters } from "./selectors";
-import type { MetricResult } from "./types";
+import type { MetricFilterSettings, MetricResult } from "./types";
 import { useFetchMetrics } from "./use-fetch-metrics";
 
 export function BrowseMetrics() {
@@ -110,7 +107,7 @@ export function BrowseMetrics() {
                 </Tooltip>
               )}
               {hasVerifiedMetrics && (
-                <PLUGIN_CONTENT_VERIFICATION.MetricFilterControls
+                <MetricFilterControls
                   metricFilters={metricFilters}
                   setMetricFilters={setMetricFilters}
                 />

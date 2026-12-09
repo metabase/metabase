@@ -12,24 +12,6 @@ import type {
 
 import { definePluginSlot } from "../slot";
 
-export type ModelFilterSettings = {
-  verified?: boolean;
-};
-
-export type ModelFilterControlsProps = {
-  modelFilters: ModelFilterSettings;
-  setModelFilters: (settings: ModelFilterSettings) => void;
-};
-
-export type MetricFilterSettings = {
-  verified?: boolean;
-};
-
-export type MetricFilterControlsProps = {
-  metricFilters: MetricFilterSettings;
-  setMetricFilters: (settings: MetricFilterSettings) => void;
-};
-
 export type EntityModerationIconProps = {
   moderationReviews?: ModerationReview[];
 };
@@ -58,8 +40,6 @@ type PluginContentVerification = {
   ModerationReviewTextForDashboard: ComponentType<ModerationReviewTextForDashboardProps>;
   ModerationStatusIcon: ComponentType<ModerationStatusIconProps>;
   MetabotVerifiedContentConfigurationPane: ComponentType<MetabotVerifiedContentConfigurationPaneProps>;
-  ModelFilterControls: ComponentType<ModelFilterControlsProps>;
-  MetricFilterControls: ComponentType<MetricFilterControlsProps>;
   useCardMenuItems: (card: Card, reload?: () => void) => ReactElement[];
   useDashboardMenuItems: (
     dashboard: Dashboard,
@@ -74,8 +54,6 @@ const getDefaultPluginContentVerification = (): PluginContentVerification => ({
   ModerationReviewTextForDashboard: PluginPlaceholder,
   ModerationStatusIcon: PluginPlaceholder,
   MetabotVerifiedContentConfigurationPane: PluginPlaceholder,
-  ModelFilterControls: PluginPlaceholder,
-  MetricFilterControls: PluginPlaceholder,
   useCardMenuItems: () => [],
   useDashboardMenuItems: () => [],
 });

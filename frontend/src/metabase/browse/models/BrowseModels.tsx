@@ -14,10 +14,6 @@ import {
   canUserCreateNativeQueries,
   canUserCreateQueries,
 } from "metabase/current-user";
-import {
-  type ModelFilterSettings,
-  PLUGIN_CONTENT_VERIFICATION,
-} from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import {
   ActionIcon,
@@ -37,11 +33,12 @@ import S from "../components/BrowseContainer.module.css";
 
 import { ModelsVideo } from "./EmptyStates";
 import { ModelExplanationBanner } from "./ModelExplanationBanner";
+import { ModelFilterControls } from "./ModelFilterControls";
 import { ModelsTable } from "./ModelsTable";
 import { RecentModels } from "./RecentModels";
 import { trackNewModelInitiated } from "./analytics";
 import { getDefaultModelFilters } from "./selectors";
-import type { ModelResult } from "./types";
+import type { ModelFilterSettings, ModelResult } from "./types";
 import { useFetchModels } from "./use-fetch-models";
 import { getMaxRecentModelCount, isRecentModel } from "./utils";
 
@@ -106,7 +103,7 @@ export const BrowseModels = () => {
                 </Tooltip>
               )}
               {hasVerifiedModels && (
-                <PLUGIN_CONTENT_VERIFICATION.ModelFilterControls
+                <ModelFilterControls
                   modelFilters={modelFilters}
                   setModelFilters={setModelFilters}
                 />
