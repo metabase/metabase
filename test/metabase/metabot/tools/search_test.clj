@@ -855,6 +855,28 @@
                       (:id official-metric) {:in_library false, :curated true, :official true}}
                      flags-by-id)))))))))
 
+(deftest search-tool-document-library-membership-test
+  (mt/with-test-user :crowberto
+    (mt/with-premium-features #{:library}
+      (search.tu/with-appdb-search-if-available-without-fallback
+        (mt/with-temp [:model/Collection {library-id :id} {:type collection/library-dashboards-collection-type}
+                       :model/Collection {plain-id :id}   {}
+                       :model/Document {library-doc-id :id} {:name          "MembershipScope Birch"
+                                                             :collection_id library-id
+                                                             :document      "{\"type\":\"doc\"}"
+                                                             :creator_id    (mt/user->id :crowberto)}
+                       :model/Document {plain-doc-id :id} {:name          "MembershipScope Alder"
+                                                           :collection_id plain-id
+                                                           :document      "{\"type\":\"doc\"}"
+                                                           :creator_id    (mt/user->id :crowberto)}]
+          (search-core/reindex! {:async? false, :in-place? true})
+          (let [result (invoke-search [#'search/search-tool] {:keyword_queries ["MembershipScope"]
+                                                              :entity_types    ["document"]})]
+            (is (= {library-doc-id {:in_library true,  :curated true}
+                    plain-doc-id   {:in_library false, :curated false}}
+                   (u/for-map [hit (get-in result [:structured-output :data])]
+                     [(:id hit) (select-keys hit [:in_library :curated])])))))))))
+
 (deftest ^:parallel postprocess-search-result-test-2
   (testing "model (dataset) result postprocessing"
     (let [result {:model "dataset"
