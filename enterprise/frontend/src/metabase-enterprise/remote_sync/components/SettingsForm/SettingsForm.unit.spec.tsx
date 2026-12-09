@@ -961,17 +961,17 @@ describe("SettingsForm", () => {
     ).not.toBeInTheDocument();
   });
 
-  describe("file-system mode", () => {
-    const FILE_SYSTEM_OPTS: SetupOpts = {
+  describe("folder mode", () => {
+    const FOLDER_OPTS: SetupOpts = {
       isEnabled: true,
-      mode: "file-system",
+      mode: "folder",
       url: FOLDER_URL,
       branch: null,
       syncType: "read-only",
     };
 
     it("shows the folder URL without the token or the sync type", async () => {
-      setup(FILE_SYSTEM_OPTS);
+      setup(FOLDER_OPTS);
 
       const urlInput = await screen.findByLabelText("Folder URL");
       expect(urlInput).toHaveValue(FOLDER_URL);
@@ -987,7 +987,7 @@ describe("SettingsForm", () => {
 
     it("skips official collections", async () => {
       setup({
-        ...FILE_SYSTEM_OPTS,
+        ...FOLDER_OPTS,
         hasOfficialCollectionsFeature: true,
         officialCollections: [
           createMockCollection({
@@ -1006,7 +1006,7 @@ describe("SettingsForm", () => {
     });
 
     it("offers automatic and manual pulls among advanced settings", async () => {
-      setup(FILE_SYSTEM_OPTS);
+      setup(FOLDER_OPTS);
 
       await userEvent.click(
         await screen.findByRole("button", { name: "Advanced" }),
@@ -1030,7 +1030,7 @@ describe("SettingsForm", () => {
     });
 
     it("offers no manual pull until a folder is set up", async () => {
-      setup({ ...FILE_SYSTEM_OPTS, isEnabled: false });
+      setup({ ...FOLDER_OPTS, isEnabled: false });
 
       await userEvent.click(
         await screen.findByRole("button", { name: "Advanced" }),
@@ -1047,7 +1047,7 @@ describe("SettingsForm", () => {
     });
 
     it("sets up git integration of a folder", async () => {
-      const { onSaved } = setup({ ...FILE_SYSTEM_OPTS, isEnabled: false });
+      const { onSaved } = setup({ ...FOLDER_OPTS, isEnabled: false });
 
       await userEvent.type(
         await screen.findByLabelText("Folder URL"),
@@ -1064,7 +1064,7 @@ describe("SettingsForm", () => {
     });
 
     it("describes automatic pulls of the folder", async () => {
-      setup(FILE_SYSTEM_OPTS);
+      setup(FOLDER_OPTS);
 
       expect(
         await screen.findByText(
@@ -1084,7 +1084,7 @@ describe("SettingsForm", () => {
     });
 
     it("describes folder when branch is saved", async () => {
-      setup({ ...FILE_SYSTEM_OPTS, branch: STAGING_FOLDER_URL });
+      setup({ ...FOLDER_OPTS, branch: STAGING_FOLDER_URL });
 
       expect(
         await screen.findByText(
@@ -1094,7 +1094,7 @@ describe("SettingsForm", () => {
     });
 
     it("saves only the folder URL and automatic pulls", async () => {
-      const { onSaved } = setup(FILE_SYSTEM_OPTS);
+      const { onSaved } = setup(FOLDER_OPTS);
 
       await userEvent.click(
         await screen.findByRole("button", { name: "Advanced" }),
@@ -1115,7 +1115,7 @@ describe("SettingsForm", () => {
     });
 
     it("tests folder connection", async () => {
-      setup(FILE_SYSTEM_OPTS);
+      setup(FOLDER_OPTS);
 
       await userEvent.click(
         await screen.findByRole("button", { name: "Test connection" }),
@@ -1137,7 +1137,7 @@ describe("SettingsForm", () => {
     });
 
     it("shows the folder URL, Test connection and automatic pulls in the modal", async () => {
-      setup({ ...FILE_SYSTEM_OPTS, triggeredFrom: "data-studio" });
+      setup({ ...FOLDER_OPTS, triggeredFrom: "data-studio" });
 
       expect(await screen.findByLabelText("Folder URL")).toHaveValue(
         FOLDER_URL,

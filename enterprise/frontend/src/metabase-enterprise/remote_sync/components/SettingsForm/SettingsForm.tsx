@@ -481,7 +481,7 @@ function ConnectionSection({ mode }: ConnectionSectionProps) {
 function getConnectionTitle(mode: GitSyncMode): string {
   return match(mode)
     .with("git", () => t`Connect to a repository`)
-    .with("file-system", () => t`Connect to a folder`)
+    .with("folder", () => t`Connect to a folder`)
     .exhaustive();
 }
 
@@ -613,7 +613,7 @@ function getPullChangesDescription(mode: GitSyncMode): string {
         t`Get the latest content from the branch without waiting for the next automatic pull.`,
     )
     .with(
-      "file-system",
+      "folder",
       () =>
         t`Get the latest content from the folder without waiting for the next automatic pull.`,
     )

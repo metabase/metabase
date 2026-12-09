@@ -65,7 +65,7 @@ function getInitialType(settings: EnterpriseSettings): RemoteSyncType {
     isEnabled: settings["git-sync-enabled"],
   })
     .returnType<RemoteSyncType>()
-    .with({ mode: "file-system" }, () => "read-only")
+    .with({ mode: "folder" }, () => "read-only")
     .with({ isEnabled: true }, () => settings["git-sync-type"] ?? "read-write")
     .otherwise(() => "read-write");
 }
@@ -98,7 +98,7 @@ export function getSettingsRequest(
         ? getCollectionChanges(values, collections, library)
         : null,
     }))
-    .with("file-system", () => ({
+    .with("folder", () => ({
       "git-sync-url": values.url,
       "git-sync-auto-import": values.autoImport,
     }))
@@ -150,7 +150,7 @@ export function getAdvancedDescription(
   })
     .with(
       {
-        mode: "file-system",
+        mode: "folder",
         autoImport: true,
         autoImportRate: P.number,
       },
@@ -162,11 +162,11 @@ export function getAdvancedDescription(
         ),
     )
     .with(
-      { mode: "file-system", autoImport: true },
+      { mode: "folder", autoImport: true },
       () => t`Checks the folder for changes regularly.`,
     )
     .with(
-      { mode: "file-system" },
+      { mode: "folder" },
       () => t`Pulls changes from the folder when you pull them.`,
     )
     .with(

@@ -22,20 +22,20 @@ export function UrlInput({ mode }: UrlInputProps) {
 function getLabel(mode: GitSyncMode): string {
   return match(mode)
     .with("git", () => t`Repository URL`)
-    .with("file-system", () => t`Folder URL`)
+    .with("folder", () => t`Folder URL`)
     .exhaustive();
 }
 
 function getDescription(mode: GitSyncMode): string | undefined {
   return match(mode)
     .with("git", () => undefined)
-    .with("file-system", () => t`The file URL of a folder on the server.`)
+    .with("folder", () => t`The file URL of a folder on the server.`)
     .exhaustive();
 }
 
 function getPlaceholder(mode: GitSyncMode): string {
   return match(mode)
     .with("git", () => "https://git-host.example.com/yourcompany/repo.git")
-    .with("file-system", () => "file:///srv/metabase")
+    .with("folder", () => "file:///srv/metabase")
     .exhaustive();
 }

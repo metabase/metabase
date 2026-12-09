@@ -53,11 +53,6 @@
   [task]
   (api/check-400 task (tru "A sync is already running. Try again when it finishes.")))
 
-(defn- read-only?
-  "Whether this instance only pulls."
-  []
-  (= :read-only (remote-sync.settings/git-sync-type)))
-
 (defn- compare-local-documents
   "Calls `f` with the repository, the documents of the tree of the last sync, none when the repository lacks its
   version, and the documents of the synced content of the app DB, returning what it returns."
@@ -72,17 +67,15 @@
           (f repo (content/tree-documents repo (when (and base-version (known?)) base-version) ours) ours))))))
 
 (defn- dirty?
-  "Whether the synced content of the app DB changed since the last sync; always false on a read-only instance."
+  "Whether the synced content of the app DB changed since the last sync."
   []
-  (and (not (read-only?))
-       (boolean (seq (compare-local-documents (fn [_repo base ours] (sync/changed-keys ours base)))))))
+  (boolean (seq (compare-local-documents (fn [_repo base ours] (sync/changed-keys ours base))))))
 
 (defn- local-changes
-  "The changes to the synced content of the app DB since the last sync, none on a read-only instance."
+  "The changes to the synced content of the app DB since the last sync, all of it when the repository lacks the version
+  of the last sync."
   []
-  (if (read-only?)
-    []
-    (compare-local-documents sync/local-changes)))
+  (compare-local-documents sync/local-changes))
 
 (defn- removed-rows
   "The rows of the app DB the deleted changes among `changes` still find, which remote sync no longer syncs, by the
@@ -150,8 +143,7 @@
 
 (api.macros/defendpoint :post "/import" :- ::remote-sync.schema/import-response
   "Pull the synced content of the branch the request syncs into the worktree the request works in or the main app,
-  discarding its local changes on a read-only instance; elsewhere keeping them when `merge`, discarding them when
-  `force`, and refusing when it has some otherwise."
+  keeping its local changes when `merge`, discarding them when `force`, and refusing when it has some otherwise."
   [_route
    _query
    {:keys [force merge]}
@@ -172,17 +164,17 @@
                                       (fn [report]
                                         (with-open [repo (remote-sync.settings/repository)]
                                           (sync/pull! repo branch (tasks/base-version)
-                                                      {:force? (or force (read-only?)) :report report})))))]
+                                                      {:force? force :report report})))))]
       {:status :success :task_id (:id task)})))
 
 (api.macros/defendpoint :get "/is-dirty" :- ::remote-sync.schema/is-dirty-response
-  "Whether the synced content of this instance changed since the last sync; always false on a read-only instance."
+  "Whether the synced content of this instance changed since the last sync."
   []
   (api/check-superuser)
   {:is_dirty (and (remote-sync.settings/git-sync-enabled) (dirty?))})
 
 (api.macros/defendpoint :get "/dirty" :- ::remote-sync.schema/dirty-response
-  "The synced content of this instance that changed since the last sync; none on a read-only instance."
+  "The synced content of this instance that changed since the last sync."
   []
   (api/check-superuser)
   {:dirty (if (remote-sync.settings/git-sync-enabled)

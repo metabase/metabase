@@ -45,16 +45,13 @@ function getDescription(
       ),
     )
     .with({ mode: "git" }, () => t`Checks the branch for changes regularly.`)
-    .with({ mode: "file-system", rate: P.number }, ({ rate }) =>
+    .with({ mode: "folder", rate: P.number }, ({ rate }) =>
       ngettext(
         msgid`Checks the folder for changes every ${rate} minute.`,
         `Checks the folder for changes every ${rate} minutes.`,
         rate,
       ),
     )
-    .with(
-      { mode: "file-system" },
-      () => t`Checks the folder for changes regularly.`,
-    )
+    .with({ mode: "folder" }, () => t`Checks the folder for changes regularly.`)
     .exhaustive();
 }

@@ -7,7 +7,7 @@
    [metabase-enterprise.remote-sync.dependencies :as remote-sync.dependencies]
    [metabase-enterprise.remote-sync.models.remote-sync-worktree :as remote-sync-worktree]
    [metabase-enterprise.remote-sync.protocol :as protocol]
-   [metabase-enterprise.remote-sync.protocol.file-system :as file-system]
+   [metabase-enterprise.remote-sync.protocol.folder :as folder]
    [metabase-enterprise.remote-sync.protocol.git :as git]
    [metabase.app-db.core :as mdb]
    [metabase.collections.core :as collections]
@@ -33,7 +33,7 @@
   :doc false)
 
 (defsetting git-sync-mode
-  (deferred-tru "Where git integration keeps the synced content. With `git`, the default, it syncs with a git repository. With `file-system`, it never pushes, and pulls from the folder at the file URL in `git-sync-url`, which must exist. Any other value means `git`.")
+  (deferred-tru "Where git integration keeps the synced content. With `git`, the default, it syncs with a git repository. With `folder`, it never pushes, and pulls from the folder at the file URL in `git-sync-url`, which must exist. It pulls the files that git would commit, skipping those that the folder''s `.gitignore` files ignore. Any other value means `git`.")
   :feature :remote-sync
   :type :keyword
   :visibility :admin
@@ -43,11 +43,11 @@
   :setter :none
   :doc "Only this environment variable sets it: the admin settings and the API can't change it."
   :getter (fn []
-            (if (= :file-system (setting/get-value-of-type :keyword :git-sync-mode)) :file-system :git))
+            (if (= :folder (setting/get-value-of-type :keyword :git-sync-mode)) :folder :git))
   :audit :never)
 
 (defsetting git-sync-branch
-  (deferred-tru "The branch of the repository to sync with, such as `main`. The `file-system` mode ignores it.")
+  (deferred-tru "The branch of the repository to sync with, such as `main`. The `folder` mode ignores it.")
   :feature :remote-sync
   :deprecated-name :remote-sync-branch
   :type :string
@@ -70,7 +70,7 @@
   :can-read-from-env? true)
 
 (defsetting git-sync-url
-  (deferred-tru "The URL of the git repository to sync with, such as `https://github.com/acme-inco/metabase.git`. In the `file-system` mode, the file URL of a folder on the server, such as `file:///srv/metabase`.")
+  (deferred-tru "The URL of the git repository to sync with, such as `https://github.com/acme-inco/metabase.git`. In the `folder` mode, the file URL of a folder on the server, such as `file:///srv/metabase`.")
   :feature :remote-sync
   :deprecated-name :remote-sync-url
   :type :string
@@ -80,7 +80,7 @@
   :can-read-from-env? true)
 
 (defsetting git-sync-type
-  (deferred-tru "Whether this instance pushes synced content to the repository (read-write) or only pulls it (read-only). An instance in the `file-system` mode only pulls, whatever this setting says.")
+  (deferred-tru "Whether this instance pushes synced content to the repository (read-write) or only pulls it (read-only). An instance in the `folder` mode only pulls, whatever this setting says.")
   :feature :remote-sync
   :deprecated-name :remote-sync-type
   :type :keyword
@@ -185,7 +185,7 @@
   ^java.io.Closeable [url token]
   (case (git-sync-mode)
     :git         (git/repository url token)
-    :file-system (file-system/repository url)))
+    :folder      (folder/repository url)))
 
 (defn repository
   "The repository of the remote sync settings, which the caller must close."
@@ -213,7 +213,7 @@
 (defn check-repository
   "Throws unless the repository at the `:git-sync-url` of `settings`, the saved one by default, can be reached and, in
   the `git` mode, has their `:git-sync-branch` when they give one. In the `git` mode it is reached with their token; in
-  the `file-system` mode the URL is the file URL of a folder."
+  the `folder` mode the URL is the file URL of a folder."
   [settings]
   (let [url (or (:git-sync-url settings) (setting/get :git-sync-url))]
     (when (str/blank? url)
