@@ -32,15 +32,11 @@ const TreeNodeRoot = React.forwardRef<HTMLLIElement, TreeNodeRootProps>(
     { isSelected, depth, className, style, ...props },
     ref,
   ) {
-    const vars: TreeNodeCssVariables = {
-      "--tree-depth": depth,
-      alignItems: "center",
-    };
+    const vars: TreeNodeCssVariables = { "--tree-depth": depth };
 
     return (
       <Box
         component="li"
-        display="flex"
         ref={ref}
         className={cx(
           S.root,
