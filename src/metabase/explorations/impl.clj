@@ -210,9 +210,9 @@
    annotated with its Field's interestingness, restricted to `:metric-ids` (or all visible when
    nil). Dimension targets are not resolved and `:result_column_name` is not computed.
 
-   A metric that stores no dimensions gets its default ones, computed here and not stored. A metric
-   whose default dimensions cannot be computed (e.g. one created on a model that has no
-   `result_metadata` yet) is logged and returned without any, and is tried again on a later call."
+   A metric that stores no dimensions gets its default ones, computed on each call and not stored. A
+   metric whose default dimensions cannot be computed, because the computation throws, is logged and
+   returned without any."
   [{:keys [metric-ids]}]
   (let [library-ids (or (library-metrics-collection-ids) #{})
         card-ids    (accessible-metric-ids metric-ids library-ids)

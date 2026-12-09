@@ -232,7 +232,7 @@
                  :from   [(t2/table-name :model/Card)]
                  :where  [:= :name metric-name]}))
 
-(defn- assert-default-dimensions!
+(defn- assert-default-dimensions
   "Asserts that the two metrics of [[create-source-metrics-without-dimensions!]] store no dimensions in the current
   app DB and that both have the same default list: the columns of their own table."
   []
@@ -250,7 +250,7 @@
     (ts/with-dbs [source-db]
       (ts/with-db source-db
         (create-source-metrics-without-dimensions!)
-        (assert-default-dimensions!)
+        (assert-default-dimensions)
         (let [cards (by-model (extract-all) "Card")]
           (doseq [metric-name ["Old Metric" "New Metric"]]
             (testing metric-name
@@ -273,10 +273,10 @@
             (ts/with-db dest-db
               (prepare-destination!)
               (serdes.load/load-metabase! (ingestion-in-memory serialized))
-              (assert-default-dimensions!)
+              (assert-default-dimensions)
               (testing "a second import changes nothing"
                 (serdes.load/load-metabase! (ingestion-in-memory serialized))
-                (assert-default-dimensions!)))))))))
+                (assert-default-dimensions)))))))))
 
 (deftest metric-without-dimensions-import-clears-stored-dimensions-test
   (testing "importing a metric that stores no dimensions leaves none stored on a destination that stored some"

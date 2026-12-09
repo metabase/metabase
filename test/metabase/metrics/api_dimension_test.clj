@@ -659,6 +659,38 @@
                 (is (= (set (expected ids)) (into #{} (map :dimension-id) (:dimension_mappings stored)))
                     "and the mapping of each")))))))))
 
+(deftest edit-that-changes-nothing-stores-nothing-test
+  (testing "an edit that leaves the default list as it is stores nothing, so the metric keeps its default list"
+    (let [post! (fn [metric-id path body]
+                  (mt/user-http-request :crowberto :post 200 (str "metric/" metric-id "/dimension/" path) body))]
+      (doseq [[edit request!]
+              {"remove an unknown id"       (fn [metric-id _ids]
+                                              (post! metric-id "remove" {:dimension_ids [(str (random-uuid))]}))
+               "reorder in the same order"  (fn [metric-id ids]
+                                              (post! metric-id "reorder" {:dimension_ids ids}))
+               "clear an unset default"     (fn [metric-id _ids]
+                                              (post! metric-id "set-default" {:dimension_id nil}))
+               "add a column already there" (fn [metric-id _ids]
+                                              (let [{:keys [dimension_mappings]}
+                                                    (metrics.tu/metric-with-dimensions metric-id)
+                                                    addable (-> (mt/user-http-request
+                                                                 :crowberto :get 200
+                                                                 (str "metric/" metric-id "/dimension")
+                                                                 :with-addable true)
+                                                                :addable first :dimensions first)]
+                                                (post! metric-id "add"
+                                                       {:dimensions [(assoc addable
+                                                                            :id (str (random-uuid))
+                                                                            :mapping_target
+                                                                            (lib-metric/field-ref->key
+                                                                             (:target (first dimension_mappings))))]})))}]
+        (testing edit
+          (with-seeded-metric [metric]
+            (let [ids (mapv :id (:dimensions (metrics.tu/metric-with-dimensions (:id metric))))]
+              (request! (:id metric) ids)
+              (is (= {:dimensions nil, :dimension_mappings nil}
+                     (metrics.tu/stored-dimension-list (:id metric)))))))))))
+
 (deftest reorder-dimensions-partial-list-test
   (testing "dimensions missing from the posted order keep their relative order after the listed ones"
     (with-seeded-metric [metric]

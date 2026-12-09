@@ -406,6 +406,15 @@
               {:lib/type metadata-type :id #{id}}))
       (throw (ex-info (tru "Not found.") {:status-code 404}))))
 
+(defn- save-changed-dimensions!
+  "Save `dimensions` and `dimension-mappings`, the list of `entity` after an edit, unless they equal `old-dimensions`
+   and `old-mappings`, the list before it. For a metric that stores no list, the list before an edit is its default
+   list, so an edit that changes nothing leaves it storing none."
+  [entity old-dimensions old-mappings dimensions dimension-mappings]
+  (when-not (and (= old-dimensions dimensions)
+                 (= old-mappings dimension-mappings))
+    (save-dimensions! entity dimensions dimension-mappings)))
+
 (defn- entity-computed-pairs
   "All computed dimension pairs (main + connection groups) for an entity's query, or `[]`."
   [entity]
@@ -430,7 +439,7 @@
                        [(:display-name dim) (:name dim)])))))
 
 (defn- added-dimensions
-  "Perm-filter persisted dims/mappings for the current user and return them as API dimensions."
+  "Perm-filter a dimension list (stored or default) for the current user and return it as API dimensions."
   [dims mappings]
   (->> (metrics.perms/filter-dimensions-for-user {:dimensions (vec dims) :dimension_mappings (vec mappings)})
        :dimensions
@@ -496,7 +505,7 @@
                                  api-dims)
         {:keys [dimensions dimension-mappings]}
         (lib-metric/add-dimensions persisted-dims persisted-mappings pairs)]
-    (save-dimensions! entity dimensions dimension-mappings)
+    (save-changed-dimensions! entity persisted-dims persisted-mappings dimensions dimension-mappings)
     (added-dimensions dimensions dimension-mappings)))
 
 (defn remove-dimensions!
@@ -507,7 +516,7 @@
         persisted-mappings (or (lib-metric/get-persisted-dimension-mappings entity) [])
         {:keys [dimensions dimension-mappings]}
         (lib-metric/remove-dimensions persisted-dims persisted-mappings dimension-ids)]
-    (save-dimensions! entity dimensions dimension-mappings)
+    (save-changed-dimensions! entity persisted-dims persisted-mappings dimensions dimension-mappings)
     (added-dimensions dimensions dimension-mappings)))
 
 (defn reorder-dimensions!
@@ -519,7 +528,7 @@
         persisted-dims     (or (lib-metric/get-persisted-dimensions entity) [])
         persisted-mappings (or (lib-metric/get-persisted-dimension-mappings entity) [])
         dimensions         (lib-metric/reorder-dimensions persisted-dims dimension-ids)]
-    (save-dimensions! entity dimensions persisted-mappings)
+    (save-changed-dimensions! entity persisted-dims persisted-mappings dimensions persisted-mappings)
     (added-dimensions dimensions persisted-mappings)))
 
 (defn- validate-default-temporal-unit!
@@ -565,7 +574,7 @@
                              source-pair                             (assoc :source-pair source-pair))
         {:keys [dimensions dimension-mappings]}
         (lib-metric/update-dimension persisted-dims persisted-mappings dimension-id updates)]
-    (save-dimensions! entity dimensions dimension-mappings)
+    (save-changed-dimensions! entity persisted-dims persisted-mappings dimensions dimension-mappings)
     (some-> (u/seek #(= dimension-id (:id %)) dimensions)
             metrics.dimension/->api-dimension)))
 
@@ -585,5 +594,5 @@
           (throw (ex-info (tru "Cannot set an orphaned dimension as the default.")
                           {:status-code 400})))))
     (let [dimensions (lib-metric/set-default-dimension persisted-dims dimension-id)]
-      (save-dimensions! entity dimensions persisted-mappings)
+      (save-changed-dimensions! entity persisted-dims persisted-mappings dimensions persisted-mappings)
       (added-dimensions dimensions persisted-mappings))))

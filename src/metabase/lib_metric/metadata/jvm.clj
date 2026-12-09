@@ -11,10 +11,10 @@
    [metabase.lib-metric.dimension :as lib-metric.dimension]
    [metabase.lib-metric.dimension.jvm :as lib-metric.dimension.jvm]
    [metabase.lib-metric.metadata.provider :as provider]
+   [metabase.lib.core :as lib]
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.settings.core :as setting]
-   [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.memoize :as memoize]
    [metabase.util.performance :as perf]))
@@ -29,28 +29,17 @@
      (lib-metric.db/table-database-id table-id))
    :lru/threshold 1000))
 
-(mu/defn- default-dimensions :- [:maybe ::lib-metric.dimension.jvm/dimension-list]
-  "The default dimension list of `metric`, computed once for each `metadata-provider`, which keeps it in its cache."
-  [metadata-provider :- ::lib.metadata.protocols/cached-metadata-provider-with-cache
-   metric            :- ::lib.schema.metadata/metric]
-  (let [k      [::default-dimensions (:id metric)]
-        cached (lib.metadata.protocols/cached-value metadata-provider k ::not-found)]
-    (if (= cached ::not-found)
-      (u/prog1 (lib-metric.dimension.jvm/default-dimensions metadata-provider metric)
-        (lib.metadata.protocols/cache-value! metadata-provider k <>))
-      cached)))
-
 (mu/defn- with-default-dimensions :- ::lib.schema.metadata/metric
-  "`metric` with its default dimension list in place of the list it does not store.
-
-  A metric stores a dimension list only once a user edits it. Until then its `:dimensions` and `:dimension-mappings`
-  are nil in the app DB, and the list is computed here, so that every reader of a metric from this provider sees the
-  list the metric has. See [[lib-metric.dimension.jvm/default-dimensions]]."
+  "`metric` with its default dimension list, computed once for each `metadata-provider`, when its `:dimensions` are
+  nil in the app DB, so that every reader of a metric from this provider sees the list the metric has."
   [metadata-provider :- ::lib.metadata.protocols/cached-metadata-provider-with-cache
    metric            :- ::lib.schema.metadata/metric]
   (if (some? (:dimensions metric))
     metric
-    (merge metric (default-dimensions metadata-provider metric))))
+    (merge metric (lib/general-cached-value
+                   metadata-provider
+                   [::default-dimensions (:id metric)]
+                   #(lib-metric.dimension.jvm/default-dimensions metadata-provider metric)))))
 
 (defn- fetch-metrics
   "Fetch metrics matching spec, not scoped to any database, each with its default dimension list when it stores none,

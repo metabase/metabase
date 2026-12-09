@@ -1,6 +1,7 @@
 (ns metabase.lib-metric.metadata.jvm-test
   (:require
    [clojure.test :refer :all]
+   [metabase.lib-metric.db :as lib-metric.db]
    [metabase.lib-metric.dimension.jvm :as lib-metric.dimension.jvm]
    [metabase.lib-metric.metadata.jvm :as metric-jvm]
    [metabase.lib-metric.metadata.provider :as provider]
@@ -184,3 +185,31 @@
             (testing "and another provider computes them again"
               (is (seq (:dimensions (metric-metadata (metric-jvm/metadata-provider) metric-id))))
               (is (= 2 @calls)))))))))
+
+(deftest ^:synchronized metadatas-reads-a-shared-source-card-once-test
+  (testing "the default dimensions of several metrics on one model read the model's table and database once"
+    (mt/with-temp [:model/Card {model-id :id} {:type          :model
+                                               :database_id   (mt/id)
+                                               :table_id      (mt/id :orders)
+                                               :dataset_query {:database (mt/id)
+                                                               :type     :query
+                                                               :query    {:source-table (mt/id :orders)}}}]
+      (let [metric-query {:database (mt/id)
+                          :type     :query
+                          :query    {:source-table (str "card__" model-id)
+                                     :aggregation  [[:count]]}}]
+        (mt/with-temp [:model/Card {metric-1 :id} {:type :metric, :database_id (mt/id), :dataset_query metric-query}
+                       :model/Card {metric-2 :id} {:type :metric, :database_id (mt/id), :dataset_query metric-query}
+                       :model/Card {metric-3 :id} {:type :metric, :database_id (mt/id), :dataset_query metric-query}]
+          (let [calls    (atom 0)
+                original (mt/original-fn #'lib-metric.db/card-table-and-database-id)]
+            (mt/with-dynamic-fn-redefs [lib-metric.db/card-table-and-database-id
+                                        (fn [& args]
+                                          (swap! calls inc)
+                                          (apply original args))]
+              (let [metrics (lib.metadata.protocols/metadatas (metric-jvm/metadata-provider)
+                                                              {:lib/type :metadata/metric
+                                                               :id       #{metric-1 metric-2 metric-3}})]
+                (is (= 3 (count metrics)))
+                (is (every? (comp seq :dimensions) metrics))
+                (is (= 1 @calls))))))))))

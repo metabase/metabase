@@ -9,7 +9,7 @@
   "Store the default dimension list of the metric Card with `card-id`, and return it as
   `{:dimensions … :dimension_mappings …}`.
 
-  A metric stores no dimension list until a user edits it: until then the list is computed when the metric is read.
+  Reading a metric does not store its list: a metric that stores none has its default list computed when it is read.
   A test of what happens to a stored list starts here, with the list the first edit of a user would store."
   [card-id]
   (let [{:keys [dimensions dimension_mappings] :as dimension-list} (metrics/compute-dimensions :metadata/metric card-id)]

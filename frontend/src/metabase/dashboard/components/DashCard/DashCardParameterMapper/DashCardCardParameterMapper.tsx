@@ -89,7 +89,7 @@ export function DashCardCardParameterMapper({
   const { data: metricDimensionsData } = useListMetricDimensionsQuery(
     isMetric ? { metricId } : skipToken,
   );
-  const visibleMappingOptions = useMemo(() => {
+  const offeredMappingOptions = useMemo(() => {
     return isMetric
       ? getMetricMappingOptions(
           mappingOptions,
@@ -97,18 +97,29 @@ export function DashCardCardParameterMapper({
         )
       : mappingOptions;
   }, [isMetric, mappingOptions, metricDimensionsData?.added]);
+  const findSelectedMappingOption = (options: ParameterMappingOption[]) =>
+    getMappingOptionByTarget(
+      options,
+      target,
+      question,
+      editingParameter ?? undefined,
+    );
+  // A metric card can be mapped to a column that is not one of the metric's dimensions, such as one
+  // whose dimension was removed. The filter still applies to the card, so the column is still shown.
+  const selectedMappingOption =
+    findSelectedMappingOption(offeredMappingOptions) ??
+    (isMetric ? findSelectedMappingOption(mappingOptions) : undefined);
+  const visibleMappingOptions = useMemo(() => {
+    return selectedMappingOption &&
+      !offeredMappingOptions.includes(selectedMappingOption)
+      ? [...offeredMappingOptions, selectedMappingOption]
+      : offeredMappingOptions;
+  }, [offeredMappingOptions, selectedMappingOption]);
   const isQuestion = isQuestionDashCard(dashcard);
   const hasSeries = isQuestion && dashcard.series && dashcard.series.length > 0;
   const isAction = isActionDashCard(dashcard);
   const isDisabled = visibleMappingOptions.length === 0 || isAction;
   const isNative = isQuestion && isNativeDashCard(dashcard);
-
-  const selectedMappingOption = getMappingOptionByTarget(
-    visibleMappingOptions,
-    target,
-    question,
-    editingParameter ?? undefined,
-  );
 
   const layoutHeight = isMobile
     ? getMobileHeight(dashcard.card.display, dashcard.size_y)

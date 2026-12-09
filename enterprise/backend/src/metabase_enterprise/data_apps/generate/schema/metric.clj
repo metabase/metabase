@@ -150,15 +150,15 @@
           dimensions)))
 
 (defn- sync-and-fetch-metric-dimensions!
-  "Syncs the stored dimensions of the metrics with `metric-ids` and returns the dimensions of each with mapping
-  metadata, by metric id: the ones it stores, or its default ones when it stores none, which are computed and not
-  stored."
+  "Syncs the stored dimensions of the metrics with `metric-ids`, and returns, by metric id, the dimensions of each
+  metric with mapping metadata: the list the metric stores, or its default list, computed and not stored, when it
+  stores none. A metric whose default list cannot be computed is logged and has no dimensions."
   [metric-ids]
   (metrics/sync-dimensions! :metadata/metric metric-ids)
   (into {}
         (map (fn [{:keys [id dimensions dimension_mappings]}]
                [id (enrich-dimensions-with-mappings dimensions dimension_mappings)]))
-        (metrics/with-dimensions (data-apps.db/cards-dimensions metric-ids))))
+        (metrics/with-dimensions (data-apps.db/cards-dimensions metric-ids) {:skip-failures? true})))
 
 (defn- table-source-rows
   "Returns table rows for table-backed metric dimensions."
@@ -205,9 +205,10 @@
    :jsType      "unknown"})
 
 (defn- metric-dimensions
-  "Returns the dimensions of a metric: its persisted ones, else the queryable ones of its `details`."
-  [details persisted-dimensions]
-  (or (seq persisted-dimensions)
+  "Returns the dimensions of a metric: its dimension list (stored or default), else the queryable ones of its
+  `details`."
+  [details dimensions]
+  (or (seq dimensions)
       (:queryable-dimensions details)))
 
 (defn- metric-dimensions-with-table-ids

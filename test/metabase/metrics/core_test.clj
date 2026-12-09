@@ -44,8 +44,6 @@
             :dimension_mappings [{:dimension-id "active"}]}
            (metrics/without-orphaned-dimensions entity)))))
 
-;;; ------------------------------------------------ Metric Dimension Tests ------------------------------------------------
-
 (defn- make-old-metric!
   "Return `card-id` to the state a metric created before v64 that never stored a dimension list is in: no stored
   dimensions, and a `card_schema` from before curated dimensions."
@@ -707,8 +705,6 @@
       (let [{:keys [dimensions]} (metrics.tu/metric-with-dimensions (:id blank))]
         (is (seq dimensions))
         (is (not-any? :default dimensions))))))
-
-;;; ------------------------------------------ Skipping failures ------------------------------------------
 
 (defn- insert-metrics-with-stale-dimensions!
   "Insert `n` metrics on the same Table that store their default dimensions, each with its first dimension wrongly

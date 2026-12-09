@@ -17,8 +17,9 @@
   #{:dataset_query :result_metadata :dimensions :dimension_mappings})
 
 (def schema-upgrade-triggers
-  "Every column a [[metabase.queries.models.card/upgrade-card-schema-to]] implementation reads or writes. A SELECT
-  naming any [[schema-governed-columns]] must include all of these, or the upgrade cannot run correctly.
+  "The columns a SELECT naming any [[schema-governed-columns]] must include: every column a
+  [[metabase.queries.models.card/upgrade-card-schema-to]] implementation reads or writes, without which the upgrade
+  cannot run correctly, and `:entity_id`.
 
   Beyond the governed columns themselves this is:
 
@@ -26,12 +27,10 @@
     representation, so selecting it alone must not demand the rest of the set.
   - `:type`, read by the upgrade to 24 to recognize a metric. It is never written by an upgrade, but leaving it out
     is worse than an error: the upgrade silently skips the card and still stamps it as current.
-  - `:entity_id`, which no upgrade reads. The upgrade to 24 seeded dimension ids from it while it computed the
-    dimensions of a metric that stores none; those are now computed when a reader needs them (see
-    [[metabase.lib-metric.core/default-dimensions]]). It stays here so that [[selection]] returns the columns its
-    callers already get.
+  - `:entity_id`, which no upgrade reads. It is here so that [[selection]] returns the columns its callers expect,
+    and the select guard demands it like the others.
 
-  Keep this in sync with the columns read by the `upgrade-card-schema-to` implementations."
+  Keep this in sync with the columns read by the `upgrade-card-schema-to` implementations, and keep `:entity_id`."
   (conj schema-governed-columns :card_schema :type :entity_id))
 
 (def ^:private schema-select-columns

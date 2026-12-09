@@ -148,6 +148,15 @@
                           :target target}
                    (:table-id column) (assoc :table-id (:table-id column)))})))
 
+(defn- card-table-and-database-id
+  "[[lib-metric.db/card-table-and-database-id]] of the Card with `card-id`, read once for a `metadata-provider` that
+   has a cache."
+  [metadata-provider card-id]
+  (let [thunk #(lib-metric.db/card-table-and-database-id card-id)]
+    (if (lib.metadata.protocols/cached-metadata-provider-with-cache? metadata-provider)
+      (lib/general-cached-value metadata-provider [::card-table-and-database-id card-id] thunk)
+      (thunk))))
+
 (defn- db-provider-for-query
   "When the metadata provider is a MetricContextMetadataProvider, return the
    database-specific provider for the query's source table. The DB provider can
@@ -164,7 +173,7 @@
           (lib-metric.provider/database-provider-for-table mp table-id))
         (when-let [card-id (lib.util/source-card-id query-with-mp)]
           (when-let [{:keys [table_id database_id]}
-                     (lib-metric.db/card-table-and-database-id card-id)]
+                     (card-table-and-database-id mp card-id)]
             (or (when table_id
                   (lib-metric.provider/database-provider-for-table mp table_id))
                 (when database_id
@@ -244,11 +253,10 @@
 (mu/defn default-dimensions :- [:maybe ::dimension-list]
   "The default dimension list of `metric`: the list of a metric that stores none, computed with
    `metadata-providerable`. It holds the columns of the metric's own table and of the joins in its query, and marks no
-   default dimension. A column reachable through a foreign key is not in it until a user adds it. Returns nil when the
-   metric has no query to compute the list from.
+   default dimension. It never holds a column reachable through a foreign key; a user can add one, which stores the
+   list. Returns nil when the metric has no query to compute the list from.
 
-   A metric stores a dimension list only once a user edits it. Until then the list is computed each time it is needed
-   and is never stored.
+   Reading a metric does not store this list; it is computed each time it is needed.
 
    The id of each dimension is derived from the metric's `:entity-id` and the column, so every computation on one
    instance gives the same ids (see [[dimension-id]])."
