@@ -77,7 +77,7 @@ export function SuiteMemberTable({
   const handleRowActivate = useCallback(
     (row: Row<SuiteMemberRow>) => {
       const url = getRowUrl(row.original);
-      if (url != null) {
+      if (url !== undefined) {
         navigate(url);
       }
     },
@@ -96,10 +96,14 @@ export function SuiteMemberTable({
       instance={instance}
       emptyState={<ListEmptyState label={emptyMessage} />}
       ariaLabel={t`Tests`}
-      isRowDisabled={(row) => getRowUrl(row.original) == null}
+      isRowDisabled={(row) => getRowUrl(row.original) === undefined}
       renderRowLink={(row, props) => {
         const url = getRowUrl(row.original);
-        return url != null ? <Link to={url} {...props} /> : props.children;
+        return url !== undefined ? (
+          <Link to={url} {...props} />
+        ) : (
+          props.children
+        );
       }}
     />
   );
@@ -133,7 +137,9 @@ function getColumns(
               <EntityNameCell
                 icon={getTestTypeIcon(row.original.testType)}
                 name={getTestName(row.original, catalogTest)}
-                nameColor={catalogTest == null ? "text-secondary" : undefined}
+                nameColor={
+                  catalogTest === undefined ? "text-secondary" : undefined
+                }
               />
             </Box>
           </Tooltip>
@@ -154,7 +160,7 @@ function getColumns(
       header: resultLabel,
       width: 160,
       accessorFn: (row) =>
-        row.outcome != null
+        row.outcome !== undefined
           ? formatSuiteMemberResult(row.outcome.status)
           : EMPTY_CELL_PLACEHOLDER,
       cell: ({ row }) => <MemberResult outcome={row.original.outcome} />,
@@ -167,7 +173,7 @@ function MemberResult({
 }: {
   outcome: TestSuiteRunStoredMember | undefined;
 }) {
-  if (outcome == null) {
+  if (outcome === undefined) {
     return <>{EMPTY_CELL_PLACEHOLDER}</>;
   }
   return (
