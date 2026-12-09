@@ -8,6 +8,7 @@ import type {
   DataTestId,
   DataTestRun,
   DataTestType,
+  MeasureTest,
   RunTransformTestResponse,
   SegmentTest,
   TransformTest,
@@ -30,6 +31,7 @@ export type DataTestByType = {
   card: CardTest;
   segment: SegmentTest;
   action: ActionTest;
+  measure: MeasureTest;
 };
 
 export type DataTestTab = "overview" | "runs";
