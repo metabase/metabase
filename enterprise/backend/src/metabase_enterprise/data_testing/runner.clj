@@ -49,6 +49,7 @@
    [metabase-enterprise.data-testing.util :as data-testing.u]
    [metabase-enterprise.data-testing.validator :as data-testing.validator]
    [metabase.api.common :as api]
+   [metabase.database-routing.core :as database-routing]
    [metabase.driver :as driver]
    [metabase.driver.connection :as driver.conn]
    [metabase.lib-be.core :as lib-be]
@@ -342,14 +343,18 @@
           expectations)))
 
 (defn runnable-database-ids
-  "Those of `db-ids` where the current user has the permission to run native SQL and their connection is not
-  impersonated. A run sends a test's SQL outside the query processor, which is what refuses an impersonated user's
-  SQL that could leave the impersonation role. Does not check Database Routing."
+  "Those of `db-ids` where the current user has the permission to run native SQL, their connection is not
+  impersonated, and Database Routing gives them a connection. A run sends a test's SQL outside the query processor,
+  which is what refuses an impersonated user's SQL that could leave the impersonation role."
   [db-ids]
-  (let [native (query-perms/native-query-database-ids db-ids)]
-    ;; `impersonated-user?` reads the user's policies once, so a user with none costs no statement per Database.
-    (cond->> native
-      (and (seq native) (perms/impersonated-user?)) (into #{} (remove perms/impersonation-enforced-for-db?)))))
+  (let [native    (query-perms/native-query-database-ids db-ids)
+        ;; `impersonated-user?` reads the user's policies once, so a user with none costs no statement per Database.
+        permitted (cond->> native
+                    (and (seq native) (perms/impersonated-user?))
+                    (into #{} (remove perms/impersonation-enforced-for-db?)))]
+    (if (seq permitted)
+      (reduce disj permitted (database-routing/unroutable-database-ids (vec permitted)))
+      permitted)))
 
 (mu/defn- check-runnable :- :nil
   "Throw `::data-testing.errors/impersonated-user` when the current user's connection to the Database with `db-id` is

@@ -4366,6 +4366,7 @@
            app-db
            audit-app
            collections
+           database-routing
            driver
            events
            lib

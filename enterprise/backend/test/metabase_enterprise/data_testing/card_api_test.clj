@@ -8,6 +8,7 @@
    [metabase-enterprise.data-testing.models.card-test :as data-testing.models.card-test]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase-enterprise.data-testing.util :as data-testing.u]
+   [metabase-enterprise.test :as met]
    [metabase.audit-app.core :as audit]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
@@ -776,6 +777,36 @@
              (is (=? {:error-code "card-test.unreadable-fixture"}
                      (mt/user-http-request :rasta :post 403 (str "ee/card-test/" fixture-test-id "/run"))))
              (mt/user-http-request :rasta :get 403 "ee/card-test" :card-id card-id))))))))
+
+(deftest can-run-is-false-when-database-routing-gives-the-user-no-connection-test
+  (mt/test-driver :postgres
+    (mt/with-premium-features #{:transforms-testing :database-routing}
+      (mt/with-temp [:model/DatabaseRouter _             {:database_id (mt/id) :user_attribute "db_name"}
+                     :model/Card           {card-id :id} (card)
+                     :model/CardTest       {test-id :id} {:card_id      card-id
+                                                          :inputs       inputs
+                                                          :expectations expectations}]
+        (let [can-run (fn [user]
+                        (:can_run (mt/user-http-request user :get 200 (str "ee/card-test/" test-id))))
+              run     (fn [user status]
+                        (mt/user-http-request user :post status (str "ee/card-test/" test-id "/run")))]
+          (mt/with-model-cleanup [:model/DataTestRun]
+            (testing "control: a user whose routing attribute names the router itself: true, and the run is accepted"
+              (met/with-user-attributes! :rasta {"db_name" "__METABASE_ROUTER__"}
+                (is (true? (can-run :rasta)))
+                (run :rasta 200)))
+            (testing "an admin without the routing attribute goes to the router: true, and the run is accepted"
+              (is (true? (can-run :crowberto)))
+              (run :crowberto 200))
+            (testing "a non-admin without the routing attribute: false, and the run is refused"
+              (is (false? (can-run :rasta)))
+              (run :rasta 403))
+            (testing "a user whose routing attribute names no destination: false, and the run is refused"
+              (doseq [user [:rasta :crowberto]]
+                (testing user
+                  (met/with-user-attributes! user {"db_name" "no such destination"}
+                    (is (false? (can-run user)))
+                    (run user 403)))))))))))
 
 (deftest can-run-is-false-for-a-test-whose-fixture-is-missing-test
   (mt/test-driver :postgres

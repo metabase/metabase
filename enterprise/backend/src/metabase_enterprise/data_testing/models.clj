@@ -273,8 +273,7 @@
   `:can_query` true for it, its subject is not archived, and [[data-testing.fixture/runnable-inputs?]] accepts its
   inputs. A `:can_query` already on the row is ignored, and a row loaded without its `:inputs` column gets false. A
   run of a test that passes these checks can still be refused for other reasons, such as an input that lacks a column
-  the subject reads, a subject whose query cannot be compiled for a test, or, on a Database with routing, a non-admin
-  whose routing attribute is missing or names no destination."
+  the subject reads, or a subject whose query cannot be compiled for a test."
   [model k saved-tests]
   (let [{:keys [subject-key]} (saved-test-spec model)
         queried               (t2/hydrate (map #(some-> % (dissoc :can_query)) saved-tests) :can_query)
