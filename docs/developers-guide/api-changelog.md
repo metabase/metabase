@@ -24,6 +24,9 @@ summary: Breaking changes to the Metabase API, listed by release.
 
 ## Metabase 0.66.0
 
+- `GET /api/search` with `verified=true` needs the Content verification feature, and returns `402 Payment Required`
+  without it. Before, the Official collections feature alone was also accepted.
+
 - Transform jobs have `can_execute` in place of `can_query` in the responses of `GET /api/transform-job`,
   `GET /api/transform-job/:job-id`, `POST /api/transform-job` and `PUT /api/transform-job/:job-id`. It is `true` when
   the user can read the job, the job has tags, and the request is not in a remote sync worktree.
