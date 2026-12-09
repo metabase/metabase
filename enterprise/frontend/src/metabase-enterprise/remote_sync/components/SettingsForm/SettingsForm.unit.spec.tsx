@@ -33,6 +33,7 @@ import { useGetSettingsQuery } from "metabase/settings";
 import type {
   Collection,
   CollectionItem,
+  GitSyncMode,
   RemoteSyncDirtyItem,
   RemoteSyncTaskId,
   RemoteSyncType,
@@ -58,6 +59,7 @@ import {
 import { SettingsForm } from "./SettingsForm";
 
 const REPOSITORY_URL = "https://github.com/acme/metabase.git";
+const FOLDER_URL = "file:///srv/metabase";
 
 const UNSYNCED_DEPENDENCIES_ERROR =
   createMockRemoteSyncUnsyncedDependenciesErrorData({
@@ -114,7 +116,10 @@ const SYNCABLE_TENANT_COLLECTION = createMockCollectionItem({
   namespace: "shared-tenant-collection",
 });
 type SetupOpts = {
+  triggeredFrom?: "admin-settings" | "data-studio";
   isEnabled?: boolean;
+  mode?: GitSyncMode;
+  url?: string;
   syncType?: RemoteSyncType;
   library?: CollectionItem;
   collections?: CollectionItem[];
@@ -140,7 +145,10 @@ function SessionPropertiesSubscription() {
 }
 
 function setup({
+  triggeredFrom = "admin-settings",
   isEnabled = false,
+  mode = "git",
+  url = REPOSITORY_URL,
   syncType = "read-write",
   library = LIBRARY,
   collections = [MARKETING],
@@ -160,7 +168,8 @@ function setup({
   const settings = createMockSettings({
     "use-tenants": tenantCollections != null,
     "git-sync-enabled": isEnabled,
-    "git-sync-url": isEnabled ? REPOSITORY_URL : "",
+    "git-sync-mode": mode,
+    "git-sync-url": isEnabled ? url : "",
     "git-sync-type": syncType,
     "git-sync-branch": isEnabled ? "main" : null,
     "git-sync-auto-import-rate": autoImportRate,
@@ -233,7 +242,7 @@ function setup({
   renderWithProviders(
     <>
       <SessionPropertiesSubscription />
-      <SettingsForm triggeredFrom="admin-settings" onSaved={onSaved} />
+      <SettingsForm triggeredFrom={triggeredFrom} onSaved={onSaved} />
     </>,
     {
       withRouter: true,
@@ -947,5 +956,186 @@ describe("SettingsForm", () => {
     expect(
       screen.queryByRole("radio", { name: /Publish from Git/ }),
     ).not.toBeInTheDocument();
+  });
+
+  describe("file-system mode", () => {
+    const FILE_SYSTEM_OPTS: SetupOpts = {
+      isEnabled: true,
+      mode: "file-system",
+      url: FOLDER_URL,
+      syncType: "read-only",
+    };
+
+    it("shows the folder URL without the token or the sync type", async () => {
+      setup(FILE_SYSTEM_OPTS);
+
+      const urlInput = await screen.findByLabelText("Folder URL");
+      expect(urlInput).toHaveValue(FOLDER_URL);
+      expect(urlInput).toBeEnabled();
+      expect(screen.queryByLabelText("Access token")).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("radio", { name: /Publish from Git/ }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("skips official collections", async () => {
+      setup({
+        ...FILE_SYSTEM_OPTS,
+        hasOfficialCollectionsFeature: true,
+        officialCollections: [
+          createMockCollection({
+            id: 60,
+            name: "Official reports",
+            authority_level: "official",
+          }),
+        ],
+      });
+
+      expect(await screen.findByLabelText("Folder URL")).toBeInTheDocument();
+      expect(fetchMock.callHistory.called("collection-list")).toBe(false);
+      expect(
+        screen.queryByText("Move your old Official collections to git"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("offers automatic and manual pulls among advanced settings", async () => {
+      setup(FILE_SYSTEM_OPTS);
+
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Advanced" }),
+      );
+
+      expect(
+        await screen.findByRole("switch", {
+          name: /Pull changes automatically/,
+        }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText("Checks the folder for changes every 5 minutes."),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Pull changes now" }),
+      ).toBeInTheDocument();
+      expect(screen.queryByLabelText("Branch")).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Turn off git integration" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("offers no manual pull until a folder is set up", async () => {
+      setup({ ...FILE_SYSTEM_OPTS, isEnabled: false });
+
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Advanced" }),
+      );
+
+      expect(
+        await screen.findByRole("switch", {
+          name: /Pull changes automatically/,
+        }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Pull changes now" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("sets up git integration of a folder", async () => {
+      const { onSaved } = setup({ ...FILE_SYSTEM_OPTS, isEnabled: false });
+
+      await userEvent.type(
+        await screen.findByLabelText("Folder URL"),
+        FOLDER_URL,
+      );
+      await userEvent.click(
+        screen.getByRole("button", { name: "Set up git integration" }),
+      );
+
+      await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+      expect(await getSettingsRequestBodies()).toEqual([
+        { "git-sync-url": FOLDER_URL, "git-sync-auto-import": true },
+      ]);
+    });
+
+    it("describes automatic pulls of the folder", async () => {
+      setup(FILE_SYSTEM_OPTS);
+
+      expect(
+        await screen.findByText(
+          "Pulls changes from the folder when you pull them.",
+        ),
+      ).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
+      await userEvent.click(
+        await screen.findByRole("switch", {
+          name: /Pull changes automatically/,
+        }),
+      );
+
+      expect(
+        screen.getAllByText("Checks the folder for changes every 5 minutes."),
+      ).toHaveLength(2);
+    });
+
+    it("saves only the folder URL and automatic pulls", async () => {
+      const { onSaved } = setup(FILE_SYSTEM_OPTS);
+
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Advanced" }),
+      );
+      await userEvent.click(
+        await screen.findByRole("switch", {
+          name: /Pull changes automatically/,
+        }),
+      );
+      await userEvent.click(
+        screen.getByRole("button", { name: "Save changes" }),
+      );
+
+      await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+      expect(await getSettingsRequestBodies()).toEqual([
+        { "git-sync-url": FOLDER_URL, "git-sync-auto-import": true },
+      ]);
+    });
+
+    it("tests folder connection", async () => {
+      setup(FILE_SYSTEM_OPTS);
+
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Test connection" }),
+      );
+
+      await waitFor(() =>
+        expect(
+          fetchMock.callHistory.called(
+            "path:/api/ee/remote-sync/test-connection",
+          ),
+        ).toBe(true),
+      );
+      const [call] = fetchMock.callHistory.calls(
+        "path:/api/ee/remote-sync/test-connection",
+      );
+      expect(await call?.request?.json()).toEqual({
+        "git-sync-url": FOLDER_URL,
+      });
+    });
+
+    it("shows only the folder URL and automatic pulls in the modal", async () => {
+      setup({ ...FILE_SYSTEM_OPTS, triggeredFrom: "data-studio" });
+
+      expect(await screen.findByLabelText("Folder URL")).toHaveValue(
+        FOLDER_URL,
+      );
+      expect(
+        screen.getByRole("switch", { name: /Pull changes automatically/ }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Test connection" }),
+      ).toBeInTheDocument();
+      expect(screen.queryByLabelText("Access token")).not.toBeInTheDocument();
+      expect(screen.queryByLabelText("Branch")).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("radio", { name: /Publish from Git/ }),
+      ).not.toBeInTheDocument();
+    });
   });
 });

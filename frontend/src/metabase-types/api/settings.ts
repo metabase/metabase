@@ -314,6 +314,9 @@ export type TokenStatusFeature = (typeof tokenStatusFeatures)[number];
 export const REMOTE_SYNC_TYPES = ["read-only", "read-write"] as const;
 export type RemoteSyncType = (typeof REMOTE_SYNC_TYPES)[number];
 
+export const GIT_SYNC_MODES = ["git", "file-system"] as const;
+export type GitSyncMode = (typeof GIT_SYNC_MODES)[number];
+
 interface TokenStatusStoreUsers {
   email: string;
 }
@@ -792,6 +795,7 @@ export interface EnterpriseSettings extends Settings {
   "application-colors"?: ColorSettings | null;
   "application-logo-url"?: string;
   "git-sync-enabled"?: boolean | null;
+  "git-sync-mode"?: GitSyncMode | null;
   "git-sync-token"?: string | null;
   "git-sync-url"?: string | null;
   "git-sync-branch"?: string | null;
