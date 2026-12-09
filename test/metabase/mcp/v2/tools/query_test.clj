@@ -709,6 +709,26 @@
           (is (= [1 2 3] (sort (row-ids (payload (call! sid {:query_handle (:query_handle body)})))))))))))
 
 ;; not ^:parallel: mt/with-model-cleanup on the shared query-handle table
+(deftest issue-89635-value-wrapped-clauses-execute-test
+  (testing "Copilot Studio's shape (each clause wrapped as {\"Value\": clause}, null options) runs like the plain query"
+    (mt/with-current-user (mt/user->id :rasta)
+      (mt/with-model-cleanup [:model/McpQueryHandle]
+        (let [sid     (str (random-uuid))
+              query   (fn [wrap]
+                        {:lib/type "mbql/query"
+                         :stages   [{:lib/type     "mbql.stage/mbql"
+                                     :source-table (mt/id :products)
+                                     :aggregation  [(wrap ["count" nil])]
+                                     :filters      [(wrap ["=" nil ["field" nil (mt/id :products :category)] "Gizmo"])]}]})
+              wrapped (query (fn [clause] {:Value clause}))
+              counts  (fn [q] (:rows (payload (call! sid {:query q}))))
+              plain   (counts (query identity))]
+          (is (= [[51]] plain))
+          (is (= plain (counts wrapped)))
+          (testing "also when the query arrives as a JSON string"
+            (is (= plain (counts (json/encode wrapped))))))))))
+
+;; not ^:parallel: mt/with-model-cleanup on the shared query-handle table
 (deftest numeric-ids-implicit-join-test
   (mt/with-current-user (mt/user->id :rasta)
     (mt/with-model-cleanup [:model/McpQueryHandle]

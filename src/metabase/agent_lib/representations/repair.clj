@@ -83,6 +83,38 @@
     (:and [op (non-map :guard (not (map? non-map))) & args] #'clause-like?) (into [op {} non-map] args)))
 
 ;;; ============================================================
+;;; Pass 0.5 -- unwrap clauses wrapped as `{"Value": clause}`.
+;;;
+;;; Microsoft Copilot Studio sends each clause of a clause list as `{"Value": ["count", null]}`, the
+;;; shape of a Power Fx one-column table; arrays nested inside a clause arrive unwrapped. Only the
+;;; entries of a clause list are unwrapped: the map form of `expressions` can name an expression `Value`.
+;;; ============================================================
+
+(def ^:private clause-list-keys
+  #{"filters" "aggregation" "breakout" "order-by" "fields" "expressions" "conditions"})
+
+(defn- value-wrapper?
+  [x]
+  (and (map? x)
+       (= 1 (count x))
+       (vector? (get x "Value"))))
+
+(defn- unwrap-value-wrappers*
+  [form]
+  (match/replace-all form
+    (m :guard (and (map? m)
+                   (some #(let [entries (get m %)]
+                            (and (sequential? entries) (some value-wrapper? entries)))
+                         clause-list-keys)))
+    (reduce (fn [m k]
+              (let [entries (get m k)]
+                (cond-> m
+                  (sequential? entries)
+                  (assoc k (mapv #(if (value-wrapper? %) (get % "Value") %) entries)))))
+            m
+            clause-list-keys)))
+
+;;; ============================================================
 ;;; Pass 1.7 -- unwrap nested `[field opts [field inner-opts target]]` clauses.
 ;;;
 ;;; LLMs occasionally write a `field` clause that wraps another `field` clause, e.g.
@@ -3549,6 +3581,7 @@
   "Pure-shape passes that don't require a metadata provider. Takes and returns the `[query fired]` of [[run-pass]]."
   [state]
   (-> state
+      (run-pass #'unwrap-value-wrappers*)
       ;; Run before Pass 1 (`ensure-clause-options*`): a values-list like
       ;; `["alice" "bob"]` looks like a bare clause to Pass 1, which would corrupt it.
       (run-pass #'normalise-list-value-comparisons*)
@@ -3579,6 +3612,7 @@
   The `::repr/original-stage-indexes` metadata maps each returned stage to its index in the original input.
 
   Passes:
+    0.5. unwrap a clause-list entry written as `{\"Value\": clause}` to the clause;
     1. ensure every clause vector has an options map at position 2;
     1.5. normalise `expressions:` shape - accept map form `{Name: clause, …}` or the
        canonical sequential form, always output sequential with `lib/expression-name`
