@@ -296,7 +296,7 @@
             (is (= (repeat 6 [answer answer]) (:values (hydrate 6))))))))))
 
 (deftest matching-rows-test
-  (let [now   (t/offset-date-time)
+  (let [now   (t/truncate-to (t/offset-date-time) :micros)
         since (t/minus now (t/days 7))
         ago   #(t/minus now (t/minutes %))
         sends #{"notification-send" "channel-send"}]
