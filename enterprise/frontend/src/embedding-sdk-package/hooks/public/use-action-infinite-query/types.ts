@@ -27,6 +27,29 @@ export type UseActionInfiniteQueryOptions<
    * parameters from another read. Defaults to `true`.
    */
   enabled?: boolean;
+  /**
+   * The most pages the hook fetches by itself, for a list the app shows whole.
+   *
+   * - Without it, the hook fetches the first page, and each next page only
+   *   when the app calls `fetchNextPage`.
+   * - With it, the hook fetches the first page, then the next one as soon as
+   *   the one before it has arrived, and so on, until there is no next page or
+   *   `pages` holds `maxPages` pages.
+   * - A page that fails stops the fetching, and isn't fetched again by itself:
+   *   `fetchNextPage` fetches it again, and the fetching goes on once it
+   *   arrives.
+   * - Past `maxPages`, `fetchNextPage` fetches one page per call.
+   * - `refetch` fetches the pages the hook holds again, then the fetching goes
+   *   on past them; when `params` change, it starts again from the first page.
+   *
+   * Each page that isn't in memory is one call of the action. Metabase lets a
+   * viewer make at most 120 calls of HTTP actions a minute, results the
+   * server reuses included, and 60 that reach the services the actions call,
+   * across every action: pick `maxPages` so that a whole list, and every
+   * other list the page reads, stays within that. It must be a whole number
+   * of at least 1.
+   */
+  maxPages?: number;
 };
 
 /**
@@ -41,8 +64,9 @@ export type UseActionInfiniteQueryResult<
   pages: HttpActionResult<TDefinition>[];
   /**
    * `true` when `fetchNextPage` has a page to read: the page after `pages`,
-   * for which `getNextParams` gives parameters, or a page that failed after
-   * the first page arrived.
+   * for which `getNextParams` gives parameters other than those of a page in
+   * `pages`, or a page that failed after the first page arrived. The same
+   * parameters give the same page, so a list ends at a page that repeats.
    */
   hasNextPage: boolean;
   /**
@@ -74,9 +98,10 @@ export type UseActionInfiniteQueryResult<
   /**
    * Reads every page again, in order and without the results kept in this
    * app session, each with the parameters `getNextParams` gives for the page
-   * read before it, until a page has no next page. When a page fails, the list
-   * keeps the pages it had before, with the error. The server may still answer
-   * with the results it stored, unless `fresh` is set.
+   * read before it, until a page has no next page or its next page repeats one
+   * it read. When a page fails, the list keeps the pages it had before, with
+   * the error. The server may still answer with the results it stored, unless
+   * `fresh` is set.
    */
   refetch: (options?: RefetchActionQueryOptions) => Promise<void>;
   /**

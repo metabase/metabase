@@ -163,25 +163,30 @@ summary: Breaking changes to the Metabase API, listed by release.
   - Only a remote-sync import writes HTTP actions, which are files in the synced repository. `POST /api/action`,
     `PUT /api/action/:id` and `DELETE /api/action/:id` answer `403` for an HTTP action, for every user, and an HTTP
     action's `can_write` is `false`. An HTTP action's name starts with a letter and holds only letters, digits and
-    underscores. Its `collection_id` is a data app's collection, where, as for the app's other actions, it can't be
-    archived or public; a write that puts it anywhere else answers `400`. An HTTP action has no `model_id`,
+    underscores. Its `collection_id` is a collection of the `data-actions` namespace, or `null` for the root of that
+    namespace; a write that puts it anywhere else answers `400`. It can't be public. An HTTP action has no `model_id`,
     `parameters`, `parameter_mappings` or `visualization_settings`; its `parameters` in responses are computed from its
-    definition.
+    definition. An `http_action` parameter's `default` must fit its own limits and values.
+  - A `data-actions` collection that holds an HTTP action, itself or in a collection below it, is read-only: its
+    `can_write` is `false`, as is that of every action in it. Its permissions stay editable.
   - `GET /api/action` leaves HTTP actions out, unless `type` is `http_action`, which needs the Data Apps premium
-    feature. Only superusers read HTTP actions, there, with `GET /api/action/:id`, and among the items of
-    `GET /api/collection/:id/items` for its app's collection. A data app never reads them: `GET /api/action/:id`
-    answers `403`. `GET /api/action/:id` returns an archived HTTP action, where it answers `404` for an archived action
+    feature, or `include-http=true` asks a superuser's list, outside a data app, for them with the other actions.
+    Without the Data Apps premium feature, the HTTP actions it lists have no definition. Only superusers read HTTP
+    actions, there, with `GET /api/action/:id`, and among the items of `GET /api/collection/:id/items` for a
+    `data-actions` collection or its root. A data app never reads them: `GET /api/action/:id` answers `403`. `GET /api/action/:id` returns an archived HTTP action, where it answers `404` for an archived action
     of any other type.
   - `GET /api/action` and `GET /api/action/:id` return each HTTP action with `status: {status, reasons}`. `status` is
     `ok`, `needs-setup` when a secret or variable it uses has no value on its service (a variable with a `default`
     counts as set) or it signs the user's identity and JWT SSO isn't set up, or `broken` when its service is missing,
     or its definition was stored unchecked, by an import without the data apps feature, and doesn't pass the checks.
     `reasons` say what is missing or wrong.
-  - `POST /api/action/:id/execute` runs an HTTP action only for the data app whose collection holds it, called by a
-    user who can open the app. It answers `403` with the `error-code` `not-allowed` to another app or a request that
-    isn't an app's, a plain `403` to a user who can't open the app, and `404` for a missing app, a disabled one to a
-    non-superuser, or an id that names no action. Success is a `200` whose body holds only the result fields the
-    action declares. An error's
+  - `POST /api/action/:id/execute` runs an HTTP action only for a data app that lists it in its `allowed_actions`,
+    called by a user who can open the app and read the action's collection. It answers `403` with the `error-code`
+    `not-allowed` to an app that doesn't list it or a request that isn't an app's, `404` with the `error-code`
+    `action-missing` for an archived action the app lists, `403` with the `error-code` `no-access` to a user who can't
+    read the action's collection, a plain `403` to a user who can't open the app, and `404` for a missing app, a
+    disabled one to a non-superuser, or an id that names no action. Success is a `200` whose body holds only the
+    result fields the action declares. An error's
     body is `{message, error-code, upstream-status?, errors?}`. The codes are
     `invalid-parameters` (`400`, with `errors` by parameter), `not-configured` and `host-not-allowed` (`400`),
     `upstream-rejected` (`400`), `upstream-unavailable`, `upstream-response-too-large` and
@@ -227,19 +232,14 @@ summary: Breaking changes to the Metabase API, listed by release.
     `content_type`. The values of the secrets that the request uses, and of the `X-Metabase-Identity` header, are
     `***` everywhere in it. What stops the request from being built, such as invalid parameters or a secret that isn't
     set, is answered as an error of the endpoint. A data app can't call it: it answers `403`.
-  - The new `POST /api/ee/apps/generate/http-actions` takes, for superusers only, `{collection, actions}`: the entity id
-    of a data app's collection, and the HTTP actions its `metabase.http-actions.ts` defines, by export name, each with
-    the keys of its YAML file (`entity_id`, `name`, `description`, `type` and `http_action`), templates as written.
-    It answers `[{path, contents, status}]`, sorted by `path`: for each action, the name and text of its YAML file in
-    the collection's directory as a remote-sync export writes them once a pull reads the file, so that the next pull
-    finds it unchanged, and `{status, reasons}`, as `GET /api/action` would give them for the action once imported.
-    It saves nothing. It answers `400` with `errors` by export name for each definition without `entity_id`, of
-    another type, with a key that a definition doesn't hold, or that a save would refuse, and for each whose entity id
-    or file another's would be too.
-  - The new `POST /api/ee/http-action/generate-service` takes, for superusers only, `{contents}`, the text of the YAML
-    file of an HTTP service, and answers `{path, contents}`: the file's path in the synced repository and its text as
-    a remote-sync export writes them once a pull reads the file. It saves nothing. Text that isn't the YAML of a
-    service, a key that a pull would drop, and a definition that a save would refuse are answered `400`.
+  - `POST /api/ee/apps/generate/actions` also takes an HTTP action, `{name, entity_id, type: "http_action",
+    http_action}`, the keys of its YAML file, and declares it with `defineHttpAction`: its entity id, and the types
+    of the parameters a caller sets, with an enum's values and a list's items, and of its result's fields. It answers
+    `400` for a definition the schema of an HTTP action refuses.
+  - `GET /api/ee/apps/:slug` answers a superuser with `allowed_actions: [{id, entity_id, name, type, collection_id,
+    archived}]`, the actions the app lists, by name. `GET /api/ee/apps/:slug/bundle` answers, on a `200` and a `304`,
+    with `X-Metabase-Data-App-Runnable-Actions`, a JSON array of the entity ids of the live actions the app lists that
+    the user runs through it, and `Cache-Control: private, no-cache`.
   - The new `POST /api/ee/http-action/:id/cache/invalidate` clears, for superusers only, the result cache of the HTTP
     action with `id`, its id or entity id, on every node, and answers `{cache_invalidated_at}`: a result stored before
     that time isn't served again. An action that doesn't cache has nothing to clear and is answered the same way. Any
@@ -274,9 +274,9 @@ summary: Breaking changes to the Metabase API, listed by release.
     each secret and variable stored under it, used or not. For a node of one of these types,
     `GET /api/ee/dependencies/graph` and `GET /api/ee/dependencies/graph/dependents` bring the dependencies of the
     HTTP actions and services up to date first, so they count a write of a service, secret or variable at once.
-  - The new `POST /api/ee/http-action/run` runs the HTTP action that `definition` defines, as
-    `POST /api/ee/apps/generate/http-actions` takes and checks each, with `parameters`, and saves nothing: a data app's
-    dev preview runs the actions its code defines before they are on the instance. It answers what
+  - The new `POST /api/ee/http-action/run` runs `action`, an HTTP action as its YAML file holds it but its collection,
+    checked as `POST /api/ee/http-action/test` checks a draft, with `parameters`, and saves nothing: a data app's dev
+    preview runs the actions it lists before they are on the instance. It answers what
     `POST /api/action/:id/execute` answers for the action once imported: the same status, body and errors. Only a dev
     preview that a superuser's API key authenticates may call it; any other request is answered `403` with the
     `error-code` `not-allowed`. Without the data apps feature it answers `402`.

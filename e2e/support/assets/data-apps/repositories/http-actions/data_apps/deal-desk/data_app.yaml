@@ -1,5 +1,9 @@
 allowed_actions:
 - action_id: 2cfpNUk0Pb5sItOz4jVAg
+- action_id: 2lXHVJYT93B2XGiuHJn3X
+- action_id: 5qArm5qgPsmgkiR2ut_Ee
+- action_id: ZhmIVEVyR2enkh6OGxWIf
+- action_id: cjKVq_da8civVM5GaJJaT
 allowed_hosts: []
 collection: U6nFIuNdfNoGKXe39FJZ6
 description: Works on a deal in the test CRM through HTTP actions.
