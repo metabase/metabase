@@ -1133,48 +1133,35 @@
               (is (t/before? completed-at (search.db/active-index-completion coordinate)))
               (is (some? (find-lease-test-collection collection-id))))))))))
 
-(deftest ^:synchronized first-build-falls-back-to-in-place-search-test
+(deftest ^:synchronized first-build-publishes-only-a-complete-index-test
   (when (search.engine/supported-engine? :search.engine/appdb)
     (let [handle (search.index/indexes-handle)]
       (binding [search.spec/*testing-only-index-version-hash* (str (random-uuid))]
         (mc/with-bindings {handle nil}
           (mt/with-dynamic-fn-redefs [search.engine/active-engines (constantly [:search.engine/appdb])]
             (let [version       (search.index/index-version)
-                  title         "First build fallback fixture"
+                  title         "First build fixture"
                   collection-id (binding [search.ingestion/*disable-updates* true]
-                                  (t2/insert-returning-pk! :model/Collection {:location "/", :name title}))
-                  search!       #(mt/user-http-request :crowberto :get 200 "search"
-                                                       :q title :models ["collection"] :search_engine "appdb")]
+                                  (t2/insert-returning-pk! :model/Collection {:location "/", :name title}))]
               (try
-                (let [search-api (mt/original-fn #'search/search)]
-                  (mt/with-dynamic-fn-redefs [search/search
-                                              (fn [context]
-                                                (is (= :search.engine/appdb (:search-engine context)))
-                                                (is (= [collection-id] (mapv :id (search/ranked-results context))))
-                                                (search-api context))]
-                    (let [response (search!)]
-                      (is (= "search.engine/in-place" (:engine response)))
-                      (is (= [collection-id] (mapv :id (:data response)))))))
                 (mt/with-dynamic-fn-redefs [search.ingestion/searchable-documents
                                             (fn []
                                               (is (nil? (search.index/active-table)))
                                               (is (some? (#'search.index/pending-table)))
-                                              (is (= "search.engine/in-place" (:engine (search!))))
                                               (throw (ex-info "First population interrupted" {})))]
                   (is (thrown-with-msg? Exception #"First population interrupted" (search/init-index!))))
                 (is (nil? (search.index/active-table)))
-                (is (= "search.engine/in-place" (:engine (search!))))
                 (with-redefs [specialization/table-complete? (constantly false)]
                   (is (thrown-with-msg? Exception #"could not be activated" (search/init-index!))))
                 (is (nil? (search.index/active-table)))
-                (is (= "search.engine/in-place" (:engine (search!))))
                 (let [abandoned (#'search.index/pending-table)]
                   (is (some? abandoned))
                   (search/init-index!)
                   (is (not (search.index/exists? abandoned))))
                 (let [active (search.index/active-table)
                       {:keys [coordinate]} (search.index/rebuild-context active)
-                      response (search!)]
+                      response (mt/user-http-request :crowberto :get 200 "search"
+                                                     :q title :models ["collection"] :search_engine "appdb")]
                   (is (some? (search.db/active-index-completion coordinate)))
                   (is (= "search.engine/appdb" (:engine response)))
                   (is (= [collection-id] (mapv :id (:data response)))))

@@ -286,7 +286,7 @@
   abort the caller's transaction before the sync and the retry."
   [f]
   (let [table (if (and config/is-prod? (nil? (:active @indexes-component)))
-                ;; The builder can hold the tracking lock across DDL and ANALYZE. Serve fallback during that work.
+                ;; The builder can hold the tracking lock across DDL and ANALYZE. Fail fast instead of queueing behind it.
                 (index-not-found! @indexes-component nil)
                 (or (active-table)
                     (u/prog1 (synced-active-table! nil)
