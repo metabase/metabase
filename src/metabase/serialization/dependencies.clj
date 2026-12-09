@@ -85,7 +85,7 @@
   "The `[child-model entity]` of each child entity that `entity`, an entity of `model`, nests (see
   [[metabase.serialization.spec]]), with its `:serdes/meta`. What isn't a list of maps in a malformed entity nests none."
   [model entity]
-  (for [[k child-model] (serialization.spec/children model)
+  (for [[k {child-model :model}] (serialization.spec/children model)
         :let  [xs (get entity k)]
         x     (when (sequential? xs) xs)
         :when (map? x)]
