@@ -1,0 +1,33 @@
+import type { ActionTestResult } from "metabase-types/api";
+
+import type {
+  HttpActionParameterFields,
+  HttpParameterValue,
+} from "../HttpParameterInputs";
+
+/** A typed parameter as the test form reads it. */
+export type HttpActionTestParameter = HttpActionParameterFields;
+
+/**
+ * The values the admin has set, by slug. A slug that isn't a key has its default; one whose value is undefined has been
+ * cleared.
+ */
+export type HttpActionTestValues = Partial<Record<string, HttpParameterValue>>;
+
+export type HttpActionTestRunOutcome = {
+  type: "run";
+  run: ActionTestResult;
+};
+
+export type HttpActionTestOutcome =
+  | HttpActionTestRunOutcome
+  /** The endpoint answered with an error status, as for parameters its checks refuse, and no run to show. */
+  | { type: "refused"; error: unknown };
+
+/** The test form's values and the outcome of its last send, which the page keeps across its tabs. */
+export type HttpActionTestState = {
+  values: HttpActionTestValues;
+  outcome?: HttpActionTestOutcome;
+  /** The last test that ran, which a refused one after it doesn't replace, so that the Response tab can still read it. */
+  lastRun?: HttpActionTestRunOutcome;
+};

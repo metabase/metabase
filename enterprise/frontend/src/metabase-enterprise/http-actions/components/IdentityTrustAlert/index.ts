@@ -1,0 +1,1 @@
+export { IdentityTrustAlert } from "./IdentityTrustAlert";

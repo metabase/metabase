@@ -8,6 +8,7 @@
    [metabase-enterprise.dependencies.models.dependency-status :as deps.dependency-status]
    [metabase-enterprise.dependencies.schema :as deps.schema]
    [metabase-enterprise.dependencies.task.dependency :as task.dependency]
+   [metabase-enterprise.http-request.core :as http-request]
    [metabase-enterprise.http-request.schema]
    [metabase-enterprise.sandbox.schema]
    [metabase.actions.schema :as actions.schema]
@@ -56,8 +57,8 @@
    :measure   [:name :description :created_at :creator :creator_id :table :table_id]
    :action    [:name :description :type :model_id :parameters :created_at :creator :creator_id :collection :collection_id]
    :data-app  [:slug :name :description :created_at]
-   :http-action-secret  [:name :created_at]
-   :http-action-env     [:name :created_at]
+   :http-action-secret  [:name :created_at :service_id]
+   :http-action-env     [:name :created_at :service_id]
    :http-action-service [:name :created_at]})
 
 (mr/def ::data-value
@@ -269,8 +270,8 @@
    :metabase.measures.schema/measure
    ::actions.schema/action
    :metabase.data-apps.schema/data-app
-   :metabase-enterprise.http-request.schema/secret
-   :metabase-enterprise.http-request.schema/env])
+   [:merge :metabase-enterprise.http-request.schema/secret [:map [:service_id {:optional true} [:maybe ms/PositiveInt]]]]
+   [:merge :metabase-enterprise.http-request.schema/env [:map [:service_id {:optional true} [:maybe ms/PositiveInt]]]]])
 
 (mu/defn- entity-value :- ::entity
   [entity-type :- ::deps.dependency-types/dependency-types
@@ -314,8 +315,8 @@
    :action    [:id :name :description :type :model_id :parameters :created_at :creator_id :collection_id]
    :data-app  [:id :slug :name :description :created_at]
    ;; never a secret's value
-   :http-action-secret  [:id :name :created_at]
-   :http-action-env     [:id :name :created_at]
+   :http-action-secret  [:id :name :created_at :service_entity_id]
+   :http-action-env     [:id :name :created_at :service_entity_id]
    :http-action-service [:id :name :created_at]})
 
 (mr/def ::include-archived-items
@@ -463,7 +464,11 @@
     ;; Like the data-app API, which gives a non-admin only an app's names.
     :data-app (cond->> entities
                 (not api/*is-superuser?*) (map #(select-keys % [:id :slug :name])))
-    (:http-action-secret :http-action-env :http-action-service) entities))
+    ;; with the id of its service, whose page shows it
+    (:http-action-secret :http-action-env)
+    (let [services (http-request/services-by-entity-id (into #{} (map :service_entity_id) entities))]
+      (map #(assoc % :service_id (:id (services (:service_entity_id %)))) entities))
+    :http-action-service entities))
 
 (mu/defn- fetch-and-hydrate-nodes :- [:map-of ::deps.schema/node Entity]
   "Fetches and hydrates entities for the given nodes.

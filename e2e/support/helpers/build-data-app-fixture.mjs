@@ -11,13 +11,14 @@ import {
   SDK_DATA_APP_DEV_CONFIG_SOURCE,
 } from "./data-app-fixture-paths.mjs";
 
-const slug = process.argv[2];
-if (!slug) {
-  console.error("usage: build-data-app-fixture.mjs <slug>");
+if (!process.argv[2]) {
+  console.error("usage: build-data-app-fixture.mjs <app-dir>");
   process.exit(2);
 }
 
-const appDir = path.join(DATA_APP_FIXTURES_DIR, "data_apps", slug);
+// Resolved now: the build runs with the app's directory as its working directory.
+const appDir = path.resolve(process.argv[2]);
+const slug = path.basename(appDir);
 
 if (!fs.existsSync(path.join(appDir, "src"))) {
   console.error(`data-app fixture "${slug}" has no src/ at ${appDir}`);

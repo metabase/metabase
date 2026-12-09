@@ -59,11 +59,20 @@ export function dataStudioDataAppPermissions(slug: string) {
   return `${dataStudioDataApp(slug)}/permissions`;
 }
 
+/** The tabs of an app's HTTP action page besides its definition, by their URL segment. */
+export type DataStudioDataAppHttpActionTab =
+  | "parameters"
+  | "response"
+  | "test"
+  | "dependencies";
+
 export function dataStudioDataAppAction(
   slug: string,
   actionId: WritebackActionId,
+  tab?: DataStudioDataAppHttpActionTab,
 ) {
-  return `${dataStudioDataAppActions(slug)}/${actionId}`;
+  const url = `${dataStudioDataAppActions(slug)}/${actionId}`;
+  return tab === undefined ? url : `${url}/${tab}`;
 }
 
 export function dataStudioDataAppActionFields(

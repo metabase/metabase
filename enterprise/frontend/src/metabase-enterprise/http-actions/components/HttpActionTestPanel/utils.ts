@@ -1,0 +1,100 @@
+import { match } from "ts-pattern";
+import _ from "underscore";
+
+import { getErrorMessage } from "metabase/api/utils";
+import type {
+  ActionTestBody,
+  HttpActionTestParameters,
+} from "metabase-types/api";
+import { isObject } from "metabase-types/guards";
+
+import { isValueOfType } from "../../utils";
+import type { HttpParameterValue } from "../HttpParameterInputs";
+
+import type { HttpActionTestParameter, HttpActionTestValues } from "./types";
+
+/**
+ * Whether `parameter` is a boolean that can be left unset, as one that isn't required and has no default can. Its
+ * input then offers "not set" besides true and false; any other boolean is a checkbox.
+ */
+export function isUnsettableBoolean(
+  parameter: HttpActionTestParameter,
+): boolean {
+  return (
+    parameter.type === "boolean" &&
+    parameter.required !== true &&
+    parameter.default === undefined
+  );
+}
+
+/**
+ * The value the form shows for `parameter`: the one the admin set, else its default, unless its input can't show it,
+ * as a default of another type. A boolean that is a checkbox always has one, as the checkbox shows,
+ * so a required one is never missing and its checkbox isn't marked required.
+ */
+export function getTestValue(
+  parameter: HttpActionTestParameter,
+  values: HttpActionTestValues,
+): HttpParameterValue | undefined {
+  const value = _.has(values, parameter.slug)
+    ? values[parameter.slug]
+    : parameter.default;
+  return match(parameter)
+    .with({ type: "boolean" }, () => {
+      if (typeof value === "boolean") {
+        return value;
+      }
+      return isUnsettableBoolean(parameter) ? undefined : false;
+    })
+    .with({ type: "enum" }, ({ values: enumValues }) =>
+      typeof value === "string" && enumValues?.includes(value)
+        ? value
+        : undefined,
+    )
+    .otherwise(({ type }) => {
+      // NaN stands for a number's text that isn't one yet, which its error refuses
+      const isOfType = isValueOfType(Number.isNaN(value) ? 0 : value, type);
+      return isOfType ? value : undefined;
+    });
+}
+
+export function getTestRequestParameters(
+  parameters: readonly HttpActionTestParameter[],
+  values: HttpActionTestValues,
+): HttpActionTestParameters {
+  return Object.fromEntries(
+    parameters.flatMap((parameter): [string, HttpParameterValue][] => {
+      const value = getTestValue(parameter, values);
+      return value === undefined || value === ""
+        ? []
+        : [[parameter.slug, value]];
+    }),
+  );
+}
+
+/** The body of the error a test was refused with: its message, error code and errors by parameter. */
+export function getRefusedTestError(error: unknown) {
+  const data = isObject(error) && isObject(error.data) ? error.data : {};
+  return {
+    message: getErrorMessage(error),
+    ..._.pick(data, "error-code", "errors"),
+  };
+}
+
+/**
+ * The text the Test tab shows for a message body: JSON indented, and text as it is, with each `\n` escape as a line
+ * break. Null for no body.
+ */
+export function getBodyText({
+  body,
+  content_type,
+}: ActionTestBody): string | null {
+  const text =
+    content_type === "application/json"
+      ? JSON.stringify(body, null, 2)
+      : typeof body === "string" && body !== ""
+        ? body
+        : null;
+  // an n after an escaped backslash is no escape, as in "C:\\new"
+  return text?.replace(/(?<!\\)((?:\\\\)*)\\n/g, "$1\n") ?? null;
+}

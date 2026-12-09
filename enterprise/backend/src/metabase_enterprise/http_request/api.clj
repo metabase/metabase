@@ -18,13 +18,15 @@
 (set! *warn-on-reflection* true)
 
 (mr/def ::service
-  "A service as the API returns it: its columns, how many actions name it, archived ones included, and whether a secret
-  or env value that it or its actions use has no value. Nobody can change it."
+  "A service as the API returns it: its columns, how many actions name it, archived ones included, whether it can run,
+  and why not as `:status_reasons`: a secret or env value that it or its actions use has no value, or this instance
+  can't sign the user's identity it sends. Nobody can change it."
   [:merge ::http-request.schema/service
    [:map
-    [:action_count [:int {:min 0}]]
-    [:status       [:enum "ok" "needs-setup"]]
-    [:can_write    [:= false]]]])
+    [:action_count   [:int {:min 0}]]
+    [:status         [:enum "ok" "needs-setup"]]
+    [:status_reasons [:sequential :string]]
+    [:can_write      [:= false]]]])
 
 (mr/def ::stored
   "What a response adds to the columns of a stored secret or env value: that it is set, its creator, and the actions
@@ -75,24 +77,28 @@
               (update-vals (get usages (:entity_id service)) (comp set keys))))
 
 (defn- presented-services
-  "`services` as the API returns them, reading for all of them at once the actions that name them, and which of the
-  names they use have a value."
+  "`services` as the API returns them, reading for all of them at once the actions that name them, which of the names
+  they use have a value, and whether this instance can sign the user's identity."
   [services]
-  (let [entity-ids (mapv :entity_id services)
-        usages     (http-request/all-usages)
-        actions    (http-request/all-service-usages entity-ids)
-        stored     (fn [model]
-                     (into #{} (map (juxt :service_entity_id :name)) (http-request.db/stored-rows model entity-ids)))
-        secret-set (stored :model/HttpRequestSecret)
-        env-set    (stored :model/HttpRequestEnv)]
-    (for [{:keys [entity_id env] :as service} (http-request.db/hydrate-services services)
+  (let [entity-ids      (mapv :entity_id services)
+        usages          (http-request/all-usages)
+        actions         (http-request/all-service-usages entity-ids)
+        stored          (fn [model]
+                          (into #{} (map (juxt :service_entity_id :name)) (http-request.db/stored-rows model entity-ids)))
+        secret-set      (stored :model/HttpRequestSecret)
+        env-set         (stored :model/HttpRequestEnv)
+        identity-errors (delay (http-request/identity-setup-errors))]
+    (for [{:keys [entity_id env request] :as service} (http-request.db/hydrate-services services)
           :let [names    (used-names service usages)
                 defaults (into #{} (comp (filter #(contains? % :default)) (map :name)) env)
-                unset?   (or (some #(not (secret-set [entity_id %])) (:secrets names))
-                             (some #(not (or (env-set [entity_id %]) (defaults %))) (:env names)))]]
+                reasons  (http-request/setup-reasons
+                          {:unset-secrets   (sort (remove #(secret-set [entity_id %]) (:secrets names)))
+                           :unset-env       (sort (remove #(or (env-set [entity_id %]) (defaults %)) (:env names)))
+                           :identity-errors (if (:sign_identity request) @identity-errors [])})]]
       (assoc service
-             :action_count (count (get actions entity_id))
-             :status       (if unset? "needs-setup" "ok")))))
+             :action_count   (count (get actions entity_id))
+             :status         (if (seq reasons) "needs-setup" "ok")
+             :status_reasons reasons))))
 
 (defn- present-service
   "The service with `id` as the API returns it; a 404 for none."

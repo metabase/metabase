@@ -677,6 +677,14 @@
          (is (= (synced-file (:id (actions-rest.tu/load-request-discount!)))
                 (:contents (second generated)))))))))
 
+(deftest generate-http-actions-needs-setup-test
+  (do-with-http-actions-app!
+   (fn []
+     (testing "a definition whose service's secret and variable have no value on the instance needs setup, each named"
+       (is (=? [{:path "requestdiscount.yaml" :status {:status "needs-setup" :reasons [#".*crm_api_token.*" #".*crm_base_url.*"]}}]
+               (generate-http-actions :crowberto 200 (app-collection-entity-id)
+                                      {:requestDiscount (actions-rest.tu/request-discount-definition)})))))))
+
 (deftest generate-http-actions-refuses-test
   (do-with-http-actions-app!
    (fn []

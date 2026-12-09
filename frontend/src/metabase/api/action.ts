@@ -3,6 +3,7 @@ import _ from "underscore";
 import type {
   ActionExecutionResult,
   CreateActionRequest,
+  DataStudioAction,
   ExecuteActionRequest,
   ExecuteDashcardActionRequest,
   ExecuteUnsavedActionRequest,
@@ -59,6 +60,15 @@ export const actionApi = Api.injectEndpoints({
           ),
         ),
     }),
+    // the same endpoint as getAction, typed for an HTTP action too, which a superuser reads there
+    getDataStudioAction: builder.query<DataStudioAction, GetActionRequest>({
+      query: ({ id }) => ({
+        method: "GET",
+        url: `/api/action/${id}`,
+      }),
+      providesTags: (action) =>
+        action === undefined ? [] : provideActionTags(action),
+    }),
     createAction: builder.mutation<WritebackAction, CreateActionRequest>({
       query: (body) => ({
         method: "POST",
@@ -98,15 +108,26 @@ export const actionApi = Api.injectEndpoints({
         { id, ...patch },
         { dispatch, queryFulfilled },
       ) => {
-        const patchResult = dispatch(
-          actionApi.util.updateQueryData("getAction", { id }, (draft) => {
-            Object.assign(draft, patch);
-          }),
-        );
+        const patchResults = [
+          dispatch(
+            actionApi.util.updateQueryData("getAction", { id }, (draft) => {
+              Object.assign(draft, patch);
+            }),
+          ),
+          dispatch(
+            actionApi.util.updateQueryData(
+              "getDataStudioAction",
+              { id },
+              (draft) => {
+                Object.assign(draft, patch);
+              },
+            ),
+          ),
+        ];
         try {
           await queryFulfilled;
         } catch {
-          patchResult.undo();
+          patchResults.forEach((patchResult) => patchResult.undo());
         }
       },
     }),
@@ -233,6 +254,7 @@ export const actionApi = Api.injectEndpoints({
 export const {
   useGetActionQuery,
   useLazyGetActionQuery,
+  useGetDataStudioActionQuery,
   useListActionsQuery,
   useListPublicActionsQuery,
   useCreateActionMutation,

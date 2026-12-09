@@ -41,40 +41,49 @@ function run(script: string, args: string[], env: NodeJS.ProcessEnv = {}) {
 
 const REPOSITORY_DIRS = ["collections", "databases", "data_apps"];
 
-let buildingApps: Promise<void> | undefined;
+const buildingApps = new Map<string, Promise<void>>();
 
-/** Builds every fixture app once per Cypress process, into its own `dist/`. */
-function buildDataApps() {
-  buildingApps ??= (async () => {
-    const appsDir = path.join(DATA_APP_FIXTURES_DIR, "data_apps");
+/**
+ * Builds every app of the fixture repository at `repository` once per Cypress
+ * process, into its own `dist/`.
+ */
+function buildDataApps(repository: string) {
+  let building = buildingApps.get(repository);
 
-    for (const slug of fs.readdirSync(appsDir)) {
-      await run(DATA_APP_BUILD_SCRIPT, [slug]);
-    }
-  })();
+  if (building === undefined) {
+    building = (async () => {
+      const appsDir = path.join(repository, "data_apps");
 
-  return buildingApps;
+      for (const slug of fs.readdirSync(appsDir)) {
+        await run(DATA_APP_BUILD_SCRIPT, [path.join(appsDir, slug)]);
+      }
+    })();
+    buildingApps.set(repository, building);
+  }
+
+  return building;
 }
 
 /**
- * Builds the fixture apps and copies the fixture repository, with the built
+ * Builds the apps of the fixture repository at `repository`, by default
+ * `e2e/support/assets/data-apps`, and copies the repository, with the built
  * bundles, into `destination`, as an author's repository holds them.
  */
 export async function copyDataAppsFixture({
   destination,
+  repository = DATA_APP_FIXTURES_DIR,
 }: {
   destination: string;
+  repository?: string;
 }): Promise<null> {
-  await buildDataApps();
+  await buildDataApps(repository);
 
   for (const dir of REPOSITORY_DIRS) {
-    fs.cpSync(
-      path.join(DATA_APP_FIXTURES_DIR, dir),
-      path.join(destination, dir),
-      {
-        recursive: true,
-      },
-    );
+    const source = path.join(repository, dir);
+
+    if (fs.existsSync(source)) {
+      fs.cpSync(source, path.join(destination, dir), { recursive: true });
+    }
   }
 
   return null;

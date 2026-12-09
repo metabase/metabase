@@ -74,6 +74,9 @@ export function getNodeDescription(node: DependencyNode): string | null {
   switch (node.type) {
     case "document":
     case "sandbox":
+    case "http-action-secret":
+    case "http-action-env":
+    case "http-action-service":
       return null;
     default:
       return node.data.description ?? "";
@@ -132,6 +135,12 @@ export function getNodeIconWithType(
       return "bolt";
     case "data-app":
       return "app";
+    case "http-action-secret":
+      return "lock";
+    case "http-action-env":
+      return "variable";
+    case "http-action-service":
+      return "globe";
   }
 }
 
@@ -253,6 +262,26 @@ export function getNodeLink(node: DependencyNode): NodeLink | null {
       return {
         label: t`View this data app`,
         url: Urls.dataApp(node.data.slug),
+      };
+    case "http-action-secret":
+      // a secret whose service is gone has no page
+      return node.data.service_id === null
+        ? null
+        : {
+            label: t`View this secret`,
+            url: Urls.dataStudioServiceSecret(node.data.service_id, node.id),
+          };
+    case "http-action-env":
+      return node.data.service_id === null
+        ? null
+        : {
+            label: t`View this variable`,
+            url: Urls.dataStudioServiceVariable(node.data.service_id, node.id),
+          };
+    case "http-action-service":
+      return {
+        label: t`View this service`,
+        url: Urls.dataStudioService(node.id),
       };
   }
 }
@@ -390,6 +419,9 @@ export function getNodeLocationInfo(
     case "transform":
     case "sandbox":
     case "data-app":
+    case "http-action-secret":
+    case "http-action-env":
+    case "http-action-service":
       return null;
   }
 }
@@ -458,6 +490,9 @@ export function getNodeCreatedAt(node: DependencyNode): string | null {
     case "snippet":
     case "transform":
     case "action":
+    case "http-action-secret":
+    case "http-action-env":
+    case "http-action-service":
       return node.data.created_at;
     case "data-app":
       return node.data.created_at ?? null;
@@ -665,6 +700,12 @@ export function getDependencyGroupType(
       return "action";
     case "data-app":
       return "data-app";
+    case "http-action-secret":
+      return "http-action-secret";
+    case "http-action-env":
+      return "http-action-env";
+    case "http-action-service":
+      return "http-action-service";
   }
 }
 
@@ -701,6 +742,12 @@ export function getDependencyGroupTypeInfo(
       return { label: t`Data action`, color: "text-secondary" };
     case "data-app":
       return { label: t`Data app`, color: "accent4" };
+    case "http-action-secret":
+      return { label: t`Secret`, color: "text-secondary" };
+    case "http-action-env":
+      return { label: t`Variable`, color: "text-secondary" };
+    case "http-action-service":
+      return { label: t`Service`, color: "text-secondary" };
   }
 }
 
@@ -754,6 +801,7 @@ export function getDependentGroups(node: DependencyNode): DependentGroup[] {
     measure = 0,
     action = 0,
     "data-app": dataApp = 0,
+    "http-action-service": service = 0,
   } = node.dependents_count ?? {};
 
   const groups: DependentGroup[] = [
@@ -770,6 +818,7 @@ export function getDependentGroups(node: DependencyNode): DependentGroup[] {
     { type: "measure", count: measure },
     { type: "action", count: action },
     { type: "data-app", count: dataApp },
+    { type: "http-action-service", count: service },
   ];
 
   return groups.filter(({ count }) => count !== 0);
@@ -854,6 +903,12 @@ export function getDependentGroupLabel({
       return c("{0} is the number of data apps").ngettext(
         msgid`${count} data app`,
         `${count} data apps`,
+        count,
+      );
+    case "http-action-service":
+      return c("{0} is the number of services").ngettext(
+        msgid`${count} service`,
+        `${count} services`,
         count,
       );
     default:

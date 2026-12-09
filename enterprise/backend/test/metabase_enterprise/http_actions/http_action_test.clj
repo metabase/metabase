@@ -570,6 +570,8 @@
                              (:nodes (mt/user-http-request :crowberto :get 200 "ee/dependencies/graph"
                                                            :id action-id :type "action")))]
             (is (=? {:data {:name "crm_api_token"}} node))
+            (testing "with the id of its service, whose page it opens on"
+              (is (= (crm-service-id) (get-in node [:data :service_id]))))
             (is (not (contains? (:data node) :value))))
           (testing "a secret of no service is unreferenced, one no request uses is not"
             (is (contains? (unreferenced :crowberto) ["http-action-secret" orphan-id]))

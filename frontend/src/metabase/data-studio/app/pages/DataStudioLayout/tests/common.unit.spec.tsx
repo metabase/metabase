@@ -170,24 +170,25 @@ describe("DataStudioLayout", () => {
     });
   });
 
-  describe("data apps tab", () => {
-    it("shows Data apps as an upsell for admins", async () => {
-      setup();
+  describe.each([{ name: "Data apps", href: Urls.dataStudioDataApps() }])(
+    "$name tab",
+    ({ name, href }) => {
+      it("shows the tab as an upsell for admins", async () => {
+        setup();
 
-      const dataAppsTab = await screen.findByRole("link", {
-        name: "Data apps",
+        const tab = await screen.findByRole("link", { name });
+        expect(tab).toHaveAttribute("href", href);
+        expect(within(tab).getByTestId("upsell-gem")).toBeInTheDocument();
       });
-      expect(dataAppsTab).toHaveAttribute("href", Urls.dataStudioDataApps());
-      expect(within(dataAppsTab).getByTestId("upsell-gem")).toBeInTheDocument();
-    });
 
-    it("hides Data apps from non-admins", async () => {
-      setup({ isAdmin: false });
+      it("hides the tab from non-admins", async () => {
+        setup({ isAdmin: false });
 
-      expect(await screen.findByTestId("data-studio-nav")).toBeInTheDocument();
-      expect(
-        screen.queryByRole("link", { name: "Data apps" }),
-      ).not.toBeInTheDocument();
-    });
-  });
+        expect(
+          await screen.findByTestId("data-studio-nav"),
+        ).toBeInTheDocument();
+        expect(screen.queryByRole("link", { name })).not.toBeInTheDocument();
+      });
+    },
+  );
 });

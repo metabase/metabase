@@ -785,6 +785,14 @@
                 (is (contains? (listed-ids :archived true) (:id in-folder)))
                 (is (not (contains? (listed-ids) (:id in-folder))))))))))))
 
+(deftest get-archived-query-action-test
+  (testing "GET /api/action/:id doesn't find an archived query action"
+    (mt/with-actions-test-data-and-actions-enabled
+      (mt/with-model-cleanup [:model/Action]
+        (let [{:keys [id]} (mt/user-http-request :crowberto :post 200 "action" (model-less-query-action nil))]
+          (mt/user-http-request :crowberto :put 200 (str "action/" id) {:archived true})
+          (mt/user-http-request :crowberto :get 404 (str "action/" id)))))))
+
 (deftest list-actions-by-type-test
   (testing "GET /api/action?type= returns only actions of that type, alone or combined with model-id"
     (mt/with-actions-test-data-and-actions-enabled

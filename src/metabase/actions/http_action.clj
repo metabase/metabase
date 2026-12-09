@@ -76,6 +76,13 @@
   [_http-action-map]
   [])
 
+(defenterprise with-statuses
+  "`actions` with the status of each HTTP action among them as its `:status`: whether it can run on this instance, and
+  why not. Unchanged without the data apps feature."
+  metabase-enterprise.http-actions.resolve
+  [actions]
+  actions)
+
 (defenterprise dependencies-by-id
   "The dependencies of each of the HTTP `actions`, by its id, as `{entity-type #{entity-id}}`: the service it names,
   read for all of them at once. None without the data apps feature."

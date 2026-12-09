@@ -7,10 +7,11 @@ import {
 import { PLUGIN_DATA_TESTING, PLUGIN_DEPENDENCIES } from "metabase/plugins";
 import { useLocation } from "metabase/router";
 
+/** The URL of each tab; a tab without one isn't shown, such as Dependencies before the entity is saved. */
 export type EntityDetailTabUrls = {
   definition: string;
-  revisions: string;
-  dependencies: string;
+  revisions?: string;
+  dependencies?: string;
   tests?: string;
 };
 
@@ -26,12 +27,15 @@ export function EntityDetailTabs({ urls }: EntityDetailTabsProps) {
       label: t`Definition`,
       to: urls.definition,
     },
-    {
+  ];
+
+  if (urls.revisions) {
+    tabs.push({
       label: t`Revision history`,
       to: urls.revisions,
       isSelected: location.pathname.startsWith(urls.revisions),
-    },
-  ];
+    });
+  }
 
   if (PLUGIN_DATA_TESTING.isEnabled && urls.tests) {
     tabs.push({
@@ -41,7 +45,7 @@ export function EntityDetailTabs({ urls }: EntityDetailTabsProps) {
     });
   }
 
-  if (PLUGIN_DEPENDENCIES.isEnabled) {
+  if (PLUGIN_DEPENDENCIES.isEnabled && urls.dependencies) {
     tabs.push({
       label: t`Dependencies`,
       to: urls.dependencies,

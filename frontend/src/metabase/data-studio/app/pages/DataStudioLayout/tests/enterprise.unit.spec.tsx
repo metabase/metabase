@@ -3,6 +3,7 @@ import fetchMock from "fetch-mock";
 
 import { screen, waitFor, within } from "__support__/ui";
 import { reinitialize } from "metabase/plugins";
+import * as Urls from "metabase/urls";
 
 import { DEFAULT_EE_SETTINGS, setup } from "./setup";
 
@@ -155,36 +156,86 @@ describe("DataStudioLayout", () => {
       ...(DEFAULT_EE_SETTINGS.enterprisePlugins ?? []),
       "data-apps" as const,
     ];
+    const withDataApps = {
+      ...DEFAULT_EE_SETTINGS,
+      enterprisePlugins,
+      tokenFeatures: {
+        ...DEFAULT_EE_SETTINGS.tokenFeatures,
+        "data-apps": true,
+      },
+    };
 
     afterEach(() => {
       reinitialize();
     });
 
-    it("shows Data apps as an upsell without the data-apps feature", async () => {
-      setup({ ...DEFAULT_EE_SETTINGS, enterprisePlugins });
+    describe.each([{ name: "Data apps", href: Urls.dataStudioDataApps() }])(
+      "$name tab",
+      ({ name, href }) => {
+        it("shows the tab as an upsell without the data-apps feature", async () => {
+          setup({ ...DEFAULT_EE_SETTINGS, enterprisePlugins });
 
-      const dataAppsTab = await screen.findByRole("link", {
-        name: "Data apps",
-      });
-      expect(within(dataAppsTab).getByTestId("upsell-gem")).toBeInTheDocument();
-    });
+          const tab = await screen.findByRole("link", { name });
+          expect(tab).toHaveAttribute("href", href);
+          expect(within(tab).getByTestId("upsell-gem")).toBeInTheDocument();
+        });
 
-    it("shows Data apps without an upsell with the data-apps feature", async () => {
-      setup({
-        ...DEFAULT_EE_SETTINGS,
-        enterprisePlugins,
-        tokenFeatures: {
-          ...DEFAULT_EE_SETTINGS.tokenFeatures,
-          "data-apps": true,
-        },
+        it("shows the tab without an upsell with the data-apps feature", async () => {
+          setup(withDataApps);
+
+          const tab = await screen.findByRole("link", { name });
+          expect(tab).toHaveAttribute("href", href);
+          expect(
+            within(tab).queryByTestId("upsell-gem"),
+          ).not.toBeInTheDocument();
+        });
+
+        it("hides the tab from non-admins", async () => {
+          setup({ ...withDataApps, isAdmin: false });
+
+          expect(
+            await screen.findByTestId("data-studio-nav"),
+          ).toBeInTheDocument();
+          expect(screen.queryByRole("link", { name })).not.toBeInTheDocument();
+        });
+      },
+    );
+
+    describe("Services tab", () => {
+      const getTabNames = async () =>
+        within(await screen.findByTestId("data-studio-nav"))
+          .getAllByRole("link")
+          .map((tab) => tab.getAttribute("aria-label"));
+
+      it("shows Services above Data actions to admins with the data-apps feature", async () => {
+        setup(withDataApps);
+
+        const tabNames = await getTabNames();
+        expect(tabNames.indexOf("Data actions")).toBeGreaterThan(0);
+        expect(tabNames[tabNames.indexOf("Data actions") - 1]).toBe("Services");
+        expect(screen.getByRole("link", { name: "Services" })).toHaveAttribute(
+          "href",
+          Urls.dataStudioServices(),
+        );
       });
 
-      const dataAppsTab = await screen.findByRole("link", {
-        name: "Data apps",
+      it("hides Services without the data-apps feature", async () => {
+        setup({ ...DEFAULT_EE_SETTINGS, enterprisePlugins });
+
+        expect(await getTabNames()).toContain("Data actions");
+        expect(
+          screen.queryByRole("link", { name: "Services" }),
+        ).not.toBeInTheDocument();
       });
-      expect(
-        within(dataAppsTab).queryByTestId("upsell-gem"),
-      ).not.toBeInTheDocument();
+
+      it("hides Services from non-admins", async () => {
+        setup({ ...withDataApps, isAdmin: false });
+
+        expect(await getTabNames()).toContain("Data actions");
+        expect(
+          screen.queryByRole("link", { name: "Services" }),
+        ).not.toBeInTheDocument();
+      });
     });
   });
 });

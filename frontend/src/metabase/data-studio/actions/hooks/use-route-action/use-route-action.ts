@@ -1,24 +1,28 @@
 import { t } from "ttag";
 
-import { skipToken, useGetActionQuery } from "metabase/api";
+import { skipToken, useGetDataStudioActionQuery } from "metabase/api";
 import { useParams } from "metabase/router";
 import * as Urls from "metabase/urls";
-import type { WritebackAction } from "metabase-types/api";
+import type { DataStudioAction, WritebackAction } from "metabase-types/api";
+import { isHttpAction } from "metabase-types/guards";
 
-type RouteActionResult = {
-  action: WritebackAction | undefined;
+type RouteActionResult<A> = {
+  action: A | undefined;
   isLoading: boolean;
   error: unknown;
 };
 
-export function useRouteAction(): RouteActionResult {
+/** The action of the `:actionId` route segment, of any type. */
+function useRouteDataStudioAction(): RouteActionResult<DataStudioAction> {
   const params = useParams<{ actionId: string }>();
   const actionId = Urls.extractEntityId(params.actionId);
   const {
     currentData: action,
     isFetching,
     error,
-  } = useGetActionQuery(actionId != null ? { id: actionId } : skipToken);
+  } = useGetDataStudioActionQuery(
+    actionId != null ? { id: actionId } : skipToken,
+  );
   const isLoading = action === undefined && isFetching;
   const isNotFound = !isLoading && error === undefined && action === undefined;
 
@@ -26,5 +30,17 @@ export function useRouteAction(): RouteActionResult {
     action,
     isLoading,
     error: isNotFound ? t`Action not found.` : error,
+  };
+}
+
+/** The query or implicit action of the `:actionId` route segment; an HTTP action has pages of its own. */
+export function useRouteAction(): RouteActionResult<WritebackAction> {
+  const { action, isLoading, error } = useRouteDataStudioAction();
+  const isHttp = action !== undefined && isHttpAction(action);
+
+  return {
+    action: action === undefined || isHttpAction(action) ? undefined : action,
+    isLoading,
+    error: isHttp ? t`Action not found.` : error,
   };
 }

@@ -14,6 +14,8 @@ export type { DashboardDetails } from "./createDashboard";
 export { createDashboardWithQuestions } from "./createDashboardWithQuestions";
 export { createDashboardWithTabs } from "./createDashboardWithTabs";
 export { createDocument } from "./createDocument";
+export { createHttpRequestEnv } from "./createHttpRequestEnv";
+export { createHttpRequestSecret } from "./createHttpRequestSecret";
 export { createLibrary } from "./createLibrary";
 export type { LibraryCollectionIds } from "./createLibrary";
 export { createModerationReview } from "./createModerationReview";

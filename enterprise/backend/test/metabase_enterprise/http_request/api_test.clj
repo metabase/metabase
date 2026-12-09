@@ -132,18 +132,45 @@
                   (is (not (t2/exists? :model/HttpRequestSecret :id secret-id)))
                   (is (not (t2/exists? :model/HttpRequestEnv :id env-id)))))))))))))
 
-(deftest status-test
-  (with-service! [service]
-    (testing "a service needs setup while a secret it or its actions use isn't set"
-      (is (=? {:status "needs-setup"} (mt/user-http-request :crowberto :get 200 (path service))))
+(defn- status
+  "The status of `service` and its reasons, as the API returns them for it and in the list."
+  [service]
+  (let [answer (juxt :status :status_reasons)
+        own    (answer (mt/user-http-request :crowberto :get 200 (path service)))]
+    (is (= own (answer (listed :crowberto "ee/http-service" (:name service)))))
+    own))
+
+(def ^:private no-jwt-secret
+  "Sending the user's identity requires the JWT SSO secret, which isn't set.")
+
+(deftest status-reasons-test
+  (testing "a service needs setup while a secret it or its actions use isn't set, and says which"
+    (do-with-service!
+     {:name "Tokens" :secrets [{:name "token"}] :request {:url "https://api.example.com"}}
+     (fn [service]
+       (is (= ["needs-setup" ["These secrets aren't set: token."]] (status service)))
+       (mt/user-http-request :crowberto :post 200 (path service "secret") (assoc secret-body :name "token"))
+       (is (= ["ok" []] (status service))))))
+  (testing "an env value with a default counts as set, and one its actions use without a row or a default doesn't"
+    (with-service! [service]
       (mt/user-http-request :crowberto :post 200 (path service "secret") secret-body)
-      (testing "and an env value with a default counts as set"
-        (is (=? {:status "ok"} (mt/user-http-request :crowberto :get 200 (path service))))))
-    (testing "an env value its actions use, without a row or a default, makes it need setup"
+      (is (= ["ok" []] (status service)))
       (do-with-usages
        (:entity_id service) {:env ["crm_region"]}
        (fn []
-         (is (=? {:status "needs-setup"} (listed :crowberto "ee/http-service" "CRM"))))))))
+         (is (= ["needs-setup" ["These env values aren't set: crm_region."]] (status service)))))))
+  (testing "a service that sends the user's identity needs setup while this instance can't sign it, after its values"
+    (do-with-service!
+     {:name "Signed" :secrets [{:name "token"}] :request {:url "https://api.example.com" :sign_identity true}}
+     (fn [service]
+       (mt/with-premium-features #{:data-apps :sso-jwt}
+         (mt/with-temporary-setting-values [http-request-identity-allowed-origins ["https://api.example.com"]]
+           (mt/with-temporary-setting-values [jwt-shared-secret nil]
+             (is (= ["needs-setup" ["These secrets aren't set: token." no-jwt-secret]] (status service)))
+             (mt/user-http-request :crowberto :post 200 (path service "secret") (assoc secret-body :name "token"))
+             (is (= ["needs-setup" [no-jwt-secret]] (status service))))
+           (mt/with-temporary-setting-values [jwt-shared-secret (apply str (repeat 64 "a"))]
+             (is (= ["ok" []] (status service))))))))))
 
 (deftest secret-value-never-returned-test
   (with-service! [service]

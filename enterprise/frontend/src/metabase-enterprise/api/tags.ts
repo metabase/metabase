@@ -21,6 +21,8 @@ import {
   type DependencyGraph,
   type DependencyNode,
   type DocumentDependencyNode,
+  type HttpRequestEnv,
+  type HttpRequestSecret,
   type MeasureDependencyNode,
   type MeasureTest,
   type PythonLibrary,
@@ -65,6 +67,9 @@ export const ENTERPRISE_TAG_TYPES = [
   "action-test",
   "measure-test",
   "data-test-run",
+  "http-action-env",
+  "http-action-secret",
+  "http-action-service",
 ] as const;
 
 export type EnterpriseTagType = TagType | (typeof ENTERPRISE_TAG_TYPES)[number];
@@ -249,6 +254,10 @@ export function provideDependencyNodeTags(
       return provideActionDependencyNodeTags(node);
     case "data-app":
       return provideDataAppDependencyNodeTags(node);
+    case "http-action-secret":
+    case "http-action-env":
+    case "http-action-service":
+      return [idTag(node.type, node.id)];
   }
 }
 
@@ -380,4 +389,15 @@ export function provideDataTestRunListTags(
   runs: DataTestRun[],
 ): TagDescription<EnterpriseTagType>[] {
   return [listTag("data-test-run"), ...runs.flatMap(provideDataTestRunTags)];
+}
+
+/** A name that a service or its actions use and that isn't set has no id to tag. */
+export function provideHttpRequestItemListTags(
+  type: "http-action-secret" | "http-action-env",
+  items: (HttpRequestSecret | HttpRequestEnv)[],
+): TagDescription<EnterpriseTagType>[] {
+  return [
+    listTag(type),
+    ...items.flatMap((item) => (item.set ? [idTag(type, item.id)] : [])),
+  ];
 }

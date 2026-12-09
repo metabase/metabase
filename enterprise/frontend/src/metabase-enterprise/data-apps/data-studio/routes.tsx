@@ -107,6 +107,11 @@ export function getDataStudioDataAppRoutes(IsAdmin: ComponentType) {
             />
           </Route>
         )}
+        {/* an HTTP action's other tabs; the static segments above outrank it */}
+        <Route
+          path=":slug/actions/:actionId/:tab"
+          lazy={actionDefinitionPage}
+        />
       </Route>
     </Route>
   );

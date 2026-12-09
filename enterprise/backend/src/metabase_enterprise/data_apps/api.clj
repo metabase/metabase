@@ -14,6 +14,7 @@
    [metabase-enterprise.data-apps.group-access :as data-app.group-access]
    [metabase-enterprise.data-apps.models.data-app :as data-app]
    [metabase-enterprise.http-actions.generate :as http-actions.generate]
+   [metabase.actions.schema :as actions.schema]
    [metabase.api-scope.data-app :as api-scope]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
@@ -227,10 +228,12 @@
 
 (api.macros/defendpoint :post "/generate/http-actions" :- [:sequential [:map {:closed true}
                                                                         [:path     ms/NonBlankString]
-                                                                        [:contents :string]]]
+                                                                        [:contents :string]
+                                                                        [:status   ::actions.schema/http-action.status]]]
   "The YAML files of the HTTP actions a data app defines, one per `defineHttpAction` export in `actions`, in its
   collection with the entity ID `collection`, sorted by path: each named after its action, as an export writes it once
-  a pull reads it. Each is checked as a save checks it; a 400's `errors` name each export refused, or
+  a pull reads it, and with whether it can run on this instance, `needs-setup` naming the secrets and variables it
+  uses that have no value here. Each is checked as a save checks it; a 400's `errors` name each export refused, or
   whose entity id or file another's is too. Nothing is saved. Superusers only."
   [_route-params
    _query-params

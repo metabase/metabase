@@ -50,6 +50,28 @@ describe("actionApi cache updates", () => {
     await waitFor(() => expect(getCachedAction()?.name).toBe("New name"));
   });
 
+  it("should apply an update to the Data Studio's cached action before the request finishes", async () => {
+    const { store } = await setup();
+    const getDataStudioAction = () =>
+      actionApi.endpoints.getDataStudioAction.select({ id: ACTION.id })(
+        store.getState(),
+      ).data;
+    store.dispatch(
+      actionApi.endpoints.getDataStudioAction.initiate({ id: ACTION.id }),
+    );
+    await waitFor(() => expect(getDataStudioAction()).toBeDefined());
+    fetchMock.put(`path:/api/action/${ACTION.id}`, new Promise(() => {}));
+
+    store.dispatch(
+      actionApi.endpoints.updateAction.initiate({
+        id: ACTION.id,
+        name: "New name",
+      }),
+    );
+
+    await waitFor(() => expect(getDataStudioAction()?.name).toBe("New name"));
+  });
+
   it("should revert the cached action when the update fails", async () => {
     const { store, getCachedAction } = await setup();
     fetchMock.put(`path:/api/action/${ACTION.id}`, 500);

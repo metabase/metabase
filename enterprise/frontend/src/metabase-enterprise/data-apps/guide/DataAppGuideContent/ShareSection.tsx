@@ -26,7 +26,13 @@ export function ShareSection() {
             <strong key="missing-tables">
               {c("N stands for a number of tables").t`Missing N tables`}
             </strong>
-          )}, give the group access to those tables.`}
+          )}, give the group access to those tables. If ${(
+            <strong key="http-actions">{t`HTTP actions`}</strong>
+          )} shows ${(
+            <strong key="missing-actions">
+              {c("N stands for a number of actions").t`Missing N actions`}
+            </strong>
+          )}, give the group access to those actions' folders.`}
         </GuideParagraph>
       </GuideStep>
     </GuideSection>
