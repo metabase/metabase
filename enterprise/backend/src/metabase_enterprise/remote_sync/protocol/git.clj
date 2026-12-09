@@ -239,7 +239,8 @@
     (with-open [reader (.newObjectReader (.getRepository ^Git @git))]
       (into {}
             (map (fn [^String id]
-                   [id (String. (.getBytes (.open reader (ObjectId/fromString id))) "UTF-8")]))
+                   [id (String. (.getCachedBytes (.open reader (ObjectId/fromString id)) Integer/MAX_VALUE)
+                                "UTF-8")]))
             (distinct ids))))
 
   (fetch! [_]
