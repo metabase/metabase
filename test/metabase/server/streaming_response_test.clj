@@ -26,8 +26,7 @@
    (java.util.concurrent CountDownLatch Executors Future TimeUnit)
    (java.util.concurrent.atomic AtomicBoolean)
    (java.util.zip GZIPInputStream)
-   (org.apache.commons.compress.compressors.gzip GzipCompressorOutputStream)
-   (org.apache.commons.lang3.concurrent BasicThreadFactory)))
+   (org.apache.commons.compress.compressors.gzip GzipCompressorOutputStream)))
 
 (set! *warn-on-reflection* true)
 
@@ -38,12 +37,7 @@
 (def ^:private thread-pool-size 5)
 
 (defn- do-with-streaming-response-thread-pool! [thunk]
-  (let [pool (Executors/newFixedThreadPool thread-pool-size
-                                           (.build
-                                            (doto (BasicThreadFactory/builder)
-                                              (.namingPattern "streaming-response-test-thread-pool-%d")
-                                              ;; Daemon threads do not block shutdown of the JVM
-                                              (.daemon true))))]
+  (let [pool (Executors/newFixedThreadPool thread-pool-size (u/thread-factory "streaming-response-test-thread-pool-%d"))]
     (mt/with-dynamic-fn-redefs [thread-pool/thread-pool (constantly pool)]
       (try
         (thunk)
@@ -233,9 +227,9 @@
           handler (fn [req respond _raise]
                     (respond
                      (compojure.response/render
-                      (streaming-response/streaming-response {:content-type "application/gzip"} [os _canceled-chan]
+                      (streaming-response/streaming-response {:content-type "application/octet-stream"} [os _canceled-chan]
                         (doto (GzipCompressorOutputStream. os)
-                          (.write (.getBytes payload "UTF-8"))
+                          (.write (.getBytes ^String payload "UTF-8"))
                           .finish))
                       req)))
           gunzip  (fn [ba]
@@ -252,6 +246,32 @@
                          (= "gzip" (get-in res [:headers "content-encoding"])) gunzip)]
               (is (= payload
                      (some-> ^bytes (gunzip body) (String. "UTF-8")))))))))))
+
+(deftest gzip-content-is-not-gzip-encoded-again-test
+  (testing "A client that accepts gzip gets gzip content as it was written, not gzip-encoded a second time (#75165)"
+    (let [archive (let [os (ByteArrayOutputStream.)]
+                    (with-open [gzip (GzipCompressorOutputStream. os)]
+                      (.write gzip (.getBytes "0123456789abcdefghij" "UTF-8")))
+                    (.toByteArray os))
+          handler (fn [content-type]
+                    (fn [req respond _raise]
+                      (respond
+                       (compojure.response/render
+                        (streaming-response/streaming-response {:content-type content-type} [os _canceled-chan]
+                          (.write os ^bytes archive))
+                        req))))]
+      (doseq [[content-type content-encoding] [["application/gzip" nil]
+                                               ["application/octet-stream" "gzip"]]]
+        (testing (str "Content-Type: " content-type)
+          (server.tu/with-test-server [url (handler content-type)]
+            (let [res  (server.tu/request url :get "" {:as      :byte-array
+                                                       :headers {"accept-encoding" "gzip"}})
+                  body (cond-> (:body res)
+                         content-encoding (-> ByteArrayInputStream. GZIPInputStream. .readAllBytes))]
+              (is (= content-encoding
+                     (get-in res [:headers "content-encoding"])))
+              (is (= (seq archive)
+                     (seq body))))))))))
 
 (def ^:private ^:dynamic *number-of-cans* nil)
 
@@ -831,10 +851,7 @@
 
 (deftest do-f-async-custom-executor-test
   (testing "the :executor option runs `f` on that executor instead of the shared streaming pool"
-    (let [executor      (java.util.concurrent.Executors/newSingleThreadExecutor
-                         (reify java.util.concurrent.ThreadFactory
-                           (newThread [_ r]
-                             (doto (Thread. ^Runnable r) (.setName "custom-streaming-executor")))))
+    (let [executor      (Executors/newSingleThreadExecutor (u/thread-factory "custom-streaming-executor"))
           ran-on        (promise)
           finished-chan (a/promise-chan)
           canceled-chan (a/promise-chan)]

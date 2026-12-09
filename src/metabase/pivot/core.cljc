@@ -182,9 +182,8 @@
 (defn- build-values-by-key
   "Creates a mapping from row and column indexes to the values needed to render each cell, plus the original `row`
   itself in order to compute the metadata necessary for the drill-through click. See [[get-normal-cell-values]]."
-  [rows cols row-indexes col-indexes val-indexes]
-  (let [col-and-row-indexes (into (vec col-indexes) row-indexes)
-        col-names (perf/mapv :name (select-indexes cols val-indexes))]
+  [rows row-indexes col-indexes val-indexes]
+  (let [col-and-row-indexes (into (vec col-indexes) row-indexes)]
     (persistent!
      (reduce
       (fn [acc row]
@@ -192,7 +191,6 @@
               values     (perf/mapa #(nth row %) val-indexes)]
           (assoc! acc value-key
                   {:values values
-                   :valueColNames col-names
                    :row row})))
       (transient {})
       rows))))
@@ -284,12 +282,14 @@
         col-sort-orders (sort-orders-from-settings col-settings col-indexes)
         sorted-row-tree (sort-tree collapsed-row-tree row-sort-orders)
         sorted-col-tree (sort-tree col-tree col-sort-orders)
-        values-by-key   (build-values-by-key rows cols row-indexes col-indexes val-indexes)
-        breakout-col-indexes (build-breakout-col-indexes cols)]
+        values-by-key   (build-values-by-key rows row-indexes col-indexes val-indexes)
+        breakout-col-indexes (build-breakout-col-indexes cols)
+        value-col-names (perf/mapv :name (select-indexes cols val-indexes))]
     {:row-tree (:children sorted-row-tree)
      :col-tree (:children sorted-col-tree)
      :values-by-key values-by-key
-     :breakout-col-indexes breakout-col-indexes}))
+     :breakout-col-indexes breakout-col-indexes
+     :value-col-names value-col-names}))
 
 (defn- format-values-in-tree
   "Walks a tree, formatting values and annotating each value with its color for
@@ -531,8 +531,8 @@
   `underlying-records` rely on this to identify the clicked aggregation and lift its inner filter (e.g. `count-where`,
   `sum-where`, `share`). Without them, clicking a pivot cell for `CountIf([X] = Y)` drills without the `X = Y` filter
   (#79023)."
-  [values-by-key index-values value-formatters val-indexes color-getter breakout-col-indexes]
-  (let [{:keys [values valueColNames row]} (get values-by-key index-values)]
+  [values-by-key index-values value-formatters val-indexes value-col-names color-getter breakout-col-indexes]
+  (let [{:keys [values row]} (get values-by-key index-values)]
     (if row
       (let [data (perf/mapv-indexed (fn [^long index value]
                                       {:value value
@@ -548,10 +548,14 @@
                                 :dimensions dimensions
                                 :colIdx     (nth val-indexes index)
                                 :value      value}
-                      :backgroundColor (color-getter value index (nth valueColNames index))})
+                      :backgroundColor (color-getter value index (nth value-col-names index))})
                    (range (alength ^objects values))
                    values))
-      (format-values values value-formatters))))
+      (perf/mapv (fn [index col-name]
+                   {:value           nil
+                    :backgroundColor (color-getter nil index col-name)})
+                 (range (count value-col-names))
+                 value-col-names))))
 
 (defn- is-subtotal?
   "Determines if a cell is a subtotal based on its position."
@@ -572,16 +576,16 @@
 
 (defn- create-row-section-getter
   "Returns a function that retrieves and formats values for a specific cell position in the pivot table."
-  [values-by-key subtotal-values value-formatters col-indexes row-indexes val-indexes col-paths row-paths color-getter
-   breakout-col-indexes]
+  [values-by-key subtotal-values value-formatters col-indexes row-indexes val-indexes value-col-names col-paths row-paths
+   color-getter breakout-col-indexes]
   (fn [col-index row-index]
     (let [col-values (nth col-paths col-index [])
           row-values (nth row-paths row-index [])
           index-values (concat col-values row-values)
           result (if (is-subtotal? row-values col-values row-indexes col-indexes)
                    (handle-subtotal-cell subtotal-values row-values col-values row-indexes col-indexes value-formatters)
-                   (get-normal-cell-values values-by-key index-values value-formatters val-indexes color-getter
-                                           breakout-col-indexes))]
+                   (get-normal-cell-values values-by-key index-values value-formatters val-indexes value-col-names
+                                           color-getter breakout-col-indexes))]
       ;; Convert to JavaScript object if in ClojureScript context
       #?(:cljs (perf/clj->js result)
          :clj result))))
@@ -662,7 +666,7 @@
          color-getter #?(:cljs (make-color-getter (clj->js primary-rows))
                          :clj (make-color-getter))
          columns (vec columns)
-         {:keys [row-tree col-tree values-by-key breakout-col-indexes]}
+         {:keys [row-tree col-tree values-by-key breakout-col-indexes value-col-names]}
          (build-pivot-trees primary-rows columns row-indexes col-indexes val-indexes settings col-settings)
 
          {:keys [row-paths formatted-row-tree-with-totals]}
@@ -677,5 +681,5 @@
       :rowIndex row-paths
       :leftHeaderItems (tree-to-array formatted-row-tree-with-totals)
       :topHeaderItems (tree-to-array formatted-col-tree)
-      :getRowSection (create-row-section-getter values-by-key subtotal-values value-formatters col-indexes row-indexes val-indexes col-paths row-paths color-getter
-                                                breakout-col-indexes)})))
+      :getRowSection (create-row-section-getter values-by-key subtotal-values value-formatters col-indexes row-indexes val-indexes
+                                                value-col-names col-paths row-paths color-getter breakout-col-indexes)})))

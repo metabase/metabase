@@ -8,6 +8,7 @@
    [metabase.api.common :as api]
    [metabase.app-db.core :as mdb]
    [metabase.audit-app.core :as audit-app]
+   [metabase.collections.curation :as curation]
    [metabase.collections.models.collection :as collection.model]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.schema.id :as lib.schema.id]
@@ -552,11 +553,11 @@
   (mdb/select-batched #(t2/select [:model/Table :id :name :schema :db_id] :id [:in %]) table-ids))
 
 (mu/defn table-curation-rows
-  "The ID, Database ID, active flag, data layer, data authority, and published flag (nil when not set)
-  of the Tables with `table-ids`."
+  "The ID, Database ID, active flag, data layer, and published flag (nil when not set) of the Tables with
+  `table-ids`."
   [table-ids :- [:sequential ::lib.schema.id/table]]
   (mdb/select-batched
-   #(t2/select [:model/Table :t.id :t.db_id :t.active :t.data_layer :t.data_authority :s.is_published]
+   #(t2/select [:model/Table :t.id :t.db_id :t.active :t.data_layer :s.is_published]
                {:from      [[(t2/table-name :model/Table) :t]]
                 :left-join [[(t2/table-name :model/TableUserSettings) :s] [:= :s.table_id :t.id]]
                 :where     [:in :t.id %]})
@@ -648,31 +649,59 @@
              :data_layer [:not= :hidden]
              {:limit limit}))
 
-(mu/defn active-tables-for-database
-  "The presentable columns of the active Tables in the Database with `database-id`, ordered by schema and name."
-  [database-id :- ::lib.schema.id/database]
-  (t2/select [:model/Table :id :name :display_name :schema :db_id :description]
-             :db_id database-id
-             :active true
-             {:order-by [[[:lower :schema] :asc] [[:lower :name] :asc]]}))
+(defn- readable-table-query [database-id]
+  (let [user-info (api/current-user-info)
+        visible?  #(perms/visible-tables-filter-clause :t.id user-info %
+                                                       {:active-only? false, :include-published-via-collection? true})]
+    {:from  [[(t2/table-name :model/Table) :t]]
+     :where [:and
+             [:= :t.db_id database-id]
+             [:= :t.active true]
+             [:!= :t.data_layer "hidden"]
+             [:or
+              (visible? {:perms/view-data :unrestricted, :perms/create-queries :query-builder})
+              (visible? {:perms/manage-table-metadata :yes})]]}))
 
-(mu/defn active-tables-in-schema
-  "The presentable columns of the active Tables in `schema` of the Database with `database-id`, ordered by name."
+(mu/defn readable-tables
+  "Active, visible tables the current user can read in a database, optionally limited to one schema."
   [database-id :- ::lib.schema.id/database
-   schema :- [:maybe :string]]
-  (t2/select [:model/Table :id :name :display_name :schema :db_id :description]
-             :db_id database-id
-             :schema schema
-             :active true
-             {:order-by [[[:lower :name] :asc]]}))
+   schema      :- [:maybe :string]]
+  (t2/query (cond-> (assoc (readable-table-query database-id)
+                           :select [:t.id :t.name :t.display_name :t.schema :t.db_id :t.description]
+                           :order-by [[[:lower :t.schema] :asc] [[:lower :t.name] :asc]])
+              (some? schema) (update :where conj [:= :t.schema schema]))))
 
-(mu/defn active-schemas-for-database
-  "The distinct `:schema` rows of the active Tables in the Database with `database-id`, ordered by schema."
-  [database-id :- ::lib.schema.id/database]
-  (t2/query {:select-distinct [:schema]
-             :from            [(t2/table-name :model/Table)]
-             :where           [:and [:= :db_id database-id] [:= :active true]]
-             :order-by        [[:schema :asc]]}))
+(defn- named-schema-query [database-id curated-only?]
+  (let [query (update (readable-table-query database-id) :where conj [:> [:length :t.schema] 0])]
+    (if-not curated-only?
+      query
+      (-> query
+          (assoc :join [[(t2/table-name :model/TableUserSettings) :s] [:= :s.table_id :t.id]])
+          (update :where conj
+                  (premium-features/has-feature? :library)
+                  [:!= :t.db_id audit-app/audit-db-id]
+                  (curation/curated-honeysql {:model        "table"
+                                              :is_published :s.is_published
+                                              :data_layer   :t.data_layer}))))))
+
+(mu/defn schema-count
+  "Number of distinct, nonempty schema names available to browse."
+  [database-id :- ::lib.schema.id/database
+   curated-only? :- :boolean]
+  (:total (t2/query-one (assoc (named-schema-query database-id curated-only?)
+                               :select [[[:count [:distinct :t.schema]] :total]]))))
+
+(mu/defn schema-page
+  "One ordered page of distinct schema names available to browse."
+  [database-id :- ::lib.schema.id/database
+   curated-only? :- :boolean
+   limit :- ms/PositiveInt
+   offset :- ms/IntGreaterThanOrEqualToZero]
+  (mapv :schema (t2/query (assoc (named-schema-query database-id curated-only?)
+                                 :select-distinct [:t.schema]
+                                 :order-by [:t.schema]
+                                 :limit limit
+                                 :offset offset))))
 
 (def ^:private quoted-identifier-chars
   "Characters that quote a SQL identifier, making its match against a Table name/schema case-sensitive."
@@ -1074,6 +1103,17 @@
   [dashboard-id :- ::lib.schema.id/dashboard]
   (t2/select [:model/DashboardTab :id :name] :dashboard_id dashboard-id {:order-by [[:position :asc] [:id :asc]]}))
 
+(mu/defn dashcard
+  "The DashboardCard with `dashcard-id` on the Dashboard with `dashboard-id`, or nil."
+  [dashboard-id :- ::lib.schema.id/dashboard
+   dashcard-id  :- ::lib.schema.id/dashcard]
+  (t2/select-one :model/DashboardCard :id dashcard-id :dashboard_id dashboard-id))
+
+(mu/defn dashcard-has-series?
+  "Whether the DashboardCard with `dashcard-id` shows other Cards as series beside its own."
+  [dashcard-id :- ::lib.schema.id/dashcard]
+  (t2/exists? :model/DashboardCardSeries :dashboardcard_id dashcard-id))
+
 (mu/defn dashcards
   "The ID, Card, action, tab, position, size, filter mappings, and settings of the DashboardCards of the Dashboard
   with `dashboard-id`, in grid order."
@@ -1339,3 +1379,44 @@
   (let [collection-ids (distinct collection-ids)]
     (= (count collection-ids)
        (t2/count :model/Collection :id [:in collection-ids] :worktree_id mdb/default-worktree-id))))
+
+;;; ----------------------------------------------- Prompt snapshots -----------------------------------------------
+
+(mu/defn prompt-snapshot-exists? :- :boolean
+  "Whether a MetabotPromptSnapshot with `kind` and `hash` exists."
+  [kind  :- ::metabot.schema/metabot-prompt-snapshot.kind
+   hash  :- :string]
+  (t2/exists? :model/MetabotPromptSnapshot :kind kind :hash hash))
+
+(mu/defn prompt-snapshots :- [:sequential ::metabot.schema/metabot-prompt-snapshot]
+  "The MetabotPromptSnapshots with one of `kind+hashes`, a collection of `[kind hash]` pairs, in one statement."
+  [kind+hashes :- [:sequential [:tuple ::metabot.schema/metabot-prompt-snapshot.kind :string]]]
+  (if (empty? kind+hashes)
+    []
+    (t2/select :model/MetabotPromptSnapshot
+               {:where (into [:or]
+                             (map (fn [[kind hash]] [:and [:= :kind kind] [:= :hash hash]]))
+                             kind+hashes)})))
+
+(def ^:private prompt-snapshot-kind->message-column
+  "The `metabot_message` column that names the MetabotPromptSnapshots of each kind."
+  {"system_prompt"       :system_prompt_hash
+   "custom_instructions" :custom_instructions_hash
+   "tools"               :tools_hash})
+
+(mu/defn delete-unreferenced-prompt-snapshots! :- :int
+  "Delete the MetabotPromptSnapshots created before `cutoff` that no MetabotMessage names by the hash column of
+  their kind, one statement per kind. Returns the number of rows deleted."
+  [cutoff :- ms/TemporalInstant]
+  (transduce
+   (map (fn [[kind column]]
+          (t2/delete! :model/MetabotPromptSnapshot
+                      {:where [:and
+                               [:= :kind kind]
+                               [:< :created_at cutoff]
+                               [:not [:exists ^:allow-subquery {:select [[[:inline 1]]]
+                                                                :from   [[:metabot_message :m]]
+                                                                :where  [:= (keyword (str "m." (name column)))
+                                                                         :metabot_prompt_snapshot.hash]}]]]})))
+   + 0
+   prompt-snapshot-kind->message-column))

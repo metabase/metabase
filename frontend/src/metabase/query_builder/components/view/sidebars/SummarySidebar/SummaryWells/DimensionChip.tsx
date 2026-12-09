@@ -14,7 +14,6 @@ import type {
 import { changeDimensionBucket } from "../utils";
 
 import { DimensionBucketMenu } from "./DimensionBucketMenu";
-import { FormulaEditButton } from "./FormulaEditButton";
 import { FormulaLabel } from "./FormulaLabel";
 import { useWellFieldRef } from "./SummaryWell";
 import { WellChip, type WellChipRename } from "./WellChip";
@@ -57,6 +56,7 @@ export function DimensionChip({
     const { displayName } = Lib.displayInfo(query, stageIndex, expression);
     return {
       name: displayName,
+      onStart: () => formulaInput?.closeUnchanged(expression) ?? true,
       onRename: async (name) => {
         const nextName = getUniqueExpressionName(query, stageIndex, name);
         trackSummaryItemRenamed(wellId);
@@ -66,7 +66,10 @@ export function DimensionChip({
           expression,
           nextName,
         );
-        onChange(result.query, { renamedFormulas: result.renamedExpressions });
+        onChange(result.query, {
+          isInPlaceColumnChange: true,
+          renamedFormulas: result.renamedExpressions,
+        });
       },
     };
   };
@@ -89,34 +92,25 @@ export function DimensionChip({
     </Ellipsified>
   );
   const { expression } = item;
+  const handleEditFormula =
+    expression && formulaInput
+      ? () =>
+          formulaInput.edit(
+            expression,
+            wellFieldRef?.current ?? null,
+            "chip_edit",
+          )
+      : undefined;
 
   return (
     <WellChip
       drag={{ kind: "dimension", item, wellId }}
-      rename={
-        expression && !isEditing ? getFormulaRename(expression) : undefined
-      }
+      rename={expression ? getFormulaRename(expression) : undefined}
       isSelected={isEditing}
+      onEditFormula={handleEditFormula}
       onRemove={onRemove}
     >
-      {expression && formulaInput ? (
-        <FormulaEditButton
-          label={item.label}
-          isEditing={isEditing}
-          onEdit={() =>
-            formulaInput.edit(
-              expression,
-              wellFieldRef?.current ?? null,
-              "chip_edit",
-            )
-          }
-          onCancelEdit={() => formulaInput.cancelEdit(expression)}
-        >
-          {label}
-        </FormulaEditButton>
-      ) : (
-        label
-      )}
+      {label}
       {hasBucketMenu && (
         <DimensionBucketMenu item={item} onSelect={handleBucketSelect}>
           {bucketLabel?.bucket}

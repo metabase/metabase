@@ -60,6 +60,11 @@ export const METABOT_PROFILES = {
       return t`Documents`;
     },
   },
+  doctor: {
+    get label() {
+      return t`Troubleshooting`;
+    },
+  },
 } as const;
 
 export type MetabotProfileId = keyof typeof METABOT_PROFILES;
@@ -130,6 +135,10 @@ export const TOOL_MESSAGES = {
     active: () => t`Retrieving table metadata`,
     done: () => t`Retrieved table metadata`,
   },
+  instance_status: {
+    active: () => t`Reading the instance status`,
+    done: () => t`Read the instance status`,
+  },
   list_available_fields: { active: () => undefined, done: () => undefined },
   load_skill: { active: () => undefined, done: () => undefined },
   read_resource: {
@@ -149,6 +158,10 @@ export const TOOL_MESSAGES = {
             `Read ${count} resources`,
             count,
           ),
+  },
+  run_dashboard_card: {
+    active: () => t`Running a dashboard card`,
+    done: () => t`Ran a dashboard card`,
   },
   run_query: { active: () => t`Running a query`, done: () => t`Ran a query` },
   save_entity: { active: () => t`Saving`, done: () => t`Saved` },

@@ -121,6 +121,8 @@ config:
     custom-homepage-dashboard: null
     custom-viz-enabled: false
     dashboards-save-last-used-parameters: true
+    data-test-run-result-retention-days: 30
+    data-test-run-retention-days: 180
     db-connection-timeout-ms: 10000
     db-query-timeout-minutes: 20
     default-maps-enabled: true
@@ -273,6 +275,8 @@ config:
     metabot-query-execution-enabled?: true
     metabot-quota-reached-message: You have reached your AI usage limit for the current period. Please contact your administrator.
     metabot-recent-views-enabled?: true
+    metabot-search-vector-k: 10
+    metabot-search-vector-selection: floor
     metabot-show-illustrations: true
     metabot-slack-signing-secret: null
     metabot-sql-execution-enabled?: true
@@ -307,6 +311,7 @@ config:
     remote-sync-auto-import: false
     remote-sync-auto-import-rate: 5
     remote-sync-branch: null
+    remote-sync-branch-read-only: false
     remote-sync-git-timeout-seconds: 60
     remote-sync-task-time-limit-ms: 300000
     remote-sync-token: null

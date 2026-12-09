@@ -20,14 +20,15 @@
 {:ignore-counts                {:aliased-namespace-symbol                                  3
                                 :consistent-alias                                          2
                                 :def-fn                                                    1
-                                :deprecated-namespace                                      27
-                                :deprecated-var                                            53
-                                :discouraged-java-method                                   4
+                                :deprecated-namespace                                      29
+                                :deprecated-var                                            46
+                                :discouraged-java-method                                   7
                                 :duplicate-require                                         1
                                 :main-without-gen-class                                    1
                                 :metabase/change-log-raw-write                             8
-                                :metabase/discourage-dynamic-vars                          284
-                                :metabase/discourage-millis-duration                       1
+                                :metabase/discourage-dynamic-vars                          281
+                                :metabase/discourage-thread-factory                        3
+                                :metabase/discourage-wall-clock-arithmetic                 2
                                 :metabase/modules                                          15
                                 :metabase/namespace-name                                   3
                                 :metabase/validate-defendpoint-has-response-schema         327
@@ -52,39 +53,42 @@
                                 :legacy-mbql.normalize 12
                                 :legacy-mbql.schema    12
                                 :legacy-mbql.util      2
-                                :query-processor.store 8
+                                :query-processor.store 9
                                 :toucan2.core          4
                                 :util.malli.schema     2}
- :discouraged-var-counts       {:clojure.core/eval                                6
-                                :clojure.core/print                               1
-                                :clojure.core/println                             9
-                                :clojure.core/prn                                 3
-                                :clojure.core/tap>                                5
-                                :clojure.core/update-keys                         1
-                                :clojure.java.jdbc/get-connection                 2
-                                :clojure.pprint/pprint                            2
-                                :clojure.string/lower-case                        2
-                                :clojure.string/upper-case                        1
-                                :compojure.core/context                           2
-                                :compojure.core/defroutes                         4
-                                :compojure.core/routes                            2
-                                :driver/database-supports?                        1
-                                :ee.data-testing.expectations.empty/->Empty       1
-                                :ee.data-testing.expectations.equals/->EqualsRows 1
-                                :ee.data-testing.expectations.equals/->EqualsSql  1
-                                :lib.equality/find-column-indexes-for-refs        1
-                                :malli.core/explain                               1
-                                :malli.core/explainer                             1
-                                :malli.core/validate                              1
-                                :malli.core/validator                             1
-                                :me.flowthing.pp/pprint                           2
-                                :next.jdbc/active-tx?                             1
-                                :search.entity-retrieval.mirror/search-unfiltered 2}
+ :discouraged-var-counts       {:clojure.core/eval                                 6
+                                :clojure.core/print                                1
+                                :clojure.core/println                              9
+                                :clojure.core/prn                                  3
+                                :clojure.core/tap>                                 5
+                                :clojure.core/update-keys                          1
+                                :clojure.java.jdbc/get-connection                  2
+                                :clojure.pprint/pprint                             2
+                                :clojure.string/lower-case                         2
+                                :clojure.string/upper-case                         1
+                                :compojure.core/context                            2
+                                :compojure.core/defroutes                          4
+                                :compojure.core/routes                             2
+                                :driver/database-supports?                         1
+                                :ee.data-testing.expectations.empty/->Empty        1
+                                :ee.data-testing.expectations.equals/->EqualsRows  1
+                                :ee.data-testing.expectations.equals/->EqualsSql   1
+                                :global-system.mutable-component/call-with-binding 1
+                                :global-system.mutable-component/with-bindings     1
+                                :global-system.mutable-component/with-bindings*    3
+                                :lib.equality/find-column-indexes-for-refs         1
+                                :malli.core/explain                                1
+                                :malli.core/explainer                              1
+                                :malli.core/validate                               1
+                                :malli.core/validator                              1
+                                :me.flowthing.pp/pprint                            2
+                                :next.jdbc/active-tx?                              1
+                                :search.entity-retrieval.mirror/search-unfiltered  2}
  :config-counts                {:constant-condition                      1
                                 :deprecated-namespace                    7
                                 :deprecated-var                          16
                                 :discouraged-namespace                   20
-                                :discouraged-var                         14
+                                :discouraged-var                         8
                                 :inline-def                              1
                                 :main-without-gen-class                  1
                                 :metabase/defsetting-must-specify-export 1

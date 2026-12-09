@@ -148,7 +148,7 @@ describe("scenarios > data studio > measures > queries", () => {
     cy.log("offset the measure in a query");
     useMeasureInAdhocQuestion({
       customizeQuery() {
-        H.getNotebookStep("summarize").findByText("Table Measure").click();
+        openMeasureAggregationEditor();
         H.CustomExpressionEditor.clear().type(`Offset([${MEASURE_NAME}], -1)`);
         H.popover().button("Update").click();
 
@@ -177,7 +177,7 @@ describe("scenarios > data studio > measures > queries", () => {
     cy.log("order by a custom expression based on the measure");
     useMeasureInAdhocQuestion({
       customizeQuery() {
-        H.getNotebookStep("summarize").findByText("Table Measure").click();
+        openMeasureAggregationEditor();
         cy.log("Use weird formula to get different ordering in results");
         H.CustomExpressionEditor.clear().type(
           `length(text(log([${MEASURE_NAME}])))`,
@@ -272,10 +272,11 @@ describe("scenarios > data studio > measures > queries", () => {
     cy.log("rename an aggregation expression based on the measure");
     useMeasureInAdhocQuestion({
       customizeQuery() {
-        H.getNotebookStep("summarize").findByText("Table Measure").click();
+        openMeasureAggregationEditor();
         H.CustomExpressionEditor.nameInput()
           .clear()
-          .type("Renamed aggregation");
+          .type("Renamed aggregation")
+          .should("have.value", "Renamed aggregation");
         H.popover().button("Update").click();
       },
     });
@@ -401,7 +402,9 @@ describe("scenarios > data studio > measures > queries", () => {
     });
 
     cy.findByTestId("dataset-edit-bar").button("Save changes").click();
-    verifyScalarValue("1,510,568.93");
+    cy.findByTestId("dataset-edit-bar").should("not.exist");
+    H.queryBuilderMain().findByText("1,510,568.93").should("be.visible");
+    H.assertQueryBuilderRowCount(1);
 
     cy.log("rename the measure without breaking queries that reference it");
     useMeasureInAdhocQuestion();
@@ -640,6 +643,13 @@ function visitMeasureByMonth(measureId: number) {
       },
     },
   });
+}
+
+function openMeasureAggregationEditor() {
+  H.getNotebookStep("summarize").findByText(MEASURE_NAME).click();
+  // The editor ignores input until it shows the formatted aggregation.
+  H.CustomExpressionEditor.value().should("eq", `[${MEASURE_NAME}]`);
+  H.CustomExpressionEditor.get().should("be.focused");
 }
 
 function breakout(columnName = "Created At") {

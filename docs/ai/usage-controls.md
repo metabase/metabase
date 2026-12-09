@@ -34,7 +34,7 @@ These controls are granular. If you uncheck SQL generation but leave Chat and NL
 
 _Admin > AI > Usage controls > MCP tools access_
 
-![MCP tools access](./images/mcp-tools-access.png)
+![MCP tools access](https://cdn.metabase.com/docs/972bfc70137586983349d86e1a9284bc70e48d82110aab0ea9210709fad6ef3d/mcp-tools-access.png)
 
 MCP tools access lets you choose which [MCP server](./mcp.md) tools each group's AI clients can use. For example, you can let your analysts run raw SQL from Claude or Cursor, and give everyone else only the tools that read content.
 
@@ -85,7 +85,7 @@ To switch back, click the gear icon, then **Remove group-level access**, then **
 
 _Admin > AI > Usage controls > AI usage limits_
 
-![AI usage limits](./images/ai-usage-limits.png)
+![AI usage limits](https://cdn.metabase.com/docs/984a139faf43c89d58edbb2c0251a27fbcbc2596833c0348ada01fb3676bdccf/ai-usage-limits.png)
 
 By default, AI usage is unlimited.
 
@@ -94,8 +94,8 @@ These limits let you cap how much Metabot traffic Metabase allows — either acr
 ### Settings and general limits
 
 - **How do you want to limit AI usage?** Choose between:
-  - **By token usage** in millions of tokens, so `2` would be 2 million tokens.
-  - **By message count**. Each message someone sends to Metabot counts as one message (not a conversation, but a single message).
+  - **By token usage** in millions of tokens, so `2` would be 2 million tokens. Tokens that the AI provider reads from its prompt cache don't count toward the limit. Tokens written to the cache do count.
+  - **By message count**. Each prompt someone sends counts as one message (not a conversation, but a single message), no matter how many calls to the AI provider it takes to answer. See [What counts as a message](#what-counts-as-a-message).
 - **When should usage limits reset?** The counter resets automatically; the limit values stay put. Pick from:
   - **Daily** (resets at midnight).
   - **Weekly** (resets on Monday).
@@ -105,6 +105,19 @@ You can also set:
 
 - **Total instance limit**: the total pool of tokens or messages across every person and group. Once this limit is hit, Metabot stops responding to requests until the next reset.
 - **Quota-reached message**: the error Metabot shows when someone hits a limit. Write whatever makes sense for your Metabase (like a Slack channel to ping, or a link to a request form).
+
+### What counts as a message
+
+If you limit AI usage by message count, only prompts from these features count toward the limit:
+
+- The [Metabot chat](./metabot.md#the-metabot-chat-sidebar)
+- [Metabot in Slack](./metabot.md#metabot-in-slack)
+- Metabot in [documents](../documents/introduction.md)
+- Generating a formula with AI in the query builder's **Summarize** step
+
+Other AI features don't add to the message count. Once usage reaches a limit, they stop working until the limit resets.
+
+If someone sends a prompt before reaching the message limit, Metabot finishes answering that prompt, even if the answer takes several calls to the AI provider.
 
 ### Group limits
 

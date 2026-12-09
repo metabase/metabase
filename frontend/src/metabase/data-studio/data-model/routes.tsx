@@ -1,4 +1,4 @@
-import { PLUGIN_DEPENDENCIES } from "metabase/plugins";
+import { PLUGIN_DATA_TESTING, PLUGIN_DEPENDENCIES } from "metabase/plugins";
 import { Route, redirect } from "metabase/router";
 
 /**
@@ -103,6 +103,7 @@ export function getDataStudioMetadataRoutes() {
           <Route index element={<PLUGIN_DEPENDENCIES.DependencyGraphPage />} />
         </Route>
       )}
+      {PLUGIN_DATA_TESTING.getDataModelSegmentTestRoutes()}
       <Route
         path="database/:databaseId/schema/:schemaId/table/:tableId/measures/new"
         lazy={newMeasurePage}

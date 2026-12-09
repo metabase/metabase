@@ -52,6 +52,7 @@
    [metabase.warehouse-schema.models.field-values :as field-values]
    [metabase.warehouse-schema.table :as schema.table]
    [metabase.warehouses-rest.api :as api.database]
+   [metabase.warehouses-rest.db :as warehouses-rest.db]
    [metabase.warehouses.core :as warehouses]
    [metabase.warehouses.models.database :as database]
    [metabase.warehouses.util :as warehouses.util]
@@ -868,6 +869,168 @@
                               {:details {:db "new"}}))
       (is (true? (t2/select-one-fn :is_stub :model/Database :id db-id))))))
 
+(def ^:private stub-healthcheck-message
+  "This database has placeholder connection details. Replace that with actual connection details to make this connection Active.")
+
+(defn- stub-database! [user expected-status-code db-id]
+  (mt/user-http-request user :post expected-status-code (format "database/%d/stub" db-id)))
+
+(deftest stub-database-test
+  (testing "POST /api/database/:id/stub clears the connection details of a Database and keeps what it holds"
+    (mt/with-temp [:model/Database {db-id :id}    {:engine              ::test-driver
+                                                   :details             {:db "nest" :password "egg"}
+                                                   :write_data_details  {:user "heron"}
+                                                   :admin_details       {:user "osprey"}
+                                                   :uploads_enabled     true
+                                                   :uploads_schema_name "PUBLIC"
+                                                   :dbms_version        {:flavor "Finch" :version "1.0"}
+                                                   :timezone            "UTC"
+                                                   :initial_sync_status "aborted"
+                                                   :initial_sync_error  "the nest was empty"}
+                   :model/Table    {table-id :id} {:db_id db-id}
+                   :model/Field    {field-id :id} {:table_id table-id}
+                   :model/Card     {card-id :id}  {:database_id db-id :table_id table-id}]
+      (testing "the response is the Database as GET /api/database/:id returns it"
+        (is (=? {:id db-id :is_stub true :details {} :can_upload false :schedules map? :can-manage true}
+                (stub-database! :crowberto 200 db-id))))
+      (is (=? {:details             {}
+               :write_data_details  nil
+               :admin_details       nil
+               :is_stub             true
+               :initial_sync_status "complete"
+               :initial_sync_error  nil
+               :dbms_version        nil
+               :timezone            nil
+               :uploads_enabled     false
+               :uploads_schema_name nil}
+              (t2/select-one :model/Database :id db-id)))
+      (testing "its Table, its Field and a Card on it remain"
+        (is (true? (:active (t2/select-one :model/Table :id table-id))))
+        (is (t2/exists? :model/Field :id field-id))
+        (is (= db-id (t2/select-one-fn :database_id :model/Card :id card-id))))
+      (testing "the connection test answers the placeholder message without connecting"
+        (with-redefs [driver/can-connect? (fn [& _] (throw (Exception. "connected")))]
+          (is (= {:status "error" :message stub-healthcheck-message}
+                 (mt/user-http-request :crowberto :get 200 (format "database/%d/healthcheck" db-id))))))
+      (testing "a Database that is already a stub stays one"
+        (is (=? {:id db-id :is_stub true :details {}}
+                (stub-database! :crowberto 200 db-id))))
+      (testing "connection details make it a Database to sync again"
+        (mt/with-temporary-setting-values [disable-auto-sync true]
+          (with-redefs [driver/can-connect? (constantly true)]
+            (mt/user-http-request :crowberto :put 200 (format "database/%d" db-id) {:details {:db "nest"}})))
+        (is (=? {:details             {:db "nest"}
+                 :is_stub             false
+                 :initial_sync_status "incomplete"}
+                (t2/select-one :model/Database :id db-id)))))))
+
+(deftest stub-database-permissions-test
+  (testing "POST /api/database/:id/stub"
+    (mt/with-temp [:model/Database {db-id :id} {:engine ::test-driver :details {:db "nest"}}]
+      (testing "refuses a user who is not a superuser"
+        (is (= "You don't have permissions to do that."
+               (stub-database! :rasta 403 db-id)))
+        (is (=? {:details {:db "nest"} :is_stub false}
+                (t2/select-one :model/Database :id db-id)))))
+    (testing "answers 404 for no such Database"
+      (stub-database! :crowberto 404 Integer/MAX_VALUE))
+    (testing "refuses a user who is not a superuser before it says whether the Database exists"
+      (stub-database! :rasta 403 Integer/MAX_VALUE))))
+
+(deftest stub-database-settings-test
+  (testing "POST /api/database/:id/stub turns off the settings that make Metabase connect on its own, and keeps the others"
+    (mt/with-temp [:model/Database {db-id :id} {:engine   :postgres
+                                                :details  {:host "localhost"}
+                                                :settings {:database-enable-actions       true
+                                                           :persist-models-enabled        true
+                                                           :database-source-dataset-name "finches"}}]
+      (stub-database! :crowberto 200 db-id)
+      (is (= {:database-source-dataset-name "finches"}
+             (t2/select-one-fn :settings :model/Database :id db-id))))))
+
+(deftest stub-database-clears-stub-with-details-test
+  (testing "POST /api/database/:id/stub clears the connection details a stub has, and leaves it a stub"
+    (mt/with-temp [:model/Database {db-id :id} {:engine  ::test-driver
+                                                :details {:db "nest"}
+                                                :is_stub true}]
+      (stub-database! :crowberto 200 db-id)
+      (is (=? {:details {} :is_stub true}
+              (t2/select-one :model/Database :id db-id))))))
+
+(deftest stub-database-deletes-secrets-test
+  (testing "POST /api/database/:id/stub deletes the Secrets that each set of connection details of the Database refers to"
+    (let [secret {:kind :pem-cert :value "feather" :creator_id (mt/user->id :crowberto)}]
+      (mt/with-temp [:model/Secret   {secret-id :id}       (assoc secret :name "root cert")
+                     :model/Secret   {write-secret-id :id} (assoc secret :name "write root cert")
+                     :model/Secret   {admin-secret-id :id} (assoc secret :name "admin root cert")
+                     :model/Database {db-id :id}           {:engine             :postgres
+                                                            :details            {:host             "localhost"
+                                                                                 :ssl-root-cert-id secret-id}
+                                                            :write_data_details {:ssl-root-cert-id write-secret-id}
+                                                            :admin_details      {:ssl-root-cert-id admin-secret-id}}]
+        (stub-database! :crowberto 200 db-id)
+        (is (= {} (t2/select-one-fn :details :model/Database :id db-id)))
+        (is (not (t2/exists? :model/Secret :id [:in [secret-id write-secret-id admin-secret-id]])))))))
+
+(driver/register! ::notified-driver, :parent ::test-driver)
+
+(def ^:private notified-databases
+  "The Databases that [[driver/notify-database-updated]] got for `::notified-driver`."
+  (atom []))
+
+(defmethod driver/notify-database-updated ::notified-driver
+  [_driver database]
+  (swap! notified-databases conj database))
+
+(deftest stub-database-releases-connections-test
+  (testing "Stubbing a Database, once the outermost transaction commits"
+    (with-db-scheduler-setup!
+      ;; created outside `mt/with-temp`, whose transaction never commits
+      (mt/with-model-cleanup [:model/Database]
+        (let [db (first (database/create-databases! [{:name    (mt/random-name)
+                                                      :engine  ::notified-driver
+                                                      :details {:db "nest"}}]))]
+          (sync-databases-trigger/check-and-schedule-tasks-for-db! db)
+          (is (seq (task.sync-databases-test/query-all-db-sync-triggers-name db)))
+          (reset! notified-databases [])
+          (t2/with-transaction [_conn]
+            (database/stub-databases! [(:id db)])
+            (testing "before the commit, only the update event has told the driver, and the sync is still scheduled"
+              (is (= [[(:id db) {}]]
+                     (mapv (juxt :id :details) @notified-databases)))
+              (is (seq (task.sync-databases-test/query-all-db-sync-triggers-name db)))))
+          (testing "tells the driver again after the commit, and never gives it the connection details"
+            (is (= [[(:id db) {}] [(:id db) {}]]
+                   (mapv (juxt :id :details) @notified-databases))))
+          (testing "unschedules its sync after the commit"
+            (is (empty? (task.sync-databases-test/query-all-db-sync-triggers-name db)))))))))
+
+(deftest stub-database-refusals-test
+  (testing "POST /api/database/:id/stub answers 400 for a Database that cannot be a stub"
+    (mt/with-temp [:model/Database {sample-id :id}      {:engine ::test-driver :is_sample true}
+                   :model/Database {audit-id :id}       {:engine ::test-driver :is_audit true}
+                   :model/Database {attached-id :id}    {:engine ::test-driver :is_attached_dwh true}
+                   :model/Database {router-id :id}      {:engine ::test-driver}
+                   :model/Database {destination-id :id} {:engine ::test-driver :router_database_id router-id}]
+      (doseq [[db-id message] {sample-id      "The sample database cannot be turned into a stub."
+                               audit-id       "The audit database cannot be turned into a stub."
+                               attached-id    "An attached data warehouse cannot be turned into a stub."
+                               router-id      "A database with destination databases cannot be turned into a stub."
+                               destination-id "A destination database cannot be turned into a stub."}]
+        (testing message
+          (is (= message (stub-database! :crowberto 400 db-id)))
+          (is (false? (t2/select-one-fn :is_stub :model/Database :id db-id))))))))
+
+(deftest stub-database-refuses-router-without-destinations-test
+  (when config/ee-available?
+    (testing "POST /api/database/:id/stub answers 400 for a Database with database routing enabled and no destination"
+      (mt/with-temp [:model/Database       {db-id :id} {:engine ::test-driver :details {:db "nest"}}
+                     :model/DatabaseRouter _           {:database_id db-id :user_attribute "flock"}]
+        (is (= "A database with database routing enabled cannot be turned into a stub."
+               (stub-database! :crowberto 400 db-id)))
+        (is (=? {:details {:db "nest"} :is_stub false}
+                (t2/select-one :model/Database :id db-id)))))))
+
 (deftest reject-sample-database-edit-test
   (testing "PUT /api/database/:id rejects any edit to the sample database"
     (mt/with-temp [:model/Database {db-id :id} {:engine    ::test-driver
@@ -1008,6 +1171,31 @@
                (:settings (mt/user-http-request :crowberto :put 200
                                                 (format "database/%s" db-id)
                                                 {:settings {:api-test-disabled-for-database false}}))))))))
+
+(deftest update-database-whose-driver-lacks-stored-setting-feature-test
+  (testing "PUT /api/database/:id saves a database whose stored setting needs a driver feature it lacks (metabase#68629)"
+    (mt/with-temp [:model/Database {db-id :id :as db} {:engine   :h2
+                                                       :settings {:database-enable-actions true}}]
+      (tx/with-driver-supports-feature! [:h2 :actions false]
+        (is (false? (driver.u/supports? :h2 :actions db)))
+        (testing "when it is renamed"
+          (is (=? {:name     "Renamed"
+                   :settings {:database-enable-actions true}}
+                  (mt/user-http-request :crowberto :put 200 (format "database/%d" db-id) {:name "Renamed"}))))
+        (testing "when the engine and the stored settings are sent back, as the admin form does"
+          (is (=? {:name "Saved"}
+                  (mt/user-http-request :crowberto :put 200 (format "database/%d" db-id)
+                                        {:name     "Saved"
+                                         :engine   "h2"
+                                         :settings {:database-enable-actions true}}))))
+        (testing "when the setting is turned off"
+          (is (=? {:settings {:database-enable-actions false}}
+                  (mt/user-http-request :crowberto :put 200 (format "database/%d" db-id)
+                                        {:settings {:database-enable-actions false}}))))
+        (testing "but not when the setting is turned on again"
+          (is (= "Setting database-enable-actions requires driver feature :actions, but the database does not support it"
+                 (mt/user-http-request :crowberto :put 400 (format "database/%d" db-id)
+                                       {:settings {:database-enable-actions true}}))))))))
 
 (deftest update-database-enable-actions-open-connection-test
   (testing "Updating a database's `database-enable-actions` setting shouldn't close existing connections (metabase#27877)"
@@ -1416,6 +1604,28 @@
             (testing (format "Database %s %d %s" (:engine db) (u/the-id db) (pr-str (:name db)))
               (is (= expected-keys
                      (set (keys db)))))))))))
+
+(deftest databases-list-transforms-permissions-test
+  (testing "GET /api/database gives each Database the transforms permission that the current user has on it"
+    (mt/with-temp [:model/Database         {granted-id :id} {}
+                   :model/Database         {denied-id :id}  {}
+                   :model/PermissionsGroup {group-id :id}   {}
+                   :model/PermissionsGroupMembership _ {:user_id (mt/user->id :rasta) :group_id group-id}]
+      (mt/with-no-data-perms-for-all-users!
+        (mt/with-data-analyst-role! (mt/user->id :rasta)
+          (doseq [db-id [granted-id denied-id]]
+            (data-perms/set-database-permission! group-id db-id :perms/view-data :unrestricted)
+            (data-perms/set-database-permission! group-id db-id :perms/create-queries :query-builder-and-native))
+          (data-perms/set-database-permission! group-id granted-id :perms/transforms :yes)
+          (data-perms/set-database-permission! group-id denied-id :perms/transforms :no)
+          (let [dbs (->> (mt/user-http-request :rasta :get 200 "database")
+                         :data
+                         (filter (comp #{granted-id denied-id} :id))
+                         (map (juxt :id :transforms_permissions))
+                         (into {}))]
+            (is (= {granted-id "write"
+                    denied-id  "none"}
+                   dbs))))))))
 
 (defn- database-list-call-count
   "The number of app-db queries a `GET /api/database` by Rasta makes once its caches are warm."
@@ -3079,6 +3289,15 @@
             (let [db (t2/select-one :model/Database :id db-id)]
               (is (= "new-write-host" (get-in db [:write_data_details :host])))
               (is (= "original-pass" (get-in db [:write_data_details :password]))))))))
+    (testing "Pro and Enterprise plans can set write_data_details with :writable-connection-basic"
+      (mt/with-premium-features #{:writable-connection-basic}
+        (mt/with-temp [:model/Database {db-id :id} {:engine :h2
+                                                    :details {:host "localhost"}}]
+          (with-redefs [driver/can-connect? (constantly true)]
+            (mt/user-http-request :crowberto :put 200 (format "database/%d" db-id)
+                                  {:write_data_details {:host "write-host" :write-data-connection true}})
+            (is (= {:host "write-host" :write-data-connection true}
+                   (t2/select-one-fn :write_data_details :model/Database :id db-id)))))))
     (testing "Returns 402 without :writable-connection feature"
       (mt/with-dynamic-fn-redefs [premium-features/has-feature? (constantly false)]
         (mt/with-temp [:model/Database {db-id :id} {:engine :h2
@@ -3499,6 +3718,22 @@
           (is (= ["A" "C"] per-row))
           (is (= per-row listed))
           (is (= per-row included)))))))
+
+(deftest schemas-read-once-per-schema-test
+  (testing "GET /api/database?include=schemas reads one row per schema of each Database, not one per Table"
+    (mt/with-temp [:model/PermissionsGroup           {group-id :id} {}
+                   :model/PermissionsGroupMembership _              {:group_id group-id :user_id (mt/user->id :rasta)}]
+      (mt/with-model-cleanup [:model/Database]
+        (let [[db-id] (insert-restricted-databases! 1 group-id ["A" "A" "A" "B" nil nil] #{"A" "B"})]
+          (is (= [[db-id nil] [db-id "A"] [db-id "B"]]
+                 (sort-by second
+                          (map (juxt :db_id :schema)
+                               (warehouses-rest.db/active-visible-schemas-for-databases [db-id])))))
+          (is (= ["A" "B"]
+                 (->> (mt/user-http-request :rasta :get 200 "database?include=schemas")
+                      :data
+                      (some #(when (= db-id (:id %)) %))
+                      :schemas))))))))
 
 (deftest schemas-statement-count-test
   (testing "GET /api/database/:id/schemas costs as many statements for 8 schemas as for 2"

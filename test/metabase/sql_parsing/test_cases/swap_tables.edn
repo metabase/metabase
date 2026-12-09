@@ -1,0 +1,929 @@
+{:cases
+ [{:name         "a reference without an alias takes its own name as alias"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sql          "SELECT id FROM orders"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT id FROM mb_tmp AS orders"}
+
+  {:name         "a reference with an alias keeps it, written with AS or without"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sql          "SELECT o.id, p.id FROM orders o JOIN orders AS p ON o.id = p.parent_id WHERE o.total > 0"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT o.id, p.id FROM mb_tmp o JOIN mb_tmp AS p ON o.id = p.parent_id WHERE o.total > 0"}
+
+  {:name         "a column qualifier that names the table stays as written, a wildcard too"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sql          "SELECT orders.id, orders.* FROM orders WHERE orders.total > 0"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT orders.id, orders.* FROM mb_tmp AS orders WHERE orders.total > 0"}
+
+  {:name         "a dot before a table name, which MariaDB reads as the current database, stays as written"
+   :dialects     ["mysql"]
+   :sql          "SELECT id FROM .orders"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT id FROM .mb_tmp AS orders"}
+
+  {:name         "the whole schema-qualified name is replaced"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sql          "SELECT id FROM public.orders"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT id FROM mb_tmp AS orders"}
+
+  {:name         "a column qualifier with the schema loses the schema"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sql          "SELECT public.orders.id, orders.total FROM public.orders WHERE public.orders.total > 0"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT orders.id, orders.total FROM mb_tmp AS orders WHERE orders.total > 0"}
+
+  {:name         "whitespace around the dot of a qualified name goes with the name"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sql          "SELECT id FROM public . orders o"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT id FROM mb_tmp o"}
+
+  {:name         "a double-quoted reference: the replacement is quoted, and the alias is the name as written"
+   :dialects     ["postgres" "redshift" "clickhouse"]
+   :sql          "SELECT \"Orders\".\"Id\" FROM \"public\".\"Orders\""
+   :replacements {:tables [[{:schema "public" :table "Orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT \"Orders\".\"Id\" FROM \"mb_tmp\" AS \"Orders\""}
+
+  {:name         "a backtick-quoted reference"
+   :dialect      "mysql"
+   :sql          "SELECT `Orders`.`Id` FROM `public`.`Orders`"
+   :replacements {:tables [[{:schema "public" :table "Orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT `Orders`.`Id` FROM `mb_tmp` AS `Orders`"}
+
+  {:name         "a bracket-quoted reference"
+   :dialect      "tsql"
+   :sql          "SELECT [Orders].[Id] FROM [public].[Orders]"
+   :replacements {:tables [[{:schema "public" :table "Orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT [Orders].[Id] FROM [mb_tmp] AS [Orders]"}
+
+  {:name         "a reference written in another case is replaced, and its alias keeps the case written"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sql          "select  ID\nfrom\tORDERS\n  where Total>1"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "select  ID\nfrom\tmb_tmp AS ORDERS\n  where Total>1"}
+
+  ;; Postgres, Redshift and MySQL take a reserved word unquoted as a table name after a schema's dot, and not as an
+  ;; alias or before a dot. Postgres and Redshift fold an unquoted name to lower case, and MySQL keeps it as written.
+  {:name         "a reserved word as table name: the alias is quoted"
+   :dialects     ["postgres" "redshift"]
+   :sql          "SELECT id FROM public.order"
+   :replacements {:tables [[{:schema "public" :table "order"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT id FROM mb_tmp AS \"order\""}
+
+  {:name         "a reserved word as table name: the alias is quoted, in backticks"
+   :dialect      "mysql"
+   :sql          "SELECT id FROM public.order"
+   :replacements {:tables [[{:schema "public" :table "order"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT id FROM mb_tmp AS `order`"}
+
+  {:name         "a reserved word in another case: the quoted alias is in the case the database folds the name to"
+   :dialects     ["postgres" "redshift"]
+   :sql          "SELECT \"order\".id FROM public.Order JOIN public.USER ON \"user\".id = \"order\".user_id"
+   :replacements {:tables [[{:schema "public" :table "order"} {:db nil :schema nil :table "mb_o"}]
+                           [{:schema "public" :table "user"} {:db nil :schema nil :table "mb_u"}]]}
+   :expected     "SELECT \"order\".id FROM mb_o AS \"order\" JOIN mb_u AS \"user\" ON \"user\".id = \"order\".user_id"}
+
+  {:name         "a reserved word in another case: MySQL does not fold names, so the quoted alias is as written"
+   :dialect      "mysql"
+   :sql          "SELECT `Order`.id FROM public.Order"
+   :replacements {:tables [[{:schema "public" :table "order"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT `Order`.id FROM mb_tmp AS `Order`"}
+
+  {:name         "a column qualifier that loses its schema is quoted as the alias is"
+   :dialects     ["postgres" "redshift"]
+   :sql          "SELECT public.order.id, PUBLIC.Order.total FROM public.ORDER WHERE public . order . id > 0"
+   :replacements {:tables [[{:schema "public" :table "order"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT \"order\".id, \"order\".total FROM mb_tmp AS \"order\" WHERE \"order\" . id > 0"}
+
+  {:name         "a column qualifier that loses its schema is quoted as the alias is, in backticks"
+   :dialect      "mysql"
+   :sql          "SELECT public.order.id FROM public.order WHERE public.order.id > 0"
+   :replacements {:tables [[{:schema "public" :table "order"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT `order`.id FROM mb_tmp AS `order` WHERE `order`.id > 0"}
+
+  {:name         "control: a word MySQL does not reserve, which Postgres does, is quoted on Postgres only"
+   :dialect      "mysql"
+   :sql          "SELECT public.user.id FROM public.user"
+   :replacements {:tables [[{:schema "public" :table "user"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT user.id FROM mb_tmp AS user"}
+
+  {:name         "a reserved word the author quoted keeps the author's text as alias"
+   :dialects     ["postgres" "redshift"]
+   :sql          "SELECT \"order\".id FROM public.\"order\""
+   :replacements {:tables [[{:schema "public" :table "order"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT \"order\".id FROM \"mb_tmp\" AS \"order\""}
+
+  ;; DuckDB takes these words unquoted as a table name after a schema's dot, and not as an alias. It keeps the case of
+  ;; a name as written.
+  {:name         "each word DuckDB reserves that its generator leaves bare: the alias is quoted"
+   :dialect      "duckdb"
+   :sql          "SELECT 1 FROM main.asc, main.check, main.desc, main.describe, main.end, main.false, main.group, main.lambda, main.null, main.pivot, main.pivot_longer, main.pivot_wider, main.show, main.true, main.unpivot"
+   :replacements {:tables [[{:schema "main" :table "asc"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:schema "main" :table "check"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:schema "main" :table "desc"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:schema "main" :table "describe"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:schema "main" :table "end"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:schema "main" :table "false"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:schema "main" :table "group"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:schema "main" :table "lambda"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:schema "main" :table "null"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:schema "main" :table "pivot"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:schema "main" :table "pivot_longer"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:schema "main" :table "pivot_wider"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:schema "main" :table "show"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:schema "main" :table "true"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:schema "main" :table "unpivot"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT 1 FROM mb_tmp AS \"asc\", mb_tmp AS \"check\", mb_tmp AS \"desc\", mb_tmp AS \"describe\", mb_tmp AS \"end\", mb_tmp AS \"false\", mb_tmp AS \"group\", mb_tmp AS \"lambda\", mb_tmp AS \"null\", mb_tmp AS \"pivot\", mb_tmp AS \"pivot_longer\", mb_tmp AS \"pivot_wider\", mb_tmp AS \"show\", mb_tmp AS \"true\", mb_tmp AS \"unpivot\""}
+
+  {:name         "a word DuckDB reserves, in another case: the quoted alias is as written"
+   :dialect      "duckdb"
+   :sql          "SELECT \"Group\".id FROM main.Group"
+   :replacements {:tables [[{:schema "main" :table "group"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT \"Group\".id FROM mb_tmp AS \"Group\""}
+
+  {:name         "a column qualifier that loses its schema is quoted as the alias is, on DuckDB"
+   :dialect      "duckdb"
+   :sql          "SELECT main.group.id FROM main.group"
+   :replacements {:tables [[{:schema "main" :table "group"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT \"group\".id FROM mb_tmp AS \"group\""}
+
+  {:name         "control: a name DuckDB does not reserve takes a bare alias"
+   :dialect      "duckdb"
+   :sql          "SELECT main.orders.id FROM main.orders"
+   :replacements {:tables [[{:schema "main" :table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT orders.id FROM mb_tmp AS orders"}
+
+  ;; SQL Server takes a reserved word as a table name only in brackets or double quotes, after a schema's dot too, so
+  ;; the alias has the delimiters the author wrote.
+  {:name         "a reserved word in brackets, as SQL Server requires: the alias keeps the brackets"
+   :dialect      "tsql"
+   :sql          "SELECT [order].id FROM dbo.[order] JOIN [dbo].[User] ON [User].id = [order].user_id"
+   :replacements {:tables [[{:schema "dbo" :table "order"} {:db nil :schema nil :table "mb_o"}]
+                           [{:schema "dbo" :table "User"} {:db nil :schema nil :table "mb_u"}]]}
+   :expected     "SELECT [order].id FROM [mb_o] AS [order] JOIN [mb_u] AS [User] ON [User].id = [order].user_id"}
+
+  {:name         "a reserved word in double quotes on SQL Server: the alias keeps the double quotes"
+   :dialect      "tsql"
+   :sql          "SELECT \"order\".id FROM dbo.\"order\""
+   :replacements {:tables [[{:schema "dbo" :table "order"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT \"order\".id FROM [mb_tmp] AS \"order\""}
+
+  {:name         "a column qualifier that loses its schema keeps its brackets or double quotes"
+   :dialect      "tsql"
+   :sql          "SELECT dbo.[order].id, [dbo].[order].total, dbo.\"order\".tax FROM dbo.[order] WHERE dbo . [order] . id > 0"
+   :replacements {:tables [[{:schema "dbo" :table "order"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT [order].id, [order].total, \"order\".tax FROM [mb_tmp] AS [order] WHERE [order] . id > 0"}
+
+  {:name         "control: a name SQL Server does not reserve takes a bare alias"
+   :dialect      "tsql"
+   :sql          "SELECT dbo.orders.id FROM dbo.orders"
+   :replacements {:tables [[{:schema "dbo" :table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT orders.id FROM mb_tmp AS orders"}
+
+  ;; ClickHouse reserves no word: after AS it takes any word as an alias.
+  {:name         "a keyword as table name on ClickHouse: the alias is bare"
+   :dialect      "clickhouse"
+   :sql          "SELECT id FROM db.order"
+   :replacements {:tables [[{:schema "db" :table "order"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT id FROM mb_tmp AS order"}
+
+  {:name         "a control character from U+001C to U+001F between the parts of a name is whitespace"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sql          "SELECT id FROM public\u001C.\u001Forders WHERE public\u001D.orders\u001E.id > 0"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT id FROM mb_tmp AS orders WHERE orders\u001E.id > 0"}
+
+  {:name         "a reference inside a subquery"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sql          "SELECT * FROM (SELECT id FROM orders WHERE total > 0) AS s WHERE s.id IN (SELECT parent_id FROM orders o)"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT * FROM (SELECT id FROM mb_tmp AS orders WHERE total > 0) AS s WHERE s.id IN (SELECT parent_id FROM mb_tmp o)"}
+
+  {:name         "a reference inside the body of a CTE"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sql          "WITH recent AS (SELECT id FROM orders) SELECT * FROM recent"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "WITH recent AS (SELECT id FROM mb_tmp AS orders) SELECT * FROM recent"}
+
+  {:name         "a CTE that shadows a table is not replaced where the reference names the CTE"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sql          "WITH orders AS (SELECT 1 AS id) SELECT orders.id FROM orders JOIN people ON orders.id = people.id"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:table "people"} {:db nil :schema nil :table "mb_people"}]]}
+   :expected     "WITH orders AS (SELECT 1 AS id) SELECT orders.id FROM orders JOIN mb_people AS people ON orders.id = people.id"}
+
+  {:name         "in MySQL the target of an UPDATE that has the name of a CTE of its statement is the CTE, and is not replaced"
+   :dialect      "mysql"
+   :sql          "WITH orders AS (SELECT 1 AS id) UPDATE orders SET id = 2"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "WITH orders AS (SELECT 1 AS id) UPDATE orders SET id = 2"}
+
+  {:name         "in MySQL the target of a DELETE that has the name of a CTE of its statement is the CTE, and is not replaced"
+   :dialect      "mysql"
+   :sql          "WITH orders AS (SELECT 1 AS id) DELETE FROM orders"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "WITH orders AS (SELECT 1 AS id) DELETE FROM orders"}
+
+  {:name         "the body of a CTE named after the table it reads is replaced, and the reference to the CTE is not"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sql          "WITH orders AS (SELECT * FROM orders) SELECT * FROM orders"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "WITH orders AS (SELECT * FROM mb_tmp AS orders) SELECT * FROM orders"}
+
+  {:name         "a table name inside a string or a comment does not change"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sql          "SELECT 'orders' AS a, 'FROM orders' AS b /* FROM orders */ FROM orders -- orders\n WHERE c = 'public.orders'"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT 'orders' AS a, 'FROM orders' AS b /* FROM orders */ FROM mb_tmp AS orders -- orders\n WHERE c = 'public.orders'"}
+
+  {:name         "placeholders stay where they are"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sql          "SELECT id, ? AS p FROM orders WHERE a = ? AND b IN (?, ?) ORDER BY id LIMIT ?"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT id, ? AS p FROM mb_tmp AS orders WHERE a = ? AND b IN (?, ?) ORDER BY id LIMIT ?"}
+
+  {:name         "a placeholder with a cast, before and after the reference"
+   :dialects     ["postgres" "redshift"]
+   :sql          "SELECT ?::date AS d, id FROM orders WHERE x = ?::int AND public.orders.y = ?::text"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT ?::date AS d, id FROM mb_tmp AS orders WHERE x = ?::int AND orders.y = ?::text"}
+
+  {:name         "forms a rebuild writes another way come back as written"
+   :dialects     ["postgres" "mysql" "clickhouse" "tsql"]
+   :sql          "SELECT LOG10(total) AS l, date_part('year', created_at) AS y FROM orders -- recent\n WHERE total > 0x1F"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT LOG10(total) AS l, date_part('year', created_at) AS y FROM mb_tmp AS orders -- recent\n WHERE total > 0x1F"}
+
+  {:name         "a Postgres cast and a hexadecimal number come back as written"
+   :dialect      "postgres"
+   :sql          "SELECT now()::date AS d, 0x1F AS h FROM orders"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT now()::date AS d, 0x1F AS h FROM mb_tmp AS orders"}
+
+  {:name         "MySQL DIV, LOG10 and ! come back as written"
+   :dialect      "mysql"
+   :sql          "SELECT total DIV 3 AS q, LOG10(total) AS l, !flag AS f FROM orders"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT total DIV 3 AS q, LOG10(total) AS l, !flag AS f FROM mb_tmp AS orders"}
+
+  {:name         "a -- comment that opens the body of a CTE comes back as written"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sql          "WITH c AS (\n  -- note\n  SELECT id FROM orders) SELECT * FROM c"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "WITH c AS (\n  -- note\n  SELECT id FROM mb_tmp AS orders) SELECT * FROM c"}
+
+  {:name         "a character outside the Basic Multilingual Plane before the reference"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sql          "SELECT '😀' AS e FROM orders WHERE public.orders.id = 1"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT '😀' AS e FROM mb_tmp AS orders WHERE orders.id = 1"}
+
+  {:name         "a table that has no replacement stays"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sql          "SELECT * FROM orders JOIN people p ON orders.id = p.id"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT * FROM mb_tmp AS orders JOIN people p ON orders.id = p.id"}
+
+  {:name         "SQL that names no replaced table comes back as given"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sql          "SELECT  1 AS a -- orders"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT  1 AS a -- orders"}
+
+  {:name         "every statement is swapped, and the text between them stays"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sql          "SELECT 1 FROM orders ;\nSELECT 2 FROM orders o"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT 1 FROM mb_tmp AS orders ;\nSELECT 2 FROM mb_tmp o"}
+
+  {:name         "ClickHouse FINAL follows the alias"
+   :dialect      "clickhouse"
+   :sql          "SELECT orders.id FROM orders FINAL"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT orders.id FROM mb_tmp AS orders FINAL"}
+
+  {:name         "the table a statement writes is replaced and takes no alias"
+   :dialect      "postgres"
+   :sql          "INSERT INTO orders (id) SELECT id FROM staging"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:table "staging"} {:db nil :schema nil :table "mb_staging"}]]}
+   :expected     "INSERT INTO mb_tmp (id) SELECT id FROM mb_staging AS staging"}
+
+  {:name         "the target of an UPDATE"
+   :dialect      "postgres"
+   :sql          "UPDATE orders SET total = 0 WHERE id = 1"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "UPDATE mb_tmp SET total = 0 WHERE id = 1"}
+
+  {:name         "the target of a DELETE"
+   :dialect      "postgres"
+   :sql          "DELETE FROM orders WHERE id = 1"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "DELETE FROM mb_tmp WHERE id = 1"}
+
+  {:name         "a column qualified by the table an UPDATE writes takes the replacement's name, and other tables keep the alias rule"
+   :dialects     ["postgres" "redshift" "tsql"]
+   :sql          "UPDATE orders SET total = staging.total FROM staging WHERE orders.id = staging.id"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:table "staging"} {:db nil :schema nil :table "mb_staging"}]]}
+   :expected     "UPDATE mb_tmp SET total = staging.total FROM mb_staging AS staging WHERE mb_tmp.id = staging.id"}
+
+  {:name         "a MySQL UPDATE with a join: the qualifiers of the table it writes"
+   :dialect      "mysql"
+   :sql          "UPDATE orders JOIN staging s ON orders.id = s.id SET orders.total = s.total"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:table "staging"} {:db nil :schema nil :table "mb_staging"}]]}
+   :expected     "UPDATE mb_tmp JOIN mb_staging s ON mb_tmp.id = s.id SET mb_tmp.total = s.total"}
+
+  {:name         "a Postgres INSERT whose ON CONFLICT reads the table it writes by name"
+   :dialect      "postgres"
+   :sql          "INSERT INTO orders (id, total) VALUES (1, 2) ON CONFLICT (id) DO UPDATE SET total = orders.total + EXCLUDED.total"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "INSERT INTO mb_tmp (id, total) VALUES (1, 2) ON CONFLICT (id) DO UPDATE SET total = mb_tmp.total + EXCLUDED.total"}
+
+  {:name         "a MySQL INSERT whose ON DUPLICATE KEY UPDATE reads the table it writes by name"
+   :dialect      "mysql"
+   :sql          "INSERT INTO orders (id, total) VALUES (1, 2) ON DUPLICATE KEY UPDATE total = orders.total + VALUES(total)"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "INSERT INTO mb_tmp (id, total) VALUES (1, 2) ON DUPLICATE KEY UPDATE total = mb_tmp.total + VALUES(total)"}
+
+  {:name         "a DELETE whose WHERE qualifies a column by the table it writes"
+   :dialects     ["postgres" "mysql" "redshift" "tsql"]
+   :sql          "DELETE FROM orders WHERE orders.id = 1"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "DELETE FROM mb_tmp WHERE mb_tmp.id = 1"}
+
+  {:name         "a MySQL DELETE that names the table it writes before FROM"
+   :dialect      "mysql"
+   :sql          "DELETE orders FROM orders JOIN staging s ON orders.id = s.id WHERE s.gone = 1"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:table "staging"} {:db nil :schema nil :table "mb_staging"}]]}
+   :expected     "DELETE mb_tmp FROM mb_tmp JOIN mb_staging s ON mb_tmp.id = s.id WHERE s.gone = 1"}
+
+  {:name         "a Postgres DELETE with RETURNING"
+   :dialect      "postgres"
+   :sql          "DELETE FROM orders WHERE id = 1 RETURNING orders.*"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "DELETE FROM mb_tmp WHERE id = 1 RETURNING mb_tmp.*"}
+
+  {:name         "a subquery that reads the written table by name takes no alias, so its qualifier still names the inner table"
+   :dialects     ["postgres" "redshift" "tsql"]
+   :sql          "UPDATE orders SET total = (SELECT max(orders.total) FROM orders)"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "UPDATE mb_tmp SET total = (SELECT max(mb_tmp.total) FROM mb_tmp)"}
+
+  {:name         "a written table with an alias: the alias rule holds for the other references to it"
+   :dialects     ["postgres" "mysql"]
+   :sql          "UPDATE orders o SET total = (SELECT max(orders.total) FROM orders) WHERE o.id = 1"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "UPDATE mb_tmp o SET total = (SELECT max(orders.total) FROM mb_tmp AS orders) WHERE o.id = 1"}
+
+  {:name         "a qualifier that names the written table with its schema takes the replacement's name"
+   :dialects     ["postgres" "mysql" "redshift" "tsql"]
+   :sql          "UPDATE public.orders SET total = 0 WHERE public.orders.id = 1 AND orders.total > 0"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "UPDATE mb_tmp SET total = 0 WHERE mb_tmp.id = 1 AND mb_tmp.total > 0"}
+
+  {:name         "a quoted qualifier of the written table: the replacement is quoted"
+   :dialects     ["postgres" "redshift"]
+   :sql          "UPDATE \"Orders\" SET \"Total\" = 0 WHERE \"Orders\".\"Id\" = 1"
+   :replacements {:tables [[{:table "Orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "UPDATE \"mb_tmp\" SET \"Total\" = 0 WHERE \"mb_tmp\".\"Id\" = 1"}
+
+  {:name         "a backtick-quoted qualifier of the written table"
+   :dialect      "mysql"
+   :sql          "UPDATE `Orders` SET `Orders`.`Total` = 0 WHERE `Orders`.`Id` = 1"
+   :replacements {:tables [[{:table "Orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "UPDATE `mb_tmp` SET `mb_tmp`.`Total` = 0 WHERE `mb_tmp`.`Id` = 1"}
+
+  ;; A reserved word as a table name, where the table is written. The written table takes no alias, so its name is
+  ;; never an alias that needs quotes; any other table keeps the alias rule, quotes included.
+  {:name         "a reserved word as the written table's name: its qualifiers take the replacement's name, unquoted"
+   :dialects     ["postgres" "mysql" "redshift"]
+   :sql          "UPDATE public.order SET total = 0 WHERE public.order.id = 1"
+   :replacements {:tables [[{:schema "public" :table "order"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "UPDATE mb_tmp SET total = 0 WHERE mb_tmp.id = 1"}
+
+  {:name         "a reserved word as the written table's name, in another case than its qualifier"
+   :dialects     ["postgres" "redshift"]
+   :sql          "UPDATE public.Order SET total = 0 WHERE PUBLIC.ORDER.id = 1"
+   :replacements {:tables [[{:schema "public" :table "order"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "UPDATE mb_tmp SET total = 0 WHERE mb_tmp.id = 1"}
+
+  ;; The databases refuse this statement as written; both parsers read it.
+  {:name         "a reserved word as the written table's name, with no schema and no quotes"
+   :dialects     ["postgres" "mysql" "redshift"]
+   :sql          "UPDATE order SET total = 0 WHERE order.id = 1"
+   :replacements {:tables [[{:table "order"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "UPDATE mb_tmp SET total = 0 WHERE mb_tmp.id = 1"}
+
+  {:name         "a reserved word as the written table's name, quoted: the replacement is quoted"
+   :dialects     ["postgres" "redshift"]
+   :sql          "UPDATE \"order\" SET total = 0 WHERE \"order\".id = 1"
+   :replacements {:tables [[{:table "order"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "UPDATE \"mb_tmp\" SET total = 0 WHERE \"mb_tmp\".id = 1"}
+
+  {:name         "a reserved word as the written table's name, in backticks"
+   :dialect      "mysql"
+   :sql          "UPDATE `order` SET total = 0 WHERE `order`.id = 1"
+   :replacements {:tables [[{:table "order"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "UPDATE `mb_tmp` SET total = 0 WHERE `mb_tmp`.id = 1"}
+
+  {:name         "a table named by a reserved word in FROM, beside a written table: the alias and its qualifiers are quoted, and the written table's qualifiers take the replacement's name"
+   :dialects     ["postgres" "redshift"]
+   :sql          "UPDATE public.orders SET total = public.order.total FROM public.order WHERE public.orders.id = public.order.id"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:schema "public" :table "order"} {:db nil :schema nil :table "mb_o"}]]}
+   :expected     "UPDATE mb_tmp SET total = \"order\".total FROM mb_o AS \"order\" WHERE mb_tmp.id = \"order\".id"}
+
+  {:name         "a table named by a reserved word in a JOIN, beside the table a MySQL UPDATE writes"
+   :dialect      "mysql"
+   :sql          "UPDATE public.orders JOIN public.order ON public.orders.id = public.order.id SET public.orders.total = public.order.total"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:schema "public" :table "order"} {:db nil :schema nil :table "mb_o"}]]}
+   :expected     "UPDATE mb_tmp JOIN mb_o AS `order` ON mb_tmp.id = `order`.id SET mb_tmp.total = `order`.total"}
+
+  {:name         "a subquery that reads a written table named by a reserved word takes no alias"
+   :dialects     ["postgres" "redshift"]
+   :sql          "UPDATE public.order SET total = (SELECT max(public.order.total) FROM public.order)"
+   :replacements {:tables [[{:schema "public" :table "order"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "UPDATE mb_tmp SET total = (SELECT max(mb_tmp.total) FROM mb_tmp)"}
+
+  {:name         "a written table named by a reserved word, with an alias: the other references to it take the quoted alias"
+   :dialects     ["postgres" "redshift"]
+   :sql          "UPDATE public.order o SET total = (SELECT max(public.order.total) FROM public.order) WHERE o.id = 1"
+   :replacements {:tables [[{:schema "public" :table "order"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "UPDATE mb_tmp o SET total = (SELECT max(\"order\".total) FROM mb_tmp AS \"order\") WHERE o.id = 1"}
+
+  {:name         "a written table named by a reserved word, with an alias, in MySQL"
+   :dialect      "mysql"
+   :sql          "UPDATE public.order o SET total = (SELECT max(public.order.total) FROM public.order) WHERE o.id = 1"
+   :replacements {:tables [[{:schema "public" :table "order"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "UPDATE mb_tmp o SET total = (SELECT max(`order`.total) FROM mb_tmp AS `order`) WHERE o.id = 1"}
+
+  {:name         "a Postgres DELETE of a table named by a reserved word, with RETURNING"
+   :dialect      "postgres"
+   :sql          "DELETE FROM public.order WHERE public.order.id = 1 RETURNING public.order.*"
+   :replacements {:tables [[{:schema "public" :table "order"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "DELETE FROM mb_tmp WHERE mb_tmp.id = 1 RETURNING mb_tmp.*"}
+
+  {:name         "a quoted qualifier with the reserved name of the written table is refused when an alias has that name too"
+   :dialects     ["postgres" "redshift"]
+   :sql          "UPDATE public.order SET total = (SELECT max(\"order\".total) FROM public.staging AS \"order\")"
+   :replacements {:tables [[{:schema "public" :table "order"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:schema "public" :table "staging"} {:db nil :schema nil :table "mb_staging"}]]}
+   :refused      {:reason "unaliased-name-reused" :detail "order"}}
+
+  {:name         "a write from one table to another of the same name, with no qualifier to decide"
+   :dialects     ["postgres" "mysql" "redshift" "tsql"]
+   :sql          "INSERT INTO a.orders SELECT * FROM b.orders"
+   :replacements {:tables [[{:schema "a" :table "orders"} {:db nil :schema nil :table "mb_a"}]
+                           [{:schema "b" :table "orders"} {:db nil :schema nil :table "mb_b"}]]}
+   :expected     "INSERT INTO mb_a SELECT * FROM mb_b"}
+
+  {:name         "a qualifier that could name the written table or another of its name is refused"
+   :dialects     ["postgres" "redshift" "tsql"]
+   :sql          "UPDATE a.orders SET total = 0 FROM b.orders WHERE orders.id = 1"
+   :replacements {:tables [[{:schema "a" :table "orders"} {:db nil :schema nil :table "mb_a"}]
+                           [{:schema "b" :table "orders"} {:db nil :schema nil :table "mb_b"}]]}
+   :refused      {:reason "ambiguous-table-name" :detail "orders"}}
+
+  {:name         "a qualifier with the written table's name is refused when an alias has that name too"
+   :dialects     ["postgres" "redshift" "tsql"]
+   :sql          "UPDATE orders SET total = (SELECT max(orders.total) FROM staging AS orders)"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:table "staging"} {:db nil :schema nil :table "mb_staging"}]]}
+   :refused      {:reason "unaliased-name-reused" :detail "orders"}}
+
+  {:name         "an alias with the written table's name, and no qualifier of that name"
+   :dialects     ["postgres" "redshift" "tsql"]
+   :sql          "UPDATE orders SET total = (SELECT max(total) FROM staging AS orders)"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:table "staging"} {:db nil :schema nil :table "mb_staging"}]]}
+   :expected     "UPDATE mb_tmp SET total = (SELECT max(total) FROM mb_staging AS orders)"}
+
+  {:name         "a CTE does not shadow the table an INSERT writes, and does shadow the table it reads"
+   :dialects     ["postgres" "redshift"]
+   :sql          "WITH orders AS (SELECT id FROM staging) INSERT INTO orders SELECT id FROM orders"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:table "staging"} {:db nil :schema nil :table "mb_staging"}]]}
+   :expected     "WITH orders AS (SELECT id FROM mb_staging AS staging) INSERT INTO mb_tmp SELECT id FROM orders"}
+
+  {:name         "in T-SQL an INSERT writes through a CTE of the target's name, so the target is not replaced"
+   :dialect      "tsql"
+   :sql          "WITH orders AS (SELECT id FROM staging) INSERT INTO orders SELECT id FROM orders"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:table "staging"} {:db nil :schema nil :table "mb_staging"}]]}
+   :expected     "WITH orders AS (SELECT id FROM mb_staging AS staging) INSERT INTO orders SELECT id FROM orders"}
+
+  {:name         "a qualifier with the written table's name is refused when a table that is not replaced has that name too"
+   :dialects     ["postgres" "redshift" "tsql"]
+   :sql          "UPDATE a.orders SET total = (SELECT max(orders.total) FROM b.orders)"
+   :replacements {:tables [[{:schema "a" :table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :refused      {:reason "unaliased-name-reused" :detail "orders"}}
+
+  {:name         "a qualifier of the written table is refused when a CTE has the table's name"
+   :dialects     ["postgres" "redshift"]
+   :sql          "WITH orders AS (SELECT id FROM staging) UPDATE orders SET total = 0 WHERE orders.id IN (SELECT id FROM orders)"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:table "staging"} {:db nil :schema nil :table "mb_staging"}]]}
+   :refused      {:reason "unaliased-name-reused" :detail "orders"}}
+
+  {:name         "T-SQL compares a quoted CTE name without case, so the CTE shadows the table"
+   :dialect      "tsql"
+   :sql          "WITH \"Orders\" AS (SELECT 1 AS id) SELECT id FROM orders"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "WITH \"Orders\" AS (SELECT 1 AS id) SELECT id FROM orders"}
+
+  {:name         "Postgres keeps the case of a quoted CTE name, so the CTE does not shadow the table"
+   :dialect      "postgres"
+   :sql          "WITH \"Orders\" AS (SELECT 1 AS id) SELECT id FROM orders"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "WITH \"Orders\" AS (SELECT 1 AS id) SELECT id FROM mb_tmp AS orders"}
+
+  {:name         "control: a FOR UPDATE with no OF is left as written"
+   :dialect      "postgres"
+   :sql          "SELECT id FROM public.orders FOR UPDATE"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]]}
+   :expected     "SELECT id FROM mb_orders AS orders FOR UPDATE"}
+
+  {:name         "control: a lock target that is an alias stays"
+   :dialect      "postgres"
+   :sql          "SELECT id FROM public.orders o FOR UPDATE OF o"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]]}
+   :expected     "SELECT id FROM mb_orders o FOR UPDATE OF o"}
+
+  {:name         "the lock target after FOR KEY SHARE OF is the name the table is visible as, not the temp table"
+   :dialect      "postgres"
+   :sql          "SELECT id FROM public.orders FOR KEY SHARE OF orders"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]]}
+   :expected     "SELECT id FROM mb_orders AS orders FOR KEY SHARE OF orders"}
+
+  {:name         "the lock target after FOR UPDATE OF is the name the table is visible as, not the temp table"
+   :dialect      "postgres"
+   :sql          "SELECT id FROM public.orders FOR UPDATE OF orders"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]]}
+   :expected     "SELECT id FROM mb_orders AS orders FOR UPDATE OF orders"}
+
+  {:name         "the lock target after FOR SHARE OF is the name the table is visible as, not the temp table"
+   :dialect      "postgres"
+   :sql          "SELECT id FROM public.orders FOR SHARE OF orders"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]]}
+   :expected     "SELECT id FROM mb_orders AS orders FOR SHARE OF orders"}
+
+  {:name         "the lock target after FOR NO KEY UPDATE OF is the name the table is visible as, not the temp table"
+   :dialect      "postgres"
+   :sql          "SELECT id FROM public.orders FOR NO KEY UPDATE OF orders"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]]}
+   :expected     "SELECT id FROM mb_orders AS orders FOR NO KEY UPDATE OF orders"}
+
+  {:name         "each lock target of two tables is the name its table is visible as"
+   :dialect      "postgres"
+   :sql          "SELECT orders.id FROM public.orders, public.items FOR UPDATE OF orders, items"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:schema "public" :table "items"} {:db nil :schema nil :table "mb_items"}]
+                           [{:table "items"} {:db nil :schema nil :table "mb_items"}]]}
+   :expected     "SELECT orders.id FROM mb_orders AS orders, mb_items AS items FOR UPDATE OF orders, items"}
+
+  {:name         "a lock target that names the table of a reference with an alias, which Postgres refuses, stays as written"
+   :dialect      "postgres"
+   :sql          "SELECT id FROM public.orders o FOR UPDATE OF orders"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]]}
+   :expected     "SELECT id FROM mb_orders o FOR UPDATE OF orders"}
+
+  {:name         "a lock target written with its schema, which Postgres refuses, stays as written"
+   :dialect      "postgres"
+   :sql          "SELECT id FROM public.orders FOR UPDATE OF public.orders"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]]}
+   :expected     "SELECT id FROM mb_orders AS orders FOR UPDATE OF public.orders"}
+
+  {:name         "the lock target after FOR UPDATE OF stays as written in the other dialects that parse the clause"
+   :dialects     ["mysql" "redshift"]
+   :sql          "SELECT id FROM orders FOR UPDATE OF orders"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_orders"}]]}
+   :expected     "SELECT id FROM mb_orders AS orders FOR UPDATE OF orders"}
+
+  {:name         "control: a write with an alias and RETURNING its alias"
+   :dialect      "postgres"
+   :sql          "UPDATE public.orders AS o SET total = 0 WHERE o.id = 1 RETURNING o.id"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]]}
+   :expected     "UPDATE mb_orders AS o SET total = 0 WHERE o.id = 1 RETURNING o.id"}
+
+  {:name         "control: a write in a CTE with RETURNING and no qualifier"
+   :dialect      "postgres"
+   :sql          "WITH u AS (UPDATE public.orders SET total = 0 WHERE id = 1 RETURNING id) SELECT * FROM u"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]]}
+   :expected     "WITH u AS (UPDATE mb_orders SET total = 0 WHERE id = 1 RETURNING id) SELECT * FROM u"}
+
+  {:name         "control: a write in a CTE with an alias and RETURNING its alias"
+   :dialect      "postgres"
+   :sql          "WITH u AS (UPDATE public.orders AS o SET total = 0 WHERE o.id = 1 RETURNING o.id) SELECT * FROM u"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]]}
+   :expected     "WITH u AS (UPDATE mb_orders AS o SET total = 0 WHERE o.id = 1 RETURNING o.id) SELECT * FROM u"}
+
+  {:name         "control: FROM ONLY takes the alias after the name"
+   :dialect      "postgres"
+   :sql          "SELECT id FROM ONLY public.orders"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]]}
+   :expected     "SELECT id FROM ONLY mb_orders AS orders"}
+
+  {:name         "the inheritance star stays on the table name, before the alias"
+   :dialect      "postgres"
+   :sql          "SELECT id FROM public.orders*"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]]}
+   :expected     "SELECT id FROM mb_orders* AS orders"}
+
+  {:name         "whitespace before the inheritance star stays, and the alias follows the star"
+   :dialect      "postgres"
+   :sql          "SELECT id FROM public.orders *"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]]}
+   :expected     "SELECT id FROM mb_orders * AS orders"}
+
+  {:name         "control: a table with the inheritance star and an alias keeps both"
+   :dialect      "postgres"
+   :sql          "SELECT o.id FROM public.orders* o"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]]}
+   :expected     "SELECT o.id FROM mb_orders* o"}
+
+  {:name         "ONLY with parentheses takes the alias after the closing parenthesis"
+   :dialects     ["postgres" "redshift"]
+   :sql          "SELECT id FROM ONLY (public.orders)"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]]}
+   :expected     "SELECT id FROM ONLY (mb_orders) AS orders"}
+
+  {:name         "ONLY with parentheses and an alias keeps both"
+   :dialect      "postgres"
+   :sql          "SELECT o.id FROM ONLY (public.orders) o"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]]}
+   :expected     "SELECT o.id FROM ONLY (mb_orders) o"}
+
+  {:name         "ONLY with parentheses around a write's target takes no alias"
+   :dialect      "postgres"
+   :sql          "UPDATE ONLY (public.orders) SET total = 0 WHERE id = 1"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]]}
+   :expected     "UPDATE ONLY (mb_orders) SET total = 0 WHERE id = 1"}
+
+  {:name         "RETURNING in a CTE write names the write's target by the temp table, as a qualifier of the unaliased target must"
+   :dialect      "postgres"
+   :sql          "WITH u AS (UPDATE public.orders SET total = 0 WHERE id = 1 RETURNING orders.id) SELECT * FROM u"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]]}
+   :expected     "WITH u AS (UPDATE mb_orders SET total = 0 WHERE id = 1 RETURNING mb_orders.id) SELECT * FROM u"}
+
+  {:name         "RETURNING in a top-level write names the write's target by the temp table"
+   :dialect      "postgres"
+   :sql          "UPDATE public.orders SET total = 0 WHERE orders.id = 1 RETURNING orders.id"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]]}
+   :expected     "UPDATE mb_orders SET total = 0 WHERE mb_orders.id = 1 RETURNING mb_orders.id"}
+
+  {:name         "a lock target in a write's subquery that names the written table, which takes no alias, is the temp table"
+   :dialect      "postgres"
+   :sql          "UPDATE public.orders SET total = 0 WHERE id IN (SELECT id FROM public.orders FOR UPDATE OF orders)"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]]}
+   :expected     "UPDATE mb_orders SET total = 0 WHERE id IN (SELECT id FROM mb_orders FOR UPDATE OF mb_orders)"}
+
+  {:name         "a lock target and qualifiers in a write's subquery that name the written table are the temp table"
+   :dialect      "postgres"
+   :sql          "UPDATE public.orders SET total = 0 WHERE orders.id IN (SELECT orders.id FROM public.orders FOR UPDATE OF orders)"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]]}
+   :expected     "UPDATE mb_orders SET total = 0 WHERE mb_orders.id IN (SELECT mb_orders.id FROM mb_orders FOR UPDATE OF mb_orders)"}
+
+  {:name         "control: a lock target in a write's subquery that names another table stays as written"
+   :dialect      "postgres"
+   :sql          "UPDATE public.orders SET total = 0 WHERE id IN (SELECT items.id FROM public.items FOR UPDATE OF items)"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:schema "public" :table "items"} {:db nil :schema nil :table "mb_items"}]
+                           [{:table "items"} {:db nil :schema nil :table "mb_items"}]]}
+   :expected     "UPDATE mb_orders SET total = 0 WHERE id IN (SELECT items.id FROM mb_items AS items FOR UPDATE OF items)"}
+
+  {:name         "control: a lock target in a write's subquery that is an alias of the written table stays as written"
+   :dialect      "postgres"
+   :sql          "UPDATE public.orders SET total = 0 WHERE id IN (SELECT o.id FROM public.orders o FOR UPDATE OF o)"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]]}
+   :expected     "UPDATE mb_orders SET total = 0 WHERE id IN (SELECT o.id FROM mb_orders o FOR UPDATE OF o)"}
+
+  {:name         "ONLY with parentheses around a write's target, and RETURNING qualified by the target"
+   :dialect      "postgres"
+   :sql          "UPDATE ONLY (public.orders) SET total = 0 WHERE id = 1 RETURNING orders.id"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]]}
+   :expected     "UPDATE ONLY (mb_orders) SET total = 0 WHERE id = 1 RETURNING mb_orders.id"}
+
+  {:name         "a write whose FROM has a table with the inheritance star: the star stays before that table's alias"
+   :dialect      "postgres"
+   :sql          "UPDATE public.orders SET total = 0 FROM public.items* WHERE orders.id = items.id"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:schema "public" :table "items"} {:db nil :schema nil :table "mb_items"}]
+                           [{:table "items"} {:db nil :schema nil :table "mb_items"}]]}
+   :expected     "UPDATE mb_orders SET total = 0 FROM mb_items* AS items WHERE mb_orders.id = items.id"}
+
+  {:name         "a lock target with the written table's name is refused when an alias has that name too"
+   :dialect      "postgres"
+   :sql          "UPDATE public.orders SET total = 0 WHERE id IN (SELECT id FROM public.items AS orders FOR UPDATE OF orders)"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:schema "public" :table "items"} {:db nil :schema nil :table "mb_items"}]
+                           [{:table "items"} {:db nil :schema nil :table "mb_items"}]]}
+   :refused      {:reason "unaliased-name-reused" :detail "orders"}}
+
+  {:name         "a comment between the parts of a name is refused"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sql          "SELECT * FROM public /* c */ . orders"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :refused      {:reason "reference-not-located" :detail "public.orders"}}
+
+  {:name         "a T-SQL temp table is refused"
+   :dialect      "tsql"
+   :sql          "SELECT * FROM #orders"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :refused      {:reason "reference-not-located" :detail "#orders"}}
+
+  {:name         "two references without an alias, to tables of one name in two schemas, are refused"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sql          "SELECT a.orders.id FROM a.orders JOIN b.orders ON a.orders.id = b.orders.id"
+   :replacements {:tables [[{:schema "a" :table "orders"} {:db nil :schema nil :table "mb_a"}]
+                           [{:schema "b" :table "orders"} {:db nil :schema nil :table "mb_b"}]]}
+   :refused      {:reason "ambiguous-table-name" :detail "orders"}}
+
+  {:name         "references to one table with and without its schema"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sql          "SELECT id FROM orders UNION ALL SELECT id FROM public.orders WHERE public.orders.id > 0"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT id FROM mb_tmp AS orders UNION ALL SELECT id FROM mb_tmp AS orders WHERE orders.id > 0"}
+
+  {:name         "tables of one name in two schemas, each with an alias"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sql          "SELECT x.id FROM a.orders x JOIN b.orders y ON x.id = y.id"
+   :replacements {:tables [[{:schema "a" :table "orders"} {:db nil :schema nil :table "mb_a"}]
+                           [{:schema "b" :table "orders"} {:db nil :schema nil :table "mb_b"}]]}
+   :expected     "SELECT x.id FROM mb_a x JOIN mb_b y ON x.id = y.id"}
+
+  {:name         "the first table of a parenthesized join takes its own name as alias, as the others do"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sql          "SELECT people.id FROM (people JOIN orders ON orders.id = people.id)"
+   :replacements {:tables [[{:table "people"} {:db nil :schema nil :table "mb_p"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_o"}]
+                           [{:table "items"} {:db nil :schema nil :table "mb_i"}]]}
+   :expected     "SELECT people.id FROM (mb_p AS people JOIN mb_o AS orders ON orders.id = people.id)"}
+
+  {:name         "tables in a parenthesized join keep their aliases"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sql          "SELECT p.id FROM (people p JOIN orders AS o ON o.id = p.id)"
+   :replacements {:tables [[{:table "people"} {:db nil :schema nil :table "mb_p"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_o"}]
+                           [{:table "items"} {:db nil :schema nil :table "mb_i"}]]}
+   :expected     "SELECT p.id FROM (mb_p p JOIN mb_o AS o ON o.id = p.id)"}
+
+  {:name         "a parenthesized join inside another"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sql          "SELECT people.id FROM ((people JOIN orders ON orders.id = people.id) JOIN items ON items.id = people.id)"
+   :replacements {:tables [[{:table "people"} {:db nil :schema nil :table "mb_p"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_o"}]
+                           [{:table "items"} {:db nil :schema nil :table "mb_i"}]]}
+   :expected     "SELECT people.id FROM ((mb_p AS people JOIN mb_o AS orders ON orders.id = people.id) JOIN mb_i AS items ON items.id = people.id)"}
+
+  {:name         "a parenthesized join as the right side of a JOIN"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sql          "SELECT people.id FROM items JOIN (people JOIN orders ON orders.id = people.id) ON items.id = people.id"
+   :replacements {:tables [[{:table "people"} {:db nil :schema nil :table "mb_p"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_o"}]
+                           [{:table "items"} {:db nil :schema nil :table "mb_i"}]]}
+   :expected     "SELECT people.id FROM mb_i AS items JOIN (mb_p AS people JOIN mb_o AS orders ON orders.id = people.id) ON items.id = people.id"}
+
+  {:name         "a table alone in parentheses, which MySQL accepts, takes its own name as alias"
+   :dialects     ["mysql"]
+   :sql          "SELECT people.id FROM (people)"
+   :replacements {:tables [[{:table "people"} {:db nil :schema nil :table "mb_p"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_o"}]
+                           [{:table "items"} {:db nil :schema nil :table "mb_i"}]]}
+   :expected     "SELECT people.id FROM (mb_p AS people)"}
+
+  ;; A write statement with a parenthesized join. A table inside the parentheses stands where a query reads rows, so it
+  ;; takes its alias, unless the statement also names that table with no alias outside FROM and JOIN, as the table it
+  ;; writes: its name is then a renamed one and no reference to it takes an alias.
+  {:name         "a parenthesized join in the FROM of an UPDATE: its tables take their aliases, and the written table's qualifiers take the replacement's name"
+   :dialects     ["postgres" "redshift" "tsql"]
+   :sql          "UPDATE orders SET total = staging.total FROM (staging JOIN extra ON extra.id = staging.id) WHERE orders.id = staging.id"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_o"}]
+                           [{:table "staging"} {:db nil :schema nil :table "mb_s"}]
+                           [{:table "extra"} {:db nil :schema nil :table "mb_e"}]]}
+   :expected     "UPDATE mb_o SET total = staging.total FROM (mb_s AS staging JOIN mb_e AS extra ON extra.id = staging.id) WHERE mb_o.id = staging.id"}
+
+  {:name         "a parenthesized join in the FROM of an UPDATE, its tables with aliases"
+   :dialects     ["postgres" "redshift" "tsql"]
+   :sql          "UPDATE orders SET total = s.total FROM (staging s JOIN extra e ON e.id = s.id) WHERE orders.id = s.id"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_o"}]
+                           [{:table "staging"} {:db nil :schema nil :table "mb_s"}]
+                           [{:table "extra"} {:db nil :schema nil :table "mb_e"}]]}
+   :expected     "UPDATE mb_o SET total = s.total FROM (mb_s s JOIN mb_e e ON e.id = s.id) WHERE mb_o.id = s.id"}
+
+  {:name         "the written table without an alias inside a parenthesized join takes no alias there either"
+   :dialects     ["postgres" "redshift" "tsql"]
+   :sql          "UPDATE orders SET total = 0 FROM (orders JOIN staging ON staging.id = orders.id) WHERE orders.id = 1"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_o"}]
+                           [{:table "staging"} {:db nil :schema nil :table "mb_s"}]]}
+   :expected     "UPDATE mb_o SET total = 0 FROM (mb_o JOIN mb_s AS staging ON staging.id = mb_o.id) WHERE mb_o.id = 1"}
+
+  {:name         "the written table with an alias inside a parenthesized join keeps the alias"
+   :dialects     ["postgres" "redshift" "tsql"]
+   :sql          "UPDATE orders SET total = o2.total FROM (orders o2 JOIN staging ON staging.id = o2.id) WHERE orders.id = o2.id"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_o"}]
+                           [{:table "staging"} {:db nil :schema nil :table "mb_s"}]]}
+   :expected     "UPDATE mb_o SET total = o2.total FROM (mb_o o2 JOIN mb_s AS staging ON staging.id = o2.id) WHERE mb_o.id = o2.id"}
+
+  {:name         "a parenthesized join in the USING of a DELETE: its tables take their aliases"
+   :dialects     ["postgres"]
+   :sql          "DELETE FROM orders USING (staging JOIN extra ON extra.id = staging.id) WHERE orders.id = staging.id"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_o"}]
+                           [{:table "staging"} {:db nil :schema nil :table "mb_s"}]
+                           [{:table "extra"} {:db nil :schema nil :table "mb_e"}]]}
+   :expected     "DELETE FROM mb_o USING (mb_s AS staging JOIN mb_e AS extra ON extra.id = staging.id) WHERE mb_o.id = staging.id"}
+
+  {:name         "the written table without an alias inside a parenthesized join in the USING of a DELETE"
+   :dialects     ["postgres"]
+   :sql          "DELETE FROM orders USING (orders JOIN staging ON staging.id = orders.id) WHERE orders.id = 1"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_o"}]
+                           [{:table "staging"} {:db nil :schema nil :table "mb_s"}]]}
+   :expected     "DELETE FROM mb_o USING (mb_o JOIN mb_s AS staging ON staging.id = mb_o.id) WHERE mb_o.id = 1"}
+
+  {:name         "a parenthesized join joined to the written table of a MySQL UPDATE"
+   :dialects     ["mysql"]
+   :sql          "UPDATE orders JOIN (staging JOIN extra ON extra.id = staging.id) ON orders.id = staging.id SET orders.total = staging.total"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_o"}]
+                           [{:table "staging"} {:db nil :schema nil :table "mb_s"}]
+                           [{:table "extra"} {:db nil :schema nil :table "mb_e"}]]}
+   :expected     "UPDATE mb_o JOIN (mb_s AS staging JOIN mb_e AS extra ON extra.id = staging.id) ON mb_o.id = staging.id SET mb_o.total = staging.total"}
+
+  {:name         "the table a MySQL DELETE names, first in a parenthesized join"
+   :dialects     ["mysql"]
+   :sql          "DELETE orders FROM (orders JOIN staging ON orders.id = staging.id) WHERE staging.gone = 1"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_o"}]
+                           [{:table "staging"} {:db nil :schema nil :table "mb_s"}]]}
+   :expected     "DELETE mb_o FROM (mb_o JOIN mb_s AS staging ON mb_o.id = staging.id) WHERE staging.gone = 1"}
+
+  {:name         "a parenthesized join joined to the table a MySQL DELETE names"
+   :dialects     ["mysql"]
+   :sql          "DELETE orders FROM orders JOIN (staging JOIN extra ON extra.id = staging.id) ON orders.id = staging.id"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_o"}]
+                           [{:table "staging"} {:db nil :schema nil :table "mb_s"}]
+                           [{:table "extra"} {:db nil :schema nil :table "mb_e"}]]}
+   :expected     "DELETE mb_o FROM mb_o JOIN (mb_s AS staging JOIN mb_e AS extra ON extra.id = staging.id) ON mb_o.id = staging.id"}
+
+  {:name         "a parenthesized join in the SELECT of an INSERT"
+   :dialects     ["postgres" "mysql" "redshift" "tsql"]
+   :sql          "INSERT INTO orders (id) SELECT staging.id FROM (staging JOIN extra ON extra.id = staging.id)"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_o"}]
+                           [{:table "staging"} {:db nil :schema nil :table "mb_s"}]
+                           [{:table "extra"} {:db nil :schema nil :table "mb_e"}]]}
+   :expected     "INSERT INTO mb_o (id) SELECT staging.id FROM (mb_s AS staging JOIN mb_e AS extra ON extra.id = staging.id)"}
+
+  {:name         "the written table without an alias inside a parenthesized join in the SELECT of an INSERT"
+   :dialects     ["postgres" "mysql" "redshift" "tsql"]
+   :sql          "INSERT INTO orders (id) SELECT orders.id FROM (orders JOIN staging ON staging.id = orders.id)"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_o"}]
+                           [{:table "staging"} {:db nil :schema nil :table "mb_s"}]]}
+   :expected     "INSERT INTO mb_o (id) SELECT mb_o.id FROM (mb_o JOIN mb_s AS staging ON staging.id = mb_o.id)"}
+
+  {:name         "a qualifier of the written table is refused when an alias inside a parenthesized join has the table's name"
+   :dialects     ["postgres" "redshift"]
+   :sql          "UPDATE orders SET total = orders.total FROM (staging orders JOIN extra ON extra.id = orders.id)"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_o"}]
+                           [{:table "staging"} {:db nil :schema nil :table "mb_s"}]
+                           [{:table "extra"} {:db nil :schema nil :table "mb_e"}]]}
+   :refused      {:reason "unaliased-name-reused" :detail "orders"}}]}

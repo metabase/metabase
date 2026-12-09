@@ -155,8 +155,9 @@
           (testing "\nShould throw an error if the Collection isn't in the 'snippets' namespace"
             (mt/with-temp [:model/Collection {collection-id :id}]
               (is (nil? (:db (create! 400 collection-id))))))
-          (testing "\nThe foreign key refuses a Collection that does not exist"
-            (is (nil? (:db (create! 500 Integer/MAX_VALUE))))))))))
+          (testing "Should throw an error if Collection does not exist"
+            (is (= {:errors {:collection_id "Collection does not exist."}}
+                   (:response (create! 404 Integer/MAX_VALUE))))))))))
 
 (deftest update-snippet-api-test
   (mt/with-full-data-perms-for-all-users!
@@ -212,7 +213,23 @@
                          :model/NativeQuerySnippet {snippet-id :id}    {}]
             (mt/user-http-request :rasta :put 400 (snippet-url snippet-id) {:collection_id collection-id})
             (is (nil? (t2/select-one-fn :collection_id :model/NativeQuerySnippet :id snippet-id)))))
-        (testing "\nThe foreign key refuses a Collection that does not exist"
+        (testing "Should throw an error if Collection does not exist"
           (mt/with-temp [:model/NativeQuerySnippet {snippet-id :id}]
-            (mt/user-http-request :rasta :put 500 (snippet-url snippet-id) {:collection_id Integer/MAX_VALUE})
+            (is (= {:errors {:collection_id "Collection does not exist."}}
+                   (mt/user-http-request :rasta :put 404 (snippet-url snippet-id) {:collection_id Integer/MAX_VALUE})))
             (is (nil? (t2/select-one-fn :collection_id :model/NativeQuerySnippet :id snippet-id)))))))))
+
+(deftest snippet-entity-id-test
+  (testing "GET and PUT /api/native-query-snippet/:id accept an entity id"
+    (mt/with-temp [:model/NativeQuerySnippet {snippet-id :id entity-id :entity_id} {:content "-- eid"
+                                                                                    :name    "entity id snippet"}]
+      (testing "GET"
+        (is (=? {:id snippet-id :name "entity id snippet"}
+                (mt/user-http-request :crowberto :get 200 (str "native-query-snippet/" entity-id)))))
+      (testing "PUT"
+        (is (=? {:id snippet-id :description "Updated by entity id"}
+                (mt/user-http-request :crowberto :put 200 (str "native-query-snippet/" entity-id)
+                                      {:description "Updated by entity id"}))))
+      (testing "an unknown entity id is a 404"
+        (is (= "Not found."
+               (mt/user-http-request :crowberto :get 404 "native-query-snippet/aaaaaaaaaaaaaaaaaaaaa")))))))

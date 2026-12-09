@@ -208,7 +208,7 @@ Metabase saves each mapping as soon as you add, edit, or remove it. To edit a ma
 
 On self-hosted Metabases, you can also set the group attribute name, the group mapping toggle, and the mappings themselves with the environment variables [`MB_SAML_ATTRIBUTE_GROUP`](../configuring-metabase/environment-variables.md#mb_saml_attribute_group), [`MB_SAML_GROUP_SYNC`](../configuring-metabase/environment-variables.md#mb_saml_group_sync), and [`MB_SAML_GROUP_MAPPINGS`](../configuring-metabase/environment-variables.md#mb_saml_group_mappings).
 
-![Group mapping](images/saml-okta-groups.png)
+![Group mapping](https://cdn.metabase.com/docs/e63309c13fe49af5263d30701e18e0b7dd2c8e4c8b2da4280aac401b9586161f/saml-okta-groups.png)
 
 ### Remove a group mapping
 
@@ -238,7 +238,7 @@ Metabase accounts created with an external identity provider login don't have pa
 
 To require people to log in with SSO, go to **Admin** > **Settings** > **Authentication** > **Overview** and disable the **Enable password authentication** toggle.
 
-![Password disable](images/password-disable.png)
+![Password disable](https://cdn.metabase.com/docs/5e0f3ee822c761b4b496e790b257c05c4b7ebf732eba3ac43889ba1073a3e927/password-disable.png)
 
 ## New account notification emails
 

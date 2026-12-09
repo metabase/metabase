@@ -913,7 +913,8 @@
                     {:status-code 400})))
   ;; TODO - ensure that custom schedules and let-user-control-scheduling go in lockstep
   (when (some? write_data_details)
-    (premium-features/assert-has-feature :writable-connection (tru "Writable Connection")))
+    (premium-features/assert-has-any-features [:writable-connection :writable-connection-basic]
+                                              (tru "Writable Connection")))
   (when (some? admin_details)
     (premium-features/assert-has-feature :workspaces (tru "Admin Connection")))
   (when (:write-data-connection details)
@@ -1028,6 +1029,20 @@
               (m/update-existing :details #(merge incoming-details %))
               (m/update-existing :write_data_details #(merge incoming-write-data-details %))
               (m/update-existing :admin_details #(merge incoming-admin-details %))))))))
+
+;;; ------------------------------------------ POST /api/database/:id/stub ------------------------------------------
+
+(api.macros/defendpoint :post "/:id/stub" :- ::warehouses.schema/database
+  "Turn a `Database` into a stub: a placeholder with no connection details that keeps its Tables, its Fields and the
+  content built on them. Its connection details and their secrets are deleted, and it is no longer synced. Giving it
+  connection details again with `PUT /api/database/:id` makes it a Database to sync. A Database that is already a stub
+  stays one. Returns the Database as `GET /api/database/:id` does."
+  [{:keys [id]} :- [:map {:closed true}
+                    [:id ms/PositiveInt]]]
+  (api/check-superuser)
+  (api/check-404 (warehouses-rest.db/database-exists? id))
+  (database/stub-databases! [id])
+  (present-database (warehouses-rest.db/database id) {}))
 
 ;;; -------------------------------------------- DELETE /api/database/:id --------------------------------------------
 

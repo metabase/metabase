@@ -4,6 +4,12 @@
    [clojure.pprint]
    [clojure.set :as set]))
 
+(defn linter-on?
+  "Whether `linter-key` is on in the clj-kondo `config` that a hook gets: it has a level other than `:off`. A linter
+  with no level is off."
+  [config linter-key]
+  (not= :off (get-in config [:linters linter-key :level] :off)))
+
 (defn with-macro-meta
   "When introducing internal nodes (let, defn, etc) it is important to provide a meta of an existing token
    as the current version of kondo will use the whole form by default."
@@ -523,7 +529,12 @@
   (try
     (when (hooks/token-node? node)
       (let [sexpr (hooks/sexpr node)]
-        (when (symbol? sexpr)
+        ;; Resolving `System/currentTimeMillis` makes Kondo report `:discouraged-java-method` a second time, without a
+        ;; position, which an inline ignore can't suppress. Keep this set in step with `:discouraged-java-method` in
+        ;; `.clj-kondo/config.edn` for the namespaces this hook lints. Other Java statics still resolve:
+        ;; `:parallel/unsafe` names some, such as `java.lang.System/setProperty`.
+        (when (and (symbol? sexpr)
+                   (not (#{'System/currentTimeMillis 'java.lang.System/currentTimeMillis} sexpr)))
           (let [resolved (hooks/resolve {:name sexpr})]
             (cond
               (and resolved (:ns resolved))

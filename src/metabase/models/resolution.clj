@@ -19,6 +19,7 @@
     :model/AnalysisFinding                   metabase-enterprise.dependencies.models.analysis-finding
     :model/AnalysisFindingError              metabase-enterprise.dependencies.models.analysis-finding-error
     :model/AnalysisFindingStatus             metabase-enterprise.dependencies.models.analysis-finding-status
+    :model/ActionTest                        metabase-enterprise.data-testing.models.action-test
     :model/ApiKey                            metabase.api-keys.models.api-key
     :model/ApiKeyUsageLog                    metabase.api-keys.models.api-key-usage-log
     :model/ApplicationPermissionsRevision    metabase.permissions.models.application-permissions-revision
@@ -85,6 +86,7 @@
     :model/McpSessionLog                     metabase.mcp.models.mcp-session-log
     :model/McpToolCallLog                    metabase.mcp.models.mcp-tool-call-log
     :model/Measure                           metabase.measures.models.measure
+    :model/MeasureTest                       metabase-enterprise.data-testing.models.measure-test
     :model/TableIndex                        metabase.indexes.models.table-index
     :model/Metabot                           metabase.metabot.models.metabot
     :model/MetabotConversation               metabase.metabot.models.metabot-conversation
@@ -100,6 +102,7 @@
     :model/MetabotInstanceLimit              metabase-enterprise.metabot.models.metabot-instance-limit
     :model/MetabotPermissions                metabase-enterprise.metabot.models.metabot-permissions
     :model/MetabotPrompt                     metabase.metabot.models.metabot-prompt
+    :model/MetabotPromptSnapshot             metabase.metabot.models.metabot-prompt-snapshot
     :model/ModelIndex                        metabase.indexed-entities.models.model-index
     :model/ModelIndexValue                   metabase.indexed-entities.models.model-index
     :model/ModerationReview                  metabase.content-verification.models.moderation-review
@@ -116,6 +119,7 @@
     :model/NotificationRecipient             metabase.notification.models
     :model/NotificationSubscription          metabase.notification.models
     :model/ParameterCard                     metabase.queries.models.parameter-card
+    :model/PermissionPreviewSession          metabase.session.models.permission-preview-session
     :model/Permissions                       metabase.permissions.models.permissions
     :model/PermissionsGroup                  metabase.permissions.models.permissions-group
     :model/PermissionsGroupMembership        metabase.permissions.models.permissions-group-membership
@@ -134,6 +138,7 @@
     :model/QueryField                        metabase.queries.models.query-field
     :model/QueryTable                        metabase.queries.models.query-table
     :model/RecentViews                       metabase.activity-feed.models.recent-views
+    :model/RemoteSyncObject                  metabase-enterprise.dependencies.models.remote-sync-object
     :model/RemoteSyncTask                    metabase-enterprise.remote-sync.models.remote-sync-task
     :model/RemoteSyncWorktree                metabase-enterprise.remote-sync.models.remote-sync-worktree
     :model/RemoteSyncWorktreeUser            metabase-enterprise.remote-sync.models.remote-sync-worktree-user
@@ -158,6 +163,7 @@
     :model/TaskHistory                       metabase.task-history.models.task-history
     :model/TaskRun                           metabase.task-history.models.task-run
     :model/Tenant                            metabase-enterprise.tenants.models
+    :model/TestFixture                       metabase-enterprise.data-testing.models.test-fixture
     :model/TestSuite                         metabase-enterprise.data-testing.models.test-suite
     :model/TestSuiteMember                   metabase-enterprise.data-testing.models.test-suite
     :model/TestSuiteRun                      metabase-enterprise.data-testing.models.test-suite-run

@@ -45,9 +45,13 @@ import { AIMarkdown } from "../AIMarkdown/AIMarkdown";
 
 import { AgentDataPart } from "./MetabotAgentDataPart";
 import { AgentToolCallPart } from "./MetabotAgentToolCallPart";
-import { MetabotChainOfThought } from "./MetabotChainOfThought";
+import {
+  MetabotChainOfThought,
+  isChainOfThoughtShown,
+} from "./MetabotChainOfThought";
 import Styles from "./MetabotChat.module.css";
 import { MetabotFeedbackModal } from "./MetabotFeedbackModal";
+import { MetabotReplyDuration } from "./MetabotReplyDuration";
 import { MetabotResponseLoader } from "./MetabotResponseLoader";
 
 const isUserVisibleDataPart = (part: MetabotDataPart): boolean =>
@@ -224,6 +228,7 @@ type RenderToolCallRightSection = (
 type AgentPartProps = {
   part: MetabotMessagePart;
   externalId?: string;
+  fromSnapshot?: boolean;
   debug: boolean;
   readonly: boolean;
   conversationId: string;
@@ -239,6 +244,7 @@ type AgentPartProps = {
 const AgentPart = ({
   part,
   externalId,
+  fromSnapshot,
   debug,
   readonly,
   conversationId,
@@ -265,6 +271,7 @@ const AgentPart = ({
       <AgentDataPart
         dataPart={p}
         externalId={externalId}
+        fromSnapshot={fromSnapshot}
         debug={debug}
         readonly={readonly}
         conversationId={conversationId}
@@ -449,10 +456,29 @@ export const AgentMessage = ({
     : message.parts.filter(isUserVisiblePart);
   // the action bar belongs on the reply's final rendered content, and only once
   // the reply has stopped growing
-  const actionsIndex =
-    isStreaming || hideActions
-      ? -1
-      : visibleParts.findLastIndex((part) => !isChainOfThoughtMessage(part));
+  const lastContentIndex = visibleParts.findLastIndex(
+    (part) => !isChainOfThoughtMessage(part),
+  );
+  const actionsIndex = isStreaming || hideActions ? -1 : lastContentIndex;
+
+  // one duration per reply, from the server; the conversation monitor shows its
+  // own timing, and a stopped reply has no end the server reported
+  const hidesDuration =
+    isStreaming || readonly || message.status.type === "aborted";
+  const shownElapsedMs = hidesDuration ? undefined : message.elapsedMs;
+  const showDuration = shownElapsedMs != null;
+  const duration = shownElapsedMs != null && (
+    <MetabotReplyDuration elapsedMs={shownElapsedMs} />
+  );
+  // the duration belongs under the last part that renders: a settled chain of
+  // thought with only hidden steps renders nothing
+  const lastShownIndex = visibleParts.findLastIndex(
+    (part) =>
+      !isChainOfThoughtMessage(part) ||
+      isChainOfThoughtShown(part, supportsReasoning),
+  );
+  const endsWithContent = lastShownIndex === lastContentIndex;
+  const durationIndex = showDuration && endsWithContent ? lastContentIndex : -1;
 
   const actions = (
     <MessageActions
@@ -481,6 +507,11 @@ export const AgentMessage = ({
     message.status.type !== "done" &&
     message.status.type !== "streaming" &&
     !(message.status.type === "in_progress" && visibleParts.length > 0);
+  // a reply that ends with a chain of thought gets its duration after it; a
+  // reply that shows none of its work gets none, as when the turn failed
+  // before its first step or after only hidden steps
+  const showLoneDuration =
+    showDuration && lastShownIndex !== -1 && !endsWithContent;
   const showActionsInStatusRow =
     needsStatusRow && !isStreaming && !hideActions && actionsIndex === -1;
 
@@ -497,6 +528,7 @@ export const AgentMessage = ({
             <AgentPart
               part={part}
               externalId={message.externalId}
+              fromSnapshot={message.fromSnapshot}
               debug={debug}
               readonly={readonly}
               conversationId={conversationId}
@@ -508,10 +540,16 @@ export const AgentMessage = ({
               size={size}
               chartsAsLinks={chartsAsLinks}
             />
+            {index === durationIndex && duration}
             {index === actionsIndex && actions}
           </PartContainer>
         </Fragment>
       ))}
+      {showLoneDuration && (
+        <PartContainer chatRole="agent" data-testid="metabot-chat-message">
+          {duration}
+        </PartContainer>
+      )}
       {needsStatusRow && (
         <>
           {renderPartAside?.(message)}

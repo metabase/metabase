@@ -5,6 +5,14 @@ summary: Breaking changes to the Metabase API, listed by release.
 
 # Breaking changes to the API interface
 
+## Metabase 0.67.0
+
+- `PUT /api/table/:id`, `PUT /api/table`, and `POST /api/data-studio/table/edit` no longer accept `authoritative` for
+  `data_authority`, and return `400 Bad Request` for it. A migration changes the existing `authoritative` tables:
+  uploaded tables become `ingested`, and other tables become `unconfigured`. Responses no longer contain
+  `authoritative`. Uploads are created as `ingested`. Table results from `GET /api/search` no longer contain
+  `data_authority`.
+
 ## Metabase 0.66.0
 
 - Transform jobs have `can_execute` in place of `can_query` in the responses of `GET /api/transform-job`,
@@ -107,8 +115,28 @@ summary: Breaking changes to the Metabase API, listed by release.
 - `POST /api/ee/transform-test/run`, which ran a transform test that wasn't saved, has been removed. Save the test and
   run it with `POST /api/ee/transform-test/:id/run`.
 
-- `POST /api/ee/remote-sync/create-branch` has been removed. `POST /api/ee/remote-sync/stash` creates the branch
-  `new_branch` at the version of the last sync, pushes the synced content of the instance to it and syncs with it.
+- `POST /api/ee/remote-sync/create-branch` creates the branch `name` at the tip of the branch that the
+  `remote-sync-branch` setting names. It no longer sets `remote-sync-branch` to `name`, and no longer creates the
+  branch at the version of the last sync.
+
+- `POST /api/ee/remote-sync/stash` creates the branch `new_branch` at the version of the last sync, not at the tip of
+  the branch that `remote-sync-branch` names, and pushes the synced content to it; before the first sync it still
+  creates the branch at that tip. It no longer sets `remote-sync-branch` to `new_branch`.
+
+- `POST /api/ee/remote-sync/import`, `POST /api/ee/remote-sync/export` and `GET /api/ee/remote-sync/export-preflight`
+  ignore `branch`, and `POST /api/ee/remote-sync/import` ignores `expected_branch`, so none of them returns
+  `409 Conflict` when the request names a branch other than `remote-sync-branch`. Each works on the branch of the
+  remote sync worktree that the request works in, or else on the branch that `remote-sync-branch` names. An import no
+  longer changes `remote-sync-branch`.
+
+- The `400 Bad Request` that `POST /api/ee/remote-sync/import` returns for changes that aren't pushed no longer has
+  `dirty_objects`. `GET /api/ee/remote-sync/dirty` lists those changes.
+
+- `PUT /api/ee/remote-sync/settings` ignores `remote-sync-transforms`, and the `remote-sync-transforms` setting has been
+  removed.
+
+- `GET /api/ee/remote-sync/has-remote-changes` ignores `force-refresh` and no longer returns `cached`, and the
+  `remote-sync-check-changes-cache-ttl-seconds` setting has been removed.
 
 - The items of `GET /api/ee/remote-sync/dirty` are closed maps with `id`, `name`, `model` and `sync_status`, and, when
   they apply, `collection` (the collection the change is in, with its `effective_ancestors`) and `parent` (the entity the
@@ -211,6 +239,10 @@ summary: Breaking changes to the Metabase API, listed by release.
 
 - The sandbox host used by custom visualizations and data apps is now at
   `GET /api/ee/browser-sandboxing/sandbox-host`, replacing `GET /api/ee/custom-viz-plugin/sandbox-host`.
+
+- `POST /api/notification/unsubscribe/undo` and `POST /api/pulse/unsubscribe/undo` require the `undo_token`
+  from the corresponding successful unsubscribe response. Send that token within five minutes. The email
+  link's `hash` can still be used to unsubscribe.
 
 ## Metabase 0.65.0
 

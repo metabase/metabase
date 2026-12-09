@@ -3,20 +3,27 @@
    [clojure.test :refer :all]
    [metabase-enterprise.data-testing.models :as data-testing.models]
    [metabase-enterprise.data-testing.models.card-test :as data-testing.models.card-test]
+   [metabase-enterprise.data-testing.models.measure-test :as data-testing.models.measure-test]
    [metabase-enterprise.data-testing.models.segment-test :as data-testing.models.segment-test]
    [metabase-enterprise.data-testing.models.test-suite :as test-suite]
    [metabase-enterprise.data-testing.run-tracking :as data-testing.run-tracking]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase.events.core :as events]
    [metabase.events.test-util :as events.tu]
+   [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
+   [metabase.measures.models.measure :as measure]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.permissions.test-util :as perms.tu]
    [metabase.segments.models.segment :as segment]
+   [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [metabase.util :as u]
+   [metabase.warehouse-schema.models.table :as table]
+   [metabase.warehouses.models.database :as database]
    [toucan2.core :as t2])
   (:import
    (java.time OffsetDateTime ZoneOffset)))
@@ -47,6 +54,10 @@
                  :model/SegmentTest   {segment-test-id :id
                                        segment-eid :entity_id} {:segment_id segment-id}
                  :model/SegmentTest   {cascaded-eid :entity_id} {:segment_id segment-id}
+                 :model/Measure       {measure-id :id}     (data-testing.test-util/from-google-measure)
+                 :model/MeasureTest   {measure-test-id :id
+                                       measure-eid :entity_id} {:measure_id measure-id}
+                 :model/MeasureTest   {measure-cascaded-eid :entity_id} {:measure_id measure-id}
                  :model/TestSuite     {suite-1 :id}        {}
                  :model/TestSuite     {suite-2 :id}        {}]
     (t2/insert! :model/TestSuiteMember
@@ -55,20 +66,79 @@
                  {:suite_id suite-1 :test_type :transform :test_entity_id transform-eid :position 2}
                  {:suite_id suite-2 :test_type :card :test_entity_id card-eid :position 0}
                  {:suite_id suite-2 :test_type :segment :test_entity_id segment-eid :position 1}
-                 {:suite_id suite-2 :test_type :segment :test_entity_id cascaded-eid :position 2}])
+                 {:suite_id suite-2 :test_type :segment :test_entity_id cascaded-eid :position 2}
+                 {:suite_id suite-2 :test_type :measure :test_entity_id measure-eid :position 3}
+                 {:suite_id suite-2 :test_type :measure :test_entity_id measure-cascaded-eid :position 4}])
     (testing "deleting a card test removes it from both suites, and nothing else"
       (data-testing.models.card-test/delete-card-tests! [card-test-id])
       (is (= #{[:card kept-eid] [:transform transform-eid]} (members suite-1)))
-      (is (= #{[:segment segment-eid] [:segment cascaded-eid]} (members suite-2))))
+      (is (= #{[:segment segment-eid] [:segment cascaded-eid] [:measure measure-eid] [:measure measure-cascaded-eid]}
+             (members suite-2))))
     (testing "deleting a transform test removes it"
       (data-testing.models/delete-transform-tests! [transform-test-id])
       (is (= #{[:card kept-eid]} (members suite-1))))
     (testing "deleting a segment test removes it"
       (data-testing.models.segment-test/delete-segment-tests! [segment-test-id])
-      (is (= #{[:segment cascaded-eid]} (members suite-2))))
+      (is (= #{[:segment cascaded-eid] [:measure measure-eid] [:measure measure-cascaded-eid]} (members suite-2))))
     (testing "deleting a segment removes the members of its tests"
       (segment/delete-segments! [segment-id])
+      (is (= #{[:measure measure-eid] [:measure measure-cascaded-eid]} (members suite-2))))
+    (testing "deleting a measure test removes it"
+      (data-testing.models.measure-test/delete-measure-tests! [measure-test-id])
+      (is (= #{[:measure measure-cascaded-eid]} (members suite-2))))
+    (testing "deleting a measure removes the members of its tests"
+      (measure/delete-measures! [measure-id])
       (is (= #{} (members suite-2))))))
+
+(deftest deleting-a-table-removes-the-members-of-its-measure-and-segment-tests-test
+  (mt/with-temp [:model/Table       {deleted-table :id}          {:db_id (mt/id) :name "DELETED" :active true}
+                 :model/Table       {kept-table :id}             {:db_id (mt/id) :name "KEPT" :active true}
+                 :model/Measure     {deleted-measure :id}        (data-testing.test-util/measure-on deleted-table "On the deleted table")
+                 :model/Measure     {control-measure :id}        (data-testing.test-util/measure-on kept-table "Deleted itself")
+                 :model/Measure     {kept-measure :id}           (data-testing.test-util/measure-on kept-table "Kept")
+                 :model/Segment     {deleted-segment :id}        (data-testing.test-util/segment-on deleted-table "On the deleted table")
+                 :model/Segment     {kept-segment :id}           (data-testing.test-util/segment-on kept-table "Kept")
+                 :model/MeasureTest {deleted-eid :entity_id}     {:measure_id deleted-measure}
+                 :model/MeasureTest {control-eid :entity_id}     {:measure_id control-measure}
+                 :model/MeasureTest {kept-eid :entity_id}        {:measure_id kept-measure}
+                 :model/SegmentTest {deleted-seg-eid :entity_id} {:segment_id deleted-segment}
+                 :model/SegmentTest {kept-seg-eid :entity_id}    {:segment_id kept-segment}
+                 :model/TestSuite   {suite-id :id}               {}]
+    (data-testing.test-util/add-members! suite-id [[:measure deleted-eid] [:measure control-eid] [:measure kept-eid]
+                                                   [:segment deleted-seg-eid] [:segment kept-seg-eid]])
+    (testing "control: deleting a measure removes the members of its tests"
+      (measure/delete-measures! [control-measure])
+      (is (= #{[:measure deleted-eid] [:measure kept-eid] [:segment deleted-seg-eid] [:segment kept-seg-eid]}
+             (members suite-id))))
+    (testing "deleting a table removes the members of the tests of its measures and segments, and nothing else"
+      (table/delete-tables! [deleted-table])
+      (testing "premise: the tests of the table's measure and segment are gone"
+        (is (not (t2/exists? :model/MeasureTest :entity_id deleted-eid)))
+        (is (not (t2/exists? :model/SegmentTest :entity_id deleted-seg-eid))))
+      (is (= #{[:measure kept-eid] [:segment kept-seg-eid]} (members suite-id))))))
+
+(deftest deleting-a-database-removes-the-members-of-its-measure-and-segment-tests-test
+  (mt/with-temp [:model/Database    {db-id :id}                  {:engine :h2 :details {:db "mem:suite-member-delete-db"}}
+                 :model/Table       {table-id :id}               {:db_id db-id :name "DELETED" :schema "PUBLIC" :active true}
+                 :model/Table       {kept-table :id}             {:db_id (mt/id) :name "KEPT" :active true}
+                 :model/Measure     {deleted-measure :id}        (data-testing.test-util/measure-on table-id "On the deleted database")
+                 :model/Segment     {deleted-segment :id}        {:name       "On the deleted database"
+                                                                  :table_id   table-id
+                                                                  :definition (let [mp (lib-be/application-database-metadata-provider db-id)]
+                                                                                (lib/filter (lib/query mp (lib.metadata/table mp table-id))
+                                                                                            (lib/= 1 1)))}
+                 :model/Measure     {kept-measure :id}           (data-testing.test-util/measure-on kept-table "Kept")
+                 :model/MeasureTest {deleted-eid :entity_id}     {:measure_id deleted-measure}
+                 :model/MeasureTest {kept-eid :entity_id}        {:measure_id kept-measure}
+                 :model/SegmentTest {deleted-seg-eid :entity_id} {:segment_id deleted-segment}
+                 :model/TestSuite   {suite-id :id}               {}]
+    (data-testing.test-util/add-members! suite-id [[:measure deleted-eid] [:measure kept-eid] [:segment deleted-seg-eid]])
+    (testing "deleting a database removes the members of the tests of its measures and segments, and nothing else"
+      (database/delete-databases! [db-id])
+      (testing "premise: the tests of the database's measure and segment are gone"
+        (is (not (t2/exists? :model/MeasureTest :entity_id deleted-eid)))
+        (is (not (t2/exists? :model/SegmentTest :entity_id deleted-seg-eid))))
+      (is (= #{[:measure kept-eid]} (members suite-id))))))
 
 (deftest test-suite-audit-events-test
   (mt/with-premium-features #{:audit-app}
@@ -90,7 +160,7 @@
               (test-suite/update-test-suites! [{:id suite-id :name "Renamed"}])
               (is (= {:model_id suite-id
                       :user_id  (mt/user->id :rasta)
-                      :details  {:previous {:name "Nightly"} :new {:name "Renamed"}}
+                      :details  {:name "Renamed" :description "abc" :previous {:name "Nightly"} :new {:name "Renamed"}}
                       :topic    :test-suite-update
                       :model    "TestSuite"}
                      (mt/latest-audit-log-entry :test-suite-update suite-id))))
@@ -101,7 +171,7 @@
                 (is (= (inc before) (count (updates))))
                 (is (= {:model_id suite-id
                         :user_id  (mt/user->id :rasta)
-                        :details  {:previous {} :new {}}
+                        :details  {:name "Renamed" :description "abc"}
                         :topic    :test-suite-update
                         :model    "TestSuite"}
                        (first (updates))))))
@@ -390,3 +460,23 @@
                  (with 1)
                  (is (= (:statements (with 2)) (:statements (with 6))))
                  (is (= [true] (:values (with 6)))))))))))))
+
+(deftest import-of-changed-suite-restores-its-members-test
+  (mt/with-temp [:model/Card     {card-id :id}         {}
+                 :model/CardTest {test-a :entity_id}   {:card_id card-id}
+                 :model/CardTest {test-b :entity_id}   {:card_id card-id}]
+    (mt/with-model-cleanup [:model/TestSuite]
+      (let [{suite-id :id} (first (test-suite/create-test-suites!
+                                   [{:creator_id (mt/user->id :crowberto)
+                                     :name       "Imported suite"
+                                     :members    [{:test_type :card :test_entity_id test-a}
+                                                  {:test_type :card :test_entity_id test-b}]}]))
+            entity         (first (serialization/export-batch :model/TestSuite
+                                                              [(t2/select-one :model/TestSuite :id suite-id)]))]
+        (test-suite/update-test-suite! suite-id {:name    "Changed suite"
+                                                 :members [{:test_type :card :test_entity_id test-a}]})
+        (serialization/load :model/TestSuite [entity])
+        (testing "the import restores the name of the suite"
+          (is (= "Imported suite" (t2/select-one-fn :name :model/TestSuite :id suite-id))))
+        (testing "the import restores the members of the suite whose name it changed"
+          (is (= #{[:card test-a] [:card test-b]} (members suite-id))))))))

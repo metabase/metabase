@@ -20,6 +20,8 @@ export type SummaryQueryChangeOptions = {
   renamedFormulas?: FormulaRename[];
   /** A formula of the stage changed its definition. */
   editedFormula?: boolean;
+  /** The change kept each result column in its position. */
+  isInPlaceColumnChange?: boolean;
 };
 
 export type SummaryField =

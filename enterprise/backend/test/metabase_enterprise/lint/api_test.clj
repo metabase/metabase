@@ -1,7 +1,10 @@
 (ns metabase-enterprise.lint.api-test
   (:require
+   [clojure.set :as set]
    [clojure.test :refer :all]
    [malli.core :as mc]
+   [metabase-enterprise.data-testing.core :as data-testing]
+   [metabase-enterprise.data-testing.test-util :as data-testing.tu]
    [metabase-enterprise.dependencies.analysis-finding :as deps.analysis-finding]
    [metabase-enterprise.dependencies.calculation :as deps.calculation]
    [metabase-enterprise.dependencies.db :as dependencies.db]
@@ -9,7 +12,9 @@
    [metabase-enterprise.dependencies.models.analysis-finding :as models.analysis-finding]
    [metabase-enterprise.dependencies.test-util :as deps.test]
    [metabase-enterprise.lint.api :as lint.api]
+   [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
    [metabase.config.core :as config]
+   [metabase.driver.util :as driver.u]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -80,15 +85,17 @@
 
 (defn- lint-report
   "The lint report as Crowberto, which drains the analysis jobs first."
-  []
-  (mt/user-http-request :crowberto :post 200 "ee/lint"))
+  ([]
+   (mt/user-http-request :crowberto :post 200 "ee/lint"))
+  ([body]
+   (mt/user-http-request :crowberto :post 200 "ee/lint" body)))
 
 (defn- card-results
   [report card]
   (filterv #(= (:entity_id card) (:entity_id %)) (:results report)))
 
 (deftest rules-cover-every-analysis-error-type-test
-  (is (= (set (mc/children (mr/resolve-schema ::lib.schema.validate/validate-error-type)))
+  (is (= (conj (set (mc/children (mr/resolve-schema ::lib.schema.validate/validate-error-type))) :no-tests)
          (set (keys @#'lint.api/rules)))))
 
 (deftest every-analysis-error-type-has-a-message-test
@@ -100,11 +107,16 @@
     (testing (pr-str error-type detail cause)
       (is (string? (#'lint.api/message {:type error-type, :detail detail, :cause cause}))))))
 
+(def ^:private untested-transform
+  {:type :transform :id 1 :entity_id "untested-transform" :name "Untested" :kind "transform" :collection_id nil})
+
 (defn- status-and-summary
-  "The status and summary of the report of `failed` entities. The endpoint's cover the whole app DB, where other
-  namespaces may leave failing entities."
-  [failed]
-  (select-keys (#'lint.api/report failed) [:status :summary]))
+  "The status and summary of the report of `failed` and `untested` entities. The endpoint's cover the whole app DB,
+  where other namespaces may leave failing entities."
+  ([failed]
+   (status-and-summary failed []))
+  ([failed untested]
+   (select-keys (#'lint.api/report failed untested) [:status :summary])))
 
 (deftest ^:synchronized report-status-and-summary-test
   (testing "the report passes with zero counts when no entity failed"
@@ -113,10 +125,21 @@
   (testing "the report fails and counts one error on one entity for one broken card"
     (do-with-broken-native-card!
      (fn [native-card]
-       (deps.findings/drain-pending!)
+       (deps.findings/drain-pending! {})
        (is (= {:status :failed :summary {:errors 1 :warnings 0 :entities 1}}
               (status-and-summary (filterv #(= (:entity_id native-card) (:entity_id %))
-                                           (deps.findings/failed-entities)))))))))
+                                           (deps.findings/failed-entities {}))))))))
+  (testing "a warning leaves the report passing"
+    (is (= {:status :passed :summary {:errors 0 :warnings 1 :entities 1}}
+           (status-and-summary [] [untested-transform]))))
+  (testing "an entity with both an error and a warning counts once"
+    (let [failed (-> untested-transform
+                     (dissoc :kind)
+                     (assoc :errors [{:type :syntax-error :detail nil :cause nil}]))
+          report (#'lint.api/report [failed] [untested-transform])]
+      (is (= {:status :failed :summary {:errors 1 :warnings 1 :entities 1}}
+             (select-keys report [:status :summary])))
+      (is (= [:syntax-error :no-tests] (map :ruleId (:results report)))))))
 
 (deftest requires-superuser-test
   (mt/with-premium-features #{:dependencies}
@@ -160,7 +183,7 @@
               (card-results (lint-report) native-card)))))))
 
 (deftest ^:synchronized archived-and-internal-content-left-out-test
-  (testing "POST /api/ee/lint leaves out archived entities and content Metabase manages itself"
+  (testing "POST /api/ee/lint leaves out archived entities and internal content"
     (do-with-broken-model!
      (fn [user model-card]
        [(create-card-filtering-total! user model-card "Lint archived")
@@ -168,10 +191,108 @@
      (fn [_model-card [archived-card internal-card]]
        (card/update-cards! [{:id (:id archived-card) :archived true}])
        (t2/update! :model/Card :id (:id internal-card) {:creator_id config/internal-mb-user-id})
-       (let [report (lint-report)]
+       (let [analyzed?       #(t2/exists? :model/AnalysisFinding :entity_type "card" :entity_id (:id %))
+             metadata-status #(t2/select-one
+                               [:model/ResultMetadataStatus :stale :fail_count :terminal :analysis_version]
+                               :entity_type "card" :entity_id (:id archived-card))
+             status-before   (metadata-status)
+             report          (lint-report)]
          (doseq [card [archived-card internal-card]]
            (is (= [] (card-results report card)))
-           (is (not (contains? (:entities report) (keyword (:entity_id card)))))))))))
+           (is (not (contains? (:entities report) (keyword (:entity_id card)))))
+           (is (not (analyzed? card))))
+         (testing "and doesn't try to re-derive the result metadata of an archived card nothing depends on"
+           (is (= status-before (metadata-status))))
+         (testing "and leaves their analysis to the scheduled job"
+           (deps.analysis-finding/analyze-batch! 1000 {})
+           (is (= [true true] (map analyzed? [archived-card internal-card])))))))))
+
+(deftest ^:synchronized archived-segment-left-out-test
+  (testing "POST /api/ee/lint leaves the analysis of an archived segment to the scheduled job"
+    (mt/with-premium-features #{:dependencies}
+      (mt/with-model-cleanup cleanup-models
+        (let [mp         (mt/metadata-provider)
+              definition (lib/query mp (lib.metadata/table mp (mt/id :products)))
+              analyzed?  #(t2/exists? :model/AnalysisFinding :entity_type "segment" :entity_id %)]
+          (mt/with-temp [:model/Segment {live-id :id}     {:table_id (mt/id :products) :definition definition}
+                         :model/Segment {archived-id :id} {:table_id   (mt/id :products)
+                                                           :definition definition
+                                                           :archived   true}]
+            (lint-report)
+            (is (= [true false] (map analyzed? [live-id archived-id])))))))))
+
+(deftest ^:synchronized result-metadata-re-derived-for-analysis-only-test
+  (testing (str "POST /api/ee/lint re-derives the result metadata of a card that an analyzed entity reads, also "
+                "through a snippet, and not that of a card only a dashboard depends on")
+    (mt/with-premium-features #{:dependencies}
+      (mt/with-temp [:model/User user {:email "lint@test.com"}]
+        (mt/with-model-cleanup cleanup-models
+          (let [[on-dashboard in-snippet] (lib-be/with-metadata-provider-cache
+                                            (mapv #(create-card! user % :question (deps.test/table-query :orders))
+                                                  ["Lint on dashboard" "Lint in snippet"]))
+                tag                       (str "#" (:id in-snippet))
+                snippet                   {:name          "lint_card_snippet"
+                                           :content       (format "SELECT * FROM {{%s}}" tag)
+                                           :template_tags {tag {:id           (str (random-uuid))
+                                                                :name         tag
+                                                                :display-name tag
+                                                                :type         :card
+                                                                :card-id      (:id in-snippet)}}}
+                depends-on?               (fn [from-type from-id card]
+                                            (t2/exists? :model/Dependency
+                                                        :from_entity_type from-type :from_entity_id from-id
+                                                        :to_entity_type :card :to_entity_id (:id card)))]
+            (mt/with-temp [:model/Dashboard          {dashboard-id :id} {}
+                           :model/DashboardCard      _ {:dashboard_id dashboard-id :card_id (:id on-dashboard)}
+                           :model/NativeQuerySnippet {snippet-id :id} snippet]
+              (lint-report)
+              (is (depends-on? :dashboard dashboard-id on-dashboard))
+              (is (depends-on? :snippet snippet-id in-snippet))
+              (is (= {"Lint on dashboard" nil "Lint in snippet" 0}
+                     (into {}
+                           (map (juxt :name #(t2/select-one-fn :stale :model/ResultMetadataStatus
+                                                               :entity_type "card" :entity_id (:id %))))
+                           [on-dashboard in-snippet]))))))))))
+
+(deftest synced-only-requires-remote-sync-test
+  (mt/with-premium-features #{:dependencies}
+    (is (= "synced_only requires remote sync to be enabled."
+           (mt/user-http-request :crowberto :post 400 "ee/lint" {:synced_only true})))))
+
+(deftest ^:synchronized synced-only-test
+  (testing "POST /api/ee/lint with synced_only reports only synced entities"
+    (mt/with-temp [:model/Collection synced {:name "Lint synced" :is_remote_synced true :location "/"}]
+      (do-with-broken-model!
+       (fn [user model-card]
+         (let [unsynced-card (create-card-filtering-total! user model-card "Lint unsynced")]
+           [(create-card-filtering-total! user model-card "Lint synced")
+            unsynced-card
+            (create-card! user "Lint unsynced dependent" :question (deps.test/card-query (:id unsynced-card)))]))
+       (fn [model-card [synced-card unsynced-card _unsynced-dependent]]
+         (remote-sync.tu/with-remote-sync ["https://github.com/test/repo.git" :read-write]
+           (card/update-cards! [{:id (:id model-card) :collection_id (:id synced)}
+                                {:id (:id synced-card) :collection_id (:id synced)}])
+           (let [unsynced {:card #{(:id unsynced-card)}}
+                 stale    (fn [status-model]
+                            (t2/select-one-fn :stale status-model :entity_type "card" :entity_id (:id unsynced-card)))
+                 report   (lint-report {:synced_only true})]
+             (is (= ["missing-column"] (map :ruleId (card-results report synced-card))))
+             (is (= [] (card-results report unsynced-card)))
+             (testing "and leaves unsynced entities to the scheduled jobs"
+               (is (not (t2/exists? :model/AnalysisFinding :entity_type "card" :entity_id (:id unsynced-card))))
+               (is (not= 0 (stale :model/DependencyStatus))))
+             (testing "and reports the unsynced entity without synced_only"
+               (is (= ["missing-column"] (map :ruleId (card-results (lint-report) unsynced-card))))
+               (is (= [0 0 0]
+                      (map stale [:model/DependencyStatus :model/ResultMetadataStatus :model/AnalysisFindingStatus]))))
+             (testing "and with synced_only leaves out an unsynced entity's stored finding and its pending work"
+               (dependencies.db/mark-result-metadata-statuses-stale! unsynced)
+               (dependencies.db/mark-analysis-finding-statuses-stale! unsynced)
+               (let [report (lint-report {:synced_only true})]
+                 (is (= ["missing-column"] (map :ruleId (card-results report synced-card))))
+                 (is (= [] (card-results report unsynced-card)))
+                 (is (not (contains? (:entities report) (keyword (:entity_id unsynced-card)))))
+                 (is (= [1 1] (map stale [:model/ResultMetadataStatus :model/AnalysisFindingStatus]))))))))))))
 
 (deftest ^:synchronized fixed-entity-no-longer-reported-test
   (testing "POST /api/ee/lint stops reporting an entity once it is fixed"
@@ -187,8 +308,24 @@
     (do-with-broken-model!
      (fn [user model-card]
        (let [intermediate-card (create-card! user "Lint intermediate" :model (deps.test/card-query (:id model-card)))]
-         (create-card-filtering-total! user intermediate-card "Lint dependent")))
-     (fn [_model-card dependent-card]
+         [intermediate-card (create-card-filtering-total! user intermediate-card "Lint dependent")]))
+     (fn [_model-card [intermediate-card dependent-card]]
+       (is (= ["missing-column"] (map :ruleId (card-results (lint-report) dependent-card))))
+       (testing "without re-deriving the result metadata of the dependent, which nothing depends on"
+         (is (= {"Lint intermediate" 0 "Lint dependent" nil}
+                (into {}
+                      (map (juxt :name #(t2/select-one-fn :stale :model/ResultMetadataStatus
+                                                          :entity_type "card" :entity_id (:id %))))
+                      [intermediate-card dependent-card]))))))))
+
+(deftest ^:synchronized broken-through-archived-intermediate-card-test
+  (testing "POST /api/ee/lint reports an entity broken through an archived card it depends on"
+    (do-with-broken-model!
+     (fn [user model-card]
+       (let [intermediate-card (create-card! user "Lint intermediate" :model (deps.test/card-query (:id model-card)))]
+         [intermediate-card (create-card-filtering-total! user intermediate-card "Lint dependent")]))
+     (fn [_model-card [intermediate-card dependent-card]]
+       (card/update-cards! [{:id (:id intermediate-card) :archived true}])
        (is (= ["missing-column"] (map :ruleId (card-results (lint-report) dependent-card))))))))
 
 (deftest ^:synchronized source-read-before-drain-test
@@ -200,17 +337,17 @@
      (fn [_model-card [intermediate-card dependent-card]]
        (let [drain-pending! (mt/original-fn #'deps.findings/drain-pending!)]
          (mt/with-dynamic-fn-redefs [deps.findings/drain-pending!
-                                     (fn []
+                                     (fn [opts]
                                        (lib.metadata/card (lib-be/application-database-metadata-provider (mt/id))
                                                           (:id intermediate-card))
-                                       (drain-pending!))]
+                                       (drain-pending! opts))]
            (is (= ["missing-column"] (map :ruleId (card-results (lint-report) dependent-card))))))))))
 
 (deftest ^:synchronized fails-when-analysis-cannot-run-test
   (do-with-broken-native-card!
    (fn [native-card]
      (testing "POST /api/ee/lint fails rather than answer from stale findings when a job is disabled"
-       (deps.findings/drain-pending!)
+       (deps.findings/drain-pending! {})
        (dependencies.db/mark-dependency-statuses-stale! {:card #{(:id native-card)}})
        (mt/with-temporary-setting-values [dependency-entity-check-batch-size 0]
          (is (= "The analysis cannot run while one of its jobs is disabled by its batch size."
@@ -272,7 +409,7 @@
    card
    (fn []
      (update-card-query! card (lib/native-query (mt/metadata-provider) "SELECT * FROM orderz"))
-     (deps.findings/drain-pending!)))
+     (deps.findings/drain-pending! {})))
   (is (:terminal (t2/select-one :model/DependencyStatus :entity_type :card :entity_id (:id card)))))
 
 (def ^:private given-up-results
@@ -318,7 +455,7 @@
               (card-results (lint-report) card)))
        (is (= {:status :failed :summary {:errors 1 :warnings 0 :entities 1}}
               (status-and-summary (filterv #(= (:entity_id card) (:entity_id %))
-                                           (deps.findings/failed-entities)))))))))
+                                           (deps.findings/failed-entities {})))))))))
 
 (deftest ^:synchronized unknown-error-type-fails-test
   (testing "POST /api/ee/lint fails on a stored error of a type it does not know, and still reports other entities"
@@ -352,3 +489,172 @@
            (is (= ["validation-exception-error"] (map :ruleId (card-results report card)))))
          (finally
            (t2/update! (t2/table-name :model/Card) :id (:id card) {:parameters "[]"})))))))
+
+;;; ------------------------------------------- Content with no tests -------------------------------------------
+
+(defn- warned-entity-ids
+  [report]
+  (into #{} (comp (filter #(= "no-tests" (:ruleId %))) (map :entity_id)) (:results report)))
+
+(defn- metric-query []
+  (lib/aggregate (deps.test/table-query :orders) (lib/count)))
+
+(defn- do-with-testable-test-database
+  "Calls `thunk` with `:transforms/testing` among the features of the test database, which H2 lacks."
+  [thunk]
+  (let [features (mt/original-fn #'driver.u/features)
+        test-id  (mt/id)]
+    (mt/with-dynamic-fn-redefs [driver.u/features (fn [driver database]
+                                                    (cond-> (features driver database)
+                                                      (= test-id (:id database)) (conj :transforms/testing)))]
+      (thunk))))
+
+(defmacro ^:private with-testing-features
+  [& body]
+  `(mt/with-premium-features #{:dependencies :transforms-testing}
+     (do-with-testable-test-database
+      (fn []
+        (mt/with-model-cleanup cleanup-models
+          ~@body)))))
+
+(deftest ^:synchronized untested-content-warned-test
+  (testing "POST /api/ee/lint warns on each testable entity with no saved test"
+    (with-testing-features
+      (mt/with-temp [:model/Transform transform (assoc (data-testing.tu/id-transform :orders) :name "Lint transform")
+                     :model/Card      model     {:name          "Lint model"
+                                                 :type          :model
+                                                 :dataset_query (deps.test/table-query :orders)}
+                     :model/Card      metric    {:name "Lint metric" :type :metric :dataset_query (metric-query)}
+                     :model/Segment   segment   (data-testing.tu/segment-on (mt/id :people) "Lint segment")
+                     :model/Measure   measure   (data-testing.tu/measure-on (mt/id :people) "Lint measure")]
+        (let [report (lint-report)]
+          (is (set/subset? (set (map :entity_id [transform model metric segment measure])) (warned-entity-ids report)))
+          (is (= [{:ruleId    "no-tests"
+                   :entity_id (:entity_id model)
+                   :message   "The model has no tests"
+                   :detail    nil
+                   :cause     nil}]
+                 (card-results report model)))
+          (testing "naming each entity by its kind"
+            (is (= ["The transform has no tests" "The metric has no tests" "The segment has no tests"
+                    "The measure has no tests"]
+                   (map #(:message (first (card-results report %))) [transform metric segment measure]))))
+          (is (= {:id (:id segment) :type "segment" :data {:name "Lint segment" :collection_id nil}}
+                 (get-in report [:entities (keyword (:entity_id segment))])))
+          (is (= {:id (:id measure) :type "measure" :data {:name "Lint measure" :collection_id nil}}
+                 (get-in report [:entities (keyword (:entity_id measure))])))
+          (is (= {:severity "warning" :description "A transform, model, metric, segment or measure has no tests."}
+                 (get-in report [:rules :no-tests]))))))))
+
+(deftest ^:synchronized tested-and-untestable-content-not-warned-test
+  (testing "POST /api/ee/lint doesn't warn on tested content, content no test can run, or archived or internal content"
+    (with-testing-features
+      (mt/with-temp [:model/Transform   tested-transform (data-testing.tu/id-transform :orders)
+                     :model/TransformTest _              {:transform_id (:id tested-transform)
+                                                          :inputs       []
+                                                          :expectations []}
+                     :model/Card        tested-model     {:type :model :dataset_query (deps.test/table-query :orders)}
+                     :model/CardTest    _                {:card_id (:id tested-model)}
+                     :model/Segment     tested-segment   (data-testing.tu/segment-on (mt/id :people) "Lint tested")
+                     :model/SegmentTest _                {:segment_id (:id tested-segment)}
+                     :model/Measure     tested-measure   (data-testing.tu/measure-on (mt/id :people) "Lint tested measure")
+                     :model/MeasureTest _                {:measure_id (:id tested-measure)}
+                     :model/Transform   python-transform {:name   "Lint python"
+                                                          :source {:type            :python
+                                                                   :source-database (mt/id)
+                                                                   :source-tables   [{:alias       "orders"
+                                                                                      :database_id (mt/id)
+                                                                                      :schema      "PUBLIC"
+                                                                                      :table       "ORDERS"
+                                                                                      :table_id    (mt/id :orders)}]
+                                                                   :body            (str "def transform(orders):\n"
+                                                                                         "    return orders")}}
+                     :model/Card        question         {:type          :question
+                                                          :dataset_query (deps.test/table-query :orders)}
+                     :model/Card        archived-model   {:type          :model
+                                                          :archived      true
+                                                          :dataset_query (deps.test/table-query :orders)}
+                     :model/Card        internal-model   {:type          :model
+                                                          :creator_id    config/internal-mb-user-id
+                                                          :dataset_query (deps.test/table-query :orders)}
+                     :model/Segment     archived-segment (assoc (data-testing.tu/segment-on (mt/id :people)
+                                                                                            "Lint archived")
+                                                                :archived true)
+                     :model/Measure     archived-measure (assoc (data-testing.tu/measure-on (mt/id :people)
+                                                                                            "Lint archived measure")
+                                                                :archived true)
+                     :model/Table       inactive-table   {:db_id (mt/id) :name "LINT_INACTIVE" :active false}
+                     :model/Segment     inactive-segment (data-testing.tu/segment-on (mt/id :people) "Lint inactive")
+                     :model/Card        empty-model      {:type :model :dataset_query (deps.test/table-query :orders)}
+                     :model/Segment     empty-segment    (data-testing.tu/segment-on (mt/id :people) "Lint empty")]
+        (t2/query-one {:update (t2/table-name :model/Segment)
+                       :set    {:table_id (:id inactive-table)}
+                       :where  [:= :id (:id inactive-segment)]})
+        (t2/query-one {:update (t2/table-name :model/Card)
+                       :set    {:dataset_query "{}"}
+                       :where  [:= :id (:id empty-model)]})
+        (data-testing.tu/empty-definition! :model/Segment (:id empty-segment))
+        (let [warned (warned-entity-ids (lint-report))]
+          (doseq [entity [tested-transform tested-model tested-segment tested-measure python-transform question
+                          archived-model internal-model archived-segment archived-measure inactive-segment empty-model
+                          empty-segment]]
+            (testing (:name entity)
+              (is (not (contains? warned (:entity_id entity)))))))))))
+
+(deftest ^:synchronized untested-content-on-untestable-database-not-warned-test
+  (testing "POST /api/ee/lint doesn't warn on content of a database whose driver can't run tests"
+    (with-testing-features
+      (mt/with-temp [:model/Database  testable  {:engine :h2}
+                     :model/Transform transform (data-testing.tu/id-transform :orders)
+                     :model/Card      model     {:type :model :dataset_query (deps.test/table-query :orders)}
+                     :model/Segment   segment   (data-testing.tu/segment-on (mt/id :people) "Lint segment")]
+        (let [features      (mt/original-fn #'driver.u/features)
+              untestable-id (mt/id)]
+          (mt/with-dynamic-fn-redefs [driver.u/features (fn [driver database]
+                                                          (cond-> (features driver database)
+                                                            (= (:id testable) (:id database))
+                                                            (conj :transforms/testing)
+
+                                                            (= untestable-id (:id database))
+                                                            (disj :transforms/testing)))]
+            (testing "while another database's driver can"
+              (is (= [true false]
+                     (map #(contains? (set (#'data-testing/testable-database-ids)) %)
+                          [(:id testable) untestable-id]))))
+            (is (= #{}
+                   (set/intersection (warned-entity-ids (lint-report))
+                                     (set (map :entity_id [transform model segment])))))))))))
+
+(deftest ^:synchronized untested-content-needs-testing-feature-test
+  (testing "POST /api/ee/lint warns on no untested content without the transforms testing feature"
+    (mt/with-premium-features #{:dependencies}
+      (mt/with-model-cleanup cleanup-models
+        (mt/with-temp [:model/Card _ {:type :model :dataset_query (deps.test/table-query :orders)}]
+          (is (= #{} (warned-entity-ids (lint-report)))))))))
+
+(deftest ^:synchronized synced-only-untested-content-test
+  (testing "POST /api/ee/lint with synced_only warns only on synced untested content"
+    (with-testing-features
+      (mt/with-temp [:model/Collection synced   {:name "Lint synced" :is_remote_synced true :location "/"}
+                     :model/Card       synced-model   {:type          :model
+                                                       :collection_id (:id synced)
+                                                       :dataset_query (deps.test/table-query :orders)}
+                     :model/Card       unsynced-model {:type :model :dataset_query (deps.test/table-query :orders)}]
+        (remote-sync.tu/with-remote-sync ["https://github.com/test/repo.git" :read-write]
+          (let [warned (warned-entity-ids (lint-report {:synced_only true}))]
+            (is (contains? warned (:entity_id synced-model)))
+            (is (not (contains? warned (:entity_id unsynced-model))))))))))
+
+(deftest ^:synchronized untested-subjects-statement-count-test
+  (testing "finding untested content runs the same number of statements however many entities there are"
+    (with-testing-features
+      (let [statements #(t2/with-call-count [call-count]
+                          (data-testing/untested-subjects {:synced-only? false})
+                          (call-count))]
+        (mt/with-temp [:model/Card _ {:type :model :dataset_query (deps.test/table-query :orders)}]
+          ;; the first call also runs whatever statements only a first read does
+          (statements)
+          (let [one (statements)]
+            (mt/with-temp [:model/Card _ {:type :model :dataset_query (deps.test/table-query :orders)}
+                           :model/Card _ {:type :model :dataset_query (deps.test/table-query :orders)}]
+              (is (= one (statements))))))))))

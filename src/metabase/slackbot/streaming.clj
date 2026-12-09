@@ -6,6 +6,7 @@
    [java-time.api :as t]
    [metabase.analytics-interface.core :as analytics]
    [metabase.api.common :as api]
+   [metabase.appearance.core :as appearance]
    [metabase.channel.slack :as channel.slack]
    [metabase.llm.provider :as llm.provider]
    [metabase.metabot.agent.core :as agent]
@@ -37,8 +38,7 @@
     ExecutionException
     ExecutorService
     Executors
-    Future
-    ThreadFactory)))
+    Future)))
 
 (set! *warn-on-reflection* true)
 
@@ -48,12 +48,7 @@
   8)
 
 (defonce ^:private ^ExecutorService viz-prefetch-executor
-  (let [counter (atom 0)
-        factory (reify ThreadFactory
-                  (newThread [_ r]
-                    (doto (Thread. r (str "viz-prefetch-" (swap! counter inc)))
-                      (.setDaemon true))))]
-    (Executors/newFixedThreadPool viz-prefetch-pool-size factory)))
+  (Executors/newFixedThreadPool viz-prefetch-pool-size (u/thread-factory "viz-prefetch-%d")))
 
 (def ^:private slack-writer-await-timeout-ms
   "Maximum time to wait for the Slack writer agent to flush pending writes."
@@ -256,7 +251,8 @@
       (tru "This conversation has reached its maximum length and can''t continue. Please start a new thread.")
 
       (provider-config-error-codes code)
-      "The AI provider isn't configured correctly. Ask your Metabase admin to check the AI settings."
+      (format "The AI provider isn't configured correctly. Ask your %s admin to check the AI settings."
+              (appearance/application-name))
 
       :else nil)))
 
@@ -456,7 +452,11 @@
                                    (when on-data
                                      (on-data (vswap! data-idx inc)
                                               {:type  (:data-type part)
-                                               :value (:data part)}))
+                                               :value (:data part)
+                                               ;; A chart that this reply draws runs its query for this reply.
+                                               :link  {:metabot-conversation-id conversation-id
+                                                       :metabot-message-id      assistant-msg-id
+                                                       :metabot-rerun?          false}}))
 
                                    :error
                                    (when on-text
@@ -496,6 +496,12 @@
            :profile-id            "slackbot"
            :slack-msg-id          (when get-res-slack-msg-id (get-res-slack-msg-id))
            :turn-state            (some-> @memory-atom memory/turn-state)
+           ;; The `<context>` block the turn sent, stored so that the row tells what the model read. Slack
+           ;; does not replay it: every turn sends a full block, and the history comes from the thread.
+           :context-block         (some-> @memory-atom memory/context-block)
+           :full-context?         (some-> @memory-atom memory/context-block-full?)
+           :prompt-fingerprint    (some-> @memory-atom memory/prompt-fingerprint)
+           :prompt-snapshots      (some-> @memory-atom memory/prompt-snapshots)
            :context-window-tokens window
            ;; A thrown error is more authoritative, but the agent loop catches most
            ;; failures internally and emits an `:error` part instead of throwing. Without
@@ -518,17 +524,17 @@
 
 (defn- generate-viz-output
   "Generate visualization output for a data-part. Called by the prefetch executor during streaming."
-  [{:keys [type value]}]
+  [{:keys [type value link]}]
   (case type
     "static_viz"
     (let [card-id (or (:entity_id value)
                       (throw (ex-info "static_viz missing entity_id" {:value value})))]
-      (slackbot.query/generate-card-output card-id))
+      (slackbot.query/generate-card-output card-id link))
     "adhoc_viz"
     (let [query   (or (:query value)
                       (throw (ex-info "adhoc_viz missing query" {:value value})))
           display (or (some-> (:display value) keyword) :table)]
-      (slackbot.query/generate-adhoc-output query :display display))))
+      (slackbot.query/generate-adhoc-output query :display display :link link))))
 
 (defn- viz-error-message
   "Classify a visualization exception into a user-friendly message."

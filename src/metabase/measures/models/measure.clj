@@ -21,6 +21,7 @@
    [metabase.metrics.core :as metrics]
    [metabase.models.interface :as mi]
    [metabase.premium-features.core :refer [defenterprise]]
+   [metabase.query-permissions.core :as query-perms]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.replacement.spec :as replacement]
    [metabase.revisions.core :as revisions]
@@ -30,6 +31,8 @@
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
+   [metabase.warehouse-schema.models.table :as table]
+   [metabase.warehouses.models.database :as database]
    [methodical.core :as methodical]
    [toucan2.core :as t2]
    [toucan2.tools.hydrate :as t2.hydrate]))
@@ -79,6 +82,12 @@
   [_model _k measures]
   (collection/hydrate-table-content-can-read measures))
 
+(methodical/defmethod t2/batched-hydrate [:model/Measure :can_query]
+  "Whether the current user may run the definition of each of `measures`: they read it, and the query permission check
+  allows its `definition`."
+  [_model k measures]
+  (query-perms/assoc-can-query measures k :definition))
+
 (methodical/defmethod t2/batched-hydrate [:model/Measure :can_write]
   "Whether the current user can write each of `measures`, which they can when they write Measures of its Table."
   [_model _k measures]
@@ -119,6 +128,14 @@
         (log/errorf "Error calculating Measure description: %s" (ex-message e))
         nil))))
 
+(methodical/defmethod t2/batched-hydrate [:model/Measure :table]
+  "The whole Table of each of `measures`."
+  [_model k measures]
+  (mi/instances-with-hydrated-data
+   measures k
+   #(measures.db/tables-by-ids (distinct (keep :table_id measures)))
+   :table_id))
+
 (methodical/defmethod t2.hydrate/batched-hydrate [:model/Measure :definition_description]
   [_model _key measures]
   (for [measure measures]
@@ -126,10 +143,18 @@
 
 ;;; ----------------------------------------------------- Writes -----------------------------------------------------
 
+(defn- check-definition
+  "Throws a 400 unless `definition` fits a Measure."
+  [definition]
+  (mu/validate-throw ::measures.schema/measure.definition (lib-be/normalize-query definition)))
+
 (defn- check-definitions-of-new-measures
-  "Throws unless every Measure that the definition of each of the new Measure `rows` refers to exists."
+  "Throws unless the definition of each of the new Measure `rows` fits a Measure and every Measure it refers to exists."
   [rows]
-  (run! #(lib/check-measure-overwrite nil (lib-be/normalize-query (:definition %))) rows))
+  (run! (fn [{:keys [definition]}]
+          (check-definition definition)
+          (lib/check-measure-overwrite nil (lib-be/normalize-query definition)))
+        rows))
 
 (mu/defn create-measures! :- [:sequential (ms/InstanceOf :model/Measure)]
   "Insert the Measure `rows` and return the inserted instances, in one transaction, publishing their create event, a
@@ -152,9 +177,12 @@
 (defn- check-measure-updates
   "Throw a 400 unless every one of `updates`, over the Measures `id->stored`, satisfies these rules:
 
+  - a new definition fits a Measure
   - a new definition does not refer to the Measure itself or make a cycle of Measures"
   [updates id->stored]
   (doseq [{:keys [id] :as row} updates]
+    (when (contains? row :definition)
+      (check-definition (:definition row)))
     (check-changed-definition [id] (dissoc row :id) id->stored)))
 
 (defn- assoc-measure-tables
@@ -194,11 +222,33 @@
                              (events/update-event {id previous}
                                                   [{:id id :dimensions dimensions :dimension_mappings dimension-mappings}])))))
 
+(defenterprise delete-measure-tests-for-measures!
+  "Delete the tests of the measures with `measure-ids`. No-op in OSS."
+  metabase-enterprise.data-testing.models.measure-test
+  [_measure-ids]
+  nil)
+
+(defn- delete-tests-and-publish!
+  "Delete the tests of the Measures `rows`, where the enterprise code is present, then publish the Measures' delete
+  event."
+  [rows]
+  (delete-measure-tests-for-measures! (mapv :id rows))
+  (events/publish-event! :event/measure-delete (events/delete-event rows)))
+
 (mu/defn delete-measures! :- :nil
-  "Delete the Measures with `ids` in one transaction, publishing their delete event right before the first statement."
+  "Delete the Measures with `ids` and, where the enterprise code is present, their tests, in one transaction. The
+  tests are deleted, and the Measures' delete event published, before the Measures are."
   [ids :- [:sequential ::lib.schema.id/measure]]
   (app-db/delete-batched! :model/Measure ids
-                          {:before-delete #(events/publish-event! :event/measure-delete (events/delete-event %))}))
+                          {:before-delete delete-tests-and-publish!}))
+
+(defmethod table/delete-for-tables! :model/Measure
+  [_model tables]
+  (delete-measures! (measures.db/measure-ids-of-tables (mapv :id tables))))
+
+(defmethod database/delete-for-databases! :model/Measure
+  [_model databases]
+  (delete-measures! (measures.db/measure-ids-of-databases (mapv :id databases))))
 
 (def ^:private revision-columns
   "The columns of a Measure that its Revisions track and a revert restores."
@@ -215,6 +265,18 @@
   [measure dimensions dimension-mappings]
   (when-let [measure-id (:id measure)]
     (set-measure-dimensions! measure-id dimensions dimension-mappings)))
+
+(defmethod metrics/save-all-dimensions! :metadata/measure
+  [_metadata-type changes]
+  (update-measures! (into []
+                          (keep (fn [[measure dimensions dimension-mappings]]
+                                  (when-let [measure-id (:id measure)]
+                                    {:id                 measure-id
+                                     :dimensions         dimensions
+                                     :dimension_mappings dimension-mappings
+                                     :updated_at         :updated_at})))
+                          changes)
+                    {:writer :sync}))
 
 ;;; ----------------------------------------------------- Specs ------------------------------------------------------
 

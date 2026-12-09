@@ -505,8 +505,8 @@
   Ignore forms inside strings (test fixtures) or commented-out code must not count.
   The `;` that starts a comment survives, and no other `;` does, so
   [[has-justification-comment?]] can locate real trailing comments."
-  [content]
-  (let [sb (StringBuilder. ^String content)
+  [^String content]
+  (let [sb (StringBuilder. content)
         m  (re-matcher maskable-re content)]
     (while (.find m)
       ;; the opening quote, `;` or backslash survives, and so does a string's closing quote
@@ -517,7 +517,7 @@
                     (= \\ (.charAt content (.start m)))     (min (.end m) (inc start))
                     :else                                   (.end m))]
         (when (< start end)
-          (.replace sb start end ^String (blank (subs content start end))))))
+          (.replace sb (int start) (int end) ^String (blank (subs content start end))))))
     (str sb)))
 
 (defn- linter-keywords

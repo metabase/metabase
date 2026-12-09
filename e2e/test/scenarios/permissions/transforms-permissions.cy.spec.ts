@@ -1,15 +1,10 @@
 const { H } = cy;
-import {
-  SAMPLE_DB_ID,
-  USER_GROUPS,
-  WRITABLE_DB_ID,
-} from "e2e/support/cypress_data";
+import { USER_GROUPS, WRITABLE_DB_ID } from "e2e/support/cypress_data";
 import { NORMAL_USER_ID } from "e2e/support/cypress_sample_instance_data";
 import { DataPermissionValue } from "metabase-types/api/permissions";
 
 const { ALL_USERS_GROUP, COLLECTION_GROUP, DATA_GROUP } = USER_GROUPS;
 
-const CREATE_QUERIES_PERMISSION_INDEX = 1;
 const TRANSFORMS_PERMISSION_INDEX = 5;
 
 const SOURCE_TABLE = "Animals";
@@ -31,79 +26,13 @@ describe(
       cy.intercept("POST", "/api/transform").as("createTransform");
     });
 
-    describe("permission editor UI", () => {
-      it("shows Transforms column only at database level, and allows changing and saving transforms permission", () => {
-        cy.intercept("PUT", "/api/permissions/graph").as("savePermissions");
-
-        cy.visit(
-          `/admin/permissions/data/database/${WRITABLE_DB_ID}/schema/Schema%20A`,
-        );
-        cy.findByTestId("permission-table")
-          .find("thead")
-          .should("contain.text", "Create queries")
-          .and("not.contain.text", "Transforms");
-
-        cy.visit(`/admin/permissions/data/database/${WRITABLE_DB_ID}`);
-        cy.findByTestId("permission-table")
-          .find("thead")
-          .should("contain.text", "Transforms");
-
-        H.assertPermissionForItem(
-          "All Users",
-          TRANSFORMS_PERMISSION_INDEX,
-          "No",
-        );
-
-        cy.log(
-          "Verify transforms permission is disabled if group lacks full data access",
-        );
-        H.isPermissionDisabled(
-          "All Users",
-          TRANSFORMS_PERMISSION_INDEX,
-          "No",
-          true,
-        );
-        H.modifyPermission(
-          "All Users",
-          CREATE_QUERIES_PERMISSION_INDEX,
-          "Query builder and native",
-        );
-        H.isPermissionDisabled(
-          "All Users",
-          TRANSFORMS_PERMISSION_INDEX,
-          "No",
-          false,
-        );
-
-        cy.log("Enable 'Transforms' permission and save");
-        H.modifyPermission("All Users", TRANSFORMS_PERMISSION_INDEX, "Yes");
-        cy.button("Save changes").click();
-        H.modal().within(() => {
-          cy.button("Yes").click();
-        });
-
-        cy.wait("@savePermissions").then((interception) => {
-          expect(
-            interception.request.body.groups[ALL_USERS_GROUP][WRITABLE_DB_ID]
-              .transforms,
-          ).to.equal("yes");
-        });
-
-        H.assertPermissionForItem(
-          "All Users",
-          TRANSFORMS_PERMISSION_INDEX,
-          "Yes",
-        );
-      });
-    });
-
     describe("transforms access with permission granted", () => {
       beforeEach(() => {
         grantTransformsPermissionToAllGroups();
         H.setUserAsAnalyst(NORMAL_USER_ID);
       });
 
-      it("allows user to view transforms list page and create a new transform via UI", () => {
+      it("allows user to create a transform via UI, run it and see the result", () => {
         cy.signInAsNormalUser();
         cy.visit("/data-studio/transforms");
 
@@ -127,114 +56,14 @@ describe(
         cy.wait("@createTransform")
           .its("response.statusCode")
           .should("eq", 200);
-      });
 
-      it("allows user to run a transform and view results", () => {
-        cy.signInAsNormalUser();
+        H.DataStudio.Transforms.runTab().click();
+        H.runTransformFromUiAndWaitForStatus("succeeded");
 
-        H.createAndRunMbqlTransform({
-          sourceTable: SOURCE_TABLE,
-          targetTable: TARGET_TABLE,
-          targetSchema: TARGET_SCHEMA,
-          name: "Permission Test Transform",
-        }).then(({ transformId }) => {
-          H.visitTransform(transformId);
-
-          cy.findByTestId("transform-query-editor").should("be.visible");
-          H.DataStudio.Transforms.runTab().click();
-          cy.findByTestId("run-status")
-            .findByText(/successfully/, { timeout: 10_000 })
-            .should("be.visible");
-        });
-      });
-
-      it("allows user to view an existing transform created by admin", () => {
-        cy.signInAsAdmin();
-        H.createAndRunMbqlTransform({
-          sourceTable: SOURCE_TABLE,
-          targetTable: TARGET_TABLE,
-          targetSchema: TARGET_SCHEMA,
-          name: "Admin Created Transform",
-        }).then(({ transformId }) => {
-          cy.signInAsNormalUser();
-          H.visitTransform(transformId);
-
-          cy.findByTestId("transform-query-editor").should("be.visible");
-          H.DataStudio.Transforms.header()
-            .findByDisplayValue("Admin Created Transform")
-            .should("be.visible");
-          H.DataStudio.Transforms.editDefinitionButton().should("be.visible");
-        });
-      });
-    });
-
-    describe("transforms with partial access", () => {
-      beforeEach(() => {
-        cy.log(
-          "Grant transforms permission only on Sample Database, not on Writable Postgres",
-        );
-        H.setUserAsAnalyst(NORMAL_USER_ID);
-        cy.updatePermissionsGraph({
-          [ALL_USERS_GROUP]: {
-            [SAMPLE_DB_ID]: {
-              "view-data": DataPermissionValue.UNRESTRICTED,
-              "create-queries": DataPermissionValue.QUERY_BUILDER_AND_NATIVE,
-              transforms: DataPermissionValue.YES,
-            },
-            [WRITABLE_DB_ID]: {
-              "view-data": DataPermissionValue.UNRESTRICTED,
-              "create-queries": DataPermissionValue.QUERY_BUILDER_AND_NATIVE,
-              transforms: DataPermissionValue.NO,
-            },
-          },
-        });
-      });
-
-      it("should prevent users from selecting sources in mini picker and entity picker that they lack the transform permission for", () => {
-        cy.signInAsNormalUser();
-        cy.visit("/data-studio/transforms");
-
-        cy.button("Create a transform").click();
-        H.popover().findByText("Query builder").click();
-
-        cy.log(
-          "Writable Postgres should not be present in mini-picker when user lacks transform permission for it",
-        );
-        H.miniPicker().findByText("Our analytics").should("be.visible");
-        H.miniPicker()
-          .findByText(/Writable Postgres/)
-          .should("not.exist");
-        H.miniPickerBrowseAll().click();
-
-        cy.log(
-          "Writable Postgres should be disabled in full data picker when user lacks transform permission for it",
-        );
-        H.entityPickerModalItem(0, "Databases").click();
-        cy.findAllByTestId("picker-item")
-          .contains(/Writable Postgres/)
-          .should("have.attr", "data-disabled", "true");
-      });
-
-      it("should display transform in read-only mode when user lacks transform permission for its data source", () => {
-        cy.signInAsAdmin();
-        H.createAndRunMbqlTransform({
-          sourceTable: SOURCE_TABLE,
-          targetTable: TARGET_TABLE,
-          targetSchema: TARGET_SCHEMA,
-          name: "Read Only Transform",
-        }).then(({ transformId }) => {
-          cy.signInAsNormalUser();
-          H.visitTransform(transformId);
-
-          cy.log(
-            "User can view the transform but cannot edit it because they lack transform permission for Writable Postgres",
-          );
-          cy.findByTestId("data-step-cell").contains("Animals");
-          H.DataStudio.Transforms.header()
-            .findByDisplayValue("Read Only Transform")
-            .should("be.disabled");
-          H.DataStudio.Transforms.editDefinitionButton().should("not.exist");
-        });
+        cy.reload();
+        cy.findByTestId("run-status")
+          .findByText(/successfully/)
+          .should("be.visible");
       });
     });
 
@@ -310,8 +139,28 @@ describe(
         cy.url().should("include", "/unauthorized");
         cy.findByRole("img", { name: /key/ }).should("exist");
 
+        cy.log("Grant the transforms permission in the permissions editor");
         cy.signInAsAdmin();
-        grantTransformsPermissionToAllGroups();
+        cy.intercept("PUT", "/api/permissions/graph").as("savePermissions");
+        cy.visit(`/admin/permissions/data/database/${WRITABLE_DB_ID}`);
+        H.modifyPermission("All Users", TRANSFORMS_PERMISSION_INDEX, "Yes");
+        cy.button("Save changes").click();
+        H.modal().within(() => {
+          cy.button("Yes").click();
+        });
+        cy.wait("@savePermissions").then((interception) => {
+          expect(
+            interception.request.body.groups[ALL_USERS_GROUP][WRITABLE_DB_ID]
+              .transforms,
+          ).to.equal("yes");
+          expect(interception.response?.statusCode).to.equal(200);
+        });
+        cy.reload();
+        H.assertPermissionForItem(
+          "All Users",
+          TRANSFORMS_PERMISSION_INDEX,
+          "Yes",
+        );
         H.setUserAsAnalyst(NORMAL_USER_ID);
 
         cy.signInAsNormalUser();

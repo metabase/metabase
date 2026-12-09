@@ -50,7 +50,8 @@
    [:action :public_uuid]
    [:document :public_uuid]
    [:notification_recipient :details]
-   [:pulse_channel :details]])
+   [:pulse_channel :details]
+   [:metabot_prompt_snapshot :encrypted_content]])
 
 (def ^:private encrypted-bytes-columns
   "`^bytes` columns encrypted at rest via `mi/transform-secret-value` (a strict `maybe-decrypt-bytes` on read). Unlike

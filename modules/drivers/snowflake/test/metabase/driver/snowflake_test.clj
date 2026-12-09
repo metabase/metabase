@@ -638,7 +638,7 @@
               (let [initial-exp (get-in (pool-cache) [cache-key :password-expiry-timestamp])]
                 (is (integer? initial-exp)
                     ":password-expiry-timestamp propagated from resolve-wif-credentials to the pool spec")
-                (is (< (System/currentTimeMillis) initial-exp)
+                (is (< (u/now-epoch-ms) initial-exp)
                     "initial expiry is in the future — pool wouldn't be invalidated yet")
                 (testing "after simulating expiry + rotating file, next query rebuilds the pool with the new token"
                   ;; Sleep 1.1s so the fresh mint gets a strictly-later `exp` (GH exp is second-precision).
@@ -2500,3 +2500,11 @@
                     (mt/with-report-timezone-id! "Asia/Kolkata"
                       (:query (qp.compile/compile query)))))]
       (is (str/includes? (u/lower-case-en sql) "to_timestamp_ltz")))))
+
+(deftest ^:parallel old-temp-database-names-test
+  (testing "GC takes the database name from each `SHOW TERSE DATABASES` row, and keeps only old temp databases"
+    (is (= ["temp_2023_02_01_00_82e897cb_ad31_4c82_a4b6_3e9e2e1dc1cb_test_data"]
+           (#'test.data.snowflake/old-temp-database-names
+            4
+            [{:name "temp_2023_02_01_00_82e897cb_ad31_4c82_a4b6_3e9e2e1dc1cb_test_data", :kind "STANDARD"}
+             {:name "temp_2050_02_01_00_82e897cb_ad31_4c82_a4b6_3e9e2e1dc1cb_test_data", :kind "STANDARD"}])))))

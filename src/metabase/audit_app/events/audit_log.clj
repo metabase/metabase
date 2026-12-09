@@ -123,14 +123,30 @@
   (when-let [state (:state (audit.spec/spec model))]
     (state row event)))
 
+(defn- redacted-changes
+  "The names of the columns that the spec of `model` tracks redacted whose value the update `event` changed, sorted,
+  but those that the `details` of the row store under their own name."
+  [model {:keys [object previous-object]} details]
+  (into []
+        (comp (remove #(contains? details %))
+              (remove #(audit.spec/same? model % previous-object object))
+              (map name))
+        (sort (:track-redacted (audit.spec/spec model)))))
+
 (defn- event-details
-  "The details of the row that the lifecycle `event` records: the changes of an update, or the details of the row, and
-  the state of the row, nil when the row no longer exists."
+  "The details of the row that the lifecycle `event` records: the details of the row after an update beside its changes
+  and the redacted columns it changed, or the details of the row, and the state of the row, nil when the row no longer
+  exists or an update that is not a touch changed nothing that the row would show."
   [{:keys [model object previous-object] :as event}]
   (if (and object (not-empty previous-object))
     (when-let [details (details-of model object event)]
-      (merge (audit-log/update-details details (details-of model previous-object event))
-             (state-of model object event)))
+      (let [changes  (audit-log/update-details details (details-of model previous-object event))
+            redacted (redacted-changes model event details)]
+        (when (or (seq (:new changes)) (seq redacted) (u.events/touch? event))
+          (merge details
+                 (when (seq (:new changes)) changes)
+                 (when (seq redacted) {:redacted redacted})
+                 (state-of model object event)))))
     (let [row (row-of event)]
       (when-let [details (details-of model row event)]
         (merge details (state-of model row event))))))
@@ -268,8 +284,12 @@
    :event/transform-test-run-timeout      [:test_type :test_id :status]
    :event/card-test-run-start             [:test_type :test_id :status]
    :event/card-test-run-timeout           [:test_type :test_id :status]
+   :event/action-test-run-start           [:test_type :test_id :status]
+   :event/action-test-run-timeout         [:test_type :test_id :status]
    :event/segment-test-run-start          [:test_type :test_id :status]
    :event/segment-test-run-timeout        [:test_type :test_id :status]
+   :event/measure-test-run-start          [:test_type :test_id :status]
+   :event/measure-test-run-timeout        [:test_type :test_id :status]
    :event/test-suite-run-start            [:suite_id :status]
    :event/test-suite-run-timeout          [:suite_id :status]
    :event/security-advisory-acknowledge   [:advisory_id :title :severity :match_status]
@@ -406,6 +426,7 @@
 (events/derive! :event/password-reset-initiated ::user-event)
 (events/derive! :event/password-reset-successful ::user-event)
 (events/derive! :event/password-changed ::user-event)
+(events/derive! :event/password-reset-forced ::user-event)
 (events/derive! :event/mfa-verification-failed ::user-event)
 (events/derive! :event/mfa-required-enrollment-failed ::user-event)
 (events/derive! :event/mfa-enrolled ::user-event)
@@ -461,6 +482,13 @@
             :model    :model/User
             :model-id user-id}))
 
+(events/derive! ::permission-preview-event ::event)
+(events/derive! :event/permission-preview-start ::permission-preview-event)
+
+(methodical/defmethod events/publish-event! ::permission-preview-event
+  [topic {:keys [user-id model model-id]}]
+  (record! topic {:user-id user-id, :model model, :model-id model-id}))
+
 (events/derive! ::install-event ::event)
 (events/derive! :event/install ::install-event)
 
@@ -497,8 +525,10 @@
    :model/RemoteSyncTask             [:sync_task_type :version]
    :model/TransformTest              [:transform_id :name :description]
    :model/CardTest                   [:card_id :name :description]
+   :model/ActionTest                 [:action_id :name :description]
    :model/DataTestRun                [:test_type :test_id :status]
    :model/SegmentTest                [:segment_id :name :description]
+   :model/MeasureTest                [:measure_id :name :description]
    :model/SecurityAdvisory           [:advisory_id :title :severity :match_status]
    :model/Tenant                     [:name :slug :is_active :attributes]})
 
@@ -593,11 +623,27 @@
   [topic event]
   (record-manual! topic event))
 
+(events/derive! ::action-test-event ::event)
+(events/derive! :event/action-test-run-start ::action-test-event)
+(events/derive! :event/action-test-run-timeout ::action-test-event)
+
+(methodical/defmethod events/publish-event! ::action-test-event
+  [topic event]
+  (record-manual! topic event))
+
 (events/derive! ::segment-test-event ::event)
 (events/derive! :event/segment-test-run-start ::segment-test-event)
 (events/derive! :event/segment-test-run-timeout ::segment-test-event)
 
 (methodical/defmethod events/publish-event! ::segment-test-event
+  [topic event]
+  (record-manual! topic event))
+
+(events/derive! ::measure-test-event ::event)
+(events/derive! :event/measure-test-run-start ::measure-test-event)
+(events/derive! :event/measure-test-run-timeout ::measure-test-event)
+
+(methodical/defmethod events/publish-event! ::measure-test-event
   [topic event]
   (record-manual! topic event))
 

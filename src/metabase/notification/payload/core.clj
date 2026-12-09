@@ -19,6 +19,7 @@
 
 (p/import-vars
  [notification.payload.execute
+  cleanup-parts!
   dashcard-link-card->part
   execute-dashboard
   execute-dashboard-subscription-card
@@ -114,7 +115,8 @@
                  [:dashboard                   :map]
                  [:dashboard_subscription      :map]
                  [:style                       :map]
-                 [:parameters {:optional true} [:maybe [:sequential :map]]]]]]]
+                 [:parameters {:optional true} [:maybe [:sequential :map]]]
+                 [:top_level_parameters {:optional true} [:maybe [:sequential :map]]]]]]]
     [:notification/card
      [:map
       [:payload [:map
