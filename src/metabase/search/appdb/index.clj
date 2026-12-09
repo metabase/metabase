@@ -72,12 +72,17 @@
   (or (some-> search.lease/*lease-context* :claim :version)
       (search.spec/effective-index-version)))
 
+(mu/defn- index-coordinate :- ::search.schema/index-coordinate
+  "The engine, locale and version of the index this node serves."
+  []
+  {:engine    :appdb
+   :lang-code (i18n/site-locale-string)
+   :version   (index-version)})
+
 (mu/defn rebuild-context :- ::search.schema/rebuild-context
   "Capture the identity and destination of an app-db rebuild."
   [table :- :keyword]
-  {:coordinate {:engine    :appdb
-                :lang-code (i18n/site-locale-string)
-                :version   (index-version)}
+  {:coordinate (index-coordinate)
    :table      table})
 
 (declare exists?)
@@ -139,13 +144,33 @@
          (finally
            (.set claiming-sync? false)))))
 
+(def ^:private unused-index-grace-millis
+  "How long an index coordinate goes unused before another version's node deletes its metadata, and the sweep its tables.
+  Longer than the 3 days after which init rebuilds an index anyway, so a rollback within the grace finds its index."
+  (* 7 24 60 60 1000))
+
+(def ^:private index-use-touch-millis
+  "How stale a node lets the record of its active index's use get before refreshing it."
+  (* 60 60 1000))
+
+(defn- touch-active-index!
+  "Record that this node still serves its active index, so another version's node does not delete it as unused.
+  Best effort: a failure is logged and never propagates."
+  []
+  (try
+    (search.lease/do-with-ddl-connection
+     #(search.db/touch-active-index-metadata! % (index-coordinate) index-use-touch-millis))
+    (catch Exception e
+      (log/warnf "Failed to record use of the search index: %s" (ex-message e)))))
+
 (defn- sync-tracking-atoms-if-stale! []
   (when-not *mocking-tables*
     (let [now-ns (now)]
       ;; A write waits for the slot lock, so a fresh state is read without one.
       (when (and (stale? now-ns @indexes-component)
                  (claim-sync! now-ns))
-        (sync-tracking-atoms!)))))
+        (sync-tracking-atoms!)
+        (touch-active-index!)))))
 
 (defn active-table
   "The table against which we should currently make search queries."
@@ -298,7 +323,7 @@
     dropped))
 
 (defn delete-obsolete-tables!
-  "Drop index tables with no metadata. Retain metadata for other versions while those versions may still be in use.
+  "Delete the metadata of index coordinates no node has used for a week, then drop index tables with no metadata.
   Best effort: failures are logged and never propagate.
   Does nothing while mocking tables, where the pending table lives in the tracked index state with no metadata row.
   Skips the drops while the caller holds a transaction, leaving those tables to a later sweep."
@@ -309,7 +334,10 @@
       ;; outlive its rollback on every database. A sweep outside the caller's transaction gets the rest.
       (if (mdb/in-transaction?)
         (log/debug "Deferring orphan index drops while the caller holds a transaction")
-        (drop-orphan-indexes!))
+        (do
+          (search.lease/do-with-ddl-connection
+           #(search.db/delete-unused-index-metadata! % (index-coordinate) unused-index-grace-millis))
+          (drop-orphan-indexes!)))
       (catch Exception e
         (log/warnf "Failed to clean up obsolete indexes: %s" (ex-message e))))))
 

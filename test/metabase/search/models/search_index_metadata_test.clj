@@ -107,3 +107,59 @@
       (is (= new-index (search-index-metadata/activate-named-pending! conn engine new-version new-index)))
       (is (= {:active old-index} (search-index-metadata/indexes conn engine old-version)))
       (is (= {:active new-index} (search-index-metadata/indexes conn engine new-version))))))
+
+(def ^:private week-millis (* 7 24 60 60 1000))
+
+(defn- insert-index-row!
+  "Insert a metadata row last updated `age-millis` ago by the database clock."
+  [conn engine version lang-code status age-millis]
+  (t2/insert! :conn conn :search_index_metadata
+              {:engine     (name engine)
+               :version    version
+               :lang_code  lang-code
+               :status     status
+               :index_name (str "search_index__" (u/generate-nano-id))
+               :created_at [:current-timestamp-plus-ms (- age-millis)]
+               :updated_at [:current-timestamp-plus-ms (- age-millis)]}))
+
+(deftest delete-unused-index-metadata-test
+  (t2/with-transaction [conn t2.connection/*current-connectable* {:rollback-only true}]
+    (let [engine   :something-futureproof
+          [ours stale fresh leased half] (map str (repeatedly 5 random-uuid))
+          day      (* 24 60 60 1000)
+          coords   #(set (t2/select-fn-set (juxt :version :lang_code) :search_index_metadata
+                                           :engine (name engine)))]
+      (insert-index-row! conn engine ours "en" "active" (* 30 day))
+      (insert-index-row! conn engine stale "en" "active" (* 8 day))
+      (insert-index-row! conn engine stale "en" "retired" (* 9 day))
+      (insert-index-row! conn engine ours "fr" "active" (* 8 day))
+      (insert-index-row! conn engine fresh "en" "active" day)
+      (insert-index-row! conn engine leased "en" "active" (* 8 day))
+      (t2/insert! :conn conn :search_index_lease {:engine          (name engine)
+                                                  :version         leased
+                                                  :lang_code       "en"
+                                                  :owner           "node"
+                                                  :last_renewed_at [:current-timestamp]
+                                                  :expires_at      [:current-timestamp-plus-ms 60000]})
+      ;; A coordinate one of whose rows is recent is in use.
+      (insert-index-row! conn engine half "en" "active" (* 8 day))
+      (insert-index-row! conn engine half "en" "pending" day)
+      (is (= 3 (search.db/delete-unused-index-metadata! conn {:engine engine :version ours :lang-code "en"} week-millis)))
+      (is (= #{[ours "en"] [fresh "en"] [leased "en"] [half "en"]} (coords))))))
+
+(deftest touch-active-index-metadata-test
+  (t2/with-transaction [conn t2.connection/*current-connectable* {:rollback-only true}]
+    (let [engine     :something-futureproof
+          version    (str (random-uuid))
+          coordinate {:engine engine :version version :lang-code "en"}
+          hour       (* 60 60 1000)]
+      (insert-index-row! conn engine version "en" "active" (* 2 hour))
+      (insert-index-row! conn engine version "en" "retired" (* 2 hour))
+      (testing "an active row older than the threshold is touched"
+        (is (= 1 (search.db/touch-active-index-metadata! conn coordinate hour))))
+      (testing "a freshly touched row is left alone"
+        (is (= 0 (search.db/touch-active-index-metadata! conn coordinate hour))))
+      (testing "a touched coordinate is not unused"
+        (is (= 0 (search.db/delete-unused-index-metadata!
+                  conn {:engine engine :version (str (random-uuid)) :lang-code "en"} hour)))
+        (is (= #{"active" "retired"} (t2/select-fn-set :status :search_index_metadata :engine (name engine))))))))

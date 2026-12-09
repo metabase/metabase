@@ -529,6 +529,55 @@
                  :status :pending
                  {:for :update}))
 
+(mu/defn touch-active-index-metadata! :- :int
+  "Record that a node still serves the active index at `coordinate`, when the record is older than `older-than-millis`.
+  The marker is `updated_at`, which [[delete-unused-index-metadata!]] reads.
+  Returns the number of rows updated."
+  [conn                               :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
+   {:keys [engine version lang-code]} :- ::search.schema/index-coordinate
+   older-than-millis                  :- ms/PositiveInt]
+  (t2/update! :conn conn :search_index_metadata
+              :engine (name engine) :version version :lang_code lang-code :status "active"
+              :updated_at [:< [:current-timestamp-plus-ms (- older-than-millis)]]
+              {:updated_at [:current-timestamp]}))
+
+(mu/defn delete-unused-index-metadata! :- :int
+  "Delete the metadata of every `engine` index coordinate other than `coordinate` that no node has used for
+  `grace-millis`, and that holds no unexpired rebuild lease.
+  A coordinate is unused when none of its rows was updated within the grace; nodes serving it keep its active row fresh
+  with [[touch-active-index-metadata!]], and its rebuilds update its rows too.
+  The tables those rows named are left as orphans for the sweep to drop.
+  Returns the number of rows deleted."
+  [conn                               :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
+   {:keys [engine version lang-code]} :- ::search.schema/index-coordinate
+   grace-millis                       :- ms/PositiveInt]
+  (let [engine (name engine)
+        cutoff [:current-timestamp-plus-ms (- grace-millis)]]
+    (reduce
+     +
+     0
+     (for [{unused-version :version, unused-locale :lang_code}
+           (t2/query conn {:select   [:version :lang_code]
+                           :from     [:search_index_metadata]
+                           :where    [:and
+                                      [:= :engine engine]
+                                      [:not [:and [:= :version version] [:= :lang_code lang-code]]]]
+                           :group-by [:version :lang_code]
+                           :having   [:< [:max :updated_at] cutoff]})]
+       ;; Repeat the age test, so a row a node touched or activated since the SELECT survives.
+       ;; MySQL cannot read the table it deletes from in a subquery, so the whole coordinate is not re-checked.
+       (t2/delete! :conn conn :search_index_metadata
+                   :engine engine :version unused-version :lang_code unused-locale
+                   {:where [:and
+                            [:< :updated_at cutoff]
+                            [:not [:exists ^:allow-subquery {:select [1]
+                                                             :from   [:search_index_lease]
+                                                             :where  [:and
+                                                                      [:= :search_index_lease.engine engine]
+                                                                      [:= :search_index_lease.version unused-version]
+                                                                      [:= :search_index_lease.lang_code unused-locale]
+                                                                      [:> :search_index_lease.expires_at [:clock-timestamp]]]}]]]})))))
+
 (mu/defn delete-retired-index-metadata!
   "Delete the retired SearchIndexMetadata rows of `engine`, `version`, and `lang-code`, on `conn`."
   [conn      :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
