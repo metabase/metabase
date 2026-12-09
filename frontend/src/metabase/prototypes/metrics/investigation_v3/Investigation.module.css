@@ -132,6 +132,10 @@
   }
 }
 
+.chip.notRun {
+  border-style: dashed;
+}
+
 .chip.only,
 .chip.only:hover:not(:disabled) {
   border-color: var(--mb-color-core-brand);

@@ -108,6 +108,7 @@
 .band {
   grid-column: 1 / -1;
   align-self: stretch;
+  margin-right: -0.75rem;
   border-radius: 0 var(--mantine-radius-md) var(--mantine-radius-md) 0;
   background: var(--mb-color-background_page-secondary);
 }
@@ -231,4 +232,84 @@
 .dropZone[data-over="true"] {
   border-style: solid;
   background: var(--mb-color-background_surface-brand-subtle-hover);
+}
+
+/* Hovering a row swaps its kind icon for a grab handle to reorder it. */
+.handle {
+  flex: none;
+  display: flex;
+  cursor: grab;
+}
+
+.grabIcon {
+  display: none;
+}
+
+.nameCell:hover .kindIcon {
+  display: none;
+}
+
+.nameCell:hover .grabIcon {
+  display: block;
+}
+
+.nameCell[data-moving="true"],
+.band[data-moving="true"] {
+  opacity: 0.5;
+}
+
+.nameButton[data-placeholder="true"] {
+  flex: 1 0 auto;
+  height: 2.25rem;
+  padding: 0 0.5rem;
+  border: 1px solid var(--mb-color-border-neutral);
+  border-radius: var(--mantine-radius-sm);
+  background: var(--mb-color-background_surface-primary);
+}
+
+.nameButton[data-placeholder="true"]:hover {
+  border-color: var(--mb-color-core-brand);
+}
+
+.nameCell[data-placeholder="true"] {
+  padding-right: 0.5rem;
+}
+
+/* Where a moved row lands: a line in the gap between rows. */
+.nameCell,
+.band {
+  position: relative;
+}
+
+.nameCell[data-drop]::before,
+.band[data-drop]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--mb-color-core-brand);
+}
+
+.nameCell[data-drop="before"]::before,
+.band[data-drop="before"]::before {
+  top: -4px;
+}
+
+.nameCell[data-drop="after"]::before,
+.band[data-drop="after"]::before {
+  bottom: -4px;
+}
+
+/* Same box as the name's placeholder, so focusing it doesn't resize it. */
+.nameInput {
+  height: 2.25rem;
+  min-height: 2.25rem;
+  padding: 0 0.5rem;
+  font-size: inherit;
+}
+
+/* Room right of the last component, for the rows' band to run past its cells. */
+.components > .grid {
+  padding-right: 0.75rem;
 }

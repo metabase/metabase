@@ -63,6 +63,14 @@ export function V5SideBySide({ example }: { example: SideBySideExample }) {
   const [selected, setSelected] = useState<Endpoint | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [dragging, setDragging] = useState<Endpoint | null>(null);
+  const [movingId, setMovingId] = useState<string | null>(null);
+  /** Where the row being moved lands: before the row at this index. */
+  const [dropIndex, setDropIndex] = useState<number | null>(null);
+  const movingIndex = dimensions.findIndex(({ id }) => id === movingId);
+  const isNoOpDrop = dropIndex === movingIndex || dropIndex === movingIndex + 1;
+  const lineIndex = isNoOpDrop ? null : dropIndex;
+  const hasEmptyRow = dimensions.some(isEmpty);
+  const showNewRow = dragging != null && !hasEmptyRow;
   const taken = new Set(
     dimensions.flatMap(({ members }) => Object.values(members)),
   );
@@ -198,6 +206,20 @@ export function V5SideBySide({ example }: { example: SideBySideExample }) {
       },
     ]);
   };
+  const handleMoveDrop = () => {
+    const moving = dimensions[movingIndex];
+    if (moving && dropIndex != null && !isNoOpDrop) {
+      const rest = dimensions.filter(({ id }) => id !== movingId);
+      rest.splice(
+        dropIndex > movingIndex ? dropIndex - 1 : dropIndex,
+        0,
+        moving,
+      );
+      setDimensions(rest);
+    }
+    setMovingId(null);
+    setDropIndex(null);
+  };
   const handleAdd = () =>
     setDimensions([
       ...dimensions,
@@ -243,6 +265,21 @@ export function V5SideBySide({ example }: { example: SideBySideExample }) {
         setDragging({ termId, dimension: member, from: dimension })
       }
       onDragEnd={() => setDragging(null)}
+      isMoving={movingId === dimension.id}
+      onMoveStart={() => setMovingId(dimension.id)}
+      dropEdge={
+        lineIndex === index
+          ? "before"
+          : lineIndex === index + 1 && index === dimensions.length - 1
+            ? "after"
+            : null
+      }
+      onMoveOver={(isAfter) => setDropIndex(index + (isAfter ? 1 : 0))}
+      onMoveDrop={handleMoveDrop}
+      onMoveEnd={() => {
+        setMovingId(null);
+        setDropIndex(null);
+      }}
     />
   );
 
@@ -291,7 +328,7 @@ export function V5SideBySide({ example }: { example: SideBySideExample }) {
               {dimensions.map((dimension, index) =>
                 dimensionRow("name", dimension, index),
               )}
-              <Box style={{ gridRow: dragging ? newRow + 1 : newRow }}>
+              <Box style={{ gridRow: showNewRow ? newRow + 1 : newRow }}>
                 <UnstyledButton className={S.add} onClick={handleAdd}>
                   <Icon name="add" size={14} />
                   Add
@@ -306,7 +343,7 @@ export function V5SideBySide({ example }: { example: SideBySideExample }) {
                 {dimensions.map((dimension, index) =>
                   dimensionRow("cells", dimension, index),
                 )}
-                {dragging &&
+                {showNewRow &&
                   terms.map((term, index) => (
                     <DropCell
                       key={term.id}
@@ -416,7 +453,19 @@ function DimensionRow({
   onDrop,
   onDragStart,
   onDragEnd,
+  isMoving,
+  onMoveStart,
+  dropEdge,
+  onMoveOver,
+  onMoveDrop,
+  onMoveEnd,
 }: {
+  isMoving: boolean;
+  dropEdge: "before" | "after" | null;
+  onMoveStart: () => void;
+  onMoveOver: (isAfter: boolean) => void;
+  onMoveDrop: () => void;
+  onMoveEnd: () => void;
   /** The name, left of the components, or the cells, under them. */
   part: "name" | "cells";
   dragging: Endpoint | null;
@@ -437,15 +486,60 @@ function DimensionRow({
 
   if (part === "name") {
     return (
-      <Box className={S.nameCell} style={{ gridRow: row }}>
-        {!isEmpty(dimension) && (
-          <Icon name={KIND_ICONS[dimension.kind]} c="text-secondary" />
+      <Box
+        className={S.nameCell}
+        style={{ gridRow: row }}
+        data-moving={isMoving}
+        data-drop={dropEdge}
+        data-placeholder={!dimension.name}
+        onDragOver={(event) => {
+          if (
+            event.dataTransfer.types.includes("application/x-dimension-row")
+          ) {
+            event.preventDefault();
+            const rect = event.currentTarget.getBoundingClientRect();
+            onMoveOver(event.clientY > rect.top + rect.height / 2);
+          }
+        }}
+        onDrop={(event) => {
+          event.preventDefault();
+          onMoveDrop();
+        }}
+      >
+        {dimension.name && (
+          <Box
+            className={S.handle}
+            draggable
+            onDragStart={(event) => {
+              event.dataTransfer.effectAllowed = "move";
+              event.dataTransfer.setData(
+                "application/x-dimension-row",
+                dimension.id,
+              );
+              const nameCell = event.currentTarget.parentElement;
+              if (nameCell) {
+                event.dataTransfer.setDragImage(nameCell, 12, 20);
+              }
+              onMoveStart();
+            }}
+            onDragEnd={onMoveEnd}
+          >
+            {!isEmpty(dimension) && (
+              <Icon
+                className={S.kindIcon}
+                name={KIND_ICONS[dimension.kind]}
+                c="text-secondary"
+              />
+            )}
+            <Icon className={S.grabIcon} name="grabber" c="text-secondary" />
+          </Box>
         )}
         {isEditing ? (
           <TextInput
             flex={1}
             size="sm"
             aria-label="Dimension name"
+            classNames={{ input: S.nameInput }}
             defaultValue={dimension.name}
             placeholder={NAME_PLACEHOLDER}
             autoFocus
@@ -458,13 +552,18 @@ function DimensionRow({
             }}
           />
         ) : (
-          <UnstyledButton miw={0} onClick={onEdit}>
+          <UnstyledButton
+            className={S.nameButton}
+            data-placeholder={!dimension.name}
+            miw={0}
+            onClick={onEdit}
+          >
             {dimension.name ? (
               <Text fw="bold" truncate>
                 {dimension.name}
               </Text>
             ) : (
-              <Text c="text-disabled" truncate>
+              <Text c="text-disabled" style={{ whiteSpace: "nowrap" }}>
                 {NAME_PLACEHOLDER}
               </Text>
             )}
@@ -496,7 +595,12 @@ function DimensionRow({
 
   return (
     <>
-      <Box className={S.band} style={{ gridRow: row }} />
+      <Box
+        className={S.band}
+        style={{ gridRow: row }}
+        data-moving={isMoving}
+        data-drop={dropEdge}
+      />
       {terms.map((term, index) => {
         const member = term.dimensions.find(
           ({ id }) => id === dimension.members[term.id],

@@ -15,6 +15,7 @@ import {
 } from "@xyflow/react";
 import cx from "classnames";
 import {
+  Fragment,
   type ReactNode,
   createContext,
   useCallback,
@@ -24,6 +25,8 @@ import {
   useRef,
   useState,
 } from "react";
+import { t } from "ttag";
+import _ from "underscore";
 
 import { PillTabNavigation } from "metabase/common/components/PillTabNavigation";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
@@ -979,7 +982,9 @@ function SidePanel({
             ) : null}
           </Group>
           <Group gap="xs" wrap="nowrap">
-            {visibleTabIds.map((tabId) => {
+            {_.sortBy(visibleTabIds, (tabId) =>
+              breakdownStatusOf(tabId) === undefined ? 1 : 0,
+            ).map((tabId) => {
               const tab = node.breakouts.find(({ id }) => id === tabId);
               return (
                 tab && (
@@ -1134,17 +1139,7 @@ function swapIn(
 }
 
 function StatusIcon({ status }: { status: QueryStatus | undefined }) {
-  if (status === "loading") {
-    return <Loader size={12} color="core-brand" />;
-  }
-  const isLoaded = status === "loaded";
-  return (
-    <FixedSizeIcon
-      name={isLoaded ? "check" : "play"}
-      size={12}
-      c={isLoaded ? "feedback-positive" : undefined}
-    />
-  );
+  return status === "loading" ? <Loader size={12} color="core-brand" /> : null;
 }
 
 function OverflowMenu({
@@ -1159,6 +1154,15 @@ function OverflowMenu({
   if (tabs.length === 0) {
     return null;
   }
+  const isRun = (tab: BreakoutTab) => breakdownStatusOf(tab.id) !== undefined;
+  const menuGroups = [
+    { label: t`Already run`, items: tabs.filter(isRun), isRun: true },
+    {
+      label: t`Not run yet`,
+      items: tabs.filter((tab) => !isRun(tab)),
+      isRun: false,
+    },
+  ];
   return (
     <Menu position="bottom-end">
       <Menu.Target>
@@ -1171,22 +1175,38 @@ function OverflowMenu({
         </ActionIcon>
       </Menu.Target>
       <Menu.Dropdown>
-        {tabs.map((tab) => (
-          <Menu.Item
-            key={tab.id}
-            leftSection={<StatusIcon status={breakdownStatusOf(tab.id)} />}
-            onClick={() => onPick(tab.id)}
-          >
-            {tab.label}
-          </Menu.Item>
-        ))}
+        {menuGroups.map(
+          ({ label, items, isRun }, index) =>
+            items.length > 0 && (
+              <Fragment key={label}>
+                {index > 0 && menuGroups[0].items.length > 0 && (
+                  <Menu.Divider mx="-0.75rem" />
+                )}
+                <Menu.Label>{label}</Menu.Label>
+                {items.map((tab) => (
+                  <Menu.Item
+                    key={tab.id}
+                    c={isRun ? "text-primary" : "text-secondary"}
+                    leftSection={
+                      breakdownStatusOf(tab.id) === "loading" && (
+                        <Loader size={12} color="core-brand" />
+                      )
+                    }
+                    onClick={() => onPick(tab.id)}
+                  >
+                    {tab.label}
+                  </Menu.Item>
+                ))}
+              </Fragment>
+            ),
+        )}
       </Menu.Dropdown>
     </Menu>
   );
 }
 
 const CHIP_COLORS = {
-  idle: "text-primary",
+  idle: "text-secondary",
   loading: "text-secondary",
   loaded: "text-primary",
 } as const;
@@ -1212,19 +1232,21 @@ function BreakdownChip({
   const isLoaded = status === "loaded";
 
   return (
-    <UnstyledButton
-      className={cx(S.chip, { [S.only]: isOnly })}
-      px="sm"
-      fz="sm"
-      fw={700}
-      c={CHIP_COLORS[status ?? "idle"]}
-      disabled={isLoading}
-      aria-pressed={isLoaded ? isOnly : undefined}
-      onClick={isLoaded ? onToggleOnly : onRun}
-    >
-      <StatusIcon status={status} />
-      {tab.label}
-    </UnstyledButton>
+    <Tooltip label={t`Click to run`} disabled={status !== undefined}>
+      <UnstyledButton
+        className={cx(S.chip, { [S.only]: isOnly, [S.notRun]: !status })}
+        px="sm"
+        fz="sm"
+        fw={700}
+        c={CHIP_COLORS[status ?? "idle"]}
+        disabled={isLoading}
+        aria-pressed={isLoaded ? isOnly : undefined}
+        onClick={isLoaded ? onToggleOnly : onRun}
+      >
+        <StatusIcon status={status} />
+        {tab.label}
+      </UnstyledButton>
+    </Tooltip>
   );
 }
 
