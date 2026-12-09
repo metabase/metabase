@@ -28,6 +28,7 @@ import {
   Group,
   Icon,
   Text,
+  Tooltip,
   type TreeTableColumnDef,
   useTreeTableInstance,
 } from "metabase/ui";
@@ -85,27 +86,40 @@ export function useLibraryTreeTableInstance({
             );
           }
 
+          const { name, parentCollectionName, badge, isLocked } = row.original;
           const nameCell = (
             <EntityNameCell
               data-testid={`${row.original.model}-name`}
               icon={row.original.icon}
               name={
-                row.original.parentCollectionName ? (
+                parentCollectionName ||
+                (badge !== null && badge !== undefined) ? (
                   <Group gap="sm" miw={0} align="center">
-                    <Text truncate>{row.original.name}</Text>
-                    <Group gap="xxs">
-                      <Icon name="collection" size={12} c="text-secondary" />
-                      <Text fz="xs" c="text-secondary" truncate>
-                        {row.original.parentCollectionName}
-                      </Text>
-                    </Group>
+                    <Text truncate>{name}</Text>
+                    {parentCollectionName && (
+                      <Group gap="xxs">
+                        <Icon name="collection" size={12} c="text-secondary" />
+                        <Text fz="xs" c="text-secondary" truncate>
+                          {parentCollectionName}
+                        </Text>
+                      </Group>
+                    )}
+                    {badge}
                   </Group>
                 ) : (
-                  row.original.name
+                  name
                 )
               }
             />
           );
+
+          if (isLocked === true) {
+            return (
+              <Tooltip label={t`Needs the Data apps feature`}>
+                <Flex miw={0}>{nameCell}</Flex>
+              </Tooltip>
+            );
+          }
 
           const href = getTreeRowHref(row);
           if (href === null) {

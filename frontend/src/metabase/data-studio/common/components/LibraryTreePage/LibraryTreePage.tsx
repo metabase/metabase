@@ -33,6 +33,8 @@ import { useLibraryTreeTableInstance } from "./hooks";
 
 const NO_EXPANDED_IDS: readonly string[] = [];
 
+const isLockedRow = (row: Row<TreeItem>) => row.original.isLocked === true;
+
 type LibraryTreePageProps = {
   title: string;
   tree: TreeItem[];
@@ -153,6 +155,7 @@ export function LibraryTreePage({
                     showCheckboxes={!isRemoteSyncReadOnly}
                     getSelectionState={getSelectionState}
                     isRowDisabled={getRowCovered}
+                    isRowSelectionDisabled={isLockedRow}
                     onCheckboxClick={onCheckboxClick}
                     onHeaderCheckboxClick={onSelectAllClick}
                     headerCheckboxAriaLabel={t`Select all`}

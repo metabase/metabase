@@ -1,7 +1,11 @@
 import type { ComponentType } from "react";
 
 import { ActionsSectionLayout } from "metabase/data-studio/app/pages/ActionsSectionLayout";
-import { PLUGIN_DATA_TESTING, PLUGIN_DEPENDENCIES } from "metabase/plugins";
+import {
+  PLUGIN_DATA_APPS,
+  PLUGIN_DATA_TESTING,
+  PLUGIN_DEPENDENCIES,
+} from "metabase/plugins";
 import { Route } from "metabase/router";
 
 /**
@@ -25,6 +29,11 @@ const newActionPage = () =>
     ({ NewActionPage }) => ({ Component: NewActionPage }),
   );
 
+const actionPage = () =>
+  import(
+    /* webpackChunkName: "data-actions" */ "./pages/ActionPageDispatcher"
+  ).then(({ ActionPageDispatcher }) => ({ Component: ActionPageDispatcher }));
+
 const actionQueryPage = () =>
   import(
     /* webpackChunkName: "data-actions" */ "./pages/ActionDefinitionPage"
@@ -45,13 +54,6 @@ const actionSettingsPage = () =>
     /* webpackChunkName: "data-actions" */ "./pages/ActionSettingsPage"
   ).then(({ ActionSettingsPage }) => ({ Component: ActionSettingsPage }));
 
-const actionDependenciesPage = () =>
-  import(
-    /* webpackChunkName: "data-actions" */ "./pages/ActionDependenciesPage"
-  ).then(({ ActionDependenciesPage }) => ({
-    Component: ActionDependenciesPage,
-  }));
-
 export function getDataStudioActionRoutes(IsAdmin: ComponentType) {
   return (
     <Route path="actions" element={<ActionsSectionLayout />}>
@@ -60,18 +62,28 @@ export function getDataStudioActionRoutes(IsAdmin: ComponentType) {
         <Route index lazy={newActionPage} />
       </Route>
       <Route path="archived" lazy={archivedActionListPage} />
-      <Route path=":actionId" lazy={actionQueryPage} />
+      <Route path=":actionId" lazy={actionPage} />
       <Route path=":actionId/edit" lazy={actionQueryPage} />
       <Route path=":actionId/fields" lazy={actionFieldsPage} />
       <Route path=":actionId/fields/:fieldId" lazy={actionFieldsPage} />
       <Route path=":actionId/run" lazy={actionRunPage} />
-      {PLUGIN_DEPENDENCIES.isEnabled && (
-        <Route path=":actionId/dependencies" lazy={actionDependenciesPage}>
-          <Route index element={<PLUGIN_DEPENDENCIES.DependencyGraphPage />} />
-        </Route>
-      )}
       <Route path=":actionId/settings" lazy={actionSettingsPage} />
       {PLUGIN_DATA_TESTING.getActionTestRoutes()}
+      {/*
+        an HTTP action's tabs, one route so that a test survives moving between them, and a query action's
+        Dependencies tab, whose graph is the index route; the query action pages' static segments outrank it
+      */}
+      <Route path=":actionId/:tab" lazy={actionPage}>
+        {PLUGIN_DEPENDENCIES.isEnabled && (
+          <Route index element={<PLUGIN_DEPENDENCIES.DependencyGraphPage />} />
+        )}
+      </Route>
     </Route>
   );
+}
+
+/** The services of HTTP actions; none without the Data apps feature. */
+export function getDataStudioServiceRoutes(IsAdmin: ComponentType) {
+  const routes = PLUGIN_DATA_APPS.getServiceRoutes(IsAdmin);
+  return routes === null ? null : <Route path="services">{routes}</Route>;
 }

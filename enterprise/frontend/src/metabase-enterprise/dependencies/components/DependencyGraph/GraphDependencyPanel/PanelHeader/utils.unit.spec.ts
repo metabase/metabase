@@ -1,6 +1,8 @@
+import type { DependencyNode } from "metabase-types/api";
 import {
   createMockCardDependencyNode,
   createMockCardDependencyNodeData,
+  createMockHttpRequestSecretDependencyNode,
   createMockSegmentDependencyNode,
   createMockSegmentDependencyNodeData,
   createMockTableDependencyNode,
@@ -35,4 +37,20 @@ describe("getHeaderLabel", () => {
     );
     expect(getHeaderLabel(node, "segment-test")).toBe("Tests that use Orders");
   });
+
+  it.each<{ node: DependencyNode; expected: string }>([
+    {
+      node: createMockTableDependencyNode(),
+      expected: "Data actions that use Table",
+    },
+    {
+      node: createMockHttpRequestSecretDependencyNode(),
+      expected: "HTTP actions that use crm_api_token",
+    },
+  ])(
+    "should name the actions that use a $node.type node",
+    ({ node, expected }) => {
+      expect(getHeaderLabel(node, "action")).toBe(expected);
+    },
+  );
 });

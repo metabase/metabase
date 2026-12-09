@@ -1,13 +1,15 @@
 (ns metabase-enterprise.http-request.service
   "What a write refuses in an HTTP service on its own, whatever its actions: every problem answers `[path message]`, the
-  path leading into the service's columns."
+  path leading into the service's columns. Also the names a service uses, and why it can't run yet."
   (:require
    [clojure.string :as str]
    [metabase-enterprise.http-request.problems :as problems]
    [metabase-enterprise.http-request.render :as render]
    [metabase-enterprise.http-request.schema :as http-request.schema]
    [metabase.util :as u]
-   [metabase.util.i18n :refer [tru]]))
+   [metabase.util.i18n :refer [tru]]
+   [metabase.util.malli :as mu]
+   [metabase.util.malli.schema :as ms]))
 
 (set! *warn-on-reflection* true)
 
@@ -73,3 +75,29 @@
    (merge-with into
                (names service)
                (update-vals (select-keys (get usages (:entity_id service)) [:secrets :variables]) (comp set keys)))))
+
+(mu/defn setup-reasons :- [:sequential :string]
+  "Why a service, or an action of it, can't run yet, in order: the secrets and the variables of `used`, the names it
+  uses of the service with `service-eid`, that have no value on this instance by `set-names`, what
+  [[metabase-enterprise.http-request.usages/set-names]] answers, a variable named in `defaults` having one; then, for a
+  request that sends the user's identity (`sign-identity?`), the errors of the delay `identity-errors`. Empty when it
+  can."
+  [{:keys [service-eid used defaults sign-identity? set-names identity-errors]}
+   :- [:map {:closed true}
+       [:service-eid     ms/NanoIdString]
+       [:used            [:map
+                          [:secrets   {:optional true} ::http-request.schema/names]
+                          [:variables {:optional true} ::http-request.schema/names]]]
+       [:defaults        [:set :string]]
+       [:sign-identity?  [:maybe :boolean]]
+       [:set-names       :map]
+       [:identity-errors [:fn delay?]]]]
+  (let [unset           (fn [kind has-value?]
+                          (sort (remove #(or (get-in set-names [kind [service-eid %]]) (has-value? %))
+                                        (get used kind))))
+        unset-secrets   (unset :secrets (constantly false))
+        unset-variables (unset :variables defaults)]
+    (-> (cond-> []
+          (seq unset-secrets)   (conj (tru "These secrets aren''t set: {0}." (str/join ", " unset-secrets)))
+          (seq unset-variables) (conj (tru "These variables aren''t set: {0}." (str/join ", " unset-variables))))
+        (into (if sign-identity? @identity-errors [])))))

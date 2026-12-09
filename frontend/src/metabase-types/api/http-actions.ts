@@ -1,4 +1,13 @@
+import type {
+  WritebackAction,
+  WritebackActionId,
+  WritebackParameter,
+} from "./actions";
+import type { CollectionId } from "./collection";
 import type { BaseEntityId } from "./entity-id";
+import type { UserId, UserInfo } from "./user";
+
+export type HttpActionType = HttpAction["type"];
 
 export type HttpRequestMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
@@ -81,6 +90,46 @@ export type HttpActionDefinition = {
   response?: HttpActionResponse;
 };
 
+export type HttpActionStatusValue = "ok" | "needs-setup" | "broken";
+
+export type HttpActionStatus = {
+  status: HttpActionStatusValue;
+  reasons: string[];
+};
+
+export type HttpAction = {
+  id: WritebackActionId;
+  type: "http_action";
+  name: string;
+  description: string | null;
+  http_action: HttpActionDefinition;
+  /** Computed by the server from the definition. */
+  parameters?: WritebackParameter[];
+  status?: HttpActionStatus;
+  archived: boolean;
+  collection_id: CollectionId | null;
+  creator_id: UserId;
+  creator?: UserInfo;
+  created_at: string;
+  updated_at: string;
+  entity_id: BaseEntityId;
+  can_write?: boolean;
+};
+
+/** Any action `GET /api/action/:id` serves a superuser. */
+export type DataStudioAction = WritebackAction | HttpAction;
+
+/**
+ * An HTTP action in `GET /api/action`'s list, which leaves out its definition when the instance lacks the Data apps
+ * feature.
+ */
+export type HttpActionListItem = Omit<HttpAction, "http_action"> & {
+  http_action?: HttpActionDefinition;
+};
+
+/** An action of the Data actions tree's list. */
+export type DataActionListItem = WritebackAction | HttpActionListItem;
+
 /**
  * An HTTP action as its YAML file holds it, but its collection: what a data app's dev preview runs. The server checks
  * its definition.
@@ -106,3 +155,163 @@ export type HttpActionTestParameters = Record<
   string,
   string | number | boolean | null
 >;
+
+export type TestHttpActionRequest = {
+  action_id: WritebackActionId;
+  parameters?: HttpActionTestParameters;
+};
+
+/**
+ * A message body of a test run: a JSON value when `content_type` is `application/json`, and otherwise its text, with
+ * its media type, or null for none.
+ */
+export type ActionTestBody = {
+  body: unknown;
+  content_type: string | null;
+};
+
+export type ActionTestResult = {
+  request: ActionTestBody & {
+    method: string;
+    url: string;
+    headers: Record<string, string>;
+  };
+  response?: ActionTestBody & {
+    status: number;
+    headers: Record<string, unknown>;
+    truncated: boolean;
+  };
+  result?: Record<string, unknown>;
+  error?: {
+    message: string;
+    "error-code": string;
+  };
+};
+
+/** An HTTP action as a list of the actions that use something names it. */
+export type HttpActionReference = { id: WritebackActionId; name: string };
+
+/**
+ * A stored secret or variable of a service, with the unarchived actions that use its name. The backend keeps one
+ * that isn't set, with no value, for each name that the service or its actions use.
+ */
+type StoredHttpRequestItem<TStoredFields> = TStoredFields & {
+  id: number;
+  service_entity_id: string;
+  name: string;
+  set: boolean;
+  actions: HttpActionReference[];
+  creator?: Pick<UserInfo, "id" | "common_name"> | null;
+  creator_id?: UserId | null;
+  created_at: string;
+  updated_at: string;
+};
+
+/** A name that the service or its actions use and that no stored item has, such as one that differs only in case. */
+type UnstoredHttpRequestItem = { name: string; set: false };
+
+export type HttpRequestSecretId = number;
+
+export type StoredHttpRequestSecret = StoredHttpRequestItem<{
+  allowed_hosts: string[];
+}>;
+
+export type HttpRequestSecret =
+  | StoredHttpRequestSecret
+  | UnstoredHttpRequestItem;
+
+export type CreateHttpRequestSecretRequest = {
+  serviceId: HttpServiceId;
+  name: string;
+  value: string;
+  allowed_hosts: string[];
+};
+
+/** A PUT that changes `allowed_hosts` must include `value`. */
+export type UpdateHttpRequestSecretRequest = {
+  serviceId: HttpServiceId;
+  id: HttpRequestSecretId;
+} & Partial<Omit<CreateHttpRequestSecretRequest, "serviceId">>;
+
+export type HttpRequestVariableId = number;
+
+/** A variable that isn't set has a null value. */
+export type StoredHttpRequestVariable = StoredHttpRequestItem<{
+  value: string | null;
+}>;
+
+export type HttpRequestVariable =
+  | StoredHttpRequestVariable
+  | UnstoredHttpRequestItem;
+
+export type CreateHttpRequestVariableRequest = {
+  serviceId: HttpServiceId;
+  name: string;
+  value: string;
+};
+
+/** A null `value` unsets the variable, so that the default its service lists applies. */
+export type UpdateHttpRequestVariableRequest = {
+  serviceId: HttpServiceId;
+  id: HttpRequestVariableId;
+  name?: string;
+  value?: string | null;
+};
+
+/** A stored secret or variable of a service, by the service's id and its own. */
+export type HttpRequestItemKey = {
+  serviceId: HttpServiceId;
+  id: number;
+};
+
+export type HttpServiceId = number;
+
+/** The details of a secret of a service: a description, and the origins the form that sets it starts with. */
+export type HttpServiceSecretDetail = {
+  name: string;
+  description?: string | null;
+  allowed_hosts?: string[];
+};
+
+/** The details of a variable of a service: a description, and the default its actions use while it isn't set. */
+export type HttpServiceVariableDetail = {
+  name: string;
+  description?: string | null;
+  default?: string;
+};
+
+/** The part of the request every action of a service sends. */
+export type HttpServiceRequest = HttpActionRunSettings & {
+  url: string;
+  headers?: Record<string, string>;
+};
+
+export type HttpServiceDefinition = {
+  secrets?: HttpServiceSecretDetail[] | null;
+  variables?: HttpServiceVariableDetail[] | null;
+  request: HttpServiceRequest;
+  response?: HttpActionResponse | null;
+};
+
+/**
+ * `needs-setup` while a secret or variable that the service or its actions use has no value and no default, or while
+ * this instance can't sign the user's identity that the service sends.
+ */
+export type HttpServiceStatus = "ok" | "needs-setup";
+
+/** A service, which only an import writes, or Metabase for a built-in; the instance sets its secrets and variables. */
+export type HttpService = HttpServiceDefinition & {
+  id: HttpServiceId;
+  entity_id: string;
+  name: string;
+  description?: string | null;
+  /** The key of a built-in service, which Metabase ships; null for a custom one. */
+  builtin?: string | null;
+  created_at: string;
+  updated_at: string;
+  /** How many actions name it, archived ones included. */
+  action_count: number;
+  status: HttpServiceStatus;
+  /** Why it needs setup, in order; empty when it's `ok`. */
+  status_reasons: string[];
+};

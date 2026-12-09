@@ -3,6 +3,8 @@ import _ from "underscore";
 import type {
   ActionExecutionResult,
   CreateActionRequest,
+  DataActionListItem,
+  DataStudioAction,
   ExecuteActionRequest,
   ExecuteDashcardActionRequest,
   ExecuteUnsavedActionRequest,
@@ -40,7 +42,20 @@ export const actionApi = Api.injectEndpoints({
       }),
       providesTags: (collections = []) => provideActionListTags(collections),
     }),
-    getAction: builder.query<WritebackAction, GetActionRequest>({
+    // the HTTP actions come too, for a superuser
+    listDataActions: builder.query<
+      DataActionListItem[],
+      { archived?: boolean }
+    >({
+      query: (params) => ({
+        method: "GET",
+        url: "/api/action",
+        params: { ...params, "include-http": true },
+      }),
+      providesTags: (actions = []) => provideActionListTags(actions),
+    }),
+    // a superuser reads an HTTP action here too
+    getAction: builder.query<DataStudioAction, GetActionRequest>({
       query: ({ id }) => ({
         method: "GET",
         url: `/api/action/${id}`,
@@ -234,6 +249,7 @@ export const {
   useGetActionQuery,
   useLazyGetActionQuery,
   useListActionsQuery,
+  useListDataActionsQuery,
   useListPublicActionsQuery,
   useCreateActionMutation,
   useUpdateActionMutation,

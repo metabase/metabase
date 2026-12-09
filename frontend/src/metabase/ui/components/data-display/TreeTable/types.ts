@@ -267,6 +267,9 @@ export interface TreeTableProps<
    */
   isRowDisabled?: (row: Row<TData>) => boolean;
 
+  /** Callback to determine if a row's selection checkbox is disabled while the row itself stays interactive. */
+  isRowSelectionDisabled?: (row: Row<TData>) => boolean;
+
   /**
    * Callback to determine if a row has an operation in progress. When true,
    * the row's selection checkbox is replaced by a loading spinner.
@@ -326,6 +329,7 @@ export interface TreeTableRowProps<
   onRowClick?: (row: Row<TData>, event: MouseEvent) => void;
   onRowDoubleClick?: (row: Row<TData>, event: MouseEvent) => void;
   isDisabled?: boolean;
+  isSelectionDisabled?: boolean;
   isChildrenLoading?: boolean;
   isLoading?: boolean;
   getSelectionState?: (row: Row<TData>) => SelectionState;

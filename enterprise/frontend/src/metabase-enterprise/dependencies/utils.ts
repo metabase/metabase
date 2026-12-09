@@ -12,6 +12,10 @@ import type { CollectionTypeInfo } from "metabase/plugins/oss/library";
 import * as Urls from "metabase/urls";
 import type { NamedUser } from "metabase/utils/user";
 import { visualizations } from "metabase/viz-core";
+import {
+  HTTP_ACTION_ICON_NAME,
+  HTTP_SERVICE_ICON_NAME,
+} from "metabase-enterprise/http-actions/utils";
 import { getParameterType } from "metabase-lib/v1/parameters/utils/parameter-type";
 import type {
   ActionDependencyNodeData,
@@ -37,6 +41,7 @@ import type {
   Transform,
   VisualizationDisplay,
 } from "metabase-types/api";
+import { isHttpActionType } from "metabase-types/guards";
 
 import type {
   DependencyError,
@@ -80,6 +85,9 @@ export function getNodeDescription(node: DependencyNode): string | null {
     case "document":
     case "sandbox":
     case "test-fixture":
+    case "http-action-secret":
+    case "http-action-variable":
+    case "http-action-service":
       return null;
     default:
       return node.data.description ?? "";
@@ -87,6 +95,9 @@ export function getNodeDescription(node: DependencyNode): string | null {
 }
 
 export function getNodeIcon(node: DependencyNode): IconName {
+  if (node.type === "action" && isHttpActionType(node.data.type)) {
+    return HTTP_ACTION_ICON_NAME;
+  }
   return getNodeIconWithType(
     node.type,
     node.type === "card" ? node.data.type : undefined,
@@ -146,6 +157,12 @@ export function getNodeIconWithType(
       return "test_tube";
     case "test-fixture":
       return "table2";
+    case "http-action-secret":
+      return "lock";
+    case "http-action-variable":
+      return "variable";
+    case "http-action-service":
+      return HTTP_SERVICE_ICON_NAME;
   }
 }
 
@@ -323,6 +340,34 @@ export function getNodeLink(node: DependencyNode): NodeLink | null {
     }
     case "test-fixture":
       return null;
+    case "http-action-secret":
+      // a secret whose service is gone has no page
+      return node.data.service_id === null
+        ? null
+        : {
+            label: t`View this secret`,
+            url: Urls.dataStudioServiceValue(
+              node.data.service_id,
+              "secrets",
+              node.id,
+            ),
+          };
+    case "http-action-variable":
+      return node.data.service_id === null
+        ? null
+        : {
+            label: t`View this variable`,
+            url: Urls.dataStudioServiceValue(
+              node.data.service_id,
+              "variables",
+              node.id,
+            ),
+          };
+    case "http-action-service":
+      return {
+        label: t`View this service`,
+        url: Urls.dataStudioService(node.id),
+      };
   }
 }
 
@@ -509,6 +554,9 @@ export function getNodeLocationInfo(
     case "sandbox":
     case "data-app":
     case "test-fixture":
+    case "http-action-secret":
+    case "http-action-variable":
+    case "http-action-service":
       return null;
   }
 }
@@ -583,6 +631,9 @@ export function getNodeCreatedAt(node: DependencyNode): string | null {
     case "measure-test":
     case "action-test":
     case "test-fixture":
+    case "http-action-secret":
+    case "http-action-variable":
+    case "http-action-service":
       return node.data.created_at;
     case "data-app":
       return node.data.created_at ?? null;
@@ -814,6 +865,12 @@ export function getDependencyGroupType(
     case "action-test":
     case "test-fixture":
       return node.type;
+    case "http-action-secret":
+      return "http-action-secret";
+    case "http-action-variable":
+      return "http-action-variable";
+    case "http-action-service":
+      return "http-action-service";
   }
 }
 
@@ -876,6 +933,12 @@ export function getDependencyGroupTypeInfo(
       return { label: t`Data action test`, color: "text-secondary" };
     case "test-fixture":
       return { label: t`Test fixture`, color: "text-secondary" };
+    case "http-action-secret":
+      return { label: t`Secret`, color: "text-secondary" };
+    case "http-action-variable":
+      return { label: t`Variable`, color: "text-secondary" };
+    case "http-action-service":
+      return { label: t`Service`, color: "text-secondary" };
   }
 }
 
@@ -894,6 +957,10 @@ export function getNodeTypeInfo(node: DependencyNode): DependencyGroupTypeInfo {
     node.data.query_type === "native"
   ) {
     return { label: t`SQL question`, color: "text-secondary" };
+  }
+
+  if (node.type === "action" && isHttpActionType(node.data.type)) {
+    return { label: t`HTTP action`, color: "text-secondary" };
   }
 
   // For all other cases, use the standard group type info
@@ -951,6 +1018,7 @@ export function getDependentGroups(node: DependencyNode): DependentGroup[] {
     "measure-test": measureTest = 0,
     "action-test": actionTest = 0,
     "test-fixture": testFixture = 0,
+    "http-action-service": service = 0,
   } = node.dependents_count ?? {};
 
   const groups: DependentGroup[] = [
@@ -975,6 +1043,7 @@ export function getDependentGroups(node: DependencyNode): DependentGroup[] {
     { type: "measure-test", count: measureTest },
     { type: "action-test", count: actionTest },
     { type: "test-fixture", count: testFixture },
+    { type: "http-action-service", count: service },
   ];
 
   return groups.filter(({ count }) => count !== 0);
@@ -1006,10 +1075,22 @@ export function getDependencyGroupTitle(
   return t`Used by`;
 }
 
-export function getDependentGroupLabel({
-  type,
-  count,
-}: DependentGroup): string {
+/** Whether the actions that use a node of `nodeType` are HTTP actions: those of a secret, a variable or a service. */
+export function areActionDependentsHttpActions(
+  nodeType: DependencyType,
+): boolean {
+  return (
+    nodeType === "http-action-secret" ||
+    nodeType === "http-action-variable" ||
+    nodeType === "http-action-service"
+  );
+}
+
+/** The count of `group`, the dependents of a node of `nodeType`. */
+export function getDependentGroupLabel(
+  { type, count }: DependentGroup,
+  nodeType: DependencyType,
+): string {
   switch (type) {
     case "question":
       return ngettext(msgid`${count} question`, `${count} questions`, count);
@@ -1050,11 +1131,17 @@ export function getDependentGroupLabel({
         count,
       );
     case "action":
-      return c("{0} is the number of data actions").ngettext(
-        msgid`${count} data action`,
-        `${count} data actions`,
-        count,
-      );
+      return areActionDependentsHttpActions(nodeType)
+        ? c("{0} is the number of HTTP actions").ngettext(
+            msgid`${count} HTTP action`,
+            `${count} HTTP actions`,
+            count,
+          )
+        : c("{0} is the number of data actions").ngettext(
+            msgid`${count} data action`,
+            `${count} data actions`,
+            count,
+          );
     case "data-app":
       return c("{0} is the number of data apps").ngettext(
         msgid`${count} data app`,
@@ -1107,6 +1194,12 @@ export function getDependentGroupLabel({
       return c("{0} is the number of test fixtures").ngettext(
         msgid`${count} test fixture`,
         `${count} test fixtures`,
+        count,
+      );
+    case "http-action-service":
+      return c("{0} is the number of services").ngettext(
+        msgid`${count} service`,
+        `${count} services`,
         count,
       );
     default:

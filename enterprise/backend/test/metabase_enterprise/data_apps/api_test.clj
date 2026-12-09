@@ -632,3 +632,22 @@
                  (str/index-of contents "export const createCategory")))))
       (testing "an HTTP action without its definition is refused"
         (generate 400 [(dissoc http-action :http_action)])))))
+
+(deftest app-allowed-actions-test
+  (mt/with-premium-features #{:data-apps}
+    (mt/with-temp [:model/Collection    {coll-id :id}   {:namespace :data-apps}
+                   :model/DataApp       app             {:resource_collection_id coll-id}
+                   :model/Collection    {folder-id :id} {:namespace "data-actions" :name "Shop actions"}
+                   :model/Action        {zeta-id :id}   {:type :http_action :name "zeta" :collection_id folder-id}
+                   :model/Action        {alpha-id :id
+                                         alpha-eid :entity_id} {:type :implicit :name "alpha"}
+                   :model/Action        _               {:type :implicit :name "unlisted"}
+                   :model/DataAppAction _               {:data_app_id (:id app) :action_id zeta-id}
+                   :model/DataAppAction _               {:data_app_id (:id app) :action_id alpha-id}]
+      (testing "an admin reads the actions the app lists in allowed_actions, by name"
+        (is (=? [{:id alpha-id :entity_id alpha-eid :name "alpha" :type "implicit" :collection_id nil :archived false}
+                 {:id zeta-id :name "zeta" :type "http_action" :collection_id folder-id}]
+                (:allowed_actions (mt/user-http-request :crowberto :get 200 (data-apps.tu/app-url app))))))
+      (testing "a viewer reads only the app's navigational fields"
+        (group-access/add-groups! app [(:id (perms/all-users-group))])
+        (is (not (contains? (mt/user-http-request :rasta :get 200 (data-apps.tu/app-url app)) :allowed_actions)))))))

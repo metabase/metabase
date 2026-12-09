@@ -142,6 +142,7 @@
 
 (mu/defn actions-with-collections :- [:sequential [:map
                                                    [:id                   ::lib.schema.id/action]
+                                                   [:entity_id            ms/NanoIdString]
                                                    [:name                 :string]
                                                    [:type                 :keyword]
                                                    [:archived             :boolean]
@@ -152,8 +153,8 @@
   "The Actions with `action-ids`, each with the name and the namespace of its Collection, if any."
   [action-ids :- [:sequential ::lib.schema.id/action]]
   (mdb/select-batched #(t2/select :model/Action
-                                  {:select    [:action.id :action.name :action.type :action.archived :action.model_id
-                                               :action.collection_id
+                                  {:select    [:action.id :action.entity_id :action.name :action.type :action.archived
+                                               :action.model_id :action.collection_id
                                                [:collection.name :collection_name]
                                                [:collection.namespace :collection_namespace]]
                                    :from      [[(t2/table-name :model/Action) :action]]

@@ -6,6 +6,7 @@
    [metabase-enterprise.http-actions.schema :as http-actions.schema]
    [metabase-enterprise.http-request.core :as http-request]
    [metabase.actions.core :as actions :refer [errors-summary]]
+   [metabase.actions.schema :as actions.schema]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
@@ -163,7 +164,16 @@
            (if (string? service) #{[:model/HttpService service]} #{}))
         entities))
 
-;;; --------------------------------------------------- Usages -----------------------------------------------------
+;;; --------------------------------------------------- Status -----------------------------------------------------
+
+(defn- service-names
+  "The names each of the effective `definitions` uses, by its service: `{service-eid {:secrets names :variables names}}`, as
+  [[http-request/set-names]] takes them."
+  [definitions]
+  (reduce (fn [m {:keys [service secrets variables]}]
+            (update m service (partial merge-with into) {:secrets secrets :variables variables}))
+          {}
+          definitions))
 
 (defn- try-resolve
   "[[resolved]] of `action` given `services`, or `{:broken message}` when it refuses the action's definition or its
@@ -175,6 +185,43 @@
       (if (:definition-errors (ex-data e))
         {:broken (ex-message e)}
         (throw e)))))
+
+(defn- resolved-status
+  "The status of an HTTP action that [[try-resolve]] answered `resolved`, given `set-names`, what
+  [[http-request/set-names]] answers, and a delay of the `identity-errors`."
+  [{:keys [definition variable-defaults broken]} set-names identity-errors]
+  (if broken
+    {:status :broken :reasons [broken]}
+    (let [reasons (http-request/setup-reasons
+                   {:service-eid     (:service definition)
+                    :used            (select-keys definition [:secrets :variables])
+                    :defaults        (set (keys variable-defaults))
+                    :sign-identity?  (get-in definition [:request :sign_identity])
+                    :set-names       set-names
+                    :identity-errors identity-errors})]
+      {:status (if (seq reasons) :needs-setup :ok) :reasons reasons})))
+
+(mu/defn statuses :- [:sequential ::actions.schema/http-action.status]
+  "Whether each of the HTTP `actions` can run on this instance, `{:status :reasons}`, in order: `:broken` when its
+  service is missing or its definition doesn't pass the checks, `:needs-setup` when a secret or variable it uses has
+  no value on its service (a variable with a default has one) or its identity can't be signed, else `:ok`. Reads the
+  services and the set names of all of them at once."
+  [actions :- [:sequential :map]]
+  (let [services  (services-of actions)
+        results   (mapv #(try-resolve % services) actions)
+        set-names (http-request/set-names (service-names (keep :definition results)))
+        identity  (delay (http-request/identity-setup-errors))]
+    (mapv #(resolved-status % set-names identity) results)))
+
+(defenterprise with-statuses
+  "`actions` with the [[statuses]] of the HTTP actions among them as their `:status`."
+  :feature :data-apps
+  [actions]
+  (let [http-actions (filterv actions/http-type? actions)
+        id->status   (zipmap (map :id http-actions) (statuses http-actions))]
+    (mapv #(cond-> % (actions/http-type? %) (assoc :status (id->status (:id %)))) actions)))
+
+;;; --------------------------------------------------- Usages -----------------------------------------------------
 
 (defn- definitions
   "The definition each of the HTTP `actions` runs, merged with its service among `services`, the services by entity id,
