@@ -1123,6 +1123,11 @@
     ;; whether this driver supports checking table writeable permissions
     :metadata/table-writable-check
     ;;
+    ;; Does `describe-database` give each table an `:estimated_row_count` from the database's catalog? Sync keeps a
+    ;; stored estimate when a table comes without the key only for a driver that declares this; for any other driver,
+    ;; a table without the key clears it. Sync may ask without a database, so the answer must not depend on one.
+    :metadata/table-row-count-estimates
+    ;;
     ;; Does this driver support creating a java.sql.Statement via a Connection?
     :jdbc/statements
     ;;

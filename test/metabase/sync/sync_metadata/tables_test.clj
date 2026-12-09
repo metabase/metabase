@@ -11,6 +11,7 @@
    [metabase.driver.util :as driver.u]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.sync.core :as sync]
+   [metabase.sync.metadata-sync.receive :as receive]
    [metabase.sync.sync-metadata :as sync-metadata]
    [metabase.sync.sync-metadata.tables :as sync-tables]
    [metabase.test :as mt]
@@ -364,27 +365,42 @@
           (is (= 999
                  (t2/select-one-fn :estimated_row_count :model/Table :id (:id tbl)))))))))
 
+(driver/register! ::toucanery-with-estimates, :parent ::toucanery/toucanery, :abstract? true)
+
+(defmethod driver/database-supports? [::toucanery-with-estimates :metadata/table-row-count-estimates]
+  [_driver _feature _database]
+  true)
+
+(defn- sync-estimate!
+  "Syncs `table` with `table-metadata` as the driver's map of it, and returns its stored row count estimate."
+  [table table-metadata]
+  (let [select-cols (into [:model/Table :id :name :schema :data_authority] @#'sync-tables/keys-to-update)]
+    (#'sync-tables/update-tables-metadata-if-needed!
+     #{(merge {:name (:name table), :schema nil} table-metadata)}
+     #{(t2/select-one select-cols :id (:id table))}
+     (driver.u/lib-database (:db_id table)))
+    (t2/select-one-fn :estimated_row_count :model/Table :id (:id table))))
+
 (deftest stored-estimated-row-count-without-a-new-one-test
-  (testing "sync keeps the stored row count estimate when the driver gives no :estimated_row_count key"
-    (mt/with-temp [:model/Database db {:engine ::toucanery/toucanery}
-                   :model/Table    tbl {:name                "counted_table"
-                                        :db_id               (u/the-id db)
-                                        :estimated_row_count 100
-                                        :initial_sync_status "complete"}]
-      (let [select-cols (into [:model/Table :id :name :schema :data_authority]
-                              @#'sync-tables/keys-to-update)
-            sync!       (fn [table-metadata]
-                          (#'sync-tables/update-tables-metadata-if-needed!
-                           #{(merge {:name "counted_table", :schema nil} table-metadata)}
-                           #{(t2/select-one select-cols :id (:id tbl))}
-                           (driver.u/lib-database (:id db)))
-                          (t2/select-one-fn :estimated_row_count :model/Table :id (:id tbl)))]
-        (testing "for example a driver that cannot read the estimates in this sync, or has none"
-          (is (= 100 (sync! {}))))
-        (testing "a new estimate replaces it"
-          (is (= 200 (sync! {:estimated_row_count 200}))))
-        (testing "an explicit nil clears it"
-          (is (nil? (sync! {:estimated_row_count nil}))))))))
+  (testing "for a driver with row count estimates"
+    (mt/with-temp [:model/Database db    {:engine ::toucanery-with-estimates}
+                   :model/Table    table {:name                "counted_table"
+                                          :db_id               (u/the-id db)
+                                          :estimated_row_count 100
+                                          :initial_sync_status "complete"}]
+      (testing "sync keeps the stored estimate when the table has no :estimated_row_count key, as after a failed read"
+        (is (= 100 (sync-estimate! table {}))))
+      (testing "a new estimate replaces it"
+        (is (= 200 (sync-estimate! table {:estimated_row_count 200}))))
+      (testing "an explicit nil clears it"
+        (is (nil? (sync-estimate! table {:estimated_row_count nil}))))))
+  (testing "for a driver without row count estimates, sync clears a stored estimate"
+    (mt/with-temp [:model/Database db    {:engine ::toucanery/toucanery}
+                   :model/Table    table {:name                "counted_table"
+                                          :db_id               (u/the-id db)
+                                          :estimated_row_count 100
+                                          :initial_sync_status "complete"}]
+      (is (nil? (sync-estimate! table {}))))))
 
 (deftest create-or-reactivate-tables-deterministic-id-order-test
   (testing "new tables are inserted sorted by [schema name] so auto-increment ids are assigned deterministically"
@@ -409,6 +425,72 @@
       (is (= {"counted" 42, "uncounted" nil}
              (t2/select-fn->fn :name :estimated_row_count [:model/Table :name :estimated_row_count]
                                :db_id (u/the-id db)))))))
+
+(deftest estimated-row-count-through-sync-tables-and-database-test
+  (mt/with-temp [:model/Database db {:engine ::toucanery-with-estimates}]
+    (let [sync!    (fn [& tables]
+                     (sync-tables/sync-tables-and-database! (driver.u/lib-database (:id db))
+                                                            {:tables (set tables)}))
+          estimate #(t2/select-one-fn :estimated_row_count :model/Table :db_id (:id db) :name %)
+          active?  #(t2/select-one-fn :active :model/Table :db_id (:id db) :name %)]
+      (testing "the first sync stores the estimate of a new table"
+        (sync! {:schema "s" :name "a" :estimated_row_count 42}
+               {:schema "s" :name "b" :estimated_row_count 7})
+        (is (= {"a" 42, "b" 7} {"a" (estimate "a"), "b" (estimate "b")})))
+      (testing "a sync without the key keeps the stored estimate"
+        (sync! {:schema "s" :name "a"} {:schema "s" :name "b" :estimated_row_count 7})
+        (is (= 42 (estimate "a"))))
+      (testing "a sync with a new number replaces it"
+        (sync! {:schema "s" :name "a" :estimated_row_count 50} {:schema "s" :name "b" :estimated_row_count 7})
+        (is (= 50 (estimate "a"))))
+      (testing "a sync with an explicit nil clears it"
+        (sync! {:schema "s" :name "a" :estimated_row_count nil} {:schema "s" :name "b" :estimated_row_count 7})
+        (is (nil? (estimate "a"))))
+      (testing "a reactivated table takes the estimate of the sync that reactivates it"
+        (sync! {:schema "s" :name "a" :estimated_row_count nil})
+        (is (false? (active? "b")))
+        (sync! {:schema "s" :name "a" :estimated_row_count nil} {:schema "s" :name "b" :estimated_row_count 9})
+        (is (true? (active? "b")))
+        (is (= 9 (estimate "b"))))
+      (testing "a reactivated table keeps its stored estimate when the sync gives no key"
+        (sync! {:schema "s" :name "a" :estimated_row_count nil})
+        (is (false? (active? "b")))
+        (sync! {:schema "s" :name "a" :estimated_row_count nil} {:schema "s" :name "b"})
+        (is (true? (active? "b")))
+        (is (= 9 (estimate "b")))))))
+
+(defn- h2-sends-estimates?
+  "Whether `describe-database` of the H2 Database with `db-id` gives `:estimated_row_count` for any table."
+  [db-id]
+  (boolean (some #(contains? % :estimated_row_count)
+                 (into [] (:tables (driver/describe-database :h2 (driver.u/lib-database db-id)))))))
+
+(deftest sync-of-a-driver-without-estimates-clears-a-stored-estimate-test
+  (mt/test-driver :h2
+    (mt/with-temp-copy-of-db
+      (testing "premise: H2 gives no row count estimates"
+        (is (false? (h2-sends-estimates? (mt/id)))))
+      (testing "a sync of a driver that never gives estimates clears an estimate that another source stored"
+        (t2/update! :model/Table :id (mt/id :venues) {:estimated_row_count 987654})
+        (sync/sync-database! (mt/id) {:scan :schema})
+        (is (nil? (t2/select-one-fn :estimated_row_count :model/Table :id (mt/id :venues))))))))
+
+(deftest received-estimate-is-refreshed-on-a-receiver-without-estimates-test
+  (mt/test-driver :h2
+    (mt/with-temp-copy-of-db
+      (let [venues-id (mt/id :venues)
+            receive!  (fn [n]
+                        (#'receive/apply-stats! (mt/id) {:tables [{:schema "PUBLIC" :name "VENUES"
+                                                                   :estimated_row_count n}]})
+                        (t2/select-one-fn :estimated_row_count :model/Table :id venues-id))]
+        (t2/update! :model/Table :id venues-id {:estimated_row_count nil})
+        (testing "a receive stores the estimate when the receiver has none"
+          (is (= 500 (receive! 500))))
+        (testing "a receive does not replace a stored estimate"
+          (is (= 500 (receive! 700))))
+        (testing "after the receiver's own sync, which gives no estimates, the next receive stores the new estimate"
+          (sync-tables/sync-tables-and-database! (driver.u/lib-database (mt/id)))
+          (is (= 700 (receive! 700))))))))
 
 (deftest sample-database-tables-data-authority-test
   (testing "Tables from sample databases should be marked as :ingested"
