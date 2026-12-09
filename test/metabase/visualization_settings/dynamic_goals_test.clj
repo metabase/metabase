@@ -438,3 +438,20 @@
              (dynamic-goals/swap-goal-source {:gauge.segments [{:min card-goal :max measure-goal :color "red"}]}
                                              [:card 1]
                                              [:card 2]))))))
+
+(deftest ^:parallel goal-view-test
+  (let [settings {:graph.goal_value ref-a :graph.show_goal false :card.title "Revenue" :graph.dimensions ["x"]}]
+    (testing "keeps the goal settings and their toggles"
+      (is (= {:graph.goal_value ref-a :graph.show_goal false} (dynamic-goals/goal-view settings))))
+    (testing "a change to another setting leaves it the same"
+      (is (= (dynamic-goals/goal-view settings)
+             (dynamic-goals/goal-view (assoc settings :card.title "Costs" :graph.dimensions ["y"])))))
+    (testing "turning on a goal line changes it"
+      (is (not= (dynamic-goals/goal-view settings)
+                (dynamic-goals/goal-view (assoc settings :graph.show_goal true))))))
+  (testing "a visualizer dashcard's chart counts with its display"
+    (let [visualizer #(hash-map :visualization {:display % :settings {:progress.goal ref-b :card.title "x"}})]
+      (is (= {:visualization {:display "progress" :settings {:progress.goal ref-b}}}
+             (dynamic-goals/goal-view (visualizer "progress"))))
+      (is (not= (dynamic-goals/goal-view (visualizer "progress"))
+                (dynamic-goals/goal-view (visualizer "scalar")))))))

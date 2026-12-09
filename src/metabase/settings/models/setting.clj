@@ -304,15 +304,26 @@
   (resolve-setting [k]
     (or (@registered-settings k)
         (@registered-settings (u/->kebab-case-en k))
+        (some->> (@settings-by-deprecated-name (name k)) (core/get @registered-settings))
         (throw (ex-info (tru "Unknown setting: {0}" k)
                         {::unknown-setting-error true
                          :registered-settings
                          (sort (keys @registered-settings))})))))
 
 (defn registered?
-  "Returns true if a setting is registered with the given name."
+  "Returns true if a setting is registered with the given name, or has the given name as its `:deprecated-name`."
   [setting-keyword-or-name]
-  (contains? @registered-settings (keyword setting-keyword-or-name)))
+  (or (contains? @registered-settings (keyword setting-keyword-or-name))
+      (contains? @settings-by-deprecated-name (name setting-keyword-or-name))))
+
+(defn without-shadowed-deprecated-names
+  "`settings`, pairs of a setting name and a value, without each pair under a `:deprecated-name` whose setting
+  `settings` also names by its current name, so that the current name wins."
+  [settings]
+  (let [current-names (into #{} (comp (map (comp keyword key)) (filter @registered-settings)) settings)]
+    (remove (fn [[setting-name _]]
+              (contains? current-names (@settings-by-deprecated-name (name setting-name))))
+            settings)))
 
 ;; The actual watch that triggers this is added in [[metabase.settings.models.setting.cache/new-state]], because each app
 ;; DB has its own cache
@@ -372,9 +383,7 @@
   (try (resolve-setting setting-or-name)
        (catch clojure.lang.ExceptionInfo e
          (when-not (::unknown-setting-error (ex-data e))
-           (throw e))
-         (when-let [current-name (@settings-by-deprecated-name (name setting-or-name))]
-           (@registered-settings current-name)))))
+           (throw e)))))
 
 (defn- encrypts? [setting-or-name]
   (not= :no (:encryption (resolve-setting setting-or-name))))
@@ -609,7 +618,7 @@
               (let [dep-key (setting-name deprecated-name)
                     [old-warned _] (swap-vals! *deprecated-db-key-warned* conj dep-key)]
                 (when-not (contains? old-warned dep-key)
-                  (log/warnf "Deprecated setting key %s found in database; rename it to %s."
+                  (log/warnf "Deprecated setting key %s found in database; set %s to move its value to the new key."
                              dep-key (setting-name setting))))
               v))))))
 
@@ -1526,7 +1535,9 @@
   the primary source is not set. For example, `:deprecated-name :my-old-setting` means `MB_MY_OLD_SETTING` will be
   tried when `MB_MY_NEW_SETTING` is absent, and the `my-old-setting` database key will be tried when `my-new-setting`
   has no value. A deprecation warning is logged when a fallback value is found. The env-var fallback only applies
-  when `:can-read-from-env?` is true (the default). (Default: `nil`).
+  when `:can-read-from-env?` is true (the default). The previous name also resolves to this setting wherever a setting
+  is looked up by name, such as a `config.yml` file and the settings API; when both names are given together, the
+  current one wins. (Default: `nil`).
 
   ###### `:deprecated`
 
@@ -1623,7 +1634,7 @@
   ;; to revert any changes in the cache
   (try
     (t2/with-transaction [_conn]
-      (doseq [[k v] settings]
+      (doseq [[k v] (without-shadowed-deprecated-names settings)]
         (if (registered? k)
           (metabase.settings.models.setting/set! k v)
           (log/infof "Skipping unregistered setting: %s" (name k)))))
@@ -1676,17 +1687,19 @@
 
 (defn- user-facing-info
   [{:keys [default description], k :name, :as setting} & {:as options}]
-  (let [from-env? (set-via-env-var? setting)]
+  (let [[source-env-var] (env-var-source setting)
+        from-env?        (some? source-env-var)
+        env-name         (or source-env-var (env-var-name setting))]
     {:key            k
      :value          (try
                        (m/mapply user-facing-value setting options)
                        (catch Throwable e
                          (log/errorf "Error fetching value of Setting: %s" (ex-message e))))
      :is_env_setting from-env?
-     :env_name       (env-var-name setting)
+     :env_name       env-name
      :description    (str (description))
      :default        (if from-env?
-                       (tru "Using value of env var {0}" (str \$ (env-var-name setting)))
+                       (tru "Using value of env var {0}" (str \$ env-name))
                        default)}))
 
 (defn current-user-readable-visibilities

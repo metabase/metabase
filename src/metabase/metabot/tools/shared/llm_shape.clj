@@ -970,10 +970,12 @@
    human-readable name the LLM needs as the first slot of every portable FK in
    `construct_notebook_query`. A result in the audit database carries `sql_unavailable`, as in [[table->xml]].
 
+   The Library attribute preserves both boolean values and is omitted when membership is unknown.
+
    Metric results also identify the source to use with `[metric, {}, <portable_entity_id>]` in an aggregation.
    `base_table_fully_qualified_name` and `database_name` identify a table source; `source_card_portable_entity_id`
    identifies a card source. `source_unavailable` means that no usable source can be offered."
-  [{:keys [id type name description verified official curated can_write data_layer collection weak_match
+  [{:keys [id type name description verified official curated in_library can_write data_layer collection weak_match
            database_id database_name database_engine database_schema portable_entity_id
            base_table_portable_fk source_card_name source_card_portable_entity_id source_unavailable]}]
   (let [fqn (cond
@@ -1004,6 +1006,8 @@
       :search_official official
       :search_has_curated (some? curated)
       :search_curated curated
+      :search_has_in_library (some? in_library)
+      :search_in_library in_library
       :search_has_can_write (some? can_write)
       :search_can_write can_write
       :search_data_layer (some-> data_layer clojure.core/name)

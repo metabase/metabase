@@ -393,3 +393,12 @@
   [& body]
   `(mt/with-actions-test-data-and-actions-enabled
      (do-with-writable-connection! (fn [] ~@body))))
+
+(defn can-run-flags
+  [test-type user subject-id test-id]
+  (let [path (str "ee/" (name test-type) "-test")]
+    {:get  (:can_run (mt/user-http-request user :get 200 (str path "/" test-id)))
+     :list (:can_run (m/find-first #(= test-id (:id %))
+                                   (mt/user-http-request user :get 200 path
+                                                         (keyword (str (name test-type) "-id")) subject-id
+                                                         :include-archived true)))}))

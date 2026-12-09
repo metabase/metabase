@@ -1,6 +1,7 @@
 (ns metabase-enterprise.data-testing.run-api
   (:require
    [metabase-enterprise.data-testing.db :as data-testing.db]
+   [metabase-enterprise.data-testing.fixture :as data-testing.fixture]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.data-testing.test-type :as data-testing.test-type]
    [metabase.api.common :as api]
@@ -81,19 +82,27 @@
        (not (perms/sandboxed-user-for-db? database-id))
        (not (perms/impersonation-enforced-for-db? database-id))))
 
+(mu/defn- has-run-permissions? :- :boolean
+  "Whether the current user has the permissions that a run of `saved-test` needs: its `:can_query` holds, and they may
+  read test fixtures when an input of it names one. It does not depend on whether the subject is archived."
+  [saved-test :- ::data-testing.schema/saved-test]
+  (boolean (and (mi/can-query? (t2/hydrate saved-test :can_query))
+                (data-testing.fixture/readable-inputs? (:inputs saved-test)))))
+
 (mu/defn- can-read-result? :- :boolean
   "Whether the current user may read the stored result of `run`, a run of `saved-test`.
 
   The result can hold rows that no data permission limited. So it goes to an admin, and to the user who started the
-  run while they may still run the test and see every row of the Database the run recorded, its `:database_id`. A run
-  with no `:database_id` is admin-only."
+  run while they still have the permissions that a run of the test needs and see every row of the Database the run
+  recorded, its `:database_id`. Archiving the subject does not take the result away. A run with no `:database_id` is
+  admin-only."
   [run        :- ::data-testing.schema/stored-data-test-run
    saved-test :- ::data-testing.schema/saved-test]
   (boolean
    (or (mi/superuser?)
        (and (some? (:initiated_by run))
             (= (:initiated_by run) api/*current-user-id*)
-            (mi/can-query? (t2/hydrate saved-test :can_query))
+            (has-run-permissions? saved-test)
             (some-> (:database_id run) can-read-rows-of-database?)))))
 
 (api.macros/defendpoint :get "/:id" :- ::data-testing.schema/data-test-run.detail

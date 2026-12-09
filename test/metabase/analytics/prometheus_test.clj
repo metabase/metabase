@@ -7,6 +7,7 @@
    [iapetos.core :as prometheus-core]
    [iapetos.registry :as registry]
    [metabase.analytics.prometheus :as prometheus]
+   [metabase.analytics.prometheus.metrics :as metrics]
    [metabase.app-db.connection-pool-setup :as mdb.connection-pool-setup]
    [metabase.app-db.data-source :as mdb.data-source]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
@@ -142,7 +143,7 @@
   (testing "Registry includes c3p0 stats"
     (mt/with-prometheus-system! [port _]
       (let [[db-name values] (first (prometheus/connection-pool-info))
-            tag-name         (comp :label #'prometheus/label-translation)
+            tag-name         (comp :label metrics/c3p0-gauges)
             expected-lines   (set (for [[tag value] values]
                                     (format "%s{database=\"%s\",} %s"
                                             (tag-name tag) db-name (double value))))
