@@ -7,6 +7,17 @@ summary: Changes to the Metabase driver interface, listed by release.
 
 ## Metabase 0.66.0
 
+- New driver feature `:metadata/table-row-count-estimates`. A driver declares it when its `describe-database` gives
+  each table an `:estimated_row_count` from the database's catalog. For a driver that declares it, sync keeps a
+  table's stored estimate when the table comes without the key, as when the driver could not read the estimates in
+  that sync; an explicit nil clears the estimate. For any other driver, a table without the key clears it. Sync may
+  call `database-supports?` for this feature with a nil database. Postgres, MotherDuck, MySQL, SQL Server, Oracle,
+  ClickHouse and Snowflake declare it for themselves only (`(= driver :mysql)` and so on). MySQL, SQL Server, Oracle,
+  ClickHouse and Snowflake read the estimates only when the driver declares the feature, so a child of one of them
+  gets no estimates until it declares the feature. The new helpers
+  `metabase.driver.sql-jdbc.sync/with-row-count-estimates` and `metabase.driver.sql-jdbc.sync/row-count-estimates`
+  add the estimates of a catalog query to a driver's tables.
+
 - `metabase.driver/revoke-workspace-read-access!` `[driver database workspace schemas]` -- new multimethod, the
   inverse of `grant-workspace-read-access!`, called when input schemas are removed from a live workspace. A driver that
   supports `:workspace` and whose workspaces have input schemas must implement it; Postgres, Redshift, ClickHouse and
@@ -43,6 +54,18 @@ summary: Changes to the Metabase driver interface, listed by release.
   `metabase.driver.common.table-rows-sample/block-sample`, and support `:table-random-sample`. A driver with its own
   `apply-top-level-clause` for `:source-table` must call the new method itself. The Postgres and SQL Server drivers
   use it.
+
+- New multimethod `metabase.driver/table-statistics` and feature flag `:table-statistics`, false by default. A driver
+  that supports the flag gives what its database's catalog knows about a table and its fields, at a cost no higher
+  than `:max-cost` (`:metadata`, catalog reads only, or `:scan`, which may read the table's data): `{:row-count {:value
+  n :origin o}, :fields {field-id {:fingerprint <partial>, :values {:complete? b :declared? b :values [...]}, :origin
+  o, :parts {part o}}}}`, with only the parts it has. The schemas are `:metabase.driver/table-statistics.options` and
+  `:metabase.driver/table-statistics.result`, closed maps. The default returns `{}`. The statistics depend on the
+  engine's catalog, so declare the flag for the driver itself, as `(= driver :my-driver)`: a child driver that does not
+  declare it is not asked, and one that does may use the method it inherits. Sync calls the method once for each
+  table in the fingerprint step, with a time limit. When it throws, takes longer than the limit, or takes more than a
+  tenth of the limit, sync uses the sample alone for that database for the rest of the run; an Error or an interrupt
+  instead fails the fingerprints of that table, and the next sync tries them again.
 
 - `metabase.driver.sql-jdbc.sync/sample-json-row-honeysql` `[driver table-identifier json-field-identifiers
   pk-identifiers]` -- new multimethod that returns the query sync uses to sample rows of JSON columns, to find their

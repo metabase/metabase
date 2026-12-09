@@ -622,6 +622,17 @@
                        mt/rows
                        ffirst)))))))))
 
+(deftest action-update-with-id-in-body-test
+  (testing "an update whose body repeats the action's id, as the frontend sends it, moves the action"
+    (mt/with-actions-test-data-and-actions-enabled
+      (mt/with-model-cleanup [:model/Action]
+        (mt/with-temp [:model/Collection {coll-id :id}  {:namespace "data-actions"}
+                       :model/Collection {other-id :id} {:namespace "data-actions"}]
+          (let [{action-id :id} (mt/user-http-request :crowberto :post 200 "action" (model-less-query-action coll-id))]
+            (is (=? {:id action-id :collection_id other-id}
+                    (mt/user-http-request :crowberto :put 200 (str "action/" action-id)
+                                          {:id action-id :archived false :collection_id other-id})))))))))
+
 (deftest query-action-database-is-its-query-database-test
   (testing "a query action's database is always its query's: a database_id in a create or update body is dropped"
     (mt/with-actions-test-data-and-actions-enabled

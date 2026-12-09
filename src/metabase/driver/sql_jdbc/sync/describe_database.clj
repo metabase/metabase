@@ -339,3 +339,41 @@
                     exclusion-patterns] (when (some? schema-filter-prop)
                                           (driver.s/db-details->schema-filter-patterns (:name schema-filter-prop) database))]
                (reduce rf init (sql-jdbc.sync.interface/active-tables driver conn inclusion-patterns exclusion-patterns)))))))))})
+
+(def row-count-estimates-timeout-seconds
+  "The time limit, in seconds, of a driver's row count estimate query."
+  15)
+
+(mu/defn row-count-estimates :- [:map-of [:or :string [:sequential [:maybe :string]]] pos-int?]
+  "A map of `(row-key row)` to the count `(row-count row)` of each of `rows`, without the rows whose count is nil or 0.
+  An estimate of 0 counts as none, as on Postgres."
+  [row-key   :- ifn?
+   row-count :- ifn?
+   rows      :- [:sequential :map]]
+  (into {}
+        (keep (fn [row]
+                (let [n (row-count row)]
+                  (when (some-> n pos?)
+                    [(row-key row) (long n)]))))
+        rows))
+
+(mu/defn with-row-count-estimates
+  "`tables` with the `:estimated_row_count` of each table: its value under `(table-key table)` in the map that
+  `(read-estimates)` returns, or nil. When `driver` does not support `:metadata/table-row-count-estimates`, returns
+  `tables` unchanged without calling `read-estimates`. When the read fails, logs the failure with `where`, which names
+  the owner of the tables, such as `database sales`, and returns `tables` without the key, so that sync keeps the
+  stored estimates."
+  [driver         :- :keyword
+   where          :- [:maybe :string]
+   read-estimates :- ifn?
+   table-key      :- ifn?
+   tables         :- [:fn {:error/message "a collection or reducible of table maps"}
+                      #(or (coll? %) (instance? clojure.lang.IReduceInit %))]]
+  (if-let [estimates (when (driver/database-supports? driver :metadata/table-row-count-estimates nil)
+                       (try
+                         (read-estimates)
+                         (catch Exception e
+                           (log/warnf e "Could not read the row count estimates of the tables of %s" where)
+                           nil)))]
+    (eduction (map #(assoc % :estimated_row_count (get estimates (table-key %)))) tables)
+    tables))

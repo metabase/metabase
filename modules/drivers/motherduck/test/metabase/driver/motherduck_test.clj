@@ -785,6 +785,10 @@
                           (driver/describe-database :motherduck)
                           :tables))))))))
 
+(deftest ^:parallel table-row-count-estimates-feature-test
+  (testing "MotherDuck declares row count estimates, although its parent's declaration is for Postgres alone"
+    (is (true? (driver/database-supports? :motherduck :metadata/table-row-count-estimates nil)))))
+
 (def ^:private schema-filters
   (mt/dataset-definition
    "schema-filters"
