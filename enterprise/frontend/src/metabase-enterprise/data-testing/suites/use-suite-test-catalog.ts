@@ -16,6 +16,7 @@ export type SuiteCatalogTest = {
 }[DataTestType];
 
 export type SuiteTestCatalog = {
+  tests: SuiteCatalogTest[];
   getTest: (
     testType: string,
     testEntityId: string,
@@ -63,30 +64,36 @@ export function useSuiteTestCatalog(): SuiteTestCatalog {
   const isLoading = results.some((result) => result.isLoading);
   const error = results.find((result) => result.error != null)?.error;
 
+  const tests = useMemo(
+    (): SuiteCatalogTest[] => [
+      ...(transform.data ?? []),
+      ...(card.data ?? []),
+      ...(segment.data ?? []),
+      ...(action.data ?? []),
+      ...(measure.data ?? []),
+    ],
+    [transform.data, card.data, segment.data, action.data, measure.data],
+  );
+
   const byKey = useMemo(
     () =>
       new Map(
-        [
-          ...(transform.data ?? []),
-          ...(card.data ?? []),
-          ...(segment.data ?? []),
-          ...(action.data ?? []),
-          ...(measure.data ?? []),
-        ].map((catalogTest): [string, SuiteCatalogTest] => [
+        tests.map((catalogTest) => [
           getSuiteTestKey(catalogTest.testType, catalogTest.test.entity_id),
           catalogTest,
         ]),
       ),
-    [transform.data, card.data, segment.data, action.data, measure.data],
+    [tests],
   );
 
   return useMemo(
     () => ({
+      tests,
       getTest: (testType: string, testEntityId: string) =>
         byKey.get(getSuiteTestKey(testType, testEntityId)),
       isLoading,
       error,
     }),
-    [byKey, isLoading, error],
+    [tests, byKey, isLoading, error],
   );
 }

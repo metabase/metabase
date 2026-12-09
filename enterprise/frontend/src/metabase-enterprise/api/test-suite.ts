@@ -1,4 +1,5 @@
 import type {
+  CreateTestSuiteRequest,
   GetTestSuiteRunRequest,
   ListTestSuiteRunsRequest,
   ListTestSuiteRunsResponse,
@@ -6,6 +7,7 @@ import type {
   TestSuite,
   TestSuiteId,
   TestSuiteRun,
+  UpdateTestSuiteRequest,
 } from "metabase-types/api";
 
 import { EnterpriseApi } from "./api";
@@ -32,6 +34,35 @@ export const testSuiteApi = EnterpriseApi.injectEndpoints({
         url: `/api/ee/test-suite/${id}`,
       }),
       providesTags: (suite) => (suite ? provideTestSuiteTags(suite) : []),
+    }),
+    createTestSuite: builder.mutation<TestSuite, CreateTestSuiteRequest>({
+      query: (body) => ({
+        method: "POST",
+        url: "/api/ee/test-suite",
+        body,
+      }),
+      invalidatesTags: () => [listTag("test-suite")],
+    }),
+    updateTestSuite: builder.mutation<TestSuite, UpdateTestSuiteRequest>({
+      query: ({ id, ...body }) => ({
+        method: "PUT",
+        url: `/api/ee/test-suite/${id}`,
+        body,
+      }),
+      invalidatesTags: (_, _error, { id }) => [
+        listTag("test-suite"),
+        idTag("test-suite", id),
+      ],
+    }),
+    deleteTestSuite: builder.mutation<void, TestSuiteId>({
+      query: (id) => ({
+        method: "DELETE",
+        url: `/api/ee/test-suite/${id}`,
+      }),
+      invalidatesTags: (_, _error, id) => [
+        listTag("test-suite"),
+        idTag("test-suite", id),
+      ],
     }),
     runTestSuite: builder.mutation<RunTestSuiteResponse, TestSuiteId>({
       query: (id) => ({
@@ -74,6 +105,9 @@ export const testSuiteApi = EnterpriseApi.injectEndpoints({
 export const {
   useListTestSuitesQuery,
   useGetTestSuiteQuery,
+  useCreateTestSuiteMutation,
+  useUpdateTestSuiteMutation,
+  useDeleteTestSuiteMutation,
   useRunTestSuiteMutation,
   useListTestSuiteRunsQuery,
   useGetTestSuiteRunQuery,

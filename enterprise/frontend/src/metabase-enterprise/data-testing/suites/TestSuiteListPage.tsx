@@ -26,6 +26,7 @@ import { SearchableTable } from "../components/SearchableTable";
 import { MB_CLI_NAME } from "../constants";
 import { formatDataTestRunStatus } from "../utils";
 
+import { NewSuiteButton } from "./SuiteEditActions";
 import { isRunInProgress } from "./utils";
 
 export function TestSuiteListPage() {
@@ -48,6 +49,7 @@ export function TestSuiteListPage() {
       <PaneHeader
         title={<PanelHeaderTitle>{t`Test suites`}</PanelHeaderTitle>}
         icon="test_tube"
+        actions={<NewSuiteButton />}
         breadcrumbs={
           <DataStudioBreadcrumbs>{t`Test suites`}</DataStudioBreadcrumbs>
         }

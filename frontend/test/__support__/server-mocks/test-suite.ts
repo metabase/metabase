@@ -1,10 +1,12 @@
 import fetchMock from "fetch-mock";
 
 import type {
+  CreateTestSuiteRequest,
   RunTestSuiteResponse,
   TestSuite,
   TestSuiteId,
   TestSuiteRun,
+  UpdateTestSuiteRequest,
 } from "metabase-types/api";
 import { createMockListTestSuiteRunsResponse } from "metabase-types/api/mocks";
 
@@ -46,4 +48,43 @@ export function setupRunTestSuiteEndpointError(
   body: unknown,
 ) {
   fetchMock.post(`path:/api/ee/test-suite/${suiteId}/run`, { status, body });
+}
+
+export function setupCreateTestSuiteEndpoint(
+  suite: TestSuite,
+  body?: CreateTestSuiteRequest,
+) {
+  fetchMock.post("path:/api/ee/test-suite", suite, {
+    body,
+    matchPartialBody: body != null,
+  });
+}
+
+export function setupCreateTestSuiteEndpointError(
+  status: number,
+  body: unknown,
+) {
+  fetchMock.post("path:/api/ee/test-suite", { status, body });
+}
+
+export function setupUpdateTestSuiteEndpoint(
+  suite: TestSuite,
+  body?: Omit<UpdateTestSuiteRequest, "id">,
+) {
+  fetchMock.put(`path:/api/ee/test-suite/${suite.id}`, suite, {
+    body,
+    matchPartialBody: body != null,
+  });
+}
+
+export function setupDeleteTestSuiteEndpoint(suiteId: TestSuiteId) {
+  fetchMock.delete(`path:/api/ee/test-suite/${suiteId}`, { status: 204 });
+}
+
+export function setupDeleteTestSuiteEndpointError(
+  suiteId: TestSuiteId,
+  status: number,
+  body: unknown,
+) {
+  fetchMock.delete(`path:/api/ee/test-suite/${suiteId}`, { status, body });
 }

@@ -26,6 +26,23 @@ export function getTestTypeLabel(testType: string): string {
     : t`Test`;
 }
 
+export function getTestTypePluralLabel(testType: string): string {
+  switch (testType) {
+    case "transform":
+      return t`Transform tests`;
+    case "card":
+      return t`Metric tests`;
+    case "segment":
+      return t`Segment tests`;
+    case "action":
+      return t`Action tests`;
+    case "measure":
+      return t`Measure tests`;
+    default:
+      return t`Tests`;
+  }
+}
+
 export function getUnavailableTestName(
   status: TestSuiteMemberStatus | undefined,
 ) {
@@ -78,14 +95,17 @@ export function formatPassedCount(
   return t`${passedCount} of ${members.length}`;
 }
 
+function findServerErrorMessage(error: unknown) {
+  return isObject(error) && isObject(error.data)
+    ? findErrorMessage(error.data)
+    : undefined;
+}
+
 export function getSuiteRunErrorMessage(error: unknown) {
   if (isNetworkError(error)) {
     return t`The suite run failed because the server couldn't be reached. Check that the server is running, and look at the suite's runs before you try again.`;
   }
-  const serverMessage =
-    isObject(error) && isObject(error.data)
-      ? findErrorMessage(error.data)
-      : undefined;
+  const serverMessage = findServerErrorMessage(error);
   if (serverMessage !== undefined) {
     return t`The suite run failed: ${serverMessage}`;
   }
@@ -93,4 +113,18 @@ export function getSuiteRunErrorMessage(error: unknown) {
   return status !== undefined
     ? t`The suite run failed with a server error (${status}). Check the suite's runs before you try again.`
     : t`The suite run failed. Check the suite's runs before you try again.`;
+}
+
+export function getSuiteSaveErrorMessage(error: unknown) {
+  const serverMessage = findServerErrorMessage(error);
+  return serverMessage != null
+    ? t`The suite wasn't saved: ${serverMessage}`
+    : t`The suite wasn't saved. Try again.`;
+}
+
+export function getSuiteDeleteErrorMessage(error: unknown) {
+  const serverMessage = findServerErrorMessage(error);
+  return serverMessage != null
+    ? t`The suite wasn't deleted: ${serverMessage}`
+    : t`The suite wasn't deleted. Try again.`;
 }
