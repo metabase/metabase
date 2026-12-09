@@ -2,11 +2,15 @@ import { t } from "ttag";
 
 import { useToast } from "metabase/common/hooks";
 import { useUpdateMetabotMutation } from "metabase/metabot";
-import type { MetabotVerifiedContentConfigurationPaneProps } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { getIsRemoteSyncEnabled } from "metabase/settings";
 import { SettingHeader } from "metabase/settings-components";
 import { Stack, Switch } from "metabase/ui";
+import type { MetabotInfo } from "metabase-types/api";
+
+type MetabotVerifiedContentConfigurationPaneProps = {
+  metabot: MetabotInfo;
+};
 
 export function MetabotVerifiedContentConfigurationPane({
   metabot,
