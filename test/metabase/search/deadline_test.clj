@@ -11,11 +11,10 @@
 
 (set! *warn-on-reflection* true)
 
-(defonce ^:private test-app-db-id (atom 0))
-
 (defn- identity-key []
-  ;; Production application-db IDs are positive; keep synthetic runs in a disjoint numeric range.
-  {:app-db-id (swap! test-app-db-id dec), :engine "appdb"})
+  ;; Production application-db IDs are positive; keep synthetic runs in a disjoint numeric range. A random ID keeps
+  ;; parallel tests apart without shared state.
+  {:app-db-id (- (inc (rand-int Integer/MAX_VALUE))), :engine "appdb"})
 
 (deftest ^:parallel synchronous-run-and-disabled-deadline-test
   (mt/with-dynamic-fn-redefs [search.settings/search-reindex-timeout-minutes (constantly 0)]
