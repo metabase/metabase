@@ -1,6 +1,6 @@
 (ns metabase-enterprise.remote-sync.protocol.git
-  "The repository of a git remote, cloned bare into a temporary directory, with JGit, at the `git-sync-url` and with the
-  `git-sync-token` of the remote sync settings."
+  "The repository of the git remote at the `git-sync-url` of the remote sync settings, reached with their
+  `git-sync-token`, and cloned bare into a temporary directory with JGit."
   (:require
    [buddy.core.codecs :as codecs]
    [buddy.core.hash :as buddy-hash]
@@ -326,7 +326,7 @@
     true))
 
 (defn repository
-  "The repository of the remote at the saved `git-sync-url`, reached with the saved `git-sync-token`. It reaches the
-  remote at the first call that needs it, not when it is created. The caller must close it."
+  "The repository of the remote at the saved `git-sync-url`, reached with the saved `git-sync-token`. Creating the
+  repository reaches nothing; the first call that needs the remote reaches it. The caller must close the repository."
   ^java.io.Closeable []
   (->GitRepository (delay (open (saved-settings)))))

@@ -17,8 +17,8 @@
 (set! *warn-on-reflection* true)
 
 (defmacro with-repository-settings
-  "Runs `body` with the `:remote-sync` feature, `git-sync-url` set to `url` and no `git-sync-token`: the settings the
-  repository of `git/repository` reads."
+  "Runs `body` with the `:remote-sync` feature, `git-sync-url` set to `url` and no `git-sync-token`, so that
+  [[git/repository]] reaches `url`; `git-sync-branch` keeps its value."
   [[url] & body]
   `(mt/with-additional-premium-features #{:remote-sync}
      (mt/with-temporary-setting-values [~'git-sync-url   ~url

@@ -1,8 +1,10 @@
 (ns metabase-enterprise.remote-sync.protocol
-  "The git repository remote sync reads trees of files from, each named by its version, and writes new ones to.")
+  "The repository remote sync reads trees of files from, each named by its version, and, when it is [[writable?]],
+  writes new ones to.")
 
 (defprotocol Repository
-  "A git repository with a remote it fetches from and pushes to."
+  "A repository of trees of files: a git repository with a remote it fetches from and pushes to, or a folder on the
+  server that it only reads."
   (has-version? [repo version]
     "Whether the tree of `version` is known, which it no longer is once a force push dropped it.")
   (file-ids [repo version]
@@ -15,7 +17,8 @@
   (branches [repo]
     "The sorted names of the branches of the remote.")
   (default-branch [repo] [repo settings]
-    "The name of the default branch of the remote of the saved settings, or of `settings`, settings not saved yet.")
+    "The name of the default branch of the remote of the saved settings, or of `settings`, settings not saved yet; nil
+    for a repository without branches.")
   (version [repo branch]
     "The version at the tip of `branch` as last fetched, or nil when there is no such branch.")
   (commit! [repo branch parent changes message]
@@ -24,10 +27,9 @@
   (create-branch! [repo branch version]
     "Creates `branch` at `version` and pushes it.")
   (check-connection [repo] [repo settings]
-    "Throws unless the remote of the saved settings, or of `settings`, settings not saved yet, can be reached and, when
-    their `:git-sync-branch` isn't blank, has that branch to sync.")
+    "Throws unless the remote of the saved settings, or of `settings`, settings not saved yet, can be reached and, in a
+    repository that keeps branches, has their `:git-sync-branch` when it isn't blank.")
   (writable? [repo]
     "Whether [[commit!]] and [[create-branch!]] can write to the repository.")
   (keeps-history? [repo]
-    "Whether the repository keeps the trees of earlier versions, which the changes since the last sync are found
-    against; without them, a pull overwrites the changes of the app DB, and none are reported."))
+    "Whether the repository keeps the trees of earlier versions."))

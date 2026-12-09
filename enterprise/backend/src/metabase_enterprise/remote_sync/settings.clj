@@ -44,8 +44,8 @@
   :audit :never)
 
 (defn repository
-  "The repository that [[git-sync-mode]] names, of the saved remote sync settings. It reaches nothing when it is
-  created. The caller must close it."
+  "The repository of the saved remote sync settings, of the kind that [[git-sync-mode]] names. Creating it reaches no
+  remote and no folder. The caller must close it."
   ^java.io.Closeable []
   (case (git-sync-mode)
     :git    (git/repository)
@@ -195,8 +195,9 @@
       (:git-sync-token settings))))
 
 (defn check-repository
-  "Throws unless the repository can be reached with `settings`, settings not saved yet, and has their
-  `:git-sync-branch` when they give one; the URL and the token are the saved ones where `settings` leave them out."
+  "Throws unless the repository can be reached with `settings`, settings not saved yet, and, in the `git` mode, has
+  their `:git-sync-branch` when they give one; the URL and the token are the saved ones where `settings` leave them
+  out."
   [settings]
   (let [url (or (:git-sync-url settings) (setting/get :git-sync-url))]
     (when (str/blank? url)

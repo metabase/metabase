@@ -54,8 +54,8 @@
   (api/check-400 task (tru "A sync is already running. Try again when it finishes.")))
 
 (defn- compare-local-documents
-  "Calls `f` with `repo`, the documents of the tree of the last sync, none when `repo` lacks its version, and the
-  documents of the synced content of the app DB, returning what it returns."
+  "Calls `f` with three arguments: `repo`, the documents of the tree of the last sync (none when `repo` lacks the
+  version of the last sync), and the documents of the synced content of the app DB. Returns what `f` returns."
   [repo f]
   (let [base-version (tasks/base-version)
         known?       #(protocol/has-version? repo base-version)]
@@ -75,7 +75,7 @@
 
 (defn- local-changes
   "The changes to the synced content of the app DB since the last sync, all of it when the repository lacks the version
-  of the last sync; none when it keeps no history."
+  of the last sync; none when the repository keeps no history."
   []
   (with-open [repo (remote-sync.settings/repository)]
     (if (protocol/keeps-history? repo)
@@ -148,8 +148,8 @@
 
 (api.macros/defendpoint :post "/import" :- ::remote-sync.schema/import-response
   "Pull the synced content of the branch the request syncs into the worktree the request works in or the main app,
-  discarding its local changes when the repository keeps no history; otherwise keeping them when `merge`, discarding
-  them when `force`, and refusing when it has some."
+  discarding its local changes in the `folder` mode; otherwise keeping them when `merge`, discarding them when `force`,
+  and refusing when it has some."
   [_route
    _query
    {:keys [force merge]}
@@ -175,15 +175,15 @@
       {:status :success :task_id (:id task)})))
 
 (api.macros/defendpoint :get "/is-dirty" :- ::remote-sync.schema/is-dirty-response
-  "Whether the synced content of this instance changed since the last sync; always false when the repository keeps no
-  history, as a folder doesn't."
+  "Whether the synced content of this instance changed since the last sync; always false in the `folder` mode, whose
+  folder keeps no history."
   []
   (api/check-superuser)
   {:is_dirty (and (remote-sync.settings/git-sync-enabled) (dirty?))})
 
 (api.macros/defendpoint :get "/dirty" :- ::remote-sync.schema/dirty-response
-  "The synced content of this instance that changed since the last sync; none when the repository keeps no history, as
-  a folder doesn't."
+  "The synced content of this instance that changed since the last sync; none in the `folder` mode, whose folder keeps
+  no history."
   []
   (api/check-superuser)
   {:dirty (if (remote-sync.settings/git-sync-enabled)

@@ -213,7 +213,8 @@
     false))
 
 (defn repository
-  "The repository of the folder at the file URL in the saved `git-sync-url`. It finds the folder at each call that reads
-  it, not when it is created, and that call throws when there is no folder. The caller must close it."
+  "The repository of the folder at the file URL in the saved `git-sync-url`. Creating the repository reads nothing;
+  each call that reads the folder finds it then, and throws when there is no folder. The caller must close the
+  repository."
   ^java.io.Closeable []
   (->FolderRepository))
