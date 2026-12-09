@@ -26,7 +26,12 @@ export * from "./remote-sync";
 export * from "./replacement";
 export * from "./saml";
 export * from "./scim";
-export * from "./measure-test";
+export {
+  measureTestApi,
+  useGetMeasureTestQuery,
+  useListMeasureTestsQuery,
+  useRunMeasureTestMutation,
+} from "./measure-test";
 export * from "./segment-test";
 export * from "./session-management";
 export * from "./support-access-grants";
