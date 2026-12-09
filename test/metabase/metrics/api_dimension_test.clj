@@ -222,21 +222,21 @@
 ;;; |                                       Dimension CRUD Endpoints                                                 |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
-(defmacro ^:private with-seeded-metric
+(defmacro ^:private with-blank-list-metric
   "Binds a metric on VENUES that stores no dimensions, as a metric no user has edited the dimensions of: the endpoints
   work on its default ones, and the first edit stores the whole list."
-  [[binding] & body]
+  [[metric-binding] & body]
   `(mt/with-temp [:model/Card metric# {:name          "CRUD Metric"
                                        :type          :metric
                                        :database_id   (mt/id)
                                        :table_id      (mt/id :venues)
                                        :dataset_query (metric-query)}]
-     (let [~binding metric#]
+     (let [~metric-binding metric#]
        ~@body)))
 
 (deftest list-dimensions-test
   (testing "GET /api/metric/:id/dimension lists the curated (self-table) dimensions"
-    (with-seeded-metric [metric]
+    (with-blank-list-metric [metric]
       (let [resp (mt/user-http-request :crowberto :get 200 (str "metric/" (:id metric) "/dimension"))]
         (is (seq (:added resp)) "should list seeded self-table dimensions")
         (is (= [] (:addable resp)) "addable is empty unless requested")
@@ -244,7 +244,7 @@
 
 (deftest list-dimensions-with-addable-test
   (testing "GET /api/metric/:id/dimension?with-addable=true returns joinable columns to add"
-    (with-seeded-metric [metric]
+    (with-blank-list-metric [metric]
       (let [resp (mt/user-http-request :crowberto :get 200
                                        (str "metric/" (:id metric) "/dimension") :with-addable true)]
         (is (seq (:addable resp)) "FK-joinable (categories) columns should be addable")
@@ -253,7 +253,7 @@
 
 (deftest list-dimensions-search-test
   (testing "GET /api/metric/:id/dimension?query=… filters added dimensions by name"
-    (with-seeded-metric [metric]
+    (with-blank-list-metric [metric]
       (let [names (->> (mt/user-http-request :crowberto :get 200
                                              (str "metric/" (:id metric) "/dimension") :query "Price")
                        :added (map :display_name) set)]
@@ -262,7 +262,7 @@
 
 (deftest list-dimensions-excludes-orphaned-dimensions-test
   (testing "GET /api/metric/:id/dimension synchronizes and optionally includes orphaned dimensions"
-    (with-seeded-metric [metric]
+    (with-blank-list-metric [metric]
       (let [{:keys [dimensions dimension_mappings]} (metrics.tu/metric-with-dimensions (:id metric))
             orphan-id (:id (first dimensions))
             mappings  (mapv #(if (= orphan-id (:dimension-id %))
@@ -281,7 +281,7 @@
 
 (deftest remove-dimensions-test
   (testing "POST /api/metric/:id/dimension/remove removes dimensions by id and persists"
-    (with-seeded-metric [metric]
+    (with-blank-list-metric [metric]
       (let [price-id (get-dimension-id (metrics.tu/metric-with-dimensions (:id metric)) "PRICE")
             resp     (mt/user-http-request :crowberto :post 200
                                            (str "metric/" (:id metric) "/dimension/remove")
@@ -293,7 +293,7 @@
 
 (deftest remove-default-dimension-test
   (testing "removing the default dimension leaves the metric without a default"
-    (with-seeded-metric [metric]
+    (with-blank-list-metric [metric]
       (let [dimension-id (:id (first (:dimensions (metrics.tu/metric-with-dimensions (:id metric)))))]
         (mt/user-http-request :crowberto :post 200
                               (str "metric/" (:id metric) "/dimension/set-default")
@@ -306,7 +306,7 @@
 
 (deftest remove-all-dimensions-test
   (testing "removing all dimensions leaves the metric without a default"
-    (with-seeded-metric [metric]
+    (with-blank-list-metric [metric]
       (let [dimension-ids (mapv :id (:dimensions (metrics.tu/metric-with-dimensions (:id metric))))
             resp          (mt/user-http-request :crowberto :post 200
                                                 (str "metric/" (:id metric) "/dimension/remove")
@@ -316,7 +316,7 @@
 
 (deftest add-dimensions-test
   (testing "POST /api/metric/:id/dimension/add adds a full dimension object and preserves the default"
-    (with-seeded-metric [metric]
+    (with-blank-list-metric [metric]
       (let [default-id (:id (first (:dimensions (metrics.tu/metric-with-dimensions (:id metric)))))
             addable    (-> (mt/user-http-request :crowberto :get 200
                                                  (str "metric/" (:id metric) "/dimension") :with-addable true)
@@ -405,7 +405,7 @@
 
 (deftest add-dimension-validation-test
   (testing "POST /api/metric/:id/dimension/add validates names and descriptions"
-    (with-seeded-metric [metric]
+    (with-blank-list-metric [metric]
       (let [path    (str "metric/" (:id metric) "/dimension/add")
             addable (-> (mt/user-http-request :crowberto :get 200
                                               (str "metric/" (:id metric) "/dimension") :with-addable true)
@@ -460,7 +460,7 @@
 
 (deftest update-dimension-display-name-test
   (testing "POST /api/metric/:id/dimension/:id updates display_name"
-    (with-seeded-metric [metric]
+    (with-blank-list-metric [metric]
       (let [price-id (get-dimension-id (metrics.tu/metric-with-dimensions (:id metric)) "PRICE")
             resp     (mt/user-http-request :crowberto :post 200
                                            (str "metric/" (:id metric) "/dimension/" price-id)
@@ -500,7 +500,7 @@
 
 (deftest update-dimension-default-temporal-unit-validation-test
   (testing "default_temporal_unit must be visible and compatible with the dimension type"
-    (with-seeded-metric [metric]
+    (with-blank-list-metric [metric]
       (let [price-id (get-dimension-id (metrics.tu/metric-with-dimensions (:id metric)) "PRICE")
             path     (str "metric/" (:id metric) "/dimension/" price-id)]
         (mt/user-http-request :crowberto :post 400 path {:default_temporal_unit "week"})))
@@ -526,7 +526,7 @@
 
 (deftest update-dimension-validation-test
   (testing "POST /api/metric/:id/dimension/:id validates names and descriptions"
-    (with-seeded-metric [metric]
+    (with-blank-list-metric [metric]
       (let [price-id (get-dimension-id (metrics.tu/metric-with-dimensions (:id metric)) "PRICE")
             path     (str "metric/" (:id metric) "/dimension/" price-id)]
         (doseq [display-name [nil "" " "]]
@@ -538,7 +538,7 @@
 
 (deftest update-dimension-source-type-mismatch-test
   (testing "POST /api/metric/:id/dimension/:id rejects a source column of a different type"
-    (with-seeded-metric [metric]
+    (with-blank-list-metric [metric]
       (let [name-id (get-dimension-id (metrics.tu/metric-with-dimensions (:id metric)) "NAME")
             resp    (mt/user-http-request :crowberto :post 400
                                           (str "metric/" (:id metric) "/dimension/" name-id)
@@ -562,14 +562,14 @@
 
 (deftest no-default-dimension-picked-on-seed-test
   (testing "a freshly seeded metric has a curated dimension list and no default dimension"
-    (with-seeded-metric [metric]
+    (with-blank-list-metric [metric]
       (let [added (:added (mt/user-http-request :crowberto :get 200 (str "metric/" (:id metric) "/dimension")))]
         (is (seq added))
         (is (empty? (filter :default added)))))))
 
 (deftest set-default-dimension-test
   (testing "POST /api/metric/:id/dimension/set-default keeps exactly one dimension as the default"
-    (with-seeded-metric [metric]
+    (with-blank-list-metric [metric]
       (let [added    (:added (mt/user-http-request :crowberto :get 200 (str "metric/" (:id metric) "/dimension")))
             a        (:id (first added))
             b        (:id (second added))
@@ -592,7 +592,7 @@
 
 (deftest unset-default-dimension-test
   (testing "set-default with a null dimension_id clears the default"
-    (with-seeded-metric [metric]
+    (with-blank-list-metric [metric]
       (let [added        (:added (mt/user-http-request :crowberto :get 200 (str "metric/" (:id metric) "/dimension")))
             dimension-id (:id (first added))
             path         (str "metric/" (:id metric) "/dimension/set-default")]
@@ -609,14 +609,14 @@
 
 (deftest set-default-dimension-not-found-test
   (testing "set-default returns 404 for an unknown dimension"
-    (with-seeded-metric [metric]
+    (with-blank-list-metric [metric]
       (is (mt/user-http-request :crowberto :post 404
                                 (str "metric/" (:id metric) "/dimension/set-default")
                                 {:dimension_id fake-dimension-id})))))
 
 (deftest reorder-dimensions-test
   (testing "POST /api/metric/:id/dimension/reorder persists the given order"
-    (with-seeded-metric [metric]
+    (with-blank-list-metric [metric]
       (let [ids       (->> (mt/user-http-request :crowberto :get 200 (str "metric/" (:id metric) "/dimension"))
                            :added (mapv :id))
             new-order (vec (reverse ids))
@@ -632,10 +632,26 @@
 
 (deftest first-edit-stores-the-whole-dimension-list-test
   (testing "a metric stores no dimensions until a user edits them, and the first edit stores the whole list"
-    (let [post! (fn [metric-id path body]
-                  (mt/user-http-request :crowberto :post 200 (str "metric/" metric-id "/dimension/" path) body))]
+    (let [post!    (fn [metric-id path body]
+                     (mt/user-http-request :crowberto :post 200 (str "metric/" metric-id "/dimension/" path) body))
+          added-id (str (random-uuid))]
       (doseq [[edit {:keys [request! expected]}]
-              {"reorder"     {:request! (fn [metric-id ids] (post! metric-id "reorder" {:dimension_ids (vec (reverse ids))}))
+              {"add"         {:request! (fn [metric-id _ids]
+                                          (let [addable (-> (mt/user-http-request
+                                                             :crowberto :get 200
+                                                             (str "metric/" metric-id "/dimension")
+                                                             :with-addable true)
+                                                            :addable first :dimensions first)]
+                                            (post! metric-id "add" {:dimensions [(assoc addable :id added-id)]})))
+                              :expected (fn [ids] (conj ids added-id))}
+               "change the source column"
+               {:request! (fn [metric-id _ids]
+                            (let [price-id (get-dimension-id (metrics.tu/metric-with-dimensions metric-id) "PRICE")]
+                              (post! metric-id price-id {:source {:type     "field"
+                                                                  :field-id (mt/id :venues :category_id)}})))
+                :expected identity}
+               "reorder"     {:request! (fn [metric-id ids]
+                                          (post! metric-id "reorder" {:dimension_ids (vec (reverse ids))}))
                               :expected (fn [ids] (vec (reverse ids)))}
                "rename"      {:request! (fn [metric-id ids] (post! metric-id (first ids) {:display_name "Renamed"}))
                               :expected identity}
@@ -646,7 +662,7 @@
                "remove"      {:request! (fn [metric-id ids] (post! metric-id "remove" {:dimension_ids [(first ids)]}))
                               :expected (fn [ids] (vec (rest ids)))}}]
         (testing edit
-          (with-seeded-metric [metric]
+          (with-blank-list-metric [metric]
             (let [ids (mapv :id (:dimensions (metrics.tu/metric-with-dimensions (:id metric))))]
               (is (>= (count ids) 2))
               (is (= {:dimensions nil, :dimension_mappings nil}
@@ -679,13 +695,14 @@
                                                                  :with-addable true)
                                                                 :addable first :dimensions first)]
                                                 (post! metric-id "add"
-                                                       {:dimensions [(assoc addable
-                                                                            :id (str (random-uuid))
-                                                                            :mapping_target
-                                                                            (lib-metric/field-ref->key
-                                                                             (:target (first dimension_mappings))))]})))}]
+                                                       {:dimensions
+                                                        [(assoc addable
+                                                                :id (str (random-uuid))
+                                                                :mapping_target
+                                                                (lib-metric/field-ref->key
+                                                                 (:target (first dimension_mappings))))]})))}]
         (testing edit
-          (with-seeded-metric [metric]
+          (with-blank-list-metric [metric]
             (let [ids (mapv :id (:dimensions (metrics.tu/metric-with-dimensions (:id metric))))]
               (request! (:id metric) ids)
               (is (= {:dimensions nil, :dimension_mappings nil}
@@ -693,7 +710,7 @@
 
 (deftest reorder-dimensions-partial-list-test
   (testing "dimensions missing from the posted order keep their relative order after the listed ones"
-    (with-seeded-metric [metric]
+    (with-blank-list-metric [metric]
       (let [ids            (->> (mt/user-http-request :crowberto :get 200 (str "metric/" (:id metric) "/dimension"))
                                 :added (mapv :id))
             [listed unlisted] [(vec (reverse (take 2 ids))) (dropv 2 ids)]
@@ -719,7 +736,7 @@
 
 (deftest update-dimension-preserves-other-mappings-test
   (testing "updating one dimension leaves every dimension mapping intact"
-    (with-seeded-metric [metric]
+    (with-blank-list-metric [metric]
       (let [before   (:dimension_mappings (metrics.tu/metric-with-dimensions (:id metric)))
             price-id (get-dimension-id (metrics.tu/metric-with-dimensions (:id metric)) "PRICE")]
         (mt/user-http-request :crowberto :post 200
@@ -833,18 +850,6 @@
 ;;; |            Curated dimensions: modernizing a pre-curation metric that ALREADY has dimensions                     |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
-(defn- legacy-dimension-set
-  "The `{:dimensions ... :dimension-mappings ...}` a metric on `query` would have had at `card_schema` 23:
-   every column the query can reach, those reachable through a foreign key included, *without* the table-prefixed
-   `:display-name`s that schema 24 introduced. `owner-key` seeds the dimension ids; pass the metric's `:entity_id`,
-   as [[lib-metric/default-dimensions]] does."
-  [owner-key query]
-  (let [computed-pairs (lib-metric/compute-dimension-pairs (lib-metric/metadata-provider) owner-key query)
-        {:keys [dimensions dimension-mappings]}
-        (lib-metric/reconcile-dimensions-and-mappings computed-pairs nil nil)]
-    {:dimensions         (lib-metric/extract-persisted-dimensions dimensions)
-     :dimension-mappings dimension-mappings}))
-
 (defn- legacy-curated-metric!
   "Insert a metric on ORDERS whose row looks like a metric that was curated *before* schema 24: previous
    release's `card_schema` and a persisted dimension set using the old un-prefixed `:display-name`s.
@@ -859,7 +864,7 @@
                                        :database_id   (mt/id)
                                        :table_id      (mt/id :orders)
                                        :dataset_query orders-q}]
-      (let [{:keys [dimensions dimension-mappings]} (legacy-dimension-set (:entity_id metric) orders-q)]
+      (let [{:keys [dimensions dimension-mappings]} (metrics.tu/every-reachable-dimension-list (:entity_id metric) orders-q)]
         ;; Raw UPDATE so nothing bumps the schema back up or re-modernizes on the way in.
         (t2/query-one {:update (t2/table-name :model/Card)
                        :set    {:card_schema        23

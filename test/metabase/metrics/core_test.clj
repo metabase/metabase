@@ -111,7 +111,9 @@
                                            :dataset_query (orders-metric-query)}]
       (make-old-metric! (:id old-metric))
       (let [group-types (fn [card-id]
-                          (into #{} (map (comp :type :group)) (:dimensions (metrics.tu/metric-with-dimensions card-id))))
+                          (into #{}
+                                (map (comp :type :group))
+                                (:dimensions (metrics.tu/metric-with-dimensions card-id))))
             targets     (fn [card-id]
                           (into #{}
                                 (map #(nth (:target %) 2))
@@ -202,8 +204,9 @@
       (doseq [{:keys [id]} [new-metric old-metric]]
         (let [extract #(first (serialization/export-batch :model/Card [(t2/select-one :model/Card :id id)]))
               before  (extract)]
-          (is (not (contains? before :dimensions)))
-          (is (not (contains? before :dimension_mappings)))
+          (is (=? {:dimensions         (symbol "nil #_\"key is not present.\"")
+                   :dimension_mappings (symbol "nil #_\"key is not present.\"")}
+                  before))
           (metrics/sync-dimensions! :metadata/metric [id])
           (metrics/compute-dimensions :metadata/metric id)
           (is (= before (extract))
@@ -361,6 +364,26 @@
               "A dimension with a missing column should be orphaned")
           (is (some? (:status-message reloaded))
               "Orphaned dimension should carry a status message"))))))
+
+(deftest compute-dimensions-refreshes-status-of-stored-list-test
+  (testing "compute-dimensions reports a stored dimension whose column the query cannot reach as orphaned, and stores
+            nothing"
+    (mt/with-temp [:model/Card metric {:name          "Test Metric"
+                                       :type          :metric
+                                       :database_id   (mt/id)
+                                       :table_id      (mt/id :venues)
+                                       :dataset_query (metric-query)}]
+      (let [{:keys [dimensions dimension_mappings]} (metrics.tu/store-default-dimensions! (:id metric))
+            dim            (first dimensions)
+            mapping        (m/find-first #(= (:id dim) (:dimension-id %)) dimension_mappings)
+            ;; users.name is not reachable from venues.
+            orphan-mapping (assoc-in mapping [:target 2] (mt/id :users :name))]
+        (t2/update! :model/Card :id (:id metric) {:dimensions [dim] :dimension_mappings [orphan-mapping]})
+        (is (=? {:dimensions [{:id (:id dim) :status :status/orphaned}]}
+                (metrics/compute-dimensions :metadata/metric (:id metric))))
+        (testing "the stored status is unchanged"
+          (is (=? [{:id (:id dim) :status (:status dim)}]
+                  (t2/select-one-fn :dimensions :model/Card :id (:id metric)))))))))
 
 (deftest with-dimensions-test
   (mt/with-temp [:model/Card stored {:name          "Stored"
@@ -661,10 +684,13 @@
               dimensions mappings
               (legacy [:field (mt/id :products :category) {:source-field (mt/id :orders :product_id)}])))))))
 
-(deftest modernize-pre-curation-dimensions-test
+(deftest ^:parallel modernize-pre-curation-dimensions-test
   (is (= [{:id "1", :display-name "Total", :group {:id "a", :type "main", :display-name "Orders"}}
           {:id "2", :display-name "Product - Category", :group {:id "b", :type "connection", :display-name "Product"}}
-          {:id "3", :name "TITLE", :display-name "Product - TITLE", :group {:id "b", :type "connection", :display-name "Product"}}]
+          {:id           "3"
+           :name         "TITLE"
+           :display-name "Product - TITLE"
+           :group        {:id "b", :type "connection", :display-name "Product"}}]
          (metrics/modernize-pre-curation-dimensions
           [{:id "1", :display-name "Total", :group {:id "a", :type "main", :display-name "Orders"}}
            {:id "2", :display-name "Category", :group {:id "b", :type "connection", :display-name "Product"}}
@@ -726,8 +752,8 @@
   [card-id]
   (:status (first (t2/select-one-fn :dimensions :model/Card :id card-id))))
 
-(deftest sync-dimensions-skip-failures-syncs-other-metrics-test
-  (testing "sync-dimensions! with :skip-failures? syncs the other metrics when the dimensions of one cannot be computed"
+(deftest sync-dimensions-saves-nothing-when-one-metric-throws-test
+  (testing "sync-dimensions! throws, and saves nothing, when the dimensions of one metric cannot be computed"
     (mt/with-model-cleanup [:model/Card]
       (let [[broken-id healthy-id] (insert-metrics-with-stale-dimensions! 2)
             original               (mt/original-fn #'metrics/dimension-changes)]
@@ -735,10 +761,6 @@
                                                                 (if (= broken-id (:id entity))
                                                                   (throw (ex-info "broken" {}))
                                                                   (original mp entity)))]
-          (testing "sync-dimensions! throws and saves nothing"
-            (is (thrown-with-msg? clojure.lang.ExceptionInfo #"broken"
-                                  (metrics/sync-dimensions! :metadata/metric [broken-id healthy-id])))
-            (is (= :status/orphaned (first-dimension-status healthy-id))))
-          (metrics/sync-dimensions! :metadata/metric [broken-id healthy-id] {:skip-failures? true}))
-        (is (= :status/active (first-dimension-status healthy-id)))
-        (is (= :status/orphaned (first-dimension-status broken-id)))))))
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"broken"
+                                (metrics/sync-dimensions! :metadata/metric [broken-id healthy-id])))
+          (is (= :status/orphaned (first-dimension-status healthy-id))))))))

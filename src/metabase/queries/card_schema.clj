@@ -17,9 +17,8 @@
   #{:dataset_query :result_metadata :dimensions :dimension_mappings})
 
 (def schema-upgrade-triggers
-  "The columns a SELECT naming any [[schema-governed-columns]] must include: every column a
-  [[metabase.queries.models.card/upgrade-card-schema-to]] implementation reads or writes, without which the upgrade
-  cannot run correctly, and `:entity_id`.
+  "Every column a [[metabase.queries.models.card/upgrade-card-schema-to]] implementation reads or writes. A SELECT
+  naming any [[schema-governed-columns]] must include all of these, or the upgrade cannot run correctly.
 
   Beyond the governed columns themselves this is:
 
@@ -27,16 +26,15 @@
     representation, so selecting it alone must not demand the rest of the set.
   - `:type`, read by the upgrade to 24 to recognize a metric. It is never written by an upgrade, but leaving it out
     is worse than an error: the upgrade silently skips the card and still stamps it as current.
-  - `:entity_id`, which no upgrade reads. It is here so that [[selection]] returns the columns its callers expect,
-    and the select guard demands it like the others.
 
-  Keep this in sync with the columns read by the `upgrade-card-schema-to` implementations, and keep `:entity_id`."
-  (conj schema-governed-columns :card_schema :type :entity_id))
+  Keep this in sync with the columns read by the [[metabase.queries.models.card/upgrade-card-schema-to]]
+  implementations."
+  (conj schema-governed-columns :card_schema :type))
 
 (def ^:private schema-select-columns
-  "The `[modelable & columns]` projection [[selection]] SELECTs with: `:id`, so callers can key the rows they get
-  back, plus every [[schema-upgrade-triggers]] column."
-  (into [:id] schema-upgrade-triggers))
+  "The `[modelable & columns]` projection [[selection]] SELECTs with: `:id` and `:entity_id`, so callers can key and
+  identify the rows they get back, plus every [[schema-upgrade-triggers]] column."
+  (into [:id :entity_id] schema-upgrade-triggers))
 
 (def ^:private base-selection
   (into [:model/Card] schema-select-columns))

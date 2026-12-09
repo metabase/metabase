@@ -685,15 +685,15 @@
 ;; See [[metabase.lib-metric.core/default-dimensions]]. Nothing is computed here, so a reader that loads many metrics
 ;; and does not use their dimensions pays nothing for them (#83937).
 (defmethod upgrade-card-schema-to 24
-  [{:keys [dataset_query dimensions] :as card} _schema-version]
+  [{dataset-query :dataset_query, :keys [dimensions] :as card} _schema-version]
   (if (or (not= :metric (keyword (:type card)))
-          (empty? dataset_query)
+          (empty? dataset-query)
           (nil? dimensions))
     card
     (update card :dimensions #(-> %
                                   metrics/modernize-pre-curation-dimensions
                                   (metrics/recover-pre-curation-default-dimension (:dimension_mappings card)
-                                                                                  dataset_query)))))
+                                                                                  dataset-query)))))
 
 (defn- schema-governed-select?
   "Whether `card` is a Card row SELECTed with any [[card-schema/schema-governed-columns]], and therefore holds a
@@ -707,7 +707,7 @@
   `:id` is required as well, and not as a formality: Card *revisions* are Card-shaped maps that go through this
   same after-select, and the `:model/Card` revision spec deliberately drops `:id`, `:dimensions`, and
   `:dimension_mappings` from the snapshot it stores. Those are historical records rather than live rows, so they
-  are left alone here; upgrading one would mean recomputing a dimension set for a card as it looked in the past."
+  are left alone here."
   [card]
   (boolean (and (:id card)
                 (some #(contains? card %) card-schema/schema-governed-columns))))

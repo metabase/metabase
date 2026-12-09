@@ -409,6 +409,50 @@
                (:invalid-dimensions
                 (research-groups-problems [{:metric_id 1 :dimension_ids ["plan-1"]}]))))))))
 
+(deftest research-groups-loads-only-requested-metrics-test
+  (let [catalog-calls (atom [])]
+    (mt/with-dynamic-fn-redefs [explorations.impl/catalog-metrics (fn [opts]
+                                                                    (swap! catalog-calls conj opts)
+                                                                    (synthetic-hydrated opts))]
+      (testing "the catalog loads only the metrics the groups name, each once"
+        (is (= [1] (mapv :id (:metrics (explorations.impl/research-groups
+                                        {:groups [{:metric_id 1} {:metric_id 1 :dimension_ids ["plan-1"]}]})))))
+        (is (= [{:metric-ids [1]}] @catalog-calls)))
+      (testing "an unknown metric id is still reported when the catalog is restricted"
+        (reset! catalog-calls [])
+        (is (= {:unknown-metric-ids [999]}
+               (research-groups-problems [{:metric_id 1} {:metric_id 999}])))
+        (is (= [{:metric-ids [1 999]}] @catalog-calls)))
+      (testing "an id that cannot name a metric is reported as unknown without loading the catalog"
+        (reset! catalog-calls [])
+        (is (= {:unknown-metric-ids [0 -1]}
+               (research-groups-problems [{:metric_id 0} {:metric_id -1}])))
+        (is (= [] @catalog-calls))))))
+
+(deftest catalog-metrics-filters-default-dimensions-for-user-test
+  (testing "the catalog leaves out, for the current user, the default dimensions of a field they may not see"
+    (mt/with-temp [:model/Card {metric-id :id} {:name          "Orders count"
+                                                :type          :metric
+                                                :dataset_query (let [mp (mt/metadata-provider)]
+                                                                 (-> (lib/query mp (lib.metadata/table mp
+                                                                                                       (mt/id :orders)))
+                                                                     (lib/aggregate (lib/count))))}]
+      (let [tax-field-id   (mt/id :orders :tax)
+            catalog-fields (fn []
+                             (mt/with-test-user :rasta
+                               (into #{}
+                                     (comp (mapcat :dimensions)
+                                           (keep #(-> % :sources first :field-id)))
+                                     (#'explorations.impl/catalog-metrics {:metric-ids [metric-id]}))))]
+        (testing "control: a visible field has a dimension"
+          (is (contains? (catalog-fields) tax-field-id)))
+        (t2/update! :model/Field :id tax-field-id {:visibility_type :hidden})
+        (try
+          (testing "a hidden field has none"
+            (is (not (contains? (catalog-fields) tax-field-id))))
+          (finally
+            (t2/update! :model/Field :id tax-field-id {:visibility_type :normal})))))))
+
 ;;; ------------------------------------------ exploration-data ------------------------------------------
 
 (def ^:private threshold-source {:source 3})

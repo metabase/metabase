@@ -71,7 +71,6 @@
      get-persisted-dimension-mappings
      get-persisted-dimensions
      group-by-source
-     main-group?
      mappings-changed?
      reconcile-dimensions-and-mappings
      reconcile-existing-dimensions

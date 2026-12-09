@@ -36,7 +36,7 @@
   (cond-> dim
     ;; `:lib/source` arrives as a keyword on a computed dimension and as a string once it has been through the
     ;; JSON column. Keywordizing it here, like every other enum below, is what keeps a metric's serialization the
-    ;; same before and after the backfill is persisted.
+    ;; same before and after its list is stored.
     (:lib/source dim)            (update :lib/source keyword)
     (:status dim)                (update :status keyword)
     (:effective-type dim)        (update :effective-type keyword)

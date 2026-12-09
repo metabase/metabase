@@ -12,6 +12,7 @@
    [metabase.events.test-util :as events.tu]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.metrics.test-util :as metrics.tu]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
    [metabase.server.middleware.security :as security]
@@ -470,7 +471,8 @@
                (is (str/includes? contents "export const checkins = {"))))))))))
 
 (deftest generate-schema-metric-ids-statement-count-test
-  (testing "generating the schema of many metrics that store no dimensions stores none, and computes their default ones in as many statements as of few"
+  (testing (str "generating the schema of many metrics that store no dimensions stores none, and computes their "
+                "default dimensions in no more statements than for a few metrics")
     (mt/with-premium-features #{:data-apps}
       (data-apps.tu/do-with-library!
        (fn [{:keys [metrics-id]}]
@@ -487,20 +489,22 @@
                                                                     :database_id   (mt/id)
                                                                     :dataset_query query)))))
                  generate (fn [metric-ids]
-                            (let [[{:keys [contents]}] (apply mt/user-http-request :crowberto :get 200 "ee/apps/generate/schema"
+                            (let [[{:keys [contents]}] (apply mt/user-http-request
+                                                              :crowberto :get 200 "ee/apps/generate/schema"
                                                               (mapcat (fn [id] [:metric-ids id]) metric-ids))]
                               (is (every? #(str/includes? contents (str "id: " % ",")) metric-ids))
-                              (is (str/includes? contents "CATEGORY_ID")
-                                  "the schema holds the dimensions of the metrics")))
+                              contents))
                  stored?  (fn [metric-ids]
-                            (some (comp some? :dimensions)
-                                  (t2/query {:select [:dimensions]
-                                             :from   [(t2/table-name :model/Card)]
-                                             :where  [:in :id metric-ids]})))]
-             (generate (metrics! 1))
+                            (some #(some? (:dimensions (metrics.tu/stored-dimension-list %))) metric-ids))]
+             (testing "the schema holds the default dimensions of the metric: the columns of its own table only"
+               (let [contents (generate (metrics! 1))]
+                 (is (str/includes? contents (str "venues: /* @__PURE__ */ pickFields(venues, [ "
+                                                  "\"categoryId\", \"id\", \"latitude\", "
+                                                  "\"longitude\", \"name\", \"price\" ])")))
+                 (is (not (str/includes? contents "categories")))))
              (let [small (metrics! 2)
                    large (metrics! 6)]
-               (testing "no dimension is written, so no consumer of a Card write runs"
+               (testing "no dimension is written, and delivering events takes no more statements for more metrics"
                  (is (= (events.tu/delivery-statement-count! #(generate small))
                         (events.tu/delivery-statement-count! #(generate large))))
                  (is (not (stored? small)))

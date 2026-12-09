@@ -36,11 +36,12 @@
         (lib-metric.db/fields field-ids)))
 
 (mu/defn- cached-has-field-values-by-field-id :- ::has-field-values-by-field-id
-  "[[has-field-values-by-field-id]] for `field-ids`, reading each Field once for a `metadata-provider` that has a
-   cache, which keeps what was read. Computing the dimensions of many metrics over the same tables with one provider
-   then reads the Fields of a table once, not once for each metric."
+  "[[has-field-values-by-field-id]] for `field-ids`. When `metadata-provider` has a cache, each Field is read from the
+   app DB once for that provider and later calls reuse what was read."
   [metadata-provider :- [:maybe ::lib.schema.metadata/metadata-providerable]
    field-ids         :- [:set ::lib.schema.id/field]]
+  ;; One provider computes the dimensions of many metrics, often over the same tables: caching reads each table's
+  ;; Fields once rather than once for each metric.
   (if-not (lib.metadata.protocols/cached-metadata-provider-with-cache? metadata-provider)
     (has-field-values-by-field-id field-ids)
     (let [cached  (lib.metadata.protocols/cached-value metadata-provider ::has-field-values {})
@@ -148,14 +149,16 @@
                           :target target}
                    (:table-id column) (assoc :table-id (:table-id column)))})))
 
-(defn- card-table-and-database-id
-  "[[lib-metric.db/card-table-and-database-id]] of the Card with `card-id`, read once for a `metadata-provider` that
-   has a cache."
-  [metadata-provider card-id]
-  (let [thunk #(lib-metric.db/card-table-and-database-id card-id)]
-    (if (lib.metadata.protocols/cached-metadata-provider-with-cache? metadata-provider)
-      (lib/general-cached-value metadata-provider [::card-table-and-database-id card-id] thunk)
-      (thunk))))
+(mu/defn- card-table-and-database-id :- [:maybe [:map
+                                                  [:table_id    {:optional true} [:maybe ::lib.schema.id/table]]
+                                                  [:database_id {:optional true} [:maybe ::lib.schema.id/database]]]]
+  "[[lib-metric.db/card-table-and-database-id]] of the Card with `card-id`, read once for each `metadata-provider`."
+  [metadata-provider :- ::lib.schema.metadata/metadata-provider
+   card-id           :- ::lib.schema.id/card]
+  ;; Only a lib-metric metadata provider calls this, and it always has a cache.
+  (lib/general-cached-value metadata-provider
+                            [::card-table-and-database-id card-id]
+                            #(lib-metric.db/card-table-and-database-id card-id)))
 
 (defn- db-provider-for-query
   "When the metadata provider is a MetricContextMetadataProvider, return the
@@ -221,8 +224,11 @@
                         (lib/visible-columns
                          vc-query
                          -1
-                         {:include-implicitly-joinable?                 (boolean (and include-implicitly-joinable? db-mp))
-                          :include-implicitly-joinable-for-source-card? false}))
+                         {:include-implicitly-joinable?
+                          (boolean (and include-implicitly-joinable? db-mp))
+
+                          :include-implicitly-joinable-for-source-card?
+                          false}))
          col-groups    (lib/group-columns columns)]
      (into []
            (mapcat

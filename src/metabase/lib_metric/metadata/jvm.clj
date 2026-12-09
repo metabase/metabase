@@ -30,12 +30,13 @@
    :lru/threshold 1000))
 
 (mu/defn- with-default-dimensions :- ::lib.schema.metadata/metric
-  "`metric` with its default dimension list, computed once for each `metadata-provider`, when its `:dimensions` are
-  nil in the app DB, so that every reader of a metric from this provider sees the list the metric has."
+  "`metric` as its readers see it: unchanged when it stores a dimension list, otherwise with its default dimension
+  list (see [[metabase.lib-metric.core/default-dimensions]]) merged in."
   [metadata-provider :- ::lib.metadata.protocols/cached-metadata-provider-with-cache
    metric            :- ::lib.schema.metadata/metric]
   (if (some? (:dimensions metric))
     metric
+    ;; Computed once for each provider, so every reader of the metric from one provider sees the same list.
     (merge metric (lib/general-cached-value
                    metadata-provider
                    [::default-dimensions (:id metric)]
@@ -142,10 +143,10 @@
                         :lru/threshold 50)
         ;; The provider computes the default dimension list of a metric with its own table and column metadata, so
         ;; its metric fetcher refers back to it.
-        metadata-provider (promise)
+        provider          (promise)
         fetch-metrics-fn  (fn [metadata-spec]
-                            (fetch-metrics @metadata-provider metadata-spec))]
-    (deliver metadata-provider
+                            (fetch-metrics @provider metadata-spec))]
+    (deliver provider
              (provider/metric-context-metadata-provider
               fetch-metrics-fn
               fetch-measures-for-dimensions  ; measure-fetcher-fn - direct fetching by ID
@@ -155,4 +156,4 @@
               db-provider-fn
               setting/get
               lib-metric.dimension.jvm/enrich-columns-with-has-field-values))
-    @metadata-provider))
+    @provider))

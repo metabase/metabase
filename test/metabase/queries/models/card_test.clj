@@ -2079,16 +2079,24 @@
     (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
         (lib/aggregate (lib/count)))))
 
+(defn- venues-count-query
+  "A query on VENUES that can be saved as a metric."
+  []
+  (let [mp (mt/metadata-provider)]
+    (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+        (lib/aggregate (lib/count)))))
+
 (deftest query-edit-of-old-metric-stores-no-dimensions-test
   (testing "a query edit to a metric from before v64 that stores no dimensions stores none, and its default dimensions
             come from the new query: the columns of its own table"
     (doseq [[writer update!] {"t2/update!"    (fn [card-id changes] (t2/update! :model/Card :id card-id changes))
-                              "update-cards!" (fn [card-id changes] (card/update-cards! [(assoc changes :id card-id)]))}]
+                              "update-cards!" (fn [card-id changes]
+                                                (card/update-cards! [(assoc changes :id card-id)]))}]
       (testing writer
         (mt/with-temp [:model/Card {card-id :id} {:type          :metric
                                                   :database_id   (mt/id)
                                                   :table_id      (mt/id :venues)
-                                                  :dataset_query (mt/mbql-query venues {:aggregation [[:count]]})}]
+                                                  :dataset_query (venues-count-query)}]
           (make-old-metric! card-id)
           (update! card-id {:dataset_query (orders-count-query)})
           (is (=? {:dimensions         nil
@@ -2300,11 +2308,11 @@
     (mt/with-temp [:model/Card {old-metric :id} {:type          :metric
                                                  :database_id   (mt/id)
                                                  :table_id      (mt/id :venues)
-                                                 :dataset_query (mt/mbql-query venues {:aggregation [[:count]]})}
+                                                 :dataset_query (venues-count-query)}
                    :model/Card {new-metric :id} {:type          :metric
                                                  :database_id   (mt/id)
                                                  :table_id      (mt/id :venues)
-                                                 :dataset_query (mt/mbql-query venues {:aggregation [[:count]]})}]
+                                                 :dataset_query (venues-count-query)}]
       ;; A metric from before v64: schema 23, no stored dimensions, and a `:result_metadata` still carrying one of
       ;; the abandoned `:ident`s that the upgrade to 22 exists to strip. Written raw because before-insert
       ;; forces `:card_schema` to current and normalizes the card.
@@ -2314,12 +2322,15 @@
                                                               :ident     "abandoned-ident"
                                                               :base_type "type/Integer"}])}
                      :where  [:= :id old-metric]})
-      (mt/with-dynamic-fn-redefs [lib-metric.dimension.jvm/compute-dimension-pairs
-                                  (fn [& _] (throw (ex-info "computed dimensions" {})))]
-        (doseq [card-id [old-metric new-metric]]
-          (let [card (t2/select-one :model/Card :id card-id)]
-            (is (nil? (:dimensions card)))
-            (is (nil? (:dimension_mappings card)))))
+      ;; Count the computations, not throw: a reader that catches failures would hide a thrown one.
+      (let [computations (atom 0)]
+        (mt/with-dynamic-fn-redefs [lib-metric.dimension.jvm/compute-dimension-pairs
+                                    (fn [& _] (swap! computations inc) [])]
+          (doseq [card-id [old-metric new-metric]]
+            (let [card (t2/select-one :model/Card :id card-id)]
+              (is (nil? (:dimensions card)))
+              (is (nil? (:dimension_mappings card)))))
+          (is (zero? @computations)))
         (let [card (t2/select-one :model/Card :id old-metric)]
           (testing "the other upgrades still run -- 22 strips the abandoned :ident"
             (is (every? #(not (contains? % :ident)) (:result_metadata card))))

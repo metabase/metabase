@@ -10,6 +10,7 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.metrics.core :as metrics]
+   [metabase.metrics.test-util :as metrics.tu]
    [metabase.search.core :as search]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
@@ -228,9 +229,7 @@
 (defn- stored-dimension-columns
   "The dimension columns of the Card named `metric-name` as the app DB holds them."
   [metric-name]
-  (t2/query-one {:select [:dimensions :dimension_mappings]
-                 :from   [(t2/table-name :model/Card)]
-                 :where  [:= :name metric-name]}))
+  (metrics.tu/stored-dimension-list (t2/select-one-pk :model/Card :name metric-name)))
 
 (defn- assert-default-dimensions
   "Asserts that the two metrics of [[create-source-metrics-without-dimensions!]] store no dimensions in the current
@@ -255,9 +254,10 @@
           (doseq [metric-name ["Old Metric" "New Metric"]]
             (testing metric-name
               (let [metric (m/find-first #(= metric-name (:name %)) cards)]
-                (is (some? metric))
-                (is (not (contains? metric :dimensions)))
-                (is (not (contains? metric :dimension_mappings)))
+                (is (=? {:name               metric-name
+                         :dimensions         (symbol "nil #_\"key is not present.\"")
+                         :dimension_mappings (symbol "nil #_\"key is not present.\"")}
+                        metric))
                 (testing "the exported YAML names no dimensions"
                   (is (not (str/includes? (serialization/yaml-content metric) "dimension"))))))))))))
 

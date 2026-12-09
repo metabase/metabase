@@ -5,7 +5,10 @@
    [metabase.lib-metric.dimension.jvm :as lib-metric.dimension.jvm]
    [metabase.lib-metric.metadata.jvm :as metric-jvm]
    [metabase.lib-metric.metadata.provider :as provider]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
+   [metabase.metrics.test-util :as metrics.tu]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
@@ -120,14 +123,14 @@
       (is (= #{(mt/id :orders) (mt/id :products)} (set (map :id tables)))))))
 
 (defn- orders-metric-query
+  "An MBQL 5 query counting ORDERS."
   []
-  {:database (mt/id)
-   :type     :query
-   :query    {:source-table (mt/id :orders)
-              :aggregation  [[:count]]}})
+  (let [mp (mt/metadata-provider)]
+    (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+        (lib/aggregate (lib/count)))))
 
 (defn- metric-metadata
-  "The metadata of the metric with `card-id` as `mp` returns it."
+  "The metadata that `mp` returns for the metric with `card-id`."
   [mp card-id]
   (first (lib.metadata.protocols/metadatas mp {:lib/type :metadata/metric, :id #{card-id}})))
 
@@ -162,9 +165,7 @@
           (is (= [] (:dimensions (metric-metadata fresh-mp empty-metric))))))
       (testing "nothing is stored"
         (is (= {:dimensions nil, :dimension_mappings nil}
-               (t2/query-one {:select [:dimensions :dimension_mappings]
-                              :from   [(t2/table-name :model/Card)]
-                              :where  [:= :id blank-metric]})))))))
+               (metrics.tu/stored-dimension-list blank-metric)))))))
 
 (deftest ^:synchronized metadatas-computes-default-dimensions-once-test
   (testing "a metadata provider computes the default dimensions of a metric once, however often it reads the metric"
@@ -191,13 +192,12 @@
     (mt/with-temp [:model/Card {model-id :id} {:type          :model
                                                :database_id   (mt/id)
                                                :table_id      (mt/id :orders)
-                                               :dataset_query {:database (mt/id)
-                                                               :type     :query
-                                                               :query    {:source-table (mt/id :orders)}}}]
-      (let [metric-query {:database (mt/id)
-                          :type     :query
-                          :query    {:source-table (str "card__" model-id)
-                                     :aggregation  [[:count]]}}]
+                                               :dataset_query (let [mp (mt/metadata-provider)]
+                                                                (lib/query mp (lib.metadata/table mp
+                                                                                                  (mt/id :orders))))}]
+      (let [metric-query (let [mp (mt/metadata-provider)]
+                           (-> (lib/query mp (lib.metadata/card mp model-id))
+                               (lib/aggregate (lib/count))))]
         (mt/with-temp [:model/Card {metric-1 :id} {:type :metric, :database_id (mt/id), :dataset_query metric-query}
                        :model/Card {metric-2 :id} {:type :metric, :database_id (mt/id), :dataset_query metric-query}
                        :model/Card {metric-3 :id} {:type :metric, :database_id (mt/id), :dataset_query metric-query}]

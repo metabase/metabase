@@ -106,8 +106,8 @@
   (some? (lib-metric/get-persisted-dimensions entity)))
 
 (defmulti ids-to-sync
-  "Those of `ids`, of entities of `metadata-type`, whose stored dimensions [[sync-dimensions!]] keeps up to date: all
-  of them by default."
+  "The set of those `ids` whose stored dimensions [[sync-dimensions!]] keeps up to date, where `ids` are ids of
+  entities of `metadata-type`. By default, all of them."
   {:arglists '([metadata-type ids])}
   (fn [metadata-type _ids] metadata-type))
 
@@ -302,23 +302,11 @@
   "Sync to the database the stored dimensions of the entities of `metadata-type`, `:metadata/metric` or
    `:metadata/measure`, with `ids`, all together: measures are fully synced on every load (see
    [[measure-dimension-changes]]); a metric that stores a dimension list keeps it, with the `:status` of each
-   dimension refreshed (see [[refresh-metric-dimensions]]); a metric that stores none is left alone, since its default
-   list is computed when it is read and never stored. With `:skip-failures?` in `opts`, a sync that throws is repeated
-   one entity at a time, logging and skipping each entity whose own sync throws."
-  ([metadata-type ids]
-   (sync-dimensions! metadata-type ids nil))
-  ([metadata-type ids {:keys [skip-failures?]}]
-   (when (seq ids)
-     (try
-       (sync-dimensions-together! metadata-type ids)
-       (catch Throwable e
-         (when-not skip-failures?
-           (throw e))
-         (doseq [id ids]
-           (try
-             (sync-dimensions-together! metadata-type [id])
-             (catch Throwable e
-               (log/warnf "Failed to sync dimensions for %s %d: %s" (name metadata-type) id (ex-message e))))))))))
+   dimension refreshed (see [[refresh-metric-dimensions]]); a metric that stores none is left alone (see
+   [[metabase.lib-metric.core/default-dimensions]]). When the sync of one entity throws, nothing is saved."
+  [metadata-type ids]
+  (when (seq ids)
+    (sync-dimensions-together! metadata-type ids)))
 
 (mr/def ::dimension-list
   "The dimension list of a metric as its Card row holds it, in the `:dimensions` and `:dimension_mappings` columns."
@@ -361,15 +349,14 @@
               ids)))))
 
 (mu/defn with-dimensions :- [:maybe [:sequential ::metric-card]]
-  "`cards`, rows of metric Cards, each with the dimension list a reader of it sees under `:dimensions` and
-   `:dimension_mappings`: the list it stores, or its default list when it stores none. The default lists are computed
-   together and are never stored (see [[metabase.lib-metric.core/default-dimensions]]).
+  "`cards`, rows of metric Cards, each with the dimension list that its readers see under `:dimensions` and
+   `:dimension_mappings`: the list the card stores, or else its default list (see
+   [[metabase.lib-metric.core/default-dimensions]]), which is computed here and not stored.
 
-   With `:skip-failures?` in `opts`, a card whose default list cannot be computed is logged and returned as it is.
-
-   Call this only for a reader that uses the lists: computing one takes time in proportion to the columns of the
-   metric's table and joins. A reader that uses only the default dimension of a metric has no need of it, since a
-   default list marks no default dimension."
+   With `:skip-failures?` in `opts`, a card whose default list cannot be computed is logged and returned as it is."
+  ;; Computing a default list takes time in proportion to the columns of the metric's table and joins, so call this
+  ;; only for a reader that uses the lists. A reader of a metric's default dimension needs none: a default list marks
+  ;; no default dimension.
   ([cards :- [:maybe [:sequential ::metric-card]]]
    (with-dimensions cards nil))
   ([cards                    :- [:maybe [:sequential ::metric-card]]
@@ -394,8 +381,9 @@
                       (:dimension_mappings entity))))))
 
 ;;; ------------------------------------------------- Dimension CRUD -------------------------------------------------
-;;; Each function loads the dimensionable entity (measure / metric) by its metadata-type + id, mutates
-;;; the curated dimension set, persists via `save-dimensions!`, and returns API-shaped dimensions.
+;;; Each function loads the dimensionable entity (measure / metric) by its metadata-type + id, edits its dimension
+;;; list (the stored list, or a metric's default list), saves the result when it differs from the list before the
+;;; edit, and returns API-shaped dimensions.
 ;;; None of these functions performs authorization checks.
 
 (defn- dimension-entity
@@ -406,11 +394,15 @@
               {:lib/type metadata-type :id #{id}}))
       (throw (ex-info (tru "Not found.") {:status-code 404}))))
 
-(defn- save-changed-dimensions!
+(mu/defn- save-changed-dimensions!
   "Save `dimensions` and `dimension-mappings`, the list of `entity` after an edit, unless they equal `old-dimensions`
    and `old-mappings`, the list before it. For a metric that stores no list, the list before an edit is its default
    list, so an edit that changes nothing leaves it storing none."
-  [entity old-dimensions old-mappings dimensions dimension-mappings]
+  [entity             :- [:map [:lib/type [:enum :metadata/metric :metadata/measure]]]
+   old-dimensions     :- [:sequential ::lib-metric.schema/persisted-dimension]
+   old-mappings       :- [:sequential ::lib-metric.schema/dimension-mapping]
+   dimensions         :- [:sequential ::lib-metric.schema/persisted-dimension]
+   dimension-mappings :- [:sequential ::lib-metric.schema/dimension-mapping]]
   (when-not (and (= old-dimensions dimensions)
                  (= old-mappings dimension-mappings))
     (save-dimensions! entity dimensions dimension-mappings)))
@@ -445,6 +437,15 @@
        :dimensions
        (mapv metrics.dimension/->api-dimension)))
 
+(defn- permitted-pairs
+  "Those of the computed `pairs` whose dimension the current user may see, by the rules of
+   [[filter-dimensions-for-user]]."
+  [pairs]
+  (let [{:keys [dimensions]} (metrics.perms/filter-dimensions-for-user {:dimensions         (mapv :dimension pairs)
+                                                                        :dimension_mappings (mapv :mapping pairs)})
+        permitted-ids        (into #{} (map :id) dimensions)]
+    (filterv #(contains? permitted-ids (-> % :dimension :id)) pairs)))
+
 (defn- addable-groups
   "Group addable computed pairs by their column group, assigning each a fresh random UUID, and
    return the API `[{:group ... :dimensions [...]}]` shape."
@@ -458,10 +459,10 @@
                 :dimensions (mapv metrics.dimension/->api-addable-dimension dimension-pairs)}))))
 
 (defn list-dimensions
-  "List a metric/measure's curated (`:added`) dimensions and, when `with-addable?`, the columns still
-   available to add (`:addable`, grouped by source table). Both are filtered by `query` (a name
-   substring) and by the current user's permissions. Orphaned dimensions are omitted unless
-   `include-orphaned?` is true."
+  "List the dimensions of a metric or measure (`:added`): the list it stores, or a metric's default list when it
+   stores none; and, when `with-addable?`, the columns that can still be added (`:addable`, grouped by source table).
+   Both are filtered by `query`, a name substring, and by the current user's permissions. Orphaned dimensions are
+   omitted unless `include-orphaned?` is true."
   [metadata-type id {:keys [query with-addable? include-orphaned?]}]
   (let [entity             (dimension-entity metadata-type id)
         persisted-dims     (or (lib-metric/get-persisted-dimensions entity) [])
@@ -475,7 +476,8 @@
     {:added   added
      :addable (if with-addable?
                 (->> (lib-metric/addable-pairs (entity-computed-pairs entity) persisted-mappings)
-                     (filter #(search-matches? query (:dimension %)))
+                     (filterv #(search-matches? query (:dimension %)))
+                     permitted-pairs
                      addable-groups)
                 [])}))
 

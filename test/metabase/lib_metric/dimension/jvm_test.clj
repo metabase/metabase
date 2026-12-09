@@ -174,7 +174,7 @@
         (lib/breakout (lib/with-temporal-bucket (lib.metadata/field mp (mt/id :orders :created_at)) :month)))))
 
 (defn- metric-metadata
-  "The metadata of the metric with `card-id` as `mp`, a lib-metric metadata provider, returns it."
+  "The metadata that `mp`, a lib-metric metadata provider, returns for the metric with `card-id`."
   [mp card-id]
   (first (lib.metadata.protocols/metadatas mp {:lib/type :metadata/metric, :id #{card-id}})))
 

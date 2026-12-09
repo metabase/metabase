@@ -509,7 +509,12 @@
    blocks."
   [{:keys [groups]}]
   (lib-be/with-metadata-provider-cache
-    (let [all              (mapv with-candidate-dimensions (catalog-metrics {}))
+    (let [;; Load only the requested metrics: the catalog computes the default dimensions of each metric it
+          ;; loads. No other ID can name a metric, and a metric left out is reported as unknown. With no
+          ;; IDs to ask for, nothing is loaded, since `catalog-metrics` would load every metric.
+          requested-ids    (into [] (comp (map :metric_id) (filter pos-int?) (distinct)) groups)
+          all              (when (seq requested-ids)
+                             (mapv with-candidate-dimensions (catalog-metrics {:metric-ids requested-ids})))
           metric-by-id     (u/index-by :id all)
           known?           #(contains? metric-by-id (:metric_id %))
           known-groups     (filterv known? groups)
@@ -521,8 +526,8 @@
                                           (distinct))
                                  known-groups)
           relevant         (into #{} (map :metric_id) groups)
-          ;; Only resolve queries for referenced metrics. `all` already has its candidate
-          ;; dimensions filtered, and resolution can only remove dimensions.
+          ;; `all` holds only the referenced metrics, with their candidate dimensions already
+          ;; filtered; resolution can only remove dimensions.
           relevant-metrics (->> all
                                 (filterv #(contains? relevant (:id %)))
                                 resolve-metric-queries)

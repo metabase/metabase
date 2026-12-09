@@ -14,18 +14,21 @@ summary: Breaking changes to the Metabase API, listed by release.
   `data_authority`.
 
 - Endpoints that return a Card, such as `GET /api/card/:id` and `GET /api/card`, return `null` for the `dimensions`
-  and `dimension_mappings` of a Metric that stores no dimension list. Reading a Metric no longer stores its list: a
-  list is stored when a user edits the dimensions or when an import carries one, and a Metric that was read before
-  this release keeps the list that the read stored. Before, these endpoints returned a computed list for a Metric
-  created before 0.64. Use
-  `GET /api/metric/:id` to get the dimensions of a Metric: it returns them whether the Metric stores a list or not,
-  and it no longer stores a list when a Metric is read.
+  and `dimension_mappings` of a Metric that stores no dimension list. Before, these endpoints returned a computed
+  list for a Metric created before 0.64. A Metric's list is now stored only when a user edits its dimensions or an
+  import carries one: `GET /api/metric/:id` and the other readers of a Metric no longer store it. A Metric whose list
+  one of those reads stored before this release keeps it. Use `GET /api/metric/:id` to get the dimensions of a Metric
+  whether it stores a list or not.
 
 - For a Metric that stores no dimension list, `GET /api/metric/:id` and `GET /api/metric/:id/dimension` return its
   default dimensions, computed by one rule whatever the Metric's age: the columns of the Metric's own table and of the
   joins in its query, with no default dimension. Before, such a Metric created before 0.64 also had a dimension for
   every column reachable through a foreign key, and, as its default dimension, the column of its first breakout that
   maps to a dimension. Those columns can still be added with `POST /api/metric/:id/dimension/add`.
+
+- The `addable` columns of `GET /api/metric/:id/dimension?with-addable=true` leave out the columns the current user
+  may not see: those of hidden or sensitive fields, of tables without unrestricted view-data permission, and those a
+  sandbox excludes. Before, `addable` listed them for every user who can read the Metric.
 
 ## Metabase 0.66.0
 
