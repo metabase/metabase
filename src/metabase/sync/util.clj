@@ -287,6 +287,8 @@
    :analyze           :fingerprint
    :refingerprint     :fingerprint})
 
+(declare set-initial-database-sync-aborted!)
+
 (mu/defn- do-sync-operation*
   "Shared core of [[do-sync-operation]] and [[do-explicit-sync-operation]]. Runs the sync work `f`
   wrapped in the surrounding machinery (task-history, events, logging, duplicate-op prevention).
@@ -312,7 +314,12 @@
                          (with-db-logging-disabled
                           (sync-in-context database
                                            (partial do-with-error-handling (format "Error in sync step %s" message) f))))))
-              result (sync-fn)]
+              result (try
+                       (sync-fn)
+                       (catch Throwable e
+                         (when (#{:sync :sync-metadata} operation)
+                           (set-initial-database-sync-aborted! database))
+                         (throw e)))]
           (when (instance? Throwable result)
             (analytics/inc! :metabase-sync/failures {:driver (name (:engine database))}))
           result)))))
