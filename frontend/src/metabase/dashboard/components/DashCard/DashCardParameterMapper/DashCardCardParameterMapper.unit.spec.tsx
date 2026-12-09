@@ -16,6 +16,7 @@ import {
   queryIcon,
   renderWithProviders,
   screen,
+  waitFor,
   within,
 } from "__support__/ui";
 import type { ParameterMappingOption } from "metabase/parameters/utils/mapping-options";
@@ -374,6 +375,90 @@ describe("DashCardCardParameterMapper", () => {
     expect(screen.queryByText("Product")).not.toBeInTheDocument();
     expect(screen.queryByText("User")).not.toBeInTheDocument();
     expect(screen.queryByText("Email")).not.toBeInTheDocument();
+  });
+
+  describe("metric mapped to a column", () => {
+    const METRIC_MAPPING_OPTIONS: ParameterMappingOption[] = [
+      {
+        target: ["dimension", ["field", 1, null]],
+        icon: "string",
+        isForeign: true,
+        sectionName: "Product",
+        name: "Title",
+      },
+      {
+        target: ["dimension", ["field", 2, null]],
+        icon: "string",
+        isForeign: true,
+        sectionName: "Product",
+        name: "Category",
+      },
+    ];
+
+    const setupMetric = (
+      target: MapperProps["target"],
+      dimensions = [
+        createMockMetricDimension({
+          id: "category",
+          display_name: "Product category",
+          sources: [{ type: "field", "field-id": 2 }],
+        }),
+      ],
+    ) => {
+      const card = createMockCard({
+        type: "metric",
+        dataset_query: Lib.createTestJsQuery(
+          SAMPLE_PROVIDER,
+          DEFAULT_TEST_QUERY,
+        ),
+      });
+      setupMetricDimensionsEndpoints(card.id, {
+        added: dimensions,
+        addable: [],
+      });
+      setup({ card, mappingOptions: METRIC_MAPPING_OPTIONS, target });
+    };
+
+    it("shows the dimension name of a column among the metric dimensions", async () => {
+      setupMetric(["dimension", ["field", 2, null]]);
+
+      expect(await screen.findByText("Product category")).toBeInTheDocument();
+      expect(screen.queryByText(/unknown field/i)).not.toBeInTheDocument();
+    });
+
+    it("shows a mapped column that is not among the metric dimensions (metabase#89583)", async () => {
+      setupMetric(["dimension", ["field", 1, null]]);
+
+      expect(await screen.findByText("Product.Title")).toBeInTheDocument();
+      expect(screen.queryByText(/unknown field/i)).not.toBeInTheDocument();
+    });
+
+    it("shows a mapped column of a metric without dimensions, and can disconnect it (metabase#89583)", async () => {
+      setupMetric(["dimension", ["field", 1, null]], []);
+
+      expect(await screen.findByText("Product.Title")).toBeInTheDocument();
+      expect(screen.queryByText("No valid fields")).not.toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Disconnect" }),
+      ).toBeInTheDocument();
+    });
+
+    it("reports a mapped column that is not a column of the metric query", async () => {
+      setupMetric(["dimension", ["field", 3, null]]);
+
+      const button = await screen.findByRole("button", {
+        name: /unknown field/i,
+      });
+      // The picker opens once the metric dimensions have loaded
+      await waitFor(() =>
+        expect(button).toHaveAttribute("aria-disabled", "false"),
+      );
+      expect(button).toHaveTextContent(/unknown field/i);
+      await userEvent.click(button);
+      const options = await screen.findAllByRole("option");
+      expect(options).toHaveLength(1);
+      expect(options[0]).toHaveTextContent("Product category");
+    });
   });
 
   it("shows every mapping option under its table section for a question", async () => {
