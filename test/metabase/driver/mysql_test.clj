@@ -1633,8 +1633,21 @@
   (testing "The estimate query is sent with a 15 second limit"
     (let [opts (atom nil)]
       (mt/with-dynamic-fn-redefs [jdbc/query (fn [_db _sql-params & [options]] (reset! opts options) [])]
-        (#'mysql/query-row-count-estimates nil))
+        (#'mysql/query-row-count-estimates (reify java.sql.Connection (getCatalog [_] "sales"))))
       (is (= 15 (:timeout @opts))))))
+
+(deftest row-count-estimates-query-strips-the-vitess-routing-suffix-test
+  (testing "On a PlanetScale replica connection the bound database is `<db>@replica`, which no TABLE_SCHEMA matches"
+    (doseq [[catalog expected] [["sales@replica" "sales"]
+                                ["sales@primary" "sales"]
+                                ["sales" "sales"]]]
+      (testing catalog
+        (let [params (atom nil)
+              conn   (reify java.sql.Connection
+                       (getCatalog [_] catalog))]
+          (mt/with-dynamic-fn-redefs [jdbc/query (fn [_db sql-params & _] (reset! params (vec (rest sql-params))) [])]
+            (#'mysql/query-row-count-estimates conn))
+          (is (= [expected] @params)))))))
 
 (deftest row-count-estimates-leave-out-system-versioned-tables-test
   (mt/test-driver :mysql

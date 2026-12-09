@@ -139,7 +139,9 @@
   [_driver database]
   (:db (:details database)))
 
-(doseq [feature [:actions :actions/custom :actions/data-editing]]
+(doseq [feature [:actions :actions/custom :actions/data-editing
+                 ;; a child driver's engine may have no such catalog, or fill it with something else
+                 :metadata/table-row-count-estimates]]
   (defmethod driver/database-supports? [:mysql feature]
     [driver _feat _db]
     ;; Only supported for MySQL right now. Revise when a child driver is added.
@@ -856,6 +858,13 @@
            (sql-jdbc.common/handle-additional-options details)
            (set-local-infile false))))))
 
+(defn- bound-schema-name
+  "The schema name of the database that `conn` is bound to, as `information_schema` stores it. On a Vitess or
+  PlanetScale connection that targets a tablet type, such as `<db>@replica`, the bound name carries that routing suffix,
+  which no `TABLE_SCHEMA` has."
+  ^String [^java.sql.Connection conn]
+  (some-> (.getCatalog conn) (str/replace #"@(?:primary|master|replica|rdonly)$" "")))
+
 (defn- query-row-count-estimates
   "The row count estimates of the tables of the database of `conn`, by table name."
   [^java.sql.Connection conn]
@@ -863,17 +872,13 @@
    :table_name :table_rows
    ;; On MySQL 8, `TABLE_ROWS` can come from a cache that lasts up to `information_schema_stats_expiry` seconds, so a
    ;; new table can show 0 and a changed table an old count. Only base tables: a view has no count, and on MariaDB the
-   ;; count of a `SYSTEM VERSIONED` table includes its history rows. `DATABASE()` is the schema that `getTables` reads
-   ;; for a nil catalog, as in `active-tables` below.
+   ;; count of a `SYSTEM VERSIONED` table includes its history rows. The bound database is the schema that `getTables`
+   ;; reads for a nil catalog, as in `active-tables` below.
    (jdbc/query {:connection conn}
                [(str "SELECT TABLE_NAME AS table_name, TABLE_ROWS AS table_rows FROM information_schema.TABLES"
-                     " WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'")]
+                     " WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'BASE TABLE'")
+                (bound-schema-name conn)]
                {:timeout sql-jdbc.sync/row-count-estimates-timeout-seconds})))
-
-(defmethod driver/database-supports? [:mysql :metadata/table-row-count-estimates]
-  [driver _feature _db]
-  ;; a child driver's engine may have no such catalog, or fill it with something else
-  (= driver :mysql))
 
 (defmethod sql-jdbc.sync/active-tables :mysql
   [driver conn & args]
