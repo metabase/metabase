@@ -1,4 +1,4 @@
-import type { WritebackAction } from "./actions";
+import type { WritebackAction, WritebackActionType } from "./actions";
 import type { Card } from "./card";
 import type { Collection, RegularCollectionId } from "./collection";
 import type { CustomVizPlugin } from "./custom-viz-plugin";
@@ -14,6 +14,7 @@ import type {
 import type { Document } from "./document";
 import type { FieldDimension, FieldUserSettings } from "./field";
 import type { GlossaryItem } from "./glossary";
+import type { HttpActionType, HttpService } from "./http-actions";
 import type { Measure } from "./measure";
 import type { Segment } from "./segment";
 import type { RemoteSyncType } from "./settings";
@@ -29,8 +30,10 @@ export type RemoteSyncItemId = number;
 
 export type RemoteSyncActionData = Pick<
   WritebackAction,
-  "id" | "name" | "type" | "model_id" | "collection_id" | "model" | "collection"
->;
+  "id" | "name" | "model_id" | "collection_id" | "model" | "collection"
+> & {
+  type: WritebackActionType | HttpActionType;
+};
 
 export type RemoteSyncActionTestData = Pick<
   ActionTest,
@@ -82,6 +85,8 @@ export type RemoteSyncFieldUserSettingsData = Pick<
 >;
 
 export type RemoteSyncGlossaryData = Pick<GlossaryItem, "id" | "term">;
+
+export type RemoteSyncHttpServiceData = Pick<HttpService, "id" | "name">;
 
 export type RemoteSyncMeasureData = Pick<
   Measure,
@@ -147,6 +152,7 @@ type RemoteSyncItemDataByModel = {
   document: RemoteSyncDocumentData;
   fieldusersettings: RemoteSyncFieldUserSettingsData;
   glossary: RemoteSyncGlossaryData;
+  httpservice: RemoteSyncHttpServiceData;
   measure: RemoteSyncMeasureData;
   measuretest: RemoteSyncMeasureTestData;
   nativequerysnippet: RemoteSyncNativeQuerySnippetData;

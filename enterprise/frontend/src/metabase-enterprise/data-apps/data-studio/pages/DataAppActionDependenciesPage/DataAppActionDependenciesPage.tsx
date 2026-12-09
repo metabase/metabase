@@ -3,6 +3,8 @@ import { PageContainer } from "metabase/common/data-studio/components/PageContai
 import { ActionDependenciesContent } from "metabase/data-studio/actions/components/ActionDependenciesContent";
 import { Center } from "metabase/ui";
 import * as Urls from "metabase/urls";
+import { LazyHttpActionPage } from "metabase-enterprise/http-actions/routes";
+import { isHttpAction } from "metabase-types/guards";
 
 import { DataAppActionHeader } from "../../components/DataAppActionHeader";
 import { useRouteDataAppAction } from "../../hooks/use-route-data-app-action";
@@ -15,6 +17,17 @@ export function DataAppActionDependenciesPage() {
       <Center h="100%">
         <LoadingAndErrorWrapper loading={isLoading} error={error} />
       </Center>
+    );
+  }
+
+  if (isHttpAction(action)) {
+    return (
+      <LazyHttpActionPage
+        key={action.id}
+        app={app}
+        action={action}
+        tab="dependencies"
+      />
     );
   }
 

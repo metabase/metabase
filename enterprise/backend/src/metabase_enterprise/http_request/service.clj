@@ -1,13 +1,14 @@
 (ns metabase-enterprise.http-request.service
   "What a write refuses in an HTTP service on its own, whatever its actions: every problem answers `[path message]`, the
-  path leading into the service's columns."
+  path leading into the service's columns. Also the names a service uses, and why it can't run yet."
   (:require
    [clojure.string :as str]
    [metabase-enterprise.http-request.problems :as problems]
    [metabase-enterprise.http-request.render :as render]
    [metabase-enterprise.http-request.schema :as http-request.schema]
    [metabase.util :as u]
-   [metabase.util.i18n :refer [tru]]))
+   [metabase.util.i18n :refer [tru]]
+   [metabase.util.malli :as mu]))
 
 (set! *warn-on-reflection* true)
 
@@ -71,3 +72,15 @@
       :variables (into (set (:variables used)) (map :name) variables)}))
   ([service usages]
    (merge-with into (names service) (update-vals (get usages (:entity_id service)) (comp set keys)))))
+
+(mu/defn setup-reasons :- [:sequential :string]
+  "Why a service, or an action of it, can't run yet, in order: the `unset-secrets` and the `unset-variables`, which have
+  no value on this instance, and the `identity-errors` of a request that sends the user's identity. Empty when it can."
+  [{:keys [unset-secrets unset-variables identity-errors]} :- [:map {:closed true}
+                                                               [:unset-secrets   [:sequential :string]]
+                                                               [:unset-variables [:sequential :string]]
+                                                               [:identity-errors [:sequential :string]]]]
+  (-> (cond-> []
+        (seq unset-secrets)   (conj (tru "These secrets aren''t set: {0}." (str/join ", " unset-secrets)))
+        (seq unset-variables) (conj (tru "These variables aren''t set: {0}." (str/join ", " unset-variables))))
+      (into identity-errors)))

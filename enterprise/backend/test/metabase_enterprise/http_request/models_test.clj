@@ -82,6 +82,21 @@
   "The entity id of a second service."
   "otherservice000000001")
 
+(deftest set-names-test
+  (mt/with-temp [:model/HttpRequestSecret   _ (secret-row "crm_api_token")
+                 :model/HttpRequestSecret   _ (assoc (secret-row "crm_api_token") :service_entity_id other-eid)
+                 :model/HttpRequestVariable _ (variable-row "crm_base_url" "https://crm.example.com")]
+    (testing "each row named exactly one of the names of its service, as service and name, for each kind"
+      (is (= {:secrets #{[service-eid "crm_api_token"]}}
+             (http-request/set-names {service-eid {:secrets ["crm_api_token" "CRM_API_TOKEN" "missing_token"]}})))
+      (is (= {:secrets   #{[service-eid "crm_api_token"] [other-eid "crm_api_token"]}
+              :variables #{[service-eid "crm_base_url"]}}
+             (http-request/set-names {service-eid {:secrets #{"crm_api_token"} :variables ["crm_base_url"]}
+                                      other-eid   {:secrets ["crm_api_token"] :variables ["crm_base_url"]}}))))
+    (testing "no statement for no names"
+      (is (= {:secrets #{} :variables #{}} (http-request/set-names {service-eid {:secrets [] :variables []}})))
+      (is (zero? (events.tu/statement-count! #(http-request/set-names {service-eid {:secrets [] :variables []}})))))))
+
 (deftest same-name-in-two-services-test
   (mt/with-temp [:model/HttpRequestSecret _ (assoc (secret-row "api_token") :value "a")
                  :model/HttpRequestSecret _ (assoc (secret-row "api_token") :value "b" :service_entity_id other-eid)

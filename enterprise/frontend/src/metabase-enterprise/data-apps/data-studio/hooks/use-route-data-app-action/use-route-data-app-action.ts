@@ -1,11 +1,15 @@
 import { t } from "ttag";
 
-import { skipToken, useGetActionQuery } from "metabase/api";
+import { skipToken } from "metabase/api";
 import { useActionDatabases } from "metabase/data-studio/actions/hooks/use-action-databases";
 import { useParams } from "metabase/router";
 import * as Urls from "metabase/urls";
-import { useGetDataAppQuery } from "metabase-enterprise/api";
+import {
+  useGetDataAppActionQuery,
+  useGetDataAppQuery,
+} from "metabase-enterprise/api";
 
+/** The app and the action of the route, of any type, and the databases a query action's pages need. */
 export function useRouteDataAppAction() {
   const params = useParams<{ slug: string; actionId: string }>();
   const slug = params.slug ?? "";
@@ -16,21 +20,17 @@ export function useRouteDataAppAction() {
     error: appError,
   } = useGetDataAppQuery(slug);
   const {
-    currentData,
+    currentData: action,
     isFetching: isFetchingAction,
     error: actionFetchError,
-  } = useGetActionQuery(actionId != null ? { id: actionId } : skipToken);
+  } = useGetDataAppActionQuery(actionId != null ? { id: actionId } : skipToken);
   const {
     databases,
     isLoading: isLoadingDatabases,
     error: databasesError,
   } = useActionDatabases();
 
-  const action =
-    currentData?.type === "query" || currentData?.type === "implicit"
-      ? currentData
-      : undefined;
-  const isLoadingAction = currentData === undefined && isFetchingAction;
+  const isLoadingAction = action === undefined && isFetchingAction;
   const isActionNotFound =
     !isLoadingAction && actionFetchError === undefined && action === undefined;
   const actionError = isActionNotFound

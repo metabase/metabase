@@ -104,6 +104,15 @@ export function DataStudioLayout() {
           isSelected={currentTab === "snippets"}
           showLabel={isNavbarOpened}
         />
+        {isAdmin && PLUGIN_DATA_APPS.isEnabled && (
+          <AreaTab
+            label={t`Services`}
+            icon="network"
+            to={Urls.dataStudioServices()}
+            isSelected={currentTab === "services"}
+            showLabel={isNavbarOpened}
+          />
+        )}
         <AreaTab
           label={t`Data actions`}
           icon="bolt"

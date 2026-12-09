@@ -1,10 +1,12 @@
 import fetchMock from "fetch-mock";
 
 import type {
+  ActionTestResult,
   CardId,
   DashCardId,
   DashboardId,
   GetPublicAction,
+  HttpAction,
   ParametersForActionExecution,
   WritebackAction,
   WritebackActionId,
@@ -58,6 +60,41 @@ export function setupActionsEndpoints(actions: WritebackAction[]) {
   setupActionPostEndpoint();
 
   actions.forEach((action) => setupActionEndpoints(action));
+}
+
+/**
+ * The list answers the HTTP type and one `archived` state per call, as the backend does, and `GET /api/action/:id`
+ * serves each action.
+ */
+export function setupHttpActionsEndpoints(actions: HttpAction[]) {
+  fetchMock.get("path:/api/action", ({ url }) => {
+    const params = new URL(url).searchParams;
+    const archived = params.get("archived") === "true";
+    return actions.filter(
+      (action) =>
+        action.type === params.get("type") && action.archived === archived,
+    );
+  });
+
+  actions.forEach((action) => {
+    fetchMock.get(`path:/api/action/${action.id}`, action);
+  });
+}
+
+type TestActionRefusal = {
+  status: number;
+  body: { message: string; "error-code": string };
+};
+
+/**
+ * `POST /api/ee/http-action/test` answers with a test run, or with the error status and body of a test it refuses.
+ */
+export function setupTestActionEndpoint(
+  response: ActionTestResult | TestActionRefusal,
+) {
+  fetchMock.post("path:/api/ee/http-action/test", response, {
+    name: "action-test",
+  });
 }
 
 export function setupModelActionsEndpoints(

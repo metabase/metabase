@@ -146,6 +146,15 @@
 (mr/def ::action.parameters
   [:sequential [:ref ::action.parameter]])
 
+(mr/def ::http-action.status
+  "Whether an HTTP action can run on this instance, and why not: `ok`; `needs-setup` when a secret or variable it uses
+  has no value on its service, or it sends the user's identity and the instance can't sign it; `broken` when its
+  service is missing, or its definition was stored unchecked, by an import without the data apps feature, and doesn't
+  pass the checks."
+  [:map {:closed true}
+   [:status  [:enum {:decode/normalize keyword} :ok :needs-setup :broken]]
+   [:reasons [:sequential :string]]])
+
 (def ^:private http-action-entries
   "The definition of an HTTP action, as a JSON object: the Action write functions check it, with the data apps
   feature, and say where it is wrong."
@@ -168,7 +177,8 @@
                                          [:creator {:optional true} [:maybe ::users.schema/user]]
                                          [:collection {:optional true} [:maybe :metabase.collections.schema/collection-or-root]]
                                          [:model {:optional true} [:maybe :metabase.queries.schema/card]]
-                                         [:can_write {:optional true} :boolean]]
+                                         [:can_write {:optional true} :boolean]
+                                         [:status {:optional true} ::http-action.status]]
                                 :update [[:id {:optional true} ::id]]
                                 :insert nil)
                               [[:name                   required-for-insert :string]

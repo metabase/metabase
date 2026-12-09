@@ -1,0 +1,172 @@
+import { c, t } from "ttag";
+
+import { MetadataCard } from "metabase/common/data-studio/components/AboutSidebar/MetadataCard";
+import { MetadataRow } from "metabase/common/data-studio/components/AboutSidebar/MetadataRow";
+import { Stack } from "metabase/ui";
+import type {
+  HttpActionResponse,
+  HttpActionResultField,
+} from "metabase-types/api";
+
+import {
+  DefinitionSection,
+  NamedValueRow,
+  TemplateCode,
+  ValueSourceBadge,
+  getValueInEffect,
+} from "../HttpDefinitionParts";
+import { getTypeLabel } from "../HttpParametersDefinition";
+
+const PATH_EXAMPLES = "error.message, errors[0].text, error['detail.text']";
+
+type HttpResponseDefinitionProps = {
+  /** The response the action or the service sets itself. */
+  response: HttpActionResponse | null | undefined;
+  /** The service's response, of which an action uses each part until it sets its own. */
+  inherited?: HttpActionResponse | null;
+};
+
+/** How an action or a service reads the response. */
+export function HttpResponseDefinition({
+  response,
+  inherited,
+}: HttpResponseDefinitionProps) {
+  return (
+    <Stack gap="2.5rem">
+      <DefinitionSection
+        label={t`Success statuses`}
+        description={t`The statuses that count as success. With none, any 2xx does.`}
+      >
+        <MetadataCard>
+          <SuccessStatusRow
+            statuses={response?.success_status}
+            inherited={inherited?.success_status}
+          />
+        </MetadataCard>
+      </DefinitionSection>
+      <DefinitionSection
+        label={t`Error message`}
+        description={t`Where the message is in an error response, which the app shows: ${PATH_EXAMPLES}. Without one, a short text response is shown as it is.`}
+      >
+        <MetadataCard>
+          <ErrorMessageRow
+            path={response?.error_message}
+            inherited={inherited?.error_message}
+          />
+        </MetadataCard>
+      </DefinitionSection>
+      <DefinitionSection
+        label={t`Result`}
+        description={t`The fields of a successful response that reach the app. Nothing else of the response does. A field without a path is the top-level field of its name.`}
+      >
+        <MetadataCard withConnector={false}>
+          <ResultFieldRows
+            result={response?.result}
+            inherited={inherited?.result}
+          />
+        </MetadataCard>
+      </DefinitionSection>
+    </Stack>
+  );
+}
+
+type SuccessStatusRowProps = {
+  statuses: number[] | undefined;
+  inherited: number[] | undefined;
+};
+
+/** The success statuses, the service's while there are none of its own. */
+function SuccessStatusRow({
+  statuses = [],
+  inherited = [],
+}: SuccessStatusRowProps) {
+  const isOwn = statuses.length > 0;
+  const shownStatuses = isOwn ? statuses : inherited;
+  if (shownStatuses.length === 0) {
+    return (
+      <MetadataRow icon="check" muted>
+        {t`Any 2xx`}
+      </MetadataRow>
+    );
+  }
+  return (
+    <MetadataRow
+      icon="check"
+      rightSection={!isOwn && <ValueSourceBadge source="service" />}
+    >
+      {shownStatuses.join(", ")}
+    </MetadataRow>
+  );
+}
+
+type ErrorMessageRowProps = {
+  path: string | undefined;
+  inherited: string | undefined;
+};
+
+/** The path of the error message in effect, and where it comes from when it isn't set here. */
+function ErrorMessageRow({ path, inherited }: ErrorMessageRowProps) {
+  const inEffect = getValueInEffect(path === "" ? undefined : path, inherited);
+  if (inEffect === undefined) {
+    return (
+      <MetadataRow icon="warning" muted>
+        {t`No path`}
+      </MetadataRow>
+    );
+  }
+  return (
+    <MetadataRow
+      icon="warning"
+      rightSection={<ValueSourceBadge source={inEffect.source} />}
+    >
+      <TemplateCode>{inEffect.value}</TemplateCode>
+    </MetadataRow>
+  );
+}
+
+type ResultFieldRowsProps = {
+  result: Record<string, HttpActionResultField> | undefined;
+  inherited: Record<string, HttpActionResultField> | undefined;
+};
+
+/** A row of each result field, with its path and its type: the service's while there are none of its own. */
+function ResultFieldRows({
+  result = {},
+  inherited = {},
+}: ResultFieldRowsProps) {
+  const ownFields = Object.entries(result);
+  const isOwn = ownFields.length > 0;
+  const fields = isOwn ? ownFields : Object.entries(inherited);
+  if (fields.length === 0) {
+    return (
+      <MetadataRow icon="field" muted>
+        {t`No result fields. The app gets an empty result.`}
+      </MetadataRow>
+    );
+  }
+  return fields.map(([name, field]) => (
+    <NamedValueRow
+      key={name}
+      icon="field"
+      name={name}
+      value={
+        typeof field === "string" || field.path === name
+          ? undefined
+          : field.path
+      }
+      note={getResultFieldTypeLabel(field)}
+      rightSection={!isOwn && <ValueSourceBadge source="service" />}
+    />
+  ));
+}
+
+function getResultFieldTypeLabel(field: HttpActionResultField): string {
+  if (typeof field === "string") {
+    return getTypeLabel(field);
+  }
+  if (field.type === "enum") {
+    const values = field.values.join(", ");
+    return c("{0} is the values a result field can have").t`Enum: ${values}`;
+  }
+  return getTypeLabel(field.type);
+}

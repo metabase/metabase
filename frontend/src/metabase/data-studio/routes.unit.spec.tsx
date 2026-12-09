@@ -1,14 +1,26 @@
 import fetchMock from "fetch-mock";
 
+import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import { lazyLoaders } from "__support__/lazy-routes";
-import { setupUserKeyValueEndpoints } from "__support__/server-mocks";
-import { createMockSettingsState, createMockState } from "__support__/state";
+import {
+  setupHttpActionsEndpoints,
+  setupHttpServicesEndpoints,
+  setupListDataAppsEndpoint,
+  setupUserKeyValueEndpoints,
+} from "__support__/server-mocks";
+import { mockSettings } from "__support__/settings";
+import { createMockState } from "__support__/state";
 import { act, renderWithProviders, screen } from "__support__/ui";
 import { delay } from "__support__/utils";
+import { reinitialize } from "metabase/plugins";
 import { Outlet, Route } from "metabase/router";
 import * as Urls from "metabase/urls";
 import { defer } from "metabase/utils/promise";
-import { createMockUser } from "metabase-types/api/mocks";
+import {
+  createMockHttpService,
+  createMockTokenFeatures,
+  createMockUser,
+} from "metabase-types/api/mocks";
 
 import {
   DataStudioIndexRedirect,
@@ -136,26 +148,85 @@ describe("Data Studio index redirect", () => {
   });
 });
 
+type SetupDataStudioRouteOpts = {
+  initialRoute: string;
+  hasDataAppsPlugin?: boolean;
+  hasDataAppsFeature?: boolean;
+};
+
+function setupDataStudioRoute({
+  initialRoute,
+  hasDataAppsPlugin = false,
+  hasDataAppsFeature = false,
+}: SetupDataStudioRouteOpts) {
+  setupHttpActionsEndpoints([]);
+  setupListDataAppsEndpoint([]);
+  setupUserKeyValueEndpoints({
+    namespace: "data_studio",
+    key: "isNavbarOpened",
+    value: true,
+  });
+  const settings = mockSettings({
+    "has-user-setup": true,
+    "token-features": createMockTokenFeatures({
+      "data-apps": hasDataAppsFeature,
+    }),
+  });
+  setupHttpServicesEndpoints([createMockHttpService()]);
+  if (hasDataAppsPlugin) {
+    setupEnterpriseOnlyPlugin("data-apps");
+  }
+
+  renderWithProviders(<Route path="/">{getDataStudioRoutes(Outlet)}</Route>, {
+    withRouter: true,
+    initialRoute,
+    storeInitialState: createMockState({
+      currentUser: createMockUser({ is_superuser: true }),
+      settings,
+    }),
+  });
+}
+
 describe("Data Studio data apps route", () => {
   it("shows the data apps upsell to admins without the data apps plugin", async () => {
-    setupUserKeyValueEndpoints({
-      namespace: "data_studio",
-      key: "isNavbarOpened",
-      value: true,
-    });
-
-    renderWithProviders(<Route path="/">{getDataStudioRoutes(Outlet)}</Route>, {
-      withRouter: true,
-      initialRoute: Urls.dataStudioDataApps(),
-      storeInitialState: createMockState({
-        currentUser: createMockUser({ is_superuser: true }),
-        settings: createMockSettingsState({ "has-user-setup": true }),
-      }),
-    });
+    setupDataStudioRoute({ initialRoute: Urls.dataStudioDataApps() });
 
     expect(
       await screen.findByRole("heading", { name: "Build data apps" }),
     ).toBeInTheDocument();
+  });
+});
+
+describe("Data Studio service routes", () => {
+  afterEach(() => {
+    reinitialize();
+  });
+
+  // the EE page specs render each page under the services route
+  it("has the service pages with the feature", async () => {
+    setupDataStudioRoute({
+      initialRoute: "/data-studio/services",
+      hasDataAppsPlugin: true,
+      hasDataAppsFeature: true,
+    });
+
+    expect(
+      await screen.findByTestId("http-service-list-page"),
+    ).toBeInTheDocument();
+  });
+
+  it("has no service pages without the feature", async () => {
+    setupDataStudioRoute({
+      initialRoute: "/data-studio/services/1/secrets/1",
+      hasDataAppsPlugin: true,
+    });
+
+    expect(
+      await screen.findByText("The page you asked for couldn't be found."),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("http-request-value-page"),
+    ).not.toBeInTheDocument();
   });
 });
 

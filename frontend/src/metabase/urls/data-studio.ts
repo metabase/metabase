@@ -6,6 +6,7 @@ import type {
   DatabaseId,
   ErdParams,
   FieldId,
+  HttpServiceId,
   MeasureId,
   NativeQuerySnippetId,
   SchemaName,
@@ -15,6 +16,7 @@ import type {
 } from "metabase-types/api";
 
 import { type DataTestRunListParams, dataTestRuns } from "./data-testing";
+import { withTab } from "./utils";
 
 const ROOT_URL = "/data-studio";
 
@@ -119,6 +121,46 @@ export function dataStudioSnippets(params: ExpandedIdsParams = {}) {
 
 export function dataStudioActions(params: ExpandedIdsParams = {}) {
   return `${ROOT_URL}/actions${getExpandedIdsQueryString(params)}`;
+}
+
+export function dataStudioServices() {
+  return `${ROOT_URL}/services`;
+}
+
+/** The tabs of a service's page besides its definition, by their URL segment. */
+export type DataStudioServiceTab = "secrets" | "variables" | "dependencies";
+
+export function dataStudioService(
+  serviceId: HttpServiceId,
+  tab?: DataStudioServiceTab,
+) {
+  return withTab(`${dataStudioServices()}/${serviceId}`, tab);
+}
+
+/** The tabs of a secret's or a variable's page besides its definition, by their URL segment. */
+export type DataStudioHttpRequestValueTab = "dependencies";
+
+/** The tabs of a service's page that list its secrets and its variables. */
+type DataStudioServiceValueList = "secrets" | "variables";
+
+export function dataStudioServiceValue(
+  serviceId: HttpServiceId,
+  list: DataStudioServiceValueList,
+  id: number,
+  tab?: DataStudioHttpRequestValueTab,
+) {
+  return withTab(`${dataStudioService(serviceId, list)}/${id}`, tab);
+}
+
+/** The page that creates a secret or a variable, with `name` filled in when given. */
+export function newDataStudioServiceValue(
+  serviceId: HttpServiceId,
+  list: DataStudioServiceValueList,
+  name?: string,
+) {
+  const query =
+    name === undefined ? "" : `?${new URLSearchParams({ name }).toString()}`;
+  return `${dataStudioService(serviceId, list)}/new${query}`;
 }
 
 export function dataStudioWorktrees() {

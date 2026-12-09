@@ -10,6 +10,10 @@ import {
 import * as Urls from "metabase/urls";
 import type { NamedUser } from "metabase/utils/user";
 import { visualizations } from "metabase/viz-core";
+import {
+  HTTP_ACTION_ICON_NAME,
+  HTTP_SERVICE_ICON_NAME,
+} from "metabase-enterprise/http-actions/utils";
 import { getParameterType } from "metabase-lib/v1/parameters/utils/parameter-type";
 import type {
   ActionDependencyNodeData,
@@ -32,6 +36,7 @@ import type {
   Transform,
   VisualizationDisplay,
 } from "metabase-types/api";
+import { isHttpActionType } from "metabase-types/guards";
 
 import type {
   DependencyError,
@@ -74,6 +79,9 @@ export function getNodeDescription(node: DependencyNode): string | null {
   switch (node.type) {
     case "document":
     case "sandbox":
+    case "http-action-secret":
+    case "http-action-variable":
+    case "http-action-service":
       return null;
     default:
       return node.data.description ?? "";
@@ -81,6 +89,9 @@ export function getNodeDescription(node: DependencyNode): string | null {
 }
 
 export function getNodeIcon(node: DependencyNode): IconName {
+  if (node.type === "action" && isHttpActionType(node.data.type)) {
+    return HTTP_ACTION_ICON_NAME;
+  }
   return getNodeIconWithType(
     node.type,
     node.type === "card" ? node.data.type : undefined,
@@ -132,6 +143,12 @@ export function getNodeIconWithType(
       return "bolt";
     case "data-app":
       return "app";
+    case "http-action-secret":
+      return "lock";
+    case "http-action-variable":
+      return "variable";
+    case "http-action-service":
+      return HTTP_SERVICE_ICON_NAME;
   }
 }
 
@@ -253,6 +270,34 @@ export function getNodeLink(node: DependencyNode): NodeLink | null {
       return {
         label: t`View this data app`,
         url: Urls.dataApp(node.data.slug),
+      };
+    case "http-action-secret":
+      // a secret whose service is gone has no page
+      return node.data.service_id === null
+        ? null
+        : {
+            label: t`View this secret`,
+            url: Urls.dataStudioServiceValue(
+              node.data.service_id,
+              "secrets",
+              node.id,
+            ),
+          };
+    case "http-action-variable":
+      return node.data.service_id === null
+        ? null
+        : {
+            label: t`View this variable`,
+            url: Urls.dataStudioServiceValue(
+              node.data.service_id,
+              "variables",
+              node.id,
+            ),
+          };
+    case "http-action-service":
+      return {
+        label: t`View this service`,
+        url: Urls.dataStudioService(node.id),
       };
   }
 }
@@ -390,6 +435,9 @@ export function getNodeLocationInfo(
     case "transform":
     case "sandbox":
     case "data-app":
+    case "http-action-secret":
+    case "http-action-variable":
+    case "http-action-service":
       return null;
   }
 }
@@ -458,6 +506,9 @@ export function getNodeCreatedAt(node: DependencyNode): string | null {
     case "snippet":
     case "transform":
     case "action":
+    case "http-action-secret":
+    case "http-action-variable":
+    case "http-action-service":
       return node.data.created_at;
     case "data-app":
       return node.data.created_at ?? null;
@@ -665,6 +716,12 @@ export function getDependencyGroupType(
       return "action";
     case "data-app":
       return "data-app";
+    case "http-action-secret":
+      return "http-action-secret";
+    case "http-action-variable":
+      return "http-action-variable";
+    case "http-action-service":
+      return "http-action-service";
   }
 }
 
@@ -701,6 +758,12 @@ export function getDependencyGroupTypeInfo(
       return { label: t`Data action`, color: "text-secondary" };
     case "data-app":
       return { label: t`Data app`, color: "accent4" };
+    case "http-action-secret":
+      return { label: t`Secret`, color: "text-secondary" };
+    case "http-action-variable":
+      return { label: t`Variable`, color: "text-secondary" };
+    case "http-action-service":
+      return { label: t`Service`, color: "text-secondary" };
   }
 }
 
@@ -719,6 +782,10 @@ export function getNodeTypeInfo(node: DependencyNode): DependencyGroupTypeInfo {
     node.data.query_type === "native"
   ) {
     return { label: t`SQL question`, color: "text-secondary" };
+  }
+
+  if (node.type === "action" && isHttpActionType(node.data.type)) {
+    return { label: t`HTTP action`, color: "text-secondary" };
   }
 
   // For all other cases, use the standard group type info
@@ -754,6 +821,7 @@ export function getDependentGroups(node: DependencyNode): DependentGroup[] {
     measure = 0,
     action = 0,
     "data-app": dataApp = 0,
+    "http-action-service": service = 0,
   } = node.dependents_count ?? {};
 
   const groups: DependentGroup[] = [
@@ -770,6 +838,7 @@ export function getDependentGroups(node: DependencyNode): DependentGroup[] {
     { type: "measure", count: measure },
     { type: "action", count: action },
     { type: "data-app", count: dataApp },
+    { type: "http-action-service", count: service },
   ];
 
   return groups.filter(({ count }) => count !== 0);
@@ -801,10 +870,20 @@ export function getDependencyGroupTitle(
   return t`Used by`;
 }
 
-export function getDependentGroupLabel({
-  type,
-  count,
-}: DependentGroup): string {
+/** Whether only HTTP actions use a node of `nodeType`: a secret, a variable or a service of theirs. */
+export function isUsedOnlyByHttpActions(nodeType: DependencyType): boolean {
+  return (
+    nodeType === "http-action-secret" ||
+    nodeType === "http-action-variable" ||
+    nodeType === "http-action-service"
+  );
+}
+
+/** The count of `group`, the dependents of a node of `nodeType`. */
+export function getDependentGroupLabel(
+  { type, count }: DependentGroup,
+  nodeType: DependencyType,
+): string {
   switch (type) {
     case "question":
       return ngettext(msgid`${count} question`, `${count} questions`, count);
@@ -845,15 +924,27 @@ export function getDependentGroupLabel({
         count,
       );
     case "action":
-      return c("{0} is the number of data actions").ngettext(
-        msgid`${count} data action`,
-        `${count} data actions`,
-        count,
-      );
+      return isUsedOnlyByHttpActions(nodeType)
+        ? c("{0} is the number of HTTP actions").ngettext(
+            msgid`${count} HTTP action`,
+            `${count} HTTP actions`,
+            count,
+          )
+        : c("{0} is the number of data actions").ngettext(
+            msgid`${count} data action`,
+            `${count} data actions`,
+            count,
+          );
     case "data-app":
       return c("{0} is the number of data apps").ngettext(
         msgid`${count} data app`,
         `${count} data apps`,
+        count,
+      );
+    case "http-action-service":
+      return c("{0} is the number of services").ngettext(
+        msgid`${count} service`,
+        `${count} services`,
         count,
       );
     default:

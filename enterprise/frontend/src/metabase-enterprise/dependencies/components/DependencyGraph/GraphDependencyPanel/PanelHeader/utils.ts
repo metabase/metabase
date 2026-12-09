@@ -1,12 +1,13 @@
 import { t } from "ttag";
 
-import type { DependencyGroupType, DependencyNode } from "metabase-types/api";
+import type { DependencyNode } from "metabase-types/api";
 
-import { getNodeLabel } from "../../../../utils";
+import type { DependentGroupType } from "../../../../types";
+import { getNodeLabel, isUsedOnlyByHttpActions } from "../../../../utils";
 
 export function getHeaderLabel(
   node: DependencyNode,
-  groupType: DependencyGroupType,
+  groupType: DependentGroupType,
 ): string {
   const nodeLabel = getNodeLabel(node);
 
@@ -36,8 +37,12 @@ export function getHeaderLabel(
     case "measure":
       return t`Measures that use ${nodeLabel}`;
     case "action":
-      return t`Data actions that use ${nodeLabel}`;
+      return isUsedOnlyByHttpActions(node.type)
+        ? t`HTTP actions that use ${nodeLabel}`
+        : t`Data actions that use ${nodeLabel}`;
     case "data-app":
       return t`Data apps that use ${nodeLabel}`;
+    case "http-action-service":
+      return t`Services that use ${nodeLabel}`;
   }
 }

@@ -1,7 +1,11 @@
 import type { ComponentType } from "react";
 
 import { ActionsSectionLayout } from "metabase/data-studio/app/pages/ActionsSectionLayout";
-import { PLUGIN_DATA_TESTING, PLUGIN_DEPENDENCIES } from "metabase/plugins";
+import {
+  PLUGIN_DATA_APPS,
+  PLUGIN_DATA_TESTING,
+  PLUGIN_DEPENDENCIES,
+} from "metabase/plugins";
 import { Route } from "metabase/router";
 
 /**
@@ -74,4 +78,10 @@ export function getDataStudioActionRoutes(IsAdmin: ComponentType) {
       {PLUGIN_DATA_TESTING.getActionTestRoutes()}
     </Route>
   );
+}
+
+/** The services of HTTP actions; none without the Data apps feature. */
+export function getDataStudioServiceRoutes(IsAdmin: ComponentType) {
+  const routes = PLUGIN_DATA_APPS.getServiceRoutes(IsAdmin);
+  return routes === null ? null : <Route path="services">{routes}</Route>;
 }

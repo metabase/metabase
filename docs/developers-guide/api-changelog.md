@@ -77,7 +77,13 @@ summary: Breaking changes to the Metabase API, listed by release.
   - `GET /api/action` leaves HTTP actions out, unless `type` is `http_action`, which needs the Data Apps premium
     feature. Only superusers read HTTP actions, there, with `GET /api/action/:id`, and among the items of
     `GET /api/collection/:id/items` for its app's collection. A data app never reads them: `GET /api/action/:id`
-    answers `403`.
+    answers `403`. `GET /api/action/:id` returns an archived HTTP action, where it answers `404` for an archived action
+    of any other type.
+  - `GET /api/action` and `GET /api/action/:id` return each HTTP action with `status: {status, reasons}`. `status` is
+    `ok`, `needs-setup` when a secret or variable it uses has no value on its service (a variable with a `default`
+    counts as set) or it signs the user's identity and JWT SSO isn't set up, or `broken` when its service is missing,
+    or its definition was stored unchecked, by an import without the data apps feature, and doesn't pass the checks.
+    `reasons` say what is missing or wrong.
   - `POST /api/action/:id/execute` runs an HTTP action only for the data app whose collection holds it, called by a
     user who can open the app. It answers `403` with the `error-code` `not-allowed` to another app or a request that
     isn't an app's, a plain `403` to a user who can't open the app, and `404` for a disabled or missing app or an id
@@ -105,11 +111,12 @@ summary: Breaking changes to the Metabase API, listed by release.
   - The new `POST /api/ee/apps/generate/http-actions` takes, for superusers only, `{collection, actions}`: the entity id
     of a data app's collection, and the HTTP actions its `metabase.http-actions.ts` defines, by export name, each with
     the keys of its YAML file (`entity_id`, `name`, `description`, `type` and `http_action`), templates as written.
-    It answers `[{path, contents}]`, sorted by `path`: for each action, the name and text of its YAML file in the
-    collection's directory as a remote-sync export writes them once a pull reads the file, so that the next pull finds
-    it unchanged. It saves nothing. It answers `400` with `errors` by export name for each definition without
-    `entity_id`, of another type, with a key that a definition doesn't hold, or that a save would refuse, and for each
-    whose entity id or file another's would be too.
+    It answers `[{path, contents, status}]`, sorted by `path`: for each action, the name and text of its YAML file in
+    the collection's directory as a remote-sync export writes them once a pull reads the file, so that the next pull
+    finds it unchanged, and `{status, reasons}`, as `GET /api/action` would give them for the action once imported.
+    It saves nothing. It answers `400` with `errors` by export name for each definition without `entity_id`, of
+    another type, with a key that a definition doesn't hold, or that a save would refuse, and for each whose entity id
+    or file another's would be too.
   - The new `POST /api/ee/http-action/generate-service` takes, for superusers only, `{contents}`, the text of the YAML
     file of an HTTP service, and answers `{path, contents}`: the file's path in the synced repository and its text as
     a remote-sync export writes them once a pull reads the file. It saves nothing. Text that isn't the YAML of a
@@ -120,8 +127,10 @@ summary: Breaking changes to the Metabase API, listed by release.
     lists them and `GET /:id` reads one. Nobody writes a service through the API: a remote-sync import writes the
     custom ones, and Metabase ships the built-in ones. A service has `name`, `description`, `request` (`url`, and maybe
     `headers`, `timeout_ms` and `sign_identity`), `response`, and the details of its secrets and variables as `secrets`
-    and `variables`. Responses add `action_count`, `status` (`ok`, or `needs-setup` while a secret or variable that the
-    service or its actions use has no value and no default) and `can_write`, which is always `false`.
+    and `variables`. Responses add `action_count`, `status`, `status_reasons` and `can_write`, which is always
+    `false`. `status` is `needs-setup` while a secret or variable that the service or its actions use has no value
+    and no default, or while the service sends the user's identity and this instance can't sign it (no JWT SSO, or no
+    JWT SSO secret), and `ok` otherwise. `status_reasons` says why, in that order, and is empty for `ok`.
   - The new `/api/ee/http-service/:id/secret` and `/api/ee/http-service/:id/variable` endpoints manage, for
     superusers only, the secrets and variables of a service: `GET` lists them, `GET /:secret-id` (`/:variable-id`)
     reads one, `POST` creates one, `PUT` changes one and `DELETE` deletes one. Each has the `service_entity_id` of

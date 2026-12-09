@@ -1,5 +1,7 @@
 import type { CardId, WritebackActionId } from "metabase-types/api";
 
+import { withTab } from "./utils";
+
 /**
  * Canonical data-app URLs. `DATA_APP_URL_SEGMENT` is the single source of
  * truth for the `apps` path segment; the page, admin, and iframe-embed URLs
@@ -59,11 +61,19 @@ export function dataStudioDataAppPermissions(slug: string) {
   return `${dataStudioDataApp(slug)}/permissions`;
 }
 
+/** The tabs of an app's HTTP action page besides its definition, by their URL segment. */
+export type DataStudioDataAppHttpActionTab =
+  | "parameters"
+  | "response"
+  | "test"
+  | "dependencies";
+
 export function dataStudioDataAppAction(
   slug: string,
   actionId: WritebackActionId,
+  tab?: DataStudioDataAppHttpActionTab,
 ) {
-  return `${dataStudioDataAppActions(slug)}/${actionId}`;
+  return withTab(`${dataStudioDataAppActions(slug)}/${actionId}`, tab);
 }
 
 export function dataStudioDataAppActionFields(

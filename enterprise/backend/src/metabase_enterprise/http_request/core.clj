@@ -19,6 +19,7 @@
  [http-request.db
   services]
  [metabase-enterprise.http-request.identity
+  identity-setup-errors
   sign-identity]
  [metabase-enterprise.http-request.mask
   mask]
@@ -39,11 +40,13 @@
   request-headers
   send!]
  [metabase-enterprise.http-request.service
-  service-problems]
+  service-problems
+  setup-reasons]
  [metabase-enterprise.http-request.usages
   all-service-usages
   all-usages
   service-usages
+  set-names
   usages])
 
 (def ^:private default-timeout-ms 10000)

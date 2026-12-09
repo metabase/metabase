@@ -20,13 +20,15 @@
 (set! *warn-on-reflection* true)
 
 (mr/def ::service
-  "A service as the API returns it: its columns, how many actions name it, archived ones included, and whether a secret
-  or variable that it or its actions use has no value. Nobody can change it."
+  "A service as the API returns it: its columns, how many actions name it, archived ones included, whether it can run,
+  and why not as `:status_reasons`: a secret or variable that it or its actions use has no value, or this instance
+  can't sign the user's identity it sends. Nobody can change it."
   [:merge ::http-request.schema/service
    [:map
-    [:action_count [:int {:min 0}]]
-    [:status       [:enum "ok" "needs-setup"]]
-    [:can_write    [:= false]]]])
+    [:action_count   [:int {:min 0}]]
+    [:status         [:enum "ok" "needs-setup"]]
+    [:status_reasons [:sequential :string]]
+    [:can_write      [:= false]]]])
 
 (mr/def ::stored
   "What a response adds to the columns of a stored secret or variable: whether it is set, which one that a service or
@@ -58,28 +60,28 @@
 (def ^:private variables (models/kinds :variables))
 
 (defn- presented-services
-  "`services` as the API returns them, reading for all of them at once the actions that name them, and which of the
-  names they use have a value."
+  "`services` as the API returns them, reading for all of them at once the actions that name them, which of the names
+  they use have a value, and whether this instance can sign the user's identity."
   [services]
-  (let [usages        (http-request/all-usages)
-        actions       (http-request/all-service-usages (mapv :entity_id services))
-        names         (into {} (map (juxt :entity_id #(http-request.service/names % usages))) services)
-        set-names     (fn [{:keys [model] kind :names}]
-                        (into #{}
-                              (map (juxt :service_entity_id :name))
-                              (http-request.db/rows-named model (for [[eid used] names, n (kind used)] [eid n])
-                                                          {:set? true})))
-        set-secrets   (set-names secrets)
-        set-variables (set-names variables)]
-    (for [{:keys [entity_id variables] :as service} services
+  (let [usages          (http-request/all-usages)
+        actions         (http-request/all-service-usages (mapv :entity_id services))
+        names           (into {} (map (juxt :entity_id #(http-request.service/names % usages))) services)
+        set-names       (http-request/set-names names)
+        identity-errors (delay (http-request/identity-setup-errors))]
+    (for [{:keys [entity_id request variables] :as service} services
           :let [used     (names entity_id)
                 defaults (into #{} (comp (filter #(contains? % :default)) (map :name)) variables)
-                unset?   (or (some #(not (set-secrets [entity_id %])) (:secrets used))
-                             (some #(not (or (set-variables [entity_id %]) (defaults %))) (:variables used)))]]
+                unset    (fn [kind has-value?]
+                           (sort (remove #(or (get-in set-names [kind [entity_id %]]) (has-value? %)) (kind used))))
+                reasons  (http-request/setup-reasons
+                          {:unset-secrets   (unset :secrets (constantly false))
+                           :unset-variables (unset :variables defaults)
+                           :identity-errors (if (:sign_identity request) @identity-errors [])})]]
       (assoc service
-             :action_count (count (get actions entity_id))
-             :status       (if unset? "needs-setup" "ok")
-             :can_write    false))))
+             :action_count   (count (get actions entity_id))
+             :status         (if (seq reasons) "needs-setup" "ok")
+             :status_reasons reasons
+             :can_write      false))))
 
 (api.macros/defendpoint :get "/" :- [:sequential ::service]
   "The services of this worktree, in name order."

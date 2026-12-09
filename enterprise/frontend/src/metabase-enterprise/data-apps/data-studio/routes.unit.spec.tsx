@@ -10,6 +10,8 @@ import {
   setupDataAppGroupsEndpoint,
   setupDataAppRepoStatusEndpoint,
   setupDatabaseListEndpoint,
+  setupHttpActionsEndpoints,
+  setupHttpServicesEndpoints,
   setupListDataAppsEndpoint,
   setupTableQueryMetadataEndpoint,
   setupUserAcknowledgementEndpoints,
@@ -30,6 +32,8 @@ import {
   createMockDatabase,
   createMockDataset,
   createMockField,
+  createMockHttpAction,
+  createMockHttpService,
   createMockImplicitQueryAction,
   createMockTable,
 } from "metabase-types/api/mocks";
@@ -181,6 +185,8 @@ describe("data app routes in Data Studio", () => {
       ],
     });
     setupActionEndpoints(ADD_TEAM_ACTION);
+    setupHttpActionsEndpoints([]);
+    setupHttpServicesEndpoints([]);
     setupTableQueryMetadataEndpoint(TEAMS_TABLE);
     setupDatabaseListEndpoint([DATABASE]);
     const { router } = setup({ initialRoute: "/data-studio/apps/teams" });
@@ -198,6 +204,42 @@ describe("data app routes in Data Studio", () => {
     expect(
       within(definition).getByTestId("data-app-action-header"),
     ).toHaveTextContent("addTeam");
+  });
+
+  it("opens an app's HTTP action under the app", async () => {
+    const dealDeskApp = createMockDataApp({
+      id: 3,
+      slug: "deal-desk",
+      name: "Deal desk",
+      resource_collection_id: 12,
+    });
+    setupDataAppEndpoint(dealDeskApp);
+    setupHttpActionsEndpoints([
+      createMockHttpAction({ id: 7, collection_id: 12 }),
+    ]);
+    setupHttpServicesEndpoints([createMockHttpService()]);
+    setupDatabaseListEndpoint([]);
+    setup({ initialRoute: "/data-studio/apps/deal-desk/actions/7/test" });
+
+    expect(
+      await screen.findByRole("button", { name: /Send/ }),
+    ).toBeInTheDocument();
+    const header = screen.getByTestId("http-action-header");
+    expect(within(header).getByRole("tab", { name: "Test" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    const breadcrumbs = within(header).getByTestId("data-studio-breadcrumbs");
+    expect(
+      within(breadcrumbs)
+        .getAllByRole("link")
+        .map((link) => [link.textContent, link.getAttribute("href")]),
+    ).toEqual([
+      ["Data apps", "/data-studio/apps"],
+      ["Deal desk", "/data-studio/apps/deal-desk"],
+      ["Actions", "/data-studio/apps/deal-desk/actions"],
+    ]);
+    expect(breadcrumbs).toHaveTextContent(/requestDiscount$/);
   });
 
   it("shows the new status after making the app a draft and live again", async () => {

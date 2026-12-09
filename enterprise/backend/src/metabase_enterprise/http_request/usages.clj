@@ -1,5 +1,11 @@
 (ns metabase-enterprise.http-request.usages
-  "Which items of other modules use the services, and the names of their secrets and variables.")
+  "Which items of other modules use the services, and the names of their secrets and variables, and the rows those
+  names have."
+  (:require
+   [metabase-enterprise.http-request.db :as http-request.db]
+   [metabase-enterprise.http-request.schema :as http-request.schema]
+   [metabase.util.malli :as mu]
+   [metabase.util.malli.schema :as ms]))
 
 (defmulti usages
   "The names of the secrets and variables of each service that `consumer`, the keyword of a module whose items call
@@ -49,3 +55,25 @@
              (partial merge-with into)
              {}
              (keys (methods service-usages))))
+
+(def ^:private kind-models
+  {:secrets   :model/HttpRequestSecret
+   :variables :model/HttpRequestVariable})
+
+(def ^:private ServiceNames
+  [:map-of ms/NanoIdString [:map {:closed true}
+                            [:secrets   {:optional true} ::http-request.schema/names]
+                            [:variables {:optional true} ::http-request.schema/names]]])
+
+(mu/defn set-names :- [:map-of (into [:enum] (keys kind-models)) [:set [:tuple ms/NanoIdString :string]]]
+  "Of the names of each service, `{service-eid {:secrets names :variables names}}`, those of a secret or variable that
+  has a value, as `[service-eid name]`, for each kind given. Runs one statement for each kind it is given names of."
+  [service-names :- ServiceNames]
+  (into {}
+        (map (fn [kind]
+               [kind (into #{}
+                           (map (juxt :service_entity_id :name))
+                           (http-request.db/rows-named (kind-models kind)
+                                                       (vec (for [[eid kinds] service-names, n (get kinds kind)] [eid n]))
+                                                       {:set? true}))]))
+        (distinct (mapcat keys (vals service-names)))))
