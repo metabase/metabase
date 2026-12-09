@@ -30,6 +30,7 @@
   all record the same constant [[dev-version]], so for them the deployment is the only thing that tells runs apart."
   (:require
    [clojure.string :as str]
+   [environ.core :as env]
    [metabase.app-db.connection :as mdb.connection]
    [metabase.app-db.db :as app-db.db]
    [metabase.config.core :as config]
@@ -378,6 +379,40 @@
   changelog, or a deployment with no recorded version)."
   [^Connection conn ^Database database]
   (:ran-version (first (recorded-deployments conn database))))
+
+(defn already-migrated-for-current-version?
+  "Fast-path check using plain JDBC (without instantiating Liquibase or parsing YAML changelogs) to see if
+  the application database on `conn` is already at a deployment recorded for the exact current non-SNAPSHOT
+  release version, with no active Liquibase migration lock. Returns falsey on any uncertainty so callers
+  fall back to full Liquibase."
+  [^Connection conn]
+  (let [tag     (:tag config/mb-version-info)
+        current (real-recorded-version)]
+    (when (and current
+               (not config/is-dev?)
+               (not config/is-test?)
+               (not (str/ends-with? (str tag) "-SNAPSHOT"))
+               (not= "false" (env/env :mb-db-fast-migration-check)))
+      (let [changelog-tbl (if (postgres?) "databasechangelog" "DATABASECHANGELOG")
+            lock-tbl      (if (postgres?) "databasechangeloglock" "DATABASECHANGELOGLOCK")]
+        (when (and (table-exists? changelog-tbl conn)
+                   (versions-table-exists? conn)
+                   (table-exists? lock-tbl conn))
+          (try
+            (let [locked? (with-open [stmt (.createStatement conn)
+                                      rs   (.executeQuery stmt (format "SELECT locked FROM %s WHERE id = 1" lock-tbl))]
+                            (and (.next rs) (.getBoolean rs 1)))]
+              (when-not locked?
+                (when-let [newest-dep (:deployment_id (app-db.db/newest-changelog-row conn (table-key changelog-tbl)))]
+                  (let [version-rows (app-db.db/version-rows conn (versions-key))]
+                    (boolean
+                     (some (fn [{:keys [deployment_id metabase_version]}]
+                             (and (= deployment_id newest-dep)
+                                  (= metabase_version current)))
+                           version-rows))))))
+            (catch Throwable e
+              (log/debug e "Fast migration check fell back to full Liquibase")
+              false)))))))
 
 (defn current-schema-major
   "[[schema-major]] of the application database on `conn`."

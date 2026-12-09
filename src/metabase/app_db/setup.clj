@@ -331,14 +331,21 @@
            ;; Migrations ask whether this is MariaDB while Liquibase holds a connection. Answering now spares them a
            ;; second checkout.
            (mdb.connection/record-mariadb! (verify-db-connection db-type data-source))
-           (error-if-downgrade-required! data-source)
-           (let [db-state (mdb.encryption/encryption-state)]
-             (when manage-encryption-state?
-               (mdb.encryption/check-encryption db-state))
-             (run-schema-migrations! data-source auto-migrate?)
-             (migrate-settings! db-state)
-             (when manage-encryption-state?
-               (mdb.encryption/record-encryption-state! db-state)))))))
+           (let [skip-liquibase? (and auto-migrate?
+                                      (with-open [conn (.getConnection ^javax.sql.DataSource data-source)]
+                                        (versions/already-migrated-for-current-version? conn)))]
+             (when-not skip-liquibase?
+               (error-if-downgrade-required! data-source))
+             (let [db-state (mdb.encryption/encryption-state)]
+               (when manage-encryption-state?
+                 (mdb.encryption/check-encryption db-state))
+               (if skip-liquibase?
+                 (log/infof "Database already migrated for %s; skipping Liquibase check %s"
+                            (versions/current-recorded-version) (u/emoji "✅"))
+                 (run-schema-migrations! data-source auto-migrate?))
+               (migrate-settings! db-state)
+               (when manage-encryption-state?
+                 (mdb.encryption/record-encryption-state! db-state))))))))
    :done))
 
 (defn release-migration-locks!

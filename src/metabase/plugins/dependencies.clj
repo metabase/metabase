@@ -52,11 +52,17 @@
 
 (defmethod dependency-satisfied? :class
   [_ {{plugin-name :name} :info} {^String classname :class, message :message, :as _dep}]
-  (try
-    (Class/forName classname false (classloader/the-classloader))
-    (catch ClassNotFoundException _
-      (warn-about-required-dependencies plugin-name (or message (trs "Class not found: {0}" classname)))
-      false)))
+  (let [cl            (classloader/the-classloader)
+        resource-name (str (str/replace classname "." "/") ".class")]
+    ;; Check classpath presence via `.getResource` first so bundled lazy drivers do not load
+    ;; hundreds of JDBC driver classes and their supertype hierarchies into the JVM at startup.
+    (or (some? (.getResource cl resource-name))
+        (try
+          (Class/forName classname false cl)
+          true
+          (catch ClassNotFoundException _
+            (warn-about-required-dependencies plugin-name (or message (trs "Class not found: {0}" classname)))
+            false)))))
 
 ;; Satisfied means the other manifest is registered, not that its code is loaded — this gates
 ;; registration order only. The only declarers today are driver manifests naming an abstract parent,
