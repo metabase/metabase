@@ -1126,7 +1126,7 @@
     (when-let [metric-metadata (lib.metadata/metric mp (:id metric))]
       (try
         (shared.content-store/card-sources-accessible?
-         (lib/aggregate (card-query mp card :source) metric-metadata))
+         (tools.u/metric-on-card-query mp (:id card) metric-metadata))
         (catch Exception e
           ;; The metric already failed alone, so any other failure, such as an incompatible metric, keeps that refusal.
           (if (database-error? e) (throw e) false))))))

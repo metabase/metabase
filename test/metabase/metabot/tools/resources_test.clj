@@ -2599,3 +2599,35 @@
             (mt/with-test-user :crowberto
               (is (seq (listed-dimensions)))
               (is (= {dimension-uri :ok} (read-outcomes [dimension-uri]))))))))))
+
+(deftest metric-that-cannot-run-on-the-model-is-refused-test
+  (testing "a table metric whose own join reads a table that the user cannot query does not read through a model"
+    (let [mp       (mt/metadata-provider)
+          venues-q (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+          joined-q (lib/join venues-q
+                             (lib/join-clause (lib.metadata/table mp (mt/id :categories))
+                                              [(lib/= (lib.metadata/field mp (mt/id :venues :category_id))
+                                                      (lib.metadata/field mp (mt/id :categories :id)))]))]
+      (mt/with-temp [:model/Card _ {:name "Venues model" :type :model :table_id (mt/id :venues)
+                                    :dataset_query venues-q}
+                     :model/Card {joined-id :id} {:name "Venues with categories count" :type :metric
+                                                  :table_id (mt/id :venues)
+                                                  :dataset_query (lib/aggregate joined-q (lib/count))}
+                     :model/Card {plain-id :id} {:name "Venues count" :type :metric :table_id (mt/id :venues)
+                                                 :dataset_query (lib/aggregate venues-q (lib/count))}]
+        (let [joined-uri (str "metabase://metric/" joined-id)
+              plain-uri  (str "metabase://metric/" plain-id)]
+          (testing "with view-data on the database and no create-queries"
+            (mt/with-no-data-perms-for-all-users!
+              (perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :unrestricted)
+              (mt/with-test-user :rasta
+                (is (= {joined-uri :failed plain-uri :ok}
+                       (read-outcomes [joined-uri plain-uri]))))))
+          (testing "with create-queries on CATEGORIES, both metrics read"
+            (mt/with-no-data-perms-for-all-users!
+              (perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :unrestricted)
+              (perms/set-table-permission! (perms-group/all-users) (mt/id :categories) :perms/create-queries
+                                           :query-builder)
+              (mt/with-test-user :rasta
+                (is (= {joined-uri :ok plain-uri :ok}
+                       (read-outcomes [joined-uri plain-uri])))))))))))
