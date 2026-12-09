@@ -19,6 +19,9 @@ summary: Breaking changes to the Metabase API, listed by release.
 - Search endpoints ignore `model_ancestors` and no longer add `collection.effective_ancestors` to model results.
   To get a collection's ancestors, use `GET /api/collection/:id`.
 
+- Search endpoints no longer accept `ids` or `display_type`. Requests that include either parameter return
+  `400 Bad Request` with an instruction to remove it.
+
 - The `verified=true` filter on `GET /api/search` requires the Content Management premium feature. Instances with
   only Official Collections receive `402 Payment Required`.
 
