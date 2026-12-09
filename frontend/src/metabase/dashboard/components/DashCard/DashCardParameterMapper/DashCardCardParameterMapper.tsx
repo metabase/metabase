@@ -132,6 +132,7 @@ export function DashCardCardParameterMapper({
       direction="column"
       align="center"
       w="100%"
+      miw={0}
       pos="relative"
       my={!isMobile && dashcard.size_y < 2 ? "0" : "0.5rem"}
       py="xl"

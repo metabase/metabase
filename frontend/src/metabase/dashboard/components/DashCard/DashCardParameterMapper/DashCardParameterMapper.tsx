@@ -48,7 +48,7 @@ export const DashCardParameterMapper = ({
       <Flex
         justify="space-around"
         maw="100%"
-        m={compact ? undefined : "0 2rem"}
+        px={compact ? undefined : "2rem"}
         gap="sm"
         className={S.MapperSettingsContainer}
         data-testid="parameter-mapper-container"
