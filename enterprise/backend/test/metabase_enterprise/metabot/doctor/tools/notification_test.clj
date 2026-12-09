@@ -132,6 +132,14 @@
   (testing "a URL with no user info is the only secret"
     (is (= ["https://hooks.example.com/T0K3N"] (#'doctor.notification/url-secrets "https://hooks.example.com/T0K3N")))))
 
+(deftest ^:parallel auth-info-values-test
+  (testing "the strings and the numbers of a webhook auth info are secrets, also in a nested map or a list"
+    (is (= #{"Bearer s3cret" "987654321" "n3sted-s3cret" "l1st-s3cret"}
+           (set (#'doctor.notification/auth-info-values {"Authorization" "Bearer s3cret"
+                                                         "token"         987654321
+                                                         "creds"         {"secret" "n3sted-s3cret" "on" true}
+                                                         "keys"          ["l1st-s3cret" nil]}))))))
+
 ;;; -------------------------------------------- alerts_and_subscriptions --------------------------------------------
 
 (defn- setup-out [query]

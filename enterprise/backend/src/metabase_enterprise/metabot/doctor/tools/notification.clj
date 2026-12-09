@@ -149,10 +149,18 @@
   (cons url (when-let [user-info (some-> (parse-url url) .getUserInfo)]
               [user-info (URLDecoder/decode user-info StandardCharsets/UTF_8)])))
 
+(defn- auth-info-values
+  "The strings and the numbers, as text, anywhere in the webhook `auth-info`. The API stores only string values, but
+  a webhook saved by an older version can hold a number or a nested map."
+  [auth-info]
+  (for [value (tree-seq coll? #(if (map? %) (vals %) (seq %)) auth-info)
+        :when (or (string? value) (number? value))]
+    (str value)))
+
 (mu/defn secret-values :- [:vector :string]
   "The configured values that error texts can quote and that the doctor does not show: the SMTP host, user and
   password, also those of the custom SMTP server of Metabase Cloud, the Slack app token, and the [[url-secrets]] and
-  the auth info values of each webhook of `channels`. It keeps only strings."
+  the [[auth-info-values]] of each webhook of `channels`. It keeps only strings."
   [channels :- [:sequential :map]]
   (filterv
    string?
@@ -163,7 +171,7 @@
     (for [{channel-type :type :keys [details]} channels
           :when (= :channel/http channel-type)
           value (concat (url-secrets (:url details))
-                        (when (map? (:auth-info details)) (vals (:auth-info details))))]
+                        (when (map? (:auth-info details)) (auth-info-values (:auth-info details))))]
       value))))
 
 (defn- channel-label
