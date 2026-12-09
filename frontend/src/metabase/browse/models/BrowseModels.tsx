@@ -179,7 +179,6 @@ function useHasCuratedModels() {
     curatedFilterEnabled
       ? {
           filter_items_in_personal_collection: "exclude",
-          model_ancestors: false,
           limit: 0,
           curated: true,
         }
@@ -213,7 +212,6 @@ function useFilteredModels(modelFilters: ModelFilterSettings) {
       ? skipToken
       : {
           filter_items_in_personal_collection: "exclude",
-          model_ancestors: false,
           ...filters,
         },
   );

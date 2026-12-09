@@ -16,6 +16,9 @@ summary: Breaking changes to the Metabase API, listed by release.
   `config.yml` gives both names of a setting, the new name wins. `/api/setting` and `config.yml` now accept the old
   name of every setting renamed with `:deprecated-name`, not only these.
 
+- Search endpoints ignore `model_ancestors` and no longer add `collection.effective_ancestors` to model results.
+  To get a collection's ancestors, use `GET /api/collection/:id`.
+
 - The `verified=true` filter on `GET /api/search` requires the Content Management premium feature. Instances with
   only Official Collections receive `402 Payment Required`.
 
