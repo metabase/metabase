@@ -35,8 +35,6 @@
    [:members     {:optional true} [:sequential ::data-testing.schema/test-suite.member.request]]])
 
 (mu/defn- suite-response :- ::data-testing.schema/test-suite.response
-  "The TestSuite with `id` as the current user sees it. Throws a 404 when it does not exist, and a 403 when the user may
-  not read it."
   [id :- ms/PositiveInt]
   (first (data-testing.suite/suite-responses [(api/read-check (data-testing.db/test-suite id))])))
 
@@ -51,9 +49,7 @@
   (data-testing.suite/suite-responses (mi/readable (data-testing.db/test-suites))))
 
 (api.macros/defendpoint :get "/:id" :- ::data-testing.schema/test-suite.response
-  "Get a test suite with its members and its newest run, `last_run`, which is null when it has never run. A member's
-  `status` is `readable`, `unreadable` when the caller cannot read its test, or `missing` when this instance lacks the
-  test; only a `readable` member has `test_id` and `name`. `id` is a numeric id or an entity id."
+  "Get a test suite in the shape that `GET /` gives each suite. `id` is a numeric id or an entity id."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/IdOrEntityId]]]
   (suite-response (eid-translation/->id-or-404 :model/TestSuite id)))
