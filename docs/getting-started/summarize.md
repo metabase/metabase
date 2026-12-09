@@ -29,18 +29,18 @@ For example, in Metabase you can find:
 
 - Average of rating:
 
-![Average of rating in the query builder](./images/avg-rating.png)
-![Visualization of avg rating as a single number](./images/avg-rating-viz.png)
+![Average of rating in the query builder](https://cdn.metabase.com/docs/cc35cd6b9834596e57b1a44c46d5de8e660b9a998f7310e97281aff9f3e82bcb/avg-rating.png)
+![Visualization of avg rating as a single number](https://cdn.metabase.com/docs/e8dae5c7a8c94f57e1b70998ab2bd77ce13eed49e25061869d7ac6846ff3d68b/avg-rating-viz.png)
 
 - Average of rating by product category:
 
-![Avg rating by category in the QB](./images/avg-rating-by-category.png)
-![Avg rating by category as a bar chart](./images/avg-rating-by-category-viz.png)
+![Avg rating by category in the QB](https://cdn.metabase.com/docs/fd5d29638e8076d6c131ff72613acb6398932c0d55fb878bd1f96ed962c3cbd6/avg-rating-by-category.png)
+![Avg rating by category as a bar chart](https://cdn.metabase.com/docs/fda8c4247b6921e048b4686f5c7609370eee441bc1605afafd4ec1d3a98a53e8/avg-rating-by-category-viz.png)
 
 - Average of rating by product category for each month:
 
-![Avg rating by category and month QB](./images/avg-rating-by-category-and-month.png)
-![Avg rating by category and month as a time series](./images/avg-rating-by-category-and-month-viz.png)
+![Avg rating by category and month QB](https://cdn.metabase.com/docs/f5120aa3124787ce347f62085a41b070085e0e5ae3a6509e6a42b24ec8783087/avg-rating-by-category-and-month.png)
+![Avg rating by category and month as a time series](https://cdn.metabase.com/docs/5df5e16b9cf7d0e7c332da5f53028bf72bbe23ed3726483f997e39dc3421066e/avg-rating-by-category-and-month-viz.png)
 
 In all these cases, the metric is `Average`, the column is `Rating`, but adding breakouts creates different summaries and charts.
 
@@ -48,7 +48,7 @@ In all these cases, the metric is `Average`, the column is `Rating`, but adding 
 
 When viewing a table, you can click on the column header to create a summary of the table by this column. The type of summaries you'll see will vary based on the column type. For example, in the Accounts table in the Sample Database that comes with every new Metabase instance, the Email column offers **Distribution** and **Distinct values**.
 
-![Column header menu with the Distribution and Distinct values summaries](./images/column-filter.png)
+![Column header menu with the Distribution and Distinct values summaries](https://cdn.metabase.com/docs/5295ce5499e9d9bc2e493126ab1e06d708b5b8b664ab690174685fc04ef365a2/column-filter.png)
 
 Number columns offer more summaries. For example, click on the Seats column header and select **Avg** to find the average number of seats.
 
@@ -97,17 +97,17 @@ Check out our [tutorial on custom expressions](https://www.metabase.com/learn/me
 
 You can group by date and time columns. Metabase will automatically select a granularity to group by: for example, for date columns, it will automatically group by months. You can change the granularity by clicking on the time period:
 
-![Change time series granularity](./images/time-granularity.png)
+![Change time series granularity](https://cdn.metabase.com/docs/fdf72d7703156760f1f7119ce0d615ca6115bec23cdff82cd988ea71000a8970/time-granularity.png)
 
 ### Group by numeric variables
 
 In Metabase, you can group by more than just categories or dates: you can also group by numeric variables, like `Price`. Metabase will bin the numerical variable for you, creating "categories" for grouping:
 
-![Autobin](./images/auto-bin.png)
+![Autobin](https://cdn.metabase.com/docs/2fe8dbefd3c0acce7a548b2ba3660cca94ec687cbab50e017f00655753f6e86c/auto-bin.png)
 
 If you select "Count" as a metric when grouping by a numeric variable, you'll create a histogram (also known as the distribution chart) of this variable.
 
-![Histogram](./images/histogram.png)
+![Histogram](https://cdn.metabase.com/docs/541da7ae74abe62366e0468467e3465eda9384b545dc12559ab52083c6c2ae3d/histogram.png)
 
 ### Cumulative summaries
 
@@ -137,7 +137,7 @@ Metabase’s “Distinct values” summary returns the _number_ of distinct valu
 
 For example, if you want to see all the distinct values for product categories, you can ask for the count of rows grouped by product category. This will give you a column with all the distinct category values, and a column with row counts for every category (you can [hide the count column](../questions/visualizations/table.md#rearranging-adding-and-hiding-columns) from the results):
 
-![table with category values and count per category](./images/count-distinct.png)
+![table with category values and count per category](https://cdn.metabase.com/docs/5e0728733421f385807333aaac294cc4ca33fd769e185df09a3c186686b05bd6/count-distinct.png)
 
 ### Note for SQL experts
 

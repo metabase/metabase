@@ -1,13 +1,16 @@
 import { P, match } from "ts-pattern";
 import { msgid, ngettext, t } from "ttag";
 
+import { isRootCollection } from "metabase/common/collections/utils";
 import type {
   Collection,
+  CollectionId,
   CollectionItem,
   EnterpriseSettings,
   GetLibraryCollectionResponse,
   LibraryCollection,
   RegularCollectionId,
+  RemoteSyncType,
   TestRemoteSyncConnectionRequest,
   UpdateRemoteSyncSettingsRequest,
 } from "metabase-types/api";
@@ -24,8 +27,8 @@ export function getConnectionRequest(
   values: SettingsFormValues,
 ): TestRemoteSyncConnectionRequest {
   return {
-    "remote-sync-url": values.url,
-    "remote-sync-token": values.token || undefined,
+    "git-sync-url": values.url,
+    "git-sync-token": values.token || undefined,
   };
 }
 
@@ -38,20 +41,30 @@ export function getInitialValues(
   collections: CollectionItem[],
 ): SettingsFormValues {
   return {
-    url: settings["remote-sync-url"] ?? "",
-    token: settings["remote-sync-token"] ?? "",
-    type: settings["remote-sync-type"] ?? "read-write",
-    branch: settings["remote-sync-branch"] ?? "",
-    autoImport: settings["remote-sync-enabled"]
-      ? Boolean(settings["remote-sync-auto-import"])
+    url: settings["git-sync-url"] ?? "",
+    token: settings["git-sync-token"] ?? "",
+    type: settings["git-sync-enabled"]
+      ? (settings["git-sync-type"] ?? "read-write")
+      : "read-write",
+    branch: settings["git-sync-branch"] ?? "",
+    autoImport: settings["git-sync-enabled"]
+      ? Boolean(settings["git-sync-auto-import"])
       : true,
-    collections: Object.fromEntries(
+    protectMainBranch: Boolean(settings["git-sync-branch-read-only"]),
+    collectionIds: Object.fromEntries(
       collections.map((collection) => [
         collection.id,
         Boolean(collection.is_remote_synced),
       ]),
     ),
   };
+}
+
+export function canChangeSyncedCollections(
+  syncType: RemoteSyncType,
+  protectMainBranch: boolean,
+): boolean {
+  return syncType === "read-write" && !protectMainBranch;
 }
 
 export function getSettingsRequest(
@@ -61,13 +74,17 @@ export function getSettingsRequest(
 ): UpdateRemoteSyncSettingsRequest {
   return {
     ...getConnectionRequest(values),
-    "remote-sync-type": values.type,
-    "remote-sync-branch": values.branch || null,
-    "remote-sync-auto-import": values.autoImport,
-    collections:
-      values.type === "read-write"
-        ? getCollectionChanges(values, collections, library)
-        : null,
+    "git-sync-type": values.type,
+    "git-sync-branch": values.branch || null,
+    "git-sync-auto-import": values.autoImport,
+    "git-sync-branch-read-only":
+      values.type === "read-write" && values.protectMainBranch,
+    collections: canChangeSyncedCollections(
+      values.type,
+      values.protectMainBranch,
+    )
+      ? getCollectionChanges(values, collections, library)
+      : null,
   };
 }
 
@@ -79,12 +96,12 @@ function getCollectionChanges(
   const changes = collections
     .filter(
       (collection) =>
-        (values.collections[collection.id] ?? false) !==
+        (values.collectionIds[collection.id] ?? false) !==
         Boolean(collection.is_remote_synced),
     )
     .map((collection): [RegularCollectionId, boolean] => [
       collection.id,
-      values.collections[collection.id] ?? false,
+      values.collectionIds[collection.id] ?? false,
     ]);
 
   return Object.fromEntries([...changes, ...getLibraryChanges(library)]);
@@ -166,4 +183,17 @@ export function getAdvancedDescription(
       () => t`Pushes and pulls changes on ${branch} when you choose to.`,
     )
     .exhaustive();
+}
+
+export function getOfficialCollectionIds(
+  officialCollections: Collection[],
+): Set<CollectionId> {
+  return new Set(officialCollections.map(getTopLevelCollectionId));
+}
+
+function getTopLevelCollectionId(collection: Collection): CollectionId {
+  const topLevelAncestor = collection.effective_ancestors?.find(
+    (ancestor) => !isRootCollection(ancestor),
+  );
+  return topLevelAncestor?.id ?? collection.id;
 }

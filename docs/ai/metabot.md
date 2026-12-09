@@ -5,7 +5,7 @@ summary: Metabot is Metabase's AI assistant that helps you analyze data, create 
 
 # Metabot - Metabase's AI assistant
 
-![Meet Metabot](./images/metabot.png)
+![Meet Metabot](https://cdn.metabase.com/docs/8fcb6a83049ef49579228873f810ca127a7ba2ef7fdb71d1bffda4ecb713d5db/metabot.png)
 
 Metabot helps you analyze your data by creating charts from natural language, generating SQL queries, fixing query errors, and analyzing existing visualizations. 
 
@@ -34,7 +34,7 @@ Like with all generative AI, you'll always need to double-check results.
 
 ## The Metabot chat sidebar
 
-![Metabot chat sidebar](./images/metabot-conversation-sidebar.png)
+![Metabot chat sidebar](https://cdn.metabase.com/docs/37c9605587811149238c8037ca680eac12d16b784e0c33fe54069fd5ddb35b99/metabot-conversation-sidebar.png)
 
 There are multiple ways to start a chat with Metabot:
 
@@ -63,7 +63,7 @@ Hover over Metabot's response to:
 
 ## Analyze charts with Metabot
 
-![Metabot analyzes a chart](./images/metabot-response.png)
+![Metabot analyzes a chart](https://cdn.metabase.com/docs/441435cacd3dbb0533b2258b4b26a30637e7b0c0411ff9a86125bc00008afd3a/metabot-response.png)
 
 When viewing a question, open the [chat sidebar](#the-metabot-chat-sidebar) and ask Metabot to analyze the chart.
 
@@ -79,7 +79,7 @@ Metabot is not magic, and it's [still learning Metabase and the query builder](#
 
 ## Metabot in the native editor
 
-![Metabot will generate SQL from a highlighted prompt in natural language](./images/generate-sql-from-natural-language-prompt.png)
+![Metabot will generate SQL from a highlighted prompt in natural language](https://cdn.metabase.com/docs/6ccc54133b8a5b8719044a399b3d190d3a7241c8cf97fa6feb57ab3cc3c2bd97/generate-sql-from-natural-language-prompt.png)
 
 To have Metabot generate SQL for you:
 
@@ -94,13 +94,13 @@ If you don't specify a specific table in a natural language question, Metabot wi
 
 ## Have Metabot fix SQL queries
 
-![Metabot can try and fix SQL query errors](./images/have-metabot-fix-it.png)
+![Metabot can try and fix SQL query errors](https://cdn.metabase.com/docs/132f9fa1a678b74c529f8bc1f022358c9dc743b96ab1451bd652ba676b108742/have-metabot-fix-it.png)
 
 When you get an error in a SQL query, you can click the **Have Metabot fix it** button, and Metabot will try to correct the query. You can also ask Metabot to fix your SQL in the chat.
 
 ## Inline SQL editing
 
-![Using inline SQL editing](./images/inline-sql.png)
+![Using inline SQL editing](https://cdn.metabase.com/docs/499a41248401557c16ba09c3256de5fd666e758a055238ee858b9a0b6a929131/inline-sql.png)
 
 You can ask Metabot to generate or edit code in the SQL editor, without using the [chat sidebar](#the-metabot-chat-sidebar):
 
@@ -131,7 +131,7 @@ You can also save any chart that Metabot creates to a dashboard or collection.
 
 ## AI exploration
 
-![AI exploration](./images/ai-exploration.png)
+![AI exploration](https://cdn.metabase.com/docs/801e7715546d3b0edc67d308d0fd947ffa16907e36c4a10dc4e9eacb00b98e4d/ai-exploration.png)
 
 Use **AI exploration** to start a new conversation with Metabot when you don’t already have a chart, question, or query to work from.
 

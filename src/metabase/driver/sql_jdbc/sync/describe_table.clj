@@ -783,7 +783,7 @@
              (delay))]
     (into #{}
           (comp
-           (filter #(isa? (:base-type %) :type/JSON))
+           (filter sql-jdbc.sync.interface/nested-field-source?)
            (remove #(contains? @fields-with-json-unfolding-disabled (:name %)))
            (describe-table-fields-xf driver table))
           (table-fields-for-json-unfolding driver conn database table))))

@@ -8,6 +8,7 @@
    [metabase-enterprise.security-center.models.security-advisory :as security-advisory]
    [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
+   [metabase.driver.h2 :as h2]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.security-center.schema :as schema]
    [metabase.util.connection :as u.connection]
@@ -69,13 +70,16 @@
    1. setReadOnly(true) — driver-level write rejection
    2. Explicit transaction with unconditional rollback — guarantees no writes persist
       even if the driver doesn't enforce read-only
-   3. setQueryTimeout — kills the query if it exceeds [[query-timeout-seconds]]"
+   3. setQueryTimeout — kills the query if it exceeds [[query-timeout-seconds]]
+   H2 enforces neither 1 nor 2 for DDL, so there the SQL itself must parse as read-only statements."
   [hsql-query]
   (let [[sql & params] (sql/format hsql-query {:quoted       true
                                                :dialect      :metabase.app-db.setup/application-db
                                                :quoted-snake false})
         driver         (mdb/db-type)]
     (with-open [^java.sql.Connection conn (.getConnection (mdb/data-source))]
+      (when (= driver :h2)
+        (h2/check-read-only-sql! conn sql))
       (.setReadOnly conn true)
       (.setAutoCommit conn false)
       (try

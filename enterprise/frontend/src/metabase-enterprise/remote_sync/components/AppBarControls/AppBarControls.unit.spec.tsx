@@ -1,14 +1,21 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
-import { setupRemoteSyncEndpoints } from "__support__/server-mocks";
+import {
+  setupRemoteSyncCurrentTaskEndpoint,
+  setupRemoteSyncHasRemoteChangesEndpoint,
+  setupRemoteSyncImportEndpoint,
+  setupRemoteSyncIsDirtyEndpoint,
+} from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
-import type { RemoteSyncDirtyItem, RemoteSyncType } from "metabase-types/api";
+import type { RemoteSyncType } from "metabase-types/api";
 import {
-  createMockRemoteSyncDirtyItem,
+  createMockHasRemoteChangesResponse,
+  createMockRemoteSyncIsDirtyResponse,
   createMockRemoteSyncTask,
+  createMockRemoteSyncWorktree,
   createMockSettings,
   createMockUser,
 } from "metabase-types/api/mocks";
@@ -17,29 +24,44 @@ import { AppBarControls } from "./AppBarControls";
 
 type SetupOpts = {
   syncType?: RemoteSyncType;
-  dirty?: RemoteSyncDirtyItem[];
+  isDirty?: boolean;
   hasRemoteChanges?: boolean;
 };
 
 function setup({
   syncType = "read-write",
-  dirty = [],
+  isDirty = false,
   hasRemoteChanges = false,
 }: SetupOpts = {}) {
-  setupRemoteSyncEndpoints({
-    dirty,
-    hasRemoteChanges,
-    currentTask: createMockRemoteSyncTask({ id: 1, progress: 0.5 }),
-  });
+  setupRemoteSyncCurrentTaskEndpoint(
+    createMockRemoteSyncTask({ id: 1, progress: 0.5 }),
+  );
+  setupRemoteSyncHasRemoteChangesEndpoint(
+    createMockHasRemoteChangesResponse({
+      has_changes: hasRemoteChanges,
+      local_version: hasRemoteChanges ? "local" : "remote",
+    }),
+  );
+  setupRemoteSyncIsDirtyEndpoint(
+    createMockRemoteSyncIsDirtyResponse({ is_dirty: isDirty }),
+  );
+  setupRemoteSyncImportEndpoint();
 
   renderWithProviders(<AppBarControls />, {
     storeInitialState: createMockState({
-      currentUser: createMockUser({ is_superuser: true }),
+      currentUser: createMockUser({
+        is_superuser: true,
+        worktree: createMockRemoteSyncWorktree({
+          id: 1,
+          branch: "",
+          is_default: true,
+        }),
+      }),
       settings: mockSettings(
         createMockSettings({
-          "remote-sync-enabled": true,
-          "remote-sync-branch": "main",
-          "remote-sync-type": syncType,
+          "git-sync-enabled": true,
+          "git-sync-branch": "main",
+          "git-sync-type": syncType,
         }),
       ),
     }),
@@ -106,7 +128,7 @@ describe("AppBarControls", () => {
 
   it("enables pulling and pushing when there are changes", async () => {
     setup({
-      dirty: [createMockRemoteSyncDirtyItem({ model: "card" })],
+      isDirty: true,
       hasRemoteChanges: true,
     });
     await openSyncMenu();
@@ -135,15 +157,12 @@ describe("AppBarControls", () => {
     const [importCall] = fetchMock.callHistory.calls(
       "path:/api/ee/remote-sync/import",
     );
-    expect(await importCall?.request?.json()).toEqual({
-      branch: "main",
-      expected_branch: "main",
-    });
+    expect(await importCall?.request?.json()).toEqual({});
   });
 
   it("asks what to do with unpushed changes before pulling", async () => {
     setup({
-      dirty: [createMockRemoteSyncDirtyItem({ model: "card" })],
+      isDirty: true,
       hasRemoteChanges: true,
     });
     await openSyncMenu();
@@ -160,8 +179,6 @@ describe("AppBarControls", () => {
       "path:/api/ee/remote-sync/import",
     );
     expect(await importCall?.request?.json()).toEqual({
-      branch: "main",
-      expected_branch: "main",
       merge: true,
       force: false,
     });

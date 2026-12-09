@@ -7,7 +7,7 @@ summary: Narrow your results down to the rows you care about, with filter types 
 
 Filtering just means narrowing things down based on certain criteria. You're probably already familiar with filtering when looking for something online, like when shopping. Maybe you only want to see olive-colored pants, or books where the author's last name is "Borges," or pictures of people wearing olive-colored pants reading Jorge Luis Borges.
 
-![Filtering](../images/filter-step.png)
+![Filtering](https://cdn.metabase.com/docs/1d516b73a6b1227d448fa1b490f2c6cebc80a9f327c1eab3961697403d6c418e/filter-step.png)
 
 When you add a filter step, you can select one or more columns to filter on. Depending on the [data type](https://www.metabase.com/learn/grow-your-data-skills/data-fundamentals/data-types-overview) of the column you pick, you'll get different [filter types](#filter-types), like a calendar for date columns.
 
@@ -36,7 +36,7 @@ One important thing to understand when filtering on a date column is the differe
 
 ## Filter with custom expressions
 
-![Filter expression](../images/filter-expression.png)
+![Filter expression](https://cdn.metabase.com/docs/80a1a90d9c4ef69b72d11983f41d3e2862789934a6ebb715f6a355fbd515f042/filter-expression.png)
 
 If you have a more complex filter you're trying to express, you can pick [Custom Expression](./expressions.md) from the add filter menu to create a filter expression. You can use comparison operators like greater than, `>`, or less than, `<`, boolean expressions like `AND` and `OR`, as well as spreadsheet-like functions. For example, `[Subtotal] > 100 OR median([Age]) < 40`.
 

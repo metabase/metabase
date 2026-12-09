@@ -391,14 +391,14 @@
     true))
 
 (mu/defn add-attributes
-  "Adds the `:attributes` key to a user. Only personal users carry attributes; for other user types (API-key, internal)
-  this is always `{}`, so e.g. sandboxed queries made with an API key report a missing user attribute instead of
-  reading attributes stored on the user row."
+  "Adds the `:attributes` key to a user. Only personal and permission preview users carry attributes; for other user
+  types (API-key, internal) this is always `{}`, so e.g. sandboxed queries made with an API key report a missing user
+  attribute instead of reading attributes stored on the user row."
   [{:keys [login_attributes jwt_attributes] :as user} :- [:merge
                                                           ::users.schema/user
                                                           [:map {:closed true}
                                                            [:type ::users.schema/user.type]]]]
-  (assoc user :attributes (if (= (:type user) :personal)
+  (assoc user :attributes (if (#{:personal :permission-preview} (:type user))
                             (merge {} (tenants/login-attributes user) jwt_attributes login_attributes)
                             {})))
 
@@ -464,15 +464,27 @@
                         {:status-code 400
                          :errors      {:email (tru "Email address already in use.")}}))))))
 
+(def stand-in-email-domain
+  "The domain of the email of a group preview's stand-in user, which no other kind of User may have: an address there
+  is deterministic, so a personal user holding it would make creating the stand-in fail."
+  "permission-preview.invalid")
+
 (defn- check-emails-and-locales
   "Throws a 400 unless each of `rows` satisfies these rules:
 
   - an email it gives, other than the one stored in `id->stored`, is well formed
+  - an email it gives, other than the one stored, is not on the [[stand-in-email-domain]] unless the User is a
+    stand-in
   - a locale it gives, other than the one stored, is available"
   [rows id->stored]
   (doseq [{:keys [id email locale] :as row} rows
           :let [stored (get id->stored id)]]
     (when (and (contains? row :email) (not= email (:email stored)) (not (u/email? email)))
+      (throw (ex-info (tru "Invalid email: {0}" (pr-str email)) {:status-code 400})))
+    (when (and (contains? row :email) (not= email (:email stored))
+               (some-> email u/lower-case-en (str/ends-with? (str "@" stand-in-email-domain)))
+               ;; a new User gives its own type; an update through the API gives none, so it's the stored type
+               (not= :permission-preview (keyword (or (:type row) (:type stored)))))
       (throw (ex-info (tru "Invalid email: {0}" (pr-str email)) {:status-code 400})))
     (when (and locale (not= locale (:locale stored)) (not (i18n/available-locale? locale)))
       (throw (ex-info (tru "Invalid locale: {0}" (pr-str locale)) {:status-code 400})))))
@@ -702,11 +714,13 @@
 
 (defn- set-member-flag!
   "Apply the flag `changes` to the Users with `user-ids` over `stored`, a map from id to User, publishing the update event
-  with `opts`, and return `stored` with the rows after the update."
+  with `opts`, and return `stored` with the rows after the update; a demoted User works in the default worktree again."
   [stored [user-ids changes] opts]
   (let [updates (into [] (comp (filter stored) (map #(assoc changes :id %))) user-ids)
         event   (events/update-event stored updates (assoc opts :objects (users-after stored updates)))]
     (users.db/update-users! updates)
+    (when (and (seq updates) (false? (:is_superuser changes)))
+      (remote-sync/delete-checkouts! (mapv :id updates)))
     (events/publish-event! :event/user-update event)
     (into stored (map (juxt (comp :id :object) :object)) (:changes event))))
 

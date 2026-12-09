@@ -197,6 +197,18 @@ describe("DatabasesPermissionsPage", () => {
       expect(screen.getByText("Save changes")).toBeInTheDocument();
     });
 
+    it("does not show the view data column without a token", async () => {
+      await setup();
+
+      expect(
+        within(screen.getByTestId("permission-table")).getByRole(
+          "columnheader",
+          { name: /Create queries/ },
+        ),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("View data")).not.toBeInTheDocument();
+    });
+
     it("marks a database with routing enabled in the breadcrumbs", async () => {
       await setup({
         databases: [TEST_DATABASE, ROUTED_DATABASE],

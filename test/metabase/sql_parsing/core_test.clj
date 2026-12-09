@@ -86,6 +86,87 @@
         (is (= expected (sql-parsing/replace-names (sql-tools/sqlglot-parser) dialect sql replacements))
             (pr-str sql))))))
 
+;;; ------------------------------------------------- swap-tables --------------------------------------------------
+
+(defn- swap-expectation
+  "What [[sql-parsing/swap-tables]] returns for a `swap_tables` case."
+  [{:keys [expected refused]}]
+  (or refused {:sql expected}))
+
+(deftest ^:parallel swap-tables-test
+  (testing "the query with only its table references rewritten, or the reason one could not be"
+    (doseq [{:keys [name sql dialect replacements] :as case} (case-files/expanded-cases "swap_tables")]
+      (testing (str name ", dialect " (pr-str dialect))
+        (is (= (swap-expectation case)
+               (sql-parsing/swap-tables (sql-tools/sqlglot-parser) dialect sql replacements))
+            (pr-str sql))))))
+
+(deftest ^:parallel swap-tables-replaces-what-replace-names-replaces-test
+  (testing "after the swap a query reads the tables it reads after replace-names"
+    (doseq [{:keys [name sql dialect replacements expected]} (case-files/expanded-cases "swap_tables")
+            :when expected
+            :let  [parser (sql-tools/sqlglot-parser)
+                   ;; The GraalPy parser parses neither `?::` nor `ONLY (name)`. The swap rewrites both before
+                   ;; parsing; `referenced-tables` and `replace-names` do not.
+                   parsed #(-> % (str/replace "?::" "? ::") (str/replace #"ONLY \(([^()]*)\)" "ONLY $1"))
+                   tables #(set (sql-parsing/referenced-tables parser dialect (parsed %)))]]
+      (testing (str name ", dialect " (pr-str dialect))
+        (is (= (tables (sql-parsing/replace-names parser dialect (parsed sql) replacements))
+               (tables (:sql (sql-parsing/swap-tables parser dialect sql replacements))))
+            (pr-str sql))))))
+
+(deftest ^:parallel swap-tables-takes-tables-only-test
+  (testing "schema and column replacements are refused, not dropped"
+    (doseq [replacements [{:schemas {"public" "other"}}
+                          {:columns [[{:table "orders" :column "id"} "key"]]}]]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"ValueError: swap_tables replaces tables only"
+                            (sql-parsing/swap-tables (sql-tools/sqlglot-parser) "postgres" "SELECT id FROM orders"
+                                                     replacements))))))
+
+;;; ---------------------------------------------- ambiguous-comment -----------------------------------------------
+
+(deftest ^:parallel ambiguous-comment-test
+  (testing "the comment form that sqlglot and the dialect's database read differently, or nil when the SQL holds none"
+    (doseq [{:keys [name sql dialect form]} (case-files/expanded-cases "ambiguous_comment")]
+      (testing (str name ", dialect " (pr-str dialect))
+        (is (= (some-> form keyword)
+               (sql-parsing/ambiguous-comment (sql-tools/sqlglot-parser) dialect sql))
+            (pr-str sql))))))
+
+(deftest ^:parallel ambiguous-comment-forms-are-refused-by-the-statement-check-test
+  (testing "a read-only statement that holds one of the forms is refused for that form, inside a string literal or quoted name too"
+    (doseq [{:keys [name sql dialect form raw-form statement-check?]} (case-files/expanded-cases "ambiguous_comment")
+            :let  [form (or raw-form form)]
+            :when (and form dialect (not (false? statement-check?)))
+            :let  [verdict (sql-parsing/classify-stmt (sql-tools/sqlglot-parser) dialect sql "read-only")]
+            ;; Some of the cases are not one SELECT, or do not parse; those are refused before the form is looked for.
+            :when (not (#{"unparseable" "not-a-select" "multiple-statements" "writes-or-locks"} (:reason verdict)))]
+      (testing (str name ", dialect " (pr-str dialect))
+        (is (= {:verdict :disallowed :reason form}
+               (select-keys verdict [:verdict :reason]))
+            (pr-str sql))))))
+
+;;; ---------------------------------------------- unparsed-commands -----------------------------------------------
+
+(deftest ^:parallel unparsed-commands-test
+  (testing "the command word of each statement, or part of one, that sqlglot keeps as text"
+    (doseq [{:keys [name sql dialect commands]} (case-files/expanded-cases "unparsed_commands")]
+      (testing (str name ", dialect " (pr-str dialect))
+        (is (= commands
+               (sql-parsing/unparsed-commands (sql-tools/sqlglot-parser) dialect sql))
+            (pr-str sql))))))
+
+(deftest ^:parallel unparsed-commands-list-no-table-test
+  (testing "sqlglot lists no table for a statement that is an unparsed command"
+    (doseq [{:keys [name sql dialect commands in-part?]} (case-files/expanded-cases "unparsed_commands")
+            ;; One statement that is itself the command. A statement parsed in part lists the tables of its parsed
+            ;; part.
+            :when (and (= 1 (count commands)) (not in-part?) (not (re-find #";\s*\S" sql)))]
+      (testing (str name ", dialect " (pr-str dialect))
+        (is (= []
+               (sql-parsing/referenced-tables (sql-tools/sqlglot-parser) dialect sql))
+            (pr-str sql))))))
+
 ;;; ------------------------------------------------ add-into-clause -----------------------------------------------
 
 (deftest ^:parallel add-into-clause-test
@@ -147,6 +228,39 @@
           (if validate-expected
             (is (=? validate-expected validated) (pr-str sql))
             (is (= classified validated) (pr-str sql))))))))
+
+(defn- executable-verdict
+  "The verdict of [[sql-parsing/validate-executable-stmt]] for `sql` of `stmt-type` on Postgres."
+  [sql stmt-type]
+  (sql-parsing/validate-executable-stmt (sql-tools/sqlglot-parser) "postgres" sql stmt-type))
+
+(defn- executes-one-statement?
+  "Whether a caller that executes the `:sql` of `verdict` sends one statement: true unless `verdict` is `:allowed` and
+  its `:sql` parses as more than one statement."
+  [verdict]
+  (or (not= :allowed (:verdict verdict))
+      (:single-stmt? (executable-verdict (:sql verdict) "read"))))
+
+(deftest ^:parallel read-verdict-executes-one-statement-test
+  (testing "an impersonated user's native query runs as one SELECT, so the SQL a \"read\" verdict allows is one statement"
+    (testing "control: a single SELECT is allowed as it is"
+      (is (= {:verdict :allowed :single-stmt? true :sql "SELECT 1 AS a"}
+             (executable-verdict "SELECT 1 AS a" "read"))))
+    (doseq [sql ["SELECT 1 AS $q$a; RESET ROLE; SELECT current_user$q$"
+                 "SELECT 1 AS E'a;SELECT 2'"]]
+      (testing (str "an alias written as a string: " (pr-str sql))
+        (let [verdict (executable-verdict sql "read")]
+          (is (executes-one-statement? verdict) (pr-str verdict)))))))
+
+(deftest ^:parallel write-verdict-executes-one-statement-test
+  (testing "an impersonated user's native write runs as one statement, so the SQL a \"write\" verdict allows is one statement"
+    (testing "control: a single INSERT, UPDATE or DELETE is allowed as it is"
+      (doseq [sql ["INSERT INTO t VALUES (1)" "UPDATE t SET x = 1 WHERE id = -1" "DELETE FROM t WHERE id = 1"]]
+        (is (= {:verdict :allowed :single-stmt? true :sql sql}
+               (executable-verdict sql "write")))))
+    (testing "an alias written as a string"
+      (let [verdict (executable-verdict "INSERT INTO t SELECT 1 AS $q$a; RESET ROLE; SELECT 1$q$" "write")]
+        (is (executes-one-statement? verdict) (pr-str verdict))))))
 
 ;;; ------------------------------------------------ referenced-fields ---------------------------------------------
 

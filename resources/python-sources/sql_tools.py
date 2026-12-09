@@ -11,6 +11,7 @@ logging.getLogger("sqlglot").setLevel(logging.CRITICAL)
 import sqlglot.optimizer as optimizer
 from sqlglot import exp
 from sqlglot.dialects.clickhouse import ClickHouse
+from sqlglot.dialects.dialect import Dialect
 from sqlglot.errors import ParseError
 from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
 
@@ -103,8 +104,34 @@ def table_parts(table):
         return None
     return (table.catalog or None, table.db or None, temp_table_prefix(table) + name)
 
-def shadowing_cte_names(node):
-    """The CTE names that shadow a table at `node`: those declared by a query `node` sits inside."""
+def write_target(node):
+    """Whether the table `node` is the table an INSERT, UPDATE, DELETE or MERGE writes."""
+    parent = node.parent
+    # An INSERT with a column list keeps its target inside a Schema node: `INSERT INTO t (a, b)`.
+    if isinstance(parent, exp.Schema) and parent.this is node:
+        node, parent = parent, parent.parent
+    return isinstance(parent, (exp.Insert, exp.Update, exp.Delete, exp.Merge)) and parent.this is node
+
+
+def resolved_name(node, dialect=None):
+    """The name the table or CTE `node` declares or refers to, as `dialect` resolves an identifier: in Postgres an
+    unquoted name is folded to lower case and a quoted one is kept as written, in Snowflake an unquoted name is folded
+    to upper case, and in T-SQL case is ignored. Two nodes name the same thing iff their resolved names are equal."""
+    identifier = node.args.get("alias").this if isinstance(node, exp.CTE) else node.this
+    if not isinstance(identifier, exp.Identifier):
+        identifier = exp.to_identifier(node.alias if isinstance(node, exp.CTE) else node.name)
+    return Dialect.get_or_raise(dialect).normalize_identifier(identifier.copy()).name
+
+
+def shadowing_cte_names(node, dialect=None):
+    """The CTE names that shadow a table at `node`: those declared by a query `node` sits inside, each as
+    `resolved_name` gives it.
+
+    No CTE name shadows the table an INSERT, UPDATE, DELETE or MERGE writes, except in T-SQL and MySQL: Postgres and
+    the rest write the real table of that name, T-SQL writes through the CTE to the table it reads, and MySQL refuses
+    the write, since a CTE cannot be written."""
+    if dialect not in ("tsql", "mysql") and write_target(node):
+        return set()
     names = set()
     own = set()
     current = node
@@ -114,12 +141,12 @@ def shadowing_cte_names(node):
         if isinstance(current, exp.CTE) and current.alias:
             declaration = current.parent
             if not (isinstance(declaration, exp.With) and declaration.args.get("recursive")):
-                own.add(current.alias.lower())
+                own.add(resolved_name(current, dialect))
         # Found by type rather than by arg name, which sqlglot spells `with_` in some versions and `with` in
         # others.
         for value in current.args.values():
             if isinstance(value, exp.With):
-                names.update(cte.alias.lower() for cte in value.expressions if cte.alias)
+                names.update(resolved_name(cte, dialect) for cte in value.expressions if cte.alias)
         current = current.parent
     return names - own
 
@@ -139,17 +166,20 @@ def _nonempty_statements(stmts):
     return [s for s in stmts if s is not None and not isinstance(s, exp.Semicolon)]
 
 
-def table_references(ast):
+def table_references(ast, dialect=None):
     """Every table the statement `ast` names, as sqlglot Table nodes.
 
-    A CTE reference, a derived table, a VALUES clause and a table function are not tables and are left out; the
-    table a statement writes -- an INSERT, UPDATE, DELETE or MERGE target -- is one, and is included. This is the
-    walk `replace_names` rewrites by, so what a caller is told a query reads is what a rewrite would replace.
+    A CTE reference, a derived table, a VALUES clause, a table function and a name after a lock's `OF` are not
+    tables and are left out; the table a statement writes -- an INSERT, UPDATE, DELETE or MERGE target -- is one, and
+    is included, even when a CTE of the statement has its name (see `shadowing_cte_names`).
     """
     for table in ast.find_all(exp.Table):
         if table_parts(table) is None:
             continue
-        if not table.db and not table.catalog and table.name.lower() in shadowing_cte_names(table):
+        # `FOR UPDATE OF o` names a table or an alias of the query's FROM.
+        if isinstance(table.parent, exp.Lock):
+            continue
+        if not table.db and not table.catalog and resolved_name(table, dialect) in shadowing_cte_names(table, dialect):
             continue
         yield table
 
@@ -178,7 +208,7 @@ def referenced_tables(sql: str, dialect: str = "postgres") -> str:
     """
     tables = {table_parts(table)
               for ast in statements(sql, dialect)
-              for table in table_references(ast)}
+              for table in table_references(ast, dialect)}
     # Sort for deterministic output (nulls sort first via empty string)
     return json.dumps(sorted(tables, key=lambda x: (x[0] or "", x[1] or "", x[2])))
 
@@ -332,9 +362,18 @@ def simple_query(sql: str, dialect: str = None) -> str:
     except Exception as e:
         return json.dumps({"is_simple": False, "reason": f"Unexpected error: {str(e)}"})
 
-def _wrap_base_table(table, alias):
-    """Build a self-UNION subquery, aliased `alias`, that scans `table` once but strips any IDENTITY
-    property inherited from it (see `add_into_clause`)."""
+def _last_identifier(name):
+    """The last identifier of `name`, an identifier or a dotted name of any depth."""
+    while isinstance(name, exp.Dot):
+        name = name.expression
+    return name
+
+def _wrap_base_table(table):
+    """Build a self-UNION subquery that scans `table` once but strips any IDENTITY property inherited from it (see
+    `add_into_clause`). Its alias is `table`'s alias or, without one, the last identifier of its name (the table part
+    of `[srv].[erp].[dbo].[orders]`), quoted as it was, so a reserved word such as `[order]` keeps its brackets."""
+    alias = table.args.get("alias")
+    alias = (alias.this if alias is not None and alias.this is not None else _last_identifier(table.this)).copy()
     bare_table = table.copy()
     bare_table.set("alias", None)
     self_union = exp.union(
@@ -344,12 +383,24 @@ def _wrap_base_table(table, alias):
     )
     return self_union.subquery(alias=alias)
 
+def _parse_one_nonempty(sql, dialect):
+    """`sqlglot.parse_one` of `sql` with its empty statements dropped (stray semicolons, and the comments the parser
+    attaches to a semicolon): the one statement, or a Block of the statements when several are left. Raises
+    `ParseError` when none is left."""
+    stmts = _nonempty_statements(sqlglot.parse(sql, read=dialect))
+    if not stmts:
+        raise ParseError(f"No expression was parsed from '{sql}'")
+    return exp.Block(expressions=stmts) if len(stmts) > 1 else stmts[0]
+
 def add_into_clause(sql: str, table_name: str, dialect: str = None) -> str:
     """
     Add an INTO clause to a SELECT statement for SQL Server SELECT INTO syntax, and rewrite every
     base-table reference into a self-UNION subquery so the new table doesn't inherit a source
     column's IDENTITY property. A set operation (UNION, INTERSECT, EXCEPT) takes the INTO in its
-    first SELECT.
+    first SELECT. Empty statements around the SELECT are skipped: stray semicolons (`;WITH ...`), and
+    the comments the parser attaches to a semicolon, which are dropped, such as a comment after the
+    final semicolon (`SELECT ...; -- done`) or before a leading semicolon. SQL with more than one
+    non-empty statement is an error.
 
     Transforms: SELECT * FROM products
     Into:       SELECT * INTO "new_table" FROM (SELECT * FROM products UNION ALL SELECT * FROM products WHERE 1 = 0) AS products
@@ -376,7 +427,7 @@ def add_into_clause(sql: str, table_name: str, dialect: str = None) -> str:
         add_into_clause("SELECT * FROM products", '"PRODUCTS_COPY"', "tsql")
         => 'SELECT * INTO [PRODUCTS_COPY] FROM (SELECT * FROM products UNION ALL SELECT * FROM products WHERE 1 = 0) AS products'
     """
-    ast = sqlglot.parse_one(sql, read=dialect)
+    ast = _parse_one_nonempty(sql, dialect)
 
     # T-SQL takes the INTO of a set operation (UNION, INTERSECT, EXCEPT) in its first SELECT.
     into_select = ast
@@ -413,7 +464,7 @@ def add_into_clause(sql: str, table_name: str, dialect: str = None) -> str:
             for column in scope.source_columns(alias):
                 column.set("db", None)
                 column.set("catalog", None)
-            table.replace(_wrap_base_table(table, alias))
+            table.replace(_wrap_base_table(table))
 
     # Create the Into expression with the table identifier
     # The table_name is pre-formatted, so parse it to preserve quotes
@@ -471,6 +522,83 @@ def fold_lookup(folded, key):
     return folded.get(tuple(part.lower() if isinstance(part, str) else part for part in key))
 
 
+def _table_map(replacements):
+    """The `tables` of a replacements map as (db, schema, table) -> replacement. `db` is the catalog (BigQuery project,
+    ClickHouse database, etc), None when the key doesn't name one."""
+    return {(key.get("db"), key.get("schema"), key["table"]): new_name
+            for key, new_name in replacements.get("tables") or []}
+
+
+def _part_matches(key_part, ref_part, quoted):
+    """Whether one part of a replacement key names the same thing as the reference's."""
+    if key_part is None or ref_part is None:
+        return key_part is None and ref_part is None
+    # A quoted reference is case-significant to the engine — Postgres `"Orders"` is not `orders` — so that part
+    # matches only as written. An unquoted one matches whatever its case.
+    return key_part == ref_part if quoted else key_part.lower() == ref_part.lower()
+
+
+def _find_table_replacement(table_map, db, schema, table, quoted):
+    """The replacement in `table_map` for the reference `db.schema.table`, whose parts were `quoted` as given, or
+    None."""
+    # Most specific key first: (db, schema, table), then (None, schema, table), then (None, None, table).
+    # A key without a db matches a reference in any catalog; a key with one only matches that catalog.
+    # Each shape is tried as written before it is tried part by part, so an exact key always wins, and keys that
+    # differ only in the case of an unquoted part answer nothing rather than one of them arbitrarily.
+    shapes = ((db, schema, table), (None, schema, table), (None, None, table))
+    for key in shapes:
+        replacement = table_map.get(key)
+        if replacement:
+            return replacement
+    for key in shapes:
+        matched = [table_map[map_key]
+                   for map_key in table_map
+                   if all(_part_matches(map_part, ref_part, was_quoted)
+                          for map_part, ref_part, was_quoted in zip(map_key, key, quoted))]
+        if matched:
+            # Keys that differ only in the case of an unquoted part are ambiguous unless they all name the same
+            # replacement, and an ambiguous reference is left alone rather than pointed at one of them.
+            first = matched[0]
+            return first if all(other == first for other in matched) else None
+    return None
+
+
+def _quoted_parts(node, table_arg):
+    """Which parts of a table reference the query quoted, in replacement-key order."""
+    def quoted(arg):
+        value = node.args.get(arg)
+        return isinstance(value, exp.Identifier) and value.quoted
+
+    return (quoted("catalog"), quoted("db"), quoted(table_arg))
+
+
+def _set_identifier(node, arg, name, dialect):
+    # Sets `arg` of `node` to the identifier `name`, quoted if the identifier it replaces was, if `name` comes
+    # quoted, or if `name` needs quoting. A name that is not one identifier is quoted whole, so it reads back as
+    # that one name. Some nodes hold non-Identifier children (e.g. Anonymous), which count as unquoted.
+    original = node.args.get(arg)
+    original_quoted = isinstance(original, exp.Identifier) and original.quoted
+    parsed = parse_identifier(name, dialect)
+    was_quoted = parsed is not None and parsed.quoted
+    raw_name = parsed.this if was_quoted else name
+    quoted = original_quoted or parsed is None or was_quoted or needs_quoting(raw_name, dialect)
+    node.set(arg, exp.Identifier(this=raw_name, quoted=quoted))
+
+
+def _replace_table(node, replacement, catalog_arg, schema_arg, table_arg, dialect):
+    # Applies a table replacement to the name parts `node` keeps under the given args: a Table node keeps them in
+    # catalog/db/this, a Column node keeps its qualifier in catalog/db/table. A string replacement renames the
+    # table. A {db?, schema?, table?} replacement sets each part it names, and a nil db or schema clears that
+    # qualifier, so {:schema nil :table "x"} turns `public.orders` into `x` (matching Macaw).
+    if isinstance(replacement, str):
+        replacement = {"table": replacement}
+    for key, arg in (("db", catalog_arg), ("schema", schema_arg), ("table", table_arg)):
+        if replacement.get(key):
+            _set_identifier(node, arg, replacement[key], dialect)
+        elif key != "table" and key in replacement and replacement[key] is None:
+            node.set(arg, None)
+
+
 def replace_names(sql: str, replacements_json: str, dialect: str = None) -> str:
     """
     Replace schema, table, and column names in a SQL query.
@@ -500,10 +628,7 @@ def replace_names(sql: str, replacements_json: str, dialect: str = None) -> str:
     """
     replacements = json.loads(replacements_json)
     schemas = replacements.get("schemas") or {}
-    # Tables: (db, schema, table) -> replacement. `db` is the catalog (BigQuery project, ClickHouse database, etc),
-    # None when the key doesn't name one.
-    table_map = {(key.get("db"), key.get("schema"), key["table"]): new_name
-                 for key, new_name in replacements.get("tables") or []}
+    table_map = _table_map(replacements)
     # Columns: (schema, table, column) -> new name. `table` is None for a key that matches any table.
     column_map = {(key.get("schema"), key.get("table"), key["column"]): new_name
                   for key, new_name in replacements.get("columns") or []}
@@ -516,69 +641,6 @@ def replace_names(sql: str, replacements_json: str, dialect: str = None) -> str:
         # because a reference matches a name whatever its case.
         aliases = {node.alias.lower() for node in ast.find_all(exp.Table, exp.Subquery, exp.CTE) if node.alias}
 
-        def part_matches(key_part, ref_part, quoted):
-            """Whether one part of a replacement key names the same thing as the reference's."""
-            if key_part is None or ref_part is None:
-                return key_part is None and ref_part is None
-            # A quoted reference is case-significant to the engine — Postgres `"Orders"` is not `orders` — so that part
-            # matches only as written. An unquoted one matches whatever its case.
-            return key_part == ref_part if quoted else key_part.lower() == ref_part.lower()
-
-        def find_table_replacement(db, schema, table, quoted):
-            # Most specific key first: (db, schema, table), then (None, schema, table), then (None, None, table).
-            # A key without a db matches a reference in any catalog; a key with one only matches that catalog.
-            # Each shape is tried as written before it is tried part by part, so an exact key always wins, and keys that
-            # differ only in the case of an unquoted part answer nothing rather than one of them arbitrarily.
-            shapes = ((db, schema, table), (None, schema, table), (None, None, table))
-            for key in shapes:
-                replacement = table_map.get(key)
-                if replacement:
-                    return replacement
-            for key in shapes:
-                matched = [table_map[map_key]
-                           for map_key in table_map
-                           if all(part_matches(map_part, ref_part, was_quoted)
-                                  for map_part, ref_part, was_quoted in zip(map_key, key, quoted))]
-                if matched:
-                    # Keys that differ only in the case of an unquoted part are ambiguous unless they all name the same
-                    # replacement, and an ambiguous reference is left alone rather than pointed at one of them.
-                    first = matched[0]
-                    return first if all(other == first for other in matched) else None
-            return None
-
-        def quoted_parts(node, table_arg):
-            """Which parts of a table reference the query quoted, in replacement-key order."""
-            def quoted(arg):
-                value = node.args.get(arg)
-                return isinstance(value, exp.Identifier) and value.quoted
-
-            return (quoted("catalog"), quoted("db"), quoted(table_arg))
-
-        def set_identifier(node, arg, name):
-            # Sets `arg` of `node` to the identifier `name`, quoted if the identifier it replaces was, if `name` comes
-            # quoted, or if `name` needs quoting. A name that is not one identifier is quoted whole, so it reads back as
-            # that one name. Some nodes hold non-Identifier children (e.g. Anonymous), which count as unquoted.
-            original = node.args.get(arg)
-            original_quoted = isinstance(original, exp.Identifier) and original.quoted
-            parsed = parse_identifier(name, dialect)
-            was_quoted = parsed is not None and parsed.quoted
-            raw_name = parsed.this if was_quoted else name
-            quoted = original_quoted or parsed is None or was_quoted or needs_quoting(raw_name, dialect)
-            node.set(arg, exp.Identifier(this=raw_name, quoted=quoted))
-
-        def replace_table(node, replacement, catalog_arg, schema_arg, table_arg):
-            # Applies a table replacement to the name parts `node` keeps under the given args: a Table node keeps them in
-            # catalog/db/this, a Column node keeps its qualifier in catalog/db/table. A string replacement renames the
-            # table. A {db?, schema?, table?} replacement sets each part it names, and a nil db or schema clears that
-            # qualifier, so {:schema nil :table "x"} turns `public.orders` into `x` (matching Macaw).
-            if isinstance(replacement, str):
-                replacement = {"table": replacement}
-            for key, arg in (("db", catalog_arg), ("schema", schema_arg), ("table", table_arg)):
-                if replacement.get(key):
-                    set_identifier(node, arg, replacement[key])
-                elif key != "table" and key in replacement and replacement[key] is None:
-                    node.set(arg, None)
-
         def rename_fn(node):
             if isinstance(node, exp.Table):
                 # SQLGlot stores a 3-part name as catalog.db.this: catalog is the BigQuery project or ClickHouse database,
@@ -586,15 +648,15 @@ def replace_names(sql: str, replacements_json: str, dialect: str = None) -> str:
                 db, schema, table = node.catalog or None, node.db, node.name
                 new_schema = schemas.get(schema) or fold_lookup(folded_schemas, (schema,)) if schema else None
                 if new_schema:
-                    set_identifier(node, "db", new_schema)
+                    _set_identifier(node, "db", new_schema, dialect)
                 # A CTE name shadows a real table of the same name, so an unqualified reference to one declared in an
                 # enclosing query names the CTE and must be left alone — renaming it would point the query at the
                 # replacement table and silently skip the CTE.
-                if not db and not schema and table.lower() in shadowing_cte_names(node):
+                if not db and not schema and resolved_name(node, dialect) in shadowing_cte_names(node, dialect):
                     return node
-                replacement = find_table_replacement(db, schema, table, quoted_parts(node, "this"))
+                replacement = _find_table_replacement(table_map, db, schema, table, _quoted_parts(node, "this"))
                 if replacement:
-                    replace_table(node, replacement, "catalog", "db", "this")
+                    _replace_table(node, replacement, "catalog", "db", "this", dialect)
 
             elif isinstance(node, exp.Column):
                 # SQLGlot uses "" (not None) for a missing qualifier part.
@@ -602,11 +664,11 @@ def replace_names(sql: str, replacements_json: str, dialect: str = None) -> str:
                 # A qualifier naming a replaced table (e.g. `public.orders.id`) follows the table. A qualifier without a
                 # schema may name an alias instead, which is left alone.
                 if table and (node.db or table.lower() not in aliases):
-                    replacement = find_table_replacement(
-                        node.catalog or None, node.db, table, quoted_parts(node, "table")
+                    replacement = _find_table_replacement(
+                        table_map, node.catalog or None, node.db, table, _quoted_parts(node, "table")
                     )
                     if replacement:
-                        replace_table(node, replacement, "catalog", "db", "table")
+                        _replace_table(node, replacement, "catalog", "db", "table", dialect)
                 # A column key matches a column qualified by the key's table, or an unqualified column with any table
                 # (the common case: "SELECT id FROM orders" with key {:table "orders" :column "id"}).
                 def column_matches(key_table, key_column):
@@ -618,7 +680,7 @@ def replace_names(sql: str, replacements_json: str, dialect: str = None) -> str:
                                    if column_matches(key_table, key_column)),
                                   None)
                 if new_column:
-                    set_identifier(node, "this", new_column)
+                    _set_identifier(node, "this", new_column, dialect)
 
             return node
 
@@ -633,6 +695,330 @@ def replace_names(sql: str, replacements_json: str, dialect: str = None) -> str:
 
     rewritten = [rewrite(ast) for ast in statements(sql, dialect)]
     return "; ".join(rewritten) if rewritten else sql
+
+
+class _NotLocated(Exception):
+    """A name `swap_tables` cannot find exactly in the text it was given."""
+
+
+def _original_offset(split_offset, inserts):
+    """The offset in SQL of the character at `split_offset` of the same SQL after `_split_placeholder_casts` put a
+    space at each offset of `inserts`, which are ascending."""
+    return split_offset - sum(1 for k, at in enumerate(inserts) if at + k < split_offset)
+
+
+def _located(identifier, sql, tokens_by_start, inserts):
+    """`(start, end)` of the text of `identifier` in `sql`, `end` exclusive. Raises `_NotLocated` unless the parser
+    recorded where it read `identifier` and `sql` holds one token there with the identifier's name."""
+    meta = identifier.meta if isinstance(identifier, exp.Identifier) else {}
+    if "start" not in meta or "end" not in meta:
+        raise _NotLocated()
+    start = _original_offset(meta["start"], inserts)
+    end = _original_offset(meta["end"], inserts)
+    token = tokens_by_start.get(start)
+    if token is None or token.end != end or token.text != identifier.this:
+        raise _NotLocated()
+    return (start, end + 1)
+
+
+_DOT_BETWEEN_NAME_PARTS = re.compile(r"\s*\.\s*")
+
+
+def _located_parts(node, args, sql, tokens_by_start, inserts):
+    """`(start, end)` of each name part that `node` holds under `args`, in the order of `args`. Raises `_NotLocated`
+    unless each is located (see `_located`), they follow one another in `sql`, and only a dot and whitespace stand
+    between two of them."""
+    spans = [_located(node.args[arg], sql, tokens_by_start, inserts) for arg in args if node.args.get(arg) is not None]
+    for (_, previous_end), (next_start, _) in zip(spans, spans[1:]):
+        if next_start < previous_end or not _DOT_BETWEEN_NAME_PARTS.fullmatch(sql, previous_end, next_start):
+            raise _NotLocated()
+    return spans
+
+
+def _only_parens(tokens, dialect):
+    """`(open, close)`, the offsets of the two parentheses, for each `ONLY (name)` among `tokens`. Postgres reads it
+    as `ONLY name`, and SQLGlot does not parse it. Empty outside Postgres and Redshift."""
+    if dialect not in ("postgres", "redshift"):
+        return []
+    types = [token.token_type for token in tokens]
+    only, opening, closing, dot = (
+        sqlglot.TokenType.ONLY, sqlglot.TokenType.L_PAREN, sqlglot.TokenType.R_PAREN, sqlglot.TokenType.DOT
+    )
+    parens = []
+    for i in range(len(tokens) - 1):
+        if types[i] != only or types[i + 1] != opening:
+            continue
+        close = next((k for k in range(i + 2, len(tokens)) if types[k] == closing), None)
+        if close is None:
+            continue
+        # The parts of a name, a dot between each two.
+        inner = types[i + 2 : close]
+        if len(inner) % 2 == 1 and all(
+            part == dot if n % 2 else part not in (dot, opening) for n, part in enumerate(inner)
+        ):
+            parens.append((tokens[i + 1].start, tokens[close].start))
+    return parens
+
+
+def _blanked(sql, offsets):
+    """`sql` with a space in place of the character at each of `offsets`."""
+    if not offsets:
+        return sql
+    chars = list(sql)
+    for offset in offsets:
+        chars[offset] = " "
+    return "".join(chars)
+
+
+def _query_source(table):
+    """Whether the Table node `table` stands where a query reads rows from: in FROM or a JOIN, where every dialect
+    takes a table alias. The target of an INSERT, UPDATE, DELETE or MERGE does not."""
+    parent = table.parent
+    # ClickHouse's `FROM t FINAL` parses as a Final node around the table.
+    if isinstance(parent, exp.Final):
+        parent = parent.parent
+    # The first table of a parenthesized join, `FROM (a JOIN b ON ...)`, parses as a Subquery around the table.
+    return isinstance(parent, (exp.From, exp.Join, exp.Subquery))
+
+
+def _swapped_name(node, table_arg, replacement, dialect):
+    """The name that `node`, a table reference or a column whose qualifier names a table, takes under `replacement`,
+    as SQL in `dialect`. `node` keeps the table's name under `table_arg`."""
+    swapped = exp.Table(
+        **{to: exp.Identifier(this=part.this, quoted=part.quoted)
+           for arg, to in (("catalog", "catalog"), ("db", "db"), (table_arg, "this"))
+           for part in [node.args.get(arg)]
+           if isinstance(part, exp.Identifier)}
+    )
+    _replace_table(swapped, replacement, "catalog", "db", "this", dialect)
+    return swapped.sql(dialect=dialect)
+
+
+def _swap_refusal(reason, detail):
+    return json.dumps({"reason": reason, "reason_detail": detail})
+
+
+def _renamed_replacement(name, unaliased, other_names):
+    """`(replacement, None)` for `name`, a renamed table name, folded, where it stands alone as a column qualifier or
+    a lock target; or `(None, refusal)` when `name` is also one of `other_names`, or names tables with different
+    replacements. `unaliased` holds each replaced reference that has no alias, with its replacement."""
+    if name in other_names:
+        return None, _swap_refusal("unaliased-name-reused", name)
+    candidates = {json.dumps(r, sort_keys=True) for table, r in unaliased if table.name.lower() == name}
+    if len(candidates) > 1:
+        return None, _swap_refusal("ambiguous-table-name", name)
+    return json.loads(candidates.pop()), None
+
+
+# The words Postgres takes as a table name after a schema's dot and not as a table alias: its reserved key words, and
+# those it allows only as function or type names. SQLGlot's generator knows the reserved words of MySQL and Redshift,
+# and has no list for Postgres.
+_PG_RESERVED_WORDS = frozenset(
+    {
+        "all", "analyse", "analyze", "and", "any", "array", "as", "asc", "asymmetric", "authorization", "binary",
+        "both", "case", "cast", "check", "collate", "collation", "column", "concurrently", "constraint", "create",
+        "cross", "current_catalog", "current_date", "current_role", "current_schema", "current_time",
+        "current_timestamp", "current_user", "default", "deferrable", "desc", "distinct", "do", "else", "end",
+        "except", "false", "fetch", "for", "foreign", "freeze", "from", "full", "grant", "group", "having", "ilike",
+        "in", "initially", "inner", "intersect", "into", "is", "isnull", "join", "lateral", "leading", "left", "like",
+        "limit", "localtime", "localtimestamp", "natural", "not", "notnull", "null", "offset", "on", "only", "or",
+        "order", "outer", "overlaps", "placing", "primary", "references", "returning", "right", "select",
+        "session_user", "similar", "some", "symmetric", "system_user", "table", "tablesample", "then", "to",
+        "trailing", "true", "union", "unique", "user", "using", "variadic", "verbose", "when", "where", "window",
+        "with",
+    }
+)
+
+# The words DuckDB takes as a table name after a schema's dot and not as a table alias, among those that SQLGlot's
+# DuckDB generator leaves bare.
+_DUCKDB_RESERVED_WORDS = frozenset(
+    {
+        "asc", "check", "desc", "describe", "end", "false", "group", "lambda", "null", "pivot", "pivot_longer",
+        "pivot_wider", "show", "true", "unpivot",
+    }
+)
+
+# Per dialect, the words that its generator leaves bare and that `_table_alias` quotes.
+_RESERVED_WORDS = {"postgres": _PG_RESERVED_WORDS, "duckdb": _DUCKDB_RESERVED_WORDS}
+
+# The dialects whose database folds an unquoted name to lower case.
+_LOWER_FOLDING_DIALECTS = frozenset({"postgres", "redshift"})
+
+
+def _table_alias(identifier, written, dialect):
+    """The alias that names what the table name `identifier` names, written in the SQL as `written`: `written`, or,
+    when `identifier` is an unquoted word that `dialect` reserves, the word quoted, in the case the database folds an
+    unquoted name to."""
+    if identifier.quoted:
+        return written
+    name = identifier.this
+    folded = name.lower() if dialect in _LOWER_FOLDING_DIALECTS else name
+    reserved = name.lower() in _RESERVED_WORDS.get(dialect, ())
+    # The generator also quotes a word its own dialect reserves.
+    alias = exp.Identifier(this=folded, quoted=reserved).sql(dialect=dialect)
+    return written if alias == folded else alias
+
+
+def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
+    """
+    `sql` with each table reference that `replace_names` would replace under the `tables` of `replacements_json`
+    written as its replacement, and every other character as given.
+
+    Returns JSON: `{"sql": ...}`, or `{"reason": ..., "reason_detail": ...}` when a reference cannot be replaced in
+    the text. Nothing in `sql` is reconstructed from the parsed tree: the tree only says where each name is.
+
+    What changes in the text:
+      - The whole name of a replaced reference, `orders`, `public.orders` or `"s"."Orders"`, becomes the name
+        `replace_names` would give it, written by the dialect's generator.
+      - A replaced reference in FROM or a JOIN that has no alias takes its own table name, as written, as its alias:
+        `FROM public.orders` becomes `FROM mb_tmp AS orders`. Column qualifiers that name the table, `orders.id`,
+        then resolve as they did, and are not changed.
+      - A column qualifier that names a replaced table with its schema, `public.orders.id`, loses the schema, since
+        an alias has none.
+      - An unquoted table name that the dialect reserves is quoted where it becomes an alias or loses its schema,
+        in the case the database folds it to: on Postgres, `FROM public.Order` becomes `FROM mb_tmp AS "order"`, and
+        `public.order.id` becomes `"order".id`.
+      - A replaced reference that has no alias and is not in FROM or a JOIN, such as the table an INSERT, UPDATE
+        or DELETE writes, becomes the replacement's name with no alias, since not every dialect takes one there.
+        Its table name is then called renamed. In that statement, no other unaliased reference to a table of that
+        name takes an alias, and each column qualifier that names it, `orders.id` or `public.orders.id`, becomes
+        the replacement's name, unquoted even for a reserved word: `UPDATE orders SET n = 0 WHERE orders.id = 1`
+        and `UPDATE public.order SET n = 0 WHERE public.order.id = 1` both become
+        `UPDATE mb_tmp SET n = 0 WHERE mb_tmp.id = 1`.
+
+    A name after a lock's `OF`, as in `FOR UPDATE OF orders`, stays as written: it names the table as FROM shows it.
+    A renamed name there becomes the replacement's name, as a column qualifier does.
+
+    Reasons:
+      - "reference-not-located", detail the table, or None when two replaced spans overlap: the parser recorded no
+        position for one of the reference's name parts, the text at that position is not that name, something other
+        than a dot stands between two parts (a comment), or the reference is a T-SQL `#` temp table.
+      - "ambiguous-table-name", detail the table name: two references in FROM or a JOIN without an alias have the
+        same table name and different replacements, so one alias cannot stand for both; or a column qualifier
+        without a schema has a renamed name that two replaced tables with different replacements have.
+      - "unaliased-name-reused", detail the table name: a column qualifier without a schema, or a lock target, has
+        a renamed name that the statement also gives to an alias, a CTE or a table that is not replaced.
+
+    Raises ValueError when `replacements_json` holds `schemas` or `columns`.
+    """
+    replacements = json.loads(replacements_json)
+    if replacements.get("schemas") or replacements.get("columns"):
+        raise ValueError("swap_tables replaces tables only")
+    table_map = _table_map(replacements)
+    inserts = _placeholder_cast_offsets(sql, dialect)
+    tokens = list(sqlglot.tokenize(sql, read=dialect))
+    tokens_by_start = {token.start: token for token in tokens}
+    # The token after each token, by the offset after the earlier token's last character.
+    following = {token.end + 1: after for token, after in zip(tokens, tokens[1:])}
+    only_parens = _only_parens(tokens, dialect)
+    only_closes = {close for _, close in only_parens}
+    edits = []
+    # The replacements of the references that take their table name as alias, by that name folded.
+    alias_replacements = {}
+    # The parse reads `ONLY name` where the text has `ONLY (name)`: no offset moves.
+    parsed_sql = _blanked(sql, [offset for pair in only_parens for offset in pair])
+    for ast in statements(_split_placeholder_casts(parsed_sql, dialect), dialect):
+        replaced = []
+        for table in table_references(ast, dialect):
+            replacement = _find_table_replacement(
+                table_map, table.catalog or None, table.db, table.name, _quoted_parts(table, "this")
+            )
+            if replacement:
+                replaced.append((table, replacement))
+        unaliased = [(table, replacement) for table, replacement in replaced if table.args.get("alias") is None]
+        # The table names, folded, of the references that are given no alias. An alias on another reference of
+        # that name would take over the qualifiers that name this one.
+        renamed = {table.name.lower() for table, _ in unaliased if not _query_source(table)}
+        for table, replacement in replaced:
+            label = ".".join(part for part in table_parts(table) if part)
+            try:
+                if temp_table_prefix(table):
+                    raise _NotLocated()
+                spans = _located_parts(table, ("catalog", "db", "this"), sql, tokens_by_start, inserts)
+            except _NotLocated:
+                return _swap_refusal("reference-not-located", label)
+            text = _swapped_name(table, "this", replacement, dialect)
+            name_start, name_end = spans[-1]
+            end = name_end
+            if table.args.get("alias") is None and table.name.lower() not in renamed:
+                # An inheritance star, `orders*`, and the parenthesis that closes `ONLY (orders)` come before the
+                # alias.
+                suffix = following.get(name_end)
+                if suffix is not None and (suffix.token_type == sqlglot.TokenType.STAR or suffix.start in only_closes):
+                    end = suffix.end + 1
+                # Oracle takes no AS before a table alias.
+                text += sql[name_end:end] + (" " if dialect == "oracle" else " AS ") + _table_alias(
+                    table.this, sql[name_start:name_end], dialect
+                )
+                alias_replacements.setdefault(table.name.lower(), set()).add(json.dumps(replacement, sort_keys=True))
+            edits.append((spans[0][0], end, text))
+        # What else a qualifier with a renamed name could name: an alias, a CTE, or a table that is not replaced.
+        replaced_ids = {id(table) for table, _ in replaced}
+        other_names = {alias.name.lower() for alias in ast.find_all(exp.TableAlias)} | {
+            table.name.lower()
+            for table in ast.find_all(exp.Table)
+            if table.args.get("alias") is None
+            and id(table) not in replaced_ids
+            and not isinstance(table.parent, exp.Lock)
+        }
+        for column in ast.find_all(exp.Column):
+            if not column.table:
+                continue
+            name = column.table.lower()
+            if column.db:
+                replacement = _find_table_replacement(
+                    table_map, column.catalog or None, column.db, column.table, _quoted_parts(column, "table")
+                )
+                if not replacement:
+                    continue
+            elif name in renamed:
+                replacement, refusal = _renamed_replacement(name, unaliased, other_names)
+                if refusal:
+                    return refusal
+            else:
+                # A qualifier without a schema names the table as the reference's alias does, and stays as written.
+                continue
+            try:
+                spans = _located_parts(column, ("catalog", "db", "table"), sql, tokens_by_start, inserts)
+            except _NotLocated:
+                label = ".".join(part for part in (column.catalog, column.db, column.table) if part)
+                return _swap_refusal("reference-not-located", label)
+            name_start, name_end = spans[-1]
+            if name in renamed:
+                edits.append((spans[0][0], name_end, _swapped_name(column, "table", replacement, dialect)))
+            else:
+                # The reference took the table's name as its alias, and an alias has no schema.
+                written = sql[name_start:name_end]
+                alias = _table_alias(column.args["table"], written, dialect)
+                if alias == written:
+                    edits.append((spans[0][0], name_start, ""))
+                else:
+                    edits.append((spans[0][0], name_end, alias))
+        # A lock target names a table as its query's FROM shows it. A renamed table has no alias there.
+        for lock in ast.find_all(exp.Lock):
+            for target in lock.expressions:
+                if not isinstance(target, exp.Table) or target.db or target.name.lower() not in renamed:
+                    continue
+                replacement, refusal = _renamed_replacement(target.name.lower(), unaliased, other_names)
+                if refusal:
+                    return refusal
+                try:
+                    spans = _located_parts(target, ("this",), sql, tokens_by_start, inserts)
+                except _NotLocated:
+                    return _swap_refusal("reference-not-located", target.name)
+                edits.append((spans[0][0], spans[-1][1], _swapped_name(target, "this", replacement, dialect)))
+    for name, replaced_by in sorted(alias_replacements.items()):
+        if len(replaced_by) > 1:
+            return _swap_refusal("ambiguous-table-name", name)
+    edits.sort()
+    parts, last = [], 0
+    for start, end, text in edits:
+        if start < last:
+            return _swap_refusal("reference-not-located", None)
+        parts.extend((sql[last:start], text))
+        last = end
+    parts.append(sql[last:])
+    return json.dumps({"sql": "".join(parts)})
 
 
 #############################################################################
@@ -824,7 +1210,7 @@ class FieldReferenceWalker:
                     errors.update(field_result["errors"])
 
         # JOIN ON conditions (include select aliases for lineage tracking, matching Macaw)
-        for join in select_expr.args.get("joins", []):
+        for join in self._joins(select_expr):
             on_clause = join.args.get("on")
             if on_clause:
                 for field_result in self._find_used_fields(on_clause, sources_with_select, local_withs):
@@ -949,19 +1335,70 @@ class FieldReferenceWalker:
         sources = []
 
         # Process JOINs first (matching Macaw's order)
-        for join in select_expr.args.get("joins", []):
-            source = self._process_source(join.this, outside_sources, withs)
-            if source:
-                sources.append(source)
+        items = [join.this for join in select_expr.args.get("joins", [])]
 
         # Then append FROM clause at the end
         from_clause = select_expr.args.get("from_")
         if from_clause:
-            source = self._process_source(from_clause.this, outside_sources, withs)
-            if source:
-                sources.append(source)
+            items.append(from_clause.this)
+
+        for item in items:
+            for source_expr in self._source_items(item):
+                source = self._process_source(source_expr, outside_sources, withs)
+                if source:
+                    sources.append(source)
 
         return sources
+
+    @staticmethod
+    def _parenthesized_join(source_expr):
+        """The node inside the parentheses when `source_expr` is a parenthesized join without an alias,
+        `(a JOIN b ON ...)`, or one table in parentheses, `(a)`, else None. The node is the first item inside and holds
+        the JOINs. An alias on the parentheses hides the names of the tables inside, so such a join is not one of
+        these."""
+        if (
+            isinstance(source_expr, exp.Subquery)
+            and not source_expr.alias
+            and isinstance(source_expr.this, (exp.Table, exp.Subquery))
+        ):
+            return source_expr.this
+        return None
+
+    def _source_items(self, source_expr):
+        """The tables and subqueries a query can name through `source_expr`, the item of a FROM or JOIN: the item
+        itself, or the items inside it when it is a parenthesized join without an alias, its JOINs first."""
+        inner = self._parenthesized_join(source_expr)
+        if inner is None:
+            return [source_expr]
+        items = []
+        for join in inner.args.get("joins") or []:
+            items.extend(self._source_items(join.this))
+        items.extend(self._source_items(inner))
+        return items
+
+    def _inner_joins(self, source_expr):
+        """The JOINs inside `source_expr`, at any depth, when it is a parenthesized join without an alias, else
+        none."""
+        inner = self._parenthesized_join(source_expr)
+        if inner is None:
+            return []
+        joins = []
+        for join in inner.args.get("joins") or []:
+            joins.append(join)
+            joins.extend(self._inner_joins(join.this))
+        joins.extend(self._inner_joins(inner))
+        return joins
+
+    def _joins(self, select_expr):
+        """The JOINs of `select_expr`, those inside its parenthesized joins included."""
+        joins = []
+        for join in select_expr.args.get("joins", []):
+            joins.append(join)
+            joins.extend(self._inner_joins(join.this))
+        from_clause = select_expr.args.get("from_")
+        if from_clause:
+            joins.extend(self._inner_joins(from_clause.this))
+        return joins
 
     def _process_source(self, source_expr, outside_sources, withs):
         """Process a source (table, subquery, or CTE reference)."""
@@ -1702,22 +2139,27 @@ def transpile_sql(sql: str, from_dialect: str = None, to_dialect: str = None):
 
     return json.dumps(result)
 
+def _placeholder_cast_offsets(sql: str, dialect: str = None):
+    """The offsets in `sql`, ascending, at which `_split_placeholder_casts` puts a space: after the `?` of each
+    `?::` token. Empty for Databricks, which reads `?::` itself, and for `sql` that does not tokenize."""
+    if dialect == "databricks" or "?::" not in sql:
+        return []
+    try:
+        tokens = sqlglot.tokenize(sql, read=dialect)
+    except Exception:
+        return []
+    return [tok.start + 1 for tok in tokens if tok.token_type == sqlglot.TokenType.QDCOLON]
+
+
 def _split_placeholder_casts(sql: str, dialect: str = None) -> str:
     """sqlglot's tokenizer treats `?::` as a single token in every dialect, but only Databricks'
     parser consumes it (the `expr?::type` try-cast operator). So a JDBC parameter followed by a
     cast (e.g. `select ?::text`) gets treated as this single token and fails to be parsed in every
     other dialect. To work around this we rewrite `?::` to `? ::` outside Databricks (#81373).
     """
-    if dialect == "databricks" or "?::" not in sql:
-        return sql
-    try:
-        tokens = sqlglot.tokenize(sql, read=dialect)
-    except Exception:
-        return sql
-    # Insert right-to-left so earlier token offsets stay valid.
-    for tok in reversed(tokens):
-        if tok.token_type == sqlglot.TokenType.QDCOLON:
-            sql = sql[: tok.start + 1] + " " + sql[tok.start + 1 :]
+    # Insert right-to-left so earlier offsets stay valid.
+    for at in reversed(_placeholder_cast_offsets(sql, dialect)):
+        sql = sql[:at] + " " + sql[at:]
     return sql
 
 
@@ -1941,31 +2383,141 @@ _TSQL_STATEMENT_WORDS = frozenset(
 )
 
 # Dialects whose server runs the body of a `/*! ... */` comment as SQL, and reads `--` as a comment only when
-# whitespace follows it.
+# whitespace or a control character follows it.
 _MYSQL_FAMILY_DIALECTS = frozenset({"mysql", "mariadb", "singlestore", "starrocks", "doris", "tidb"})
+
+
+# The token types of a string literal or a quoted name. A dollar-quoted string is a HEREDOC_STRING or a RAW_STRING.
+_QUOTED_TOKEN_TYPES = frozenset(
+    {
+        sqlglot.TokenType.STRING,
+        sqlglot.TokenType.NATIONAL_STRING,
+        sqlglot.TokenType.BYTE_STRING,
+        sqlglot.TokenType.RAW_STRING,
+        sqlglot.TokenType.HEREDOC_STRING,
+        sqlglot.TokenType.UNICODE_STRING,
+        sqlglot.TokenType.HEX_STRING,
+        sqlglot.TokenType.BIT_STRING,
+        sqlglot.TokenType.IDENTIFIER,
+    }
+)
+
+
+def _quoted_spans(sql: str, dialect: str):
+    """`(start, end)` of each string literal and quoted name that sqlglot reads in `sql`, in order, `end` exclusive.
+    Empty when `sql` does not tokenize."""
+    try:
+        tokens = sqlglot.tokenize(sql, read=dialect)
+    except Exception:
+        return []
+    # After a command word such as SHOW or EXECUTE, sqlglot gives the rest of the statement as one STRING token whose
+    # text is that SQL as written. Only a token that is longer in `sql` than its text, by its quotes, is quoted text.
+    return [
+        (token.start, token.end + 1)
+        for token in tokens
+        if token.token_type in _QUOTED_TOKEN_TYPES and token.end + 1 - token.start >= len(token.text) + 2
+    ]
+
+
+def _outside(pattern, sql: str, spans) -> bool:
+    """Whether `pattern` matches in `sql` somewhere not wholly inside one of `spans`, which are in order."""
+    i, n = 0, len(spans)
+    for match in pattern.finditer(sql):
+        while i < n and spans[i][1] < match.end():
+            i += 1
+        if i == n or match.start() < spans[i][0]:
+            return True
+    return False
+
+
+_LONE_CARRIAGE_RETURN = re.compile(r"\r(?!\n)")
+_EXECUTABLE_COMMENT = re.compile(r"/\*M?!")
+# MySQL reads `--` as a comment before ASCII whitespace or a control character; this reports it before any control
+# character but whitespace. Python's `\s` also matches non-ASCII spaces such as U+00A0, so the characters are spelled
+# out.
+_BARE_DASH_COMMENT = re.compile(r"--(?![ \t\n\r\f\v]|\Z)")
+
+
+def _ambiguous_comment(sql: str, dialect: str, in_quotes: bool = False):
+    """The name of a comment form in `sql` that sqlglot and some database read differently, so that text is a comment
+    to one and SQL to the other, else None: "lone-carriage-return" in every dialect (a carriage return with no newline
+    after it), and in the MySQL family "executable-comment" (`/*!` or `/*M!`) and "bare-dash-comment" (`--` before
+    anything but ASCII whitespace or the end of `sql`; the server does not read such a `--` as the start of a comment,
+    except before a control character, which is reported too). A form inside a string literal or a quoted name counts
+    only when `in_quotes`, or when `sql` does not tokenize. The literals are those sqlglot reads: with
+    `NO_BACKSLASH_ESCAPES` in its SQL mode, MySQL ends a literal at a quote after a backslash, where sqlglot does
+    not."""
+    forms = [("lone-carriage-return", _LONE_CARRIAGE_RETURN)]
+    if dialect in _MYSQL_FAMILY_DIALECTS:
+        forms += [("executable-comment", _EXECUTABLE_COMMENT), ("bare-dash-comment", _BARE_DASH_COMMENT)]
+    forms = [(name, pattern) for name, pattern in forms if pattern.search(sql) is not None]
+    if not forms:
+        return None
+    spans = [] if in_quotes else _quoted_spans(sql, dialect)
+    for name, pattern in forms:
+        if _outside(pattern, sql, spans):
+            return name
+    return None
+
+
+# A `/*` with another `/*` before the next `*/`. The match is the first `/*`.
+_NESTED_COMMENT = re.compile(r"/\*(?=(?:(?!\*/).)*?/\*)", re.DOTALL)
+
+
+def _nested_comment(sql: str, dialect: str) -> bool:
+    """Whether `sql` holds a `/* ... */` comment that holds a `/*`. For "postgres" the comment is looked for as
+    Postgres reads `sql` with `standard_conforming_strings` on, which a data test sets before each statement. For any
+    other dialect, any `/*` outside the string literals and quoted names sqlglot reads starts a comment, and the
+    comment holds a `/*` when one comes before the next `*/`. A `/*` in a line comment starts a comment too."""
+    if dialect == "postgres":
+        return _postgres_nested_comment(sql)
+    # sqlglot's reading of a comment that holds a `/*` does not make the spans wrong for this: before the first such
+    # comment every comment ends at its first `*/`, for sqlglot and for the database, whether or not either nests.
+    return _NESTED_COMMENT.search(sql) is not None and _outside(_NESTED_COMMENT, sql, _quoted_spans(sql, dialect))
+
+
+def ambiguous_comment(sql: str, dialect: str = None) -> str:
+    """The name of a comment form in `sql`, outside its string literals and quoted names, that sqlglot and some
+    database read differently, or null, as JSON. The forms are those of `_ambiguous_comment` for `dialect`, and in
+    every dialect "nested-comment": a `/* ... */` comment that holds a `/*` (`_nested_comment`). Some databases nest
+    comments, and sqlglot does not end every such comment where they do."""
+    form = _ambiguous_comment(sql, dialect)
+    if form is None and _nested_comment(sql, dialect):
+        form = "nested-comment"
+    return json.dumps(form)
+
+
+def unparsed_commands(sql: str, dialect: str = None) -> str:
+    """The command word of each unparsed command in `sql`, in order, as a JSON array; empty when `sql` holds none.
+    An unparsed command is a statement, or a part of one, that sqlglot keeps as text (`exp.Command`) and lists no
+    table for: `CALL`, MySQL's `REPLACE INTO`, Postgres's `VACUUM`. The word is as sqlglot gives it, in upper case:
+    `"LOCK TABLES"` for MySQL's `LOCK TABLES`, `"LOCK"` for Postgres's `LOCK TABLE`."""
+    return json.dumps(
+        [str(command.this) for ast in statements(sql, dialect) for command in ast.find_all(exp.Command)]
+    )
 
 
 def _hidden_sql(sql: str, dialect: str, select: bool):
     """`(reason, detail)` when `sql` holds text its database would run and sqlglot would not parse as a statement of
     its own, else None.
 
-    The MySQL marks are looked for in the raw text, string literals included. Finding where a literal ends would need
-    the parser again, and MySQL's `NO_BACKSLASH_ESCAPES` mode ends one where sqlglot does not: after a backslash,
-    sqlglot reads a quote as part of the literal and MySQL in that mode reads it as the literal's end. A backslash
-    before a quote is refused for that reason, since everything after it may be SQL the parser took for text.
+    A comment form of `_ambiguous_comment` is refused, with the form's name as the reason, inside a string literal
+    or a quoted name too.
+
+    In the MySQL family, a backslash before a quote is refused, in the raw text. MySQL's `NO_BACKSLASH_ESCAPES` mode
+    ends a literal where sqlglot does not: after a backslash, sqlglot reads a quote as part of the literal and MySQL
+    in that mode reads it as the literal's end, so everything after it may be SQL the parser took for text.
 
     A `U&"..."` identifier is refused in every dialect. Postgres reads its escapes, so `U&"pg_\\0073leep"` names
-    `pg_sleep`, and sqlglot keeps them, so the function checks above never see the name. Like the MySQL marks, it is
-    looked for in the raw text.
-
-    A carriage return with no newline after it is refused in every dialect. sqlglot ends a `--` or `#` comment at
-    one, and MySQL does not, so the text after it would be a comment to one and SQL to the other.
+    `pg_sleep`, and sqlglot keeps them, so the function checks above never see the name. It is looked for in the raw
+    text.
 
     The T-SQL statement words are looked for only when `select` says the statement is a SELECT, since a write
     statement starts with one.
     """
-    if re.search(r"\r(?!\n)", sql) is not None:
-        return ("lone-carriage-return", None)
+    comment = _ambiguous_comment(sql, dialect, in_quotes=True)
+    if comment is not None:
+        return (comment, None)
     if re.search(r"(?<![\w\$])[uU]&\"", sql) is not None:
         return ("unicode-identifier", None)
     if dialect == "tsql" and select:
@@ -1978,16 +2530,131 @@ def _hidden_sql(sql: str, dialect: str, select: bool):
             for word in re.split(r"[^\w@#$]+", tok.text):
                 if word.upper() in _TSQL_STATEMENT_WORDS:
                     return ("statement-word", word.upper())
-    if dialect in _MYSQL_FAMILY_DIALECTS:
-        if "/*!" in sql or "/*M!" in sql:
-            return ("executable-comment", None)
-        # MySQL reads `--` as a comment only before ASCII whitespace or a control character. Python's `\s` also
-        # matches non-ASCII spaces such as U+00A0, so the characters are spelled out.
-        if re.search(r"--(?![ \t\n\r\f\v]|\Z)", sql) is not None:
-            return ("bare-dash-comment", None)
-        if re.search(r"\\['\"`]", sql) is not None:
-            return ("backslash-quote", None)
+    if dialect in _MYSQL_FAMILY_DIALECTS and re.search(r"\\['\"`]", sql) is not None:
+        return ("backslash-quote", None)
     return None
+
+
+# A Postgres name: it may hold `$` and digits after its first character, so `a$q$` is one name, not a dollar quote.
+_PG_WORD = re.compile(r"[A-Za-z_\x80-\U0010ffff][A-Za-z_0-9$\x80-\U0010ffff]*")
+_PG_DOLLAR_QUOTE = re.compile(r"\$(?:[A-Za-z_\x80-\U0010ffff][A-Za-z_0-9\x80-\U0010ffff]*)?\$")
+_LINE_END = re.compile(r"[\n\r]")
+# The characters Postgres reads as whitespace, and `\v`, which it refuses outside a literal or a comment. It reads any
+# other character from U+0080 up as part of a name.
+_PG_SPACE = frozenset(" \t\n\r\f\v")
+
+
+def _pg_quoted_end(sql: str, i: int, quote: str, backslash_escapes: bool):
+    """The index after the `quote` that ends the literal or quoted name whose text starts at `i`, a doubled `quote`
+    standing for one, or None when it does not end."""
+    n = len(sql)
+    while i < n:
+        c = sql[i]
+        if c == "\\" and backslash_escapes:
+            i += 2
+        elif c == quote:
+            if sql.startswith(quote * 2, i):
+                i += 2
+            else:
+                return i + 1
+        else:
+            i += 1
+    return None
+
+
+def _pg_token_end(sql: str, i: int):
+    """The index at which to resume scanning after index `i` of `sql`, as Postgres reads it with
+    `standard_conforming_strings` on, its default: the end of the word, literal, quoted name or dollar quote that
+    starts at `i`, else `i + 1`. The character at `i` is not whitespace, `;` or the start of a comment. None when a
+    literal, quoted name or dollar quote starting at `i` does not end."""
+    word = _PG_WORD.match(sql, i)
+    if word is not None:
+        prefix, end = word.group().lower(), word.end()
+        if not sql.startswith("'", end) and not (prefix == "u" and sql.startswith("&'", end)):
+            return end
+        # E'' reads backslash escapes whatever the setting; B'', X'' and U&'' read none. N'' is an ordinary
+        # literal after its prefix.
+        if prefix == "e":
+            return _pg_quoted_end(sql, end + 1, "'", True)
+        if prefix in ("b", "x"):
+            return _pg_quoted_end(sql, end + 1, "'", False)
+        if prefix == "u":
+            return _pg_quoted_end(sql, end + 2, "'", False)
+        return _pg_quoted_end(sql, end + 1, "'", False)
+    if sql[i] == "'":
+        return _pg_quoted_end(sql, i + 1, "'", False)
+    if sql[i] == '"':
+        return _pg_quoted_end(sql, i + 1, '"', False)
+    dollar = _PG_DOLLAR_QUOTE.match(sql, i)
+    if dollar is not None:
+        close = sql.find(dollar.group(), dollar.end())
+        return None if close == -1 else close + len(dollar.group())
+    # Any other character is one token here. A digit before a letter lets the letter start a word, so `1e'...'`
+    # reads as `1` and an E'' literal, as Postgres before 15 reads it; Postgres 15 and later refuse it.
+    return i + 1
+
+
+def _pg_line_comment_end(sql: str, i: int) -> int:
+    """The index after the line end that ends the `--` comment at `i` of `sql`, or the length of `sql`."""
+    match = _LINE_END.search(sql, i)
+    return len(sql) if match is None else match.end()
+
+
+def _pg_block_comment(sql: str, i: int):
+    """`(end, nested)` of the `/*` comment at `i` of `sql`, comments nesting as Postgres nests them: the index after
+    the `*/` that ends it, or the length of `sql`, and whether it holds a `/*`."""
+    depth, nested, i, n = 1, False, i + 2, len(sql)
+    while i < n and depth:
+        if sql.startswith("/*", i):
+            depth, nested, i = depth + 1, True, i + 2
+        elif sql.startswith("*/", i):
+            depth, i = depth - 1, i + 2
+        else:
+            i += 1
+    return i, nested
+
+
+def _postgres_statement_count(sql: str) -> int:
+    """The number of statements Postgres reads in `sql` with `standard_conforming_strings` on, its default, counting a
+    piece between semicolons only when it holds more than whitespace and comments. A literal or quoted name that does
+    not end ends the count, and its piece counts; a comment that does not end runs to the end of `sql`."""
+    count, content, i, n = 0, False, 0, len(sql)
+    while i < n:
+        c = sql[i]
+        if c == ";":
+            count, content, i = count + content, False, i + 1
+        elif c in _PG_SPACE:
+            i += 1
+        elif sql.startswith("--", i):
+            i = _pg_line_comment_end(sql, i)
+        elif sql.startswith("/*", i):
+            i, _ = _pg_block_comment(sql, i)
+        else:
+            content = True
+            i = _pg_token_end(sql, i)
+            if i is None:
+                break
+    return count + content
+
+
+def _postgres_nested_comment(sql: str) -> bool:
+    """Whether Postgres, with `standard_conforming_strings` on, its default, reads in `sql` a `/* ... */` comment that
+    holds a `/*`. The text after a literal or quoted name that does not end is not read."""
+    i, n = 0, len(sql)
+    while i < n:
+        if sql.startswith("--", i):
+            i = _pg_line_comment_end(sql, i)
+        elif sql.startswith("/*", i):
+            i, nested = _pg_block_comment(sql, i)
+            if nested:
+                return True
+        elif sql[i] == ";" or sql[i] in _PG_SPACE:
+            i += 1
+        else:
+            i = _pg_token_end(sql, i)
+            if i is None:
+                return False
+    return False
 
 
 def _unbracketed(stmt: exp.Expression) -> exp.Expression:
@@ -2025,7 +2692,23 @@ def _not_read_only_reason(stmts, sql: str, dialect: str):
     return _statement_reason(stmts[0], sql, dialect)
 
 
-def is_single_stmt_of_type(sql: str, stmt_type: str = "read", dialect: str = None) -> str:
+def _rebuild_problem(sql: str, rebuilt: str, stmt_type: str, dialect: str):
+    """`(reason, detail)` for why `rebuilt`, SQLGlot's reconstruction of the statement `sql` of `stmt_type`, fails the
+    checks of a rebuild, else None."""
+    # The checks of `sql` read `sql`, and the caller runs `rebuilt`. SQLGlot's writer does not always produce text that
+    # reads back as the tree it wrote: an E'' string holding `\\` comes back with one backslash, so its quote moves,
+    # and a dollar-quoted alias comes back bare.
+    # A rebuild equal to `sql` reads as `sql` did, so it is not parsed again.
+    if rebuilt != sql:
+        again = json.loads(is_single_stmt_of_type(rebuilt, stmt_type, dialect))
+        if not again.get("allowed_stmt_type?"):
+            return ("rebuild-differs", again.get("reason"))
+    if dialect == "postgres" and _postgres_statement_count(rebuilt) > 1:
+        return ("rebuild-differs", "multiple-statements")
+    return None
+
+
+def is_single_stmt_of_type(sql: str, stmt_type: str = "read", dialect: str = None, check_rebuild: bool = False) -> str:
     """Validates that a query is a single read statement (SELECT) or a single write statement (INSERT, UPDATE, DELETE)
     and returns the query reconstructed from the parsed AST.
 
@@ -2033,6 +2716,11 @@ def is_single_stmt_of_type(sql: str, stmt_type: str = "read", dialect: str = Non
     `stmt_type` "read-only" is stricter than "read": the SELECT must also hold nothing that writes or locks anywhere in
     its tree, and statements holding only a comment after the last semicolon are not counted. When the statement is
     refused for what it holds, `reason` says why, with `reason_detail` for the reasons that have one.
+
+    With `check_rebuild`, the reconstruction of a statement of the allowed type must also pass the same checks (reason
+    "rebuild-differs", with the reconstruction's own reason, when it has one, as `reason_detail`), and for "postgres",
+    Postgres must read it as one statement with `standard_conforming_strings` on, its default (reason
+    "rebuild-differs", detail "multiple-statements").
     """
     result = {"is_single_stmt?": False, "allowed_stmt_type?": False}
     try:
@@ -2048,13 +2736,19 @@ def is_single_stmt_of_type(sql: str, stmt_type: str = "read", dialect: str = Non
             problem = _statement_reason(stmts[0], sql, dialect)
         else:
             problem = None
+        rebuilt = None
+        if len(stmts) == 1:
+            rebuilt = stmts[0].sql(dialect=dialect) if dialect else stmts[0].sql()
+            allowed = isinstance(_unbracketed(stmts[0]), allowed_types)
+            if problem is None and check_rebuild and allowed:
+                problem = _rebuild_problem(sql, rebuilt, stmt_type, dialect)
         if problem is not None:
             result["reason"], result["reason_detail"] = problem
-        if len(stmts) == 1:
+        if rebuilt is not None:
             result["is_single_stmt?"] = True
-            if isinstance(_unbracketed(stmts[0]), allowed_types) and problem is None:
+            if allowed and problem is None:
                 result["allowed_stmt_type?"] = True
-            result["sql"] = stmts[0].sql(dialect=dialect) if dialect else stmts[0].sql()
+            result["sql"] = rebuilt
     except Exception as e:
         result["error"] = str(e)
     if stmt_type == "read-only" and "error" in result:
