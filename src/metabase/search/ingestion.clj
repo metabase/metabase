@@ -29,7 +29,9 @@
 ;; the lazy reducible [[searchable-documents]] returns, in attribute evaluation, and in the index's batch writes.
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *fail-on-error*
-  "Whether population must abort instead of skipping failed documents or attributes."
+  "Whether population is a rebuild, which must not activate an index that is missing documents or attribute values.
+  A required attribute that fails drops its document instead of leaving the column nil, a failed batch write aborts,
+  and the rebuild aborts at the end if more documents failed than [[rebuild-failures-allowed]]."
   false)
 
 ;; Currently we use a single queue, even if multiple engines are enabled, but may want to revisit this.
@@ -212,36 +214,66 @@
 
 (def ^:private max-document-error-logs 10)
 
+(defn- rebuild-failures-allowed
+  "How many of `documents` may fail to build before a rebuild aborts: 1%, and at least 10, so that a few bad rows don't
+  keep a small instance on its old index."
+  [documents]
+  (max 10 (quot documents 100)))
+
+(defn- batch-function-attrs-or-retry
+  "Pair each record with its batch attribute values.
+  During a rebuild, a failed batch pairs each record with nil, so the record's own values are computed alone and one
+  bad record fails only its own document."
+  [records]
+  (map vector records (try
+                        (execute-batch-function-attrs records)
+                        (catch Exception e
+                          (when-not (and *fail-on-error*
+                                         (not-any? #(instance? InterruptedException %) (u/full-exception-chain e)))
+                            (throw e))
+                          (repeat nil)))))
+
+(defn- build-document [m batch-results]
+  (if batch-results
+    (->document m batch-results)
+    (->document m)))
+
 (def ^:private document-batch-size
   "Records whose batch function attributes are computed together, see [[execute-batch-function-attrs]]."
   150)
 
 (defn- query->documents [query-reducible]
-  (let [failures (volatile! 0)]
+  (let [failures  (volatile! 0)
+        documents (volatile! 0)]
     (->> query-reducible
          (eduction
           (comp
            (map t2.realize/realize)
            (partition-all document-batch-size)
-           (mapcat (fn [records] (map vector records (execute-batch-function-attrs records))))
+           (mapcat batch-function-attrs-or-retry)
            (fn [rf]
              (fn
                ([] (rf))
                ([result]
                 (when (pos? @failures)
-                  (log/warnf "Failed to build %d search documents; they were skipped" @failures))
+                  (log/warnf "Failed to build %d of %d search documents; they were skipped" @failures @documents)
+                  (when (and *fail-on-error* (> @failures (rebuild-failures-allowed @documents)))
+                    (throw (ex-info (format "Search rebuild failed to build %d of %d documents"
+                                            @failures @documents)
+                                    {:failures @failures, :documents @documents}))))
                 (rf result))
                ([result [m batch-results]]
+                (vswap! documents inc)
                 (if-let [doc (try
-                               (->document m batch-results)
+                               (build-document m batch-results)
                                (catch InterruptedException ie
                                  (.interrupt (Thread/currentThread))
                                  (throw ie))
                                (catch Exception t
-                                 (when *fail-on-error*
-                                   (log/errorf "Failed to build search document %s %s: %s"
-                                               (:model m) (:id m) (ex-message t))
-                                   (throw t))
+                                 (when-let [interruption (some #(when (instance? InterruptedException %) %)
+                                                               (u/full-exception-chain t))]
+                                   (.interrupt (Thread/currentThread))
+                                   (throw interruption))
                                  (analytics/inc! :metabase-search/index-documents-skipped {:model (:model m)})
                                  (let [n (vswap! failures inc)]
                                    (cond

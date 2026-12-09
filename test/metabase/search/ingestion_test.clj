@@ -150,6 +150,38 @@
                                                      :omit-on-error? true}}}
                              {}))))))
 
+(deftest rebuild-skips-failed-documents-within-budget-test
+  (let [records (fn [n] (for [id (range n)] {:id id, :model "card"}))]
+    (mt/with-dynamic-fn-redefs [search.ingestion/->document (fn [m _]
+                                                              (if (zero? (:id m))
+                                                                (throw (ex-info "bad document" {}))
+                                                                m))]
+      (binding [search.ingestion/*fail-on-error* true]
+        (testing "a rebuild skips a document that fails to build"
+          (is (= (range 1 20)
+                 (map :id (into [] (#'search.ingestion/query->documents (records 20)))))))))
+    (mt/with-dynamic-fn-redefs [search.ingestion/->document (fn [_ _] (throw (ex-info "bad document" {})))]
+      (binding [search.ingestion/*fail-on-error* true]
+        (testing "a rebuild aborts once more documents fail than it allows"
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"failed to build 11 of 11 documents"
+                                (into [] (#'search.ingestion/query->documents (records 11))))))))))
+
+(deftest rebuild-isolates-a-failed-batch-attribute-test
+  (let [batch-attrs (fn [records]
+                      (if (some (comp #{2} :id) records)
+                        (throw (ex-info "bad record in batch" {}))
+                        (repeat (count records) {:batch_value true})))]
+    (mt/with-dynamic-fn-redefs [search.ingestion/execute-batch-function-attrs batch-attrs
+                                search.ingestion/->document (fn
+                                                              ([m] (assoc m :batch-results (first (batch-attrs [m]))))
+                                                              ([m batch-results] (assoc m :batch-results batch-results)))]
+      (binding [search.ingestion/*fail-on-error* true]
+        (testing "a failed batch attribute fails only the documents whose own values fail"
+          (is (= [{:id 1, :model "card", :batch-results {:batch_value true}}
+                  {:id 3, :model "card", :batch-results {:batch_value true}}]
+                 (into [] (#'search.ingestion/query->documents
+                           (for [id [1 2 3]] {:id id, :model "card"}))))))))))
+
 (deftest rebuild-indexes-card-with-malformed-native-query-test
   (binding [search.ingestion/*disable-updates* true
             search.ingestion/*fail-on-error*   true]

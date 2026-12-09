@@ -56,12 +56,6 @@
             :table      :rebuild-destination}
            (search.index/rebuild-context :rebuild-destination)))))
 
-(deftest strict-document-construction-test
-  (mt/with-dynamic-fn-redefs [search.ingestion/->document (fn [_ _] (throw (ex-info "bad document" {})))]
-    (binding [search.ingestion/*fail-on-error* true]
-      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"bad document"
-                            (into [] (#'search.ingestion/query->documents [{:id 1, :model "card"}])))))))
-
 (deftest strict-batch-failure-test
   (t2/with-connection [conn]
     (binding [search.ingestion/*fail-on-error* true]
