@@ -1,0 +1,653 @@
+import userEvent from "@testing-library/user-event";
+import fetchMock from "fetch-mock";
+import { type ReactNode, useState } from "react";
+
+import {
+  setupAdhocQueryEndpoint,
+  setupDatabasesEndpoints,
+} from "__support__/server-mocks";
+import {
+  mockGetBoundingClientRect,
+  renderWithProviders,
+  screen,
+  waitFor,
+  within,
+} from "__support__/ui";
+import { Button, Modal } from "metabase/ui";
+import { checkNotNull } from "metabase/utils/types";
+import { registerVisualizations } from "metabase/visualizations/register";
+import * as Lib from "metabase-lib";
+import { SAMPLE_METADATA, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
+import Question from "metabase-lib/v1/Question";
+import type { Dataset } from "metabase-types/api";
+import {
+  createMockCard,
+  createMockColumn,
+  createMockDataset,
+} from "metabase-types/api/mocks";
+import {
+  ORDERS_ID,
+  createSampleDatabase,
+} from "metabase-types/api/mocks/presets";
+
+import { Notebook } from "../Notebook";
+
+registerVisualizations();
+
+const CLOSE_MODAL_TITLE = "Keep editing your custom expression?";
+
+function createOrdersQuery({ withExpressions = false } = {}) {
+  return Lib.createTestQuery(SAMPLE_PROVIDER, {
+    stages: [
+      {
+        source: { type: "table", id: ORDERS_ID },
+        expressions: withExpressions
+          ? [
+              {
+                name: "Tax plus one",
+                value: {
+                  type: "operator",
+                  operator: "+",
+                  args: [
+                    { type: "column", name: "TAX" },
+                    { type: "literal", value: 1 },
+                  ],
+                },
+              },
+              {
+                name: "Double subtotal",
+                value: {
+                  type: "operator",
+                  operator: "*",
+                  args: [
+                    { type: "column", name: "SUBTOTAL" },
+                    { type: "literal", value: 2 },
+                  ],
+                },
+              },
+            ]
+          : [],
+      },
+    ],
+  });
+}
+
+/** Builds an equal query as a new object, as the notebook does when its layout changes. */
+function rebuild(query: Lib.Query) {
+  return Lib.fromJsQuery(SAMPLE_PROVIDER, Lib.toJsQuery(query));
+}
+
+type SetupOpts = {
+  query?: Lib.Query;
+  getDataset?: (requestBody: string) => Dataset | Promise<Dataset>;
+  renderHost?: (notebook: ReactNode) => ReactNode;
+  onVisualize?: (mode: string) => void;
+};
+
+function setup({
+  query = createOrdersQuery(),
+  getDataset = () => createMockDataset(),
+  renderHost = (notebook) => notebook,
+  onVisualize,
+}: SetupOpts = {}) {
+  const onUpdateQuestion = jest.fn<void, [Question]>();
+  setupDatabasesEndpoints([createSampleDatabase()]);
+  setupAdhocQueryEndpoint((call) => getDataset(String(call.options.body)));
+  mockGetBoundingClientRect();
+
+  function StatefulNotebook() {
+    const [question, setQuestion] = useState(() =>
+      new Question(createMockCard(), SAMPLE_METADATA).setQuery(query),
+    );
+    return (
+      <>
+        <button>Outside the notebook</button>
+        <button
+          onClick={() =>
+            setQuestion((question) =>
+              question.setQuery(rebuild(question.query())),
+            )
+          }
+        >
+          Rebuild the query
+        </button>
+        {renderHost(
+          <Notebook
+            question={question}
+            reportTimezone="UTC"
+            isDirty={false}
+            isRunnable={onVisualize != null}
+            isResultDirty={false}
+            hasVisualizeButton={onVisualize != null}
+            runQuestionQuery={async () => undefined}
+            setQueryBuilderMode={onVisualize}
+            updateQuestion={async (question) => {
+              onUpdateQuestion(question);
+              setQuestion(question);
+            }}
+          />,
+        )}
+      </>
+    );
+  }
+
+  renderWithProviders(<StatefulNotebook />);
+
+  function getExpressionNames() {
+    const [question] = checkNotNull(onUpdateQuestion.mock.lastCall);
+    const recentQuery = question.query();
+    return Lib.expressions(recentQuery, 0).map(
+      (expression) => Lib.displayInfo(recentQuery, 0, expression).displayName,
+    );
+  }
+
+  return { onUpdateQuestion, getExpressionNames };
+}
+
+function getExpressionStep() {
+  return screen.getByTestId("step-expression-0-0");
+}
+
+function queryEditor() {
+  return screen.queryByTestId("expression-editor");
+}
+
+function getInput() {
+  return screen.findByTestId("custom-expression-query-editor");
+}
+
+async function openNewColumn() {
+  await userEvent.click(screen.getByRole("button", { name: "Custom column" }));
+  return getInput();
+}
+
+async function openNewColumnInStep() {
+  await userEvent.click(
+    within(getExpressionStep()).getByRole("img", { name: "add icon" }),
+  );
+  return getInput();
+}
+
+async function openColumn(name: string) {
+  await userEvent.click(within(getExpressionStep()).getByText(name));
+  return getInput();
+}
+
+async function typeFormula(input: HTMLElement, formula: string) {
+  await userEvent.clear(input);
+  await userEvent.click(input);
+  await userEvent.paste(formula);
+}
+
+async function run() {
+  await userEvent.click(screen.getByRole("button", { name: "Run" }));
+  return screen.findByRole("button", { name: "Done" });
+}
+
+function getRemoveIcon(name: string) {
+  return within(within(getExpressionStep()).getByText(name)).getByRole("img", {
+    name: "close icon",
+  });
+}
+
+function getDatasetRequestBodies() {
+  return fetchMock.callHistory
+    .calls("path:/api/dataset")
+    .map((call) => String(call.options.body));
+}
+
+describe("Notebook > custom column editor", () => {
+  it("should open an untitled draft with Cancel when adding a column", async () => {
+    const { onUpdateQuestion } = setup();
+
+    const input = await openNewColumn();
+
+    expect(input).toHaveFocus();
+    expect(
+      within(getExpressionStep()).getByText("Untitled"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    expect(queryEditor()).not.toBeInTheDocument();
+    expect(onUpdateQuestion).not.toHaveBeenCalled();
+  });
+
+  it("should keep the lines of a formula until Run, then format it and preview it without changing the question", async () => {
+    const { onUpdateQuestion } = setup();
+
+    const input = await openNewColumn();
+    await typeFormula(input, "[Subtotal] +\n[Tax]");
+    expect(input).toHaveValue("[Subtotal] +\n[Tax]");
+
+    await run();
+
+    expect(input).toHaveValue("[Subtotal] + [Tax]");
+    expect(
+      within(getExpressionStep()).getByText("Subtotal + Tax"),
+    ).toBeInTheDocument();
+    expect(await screen.findByTestId("preview-root")).toBeInTheDocument();
+    expect(onUpdateQuestion).not.toHaveBeenCalled();
+  });
+
+  it("should run the formula on Mod+Enter", async () => {
+    setup();
+
+    const input = await openNewColumn();
+    await typeFormula(input, "[Subtotal] + 1");
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+
+    expect(
+      await screen.findByRole("button", { name: "Done" }),
+    ).toBeInTheDocument();
+    expect(await screen.findByTestId("preview-root")).toBeInTheDocument();
+  });
+
+  it("should apply the formula of the last Run once on Done", async () => {
+    const { onUpdateQuestion, getExpressionNames } = setup();
+
+    const input = await openNewColumn();
+    await typeFormula(input, "[Subtotal] + 1");
+    await run();
+    await typeFormula(input, "[Subtotal] + 2");
+    const doneButton = await run();
+    await userEvent.click(doneButton);
+
+    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+    expect(onUpdateQuestion).toHaveBeenCalledTimes(1);
+    expect(getExpressionNames()).toEqual(["Subtotal + 2"]);
+  });
+
+  it("should show Run for an existing column, and close it on Escape without asking", async () => {
+    setup({ query: createOrdersQuery({ withExpressions: true }) });
+
+    const input = await openColumn("Tax plus one");
+
+    expect(input).toHaveValue("[Tax] + 1");
+    expect(screen.getByRole("button", { name: "Run" })).toBeInTheDocument();
+
+    await userEvent.keyboard("{Escape}");
+
+    expect(screen.queryByText(CLOSE_MODAL_TITLE)).not.toBeInTheDocument();
+    expect(queryEditor()).not.toBeInTheDocument();
+  });
+
+  it("should close an unchanged column on Done without changing the question", async () => {
+    const { onUpdateQuestion } = setup({
+      query: createOrdersQuery({ withExpressions: true }),
+    });
+
+    await openColumn("Tax plus one");
+    await userEvent.click(await run());
+
+    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+    expect(onUpdateQuestion).not.toHaveBeenCalled();
+  });
+
+  it("should keep invalid text and show the error after Run, until the next edit", async () => {
+    setup();
+
+    const input = await openNewColumn();
+    await typeFormula(input, "[Subtotal] +\n");
+    await userEvent.click(screen.getByRole("button", { name: "Run" }));
+
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(input).toHaveValue("[Subtotal] +\n");
+
+    await userEvent.type(input, "1");
+
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("should show Cancel for an emptied column, and keep its formula on Cancel", async () => {
+    const { onUpdateQuestion } = setup({
+      query: createOrdersQuery({ withExpressions: true }),
+    });
+
+    const input = await openColumn("Tax plus one");
+    await userEvent.clear(input);
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    expect(queryEditor()).not.toBeInTheDocument();
+    expect(onUpdateQuestion).not.toHaveBeenCalled();
+    expect(
+      within(getExpressionStep()).getByText("Tax plus one"),
+    ).toBeInTheDocument();
+  });
+
+  it("should ask before discarding a changed draft on Escape", async () => {
+    setup();
+
+    const input = await openNewColumn();
+    await typeFormula(input, "[Subtotal] + 1");
+    await userEvent.keyboard("{Escape}");
+
+    const modal = await screen.findByRole("dialog", {
+      name: CLOSE_MODAL_TITLE,
+    });
+    await userEvent.click(
+      within(modal).getByRole("button", { name: "Keep editing" }),
+    );
+    expect(input).toHaveValue("[Subtotal] + 1");
+
+    await userEvent.click(input);
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Discard changes" }),
+    );
+
+    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+    expect(
+      within(getExpressionStep()).queryByText("Untitled"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("should leave the editor open after a click outside", async () => {
+    setup();
+
+    const input = await openNewColumn();
+    await typeFormula(input, "[Subtotal] + 1");
+    await userEvent.click(
+      screen.getByRole("button", { name: "Outside the notebook" }),
+    );
+
+    expect(screen.queryByText(CLOSE_MODAL_TITLE)).not.toBeInTheDocument();
+    expect(queryEditor()).toBeInTheDocument();
+  });
+
+  it("should ask before opening another column with a changed draft, and open it after Discard", async () => {
+    setup({ query: createOrdersQuery({ withExpressions: true }) });
+
+    const input = await openColumn("Tax plus one");
+    await typeFormula(input, "[Tax] + 2");
+    await userEvent.click(
+      within(getExpressionStep()).getByText("Double subtotal"),
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Discard changes" }),
+    );
+
+    await waitFor(async () =>
+      expect(await getInput()).toHaveValue("[Subtotal] * 2"),
+    );
+    expect(screen.getAllByTestId("expression-editor")).toHaveLength(1);
+  });
+
+  it("should ask before removing the edited column with a changed draft", async () => {
+    const { getExpressionNames } = setup({
+      query: createOrdersQuery({ withExpressions: true }),
+    });
+
+    const input = await openColumn("Tax plus one");
+    await typeFormula(input, "[Tax] + 2");
+    await userEvent.click(
+      within(within(getExpressionStep()).getByText("Tax plus one")).getByRole(
+        "img",
+        { name: "close icon" },
+      ),
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Discard changes" }),
+    );
+
+    await waitFor(() =>
+      expect(getExpressionNames()).toEqual(["Double subtotal"]),
+    );
+    expect(queryEditor()).not.toBeInTheDocument();
+  });
+
+  it("should ask before removing the step of a changed draft, and remove it once after Discard", async () => {
+    const onVisualize = jest.fn();
+    const { onUpdateQuestion, getExpressionNames } = setup({
+      query: createOrdersQuery({ withExpressions: true }),
+      onVisualize,
+    });
+
+    const input = await openNewColumnInStep();
+    await typeFormula(input, "123 + 45");
+    await run();
+    const removeStep = within(getExpressionStep()).getByRole("img", {
+      name: "Remove step",
+    });
+    await userEvent.click(removeStep);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Keep editing" }),
+    );
+
+    expect(input).toHaveValue("123 + 45");
+    expect(screen.getByTestId("preview-root")).toBeInTheDocument();
+    expect(onUpdateQuestion).not.toHaveBeenCalled();
+
+    await userEvent.click(removeStep);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Discard changes" }),
+    );
+
+    await waitFor(() => expect(getExpressionNames()).toEqual([]));
+    expect(onUpdateQuestion).toHaveBeenCalledTimes(1);
+    expect(queryEditor()).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Visualize" }));
+
+    expect(screen.queryByText(CLOSE_MODAL_TITLE)).not.toBeInTheDocument();
+    expect(onVisualize).toHaveBeenCalledWith("view");
+  });
+
+  it("should remove other columns at once, and ask before removing the last column of a step with a changed draft", async () => {
+    const { getExpressionNames } = setup({
+      query: createOrdersQuery({ withExpressions: true }),
+    });
+
+    const input = await openNewColumnInStep();
+    await typeFormula(input, "123 + 45");
+    await userEvent.click(getRemoveIcon("Double subtotal"));
+
+    await waitFor(() => expect(getExpressionNames()).toEqual(["Tax plus one"]));
+    expect(screen.queryByText(CLOSE_MODAL_TITLE)).not.toBeInTheDocument();
+    expect(input).toHaveValue("123 + 45");
+
+    await userEvent.click(getRemoveIcon("Tax plus one"));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Keep editing" }),
+    );
+
+    expect(getExpressionNames()).toEqual(["Tax plus one"]);
+    expect(input).toHaveValue("123 + 45");
+
+    await userEvent.click(getRemoveIcon("Tax plus one"));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Discard changes" }),
+    );
+
+    await waitFor(() => expect(getExpressionNames()).toEqual([]));
+    expect(queryEditor()).not.toBeInTheDocument();
+  });
+
+  it("should put the preview back on the saved query after Cancel", async () => {
+    setup({ query: createOrdersQuery({ withExpressions: true }) });
+
+    await userEvent.click(
+      within(getExpressionStep()).getByTestId("step-preview-button"),
+    );
+    await waitFor(() => expect(getDatasetRequestBodies()).toHaveLength(1));
+
+    const input = await openNewColumnInStep();
+    await typeFormula(input, "[Subtotal] + 5");
+    await run();
+    await waitFor(() => expect(getDatasetRequestBodies()).toHaveLength(2));
+    expect(getDatasetRequestBodies()[1]).toContain("Subtotal + 5");
+
+    await userEvent.click(
+      within(within(getExpressionStep()).getByText("Subtotal + 5")).getByRole(
+        "img",
+        { name: "close icon" },
+      ),
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Discard changes" }),
+    );
+
+    await waitFor(() => expect(getDatasetRequestBodies()).toHaveLength(3));
+    expect(getDatasetRequestBodies()[2]).not.toContain("Subtotal + 5");
+    expect(screen.getByTestId("preview-root")).toBeInTheDocument();
+  });
+});
+
+describe("Notebook > custom column editor > preview", () => {
+  function createValueDataset(value: string) {
+    return createMockDataset({
+      data: {
+        rows: [[value]],
+        cols: [
+          createMockColumn({
+            name: "VALUE",
+            display_name: "Value",
+            base_type: "type/Text",
+          }),
+        ],
+      },
+    });
+  }
+
+  it("should ignore the rows of an earlier Run that arrive after a later one", async () => {
+    let resolveFirstRun: (dataset: Dataset) => void = () => undefined;
+    setup({
+      getDataset: (requestBody) => {
+        if (requestBody.includes("Subtotal + 1")) {
+          return new Promise((resolve) => {
+            resolveFirstRun = resolve;
+          });
+        }
+        return createValueDataset("Second run");
+      },
+    });
+
+    const input = await openNewColumn();
+    await typeFormula(input, "[Subtotal] + 1");
+    await run();
+    await typeFormula(input, "[Subtotal] + 2");
+    await run();
+    expect(await screen.findByText("Second run")).toBeInTheDocument();
+
+    resolveFirstRun(createValueDataset("First run"));
+
+    await waitFor(() => expect(getDatasetRequestBodies()).toHaveLength(2));
+    expect(screen.getByText("Second run")).toBeInTheDocument();
+    expect(screen.queryByText("First run")).not.toBeInTheDocument();
+  });
+  it("should show the last Run again on Mod+Enter, and run the formula again after the query changes", async () => {
+    setup({ query: createOrdersQuery({ withExpressions: true }) });
+
+    const input = await openColumn("Tax plus one");
+    await typeFormula(input, "50 + 3");
+    await run();
+    await waitFor(() => expect(getDatasetRequestBodies()).toHaveLength(1));
+    expect(getDatasetRequestBodies()[0]).toContain("Double subtotal");
+
+    await userEvent.click(input);
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    expect(getDatasetRequestBodies()).toHaveLength(1);
+
+    await userEvent.click(
+      within(screen.getByTestId("preview-root")).getByRole("img", {
+        name: "close icon",
+      }),
+    );
+    await userEvent.click(getRemoveIcon("Double subtotal"));
+    await waitFor(() =>
+      expect(
+        within(getExpressionStep()).queryByText("Double subtotal"),
+      ).not.toBeInTheDocument(),
+    );
+    await userEvent.click(input);
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+
+    await waitFor(() => expect(getDatasetRequestBodies()).toHaveLength(2));
+    expect(getDatasetRequestBodies()[1]).toContain("Tax plus one");
+    expect(getDatasetRequestBodies()[1]).not.toContain("Double subtotal");
+  });
+  it("should keep the preview of a Run when the notebook builds the same query again", async () => {
+    setup();
+
+    const input = await openNewColumn();
+    await typeFormula(input, "[Subtotal] + 1");
+    await run();
+    await waitFor(() => expect(getDatasetRequestBodies()).toHaveLength(1));
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Rebuild the query" }),
+    );
+    await userEvent.click(input);
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+
+    expect(screen.getByRole("button", { name: "Done" })).toBeInTheDocument();
+    expect(screen.getByTestId("preview-root")).toBeInTheDocument();
+    expect(getDatasetRequestBodies()).toHaveLength(1);
+  });
+});
+
+describe("Notebook > custom column editor > in a modal", () => {
+  function setupInModal() {
+    const onClose = jest.fn();
+    const result = setup({
+      renderHost: (notebook) => (
+        <Modal.Root opened onClose={onClose}>
+          <Modal.Overlay data-testid="modal-overlay" />
+          <Modal.Content>
+            <Modal.Header>
+              <Modal.Title>Edit question</Modal.Title>
+              <Modal.CloseButton aria-label="Close" />
+            </Modal.Header>
+            <Modal.Body>
+              {notebook}
+              <Button onClick={onClose}>Close the question</Button>
+            </Modal.Body>
+          </Modal.Content>
+        </Modal.Root>
+      ),
+    });
+    return { ...result, onClose };
+  }
+
+  it("should not close the modal on Escape, a backdrop click or its buttons while the draft has changes", async () => {
+    const { onClose } = setupInModal();
+
+    const input = await openNewColumn();
+    await typeFormula(input, "[Subtotal] + 1");
+
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Keep editing" }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Close the question" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Keep editing" }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Close" }));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Keep editing" }),
+    );
+    await userEvent.click(screen.getByTestId("modal-overlay"));
+
+    expect(onClose).not.toHaveBeenCalled();
+    expect(queryEditor()).toBeInTheDocument();
+  });
+
+  it("should continue the close after the draft is discarded", async () => {
+    const { onClose } = setupInModal();
+
+    const input = await openNewColumn();
+    await typeFormula(input, "[Subtotal] + 1");
+    await userEvent.click(
+      screen.getByRole("button", { name: "Close the question" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Discard changes" }),
+    );
+
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+});

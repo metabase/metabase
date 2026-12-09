@@ -1,0 +1,67 @@
+.frame {
+  margin-top: var(--mantine-spacing-sm);
+  border: 0.5px solid var(--mb-color-border-neutral-strong);
+  border-radius: var(--mantine-radius-sm);
+  box-shadow: var(--mantine-shadow-xs);
+  background-color: var(--mb-color-background_page-primary);
+  overflow: hidden;
+}
+
+.row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--mantine-spacing-md);
+  padding: 0 var(--mantine-spacing-xl);
+}
+
+.code {
+  flex: 1;
+  min-width: 0;
+  max-width: 800px;
+  /* the height of one line of code, so the frame doesn't jump when the editor loads */
+  min-height: 63px;
+}
+
+.editor {
+  max-height: 20rem;
+  overflow: auto;
+  margin-left: -2px;
+
+  :global(.cm-editor),
+  :global(.cm-content) {
+    font-size: 13.5px;
+    line-height: 1.6;
+  }
+
+  :global(.cm-editor .cm-content) {
+    padding: calc((63px - 1.6em) / 2) 0 calc((63px - 1.6em) / 2) 2px;
+  }
+
+  :global(.cm-line) {
+    padding: 0;
+  }
+
+  :global(.cm-placeholder) {
+    color: var(--mb-color-text-disabled);
+  }
+}
+
+.equalsSign {
+  margin-right: 1ch;
+  color: var(--mb-color-text-primary);
+}
+
+.errorMark {
+  text-decoration: underline wavy var(--mb-color-feedback-negative);
+  text-decoration-skip-ink: none;
+  text-underline-offset: 3px;
+}
+
+.toolbar {
+  display: flex;
+  justify-content: flex-end;
+  flex-shrink: 0;
+  height: 24px;
+  margin-top: 20px;
+  margin-left: auto;
+}

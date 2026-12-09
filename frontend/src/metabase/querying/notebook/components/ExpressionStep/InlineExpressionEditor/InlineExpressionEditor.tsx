@@ -1,0 +1,198 @@
+import { type KeyboardEvent, useEffect, useMemo, useRef } from "react";
+import { t } from "ttag";
+
+import { skipToken, useGetDatabaseQuery } from "metabase/api";
+import {
+  CodeMirror,
+  type CodeMirrorRef,
+} from "metabase/common/components/CodeMirror";
+import type { ExpressionError } from "metabase/querying/expressions";
+import * as Lib from "metabase-lib";
+
+import { findExpression } from "../../../../components/FormulaEditor";
+import { getTooltipPosition } from "../../../../components/expressions/Editor";
+import { Tooltip } from "../../../../components/expressions/Editor/Tooltip";
+import { useCustomTooltip } from "../../../../components/expressions/Editor/custom-tooltip";
+import { useExtensions } from "../../../../components/expressions/Editor/extensions";
+import type { NotebookStepDraftPreview } from "../../../types";
+import {
+  type NotebookEditorTarget,
+  useNotebookEditor,
+} from "../../NotebookEditorProvider";
+
+import { DraftActionButton } from "./DraftActionButton";
+import { ErrorBar } from "./ErrorBar";
+import S from "./InlineExpressionEditor.module.css";
+import {
+  type ErrorRange,
+  setErrorRange,
+  useInlineEditorExtensions,
+} from "./extensions";
+import { useExpressionDraft } from "./use-expression-draft";
+
+const BASIC_SETUP = {
+  lineNumbers: false,
+  foldGutter: false,
+  highlightActiveLine: false,
+  highlightActiveLineGutter: false,
+};
+
+export type InlineExpressionEditorProps = {
+  query: Lib.Query;
+  stageIndex: number;
+  target: NotebookEditorTarget;
+  reportTimezone: string;
+  draftPreview: NotebookStepDraftPreview | undefined;
+  updateQuery: (query: Lib.Query) => Promise<void>;
+  onDraftNameChange: (name: string | undefined) => void;
+};
+
+export function InlineExpressionEditor({
+  query,
+  stageIndex,
+  target,
+  reportTimezone,
+  draftPreview,
+  updateQuery,
+  onDraftNameChange,
+}: InlineExpressionEditorProps) {
+  const { closeEditor, runAfterDiscard, setIsDirty } = useNotebookEditor();
+  const editorRef = useRef<CodeMirrorRef>(null);
+  const databaseId = Lib.databaseID(query);
+  const { data: database } = useGetDatabaseQuery(
+    databaseId != null ? { id: databaseId } : skipToken,
+  );
+
+  const expression =
+    target.type === "edit"
+      ? findExpression(query, stageIndex, target.clause)
+      : undefined;
+  const expressionIndex = expression?.index;
+  const availableColumns = useMemo(
+    () => Lib.expressionableColumns(query, stageIndex, expressionIndex),
+    [query, stageIndex, expressionIndex],
+  );
+
+  const draft = useExpressionDraft({
+    query,
+    stageIndex,
+    target,
+    expressionIndex,
+    availableColumns,
+    database,
+    draftPreview,
+    updateQuery,
+    onClose: closeEditor,
+  });
+
+  const isTargetRemoved = target.type === "edit" && expression == null;
+  useEffect(() => {
+    if (isTargetRemoved && !draft.isApplying) {
+      closeEditor();
+    }
+  }, [isTargetRemoved, draft.isApplying, closeEditor]);
+
+  useEffect(() => setIsDirty(draft.isDirty), [draft.isDirty, setIsDirty]);
+  useEffect(() => {
+    onDraftNameChange(draft.draftName);
+    return () => onDraftNameChange(undefined);
+  }, [draft.draftName, onDraftNameChange]);
+  useEffect(() => {
+    editorRef.current?.view?.dispatch({
+      effects: setErrorRange.of(getErrorRange(draft.error)),
+    });
+  }, [draft.error]);
+
+  const [customTooltip, portal] = useCustomTooltip({
+    getPosition: getTooltipPosition,
+    render: (props) => (
+      <Tooltip
+        query={query}
+        stageIndex={stageIndex}
+        database={database}
+        reportTimezone={reportTimezone}
+        expressionMode="expression"
+        hasHelpText={false}
+        {...props}
+      />
+    ),
+  });
+  const inlineExtensions = useInlineEditorExtensions({
+    placeholderText: t`Write an expression`,
+  });
+  const extensions = useExtensions({
+    expressionMode: "expression",
+    query,
+    stageIndex,
+    availableColumns,
+    database,
+    hasLinter: false,
+    extensions: [customTooltip, inlineExtensions],
+  });
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const isModEnter =
+      event.key === "Enter" && (event.metaKey || event.ctrlKey);
+    if (isModEnter) {
+      event.preventDefault();
+      event.stopPropagation();
+      draft.submit();
+      return;
+    }
+    // CodeMirror uses Escape first to close a completion list or a snippet
+    const isUnhandledEscape =
+      event.key === "Escape" &&
+      !event.defaultPrevented &&
+      !event.nativeEvent.isComposing;
+    if (isUnhandledEscape) {
+      event.preventDefault();
+      event.stopPropagation();
+      runAfterDiscard(closeEditor);
+    }
+  };
+
+  return (
+    <div
+      className={S.frame}
+      data-testid="expression-editor"
+      onKeyDown={handleKeyDown}
+    >
+      <div className={S.row}>
+        <div className={S.code}>
+          {!draft.isLoading && (
+            <CodeMirror
+              ref={editorRef}
+              data-testid="custom-expression-query-editor"
+              className={S.editor}
+              basicSetup={BASIC_SETUP}
+              extensions={extensions}
+              value={draft.source}
+              onChange={draft.onSourceChange}
+              indentWithTab={false}
+              autoCorrect="off"
+              autoFocus
+            />
+          )}
+        </div>
+        <div className={S.toolbar}>
+          <DraftActionButton
+            action={draft.action}
+            isApplying={draft.isApplying}
+            onCancel={closeEditor}
+            onRun={draft.run}
+            onDone={draft.apply}
+          />
+        </div>
+      </div>
+      {draft.error != null && <ErrorBar message={draft.error.message} />}
+      {portal}
+    </div>
+  );
+}
+
+function getErrorRange(error: ExpressionError | null): ErrorRange | null {
+  if (error?.pos == null) {
+    return null;
+  }
+  return { from: error.pos, to: error.pos + (error.len ?? 0) };
+}

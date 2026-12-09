@@ -15,6 +15,7 @@ import { AggregationPicker } from "metabase/querying/common/components/Aggregati
 import { FilterPicker } from "metabase/querying/filters/components/FilterPicker";
 import { AggregateStep } from "metabase/querying/notebook/components/AggregateStep";
 import { ExpressionStep } from "metabase/querying/notebook/components/ExpressionStep/ExpressionStep";
+import { NotebookEditorProvider } from "metabase/querying/notebook/components/NotebookEditorProvider";
 import { createMockNotebookStep } from "metabase/querying/notebook/test-utils";
 import * as Lib from "metabase-lib";
 import {
@@ -63,15 +64,17 @@ function setupExpressionStep({
   const step = createMockNotebookStep({ type: "expression", query });
   setupDatabaseEndpoints(database);
   renderWithProviders(
-    <ExpressionStep
-      step={step}
-      color="background_surface-brand-strong"
-      stageIndex={step.stageIndex}
-      query={step.query}
-      updateQuery={jest.fn()}
-      isLastOpened={false}
-      reportTimezone="UTC"
-    />,
+    <NotebookEditorProvider>
+      <ExpressionStep
+        step={step}
+        color="background_surface-brand-strong"
+        stageIndex={step.stageIndex}
+        query={step.query}
+        updateQuery={jest.fn()}
+        isLastOpened={false}
+        reportTimezone="UTC"
+      />
+    </NotebookEditorProvider>,
   );
 }
 
@@ -337,17 +340,13 @@ describe("ExpressionWidget > entry points > offset", () => {
     expect(labels).not.toContain("Offset");
 
     await replaceFormula("Offset([Total], -1)");
+    await userEvent.click(screen.getByRole("button", { name: "Run" }));
     expect(
       await screen.findByText("OFFSET is not supported in custom columns"),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Done" })).toBeDisabled();
-
-    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    await waitFor(() =>
-      expect(
-        screen.queryByTestId("custom-expression-query-editor"),
-      ).not.toBeInTheDocument(),
-    );
+    expect(
+      screen.queryByRole("button", { name: "Done" }),
+    ).not.toBeInTheDocument();
   });
 
   it("should suggest and accept offset() in a custom aggregation once it has a name", async () => {

@@ -1,172 +1,124 @@
-import { type JSX, useMemo } from "react";
+import { type JSX, useMemo, useState } from "react";
+import { useMount, useUnmount } from "react-use";
+import { t } from "ttag";
 
 import { useTranslateContent } from "metabase/content-translation/hooks";
 import * as Lib from "metabase-lib";
-import { getUniqueExpressionName } from "metabase-lib/v1/queries/utils/expression";
 
-import {
-  ExpressionWidget,
-  useExpressionWidgetChunk,
-} from "../../../components/expressions/ExpressionWidget";
 import type { NotebookStepProps } from "../../types";
-import { ClauseStep } from "../ClauseStep";
+import { ClauseStepDndContext, ClauseStepDndItem } from "../ClauseStep";
+import { NotebookCell, NotebookCellAdd } from "../NotebookCell";
+import { useNotebookEditor } from "../NotebookEditorProvider";
+
+import { ExpressionPill } from "./ExpressionPill";
+import { InlineExpressionEditor } from "./InlineExpressionEditor";
 
 export const ExpressionStep = ({
   color,
   updateQuery,
   isLastOpened,
   reportTimezone,
-  readOnly,
+  readOnly = false,
   step,
+  draftPreview,
 }: NotebookStepProps): JSX.Element => {
   const { query, stageIndex } = step;
   const tc = useTranslateContent();
-
-  // A new custom column opens its popover as soon as the step appears. The
-  // widget is a separate chunk, so hold the popover shut until it arrives:
-  // `renderPopover` returning null disables it.
-  const isWidgetLoaded = useExpressionWidgetChunk();
+  const { activeEditor, openEditor, closeEditor, runAfterDiscard } =
+    useNotebookEditor();
+  const editor = activeEditor?.stepId === step.id ? activeEditor : null;
+  const [draftName, setDraftName] = useState<string>();
 
   const expressions = useMemo(
     () => Lib.expressions(query, stageIndex),
     [query, stageIndex],
   );
 
-  const renderExpressionName = (expression: Lib.ExpressionClause) => {
-    return tc(Lib.displayInfo(query, stageIndex, expression).longDisplayName);
-  };
+  useMount(() => {
+    if (isLastOpened && !readOnly) {
+      openEditor(step.id, { type: "new" });
+    }
+  });
 
-  const handleReorderExpression = (
+  useUnmount(() => {
+    if (editor != null) {
+      closeEditor();
+    }
+  });
+
+  const handleReorder = (
     sourceClause: Lib.ExpressionClause,
     targetClause: Lib.ExpressionClause,
   ) => {
-    const nextQuery = Lib.swapClauses(
-      query,
-      stageIndex,
-      sourceClause,
-      targetClause,
-    );
-    updateQuery(nextQuery);
+    updateQuery(Lib.swapClauses(query, stageIndex, sourceClause, targetClause));
   };
 
-  const handleRemoveExpression = (clause: Lib.ExpressionClause) => {
-    const nextQuery = Lib.removeClause(query, stageIndex, clause);
-    updateQuery(nextQuery);
-  };
-
-  return (
-    <ClauseStep
-      color={color}
-      items={expressions}
-      renderName={renderExpressionName}
-      readOnly={readOnly}
-      renderPopover={({ item, index: expressionIndex, onClose }) =>
-        !isWidgetLoaded ? null : (
-          <ExpressionPopover
-            query={query}
-            stageIndex={stageIndex}
-            expression={item}
-            expressionIndex={expressionIndex}
-            reportTimezone={reportTimezone}
-            updateQuery={updateQuery}
-            onClose={onClose}
-            readOnly={readOnly}
-          />
-        )
-      }
-      isLastOpened={isLastOpened}
-      onReorder={handleReorderExpression}
-      onRemove={handleRemoveExpression}
-    />
-  );
-};
-
-type ExpressionPopoverProps = {
-  query: Lib.Query;
-  stageIndex: number;
-  expression: Lib.ExpressionClause | undefined;
-  expressionIndex: number | undefined;
-  reportTimezone: string;
-  updateQuery: (query: Lib.Query) => Promise<void>;
-  onClose: () => void;
-  readOnly?: boolean;
-};
-
-function ExpressionPopover({
-  query,
-  stageIndex,
-  expression,
-  expressionIndex,
-  reportTimezone,
-  updateQuery,
-  onClose,
-  readOnly,
-}: ExpressionPopoverProps) {
-  const expressionInfo = useMemo(
-    () =>
-      expression ? Lib.displayInfo(query, stageIndex, expression) : undefined,
-    [query, stageIndex, expression],
-  );
-
-  const availableColumns = useMemo(
-    () => Lib.expressionableColumns(query, stageIndex, expressionIndex),
-    [query, stageIndex, expressionIndex],
-  );
-
-  const handleChangeClause = (name: string, clause: Lib.ExpressionClause) => {
-    const uniqueName = getUniqueClauseName(query, stageIndex, expression, name);
-    const namedClause = Lib.withExpressionName(clause, uniqueName);
-    const isUpdate = expression != null;
-
-    if (isUpdate) {
-      const nextQuery = Lib.replaceClause(
-        query,
-        stageIndex,
-        expression,
-        namedClause,
-      );
-      updateQuery(nextQuery);
+  const handleRemove = (clause: Lib.ExpressionClause) => {
+    const remove = () =>
+      updateQuery(Lib.removeClause(query, stageIndex, clause));
+    const isEdited =
+      editor?.target.type === "edit" &&
+      Lib.isSameClause(editor.target.clause, clause);
+    const removesEditor =
+      editor != null && (isEdited || expressions.length === 1);
+    if (removesEditor) {
+      runAfterDiscard(() => {
+        closeEditor();
+        remove();
+      });
     } else {
-      const nextQuery = Lib.expression(
-        query,
-        stageIndex,
-        uniqueName,
-        namedClause,
-      );
-      updateQuery(nextQuery);
+      remove();
     }
   };
 
   return (
-    <ExpressionWidget
-      query={query}
-      stageIndex={stageIndex}
-      expressionIndex={expressionIndex}
-      availableColumns={availableColumns}
-      name={expressionInfo?.displayName}
-      clause={expression}
-      withName
-      onChangeClause={handleChangeClause}
-      reportTimezone={reportTimezone}
-      onClose={onClose}
-      readOnly={readOnly}
-    />
+    <>
+      <NotebookCell color={color}>
+        <ClauseStepDndContext items={expressions} onReorder={handleReorder}>
+          {expressions.map((clause, index) => (
+            <ClauseStepDndItem key={index} index={index} readOnly={readOnly}>
+              <ExpressionPill
+                color={color}
+                label={tc(
+                  Lib.displayInfo(query, stageIndex, clause).longDisplayName,
+                )}
+                readOnly={readOnly}
+                onClick={
+                  readOnly
+                    ? undefined
+                    : () => openEditor(step.id, { type: "edit", clause })
+                }
+                onRemove={readOnly ? undefined : () => handleRemove(clause)}
+              />
+            </ClauseStepDndItem>
+          ))}
+        </ClauseStepDndContext>
+        {editor?.target.type === "new" && (
+          <ExpressionPill
+            color={color}
+            label={draftName ?? t`Untitled`}
+            onRemove={() => runAfterDiscard(closeEditor)}
+          />
+        )}
+        {!readOnly && (
+          <NotebookCellAdd
+            color={color}
+            onClick={() => openEditor(step.id, { type: "new" })}
+          />
+        )}
+      </NotebookCell>
+      {editor != null && (
+        <InlineExpressionEditor
+          key={editor.session}
+          query={query}
+          stageIndex={stageIndex}
+          target={editor.target}
+          reportTimezone={reportTimezone}
+          draftPreview={draftPreview}
+          updateQuery={updateQuery}
+          onDraftNameChange={setDraftName}
+        />
+      )}
+    </>
   );
-}
-
-const getUniqueClauseName = (
-  query: Lib.Query,
-  stageIndex: number,
-  clause: Lib.ExpressionClause | undefined,
-  name: string,
-) => {
-  // exclude the current clause so that it can be updated without renaming
-  const queryWithoutCurrentClause =
-    clause != null ? Lib.removeClause(query, stageIndex, clause) : query;
-  const uniqueName = getUniqueExpressionName(
-    queryWithoutCurrentClause,
-    stageIndex,
-    name,
-  );
-  return uniqueName;
 };
