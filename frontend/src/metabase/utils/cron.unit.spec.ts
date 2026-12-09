@@ -197,7 +197,14 @@ const QUARTZ_PARTIAL_READS = [
   "L 9 * * ?",
   "0 9 ? * LW",
   ", 9 * * ?",
+];
+
+const EXTRA_WHITESPACE = [
+  "0 9 * * ? ",
+  " 0 9 * * ?",
   "0  9 * * ?",
+  "0\t9 * * ?",
+  "5   0   *   Aug   ?",
 ];
 
 const QUARTZ_UNCHECKED_VALUES = [
@@ -246,8 +253,11 @@ const ERROR_MESSAGES = [
   ["*/0 9 * * ?", "Invalid cron expression"],
   ["0 9 * *", "Invalid cron expression"],
   ["", "Invalid cron expression"],
+  ["   ", "Invalid cron expression"],
+  ["0 9 * * ", "Invalid cron expression"],
   ["0 0 9 * * ?", "Seconds and year properties are not allowed"],
   ["0 0 9 * * ? 2030", "Seconds and year properties are not allowed"],
+  ["0 0 9 * * ? 2030 ", "Seconds and year properties are not allowed"],
   ["0 0 9 * * ? 2030 1", "Invalid cron expression"],
 ];
 
@@ -259,6 +269,12 @@ describe("validateCronExpression", () => {
 
     it.each(invalid)("should reject %p", (expression) => {
       expect(validateCronExpression(expression)).toEqual(expect.any(String));
+    });
+  });
+
+  describe("expressions with extra whitespace around or between fields", () => {
+    it.each(EXTRA_WHITESPACE)("should accept %p", (expression) => {
+      expect(validateCronExpression(expression)).toBeUndefined();
     });
   });
 

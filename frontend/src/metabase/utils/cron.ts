@@ -225,11 +225,15 @@ function validateDayOfWeekField(value: string) {
   return validateField(value, DAYS_OF_WEEK, validateDayOfWeekItem);
 }
 
+export function normalizeCronSpacing(cronExpression: string): string {
+  return cronExpression.trim().split(/\s+/).join(" ");
+}
+
 // Validates minutes, hours, day of month, month and day of week against Quartz's cron syntax.
 export function validateCronExpression(
   cronExpression: string,
 ): string | undefined {
-  const fields = cronExpression.toUpperCase().split(" ");
+  const fields = normalizeCronSpacing(cronExpression).toUpperCase().split(" ");
   if (fields.length === 6 || fields.length === 7) {
     return t`Seconds and year properties are not allowed`;
   }
@@ -258,7 +262,7 @@ export function validateCronExpression(
 }
 
 export function explainCronExpression(cronExpression: string) {
-  return cronstrue.toString(cronExpression, {
+  return cronstrue.toString(normalizeCronSpacing(cronExpression), {
     verbose: false,
     locale: MetabaseSettings.get("site-locale"),
     use24HourTimeFormat: has24HourModeSetting(),

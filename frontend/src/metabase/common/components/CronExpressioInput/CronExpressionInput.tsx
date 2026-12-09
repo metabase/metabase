@@ -13,6 +13,7 @@ import {
 } from "metabase/ui";
 import {
   getScheduleExplanation,
+  normalizeCronSpacing,
   validateCronExpression,
 } from "metabase/utils/cron";
 
@@ -42,7 +43,7 @@ export function CronExpressionInput({
     if (!error) {
       // We don't allow to specify "seconds" and "year" components, but they're present in the value
       // and we need to append them before sending a new value to the backend
-      onBlurChange(`0 ${cronExpression} *`);
+      onBlurChange(`0 ${normalizeCronSpacing(cronExpression)} *`);
     }
   };
 
