@@ -59,6 +59,7 @@
   (`:missing-from-index`, `:filtered`, or `:not-matching`), or `{:type :candidate, :details ...}` if the row passes
   every engine-owned stage. Returns `{:type :needs-ranked-search, ...}` when only the ranked search can decide, such
   as for a far vector hit under the `:floor` vector selection.
+  Return `:needs-fallback-check` if this engine rejected the match but the fallback engine may return it.
   Engine-independent stages (`:not-searchable`, terminal `:matched`/`:ranked-out`) are handled by the caller in
   [[metabase.search.debug]].
 

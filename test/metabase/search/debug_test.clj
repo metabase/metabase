@@ -155,8 +155,8 @@
           (let [{:keys [type details]} (diagnose {} "card" 1)]
             (is (= expected type))
             (is (= 2 (:vector-k details)))
+            (is (not (contains? details :would-be-candidate?)))
             (when (empty? page)
-              (is (nil? (:would-be-candidate? details)))
               (is (re-find #"floor" (:note details))))))))))
 
 (deftest ^:synchronized matched-test

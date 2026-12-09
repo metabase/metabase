@@ -23,6 +23,7 @@
    [metabase.queries.core :as queries]
    [metabase.search.config :as search.config]
    [metabase.search.core :as search]
+   [metabase.search.impl :as search.impl]
    [metabase.tracing.core :as tracing]
    [metabase.util :as u]
    [metabase.util.json :as json]
@@ -1069,7 +1070,7 @@
                  (or (= doc-collection-id collection-id)
                      (when doc-collection-id
                        (when-let [collection (get collections-map doc-collection-id)]
-                         (str/starts-with? (:location collection) (str "/" collection-id "/")))))))
+                         (str/includes? (:location collection) (str "/" collection-id "/")))))))
              docs)))
 
 (defn- apply-collection-id-filter
@@ -1401,6 +1402,28 @@
                                                (when where [where]))})
                             {:builder-fn jdbc.rs/as-unqualified-lower-maps})))
 
+(defn- keyword-match?
+  [db index search-context model id]
+  ;; Check eligibility before the keyword arm's rank and limit. A match below that limit can still be ranked out.
+  (let [query (-> (select-keys (keyword-search-query index search-context) [:from :join :where])
+                  (assoc :select [:model_id])
+                  (sql.helpers/where [:= :model model] [:= :model_id (str id)]))]
+    (some? (jdbc/execute-one! db (sql-format-quoted query)))))
+
+(defn- row-exclusion
+  [db table search-context model id doc]
+  (cond
+    (or (empty? (filter-read-permitted [doc]))
+        (not (search.impl/check-result-permissions search-context doc)))
+    :permissions
+
+    (empty? (apply-collection-id-filter search-context [doc]))
+    :collection
+
+    :else
+    (some (fn [[k clause]] (when-not (row-present? db table model id clause) k))
+          (filter-conditions search-context))))
+
 (defn- vector-arm-rank
   [db index embedding search-context model id]
   (let [{:keys [ctes query]} (flatten-ctes (semantic-search-query index embedding search-context))
@@ -1426,67 +1449,59 @@
                                       :from   [table]
                                       :where  [:and [:= :model model] [:= :model_id (str id)]]})
                                  {:builder-fn jdbc.rs/as-unqualified-lower-maps})]
-    (cond
-      (nil? row)
-      {:type :missing-from-index :details {:table (:table-name index)}}
+    (if-not row
+      {:type :missing-from-index, :details {:table (:table-name index)}}
+      (if-let [excluded-by (row-exclusion db table search-context model id (:legacy_input (decode-legacy-input row)))]
+        {:type :filtered, :details {:excluded-by excluded-by}}
+        (let [search-string (:search-string search-context)]
+          (if (str/blank? search-string)
+            {:type :candidate :details {}}
+            (let [embedding-model (:embedding-model index)
+                  ;; Embed the query as [[query-index]] does, so the distance is the one a search sees.
+                  embedding (embedding/get-embedding embedding-model
+                                                     (embedding/prefix-search-query embedding-model search-string)
+                                                     {:type :query :record-tokens? true})
+                  distance-sql (str "embedding <=> " (format-embedding embedding))
+                  distance  (-> (jdbc/execute-one! db (sql-format-quoted
+                                                       {:select [[[:raw distance-sql] :distance]]
+                                                        :from   [table]
+                                                        :where  [:and [:= :model model] [:= :model_id (str id)]]})
+                                                   {:builder-fn jdbc.rs/as-unqualified-lower-maps})
+                                :distance)
+                  filters   (search-filters search-context)
+                  ;; Keep the exact rank for cutoff analysis. The configured vector arm can use a different pool.
+                  precedes  [:< [:composite [:raw distance-sql] :model :model_id]
+                             [:composite distance model (str id)]]
+                  {:keys [closer within]} (when distance
+                                            (jdbc/execute-one!
+                                             db
+                                             (sql-format-quoted
+                                              (cond-> {:select [[[:filter :%count.* {:where precedes}] :closer]
+                                                                [[:filter :%count.* {:where [:<= [:raw distance-sql]
+                                                                                             max-cosine-distance]}]
+                                                                 :within]]
+                                                       :from   [table]}
+                                                filters (assoc :where filters)))
+                                             {:builder-fn jdbc.rs/as-unqualified-lower-maps}))
+                  details   (cond-> {:distance distance}
+                              closer (assoc :vector-rank (inc closer)
+                                            :within-cutoff within
+                                            :vector-strategy (vector-search-strategy search-context)
+                                            :vector-results-limit (semantic-settings/semantic-search-results-limit)
+                                            :vector-arm-rank (vector-arm-rank db index embedding search-context model id)))
+                  cutoff    (distance-cutoff search-context)]
+              (if (and distance (> distance (or cutoff max-cosine-distance)))
+                (let [details (cond-> details cutoff (assoc :max-cosine-distance cutoff))]
+                  (cond
+                    (keyword-match? db index search-context model id)
+                    {:type :candidate, :details (assoc details :keyword-match? true)}
 
-      :else
-      ;; Check access control before structural filters so a not-permitted row is reported as such even when a
-      ;; query filter would also drop it (matches the appdb engine, where the permission layers come first).
-      (if (empty? (filter-read-permitted [(:legacy_input (decode-legacy-input row))]))
-        {:type :filtered :details {:excluded-by :permissions}}
-        (if-let [excluded-by (some (fn [[k clause]] (when-not (row-present? db table model id clause) k))
-                                   (filter-conditions search-context))]
-          {:type :filtered :details {:excluded-by excluded-by}}
-          (let [search-string (:search-string search-context)]
-            (if (str/blank? search-string)
-              {:type :candidate :details {}}
-              (let [embedding-model (:embedding-model index)
-                    ;; Embed the query as [[query-index]] does, so the distance is the one a search sees.
-                    embedding (embedding/get-embedding embedding-model
-                                                       (embedding/prefix-search-query embedding-model search-string)
-                                                       {:type :query :record-tokens? true})
-                    distance-sql (str "embedding <=> " (format-embedding embedding))
-                    distance  (-> (jdbc/execute-one! db (sql-format-quoted
-                                                         {:select [[[:raw distance-sql] :distance]]
-                                                          :from   [table]
-                                                          :where  [:and [:= :model model] [:= :model_id (str id)]]})
-                                                     {:builder-fn jdbc.rs/as-unqualified-lower-maps})
-                                  :distance)
-                    filters   (search-filters search-context)
-                    ;; Keep the exact rank for cutoff analysis. The configured vector arm can use a different pool.
-                    precedes  [:< [:composite [:raw distance-sql] :model :model_id]
-                               [:composite distance model (str id)]]
-                    {:keys [closer within]} (when distance
-                                              (jdbc/execute-one!
-                                               db
-                                               (sql-format-quoted
-                                                (cond-> {:select [[[:filter :%count.* {:where precedes}] :closer]
-                                                                  [[:filter :%count.* {:where [:<= [:raw distance-sql]
-                                                                                               max-cosine-distance]}]
-                                                                   :within]]
-                                                         :from   [table]}
-                                                  filters (assoc :where filters)))
-                                               {:builder-fn jdbc.rs/as-unqualified-lower-maps}))
-                    details   (cond-> {:distance distance}
-                                closer (assoc :vector-rank (inc closer)
-                                              :within-cutoff within
-                                              :vector-strategy (vector-search-strategy search-context)
-                                              :vector-results-limit (semantic-settings/semantic-search-results-limit)
-                                              :vector-arm-rank (vector-arm-rank db index embedding search-context model id)))
-                    cutoff    (distance-cutoff search-context)]
-                (cond
-                  (and distance cutoff (> distance cutoff))
-                  (let [keyword-hit? (row-present? db [(keyword-search-query index search-context) :hits] model id nil)]
-                    {:type    (if keyword-hit? :candidate :not-matching)
-                     :details (assoc details :max-cosine-distance cutoff)})
+                    cutoff
+                    {:type :not-matching, :details details}
 
-                  (and (= :floor (:vector-selection search-context)) distance (> distance max-cosine-distance))
-                  {:type    :needs-ranked-search
-                   :details (assoc details :vector-k (vector-k search-context))}
-
-                  :else
-                  {:type :candidate, :details details})))))))))
+                    :else
+                    {:type :needs-ranked-search, :details (assoc details :vector-k (vector-k search-context))}))
+                {:type :candidate, :details details}))))))))
 
 (comment
   (def embedding-model (embedding/get-configured-model))
