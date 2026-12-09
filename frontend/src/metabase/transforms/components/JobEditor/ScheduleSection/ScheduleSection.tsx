@@ -155,7 +155,7 @@ function RunButtonSection({ job }: RunButtonSectionProps) {
   ] = useDisclosure(false);
   const worktree = useSelector(getCurrentWorktree);
   const isSaved = job.id != null;
-  const isRunDisabled = !isSaved || job.can_execute === false;
+  const isRunDisabled = !isSaved || job.can_run === false;
   const disabledReason = getRunDisabledReason({ job, worktree });
 
   const handleRun = async () => {
