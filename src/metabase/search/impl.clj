@@ -207,6 +207,7 @@
          :relevant-scores
          :collection_effective_ancestors
          :collection_id
+         :collection_is_remote_synced
          :collection_location
          :collection_name
          :collection_type

@@ -944,6 +944,7 @@
                    :pinned         [:> [:coalesce :collection_position [:inline 0]] [:inline 0]]
                    :verified       [:= "verified" :mr.status]
                    :official-collection [:= "official" :collection.authority_level]
+                   :is-remote-synced :collection.is_remote_synced
                    :view-count     true
                    :created-at     true
                    :updated-at     true

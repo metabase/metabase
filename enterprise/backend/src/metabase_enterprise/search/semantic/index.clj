@@ -74,6 +74,7 @@
      [:display_type :text]
      [:archived :boolean [:default false]]
      [:official_collection :boolean]
+     [:is_remote_synced :boolean]
      [:pinned :boolean]
      [:verified :boolean]
      [:collection_type :text]
@@ -162,7 +163,7 @@
 (defn- doc->db-record
   "Convert a document to a database record with a provided embedding."
   [owner-ids {:keys [model id embedding searchable_text embeddable_text native_query created_at creator_id updated_at
-                     last_editor_id archived verified official_collection database_id collection_id display_type legacy_input
+                     last_editor_id archived verified official_collection is_remote_synced database_id collection_id display_type legacy_input
                      pinned dashboardcard_count view_count last_viewed_at collection_type root_collection_type
                      data_layer data_authority curated] :as doc}]
   {:model               model
@@ -177,6 +178,7 @@
    :display_type        display_type
    :archived            (some-> archived to-boolean)
    :official_collection (some-> official_collection to-boolean)
+   :is_remote_synced    (some-> is_remote_synced to-boolean)
    :pinned              (some-> pinned to-boolean)
    :verified            (some-> verified to-boolean)
    :collection_type     collection_type
@@ -332,7 +334,7 @@
      ;; Must equal db.migration.impl/dynamic-schema-version — a freshly created index already has the
      ;; latest schema, so recording an older version would mark it stale on creation. Kept as a literal
      ;; (not a require) to avoid an index → impl → index-metadata → index cycle; bump both together.
-     :version 6}))
+     :version 8}))
 
 (defn- upsert-embedding!-fn [connectable index text->docs]
   (fn [text->embedding]
@@ -700,6 +702,7 @@
    [:display_type :display_type]
    [:archived :archived]
    [:official_collection :official_collection]
+   [:is_remote_synced :is_remote_synced]
    [:pinned :pinned]
    [:verified :verified]
    [:collection_type :collection_type]
