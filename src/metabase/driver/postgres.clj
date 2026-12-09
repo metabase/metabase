@@ -38,7 +38,7 @@
    [metabase.util.malli :as mu]
    [metabase.util.match :as match]
    [metabase.util.memoize :as memoize]
-   [metabase.util.performance :refer [mapv not-empty select-keys some]]
+   [metabase.util.performance :as perf :refer [mapv not-empty select-keys some]]
    [next.jdbc :as next.jdbc]
    [taoensso.nippy :as nippy])
   (:import
@@ -133,7 +133,9 @@
                  #_:index-info
                  :database-replication
                  :stage-ctes/nest-single-row-aggregation
-                 :metadata/table-row-count-estimates]]
+                 :metadata/table-row-count-estimates
+                 ;; so that a child driver, such as Redshift, does not read `pg_stats`
+                 :table-statistics]]
   (defmethod driver/database-supports? [:postgres feature]
     [driver _feat _db]
     (= driver :postgres)))
@@ -178,6 +180,118 @@
         (str (str/capitalize message) \.))
 
       message)))
+
+;;; ------------------------------------------------ Table statistics -----------------------------------------------
+
+(def ^:private table-statistics-timeout-seconds
+  "The time limit of the catalog query for the statistics of a table."
+  15)
+
+(def ^:private max-statistics-modified-fraction
+  "The most of a table's rows that may have changed since its last `ANALYZE` for its statistics to be used."
+  0.1)
+
+(def ^:private max-partitioned-statistics-age-days
+  "How old the statistics of a partitioned table may be. Autovacuum analyzes its partitions but never the table itself,
+  and an autoanalyze of a partition resets the partition's change counter, so the counters alone do not say whether
+  the table's statistics are still good."
+  7)
+
+(defn- few-changes?
+  "Whether at most [[max-statistics-modified-fraction]] of the `reltuples` rows of a table changed, `modified` by its
+  change counters, since its last `ANALYZE`."
+  [modified reltuples]
+  (<= (or modified 0) (* max-statistics-modified-fraction (max 1.0 (double (or reltuples 0))))))
+
+(mu/defn- fresh-statistics? :- :boolean
+  "Whether the statistics of a table, from its first row of the statistics query, are fresh enough to use: analyzed,
+  with at most [[max-statistics-modified-fraction]] of its rows changed since its last `ANALYZE`; and for a partitioned
+  table, analyzed at most [[max-partitioned-statistics-age-days]] ago, and no partition autoanalyzed since."
+  [{:keys [relkind reltuples modified analyzed-at partitions-autoanalyzed-at]} :- :map]
+  (let [analyzed-at (some-> analyzed-at t/instant)]
+    (boolean
+     (and analyzed-at
+          (few-changes? modified reltuples)
+          (or (not= "p" (str relkind))
+              (and (t/after? analyzed-at (t/minus (t/instant) (t/days max-partitioned-statistics-age-days)))
+                   (not (some-> partitions-autoanalyzed-at t/instant (t/after? analyzed-at)))))))))
+
+(mu/defn- column-distinct-count :- [:maybe :int]
+  "The distinct count of a column from `pg_stats`: `n_distinct` is the count when positive, and minus the count over the
+  rows when negative; 0 means unknown, for example for `json`. `n_distinct` does not count NULL, and a fingerprint
+  does, so a column with NULLs gets one more."
+  [{:keys [n-distinct null-frac]} :- :map
+   row-count                      :- [:maybe :int]]
+  (when (and n-distinct (not (zero? n-distinct)))
+    (when-let [n (if (neg? n-distinct)
+                   (when (some-> row-count pos?) (* (- (double n-distinct)) row-count))
+                   n-distinct)]
+      (+ (Math/round (double n)) (if (some-> null-frac pos?) 1 0)))))
+
+(def ^:private statistics-query
+  "The query of the `pg_stats` rows of a table, by schema and name, with the table's row count, kind, last `ANALYZE`
+  and changes since; for a partitioned table, the changes and last autoanalyze of its partitions."
+  (str "SELECT s.attname, s.null_frac, s.n_distinct, c.reltuples, c.relkind,"
+       " GREATEST(pg_stat_get_last_analyze_time(c.oid), pg_stat_get_last_autoanalyze_time(c.oid)) AS analyzed_at,"
+       ;; the per-table functions, not pg_stat_user_tables, which reads every table on each call
+       " CASE WHEN c.relkind = 'p'"
+       " THEN (SELECT COALESCE(SUM(pg_stat_get_mod_since_analyze(p.relid)), 0)"
+       " FROM pg_partition_tree(c.oid) p WHERE p.isleaf)"
+       " ELSE pg_stat_get_mod_since_analyze(c.oid) END::bigint AS modified,"
+       " CASE WHEN c.relkind = 'p'"
+       " THEN (SELECT MAX(pg_stat_get_last_autoanalyze_time(p.relid)) FROM pg_partition_tree(c.oid) p WHERE p.isleaf)"
+       " END AS partitions_autoanalyzed_at"
+       " FROM pg_catalog.pg_class c"
+       " JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace"
+       " JOIN pg_catalog.pg_stats s ON s.schemaname = n.nspname AND s.tablename = c.relname"
+       " AND s.inherited = (c.relkind = 'p')"
+       ;; a table with inheritance children is left out: its change counter does not count the changes of its children
+       " WHERE n.nspname = ? AND c.relname = ? AND (c.relkind = 'p' OR (c.relkind = 'r' AND NOT c.relhassubclass))"))
+
+(defn- statistics-rows
+  "The rows of `pg_stats` of `table`, with the table's row count, kind, last `ANALYZE` and changes since, with
+  kebab-case keys. A partitioned table has statistics only over its partitions (`inherited`). A table with inheritance
+  children, and a table of another kind, such as a foreign table, gets no rows."
+  [database table]
+  (jdbc/query (sql-jdbc.conn/db->pooled-connection-spec database)
+              [statistics-query (:schema table) (:name table)]
+              {:timeout     table-statistics-timeout-seconds
+               :identifiers u/->kebab-case-en}))
+
+(mu/defn- field-statistics :- [:map-of :metabase.lib.schema.id/field ::driver/table-statistics.field]
+  "The answers of [[driver/table-statistics]] by Field id for `fields`, from `rows` of [[statistics-rows]], with
+  `origin` and `row-count`. A nested JSON field has no column of its own, so it gets nothing."
+  [fields    :- [:sequential :map]
+   rows      :- [:sequential :map]
+   origin    :- ::driver/table-statistics.origin
+   row-count :- [:maybe :int]]
+  (let [by-name (u/index-by :attname rows)]
+    (into {}
+          (keep (fn [{:keys [id] field-name :name nfc-path :nfc_path}]
+                  (when-let [stats (and (perf/empty? nfc-path) (by-name field-name))]
+                    (let [distinct-count (column-distinct-count stats row-count)]
+                      [id {:fingerprint {:global (cond-> {:nil% (double (:null-frac stats))}
+                                                   distinct-count (assoc :distinct-count distinct-count))}
+                           :origin      origin}]))))
+          fields)))
+
+(defmethod driver/table-statistics :postgres
+  [_driver database table fields {:keys [want]}]
+  (let [want?     #(or (perf/empty? want) (contains? want %))
+        rows      (when (or (want? :fingerprint) (want? :row-count))
+                    (statistics-rows database table))
+        first-row (first rows)]
+    (if-not (and first-row (fresh-statistics? first-row))
+      {}
+      (let [row-count (some-> (:reltuples first-row) long)
+            row-count (when (some-> row-count (>= 0)) row-count)
+            origin    {:source :catalog :kind :sampled :collected-at (some-> (:analyzed-at first-row) t/instant str)}
+            by-field  (when (want? :fingerprint)
+                        (field-statistics fields rows origin row-count))]
+        (cond-> {}
+          (and row-count (want? :row-count)) (assoc :row-count {:value  row-count
+                                                                :origin (assoc origin :kind :estimate)})
+          (seq by-field)                     (assoc :fields by-field))))))
 
 (defmethod driver/db-default-timezone :postgres
   [driver database]

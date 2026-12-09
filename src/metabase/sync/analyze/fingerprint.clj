@@ -2,24 +2,29 @@
   "Analysis sub-step that takes a sample of values for a Field and saving a non-identifying fingerprint
    used for classification. This fingerprint is saved as a column on the Field it belongs to."
   (:require
+   [clojure.string :as str]
    [java-time.api :as t]
+   [malli.error :as me]
    [metabase.analyze.core :as analyze]
    [metabase.driver :as driver]
    [metabase.driver.util :as driver.u]
+   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
+   [metabase.sync.analyze.fingerprint-run :as fingerprint-run]
    [metabase.sync.analyze.table-chunks :as table-chunks]
+   [metabase.sync.fetch-metadata :as fetch-metadata]
    [metabase.sync.interface :as sync.interface]
    [metabase.sync.settings :as sync.settings]
    [metabase.sync.updates :as sync.updates]
    [metabase.sync.util :as sync-util]
    [metabase.tracing.core :as tracing]
+   [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [metabase.warehouse-schema.models.field :as field]
-   [metabase.warehouse-schema.schema :as warehouse-schema.schema]
-   [redux.core :as redux]))
+   [metabase.warehouse-schema.schema :as warehouse-schema.schema]))
 
 (defn incomplete-analysis-kvs
   "Key-value pairs corresponding to the state of Fields that have the latest fingerprint, but have not yet
@@ -66,6 +71,150 @@
    :row-count    (:estimated_row_count table)
    :collected-at (str (t/instant))})
 
+(defn- give-up-on-catalog!
+  "Log that the catalog statistics of `table` are not in the shape of [[driver/table-statistics]], as `answer` shows,
+  and turn the catalog off for its Database."
+  [table answer]
+  (fingerprint-run/give-up! :catalog table
+                            (format "The catalog statistics of %s are not in the shape of table-statistics: %s"
+                                    (sync-util/name-for-logging table)
+                                    (pr-str (me/humanize (mr/explain ::driver/table-statistics.result answer))))))
+
+(defn- valid-field-answers
+  "The answers of `field-answers`, by Field id, that are in the shape of [[driver/table-statistics]], after logging the
+  others for `table`."
+  [table field-answers]
+  (let [{good true bad false} (group-by (fn [[id field-answer]]
+                                          (mr/validate ::driver/table-statistics.result {:fields {id field-answer}}))
+                                        field-answers)]
+    (when (seq bad)
+      (log/warnf "Some catalog statistics of %s are not in the shape of table-statistics, and are not used: %s"
+                 (sync-util/name-for-logging table)
+                 (pr-str (me/humanize (mr/explain ::driver/table-statistics.result {:fields (into {} bad)})))))
+    (into {} good)))
+
+(mu/defn- catalog-answer :- [:maybe [:map-of ::lib.schema.id/field ::driver/table-statistics.field]]
+  "The answers by Field id of the driver's [[driver/table-statistics]] for `fields` of `table`, at the cost of catalog
+  reads only, within the time limit of [[fingerprint-run/call-with-time-limit]]. Only `:fields` of the answer is
+  checked, since sync uses nothing else. The answer of a field of a wrong shape is logged and dropped. A failure, a
+  timeout, or an answer that is not a map or whose `:fields` is not a map, gives nil and turns the catalog off for the
+  Database."
+  [driver   :- :keyword
+   database :- ::lib.schema.metadata/database
+   table    :- ::warehouse-schema.schema/table
+   fields   :- [:sequential ::warehouse-schema.schema/field]]
+  (when-let [{answer :result} (fetch-metadata/do-catalog-read
+                               driver "table-statistics" {:sync/table (:name table)}
+                               #(fingerprint-run/call-with-time-limit
+                                 :catalog table "The catalog statistics"
+                                 (fn []
+                                   (driver/table-statistics driver database table fields
+                                                            {:max-cost :metadata :want #{:fingerprint}}))))]
+    (let [field-answers (:fields answer)]
+      (if (and (map? answer) (or (nil? field-answers) (map? field-answers)))
+        (valid-field-answers table field-answers)
+        (give-up-on-catalog! table answer)))))
+
+(mu/defn- catalog-statistics :- [:map-of ::lib.schema.id/field ::driver/table-statistics.field]
+  "What the database's catalog knows of the fingerprints of `fields` of `table`, by Field id, or `{}` for a driver
+  that does not support `:table-statistics`, or when the catalog is turned off for the Database. `database` is the
+  Lib metadata of the Database of `table`, or nil to read it here."
+  [database :- [:maybe ::lib.schema.metadata/database]
+   table    :- ::warehouse-schema.schema/table
+   fields   :- [:sequential ::warehouse-schema.schema/field]]
+  (let [driver (driver.u/database->driver (:db_id table))]
+    (or (when-not (fingerprint-run/off? :catalog (:db_id table))
+          (let [database (or database (driver.u/lib-database (:db_id table)))]
+            (when (driver.u/supports? driver :table-statistics database)
+              (catalog-answer driver database table fields))))
+        {})))
+
+(def ^:private catalog-paths
+  "The paths of the fingerprint parts that a catalog gives, as `::driver/table-statistics.fingerprint` allows."
+  [[:global :distinct-count] [:global :nil%]])
+
+(defn- part-name
+  "The name of the fingerprint part at `path`, such as `global.distinct-count`, for the `:parts` of an origin."
+  [path]
+  (str/join "." (map u/qualified-name path)))
+
+(defn- contradicted-nil-fraction?
+  "Whether the catalog's nil fraction `from-catalog`, which is not exact, says the opposite of what the sample saw: no
+  NULLs where the sample's `sample-value` has some, or only NULLs where it has values."
+  [sample-value from-catalog]
+  (and (number? sample-value)
+       (or (and (zero? from-catalog) (pos? sample-value))
+           (and (== 1 from-catalog) (< sample-value 1)))))
+
+(mr/def ::fingerprint-value
+  "A value of a global part of a fingerprint."
+  [:maybe number?])
+
+(mu/defn- catalog-value :- ::fingerprint-value
+  "The value of the fingerprint part at `path`, one of [[catalog-paths]], from the sample's `sample-value` and the
+  catalog's `from-catalog` of the kind `kind`, or nil to keep the sample's. The catalog's distinct count and nil
+  fraction replace the sample's, except a distinct count of 0: a catalog gives 0 when it does not know the count, or
+  when it does not count NULL and the column has only NULLs. A distinct count that is not exact is at least the
+  sample's, and a nil fraction that is not exact does not say 0 or 1 where the sample saw the opposite."
+  [path         :- [:sequential :keyword]
+   sample-value :- ::fingerprint-value
+   from-catalog :- ::fingerprint-value
+   kind         :- [:maybe ::driver/table-statistics.kind]]
+  (let [exact? (= kind :exact)]
+    (cond
+      (nil? from-catalog)                 nil
+      (= path [:global :distinct-count])  (when (pos? from-catalog)
+                                            (if (or exact? (not (number? sample-value)))
+                                              from-catalog
+                                              (max from-catalog sample-value)))
+      (= path [:global :nil%])            (when (or exact? (not (contradicted-nil-fraction? sample-value from-catalog)))
+                                            from-catalog))))
+
+(def ^:private part-origin-keys
+  "The keys of a driver's origin that a catalog part keeps."
+  [:source :kind :collected-at])
+
+(defn- merge-catalog-fingerprint
+  "`fingerprint` with the parts of `catalog-fingerprint` at [[catalog-paths]] merged in by [[catalog-value]], as
+  `{:fingerprint f :parts p}`, where `p` names each part taken from the catalog with `part-origin`. Other parts of
+  `catalog-fingerprint` are not taken."
+  [fingerprint catalog-fingerprint part-origin]
+  (let [part-origin (select-keys part-origin part-origin-keys)]
+    (reduce (fn [acc path]
+              (if-some [v (catalog-value path (get-in fingerprint path) (get-in catalog-fingerprint path)
+                                         (:kind part-origin))]
+                (-> acc
+                    (assoc-in (cons :fingerprint path) v)
+                    (update :parts conj (assoc part-origin :part (part-name path))))
+                acc))
+            {:fingerprint fingerprint :parts []}
+            catalog-paths)))
+
+(mr/def ::sample-fingerprint
+  "What the fingerprinter gave for a field: a fingerprint, nil (as for a primary key), or the Throwable it threw."
+  [:maybe [:or :map (ms/InstanceOfClass Throwable)]])
+
+(mu/defn- with-catalog-parts :- [:tuple ::sample-fingerprint :map]
+  "The fingerprint `fingerprint` of a sample with `origin`, and the field's answer from the catalog, `catalog`, merged
+  with [[merge-catalog-fingerprint]], and the origin with the origin of each part from the catalog in `:parts`. Only
+  for a fingerprint of a field whose sample gave rows. When the merged fingerprint or the merged origin is not valid
+  (an invalid origin would read back as nil), returns the sample's. Returns `[fingerprint origin]`."
+  [fingerprint :- ::sample-fingerprint
+   origin      :- :map
+   catalog     :- [:maybe :map]]
+  (let [{catalog-fingerprint :fingerprint catalog-origin :origin :keys [parts]} catalog
+        merged        (when (and (map? fingerprint)
+                                 (= :updated-fingerprints (fingerprint-outcome fingerprint))
+                                 (seq catalog-fingerprint))
+                        (merge-catalog-fingerprint fingerprint catalog-fingerprint
+                                                   (or (:fingerprint parts) catalog-origin)))
+        merged-origin (assoc origin :parts (:parts merged))]
+    (if (and (seq (:parts merged))
+             (mr/validate :metabase.lib.schema.metadata.fingerprint/fingerprint (:fingerprint merged))
+             (mr/validate ::warehouse-schema.schema/field.fingerprint-origin merged-origin))
+      [(:fingerprint merged) merged-origin]
+      [fingerprint origin])))
+
 (mr/def ::FingerprintStats
   [:map {:closed true}
    [:no-data-fingerprints   ms/IntGreaterThanOrEqualToZero]
@@ -103,27 +252,32 @@
   1234)
 
 (mu/defn- sample-fingerprints
-  "The fingerprints of `fields` of `table` from a sample of its rows: `:rows`, the update rows that save them, and
-  `:stats`."
-  [table  :- ::warehouse-schema.schema/table
-   fields :- [:maybe [:sequential ::warehouse-schema.schema/field]]]
-  (let [rff (fn [_metadata]
-              (redux/post-complete
-               (analyze/fingerprint-fields fields)
-               (fn [fingerprints]
-                 {:rows  (into [] (keep identity) (map (partial fingerprint-row (sample-origin table :unspecified))
-                                                       fields fingerprints))
-                  :stats (fingerprint-stats fingerprints)})))
-        driver (driver.u/database->driver (:db_id table))
-        opts {:truncation-size *truncation-size*}]
-    (tracing/with-span :sync "sync.fingerprint.sample" {:sync/table (:name table) :sync/field-count (count fields)}
-      (driver/table-rows-sample driver table fields rff opts))))
+  "The fingerprints of `fields` of `table` from a sample of its rows, with the parts that the database's catalog knows
+  (see [[catalog-statistics]], which takes `database`): `:rows`, the update rows that save them, and `:stats`."
+  [database :- [:maybe ::lib.schema.metadata/database]
+   table    :- ::warehouse-schema.schema/table
+   fields   :- [:sequential ::warehouse-schema.schema/field]]
+  (let [rff          (fn [_metadata]
+                       (analyze/fingerprint-fields fields))
+        driver       (driver.u/database->driver (:db_id table))
+        opts         {:truncation-size *truncation-size*}
+        fingerprints (tracing/with-span :sync "sync.fingerprint.sample" {:sync/table       (:name table)
+                                                                         :sync/field-count (count fields)}
+                       (driver/table-rows-sample driver table fields rff opts))
+        origin       (sample-origin table :unspecified)
+        catalog      (catalog-statistics database table fields)]
+    {:rows  (into []
+                  (keep (fn [[field fingerprint]]
+                          (let [[fingerprint origin] (with-catalog-parts fingerprint origin (get catalog (:id field)))]
+                            (fingerprint-row origin field fingerprint))))
+                  (map vector fields fingerprints))
+     :stats (fingerprint-stats fingerprints)}))
 
 (mu/defn- fingerprint-fields!
   "Fingerprint `fields` of `table` from a sample of its rows and save the fingerprints, returning their stats."
   [table  :- ::warehouse-schema.schema/table
-   fields :- [:maybe [:sequential ::warehouse-schema.schema/field]]]
-  (let [{:keys [rows stats]} (sample-fingerprints table fields)]
+   fields :- [:sequential ::warehouse-schema.schema/field]]
+  (let [{:keys [rows stats]} (sample-fingerprints nil table fields)]
     (save-fingerprints! rows (vec fields))
     stats))
 
@@ -162,10 +316,10 @@
              (sync-util/name-for-logging table) limit limit))
 
 (defn- table-fingerprints
-  "The fingerprints of the first `limit` of `fields` of `table`, unsaved, as `:rows` (the update rows that save them)
-  and `:stats`, where a non-transient error makes the rows advance the fingerprint version of the Fields and a
-  transient one leaves them for the next sync."
-  [table fields limit]
+  "The fingerprints of the first `limit` of `fields` of `table` of `database` (nil to read it when needed), unsaved, as
+  `:rows` (the update rows that save them) and `:stats`. A transient error, an Error or an interrupt leaves the Fields
+  for the next sync; another error makes the rows advance the fingerprint version of the Fields."
+  [database table fields limit]
   (tracing/with-span :sync "sync.fingerprint.table" {:db/id (:db_id table) :sync/table (:name table)}
     (when (> (count fields) limit)
       (warn-too-many-fields! table limit))
@@ -174,13 +328,14 @@
         {:table table :fields fields :rows [] :stats (empty-stats-map 0)}
         (let [_         (log/infof "Fingerprinting %s fields in table %s" (count fields) (sync-util/name-for-logging table))
               sample    (sync-util/with-returning-throwable (format "Error fingerprinting %s" (sync-util/name-for-logging table))
-                          (sample-fingerprints table fields))
+                          (sample-fingerprints database table fields))
               throwable (:throwable sample)]
           {:table  table
            :fields fields
            :rows   (cond
                      (nil? throwable)                           (:rows sample)
                      (sync-util/transient-exception? throwable) []
+                     (sync-util/fatal-exception? throwable)     []
                      :else                                      (mapv failed-row fields))
            :stats  (if throwable
                      (merge (empty-stats-map 0) sample)
@@ -217,7 +372,7 @@
   [table :- ::warehouse-schema.schema/table]
   (let [limit  (sync.settings/fingerprint-max-fields-per-table)
         fields (get (fields-to-fingerprint [table] (inc limit)) (:id table))]
-    (:stats (first (save-fingerprints-of-tables! [(table-fingerprints table fields limit)])))))
+    (:stats (first (save-fingerprints-of-tables! [(table-fingerprints nil table fields limit)])))))
 
 (defn- add-table-stats
   "`acc` with the `stats` of one Table added, a failure of the Table counting as one failed fingerprint."
@@ -232,15 +387,16 @@
   [:=> [:cat :string [:schema ::warehouse-schema.schema/table]] :nil])
 
 (defn- fingerprint-group!
-  "Fingerprint the Tables of `group` one by one and save their fingerprints at once, returning `acc` with their stats
-  added, `reduced` once `continue?` says to stop or a Table could not reach its database."
-  [acc group log-progress-fn continue?]
+  "Fingerprint the Tables of `group` of `database` one by one and save their fingerprints at once, returning `acc` with
+  their stats added, `reduced` once `continue?` says to stop or a Table could not reach its database."
+  [database acc group log-progress-fn continue?]
   (let [limit                    (sync.settings/fingerprint-max-fields-per-table)
         table-id->fields         (fields-to-fingerprint group (inc limit))
         step                     (if *refingerprint?* "refingerprint-fields" "fingerprint-fields")
         {:keys [results stop?]}  (reduce (fn [{:keys [results running]} table]
                                            (log-progress-fn step table)
-                                           (let [result  (table-fingerprints table (table-id->fields (:id table)) limit)
+                                           (let [fields  (table-id->fields (:id table))
+                                                 result  (table-fingerprints database table fields limit)
                                                  running (add-table-stats running (:stats result))
                                                  state   {:results (conj results result) :running running}]
                                              (if (and (continue? running) (not (sync-util/abandon-sync? (:stats result))))
@@ -269,7 +425,7 @@
                                      #(analyze/fingerprint-field-counts
                                        % *refingerprint?* sync.interface/*fingerprint-version->types-that-should-be-re-fingerprinted*)
                                      (inc (sync.settings/fingerprint-max-fields-per-table)))]
-     (reduce (fn [acc group] (fingerprint-group! acc group log-progress-fn continue?))
+     (reduce (fn [acc group] (fingerprint-group! database acc group log-progress-fn continue?))
              (empty-stats-map 0)
              groups))))
 
@@ -278,7 +434,7 @@
   [database        :- ::lib.schema.metadata/database
    log-progress-fn :- LogProgressFn]
   (if (driver.u/supports? (:engine database) :fingerprint database)
-    (fingerprint-fields-for-db!* database log-progress-fn)
+    (fingerprint-run/do-with-run #(fingerprint-fields-for-db!* database log-progress-fn))
     (empty-stats-map 0)))
 
 (def ^:private max-refingerprint-field-count
@@ -291,10 +447,11 @@
   [database        :- ::lib.schema.metadata/database
    log-progress-fn :- LogProgressFn]
   (binding [*refingerprint?* true]
-    (fingerprint-fields-for-db!* database
-                                 log-progress-fn
-                                 (fn [stats-acc]
-                                   (< (:fingerprints-attempted stats-acc) max-refingerprint-field-count)))))
+    (fingerprint-run/do-with-run
+     #(fingerprint-fields-for-db!* database
+                                   log-progress-fn
+                                   (fn [stats-acc]
+                                     (< (:fingerprints-attempted stats-acc) max-refingerprint-field-count))))))
 
 (mu/defn refingerprint-field!
   "Refingerprint a field"

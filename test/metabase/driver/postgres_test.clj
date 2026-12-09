@@ -58,6 +58,7 @@
    [metabase.query-processor.test :as qp]
    [metabase.query-processor.timezone :as qp.timezone]
    [metabase.secrets.models.secret :as secret]
+   [metabase.sync.analyze.fingerprint :as sync.fingerprint]
    [metabase.sync.core :as sync]
    [metabase.sync.sync-metadata :as sync-metadata]
    [metabase.sync.sync-metadata.tables :as sync-tables]
@@ -69,6 +70,7 @@
    [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
+   [metabase.util.malli.registry :as mr]
    [metabase.warehouses.provider-detection :as provider-detection]
    [next.jdbc :as next.jdbc]
    [taoensso.nippy :as nippy]
@@ -3206,3 +3208,320 @@
          (is (thrown-with-msg? Exception #"more parameters than we can handle"
                                (.close ^java.sql.PreparedStatement (sql-jdbc.execute/prepared-statement
                                                                     :postgres conn "SELECT 1 -- ?" [1])))))))))
+
+(defn- changes-since-analyze
+  "The change counter and the last `ANALYZE` time of the table `table-name`, as the statistics views show them on
+  `conn`. The counter of a partitioned table is the sum of the counters of its partitions."
+  [conn table-name]
+  (first (jdbc/query conn [(format (str "SELECT CASE WHEN c.relkind = 'p'"
+                                        " THEN (SELECT COALESCE(SUM(pg_stat_get_mod_since_analyze(p.relid)), 0)"
+                                        " FROM pg_partition_tree(c.oid) p WHERE p.isleaf)"
+                                        " ELSE pg_stat_get_mod_since_analyze(c.oid) END::bigint AS modified,"
+                                        " GREATEST(pg_stat_get_last_analyze_time(c.oid),"
+                                        " pg_stat_get_last_autoanalyze_time(c.oid)) AS analyzed_at"
+                                        " FROM pg_class c WHERE c.oid = '%s'::regclass")
+                                   table-name)])))
+
+(defn- wait-for-statistics!
+  "Wait until the statistics views show `pred` true of [[changes-since-analyze]] of `table-name`, for at most 20 s, and
+  return what they show then. A backend publishes its change counts some time after its transaction: up to 10 s later
+  when it is idle on Postgres 15 and later, and only at its next statement before that. So `conn` is the connection
+  that made the changes, and the statements of the wait make it publish them."
+  [conn table-name pred]
+  (or (u/poll {:thunk       #(changes-since-analyze conn table-name)
+               :done?       pred
+               :timeout-ms  20000
+               :interval-ms 100})
+      (changes-since-analyze conn table-name)))
+
+(defn- analyze!
+  "Run ANALYZE on the table `table-name` on `conn`, after the views show `changed` changes, and wait until they show the
+  ANALYZE: its time, and no changes since. Otherwise the counts of an earlier write can arrive after the ANALYZE."
+  [conn table-name changed]
+  (wait-for-statistics! conn table-name #(= changed (:modified %)))
+  (jdbc/execute! conn [(str "ANALYZE " table-name)])
+  (wait-for-statistics! conn table-name #(and (some? (:analyzed_at %)) (zero? (:modified %)))))
+
+(defn- insert-and-analyze!
+  "Insert the rows of `select-sql` into the table `table-name` on `conn`, and [[analyze!]] it."
+  [conn table-name select-sql]
+  (let [n (first (jdbc/execute! conn [(format "INSERT INTO %s %s" table-name select-sql)]))]
+    (analyze! conn table-name n)))
+
+(defn- create-analyzed-table!
+  "Create the table `table-name` with the column `k`, and [[insert-and-analyze!]] the rows of `select-sql`."
+  [conn table-name select-sql]
+  (jdbc/execute! conn [(format "CREATE TABLE %s (k int) WITH (autovacuum_enabled = false)" table-name)])
+  (insert-and-analyze! conn table-name select-sql))
+
+(defn- change-rows!
+  "Run the statement `sql`, which changes rows of `table-name`, and wait until its change counter is `expected`."
+  [conn table-name sql expected]
+  (jdbc/execute! conn [sql])
+  (wait-for-statistics! conn table-name #(= expected (:modified %))))
+
+(defn- table-statistics-of
+  "The answer of [[driver/table-statistics]] for the table `table-name` in `public`, with the Field `k`."
+  ([table-name]
+   (table-statistics-of table-name {}))
+  ([table-name field-props]
+   (mt/with-temp [:model/Table table {:db_id (mt/id) :name table-name :schema "public"}
+                  :model/Field k     (merge {:table_id (:id table) :name "k" :base_type :type/Integer
+                                             :database_type "int4"}
+                                            field-props)]
+     (driver/table-statistics :postgres (lib.metadata/database (mt/metadata-provider)) table [k]
+                              {:max-cost :metadata}))))
+
+(defn- distinct-count-of-k [answer]
+  (some-> answer :fields vals first :fingerprint :global :distinct-count))
+
+(defn- do-with-connection-and-dropped-tables!
+  "Call `f` with a db-spec of one connection to the test database, dropping the tables `table-names` before and
+  after."
+  [table-names f]
+  (let [spec  (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))
+        drop! #(jdbc/execute! spec [(str "DROP TABLE IF EXISTS " (str/join ", " table-names))])]
+    (drop!)
+    (try
+      (sql-jdbc.execute/do-with-connection-with-options
+       :postgres (mt/id) {:write? true}
+       (fn [^Connection conn]
+         (f {:connection conn})))
+      (finally
+        (drop!)))))
+
+(defn- do-with-stats-table!
+  "Create the table `kb_stats` with 1,000 rows: `a` with 10 values and NULL in a tenth of the rows, `b` unique; run
+  `analyze?` ANALYZE, and call `f` with its Table and Fields."
+  [analyze? f]
+  (do-with-connection-and-dropped-tables!
+   ["kb_stats"]
+   (fn [conn]
+     (jdbc/execute! conn ["CREATE TABLE kb_stats (a int, b int, j json) WITH (autovacuum_enabled = false)"])
+     (let [n (first (jdbc/execute! conn [(str "INSERT INTO kb_stats"
+                                              " SELECT CASE WHEN g % 10 = 0 THEN NULL ELSE g % 10 END, g,"
+                                              " CASE WHEN g % 2 = 0 THEN NULL ELSE json_build_object('g', g) END"
+                                              " FROM generate_series(1, 1000) g")]))]
+       (when analyze? (analyze! conn "kb_stats" n)))
+     (mt/with-temp [:model/Table table {:db_id (mt/id) :name "kb_stats" :schema "public"}
+                    :model/Field a     {:table_id (:id table) :name "a" :base_type :type/Integer :database_type "int4"}
+                    :model/Field b     {:table_id (:id table) :name "b" :base_type :type/Integer :database_type "int4"}
+                    :model/Field j     {:table_id (:id table) :name "j" :base_type :type/JSON :database_type "json"}]
+       (f table [a b j])))))
+
+(deftest table-statistics-test
+  (mt/test-driver :postgres
+    (is (driver.u/supports? :postgres :table-statistics (mt/db)))
+    (testing "the statistics of ANALYZE in pg_stats: distinct counts and nil fractions, as sampled by ANALYZE"
+      (do-with-stats-table!
+       true
+       (fn [table [a b j]]
+         (let [answer (driver/table-statistics :postgres (lib.metadata/database (mt/metadata-provider)) table [a b j]
+                                               {:max-cost :metadata})]
+           (testing "no distinct count for a column whose n_distinct is 0, which means unknown, such as json"
+             (is (nil? (get-in answer [:fields (:id j) :fingerprint :global :distinct-count]))))
+           (is (mr/validate ::driver/table-statistics.result answer))
+           (testing "a distinct count that counts NULL as a value, as a sample does"
+             (is (= 10 (get-in answer [:fields (:id a) :fingerprint :global :distinct-count]))))
+           (is (< 0.09 (get-in answer [:fields (:id a) :fingerprint :global :nil%]) 0.11))
+           (is (= 1000 (get-in answer [:fields (:id b) :fingerprint :global :distinct-count])))
+           (is (=? {:source :catalog :kind :sampled :collected-at #"^\d{4}-.*Z$"}
+                   (get-in answer [:fields (:id a) :origin])))
+           (is (=? {:value 1000 :origin {:source :catalog :kind :estimate}} (:row-count answer)))))))
+    (testing "a table that ANALYZE has not read: nothing"
+      (do-with-stats-table!
+       false
+       (fn [table fields]
+         (is (= {} (driver/table-statistics :postgres (lib.metadata/database (mt/metadata-provider)) table fields
+                                            {:max-cost :metadata}))))))
+    (testing "only the row count when that is what is wanted"
+      (do-with-stats-table!
+       true
+       (fn [table fields]
+         (let [answer (driver/table-statistics :postgres (lib.metadata/database (mt/metadata-provider)) table fields
+                                               {:max-cost :metadata :want #{:row-count}})]
+           (is (=? {:row-count {:value 1000}} answer))
+           (is (not (contains? answer :fields)))))))
+    (testing "nothing that is not wanted"
+      (do-with-stats-table!
+       true
+       (fn [table fields]
+         (is (= {} (driver/table-statistics :postgres (lib.metadata/database (mt/metadata-provider)) table fields
+                                            {:max-cost :metadata :want #{:values}}))))))))
+
+(deftest fingerprints-use-pg-stats-test
+  (mt/test-driver :postgres
+    (testing "sync takes the distinct count of a column from pg_stats, which reads more rows than the sample"
+      (do-with-connection-and-dropped-tables!
+       ["kb_big"]
+       (fn [conn]
+         (create-analyzed-table! conn "kb_big" "SELECT g FROM generate_series(1, 20000) g")
+         (mt/with-temp [:model/Table table {:db_id (mt/id) :name "kb_big" :schema "public"}
+                        :model/Field k     {:table_id (:id table) :name "k" :base_type :type/Integer
+                                            :database_type "int4"}]
+           (binding [sync.fingerprint/*refingerprint?* true]
+             (sync.fingerprint/fingerprint-table! table))
+           (let [{:keys [fingerprint fingerprint_origin]} (t2/select-one :model/Field :id (:id k))]
+             (testing "premise: the sample reads at most 10,000 rows, so it counts at most 10,000 values"
+               (is (= 10000 table-rows-sample/max-sample-rows)))
+             (is (= 20000 (get-in fingerprint [:global :distinct-count])))
+             (is (= #{"global.distinct-count" "global.nil%"} (set (map :part (:parts fingerprint_origin)))))
+             (is (every? #(= [:catalog :sampled] [(:source %) (:kind %)]) (:parts fingerprint_origin))))))))))
+
+(deftest table-statistics-of-parents-and-stale-tables-test
+  (mt/test-driver :postgres
+    (do-with-connection-and-dropped-tables!
+     ["kb_child" "kb_parent" "kb_part_1" "kb_part_2" "kb_parted" "kb_stale"]
+     (fn [conn]
+       (testing "a partitioned table: the statistics over its partitions"
+         (jdbc/execute! conn ["CREATE TABLE kb_parted (k int) PARTITION BY RANGE (k)"])
+         (jdbc/execute! conn [(str "CREATE TABLE kb_part_1 PARTITION OF kb_parted FOR VALUES FROM (0) TO (500)"
+                                   " WITH (autovacuum_enabled = false)")])
+         (jdbc/execute! conn [(str "CREATE TABLE kb_part_2 PARTITION OF kb_parted FOR VALUES FROM (500) TO (1000)"
+                                   " WITH (autovacuum_enabled = false)")])
+         (insert-and-analyze! conn "kb_parted" "SELECT g % 50 + (g % 2) * 500 FROM generate_series(1, 1000) g")
+         (is (= 50 (distinct-count-of-k (table-statistics-of "kb_parted")))))
+       (testing "a partitioned table whose partitions changed much since its ANALYZE: nothing"
+         (is (=? {:modified 2000}
+                 (change-rows! conn "kb_parted" "INSERT INTO kb_parted SELECT g % 1000 FROM generate_series(1, 2000) g"
+                               2000)))
+         (is (= {} (table-statistics-of "kb_parted"))))
+       (testing "a table with inheritance children: nothing"
+         (jdbc/execute! conn ["CREATE TABLE kb_parent (k int) WITH (autovacuum_enabled = false)"])
+         (jdbc/execute! conn ["CREATE TABLE kb_child () INHERITS (kb_parent) WITH (autovacuum_enabled = false)"])
+         (insert-and-analyze! conn "kb_parent" "SELECT g FROM generate_series(1, 100) g")
+         (is (= {} (table-statistics-of "kb_parent"))))
+       (testing "a table that changed much since its ANALYZE: nothing"
+         (create-analyzed-table! conn "kb_stale" "SELECT g % 5 FROM generate_series(1, 1000) g")
+         (is (=? {:modified 5000}
+                 (change-rows! conn "kb_stale" "INSERT INTO kb_stale SELECT g FROM generate_series(1, 5000) g" 5000)))
+         (is (= {} (table-statistics-of "kb_stale"))))))))
+
+(deftest table-statistics-after-reset-of-change-counters-test
+  (mt/test-driver :postgres
+    (do-with-connection-and-dropped-tables!
+     ["kb_reset"]
+     (fn [conn]
+       (create-analyzed-table! conn "kb_reset" "SELECT g % 5 FROM generate_series(1, 1000) g")
+       (testing "control: a table just analyzed gets its statistics"
+         (is (= 5 (distinct-count-of-k (table-statistics-of "kb_reset")))))
+       (change-rows! conn "kb_reset" "UPDATE kb_reset SET k = k * 1000 + (random() * 999)::int" 1000)
+       (testing "control: with every row changed and the counter showing it, nothing"
+         (is (= {} (table-statistics-of "kb_reset"))))
+       (jdbc/query conn ["SELECT pg_stat_reset_single_table_counters('kb_reset'::regclass)"])
+       (testing "premise: the reset leaves no change counter and no analyze time"
+         (is (=? {:modified 0 :analyzed_at nil}
+                 (wait-for-statistics! conn "kb_reset" #(and (zero? (:modified %)) (nil? (:analyzed_at %)))))))
+       (testing "statistics older than the changes are not used when the change counters were reset"
+         (is (= {} (table-statistics-of "kb_reset"))))))))
+
+(defn- extension-available? [conn extension]
+  (seq (jdbc/query conn ["SELECT 1 FROM pg_available_extensions WHERE name = ?" extension])))
+
+(deftest table-statistics-of-changed-foreign-table-test
+  (mt/test-driver :postgres
+    (let [file "/tmp/kb_foreign.csv"]
+      (sql-jdbc.execute/do-with-connection-with-options
+       :postgres (mt/id) {:write? true}
+       (fn [^Connection connection]
+         (let [conn {:connection connection}]
+           (when (extension-available? conn "file_fdw")
+             (try
+               (jdbc/execute! conn ["CREATE EXTENSION IF NOT EXISTS file_fdw"])
+               (jdbc/execute! conn ["CREATE SERVER kb_files FOREIGN DATA WRAPPER file_fdw"])
+               (jdbc/execute! conn [(format "COPY (SELECT g FROM generate_series(1, 1000) g) TO '%s' (FORMAT csv)"
+                                            file)])
+               (jdbc/execute! conn [(format (str "CREATE FOREIGN TABLE kb_foreign (k int) SERVER kb_files"
+                                                 " OPTIONS (filename '%s', format 'csv')")
+                                            file)])
+               (jdbc/execute! conn ["ANALYZE kb_foreign"])
+               (wait-for-statistics! conn "kb_foreign" #(some? (:analyzed_at %)))
+               (testing "premise: pg_stats holds the statistics of the analyzed rows, all distinct"
+                 (is (= [{:n_distinct -1.0}]
+                        (jdbc/query conn [(str "SELECT n_distinct FROM pg_stats"
+                                               " WHERE tablename = 'kb_foreign' AND attname = 'k'")]))))
+               (jdbc/execute! conn [(format "COPY (SELECT g %% 3 FROM generate_series(1, 1000) g) TO '%s' (FORMAT csv)"
+                                            file)])
+               (testing "premise: the rows differ from the analyzed ones, and the change counter does not show it"
+                 (is (= 3 (:n (first (jdbc/query conn ["SELECT count(DISTINCT k) AS n FROM kb_foreign"])))))
+                 (is (=? {:modified 0} (changes-since-analyze conn "kb_foreign"))))
+               (testing "statistics older than the changes of a foreign table are not used"
+                 (is (= {} (table-statistics-of "kb_foreign"))))
+               (finally
+                 (jdbc/execute! conn ["DROP SERVER IF EXISTS kb_files CASCADE"]))))))))))
+
+(driver/register! ::postgres-child, :parent :postgres)
+
+(deftest table-statistics-only-for-postgres-itself-test
+  (testing "control: Postgres itself supports it"
+    (is (true? (driver/database-supports? :postgres :table-statistics nil))))
+  (testing "a driver derived from Postgres does not"
+    (is (false? (driver/database-supports? ::postgres-child :table-statistics nil))))
+  (when (isa? driver/hierarchy :redshift :postgres)
+    (testing "Redshift does not"
+      (is (false? (driver/database-supports? :redshift :table-statistics nil))))))
+
+(deftest table-statistics-up-to-a-tenth-of-rows-changed-test
+  (mt/test-driver :postgres
+    (do-with-connection-and-dropped-tables!
+     ["kb_tenth"]
+     (fn [conn]
+       (create-analyzed-table! conn "kb_tenth" "SELECT g FROM generate_series(1, 1000) g")
+       (testing "premise: the row count of the ANALYZE"
+         (is (=? {:row-count {:value 1000}} (table-statistics-of "kb_tenth"))))
+       (testing "a tenth of the rows changed: the statistics"
+         (is (=? {:modified 100}
+                 (change-rows! conn "kb_tenth" "UPDATE kb_tenth SET k = -k WHERE k <= 100" 100)))
+         (is (= 1000 (distinct-count-of-k (table-statistics-of "kb_tenth")))))
+       (testing "one row more than a tenth changed: nothing"
+         (is (=? {:modified 101}
+                 (change-rows! conn "kb_tenth" "UPDATE kb_tenth SET k = -k WHERE k = 101" 101)))
+         (is (= {} (table-statistics-of "kb_tenth"))))))))
+
+(deftest table-statistics-of-partitioned-table-at-most-7-days-old-test
+  (mt/test-driver :postgres
+    (do-with-connection-and-dropped-tables!
+     ["kb_old_parted"]
+     (fn [conn]
+       (jdbc/execute! conn ["CREATE TABLE kb_old_parted (k int) PARTITION BY RANGE (k)"])
+       (jdbc/execute! conn ["CREATE TABLE kb_old_parted_1 PARTITION OF kb_old_parted FOR VALUES FROM (0) TO (1000)"])
+       (jdbc/execute! conn ["INSERT INTO kb_old_parted SELECT g % 5 FROM generate_series(1, 1000) g"])
+       (jdbc/execute! conn ["ANALYZE kb_old_parted"])
+       (wait-for-statistics! conn "kb_old_parted" #(some? (:analyzed_at %)))
+       (let [in-days #(t/mock-clock (t/plus (t/instant) (t/days %)) (t/zone-id "UTC"))]
+         (testing "statistics 6 days old are used"
+           (mt/with-clock (in-days 6)
+             (is (= 5 (distinct-count-of-k (table-statistics-of "kb_old_parted"))))))
+         (testing "statistics 8 days old are not"
+           (mt/with-clock (in-days 8)
+             (is (= {} (table-statistics-of "kb_old_parted"))))))))))
+
+(deftest table-statistics-skip-nested-json-fields-test
+  (mt/test-driver :postgres
+    (do-with-connection-and-dropped-tables!
+     ["kb_nested"]
+     (fn [conn]
+       (jdbc/execute! conn [(str "CREATE TABLE kb_nested (k int, \"j → k\" int, j json)"
+                                 " WITH (autovacuum_enabled = false)")])
+       (insert-and-analyze! conn "kb_nested" (str "SELECT g % 5, g % 5, json_build_object('k', g)"
+                                                  " FROM generate_series(1, 1000) g"))
+       (testing "control: the column whose name the nested field has gets its statistics"
+         (is (= 5 (distinct-count-of-k (table-statistics-of "kb_nested" {:name "j → k"})))))
+       (testing "a nested JSON field gets nothing, even when a column has its name"
+         (is (nil? (:fields (table-statistics-of "kb_nested" {:name "j → k" :nfc_path ["j" "k"]})))))))))
+
+(deftest table-statistics-query-time-limit-test
+  (mt/test-driver :postgres
+    (do-with-connection-and-dropped-tables!
+     ["kb_limit"]
+     (fn [conn]
+       (create-analyzed-table! conn "kb_limit" "SELECT g % 5 FROM generate_series(1, 1000) g")
+       (let [options (atom [])
+             orig    (mt/original-fn #'jdbc/query)]
+         (mt/with-dynamic-fn-redefs [jdbc/query (fn [db sql-params & opts]
+                                                  (when (str/includes? (first sql-params) "pg_stats")
+                                                    (swap! options conj (first opts)))
+                                                  (apply orig db sql-params opts))]
+           (is (= 5 (distinct-count-of-k (table-statistics-of "kb_limit")))))
+         (testing "the catalog query has a time limit of 15 s"
+           (is (= [15] (map :timeout @options)))))))))

@@ -540,7 +540,9 @@
 
 (def ^:private skip-internal-features
   #{;; used intenrally during the sync process, does not really need to be hydrated
-    :metadata/table-writable-check})
+    :metadata/table-writable-check
+    ;; only sync checks this, for the driver itself; a client has no use for it
+    :table-statistics})
 
 (defn- feature-set
   "The set of features for which `supported?` returns truthy, minus the ones we never hydrate."

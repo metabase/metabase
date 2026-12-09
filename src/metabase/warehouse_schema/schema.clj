@@ -1,6 +1,7 @@
 (ns metabase.warehouse-schema.schema
   (:require
    [malli.util :as mut]
+   [metabase.driver :as driver]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata.fingerprint :as lib.schema.metadata.fingerprint]
@@ -9,10 +10,7 @@
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
-   [metabase.warehouses.schema])
-  (:import
-   (java.time Instant)
-   (java.time.format DateTimeParseException)))
+   [metabase.warehouses.schema]))
 
 (set! *warn-on-reflection* true)
 
@@ -78,14 +76,9 @@
     [:target                     {:optional true} [:maybe [:ref ::field]]]
     [:table                      {:optional true} [:maybe [:ref ::table]]]]])
 
-(defn- instant-string?
-  "Whether `s` parses as an instant."
-  [s]
-  (try
-    (Instant/parse s)
-    true
-    (catch DateTimeParseException _
-      false)))
+(mr/def ::field.fingerprint-origin.collected-at
+  "An ISO-8601 instant in UTC, as the `:collected-at` of a fingerprint origin and of its `:parts`."
+  [:ref ::driver/table-statistics.collected-at])
 
 (mr/def ::field.fingerprint-origin
   "Where the fingerprint of a Field came from, for the whole fingerprint. `:source` is `:sample` for a fingerprint
@@ -94,6 +87,9 @@
   rows that it read; a method that has neither leaves them out. `:row-count` is the row count estimate of the Table
   when the fingerprint was taken (nil when the Table has none). `:collected-at` is the time the fingerprint was taken,
   as an ISO-8601 instant in UTC.
+
+  When statistics from the database's catalog fill some parts of a fingerprint, `:parts` holds the origin of each of
+  them, as entries with the `:part`, such as `global.distinct-count`, and its `:source`, `:kind` and `:collected-at`.
 
   The map is open, so that later sample methods can add keys. A nil origin means that the origin is unknown, as for a
   fingerprint taken before origins were recorded or copied by a metadata seed. A Metabase version that does not record
@@ -105,9 +101,13 @@
    [:fraction     {:optional true} [:maybe number?]]
    [:runs         {:optional true} [:maybe :int]]
    [:row-count    {:optional true} [:maybe :int]]
-   [:collected-at {:optional true} [:maybe [:and
-                                            [:re #"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$"]
-                                            [:fn instant-string?]]]]])
+   [:collected-at {:optional true} [:maybe [:ref ::field.fingerprint-origin.collected-at]]]
+   [:parts        {:optional true} [:maybe [:sequential [:map
+                                                         [:part :string]
+                                                         [:source :keyword]
+                                                         [:kind {:optional true} [:maybe :keyword]]
+                                                         [:collected-at {:optional true}
+                                                          [:maybe [:ref ::field.fingerprint-origin.collected-at]]]]]]]])
 
 (mr/def ::field.update
   "What an update of a Field takes: its `:id` and the columns of `:metabase_field` to change, each optional."

@@ -5,13 +5,16 @@
    [metabase.analyze.db :as analyze.db]
    [metabase.analyze.fingerprint.fingerprinters :as fingerprinters]
    [metabase.app-db.core :as app-db]
+   [metabase.driver :as driver]
    [metabase.driver.util :as driver.u]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.query-processor :as qp]
    [metabase.sync.analyze.fingerprint :as sync.fingerprint]
+   [metabase.sync.analyze.fingerprint-run :as fingerprint-run]
    [metabase.sync.analyze.test-util :as analyze.tu]
    [metabase.sync.interface :as sync.interface]
+   [metabase.sync.sync :as sync.sync]
    [metabase.test :as mt]
    [metabase.test.data :as data]
    [metabase.util :as u]
@@ -308,7 +311,7 @@
   (testing "if fingerprinting fails, the exception should be caught and included in the stats map"
     (mt/test-drivers (mt/normal-drivers)
       (let [mock-ex (Exception. "expected")]
-        (with-redefs [sync.fingerprint/sample-fingerprints (fn [_ _] (throw mock-ex))
+        (with-redefs [sync.fingerprint/sample-fingerprints (fn [_ _ _] (throw mock-ex))
                       sync.fingerprint/*refingerprint?* true]
           (is (= (assoc (sync.fingerprint/empty-stats-map 0)
                         :throwable mock-ex)
@@ -409,7 +412,7 @@
   (mt/test-drivers (mt/normal-drivers)
     (testing "fingerprinting stops after the first table if we can't connect to the db"
       (let [tables-fingerprinted (atom 0)]
-        (with-redefs [sync.fingerprint/sample-fingerprints (fn [_table _fields]
+        (with-redefs [sync.fingerprint/sample-fingerprints (fn [_database _table _fields]
                                                              (swap! tables-fingerprinted inc)
                                                              (throw (CannotAcquireResourceException. "Unable to acquire resource")))
                       sync.fingerprint/*refingerprint?* true]
@@ -424,7 +427,7 @@
 (defn- stub-sample-fingerprints
   "Fingerprints of `fields` as [[sync.fingerprint/sample-fingerprints]] gives them, each the same, with no warehouse
   query."
-  [_table fields]
+  [_database _table fields]
   {:rows  (mapv #(assoc (sync.fingerprint/incomplete-analysis-kvs) :id (:id %) :fingerprint stub-fingerprint) fields)
    :stats (assoc (sync.fingerprint/empty-stats-map (count fields)) :updated-fingerprints (count fields))})
 
@@ -473,10 +476,11 @@
                      :model/Table    good    {:db_id (u/the-id db) :name "GOOD"}
                      :model/Field    gone-fd {:table_id (u/the-id missing) :base_type :type/Text :fingerprint_version 0}
                      :model/Field    good-fd {:table_id (u/the-id good) :base_type :type/Text :fingerprint_version 0}]
-        (mt/with-dynamic-fn-redefs [sync.fingerprint/sample-fingerprints (fn [table fields]
-                                                                           (if (= (u/the-id table) (u/the-id missing))
-                                                                             (throw (SQLException. "table does not exist"))
-                                                                             (stub-sample-fingerprints table fields)))]
+        (mt/with-dynamic-fn-redefs [sync.fingerprint/sample-fingerprints
+                                    (fn [database table fields]
+                                      (if (= (u/the-id table) (u/the-id missing))
+                                        (throw (SQLException. "table does not exist"))
+                                        (stub-sample-fingerprints database table fields)))]
           (is (= {:no-data-fingerprints 0, :failed-fingerprints 1, :updated-fingerprints 1, :fingerprints-attempted 1}
                  (fingerprint-db! (driver.u/lib-database (u/the-id db)))))
           (is (= stub-fingerprint (t2/select-one-fn :fingerprint :model/Field :id (u/the-id good-fd))))
@@ -524,3 +528,385 @@
           (is (= 7 (:row-count origin))))
         (testing "and the time, in UTC on a clock in another zone"
           (is (= "2026-01-02T03:04:05Z" (:collected-at origin))))))))
+
+(driver/register! ::catalog, :parent :h2)
+
+(defmethod driver/database-supports? [::catalog :table-statistics]
+  [driver _feature _database]
+  (= driver ::catalog))
+
+(def ^:private catalog-calls
+  "The options of the calls of the `::catalog` driver's `table-statistics`."
+  (atom []))
+
+(def ^:private catalog-answer
+  "The function of the fields given to the `::catalog` driver's `table-statistics` that gives its answer, or throws."
+  (atom (constantly {})))
+
+(defmethod driver/table-statistics ::catalog
+  [_driver _database _table fields opts]
+  (swap! catalog-calls conj opts)
+  (@catalog-answer fields))
+
+(driver/register! ::catalog-child, :parent ::catalog)
+
+(defmethod driver/database-supports? [::catalog-child :table-statistics]
+  [driver _feature _database]
+  (= driver ::catalog-child))
+
+;; inherits the method and the `(= driver ::catalog)` declaration, which is false for it
+(driver/register! ::catalog-undeclared-child, :parent ::catalog)
+
+(defn- answer-for
+  "An answer of `table-statistics` that gives `field-answer` for the fields whose name is in `field-names`, and
+  `other-answer`, when given, for the others."
+  [field-names field-answer & [other-answer]]
+  (fn [fields]
+    {:fields (into {}
+                   (keep (fn [{:keys [id name]}]
+                           (when-let [answer (if (contains? field-names name) field-answer other-answer)]
+                             [id answer])))
+                   fields)}))
+
+(def ^:private name-answer
+  {:fingerprint {:global {:distinct-count 9999}}
+   :origin      {:source :catalog :kind :sampled :collected-at "2026-11-23T02:10:00Z"}})
+
+(def ^:private bad-field-answer
+  {:fingerprint {:global {:nil% 2.0}}
+   :origin      {:source :catalog :kind :exact}})
+
+(defn- failing-answer [_fields]
+  (throw (ex-info "no catalog" {})))
+
+(defn- slow-answer [fields]
+  (Thread/sleep 3000)
+  ((answer-for #{"NAME"} name-answer) fields))
+
+(defn- fingerprint-in-one-run!
+  "Fingerprint `venues` and `checkins` of a copy of test-data whose engine is `driver`, `::catalog` by default, in one
+  run, after writing a marker fingerprint, a distinct count of 12345, on `venues.name`. The catalog gives
+  `(answer fields)`. Returns the fingerprint and origin of the Fields of `venues` by name, and `:off?`, whether the
+  catalog is turned off at the end of the run. `prepare!`, when given, is called before the run."
+  [{:keys [driver answer prepare!] :or {driver ::catalog answer (constantly {})}}]
+  (reset! catalog-calls [])
+  (reset! catalog-answer answer)
+  (mt/with-temp-copy-of-db
+    (t2/update! :model/Database :id (mt/id) {:engine driver})
+    (t2/update! :model/Field :id (mt/id :venues :name) {:fingerprint        {:global {:distinct-count 12345}}
+                                                        :fingerprint_origin nil})
+    (when prepare!
+      (prepare!))
+    (fingerprint-run/do-with-run
+     (fn []
+       (binding [sync.fingerprint/*refingerprint?* true]
+         (doseq [table-key [:venues :checkins]]
+           (sync.fingerprint/fingerprint-table! (t2/select-one :model/Table :id (mt/id table-key)))))
+       (assoc (into {}
+                    (map (juxt :name identity))
+                    (t2/select [:model/Field :name :fingerprint :fingerprint_origin] :table_id (mt/id :venues)))
+              :off? (fingerprint-run/off? :catalog (mt/id)))))))
+
+(defn- fingerprint-pass!
+  "Run the database-level fingerprint pass on the current database."
+  []
+  (sync.fingerprint/fingerprint-fields-for-db! (driver.u/lib-database (mt/id)) (constantly nil)))
+
+(deftest catalog-statistics-fill-fingerprint-parts-test
+  (mt/test-driver :h2
+    (testing "a part of a fingerprint that the catalog knows comes from the catalog, the rest from the sample"
+      (let [{{:keys [fingerprint fingerprint_origin]} "NAME"} (fingerprint-in-one-run!
+                                                               {:answer (answer-for #{"NAME"} name-answer)})]
+        (is (= 9999 (get-in fingerprint [:global :distinct-count])))
+        (is (some? (get-in fingerprint [:global :nil%])))
+        (is (some? (get-in fingerprint [:type :type/Text])))
+        (testing "with the origin of each part from the catalog"
+          (is (=? {:source :sample
+                   :parts  [{:part "global.distinct-count" :source :catalog :kind :sampled
+                             :collected-at "2026-11-23T02:10:00Z"}]}
+                  fingerprint_origin)))
+        (testing "asked at the cost of catalog reads only, for the fingerprint"
+          (is (= [{:max-cost :metadata :want #{:fingerprint}}] (distinct @catalog-calls))))))
+    (testing "a driver without the feature: the fingerprint is the sample's"
+      (let [{{:keys [fingerprint fingerprint_origin]} "NAME"} (fingerprint-in-one-run! {:driver :h2})]
+        (is (= 100 (get-in fingerprint [:global :distinct-count])))
+        (is (nil? (:parts fingerprint_origin)))))
+    (testing "a field answer of a wrong shape is dropped, and the others are used"
+      (let [{{:keys [fingerprint]} "NAME"} (fingerprint-in-one-run!
+                                            {:answer (answer-for #{"NAME"} name-answer bad-field-answer)})]
+        (is (= 9999 (get-in fingerprint [:global :distinct-count])))))
+    (testing "a field answer without an origin is dropped, and the field gets the sample's fingerprint"
+      (let [{{:keys [fingerprint fingerprint_origin]} "NAME"} (fingerprint-in-one-run!
+                                                               {:answer (answer-for #{"NAME"}
+                                                                                    (dissoc name-answer :origin))})]
+        (is (= 100 (get-in fingerprint [:global :distinct-count])))
+        (is (nil? (:parts fingerprint_origin)))))))
+
+(deftest catalog-statistics-are-a-catalog-read-test
+  (mt/test-driver :h2
+    (testing "the catalog statistics call is counted with the other catalog reads"
+      (mt/with-prometheus-system! [_ system]
+        (fingerprint-in-one-run! {:answer (answer-for #{"NAME"} name-answer)})
+        (is (= 2.0 (mt/metric-value system :metabase-sync/catalog-reads
+                                    {:driver "catalog" :read "table-statistics"})))))))
+
+(deftest catalog-statistics-read-the-database-once-per-pass-test
+  (mt/test-driver :h2
+    (testing "the database-level pass gives the catalog call its Database, and does not read it again for each table"
+      (reset! catalog-answer (answer-for #{"NAME"} name-answer))
+      (mt/with-temp-copy-of-db
+        (t2/update! :model/Database :id (mt/id) {:engine ::catalog})
+        (t2/update! :model/Field {:table_id [:in [(mt/id :venues) (mt/id :checkins)]]}
+                    {:fingerprint nil :fingerprint_version 0 :last_analyzed nil})
+        (let [reads    (atom 0)
+              database (driver.u/lib-database (mt/id))
+              orig     (mt/original-fn #'driver.u/lib-database)]
+          (mt/with-dynamic-fn-redefs [driver.u/lib-database (fn [& args] (swap! reads inc) (apply orig args))]
+            (sync.fingerprint/fingerprint-fields-for-db! database (constantly nil)))
+          (is (= 9999 (get-in (t2/select-one-fn :fingerprint :model/Field :id (mt/id :venues :name))
+                              [:global :distinct-count])))
+          (is (zero? @reads)))))))
+
+(def ^:private sample-fingerprint
+  {:global {:distinct-count 40 :nil% 0.1}
+   :type   {:type/Number {:min 5.0 :max 10.0 :avg 7.0}}})
+
+(defn- merge-catalog
+  [catalog-fingerprint kind]
+  (#'sync.fingerprint/with-catalog-parts sample-fingerprint {:source :sample}
+                                         {:fingerprint catalog-fingerprint
+                                          :origin      {:source :catalog :kind kind}}))
+
+(deftest ^:parallel with-catalog-parts-test
+  (testing "the catalog's distinct count and nil fraction describe the whole table, so they replace the sample's"
+    (let [[fingerprint origin] (merge-catalog {:global {:distinct-count 51 :nil% 0.2}} :sampled)]
+      (is (= {:distinct-count 51 :nil% 0.2} (:global fingerprint)))
+      (is (= #{"global.distinct-count" "global.nil%"} (set (map :part (:parts origin)))))))
+  (testing "a distinct count that is not exact is at least the sample's"
+    (is (= 40 (get-in (first (merge-catalog {:global {:distinct-count 5}} :sampled)) [:global :distinct-count])))
+    (is (= 5 (get-in (first (merge-catalog {:global {:distinct-count 5}} :exact)) [:global :distinct-count]))))
+  (doseq [kind [:sampled :exact]]
+    (testing (str "a part other than the distinct count and the nil fraction, from a " kind " catalog, is not used")
+      (is (= [sample-fingerprint {:source :sample}]
+             (merge-catalog {:type {:type/Number {:min 1.0 :max 8.0 :avg 3.0}}} kind)))
+      (is (= ["global.distinct-count"]
+             (map :part (:parts (second (merge-catalog {:global {:distinct-count 51}
+                                                        :type   {:type/Number {:min 1.0}}}
+                                                       kind))))))))
+  (testing "a nil in the answer is no value"
+    (is (= sample-fingerprint (first (merge-catalog {:global {:nil% nil}} :exact)))))
+  (testing "a catalog origin that the stored origin's schema does not accept gives the sample's, since the stored
+           origin would read back as nil"
+    (doseq [collected-at ["2026-01-01T00:00Z" "2026-13-01T00:00:00Z"]]
+      (is (= [sample-fingerprint {:source :sample}]
+             (#'sync.fingerprint/with-catalog-parts sample-fingerprint {:source :sample}
+                                                    {:fingerprint {:global {:distinct-count 51}}
+                                                     :origin      {:source :catalog :kind :exact
+                                                                   :collected-at collected-at}})))))
+  (testing "a field the sample has no rows for is not changed"
+    (let [no-data {:global {:distinct-count 0 :nil% nil}}]
+      (is (= [no-data {:source :sample}]
+             (#'sync.fingerprint/with-catalog-parts no-data {:source :sample}
+                                                    {:fingerprint {:global {:distinct-count 51}}
+                                                     :origin      {:source :catalog :kind :exact}}))))))
+
+(deftest ^:parallel with-catalog-parts-keeps-a-nil-fraction-that-the-sample-contradicts-test
+  (testing "control: a nil fraction between 0 and 1 replaces the sample's"
+    (is (= 0.3 (get-in (first (merge-catalog {:global {:nil% 0.3}} :sampled)) [:global :nil%]))))
+  (testing "a sampled nil fraction of 0, where the sample saw NULLs, keeps the sample's"
+    (is (= [sample-fingerprint {:source :sample}] (merge-catalog {:global {:nil% 0.0}} :sampled))))
+  (testing "a sampled nil fraction of 1, where the sample saw values, keeps the sample's"
+    (is (= [sample-fingerprint {:source :sample}] (merge-catalog {:global {:nil% 1.0}} :estimate))))
+  (testing "an exact nil fraction replaces the sample's"
+    (is (= 0.0 (get-in (first (merge-catalog {:global {:nil% 0.0}} :exact)) [:global :nil%])))))
+
+(deftest ^:parallel with-catalog-parts-does-not-use-a-distinct-count-of-0-test
+  (testing "control: a positive count is used, and recorded as a catalog part"
+    (is (= ["global.distinct-count"]
+           (map :part (:parts (second (merge-catalog {:global {:distinct-count 50}} :sampled)))))))
+  (doseq [kind [:sampled :exact]]
+    (testing (str "a count of 0 from a " kind " catalog changes neither the fingerprint nor the origin")
+      (is (= [sample-fingerprint {:source :sample}] (merge-catalog {:global {:distinct-count 0}} kind))))))
+
+(deftest ^:parallel with-catalog-parts-checks-the-merged-fingerprint-test
+  (testing "a merged fingerprint whose nil fraction is not a fraction gives the sample's"
+    (is (= [sample-fingerprint {:source :sample}] (merge-catalog {:global {:nil% 2.0}} :exact)))))
+
+(deftest catalog-that-fails-is-asked-once-in-a-run-test
+  (mt/test-driver :h2
+    (testing "a catalog that fails is not asked again for its database in the same run"
+      (is (:off? (fingerprint-in-one-run! {:answer failing-answer})))
+      (is (= 1 (count @catalog-calls))))))
+
+(deftest catalog-that-takes-too-long-is-asked-once-in-a-run-test
+  (mt/test-driver :h2
+    (testing "a catalog that takes longer than the time limit is not asked again for its database in the same run"
+      (mt/with-temporary-setting-values [fingerprint-driver-timeout-seconds 1]
+        (is (:off? (fingerprint-in-one-run! {:answer slow-answer}))))
+      (is (= 1 (count @catalog-calls))))))
+
+(deftest catalog-that-fails-or-is-slow-still-gives-a-new-sample-fingerprint-test
+  (mt/test-driver :h2
+    (mt/with-temporary-setting-values [fingerprint-driver-timeout-seconds 1]
+      (doseq [[description answer] [["failing" failing-answer] ["slow" slow-answer]]]
+        (testing (str "a " description " catalog: the marker fingerprint is replaced by the sample's, with the sample's
+                      origin")
+          (let [{:keys [fingerprint fingerprint_origin]} (get (fingerprint-in-one-run! {:answer answer}) "NAME")]
+            (is (= 100 (get-in fingerprint [:global :distinct-count])))
+            (is (=? {:source :sample} fingerprint_origin))
+            (is (nil? (:parts fingerprint_origin)))))))))
+
+(deftest catalog-answer-of-a-wrong-shape-as-a-whole-turns-the-catalog-off-test
+  (mt/test-driver :h2
+    (doseq [answer [[:not-a-map] {:fields [:not-a-map]}]]
+      (testing (str "an answer of " (pr-str answer) " gives the sample's fingerprint, and the catalog is not asked again
+                    in the run")
+        (let [{:strs [NAME] :keys [off?]} (fingerprint-in-one-run! {:answer (constantly answer)})]
+          (is (= 100 (get-in NAME [:fingerprint :global :distinct-count])))
+          (is (nil? (get-in NAME [:fingerprint_origin :parts])))
+          (is (true? off?))
+          (is (= 1 (count @catalog-calls))))))))
+
+(deftest catalog-answer-checks-only-the-fields-test
+  (mt/test-driver :h2
+    (testing "a row count of a wrong shape, which sync does not ask for, neither drops the fields nor turns the catalog
+             off"
+      (mt/with-log-messages-for-level [messages [metabase.sync.analyze.fingerprint :warn]]
+        (let [{:strs [NAME] :keys [off?]} (fingerprint-in-one-run!
+                                           {:answer #(assoc ((answer-for #{"NAME"} name-answer) %) :row-count -1)})]
+          (is (= 9999 (get-in NAME [:fingerprint :global :distinct-count])))
+          (is (false? off?))
+          (is (empty? (messages))))))
+    (testing "an answer of a row count alone, with no fields, gives the sample's fingerprint and leaves the catalog on"
+      (let [{:strs [NAME] :keys [off?]} (fingerprint-in-one-run! {:answer (constantly {:row-count -1})})]
+        (is (= 100 (get-in NAME [:fingerprint :global :distinct-count])))
+        (is (false? off?))))))
+
+(deftest catalog-error-leaves-fields-for-the-next-pass-test
+  (mt/test-driver :h2
+    (doseq [[description throwable] [["an Error" (AssertionError. "a bug in the driver")]
+                                     ["an interrupt" (InterruptedException. "interrupted")]]]
+      (testing (str description " in the catalog call leaves the table's Fields for the next pass to fingerprint")
+        (mt/with-temp-copy-of-db
+          (t2/update! :model/Database :id (mt/id) {:engine ::catalog})
+          (t2/update! :model/Field {:table_id (mt/id :venues)}
+                      {:fingerprint nil :fingerprint_version 0 :last_analyzed nil})
+          (reset! catalog-answer (fn [_fields] (throw throwable)))
+          (fingerprint-pass!)
+          (reset! catalog-answer (answer-for #{"NAME"} name-answer))
+          (fingerprint-pass!)
+          (is (= 9999 (get-in (t2/select-one-fn :fingerprint :model/Field :id (mt/id :venues :name))
+                              [:global :distinct-count]))))))
+    (testing "a transient failure in the catalog call keeps the sample's fingerprint"
+      (mt/with-temp-copy-of-db
+        (t2/update! :model/Database :id (mt/id) {:engine ::catalog})
+        (t2/update! :model/Field {:table_id (mt/id :venues)}
+                    {:fingerprint nil :fingerprint_version 0 :last_analyzed nil})
+        (reset! catalog-answer (fn [_fields] (throw (ConnectException. "no route to the warehouse"))))
+        (fingerprint-pass!)
+        (is (= 100 (get-in (t2/select-one-fn :fingerprint :model/Field :id (mt/id :venues :name))
+                           [:global :distinct-count])))))))
+
+(deftest catalog-collected-at-the-stored-origin-refuses-is-logged-test
+  (mt/test-driver :h2
+    (let [collected-at-warnings (fn [messages]
+                                  (filter #(re-find #"collected-at" (:message %)) messages))]
+      (testing "control: a :collected-at with seconds is merged"
+        (mt/with-log-messages-for-level [messages [metabase.sync.analyze.fingerprint :warn]]
+          (is (= 9999 (get-in (fingerprint-in-one-run! {:answer (answer-for #{"NAME"} name-answer)})
+                              ["NAME" :fingerprint :global :distinct-count])))
+          (is (empty? (collected-at-warnings (messages))))))
+      (testing "a :collected-at at a whole minute, which the stored origin does not accept, is refused with a warning
+               at the driver's answer, and the field keeps the sample's fingerprint"
+        (mt/with-log-messages-for-level [messages [metabase.sync.analyze.fingerprint :warn]]
+          (is (= 100 (get-in (fingerprint-in-one-run!
+                              {:answer (answer-for #{"NAME"} (assoc-in name-answer [:origin :collected-at]
+                                                                       "2026-11-23T02:10Z"))})
+                             ["NAME" :fingerprint :global :distinct-count])))
+          (is (=? [{:level :warn}] (collected-at-warnings (messages)))))))))
+
+(deftest catalog-answer-with-a-key-the-schema-does-not-name-is-not-used-test
+  (mt/test-driver :h2
+    (testing "control: the field's answer is used"
+      (is (= ["global.distinct-count"]
+             (map :part (get-in (fingerprint-in-one-run! {:answer (answer-for #{"NAME"} name-answer)})
+                                ["NAME" :fingerprint_origin :parts])))))
+    (testing "an answer whose origin has a key that the closed schema does not name is not used"
+      (let [answer (assoc-in name-answer [:origin :debug] {:values ["a value of the column"]})
+            field  (get (fingerprint-in-one-run! {:answer (answer-for #{"NAME"} answer)}) "NAME")]
+        (is (= 100 (get-in field [:fingerprint :global :distinct-count])))
+        (is (nil? (get-in field [:fingerprint_origin :parts])))))))
+
+(deftest catalog-answer-with-another-fingerprint-part-is-not-used-test
+  (mt/test-driver :h2
+    (testing "an answer with a fingerprint part other than the distinct count and the nil fraction, even an exact one,
+             is not used"
+      (let [answer (-> name-answer
+                       (assoc-in [:fingerprint :type :type/Text :average-length] 3.0)
+                       (assoc-in [:origin :kind] :exact))
+            field  (get (fingerprint-in-one-run! {:answer (answer-for #{"NAME"} answer)}) "NAME")]
+        (is (= 100 (get-in field [:fingerprint :global :distinct-count])))
+        (is (not= 3.0 (get-in field [:fingerprint :type :type/Text :average-length])))
+        (is (nil? (get-in field [:fingerprint_origin :parts])))))))
+
+(deftest catalog-does-not-give-a-primary-key-a-fingerprint-test
+  (mt/test-driver :h2
+    (let [fields (fingerprint-in-one-run!
+                  {:answer   (answer-for #{"ID" "NAME"} {:fingerprint {:global {:distinct-count 9999 :nil% 0.0}}
+                                                         :origin      (:origin name-answer)})
+                   ;; a column `ID` on its first analysis, which the fingerprinter takes for a PK
+                   :prepare! #(t2/update! :model/Field :id (mt/id :venues :id)
+                                          {:semantic_type nil :last_analyzed nil :fingerprint nil
+                                           :fingerprint_origin nil})})]
+      (testing "control: a field with a fingerprint from rows gets the catalog's distinct count"
+        (is (= 9999 (get-in fields ["NAME" :fingerprint :global :distinct-count]))))
+      (testing "premise: the primary key was fingerprinted"
+        (is (=? {:source :sample} (get-in fields ["ID" :fingerprint_origin]))))
+      (testing "a primary key, whose fingerprint is nil by design, keeps no fingerprint and no catalog parts"
+        (is (nil? (get-in fields ["ID" :fingerprint])))
+        (is (nil? (get-in fields ["ID" :fingerprint_origin :parts])))))))
+
+(defn- failing-calls-in
+  "How many times `thunk`, run on a copy of test-data whose engine is `::catalog` with a catalog that fails, asks the
+  catalog."
+  [thunk]
+  (reset! catalog-calls [])
+  (reset! catalog-answer failing-answer)
+  (mt/with-temp-copy-of-db
+    (t2/update! :model/Database :id (mt/id) {:engine ::catalog})
+    (thunk))
+  (count @catalog-calls))
+
+(deftest fingerprint-passes-are-one-run-test
+  (mt/test-driver :h2
+    (testing "the database-level fingerprint pass asks a failing catalog once, over all the tables of the database"
+      (is (= 1 (failing-calls-in #(binding [sync.fingerprint/*refingerprint?* true]
+                                    (fingerprint-pass!))))))
+    (testing "the refingerprint pass asks a failing catalog once, over all the tables of the database"
+      (is (= 1 (failing-calls-in #(sync.fingerprint/refingerprint-fields-for-db! (driver.u/lib-database (mt/id))
+                                                                                 (constantly nil))))))
+    (testing "the re-sync of tables that become visible asks a failing catalog once, over the tables"
+      (is (= 1 (failing-calls-in
+                (fn []
+                  (let [tables (t2/select :model/Table :id [:in [(mt/id :venues) (mt/id :checkins)]])]
+                    (t2/update! :model/Field {:table_id [:in (map :id tables)]}
+                                {:fingerprint nil :fingerprint_version 0 :last_analyzed nil})
+                    (.get ^java.util.concurrent.Future (sync.sync/sync-tables-in-background! tables))))))))))
+
+(deftest catalog-is-asked-only-of-a-driver-that-declares-the-feature-test
+  (mt/test-driver :h2
+    (testing "control: the driver that declares the feature is asked"
+      (is (= 9999 (get-in (fingerprint-in-one-run! {:answer (answer-for #{"NAME"} name-answer)})
+                          ["NAME" :fingerprint :global :distinct-count]))))
+    (testing "a child driver that declares the feature is asked, with the method it inherits"
+      (is (= 9999 (get-in (fingerprint-in-one-run! {:driver ::catalog-child
+                                                    :answer (answer-for #{"NAME"} name-answer)})
+                          ["NAME" :fingerprint :global :distinct-count]))))
+    (testing "a child driver that does not declare the feature is not asked"
+      (let [{:keys [fingerprint fingerprint_origin]} (get (fingerprint-in-one-run!
+                                                           {:driver ::catalog-undeclared-child
+                                                            :answer (answer-for #{"NAME"} name-answer)})
+                                                          "NAME")]
+        (is (= 100 (get-in fingerprint [:global :distinct-count])))
+        (is (nil? (:parts fingerprint_origin)))
+        (is (empty? @catalog-calls))))))
