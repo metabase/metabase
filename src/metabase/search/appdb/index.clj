@@ -410,51 +410,61 @@
     (catch Exception e
       (log/warnf "Failed to analyze index table %s: %s" table-name (ex-message e)))))
 
+(defn- activate-pending-table!
+  [{:keys [coordinate table] :as rebuild}]
+  (when (and rebuild (mdb/in-transaction?) (not *mocking-tables*))
+    (throw (ex-info "Cannot activate a staged search rebuild inside a caller transaction" {:rebuild rebuild})))
+  (let [{:keys [lang-code version]} coordinate
+        expected-table            table]
+    ;; Check before syncing tracking state for the old locale.
+    (search.lease/assert-coordinate-current!)
+    (when (and rebuild (not= [version lang-code] [(index-version) (i18n/site-locale-string)]))
+      (throw (ex-info "Rebuild coordinate changed before activation" {:rebuild rebuild})))
+    (mc/with-slot-lock indexes-component
+      (when (and expected-table
+                 (not= expected-table (:pending (if *mocking-tables* @indexes-component (sync-tracking-atoms!)))))
+        (throw (ex-info "Pending index was replaced before it could be activated"
+                        {:type ::pending-replaced, :pending expected-table})))
+      (if *mocking-tables*
+        ;; The atoms are the only source of truth, we must not update the metadata.
+        (boolean
+         (when-let [pending (:pending @indexes-component)]
+           (analyze-table! pending)
+           (search.lease/assert-current!)
+           (track-tables! {:active pending, :pending nil}) true))
+        ;; Ensure the metadata is updated and pruned.
+        (let [pending (or expected-table (:pending (sync-tracking-atoms!)))
+              pending (when (and pending (specialization/table-complete? pending)) pending)]
+          (log/infof "Activating pending index %s" pending)
+          (when pending
+            (analyze-table! pending)
+            (let [active (search.lease/do-with-ddl-connection
+                          #(some-> (search-index-metadata/activate-named-pending!
+                                    % :appdb (index-version) pending)
+                                   keyword))]
+              (when-not (= active pending)
+                ;; Another process replaced or retired our pending metadata between the sync and the fenced
+                ;; transaction; the table we built is left for orphan cleanup.
+                (sync-tracking-atoms!)
+                (throw (ex-info "Pending index was replaced before it could be activated"
+                                {:active active, :pending pending})))
+              (track-tables! {:active active, :pending nil})
+              (log/infof "Activated pending index %s" active)))
+          ;; Did *we* do a rotation?
+          (boolean pending))))))
+
 (mu/defn activate-table! :- :boolean
   "Make the pending index active if it exists. Returns true if it did so.
   Callers sweep retired tables after releasing the tracking lock."
   ([] (activate-table! nil))
-  ([{:keys [coordinate table] :as rebuild} :- [:maybe ::search.schema/rebuild-context]]
-   (when (and rebuild (mdb/in-transaction?) (not *mocking-tables*))
-     (throw (ex-info "Cannot activate a staged search rebuild inside a caller transaction" {:rebuild rebuild})))
-   (let [{:keys [lang-code version]} coordinate
-         expected-table            table]
-     (when (and rebuild (not= [version lang-code] [(index-version) (i18n/site-locale-string)]))
-       (throw (ex-info "Rebuild coordinate changed before activation" {:rebuild rebuild})))
-     ;; Check before sync-tracking-atoms! can replace this process's current-locale tracking with the old coordinate.
-     (search.lease/assert-coordinate-current!)
-     (mc/with-slot-lock indexes-component
-       (when (and expected-table
-                  (not= expected-table (:pending (if *mocking-tables* @indexes-component (sync-tracking-atoms!)))))
-         (throw (ex-info "Pending index was replaced before it could be activated"
-                         {:pending expected-table})))
-       (if *mocking-tables*
-         ;; The atoms are the only source of truth, we must not update the metadata.
-         (boolean
-          (when-let [pending (:pending @indexes-component)]
-            (analyze-table! pending)
-            (search.lease/assert-current!)
-            (track-tables! {:active pending, :pending nil}) true))
-         ;; Ensure the metadata is updated and pruned.
-         (let [pending (or expected-table (:pending (sync-tracking-atoms!)))
-               pending (when (and pending (specialization/table-complete? pending)) pending)]
-           (log/infof "Activating pending index %s" pending)
-           (when pending
-             (analyze-table! pending)
-             (let [active (search.lease/do-with-ddl-connection
-                           #(some-> (search-index-metadata/activate-named-pending!
-                                     % :appdb (index-version) pending)
-                                    keyword))]
-               (when-not (= active pending)
-                 ;; Another process replaced or retired our pending metadata between the sync and the fenced
-                 ;; transaction; the table we built is left for orphan cleanup.
-                 (sync-tracking-atoms!)
-                 (throw (ex-info "Pending index was replaced before it could be activated"
-                                 {:active active, :pending pending})))
-               (track-tables! {:active active, :pending nil})
-               (log/infof "Activated pending index %s" active)))
-           ;; Did *we* do a rotation?
-           (boolean pending)))))))
+  ([rebuild :- [:maybe ::search.schema/rebuild-context]]
+   (try
+     (activate-pending-table! rebuild)
+     (catch clojure.lang.ExceptionInfo e
+       (when (= ::pending-replaced (:type (ex-data e)))
+         ;; The tracking lock has been released. Check ownership before reporting a missing pending table.
+         (search.lease/assert-current!))
+       (throw e)))))
 
 (defn- strip-junk-chars
   "Replace control characters (\\p{Cc}: C0 controls including \\t \\n \\r, DEL, C1 controls) and surrogate
