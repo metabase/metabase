@@ -2,12 +2,13 @@
   "Runs a request in a remote sync worktree: in the default worktree without a user, so that a health check or a public
   link reads no worktree row, across every worktree while none but the default one exists, else in the worktree its
   `X-Metabase-Worktree-Id` header names, which only superusers can send, else in the one a superuser checked out, else
-  in the default worktree."
+  in the default worktree. A request reads the workspace of its worktree at most once."
   (:require
    [metabase.api.common :as api]
    [metabase.app-db.core :as mdb]
    [metabase.remote-sync.core :as remote-sync]
-   [metabase.util.i18n :refer [tru]]))
+   [metabase.util.i18n :refer [tru]]
+   [metabase.workspaces.core :as workspaces]))
 
 (set! *warn-on-reflection* true)
 
@@ -54,4 +55,5 @@
         (= :all worktree-id) (mdb/with-all-worktrees-scope
                                (handler request respond raise))
         :else                 (mdb/with-worktree-scope worktree-id
-                                (handler request respond raise))))))
+                                (workspaces/with-workspace-cache
+                                  (handler request respond raise)))))))

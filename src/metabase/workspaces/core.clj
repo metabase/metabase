@@ -41,6 +41,25 @@
    [metabase.app-db.core :as mdb]
    [metabase.premium-features.core :refer [defenterprise]]))
 
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
+(def ^:dynamic *workspace-cache*
+  "An atom bound by [[with-workspace-cache]] that keeps the workspace of each remote sync worktree that `body` read, or
+  nil to read it from the app DB at each lookup. A binding per request, not a cache per process, so that a write on
+  another node is seen at the next request."
+  nil)
+
+(defmacro with-workspace-cache
+  "Run `body` with each remote sync worktree's workspace read at most once, unless a write in `body` changes it.
+  Nesting reuses the enclosing cache."
+  [& body]
+  `(binding [*workspace-cache* (or *workspace-cache* (atom {:generation 0, :by-worktree {}}))]
+     ~@body))
+
+(defn workspace-cache
+  "The atom of the enclosing [[with-workspace-cache]], or nil."
+  []
+  *workspace-cache*)
+
 (defenterprise workspace-mode?
   "True if the remote sync worktree this thread works in is in workspace mode: the EE `workspaces-enabled` setting
    is on, or the worktree has a workspace of its own for any Database.
@@ -64,7 +83,7 @@
 
 (defenterprise worktrees-deleted!
   "Forget what this process keeps for the remote sync worktrees with `worktree-ids`, whose delete committed: the
-  connection details of their workspaces, and the connection pools opened with them. The OSS fallback does nothing."
+  workspaces that the enclosing [[with-workspace-cache]] read, and the connection pools opened with them. The OSS fallback does nothing."
   metabase-enterprise.workspaces.core
   [_worktree-ids]
   nil)

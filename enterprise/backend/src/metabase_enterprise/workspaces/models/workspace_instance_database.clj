@@ -4,18 +4,17 @@
   the worktree a workspace of its own for that Database. The default worktree has no rows: its workspace is the
   instance's (`workspaces-enabled` and each Database's `database-workspace-schema`).
 
-  Every connection that a worktree opens asks for its row, so this process keeps the rows of each worktree that it
-  read, for at most [[max-age-ns]]. A write on this node drops them; a write on another node is seen once they
-  expire."
+  Every connection that a worktree opens asks for its row, so inside `metabase.workspaces.core/with-workspace-cache`,
+  which each API request binds, the rows of a worktree are read once. A write in that scope drops what it read; a
+  write elsewhere is seen at the next scope."
   (:require
    [metabase-enterprise.workspaces.db :as ws.db]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as app-db]
-   [metabase.global-system.mutable-component :as mc]
-   [metabase.global-system.system :as system]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
    [metabase.util.malli :as mu]
+   [metabase.workspaces.core :as workspaces]
    [methodical.core :as methodical]
    [toucan2.core :as t2]))
 
@@ -35,20 +34,12 @@
 
 ;;; ----------------------------------------------------- Reads ------------------------------------------------------
 
-(def ^:private max-age-ns
-  "How long this process uses the rows of a worktree that it read. Bounds how long it misses a write on another node."
-  (* 60 1000 1000 1000))
-
-(def ^:private cache-component
-  "The rows of each worktree as this process last read them: `{:generation n, :by-worktree {worktree-id {:value
-  {database-id row}, :read-at nanos}}}`. `:generation` counts drops, so a read that raced a write never stores what
-  it read."
-  (system/mutable-component-handle ::cache (constantly {:generation 0, :by-worktree {}})))
-
 (defn drop-cache!
-  "Drop every worktree's rows from this process's cache."
+  "Drop every worktree's rows from the enclosing `metabase.workspaces.core/with-workspace-cache`, if any."
   []
-  (mc/swap! cache-component (fn [{:keys [generation]}] {:generation (inc generation), :by-worktree {}})))
+  (some-> (workspaces/workspace-cache)
+          (swap! (fn [{:keys [generation]}] {:generation (inc generation), :by-worktree {}})))
+  nil)
 
 (defn- read-rows
   "The rows of the worktree this thread works in, by Database id."
@@ -61,25 +52,20 @@
   :output_schema}}`: empty in the default worktree and in every worktree at once. Inside an app-DB transaction it
   reads the rows and leaves the cache alone, since that transaction may roll back what it wrote."
   []
-  (if-not (app-db/non-default-worktree?)
-    {}
-    (let [worktree-id                      (app-db/worktree-id)
-          {:keys [generation by-worktree]} @cache-component
-          {:keys [value read-at]}          (get by-worktree worktree-id)]
-      (cond
-        (app-db/in-transaction?)
-        (read-rows)
-
-        (and read-at (< (- (System/nanoTime) (long read-at)) (long max-age-ns)))
-        value
-
-        :else
-        (let [now  (System/nanoTime)
-              rows (read-rows)]
-          (mc/swap! cache-component #(cond-> %
-                                       (= generation (:generation %))
-                                       (assoc-in [:by-worktree worktree-id] {:value rows, :read-at now})))
-          rows)))))
+  (let [cache (workspaces/workspace-cache)]
+    (cond
+      (not (app-db/non-default-worktree?))   {}
+      (or (nil? cache) (app-db/in-transaction?)) (read-rows)
+      :else
+      (let [worktree-id                      (app-db/worktree-id)
+            {:keys [generation by-worktree]} @cache]
+        (if-let [[_ rows] (find by-worktree worktree-id)]
+          rows
+          (let [rows (read-rows)]
+            (swap! cache #(cond-> %
+                            (= generation (:generation %))
+                            (assoc-in [:by-worktree worktree-id] rows)))
+            rows))))))
 
 ;;; ---------------------------------------------------- Writes ------------------------------------------------------
 

@@ -344,22 +344,23 @@
     (let [{worktree-id :id} (remote-sync-worktree/create-remote-sync-worktree! {:branch "ws-delete-test"})]
       (try
         (own-workspace! worktree-id "ws_tree" (guest-details))
-        (testing "outside a transaction, so that this process keeps the worktree's details"
+        (testing "outside a transaction, so that a cache scope keeps the worktree's details"
           (is (not (mdb/in-transaction?))))
-        (let [worktree-pool (mdb/with-worktree-scope worktree-id
-                              (is (= {:schema "ws_tree"} (ws/db-workspace-namespace-of-worktree (mt/id))))
-                              (pool))]
-          (remote-sync-worktree/delete-remote-sync-worktrees! [worktree-id])
-          (is (zero? (mdb/with-all-worktrees-scope (t2/count :model/WorkspaceInstanceDatabase))))
-          (testing "this process forgets the deleted worktree's details at once, and closes its pools"
-            (is (nil? (mdb/with-worktree-scope worktree-id (ws/db-workspace-namespace-of-worktree (mt/id)))))
-            (is (closed? worktree-pool))))
+        (workspaces/with-workspace-cache
+          (let [worktree-pool (mdb/with-worktree-scope worktree-id
+                                (is (= {:schema "ws_tree"} (ws/db-workspace-namespace-of-worktree (mt/id))))
+                                (pool))]
+            (remote-sync-worktree/delete-remote-sync-worktrees! [worktree-id])
+            (is (zero? (mdb/with-all-worktrees-scope (t2/count :model/WorkspaceInstanceDatabase))))
+            (testing "the cache scope forgets the deleted worktree's details at once, and its pools close"
+              (is (nil? (mdb/with-worktree-scope worktree-id (ws/db-workspace-namespace-of-worktree (mt/id)))))
+              (is (closed? worktree-pool)))))
         (finally
           (when (t2/exists? :model/RemoteSyncWorktree :id worktree-id)
             (remote-sync-worktree/delete-remote-sync-worktrees! [worktree-id])))))))
 
 (defn- do-with-committed-worktrees!
-  "Call `f` with the ids of two worktrees made outside a transaction, so that this process keeps their workspaces'
+  "Call `f` with the ids of two worktrees made outside a transaction, so that a cache scope keeps their workspaces'
   details, as it does outside the tests."
   [f]
   (mt/with-additional-premium-features #{:remote-sync}
@@ -379,31 +380,52 @@
     (t2/with-call-count [call-count]
       [(get-in (ws/instance-workspace) [:databases (mt/id)]) (call-count)])))
 
-(deftest this-process-keeps-each-worktrees-details-test
+(deftest a-request-reads-each-worktrees-details-once-test
   (do-with-committed-worktrees!
    (fn [tree-a tree-b]
      (own-workspace! tree-a "ws_a" (guest-details))
      (own-workspace! tree-b "ws_b" (guest-details))
-     (testing "each worktree reads its own details once, and then from this process"
+     (testing "outside a request each lookup reads the details"
        (is (=? ["ws_a" pos-int?] (schema-and-reads tree-a)))
-       (is (= ["ws_a" 0] (schema-and-reads tree-a)))
-       (is (=? ["ws_b" pos-int?] (schema-and-reads tree-b)))
-       (is (= ["ws_b" 0] (schema-and-reads tree-b))))
-     (testing "a write of a worktree's details drops what this process keeps"
-       (own-workspace! tree-a "ws_a_2" (guest-details))
-       (is (=? ["ws_a_2" pos-int?] (schema-and-reads tree-a))))
-     (testing "a read that a write overtook keeps nothing"
-       (let [read-rows (mt/original-fn #'ws.db/worktree-workspace-databases)]
-         (mt/with-dynamic-fn-redefs [ws.db/worktree-workspace-databases
-                                     (fn []
-                                       (u/prog1 (read-rows)
-                                         (workspace-instance-database/drop-cache!)))]
-           (is (=? ["ws_b" pos-int?] (schema-and-reads tree-b)))))
-       (is (=? ["ws_b" pos-int?] (schema-and-reads tree-b))))
-     (testing "what this process keeps expires"
-       (is (= ["ws_b" 0] (schema-and-reads tree-b)))
-       (with-redefs [workspace-instance-database/max-age-ns 0]
-         (is (=? ["ws_b" pos-int?] (schema-and-reads tree-b))))))))
+       (is (=? ["ws_a" pos-int?] (schema-and-reads tree-a))))
+     (workspaces/with-workspace-cache
+       (testing "in a request each worktree reads its own details once"
+         (is (=? ["ws_a" pos-int?] (schema-and-reads tree-a)))
+         (is (= ["ws_a" 0] (schema-and-reads tree-a)))
+         (is (=? ["ws_b" pos-int?] (schema-and-reads tree-b)))
+         (is (= ["ws_b" 0] (schema-and-reads tree-b))))
+       (testing "a write of a worktree's details in the request drops what the request read"
+         (own-workspace! tree-a "ws_a_2" (guest-details))
+         (is (=? ["ws_a_2" pos-int?] (schema-and-reads tree-a))))
+       (testing "a read that a write overtook keeps nothing"
+         (let [read-rows (mt/original-fn #'ws.db/worktree-workspace-databases)]
+           (mt/with-dynamic-fn-redefs [ws.db/worktree-workspace-databases
+                                       (fn []
+                                         (u/prog1 (read-rows)
+                                           (workspace-instance-database/drop-cache!)))]
+             (is (=? ["ws_b" pos-int?] (schema-and-reads tree-b)))))
+         (is (=? ["ws_b" pos-int?] (schema-and-reads tree-b))))
+       (testing "a write that another node makes during the request is not seen in it"
+         (mdb/with-worktree-scope tree-b
+           (t2/update! :model/WorkspaceInstanceDatabase {:database_id (mt/id)} {:output_schema "ws_b_2"}))
+         (is (= ["ws_b" 0] (schema-and-reads tree-b)))))
+     (testing "the next request, and a lookup outside a request, see that write"
+       (is (=? ["ws_b_2" pos-int?] (schema-and-reads tree-b)))
+       (workspaces/with-workspace-cache
+         (is (=? ["ws_b_2" pos-int?] (schema-and-reads tree-b))))))))
+
+(deftest an-api-request-reads-a-worktrees-details-once-test
+  (do-with-committed-worktrees!
+   (fn [tree-a _tree-b]
+     (own-workspace! tree-a "PUBLIC" (guest-details))
+     (let [reads     (atom 0)
+           read-rows (mt/original-fn #'ws.db/worktree-workspace-databases)]
+       (mt/with-dynamic-fn-redefs [ws.db/worktree-workspace-databases (fn [] (swap! reads inc) (read-rows))]
+         (is (=? {:status "completed"}
+                 (mt/user-http-request :crowberto :post 202 "dataset" (worktree.tu/worktree-request-options tree-a)
+                                       (mt/native-query {:query "SELECT 1"})))))
+       (testing "a query, which looks the details up many times, reads them once"
+         (is (= 1 @reads)))))))
 
 (deftest workspace-writes-run-a-fixed-number-of-statements-test
   (mt/with-temp [:model/Database {db-1 :id} {}

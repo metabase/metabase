@@ -2985,7 +2985,8 @@
            tracing
            users
            util
-           util.config}
+           util.config
+           workspaces}
    :model-imports #{:model/ApiKey :model/User}}
 
   session
@@ -5260,7 +5261,6 @@
            database-routing
            driver
            events
-           global-system
            lib.metadata
            lib.schema
            models

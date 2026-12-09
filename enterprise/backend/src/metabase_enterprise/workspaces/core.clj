@@ -455,8 +455,8 @@
     app-db/default-worktree-id))
 
 (defenterprise worktrees-deleted!
-  "EE impl: drop this process's copy of the workspaces of remote sync worktrees, and close the connection pools of the
-   worktrees with `worktree-ids`. Ungated like [[workspace-mode?]]: the cleanup does not depend on the token."
+  "EE impl: drop the workspaces that the enclosing `with-workspace-cache` read, and close the connection pools of the
+   remote sync worktrees with `worktree-ids`. Ungated like [[workspace-mode?]]: the cleanup does not depend on the token."
   :feature :none
   [worktree-ids]
   (workspace-instance-database/drop-cache!)
