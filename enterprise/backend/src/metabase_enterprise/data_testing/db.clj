@@ -344,9 +344,9 @@
   [:enum :model/TransformTest :model/CardTest :model/ActionTest :model/SegmentTest :model/MeasureTest])
 
 (mu/defn saved-test-count :- :int
-  "The number of saved tests of every type."
-  []
-  (transduce (map t2/count) + 0 (mc/children saved-test-model)))
+  "The number of saved tests of `model`."
+  [model :- saved-test-model]
+  (t2/count model))
 
 (mu/defn test-run-count-since :- :int
   "The number of DataTestRuns started at or after `since`."

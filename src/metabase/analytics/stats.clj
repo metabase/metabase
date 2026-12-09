@@ -584,7 +584,8 @@
      :transform_runs_last_24h  (analytics.db/transform-run-count-since one-day-ago)}))
 
 (defenterprise data-test-counts
-  "The number of saved data tests, and of data test runs started at or after `since`. Zero without EE."
+  "Returns `{:tests n :runs m}`: `n` saved data tests, and `m` data test runs started at or after `since`. Zeros in
+  OSS."
   metabase-enterprise.data-testing.stats
   [_since]
   {:tests 0 :runs 0})
