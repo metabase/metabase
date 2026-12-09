@@ -30,12 +30,14 @@ export const CodeMirror = forwardRef(function CodeMirrorInner(
     indentWithTab,
     tabMovesFocus,
     editable,
+    readOnly,
     extensions,
     ...rest
   } = props;
 
-  // a read-only editor would take focus from the page on mount
-  const shouldAutoFocus = autoFocus && editable !== false;
+  const isEditable = editable !== false;
+  // a non-editable editor would take focus from the page on mount
+  const shouldAutoFocus = autoFocus && isEditable;
   const extendedExtensions = useExtensions({
     extensions,
     onFormat,
@@ -58,9 +60,12 @@ export const CodeMirror = forwardRef(function CodeMirrorInner(
       {...rest}
       autoFocus={shouldAutoFocus}
       indentWithTab={tabMovesFocus ? false : indentWithTab}
-      className={cx(S.editor, className)}
+      className={cx(S.editor, { [S.notEditable]: !isEditable }, className)}
       basicSetup={setup}
       editable={editable}
+      // key bindings reach a non-editable editor once it has focus; the
+      // read-only state makes the editing commands decline
+      readOnly={readOnly || !isEditable}
       extensions={extendedExtensions}
     />
   );

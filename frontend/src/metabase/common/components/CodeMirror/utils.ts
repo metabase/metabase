@@ -112,7 +112,6 @@ function useBaseExtensions({
         tabIndex,
         editable,
       }),
-      editable ? null : hideCursor(),
     ],
     [onFormat, tabIndex, autoFocus, autoCorrect, tabMovesFocus, editable],
   );
@@ -139,13 +138,6 @@ function fonts() {
   return EditorView.theme({
     "&": shared,
     ".cm-content": shared,
-  });
-}
-
-// A read-only editor takes focus for selection only; it shows no caret.
-function hideCursor() {
-  return EditorView.theme({
-    ".cm-cursorLayer": { display: "none" },
   });
 }
 
@@ -202,7 +194,9 @@ function keyboardShortcuts({
       },
       {
         key: "Tab",
-        run: (view) => !tabMovesFocus && insertIndent(view),
+        // declining lets Tab move focus out of a read-only editor
+        run: (view) =>
+          !tabMovesFocus && !view.state.readOnly && insertIndent(view),
       },
       {
         key: "Mod-j",
@@ -214,7 +208,10 @@ function keyboardShortcuts({
       },
       {
         key: "Shift-Mod-f",
-        run: () => {
+        run: (view) => {
+          if (view.state.readOnly) {
+            return false;
+          }
           onFormat?.();
           return true;
         },
@@ -358,8 +355,8 @@ function contentAttributes({
   if (tabIndex != null) {
     attrs.tabIndex = tabIndex.toString();
   } else if (!editable) {
-    // Without contenteditable the content element cannot take focus, and then
-    // key bindings such as Mod+A never reach the editor.
+    // With contenteditable="false" and no tabindex, the content element cannot
+    // take focus, so key bindings such as Mod+A never reach the editor.
     attrs.tabIndex = "0";
   }
   return EditorView.contentAttributes.of(attrs);

@@ -2,6 +2,19 @@
   background: var(--mb-color-background_surface-brand-subtle);
 }
 
+/* A non-editable editor takes focus so its text can be selected and copied.
+   It shows no caret, so keyboard focus needs its own indicator. */
+.notEditable {
+  :global(.cm-cursorLayer) {
+    display: none;
+  }
+
+  :global(.cm-content:focus-visible) {
+    outline: 2px solid var(--mb-color-input-focus);
+    outline-offset: -2px;
+  }
+}
+
 .editor {
   :global(.cm-editor) {
     height: 100%;

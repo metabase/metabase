@@ -17,24 +17,48 @@ import { defer } from "metabase/utils/promise";
 
 import { CodeMirror, type CodeMirrorProps } from "./CodeMirror";
 
-type SetupOpts = Pick<CodeMirrorProps, "indentWithTab" | "tabMovesFocus">;
+type SetupOpts = Pick<
+  CodeMirrorProps,
+  | "value"
+  | "indentWithTab"
+  | "tabMovesFocus"
+  | "editable"
+  | "readOnly"
+  | "tabIndex"
+  | "autoFocus"
+>;
 
-async function setup({ indentWithTab, tabMovesFocus }: SetupOpts = {}) {
+async function setup({
+  value = "value",
+  indentWithTab,
+  tabMovesFocus,
+  editable,
+  readOnly,
+  tabIndex,
+  autoFocus = true,
+}: SetupOpts = {}) {
   const created = defer<EditorView>();
+  const onChange = jest.fn();
+  const onFormat = jest.fn();
   render(
     <>
       <button>Previous</button>
       <CodeMirror
-        value="value"
-        autoFocus
+        value={value}
+        autoFocus={autoFocus}
         indentWithTab={indentWithTab}
         tabMovesFocus={tabMovesFocus}
+        editable={editable}
+        readOnly={readOnly}
+        tabIndex={tabIndex}
+        onChange={onChange}
+        onFormat={onFormat}
         onCreateEditor={created.resolve}
       />
       <button>Next</button>
     </>,
   );
-  return { view: await created.promise };
+  return { view: await created.promise, onChange, onFormat };
 }
 
 function SearchReplaceHarness({
@@ -82,25 +106,13 @@ describe("CodeMirror", () => {
     expect(view.state.doc.toString()).toBe("value");
   });
 
-  describe("read-only editor that is not editable (metabase#67160)", () => {
+  describe("non-editable editor (metabase#67160)", () => {
     const value = "SELECT *\nFROM orders";
-
-    async function setupEditor(props: Partial<CodeMirrorProps>) {
-      const created = defer<EditorView>();
-      render(
-        <CodeMirror
-          value={value}
-          onCreateEditor={created.resolve}
-          {...props}
-        />,
-      );
-      return created.promise;
-    }
 
     // Browsers do not focus an element with contenteditable="false" unless it
     // has a tabindex; jsdom does, so the tabindex is what the test can check.
     it("can take focus, so Mod+A selects its text", async () => {
-      const view = await setupEditor({ editable: false, readOnly: true });
+      const { view } = await setup({ value, editable: false, readOnly: true });
       expect(view.contentDOM).toHaveAttribute("contenteditable", "false");
       expect(view.contentDOM).toHaveAttribute("tabindex", "0");
 
@@ -111,15 +123,80 @@ describe("CodeMirror", () => {
       expect(view.state.selection.main.to).toBe(value.length);
     });
 
-    it("cannot be typed in", async () => {
-      const view = await setupEditor({ editable: false, readOnly: true });
+    it.each([
+      ["a letter", "x"],
+      ["Tab", "{Tab}"],
+      ["Shift-Tab", "{Shift>}{Tab}{/Shift}"],
+      ["Tab after Mod-a", "{Control>}a{/Control}{Tab}"],
+      ["Shift-Mod-f", "{Control>}{Shift>}f{/Shift}{/Control}"],
+      ["Enter", "{Enter}"],
+      ["Mod-Enter", "{Control>}{Enter}{/Control}"],
+      ["Backspace", "{Backspace}"],
+      ["Delete", "{Delete}"],
+      ["Mod-Backspace", "{Control>}{Backspace}{/Control}"],
+      ["Mod-z", "{Control>}z{/Control}"],
+      ["Mod-y", "{Control>}y{/Control}"],
+      ["Shift-Mod-z", "{Control>}{Shift>}z{/Shift}{/Control}"],
+      ["Mod-/", "{Control>}/{/Control}"],
+      ["Shift-Alt-a", "{Shift>}{Alt>}a{/Alt}{/Shift}"],
+      ["Mod-]", "{Control>}]{/Control}"],
+      ["Mod-[", "{Control>}[[{/Control}"],
+      ["Mod-Alt-\\", "{Control>}{Alt>}\\{/Alt}{/Control}"],
+      ["Alt-ArrowUp", "{Alt>}{ArrowUp}{/Alt}"],
+      ["Alt-ArrowDown", "{Alt>}{ArrowDown}{/Alt}"],
+      ["Shift-Alt-ArrowDown", "{Shift>}{Alt>}{ArrowDown}{/Alt}{/Shift}"],
+      ["Shift-Mod-k", "{Control>}{Shift>}k{/Shift}{/Control}"],
+      ["Mod-j", "{Control>}j{/Control}"],
+      ["Mod-k", "{Control>}k{/Control}"],
+    ])("leaves its text unchanged on %s", async (_name, keys) => {
+      const { view, onChange, onFormat } = await setup({
+        value,
+        editable: false,
+        readOnly: true,
+      });
       await userEvent.click(view.contentDOM);
-      await userEvent.keyboard("x");
+      await userEvent.keyboard(keys);
       expect(view.state.doc.toString()).toBe(value);
+      expect(onChange).not.toHaveBeenCalled();
+      expect(onFormat).not.toHaveBeenCalled();
+    });
+
+    it("leaves its text unchanged on cut and paste", async () => {
+      const { view, onChange } = await setup({
+        value,
+        editable: false,
+        readOnly: true,
+      });
+      await userEvent.click(view.contentDOM);
+      await userEvent.keyboard("{Control>}a{/Control}");
+      await userEvent.cut();
+      await userEvent.paste("DROP TABLE orders");
+      expect(view.state.doc.toString()).toBe(value);
+      expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it("is read-only when the caller sets only editable={false}", async () => {
+      const { view, onChange } = await setup({ value, editable: false });
+      await userEvent.click(view.contentDOM);
+      await userEvent.keyboard("{Tab}{Enter}{Backspace}");
+      expect(view.state.readOnly).toBe(true);
+      expect(view.state.doc.toString()).toBe(value);
+      expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it("lets Tab and Shift-Tab move focus out", async () => {
+      const { view } = await setup({ value, editable: false, readOnly: true });
+      await userEvent.click(view.contentDOM);
+      await userEvent.tab();
+      expect(screen.getByRole("button", { name: "Next" })).toHaveFocus();
+
+      await userEvent.click(view.contentDOM);
+      await userEvent.tab({ shift: true });
+      expect(screen.getByRole("button", { name: "Previous" })).toHaveFocus();
     });
 
     it("keeps a tabIndex that the caller passes", async () => {
-      const view = await setupEditor({
+      const { view } = await setup({
         editable: false,
         readOnly: true,
         tabIndex: -1,
@@ -128,21 +205,23 @@ describe("CodeMirror", () => {
     });
 
     it("does not take focus on mount", async () => {
-      const view = await setupEditor({
-        editable: false,
-        readOnly: true,
-        autoFocus: true,
-      });
+      const { view } = await setup({ editable: false, readOnly: true });
       expect(view.hasFocus).toBe(false);
     });
 
     it("lets an editable editor take focus on mount", async () => {
-      const view = await setupEditor({ autoFocus: true });
+      const { view } = await setup();
       await waitFor(() => expect(view.hasFocus).toBe(true));
     });
 
+    it("lets an editable editor format with Shift-Mod-f", async () => {
+      const { onFormat } = await setup();
+      await userEvent.keyboard("{Control>}{Shift>}f{/Shift}{/Control}");
+      expect(onFormat).toHaveBeenCalledTimes(1);
+    });
+
     it("adds no tabindex to an editable editor", async () => {
-      const view = await setupEditor({});
+      const { view } = await setup({ autoFocus: false });
       expect(view.contentDOM).toHaveAttribute("contenteditable", "true");
       expect(view.contentDOM).not.toHaveAttribute("tabindex");
     });

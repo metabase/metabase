@@ -429,11 +429,13 @@ function assertQueryEditorDisabled() {
   H.NativeEditor.get().should("have.attr", "contenteditable", "false");
 
   // A read-only editor takes focus, so its text can be selected and copied,
-  // but typing into it changes nothing.
+  // but typing letters into it changes nothing, and Tab moves focus out.
   H.NativeEditor.get().click();
   H.NativeEditor.get().should("be.focused");
   cy.realType("QWERTY");
   cy.findByText("QWERTY").should("not.exist");
+  cy.realPress("Tab");
+  H.NativeEditor.get().should("not.be.focused");
 }
 
 function enablePublicSharing(
