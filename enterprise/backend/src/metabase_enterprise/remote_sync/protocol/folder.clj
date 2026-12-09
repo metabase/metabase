@@ -100,7 +100,7 @@
   []
   (ex-info (tru "The folder changed while Metabase read it. Try again.") {}))
 
-(defn- read-only
+(defn- read-only-error
   "The error of a write to a folder."
   []
   (ex-info (tru "Git integration can read a folder but can''t write to it.") {}))
@@ -144,10 +144,10 @@
     (version-of (current-ids root)))
 
   (commit! [_ _branch _parent _changes _message]
-    (throw (read-only)))
+    (throw (read-only-error)))
 
   (create-branch! [_ _branch _version]
-    (throw (read-only))))
+    (throw (read-only-error))))
 
 (defn- url-error
   "The error for the URL `url` when no folder on the server is at it."
