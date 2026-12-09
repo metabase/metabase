@@ -64,7 +64,17 @@
         (is (= #{mt1 mt2 mt3 mt4}
                (set (data-testing.db/saved-test-ids-of-subjects :model/MeasureTest :measure_id [m3 m1 m2]))
                (set (mt/with-partition-size 2
-                      (data-testing.db/saved-test-ids-of-subjects :model/MeasureTest :measure_id [m3 m1 m2])))))))))
+                      (data-testing.db/saved-test-ids-of-subjects :model/MeasureTest :measure_id [m3 m1 m2]))))))))
+  (mt/with-temp [:model/Database {db-2 :id}      {:engine :h2 :details {}}
+                 :model/Database {db-3 :id}      {:engine :h2 :details {}}
+                 :model/Table    {orders-2 :id}  {:db_id db-2 :schema "PUBLIC" :name "ORDERS" :active true}
+                 :model/Table    _               {:db_id db-3 :schema "PUBLIC" :name "Orders" :active false}
+                 :model/Table    {people-3 :id}  {:db_id db-3 :schema "PUBLIC" :name "people" :active true}]
+    (testing "the active tables of several databases, by name, over partitions"
+      (let [read #(data-testing.db/active-tables-named [(mt/id) db-2 db-3] ["orders" "people" "venues" "no_such_table"])]
+        (is (= #{(mt/id :orders) (mt/id :people) (mt/id :venues) orders-2 people-3}
+               (set (map :id (read)))
+               (set (map :id (mt/with-partition-size 2 (read))))))))))
 
 (defn- run-selects
   "The SQL of each SELECT on DataTestRun that `thunk` runs."

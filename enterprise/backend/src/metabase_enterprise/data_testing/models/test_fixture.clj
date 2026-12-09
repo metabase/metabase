@@ -162,7 +162,14 @@
   ;; No filter clause: every fixture syncs, and a run refuses a test whose fixture the instance lacks.
   {:synced-items data-testing.db/synced-test-fixture-items})
 
+(mu/defn- dependency-items :- [:maybe :map]
+  "The query of the TestFixtures that the dependencies lists hold for `opts`: every TestFixture for a user who may
+  enter Data Studio, and none for anyone else."
+  [{:keys [is-superuser? is-data-analyst?]} :- :metabase.dependencies.items/items-opts]
+  (when (or is-superuser? is-data-analyst?)
+    (data-testing.db/dependency-test-fixture-items)))
+
 (defmethod dependencies/spec :model/TestFixture [_model]
   {:type                    :test-fixture
    :used-by-dependent-only? true
-   :items                   data-testing.db/dependency-test-fixture-items})
+   :items                   dependency-items})

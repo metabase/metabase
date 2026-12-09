@@ -56,14 +56,14 @@
         db-id->mp   (into {}
                           (map (juxt identity lib-be/application-database-metadata-provider))
                           (into #{} (keep test-db-id) saved-tests))
-        db-id->tables (group-by :db_id
-                                (data-testing.db/active-tables-named
-                                 (vec (keys db-id->mp))
-                                 (into []
-                                       (comp (mapcat :inputs)
-                                             (map (comp data-testing.util/fold-identifier :name :table))
-                                             (distinct))
-                                       saved-tests)))
+        folded-names  (into []
+                            (comp (mapcat :inputs)
+                                  (map (comp data-testing.util/fold-identifier :name :table))
+                                  (distinct))
+                            saved-tests)
+        db-id->tables (if (and (seq db-id->mp) (seq folded-names))
+                        (group-by :db_id (data-testing.db/active-tables-named (vec (keys db-id->mp)) folded-names))
+                        {})
         eid->fixture-id (into {}
                               (map (juxt :entity_id :id))
                               (data-testing.db/test-fixtures-by-entity-ids
@@ -108,10 +108,9 @@
   [model                           :- :keyword
    {:keys [test-type subject-key]} :- :map
    opts                            :- :metabase.dependencies.items/items-opts]
-  (let [subject-items (:items (dependencies/entity-spec test-type))]
-    (data-testing.db/dependency-saved-test-items model subject-key
-                                                 (when subject-items
-                                                   (subject-items (dissoc opts :card-types))))))
+  (when-let [subject-items (when-let [subject-items-fn (:items (dependencies/entity-spec test-type))]
+                             (subject-items-fn (dissoc opts :card-types)))]
+    (data-testing.db/dependency-saved-test-items model subject-key subject-items)))
 
 (mu/defn saved-test-spec :- dependencies/Spec
   "The dependencies spec of the saved-test model `model`, whose saved-test spec is `test-spec`."

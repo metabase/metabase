@@ -811,33 +811,31 @@
                                               [:db_id  ::lib.schema.id/database]
                                               [:schema [:maybe :string]]
                                               [:name   :string]]]
-  "The active Tables of the Databases with `db-ids` whose names, lower-cased, are among `folded-names`."
-  [db-ids       :- [:sequential ::lib.schema.id/database]
-   folded-names :- [:sequential :string]]
-  (if (or (empty? db-ids) (empty? folded-names))
-    []
-    (app-db/select-batched #(t2/select [:model/Table :id :db_id :schema :name]
-                                       :db_id  [:in (vec (distinct db-ids))]
-                                       :active true
-                                       {:where [:in [:lower :name] %]})
-                           folded-names)))
+  "Given `db-ids`, returns those Databases' active Tables whose lower-cased names are among `folded-names`."
+  [db-ids       :- [:sequential {:min 1} ::lib.schema.id/database]
+   folded-names :- [:sequential {:min 1} :string]]
+  (app-db/select-batched-by-keys
+   (fn [{:keys [db-ids folded-names]}]
+     (t2/select [:model/Table :id :db_id :schema :name]
+                :db_id  [:in (vec db-ids)]
+                :active true
+                {:where [:in [:lower :name] (vec folded-names)]}))
+   {:db-ids db-ids :folded-names folded-names}
+   [:db-ids :folded-names]))
 
-(mu/defn dependency-saved-test-items :- [:maybe :map]
-  "The query of the saved tests of `model` that the dependencies lists hold, as `entity_id`, `name` and `location`:
-  those whose subject, the row of the column `subject-key`, is among the `entity_id`s that `subject-items`, the
-  subject model's own items query, selects, located by the subject's name. Nil when `subject-items` is nil."
+(mu/defn dependency-saved-test-items :- :map
+  "The query of the saved tests of `model` whose subject is among the `entity_id`s that `subject-items` selects, as
+  `entity_id`, `name`, and `location`, the subject's name. `subject-key` is the column that holds the subject's id."
   [model         :- :keyword
    subject-key   :- :keyword
-   subject-items :- [:maybe :map]]
-  (when subject-items
-    {:select [[:saved_test.id :entity_id] [:saved_test.name :name] [:subject_items.name :location]]
-     :from   [[(t2/table-name model) :saved_test]]
-     :join   [[(vary-meta subject-items assoc :allow-subquery true) :subject_items] [:= (u/qualified-key :saved_test subject-key) :subject_items.entity_id]]}))
+   subject-items :- :map]
+  {:select [[:saved_test.id :entity_id] [:saved_test.name :name] [:subject_items.name :location]]
+   :from   [[(t2/table-name model) :saved_test]]
+   :join   [[(vary-meta subject-items assoc :allow-subquery true) :subject_items]
+            [:= (u/qualified-key :saved_test subject-key) :subject_items.entity_id]]})
 
-(mu/defn dependency-test-fixture-items :- [:maybe :map]
-  "The query of the TestFixtures the dependencies lists hold for `opts`, as `entity_id`, `name` and `location`, which is
-  none: all of them for a user who may enter Data Studio, none for anyone else."
-  [{:keys [is-superuser? is-data-analyst?]} :- :metabase.dependencies.items/items-opts]
-  (when (or is-superuser? is-data-analyst?)
-    {:select [[:test_fixture.id :entity_id] [:test_fixture.name :name] [nil :location]]
-     :from   [[(t2/table-name :model/TestFixture) :test_fixture]]}))
+(mu/defn dependency-test-fixture-items :- :map
+  "The query of every TestFixture, as `entity_id`, `name`, and a null `location`."
+  []
+  {:select [[:test_fixture.id :entity_id] [:test_fixture.name :name] [nil :location]]
+   :from   [[(t2/table-name :model/TestFixture) :test_fixture]]})
