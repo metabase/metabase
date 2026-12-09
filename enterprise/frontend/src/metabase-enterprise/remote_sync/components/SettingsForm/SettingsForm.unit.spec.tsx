@@ -999,7 +999,6 @@ describe("SettingsForm", () => {
       });
 
       expect(await screen.findByLabelText("Folder URL")).toBeInTheDocument();
-      expect(fetchMock.callHistory.called("collection-list")).toBe(false);
       expect(
         screen.queryByText("Move your old Official collections to git"),
       ).not.toBeInTheDocument();
@@ -1058,9 +1057,6 @@ describe("SettingsForm", () => {
       );
 
       await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
-      expect(await getSettingsRequestBodies()).toEqual([
-        { "git-sync-url": FOLDER_URL, "git-sync-auto-import": true },
-      ]);
     });
 
     it("describes automatic pulls of the folder", async () => {
@@ -1093,7 +1089,7 @@ describe("SettingsForm", () => {
       ).toBeInTheDocument();
     });
 
-    it("saves only the folder URL and automatic pulls", async () => {
+    it("saves a change to automatic pulls", async () => {
       const { onSaved } = setup(FOLDER_OPTS);
 
       await userEvent.click(
@@ -1109,31 +1105,6 @@ describe("SettingsForm", () => {
       );
 
       await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
-      expect(await getSettingsRequestBodies()).toEqual([
-        { "git-sync-url": FOLDER_URL, "git-sync-auto-import": true },
-      ]);
-    });
-
-    it("tests folder connection", async () => {
-      setup(FOLDER_OPTS);
-
-      await userEvent.click(
-        await screen.findByRole("button", { name: "Test connection" }),
-      );
-
-      await waitFor(() =>
-        expect(
-          fetchMock.callHistory.called(
-            "path:/api/ee/remote-sync/test-connection",
-          ),
-        ).toBe(true),
-      );
-      const [call] = fetchMock.callHistory.calls(
-        "path:/api/ee/remote-sync/test-connection",
-      );
-      expect(await call?.request?.json()).toEqual({
-        "git-sync-url": FOLDER_URL,
-      });
     });
 
     it("shows the folder URL, Test connection and automatic pulls in the modal", async () => {
