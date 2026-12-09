@@ -52,7 +52,7 @@ const Row = ({
     aria-checked={isIndeterminate ? "mixed" : isChecked}
     onClick={onClick}
   >
-    <Flex align="center" gap="sm">
+    <Flex align="center" gap="sm" miw={0}>
       <Checkbox
         variant={isStacked ? "stacked" : undefined}
         checked={isChecked}
@@ -61,7 +61,9 @@ const Row = ({
         aria-hidden
         tabIndex={-1}
       />
-      <Text c="inherit">{label}</Text>
+      <Text c="inherit" truncate>
+        {label}
+      </Text>
     </Flex>
   </Combobox.Option>
 );
@@ -126,7 +128,11 @@ export const CheckboxValueList = ({
   return (
     <Combobox store={store}>
       <Box w="20rem">
-        <ScrollArea.Autosize mah="25rem" type="auto">
+        <ScrollArea.Autosize
+          mah="25rem"
+          type="auto"
+          styles={{ content: { minWidth: 0 } }} // only autosize vertically
+        >
           <Combobox.Options px="lg" py="md">
             {allowSelectAll && !isSearching && (
               <Row
