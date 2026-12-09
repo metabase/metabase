@@ -3,8 +3,9 @@
   `database_status` and `check_database_connection` for one.
 
   Of the connection details, an output holds only those that [[connection-detail-keys]] names, which are not secret.
-  It also holds the error text of failed tasks and connection tests as the driver writes it, which [[error-text]]
-  only shortens. A driver error can quote a connection detail that is not in that list, for example a JDBC URL.
+  It also holds the error text of failed tasks and connection tests as the driver writes it, which
+  [[doctor.common/error-text]] redacts and shortens; the redaction does not change the text yet. A driver error can
+  quote a connection detail that is not in that list, for example a JDBC URL.
   [[metabase-enterprise.metabot.doctor.redact]] tells which data is not redacted, and why."
   (:require
    [clojure.string :as str]
