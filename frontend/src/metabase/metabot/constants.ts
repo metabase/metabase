@@ -85,10 +85,13 @@ export const METABOT_PROFILE_OVERRIDES = {
   DEFAULT: undefined,
   NLQ: "nlq",
   SQL: "sql",
+  DOCTOR: "doctor",
 } as const satisfies Record<string, MetabotProfileId | undefined>;
 
 export const isHistoryEnabledProfile = (profile: string | undefined) =>
-  profile === undefined || profile === "nlq";
+  profile === METABOT_PROFILE_OVERRIDES.DEFAULT ||
+  profile === METABOT_PROFILE_OVERRIDES.NLQ ||
+  profile === METABOT_PROFILE_OVERRIDES.DOCTOR;
 
 export const resolveMetabotProfileId = (
   profile: MetabotProfileId | undefined,

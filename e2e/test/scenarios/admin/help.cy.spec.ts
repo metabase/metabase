@@ -28,12 +28,15 @@ describe("scenarios > admin > help > helping hand", () => {
 
     cy.log("the grant is stored and blocks a second one after a reload");
     cy.reload();
-    cy.findByTestId("access-grant-list-table").within(() => {
-      cy.get("tbody").findAllByRole("row").should("have.length", 1);
-      cy.findByRole("cell", { name: "TICKET-999" }).should("be.visible");
-      cy.findByRole("cell", { name: "Custom notes" }).should("be.visible");
-      cy.findByText("48 hours left").should("be.visible");
-    });
+    // The section is below the fold of Admin > Help.
+    cy.findByTestId("access-grant-list-table")
+      .scrollIntoView()
+      .within(() => {
+        cy.get("tbody").findAllByRole("row").should("have.length", 1);
+        cy.findByRole("cell", { name: "TICKET-999" }).should("be.visible");
+        cy.findByRole("cell", { name: "Custom notes" }).should("be.visible");
+        cy.findByText("48 hours left").should("be.visible");
+      });
     cy.button("Request a helping hand").should("be.disabled");
 
     cy.log("revoke the grant");
