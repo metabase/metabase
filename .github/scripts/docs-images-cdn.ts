@@ -62,14 +62,7 @@ export function rewriteMarkdown(
   const urls = new Set(urlByRepoPath.values());
   const wrapped = rewritten.replace(
     /(?<!\[)!\[((?:[^[\]]|\[[^\]]*\])*)\]\(([^\s)#?]+)(\?[^\s)#]*)?(#gh-(?:dark|light)-mode-only)(\s+"[^"]*")?\)/g,
-    (
-      match,
-      alt: string,
-      url: string,
-      query = "",
-      suffix: string,
-      title = "",
-    ) =>
+    (match, alt: string, url: string, query = "", suffix: string, title = "") =>
       urls.has(url)
         ? `[![${alt}](${url}${query}${title})](${url}${query}${suffix})`
         : match,
