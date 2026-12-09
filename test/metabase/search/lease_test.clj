@@ -74,6 +74,78 @@
         (t2/query {:drop-table [:if-exists table]})
         (delete-coordinate! coordinate)))))
 
+(defn- postgres-backend-pid [conn]
+  (:pid (t2/query-one conn ["SELECT pg_backend_pid() AS pid"])))
+
+(deftest postgres-fence-idle-timeout-is-transaction-local-test
+  (when (= :postgres (mdb/db-type))
+    (let [coordinate (coordinate)
+          claim      (lease/try-acquire! coordinate)
+          context    {:claim claim, :lost? (atom false)}
+          read-limit search.db/postgres-idle-transaction-timeout-ms]
+      (try
+        (with-open [pool (mdb/single-connection-pool-data-source :postgres (mdb/data-source))]
+          (let [pid (with-open [conn (.getConnection pool)]
+                      (t2/query conn "SET idle_in_transaction_session_timeout = 120000")
+                      (postgres-backend-pid conn))]
+            (testing "An unleased transaction leaves the session limit alone"
+              (with-open [conn (.getConnection pool)]
+                (is (= 120000 (lease/do-in-fenced-transaction! conn read-limit)))))
+            (binding [lease/*lease-context* context]
+              (testing "The fence caps the timeout and commit restores the session value"
+                (with-open [conn (.getConnection pool)]
+                  (is (= 60000 (lease/do-in-fenced-transaction! conn read-limit))))
+                (with-open [conn (.getConnection pool)]
+                  (is (= pid (postgres-backend-pid conn)))
+                  (is (= 120000 (read-limit conn)))))
+              (testing "Rollback also restores the session value"
+                (with-open [conn (.getConnection pool)]
+                  (is (thrown-with-msg? Exception #"roll back fenced mutation"
+                                        (lease/do-in-fenced-transaction!
+                                         conn
+                                         (fn [conn]
+                                           (is (= 60000 (read-limit conn)))
+                                           (throw (ex-info "roll back fenced mutation" {})))))))
+                (with-open [conn (.getConnection pool)]
+                  (is (= pid (postgres-backend-pid conn)))
+                  (is (= 120000 (read-limit conn)))))
+              (testing "The fence preserves a shorter configured timeout"
+                (with-open [conn (.getConnection pool)]
+                  (t2/query conn "SET idle_in_transaction_session_timeout = 5000")
+                  (is (= 5000 (lease/do-in-fenced-transaction! conn read-limit))))))))
+        (finally
+          (delete-coordinate! coordinate))))))
+
+(deftest postgres-pool-replaces-an-idle-fenced-connection-test
+  (when (= :postgres (mdb/db-type))
+    (let [coordinate (coordinate)
+          claim      (lease/try-acquire! coordinate {:lease-duration (t/seconds 5)})
+          context    {:claim claim, :lost? (atom false)}]
+      (try
+        (with-open [pool (mdb/single-connection-pool-data-source :postgres (mdb/data-source))]
+          (let [[pid default-limit]
+                (with-open [conn (.getConnection pool)]
+                  [(postgres-backend-pid conn) (search.db/postgres-idle-transaction-timeout-ms conn)])]
+            (with-open [conn (.getConnection pool)]
+              (t2/query conn "SET idle_in_transaction_session_timeout = 0")
+              (binding [lease/*lease-context* context]
+                (is (thrown? Exception
+                             (lease/do-in-fenced-transaction!
+                              conn
+                              (fn [conn]
+                                (is (= 5000 (search.db/postgres-idle-transaction-timeout-ms conn)))
+                                (t2/with-connection [observer (mdb/app-db)]
+                                  (is (true? (tu/poll-until 15000
+                                                            (nil? (t2/query-one observer
+                                                                                ["SELECT 1 FROM pg_stat_activity WHERE pid = ?" pid]))))))
+                                ;; Report the server-terminated connection to the pool before returning it.
+                                (t2/query-one conn ["SELECT 1"])))))))
+            (with-open [conn (.getConnection pool)]
+              (is (not= pid (postgres-backend-pid conn)))
+              (is (= default-limit (search.db/postgres-idle-transaction-timeout-ms conn))))))
+        (finally
+          (delete-coordinate! coordinate))))))
+
 (deftest expired-lease-can-be-reclaimed-test
   (let [coordinate (coordinate)]
     (try
@@ -335,6 +407,9 @@
                       (lease/do-in-fenced-transaction!
                        conn
                        #(do
+                          ;; This test holds the fence past expiry to exercise the contender's lock-wait budget.
+                          (when (= :postgres (mdb/db-type))
+                            (t2/query % "SET LOCAL idle_in_transaction_session_timeout = 0"))
                           (deliver fence-held true)
                           @allow-write
                           (t2/insert! :conn % :model/SearchIndexMetadata
