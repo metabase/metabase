@@ -147,15 +147,15 @@
    :transform  "-transform"})
 
 (mu/defn- pool-data-source-name :- :string
-  "The c3p0 `dataSourceName` for `database`'s pool of the current connection type: `db-<id>-<driver>-<name>`, with
-  `-write` (or the other suffixes in [[pool-type->name-suffix]]) appended for a non-default pool type."
+  "The c3p0 `dataSourceName` of `database`'s pool made with `details`, the [[driver.conn/effective-details]] of a
+  connection context: `db-<id>-<driver>-<name>`, with `-write` (or the other suffixes in [[pool-type->name-suffix]])
+  appended for a non-default pool type, then `-worktree-<id>` for a pool of a remote sync worktree's own details."
   [driver   :- :keyword
-   database :- ::lib.schema.metadata/database]
-  (str (format "db-%d-%s-%s"
-               (u/the-id database)
-               (name driver)
-               (data-source-name driver (driver.conn/effective-details database)))
-       (pool-type->name-suffix (driver.conn/connection-pool-type database))))
+   database :- ::lib.schema.metadata/database
+   details  :- :map]
+  (str (format "db-%d-%s-%s" (u/the-id database) (name driver) (data-source-name driver details))
+       (pool-type->name-suffix (::driver.conn/connection-pool-type details))
+       (some->> (::driver.conn/worktree-id details) (str "-worktree-"))))
 
 (defmethod data-warehouse-connection-pool-properties :default
   [driver database]
@@ -251,7 +251,9 @@
    ;; Set the data source name so that the pool has a useful identifier, which incorporates the DB ID, driver, and name
    ;; from the details. It is the `database` label on the exported c3p0_* pool metrics, so a non-default pool type gets
    ;; a suffix: otherwise the default and write pools of one warehouse would share a label and overwrite each other.
-   "dataSourceName"                       (pool-data-source-name driver database)})
+   "dataSourceName"                       (pool-data-source-name driver
+                                                                 database
+                                                                 (driver.conn/effective-details database))})
 
 (defn- connection-pool-spec
   "Like [[connection-pool/connection-pool-spec]] but also handles situations when the unpooled spec is a `:datasource`."
@@ -475,7 +477,10 @@
         _                   (driver.u/validate-connection-parameters! driver details-with-auth)
         spec                (connection-details->spec driver details-with-auth)
         properties          (assoc (data-warehouse-connection-pool-properties driver database)
-                                   "connectionCustomizerClassName" (.getName WarehouseConnectionCustomizer))
+                                   "connectionCustomizerClassName" (.getName WarehouseConnectionCustomizer)
+                                   ;; from the details the pool is made with, which its key follows: the method's
+                                   ;; name reads them again, and a worktree's details can change between the reads
+                                   "dataSourceName" (pool-data-source-name driver database details))
         pool-spec           (connection-pool-spec spec properties)]
     (merge
      pool-spec

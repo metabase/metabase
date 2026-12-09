@@ -77,12 +77,12 @@
   `exclusion-patterns` (either provided explicitly or taken from the driver's connection properties). Patterns are
   comma-separated, and can contain wildcard characters (`*`).
 
-  Workspace isolation schemas (`mb__isolation_*`) are excluded on **parent (stats) instances** -- they are
-  local-side state created by workspace provisioning and must not bleed into stats's view of the warehouse.
-  On **child (workspace-mode) instances** they are NOT excluded -- those are the schemas the local instance
-  needs to sync (with table remapping) to surface its workspace's data. The gate is
-  `(metabase.workspaces.core/workspace-mode?)`: false on parent (OSS fallback) or any EE instance that
-  didn't load a `:workspace` section, true on child instances that did. See GHY-3489 for context."
+  Workspace isolation schemas (`mb__isolation_*`) are excluded outside workspace mode: they are state that
+  workspace provisioning creates, and must not appear in the view of the warehouse that manages workspaces. In
+  workspace mode they are included: they hold the workspace's own data. The gate is
+  `(metabase.workspaces.core/workspace-mode?)`, which follows the remote sync worktree of the thread: sync runs in
+  the default worktree, so it follows the instance; `GET /api/database/:id/syncable_schemas` follows the worktree
+  of the request. See GHY-3489 for context."
   {:added "0.42.0"}
   ([database schema-name]
    (let [[inclusion-patterns exclusion-patterns] (db-details->schema-filter-patterns database)]

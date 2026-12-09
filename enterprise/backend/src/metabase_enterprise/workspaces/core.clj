@@ -284,7 +284,8 @@
   "Make the remote sync worktree this thread works in, which must not be the default one, a workspace of its own for
    each of `databases`, and for no other Database: it connects to one with those details in place of the Database's
    own, and its transforms on it write to that output schema. Throws a 400, and changes nothing, in the default
-   worktree, for an unknown database id, for a database named twice, for a schema that another worktree or the
+   worktree, for an unknown database id, for a database named twice, for a router or destination database of
+   database routing, for a schema that another worktree or the
    instance's own workspace writes to for the database, for details that do not connect, and when this instance
    manages workspaces. Trims each schema. Deletes the worktree's remappings and copy records of each database whose schema changes or that
    leaves the workspace, since they are of copies in a schema the worktree no longer writes to."
@@ -302,6 +303,13 @@
     (when-let [repeated (seq (keep (fn [[id n]] (when (> n 1) id)) (frequencies (map :database_id databases))))]
       (throw (ex-info (str "Database ids named more than once: " (pr-str (vec repeated)))
                       {:status-code 400 :database_ids (vec repeated)})))
+    ;; a routed connection goes to the current user's destination, with that Database's own login
+    (doseq [{:keys [database_id]} databases
+            :when (workspace-database/database-routed? (known database_id))]
+      (throw (ex-info (tru
+                       "Database {0} is a router or a destination of database routing, so it can''t have a workspace."
+                       database_id)
+                      {:status-code 400 :database_id database_id})))
     ;; two workspaces that write to one schema would replace each other's copies and read each other's rows
     (let [taken (into (or (ws.db/output-schemas-of-other-worktrees (mapv :database_id databases)) #{})
                       (keep (fn [[id database]]
@@ -405,10 +413,10 @@
   nil)
 
 (defenterprise workspace-mode?
-  "EE impl: true iff this instance is a workspace (the `workspaces-enabled` setting
-   is on). Single source of truth for gating features that conflict with workspace
-   remapping (DB routing, impersonation, writeback, CSV upload, model persistence).
-   Use [[db-workspace-namespace]] when you need per-database scoping.
+  "EE impl: true iff this instance is a workspace (the `workspaces-enabled` setting is on), or the remote sync
+   worktree this thread works in has a workspace of its own for any Database. Single source of truth for gating
+   features that conflict with workspace remapping (DB routing, impersonation, writeback, CSV upload, model
+   persistence). Use [[db-workspace-namespace]] when you need per-database scoping.
 
    Deliberately ungated on premium features: a workspace instance may boot from
    `config.yml` or env vars *before* its token is installed; if it is a workspace,
@@ -419,12 +427,13 @@
       (boolean (seq (workspace-instance-database/worktree-workspace-databases)))))
 
 (defenterprise workspace-database-exists?
-  "EE impl: whether any WorkspaceDatabase row references the Database with `database-id`.
-   Ungated like [[workspace-mode?]]: rows outlive a lapsed token, and their teardown
-   still connects to the database."
+  "EE impl: whether any WorkspaceDatabase row, or the workspace of any remote sync worktree, references the Database
+   with `database-id`. Ungated like [[workspace-mode?]]: rows outlive a lapsed token, and their teardown still
+   connects to the database."
   :feature :none
   [database-id]
-  (ws.db/database-has-workspace-databases? database-id))
+  (or (ws.db/database-has-workspace-databases? database-id)
+      (ws.db/database-has-worktree-workspace-databases? database-id)))
 
 (defn db-workspace-namespace-of-worktree
   "The output namespace map `{:db ?, :schema ?}` of the workspace that the remote sync

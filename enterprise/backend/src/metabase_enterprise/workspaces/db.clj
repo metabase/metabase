@@ -313,6 +313,12 @@
                           :worktree_id [:not= worktree-id])
        database-ids))))
 
+(mu/defn database-has-worktree-workspace-databases?
+  "Whether any remote sync worktree has a WorkspaceInstanceDatabase for the Database with `database-id`."
+  [database-id :- ::lib.schema.id/database]
+  (app-db/with-all-worktrees-scope
+    (t2/exists? :model/WorkspaceInstanceDatabase :database_id database-id)))
+
 (mu/defn insert-worktree-workspace-databases!
   "Insert `rows` in the remote sync worktree this thread works in."
   [rows :- [:sequential {:min 1} ::workspace-instance-database.create]]

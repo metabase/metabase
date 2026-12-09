@@ -30,6 +30,7 @@
    [toucan2.core :as t2])
   (:import
    (clojure.lang ExceptionInfo)
+   (com.mchange.v2.c3p0 PoolBackedDataSource)
    (java.sql SQLException)
    (javax.sql DataSource)))
 
@@ -75,6 +76,16 @@
                   ["SELECT CURRENT_USER() AS u"])
       first
       :u))
+
+(defn- pool-data-source-name [data-source]
+  (.getDataSourceName ^PoolBackedDataSource data-source))
+
+(defn- pool-name
+  "The name of the default pool of the test Database with `details`, in the worktree with `worktree-id`, or of the
+  Database's own pool for nil."
+  [details worktree-id]
+  (cond-> (format "db-%d-h2-%s" (mt/id) (:db details))
+    worktree-id (str "-worktree-" worktree-id)))
 
 (defn- pool
   "The data source of the pool for the test Database in the worktree this thread works in."
@@ -250,12 +261,34 @@
                      (with-counted-details-reads #(when (= 1 %) (guest-details))
                        (fn [] (effective-details database)))))))))
       (mdb/with-worktree-scope owner-id
-        (testing "a new pool of the worktree logs in with the details of the first read, which its key and route follow"
+        (testing "a new pool of the worktree logs in with the details of the first read, which its key, route and name
+                  follow"
           (let [[data-source] (with-counted-details-reads #(when (= 1 %) (guest-details)) pool)]
             (is (= "GUEST" (-> (jdbc/query {:datasource data-source} ["SELECT CURRENT_USER() AS u"]) first :u)))
-            (is (identical? data-source (pool)))))
+            (is (identical? data-source (pool)))
+            (is (= (pool-name (guest-details) owner-id) (pool-data-source-name data-source)))))
         (testing "a lookup of the worktree's pool reads its details once"
           (is (= 1 (second (with-counted-details-reads (constantly ::stored) pool)))))))))
+
+(deftest each-pool-has-a-name-of-its-own-test
+  (worktree.tu/with-worktree [tree-a]
+    (worktree.tu/with-worktree [tree-b]
+      (own-workspace! tree-a "ws_a" (guest-details))
+      (own-workspace! tree-b "ws_b" (guest-details))
+      (testing "the pools of two worktrees with the same details, and of the Database, have names of their own, so
+                their metrics do not replace each other's"
+        (is (= [(pool-name (:details (mt/db)) nil)
+                (pool-name (guest-details) tree-a)
+                (pool-name (guest-details) tree-b)]
+               [(pool-data-source-name (pool))
+                (pool-data-source-name (mdb/with-worktree-scope tree-a (pool)))
+                (pool-data-source-name (mdb/with-worktree-scope tree-b (pool)))])))
+      (testing "a transform pool of a worktree keeps its suffix"
+        (is (= (str (format "db-%d-h2-%s-transform" (mt/id) (:db (guest-details))) "-worktree-" tree-a)
+               (mdb/with-worktree-scope tree-a
+                 (driver.conn/with-transform-run
+                   (driver.conn/with-transform-connection
+                     (pool-data-source-name (pool)))))))))))
 
 (deftest connections-use-the-worktrees-login-test
   (worktree.tu/with-worktree [owner-id]
