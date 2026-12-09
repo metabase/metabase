@@ -69,7 +69,10 @@
         (is (re-find product-mention text)))))
   (whitelabeled!
    (fn []
-     (doseq [profile-id (keys @@#'profiles/*profiles)
+     (doseq [[profile-id {:keys [superusers-only?]}] @@#'profiles/*profiles
+             ;; Whitelabeling hides Metabase from the users of an instance, not from its admins: `show-metabase-links`
+             ;; keeps the Metabase links in the admin settings. So a profile for superusers only names Metabase.
+             :when (not superusers-only?)
              :let [{:keys [system-prompt] :as texts} (model-facing-texts profile-id)]]
        (testing profile-id
          (is (str/includes? system-prompt "Betamase"))

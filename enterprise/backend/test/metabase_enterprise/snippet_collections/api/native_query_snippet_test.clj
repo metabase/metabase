@@ -192,12 +192,12 @@
         (collections.tu/with-library-synced
           (mt/with-temp [:model/Collection folder {:name "Snippet Folder" :namespace "snippets"}]
             (testing "read-only remote sync blocks writes to the snippet folder"
-              (mt/with-temporary-setting-values [remote-sync-url  "https://github.com/test/repo.git"
-                                                 remote-sync-type :read-only]
+              (mt/with-temporary-setting-values [git-sync-url  "https://github.com/test/repo.git"
+                                                 git-sync-type :read-only]
                 (is (false? (mi/can-write? (t2/hydrate (t2/select-one :model/Collection :id (:id folder)) :can_write))))))
             (testing "read-write remote sync allows writes to the snippet folder"
-              (mt/with-temporary-setting-values [remote-sync-url  "https://github.com/test/repo.git"
-                                                 remote-sync-type :read-write]
+              (mt/with-temporary-setting-values [git-sync-url  "https://github.com/test/repo.git"
+                                                 git-sync-type :read-write]
                 (is (true? (mi/can-write? (t2/hydrate (t2/select-one :model/Collection :id (:id folder)) :can_write))))))))))))
 
 (deftest ee-disabled-snippets-graph-test

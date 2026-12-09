@@ -10,8 +10,10 @@ export function setupSearchEndpoints(
   {
     nativeQueryContents,
     filterByScope = false,
+    curatedIds,
   }: {
     nativeQueryContents?: ReadonlyMap<SearchResult["id"], string>;
+    curatedIds?: ReadonlySet<SearchResult["id"]>;
     /**
      * Filter on the `collection` and `include_dashboard_questions` params:
      * a scoped search returns the scoped collection and the items in it or in
@@ -56,6 +58,10 @@ export function setupSearchEndpoints(
               !("dashboard" in item) ||
               item.dashboard == null),
         );
+      }
+
+      if (curatedIds && url.searchParams.get("curated") === "true") {
+        matchedItems = matchedItems.filter(({ id }) => curatedIds.has(id));
       }
 
       const availableModels = [

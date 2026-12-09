@@ -1,7 +1,6 @@
 (ns metabase.sync.util-test
   "Tests for the utility functions shared by all parts of sync, such as the duplicate ops guard."
   (:require
-   [clojure.core.async :as a]
    [clojure.string :as str]
    [clojure.test :refer :all]
    [java-time.api :as t]
@@ -442,33 +441,37 @@
   ;; incomplete, but then marked as complete after the sync is finished.
   (mt/dataset test-data
     (testing "If `initial-sync-status` on a DB is already `complete`"
-      (let [[active-table inactive-table] (t2/select :model/Table :db_id (mt/id) :active true)
-            get-active-table #(t2/select-one :model/Table :id (:id active-table))
-            get-inactive-table #(t2/select-one :model/Table :id (:id inactive-table))]
-        (t2/update! :model/Table :id (:id active-table) {:initial_sync_status "complete" :active true})
-        (t2/update! :model/Table :id (:id inactive-table) {:initial_sync_status "complete" :active false})
-        (let [syncing-chan   (a/chan)
-              completed-chan (a/chan)]
-          (let [sync-fields! (mt/original-fn #'sync-fields/sync-fields!)
-                db-id        (mt/id)]
-            (mt/with-dynamic-fn-redefs [sync-fields/sync-fields! (fn [database]
-                                                                   (when (= db-id (:id database))
-                                                                     (a/>!! syncing-chan ::syncing))
-                                                                   (sync-fields! database))]
-              (future
-                (sync/sync-database! (mt/id))
-                (a/>!! completed-chan ::sync-completed))
-              (a/<!! syncing-chan)
-              (testing "for existing tables initial_sync_status is complete while sync is running"
-                (is (= "complete"   (:initial_sync_status (get-active-table)))))
-              (testing "for new or previously inactive tables, initial_sync_status is incomplete while sync is running"
-                (is (= "incomplete" (:initial_sync_status (get-inactive-table)))))
-              (a/<!! completed-chan)
-              (testing "initial_sync_status is complete after the sync is finished"
-                (is (= "complete"   (:initial_sync_status (get-active-table))))
-                (is (= "complete"   (:initial_sync_status (get-inactive-table)))))))
-          (a/close! syncing-chan)
-          (a/close! completed-chan))))))
+      ;; Use tables that the warehouse has. Other tests can leave Table rows in this database that the warehouse does
+      ;; not have, and sync does not make those rows active again.
+      (let [active-table-id    (mt/id :venues)
+            inactive-table-id  (mt/id :checkins)
+            get-active-table   #(t2/select-one :model/Table :id active-table-id)
+            get-inactive-table #(t2/select-one :model/Table :id inactive-table-id)]
+        (mt/with-temp-vals-in-db :model/Table active-table-id {:initial_sync_status "complete" :active true}
+          (mt/with-temp-vals-in-db :model/Table inactive-table-id {:initial_sync_status "complete" :active false}
+            (mt/with-temp [:model/Table {stale-table-id :id} {:db_id (mt/id) :name (mt/random-name) :active false}]
+              ;; Sync runs on this thread, so the `with-temp` transaction connection is never used from two threads.
+              ;; The statuses are read when sync reaches the field step, after tables are synced and before the sync
+              ;; finishes.
+              (let [sync-fields!      (mt/original-fn #'sync-fields/sync-fields!)
+                    db-id             (mt/id)
+                    statuses-mid-sync (atom nil)]
+                (mt/with-dynamic-fn-redefs [sync-fields/sync-fields! (fn [database]
+                                                                       (when (= db-id (:id database))
+                                                                         (reset! statuses-mid-sync
+                                                                                 {:active   (:initial_sync_status (get-active-table))
+                                                                                  :inactive (:initial_sync_status (get-inactive-table))}))
+                                                                       (sync-fields! database))]
+                  (sync/sync-database! (mt/id)))
+                (testing "while sync is running"
+                  (is (= {:active   "complete"   ; existing tables stay complete
+                          :inactive "incomplete"} ; new or previously inactive tables are incomplete
+                         @statuses-mid-sync)))
+                (testing "initial_sync_status is complete after the sync is finished"
+                  (is (= "complete" (:initial_sync_status (get-active-table))))
+                  (is (= "complete" (:initial_sync_status (get-inactive-table)))))
+                (testing "a Table row that the warehouse does not have stays inactive after the sync"
+                  (is (=? {:active false} (t2/select-one :model/Table :id stale-table-id))))))))))))
 
 (deftest sync-failure-increments-prometheus-counter-test
   (testing "When a sync operation fails, the :metabase-sync/failures counter is incremented"

@@ -175,7 +175,7 @@
                                            [:synced_only {:optional true} :boolean]]]]
   (api/check-superuser)
   (when synced-only?
-    (api/check-400 (setting/get :remote-sync-enabled) (tru "synced_only requires remote sync to be enabled.")))
+    (api/check-400 (setting/get :git-sync-enabled) (tru "synced_only requires remote sync to be enabled.")))
   (let [opts {:synced-only? (boolean synced-only?)}]
     (deps.findings/drain-pending! opts)
     (report (deps.findings/failed-entities opts) (data-testing/untested-subjects opts))))
