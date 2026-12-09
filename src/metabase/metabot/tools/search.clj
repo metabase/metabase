@@ -8,6 +8,7 @@
    [metabase.global-system.system :as system]
    [metabase.metabot.agent.streaming :as streaming]
    [metabase.metabot.config :as metabot.config]
+   [metabase.metabot.curation :as curation]
    [metabase.metabot.db :as metabot.db]
    [metabase.metabot.scope :as scope]
    [metabase.metabot.search-models :as metabot.search-models]
@@ -437,7 +438,7 @@
                           (set (distinct (keep metabot.search-models/entity-type->search-model entity-types)))
                           metabot-search-models)
         _               (log/infof "[METABOT-SEARCH] Converted entity-types %s to search-models %s" entity-types search-models)
-        use-verified?   (:use_verified_content metabot)
+        use-verified?   (curation/curated-search? metabot profile-id)
         ;; The confined collection is a containment boundary, not a default, so a caller-supplied
         ;; collection-id — which the v2 search tool fills from a request filter — can never
         ;; replace it. Unconfined, the caller's collection-id applies.
@@ -686,7 +687,7 @@
     (conj (str "Only these entity types were searched: " (str/join ", " (sort (set entity_types)))
                ". If other types could match, add them to `entity_types`."))
 
-    (:use_verified_content metabot)
+    (curation/curated-search? metabot profile-id)
     (conj "This Metabot searches only curated content, such as verified items and items in official collections.")
 
     (confined-collection-id metabot profile-id)
@@ -811,7 +812,7 @@
   [metabot profile-id database-id]
   {:collection-id (confined-collection-id metabot profile-id)
    :database-id   database-id
-   :verified-only (and (boolean (:use_verified_content metabot))
+   :verified-only (and (curation/curated-search? metabot profile-id)
                        (not (shared/curated-only?)))})
 
 (defn browse-steps
