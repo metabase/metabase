@@ -5,6 +5,7 @@
    [clojure.java.jdbc :as jdbc]
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [metabase-enterprise.impersonation.db :as impersonation.db]
    [metabase-enterprise.impersonation.driver :as impersonation.driver]
    [metabase-enterprise.impersonation.middleware :as impersonation.middleware]
    [metabase-enterprise.impersonation.query-cache :as query-cache]
@@ -26,6 +27,7 @@
    [metabase.lib.test-metadata :as meta]
    [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.error-type :as qp.error-type]
+   ^{:clj-kondo/ignore [:deprecated-namespace]} [metabase.query-processor.store :as qp.store]
    [metabase.query-processor.test :as qp]
    [metabase.request.core :as request]
    [metabase.secrets.core :as secrets]
@@ -55,6 +57,49 @@
                                                    :attributes     {"impersonation_attr" "impersonation_role"}}
       (is (= "impersonation_role"
              (impersonation.driver/connection-impersonation-role (lib.metadata/database (mt/metadata-provider))))))))
+
+(deftest impersonations-looked-up-once-per-query-processor-run-test
+  (testing "Within a query processor run, the user's impersonations on a database are read from the app DB once"
+    (impersonation.util-test/with-impersonations! {:impersonations [{:db-id (mt/id) :attribute "impersonation_attr"}]
+                                                   :attributes     {"impersonation_attr" "impersonation_role"}}
+      (let [lookups      (atom 0)
+            group-ids    (mt/original-fn #'impersonation.db/group-ids-for-user)
+            role-3-times #(vec (repeatedly 3 (fn [] (impersonation.driver/connection-impersonation-role (mt/id)))))]
+        (mt/with-dynamic-fn-redefs [impersonation.db/group-ids-for-user (fn [user-id]
+                                                                          (swap! lookups inc)
+                                                                          (group-ids user-id))]
+          (is (= ["impersonation_role" "impersonation_role" "impersonation_role"]
+                 (qp.store/with-metadata-provider (mt/id) (role-3-times))))
+          (is (= 1 @lookups))
+          (testing "outside a run, every call reads the app DB"
+            (reset! lookups 0)
+            (role-3-times)
+            (is (= 3 @lookups))))))))
+
+(deftest impersonations-cached-per-user-within-a-query-processor-run-test
+  (testing "Within one query processor run, a second user does not get the first user's impersonations"
+    (impersonation.util-test/with-impersonations! {:impersonations [{:db-id (mt/id) :attribute "impersonation_attr"}]
+                                                   :attributes     {"impersonation_attr" "impersonation_role"}}
+      (qp.store/with-metadata-provider (mt/id)
+        (is (= "impersonation_role" (impersonation.driver/connection-impersonation-role (mt/id))))
+        (mt/with-test-user :lucky
+          (is (nil? (impersonation.driver/connection-impersonation-role (mt/id)))))))))
+
+(deftest impersonation-enabled-looked-up-once-per-query-processor-run-test
+  (testing "Within a query processor run, whether a database has impersonations is read from the app DB once"
+    (mt/with-premium-features #{:advanced-permissions}
+      (let [lookups (atom 0)
+            exists? (mt/original-fn #'impersonation.db/impersonation-exists-for-database?)]
+        (mt/with-dynamic-fn-redefs [impersonation.db/impersonation-exists-for-database? (fn [db-id]
+                                                                                          (swap! lookups inc)
+                                                                                          (exists? db-id))]
+          (qp.store/with-metadata-provider (mt/id)
+            (dotimes [_ 3] (impersonation.driver/impersonation-enabled-for-db? (mt/id))))
+          (is (= 1 @lookups))
+          (testing "outside a run, every call reads the app DB"
+            (reset! lookups 0)
+            (dotimes [_ 3] (impersonation.driver/impersonation-enabled-for-db? (mt/id)))
+            (is (= 3 @lookups))))))))
 
 (deftest connection-impersonation-role-test-3
   (testing "Throws exception if multiple conflicting impersonations are in effect"
