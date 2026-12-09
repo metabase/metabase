@@ -214,6 +214,15 @@
   [:git-sync-url :git-sync-token :git-sync-type :git-sync-branch :git-sync-auto-import
    :git-sync-branch-read-only])
 
+(defn deprecated-setting-keys
+  "The `:deprecated-name` of each setting that [[save!]] takes, mapped to the setting's key."
+  []
+  (into {}
+        (keep (fn [k]
+                (when-let [deprecated-name (:deprecated-name (setting/resolve-setting k))]
+                  [deprecated-name k])))
+        setting-keys))
+
 (defn- check-no-worktrees-for-read-only
   "Throws a 400 when `settings` make an instance whose git integration is on read-only while it has worktrees, which a
   read-only instance can't work in."

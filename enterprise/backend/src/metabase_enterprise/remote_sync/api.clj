@@ -262,22 +262,13 @@
     (remote-sync.task/cancel-sync-task! (:id task))
     (present-task (remote-sync.task/most-recent-task))))
 
-(def ^:private deprecated-body-keys
-  "The request body keys that name the git integration settings by their names before the rename to `git-sync-*`, each
-  mapped to its current key."
-  {:remote-sync-url              :git-sync-url
-   :remote-sync-token            :git-sync-token
-   :remote-sync-type             :git-sync-type
-   :remote-sync-branch           :git-sync-branch
-   :remote-sync-auto-import      :git-sync-auto-import
-   :remote-sync-branch-read-only :git-sync-branch-read-only})
-
 (defn- body-with-current-keys
-  "`body` with each key of [[deprecated-body-keys]] renamed to its current key; a current key that `body` also has
-  keeps its own value."
+  "`body` with each key that is a setting's `:deprecated-name` renamed to the setting's key; a setting key that `body`
+  also has keeps its own value."
   [body]
-  (merge (set/rename-keys (select-keys body (keys deprecated-body-keys)) deprecated-body-keys)
-         (apply dissoc body (keys deprecated-body-keys))))
+  (let [deprecated-keys (remote-sync.settings/deprecated-setting-keys)]
+    (merge (set/rename-keys (select-keys body (keys deprecated-keys)) deprecated-keys)
+           (apply dissoc body (keys deprecated-keys)))))
 
 (api.macros/defendpoint :post "/test-connection" :- ::remote-sync.schema/test-connection-response
   "Check that the repository at `git-sync-url` can be reached with `git-sync-token`, each the saved one when the body
