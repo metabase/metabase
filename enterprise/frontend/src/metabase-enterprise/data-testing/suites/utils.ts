@@ -117,14 +117,14 @@ export function getSuiteRunErrorMessage(error: unknown) {
 
 export function getSuiteSaveErrorMessage(error: unknown) {
   const serverMessage = findServerErrorMessage(error);
-  return serverMessage != null
+  return serverMessage !== undefined
     ? t`The suite wasn't saved: ${serverMessage}`
     : t`The suite wasn't saved. Try again.`;
 }
 
 export function getSuiteDeleteErrorMessage(error: unknown) {
   const serverMessage = findServerErrorMessage(error);
-  return serverMessage != null
+  return serverMessage !== undefined
     ? t`The suite wasn't deleted: ${serverMessage}`
     : t`The suite wasn't deleted. Try again.`;
 }

@@ -308,4 +308,28 @@ describe("TestSuiteEditPage", () => {
     expect(screen.getAllByRole("button", { name: "Remove" })).toHaveLength(1);
     expect(screen.queryByText(PAID_ORDERS_TEST.name)).not.toBeInTheDocument();
   });
+
+  it("removes a test with the space key", async () => {
+    setup({ suite: SUITE });
+
+    await screen.findByLabelText("Name");
+    screen.getAllByRole("button", { name: "Remove" })[0].focus();
+    await userEvent.keyboard(" ");
+
+    expect(screen.getAllByRole("button", { name: "Remove" })).toHaveLength(1);
+  });
+
+  it("lets other keys reach app shortcuts while Remove has focus", async () => {
+    const handleKeyDown = jest.fn((event: KeyboardEvent) => event.key);
+    window.addEventListener("keydown", handleKeyDown);
+    setup({ suite: SUITE });
+
+    await screen.findByLabelText("Name");
+    screen.getAllByRole("button", { name: "Remove" })[0].focus();
+    await userEvent.keyboard("{Meta>}k{/Meta}");
+    window.removeEventListener("keydown", handleKeyDown);
+
+    expect(handleKeyDown.mock.results.map(({ value }) => value)).toContain("k");
+    expect(screen.getAllByRole("button", { name: "Remove" })).toHaveLength(2);
+  });
 });

@@ -364,7 +364,11 @@ function MemberRow({
         variant="subtle"
         aria-label={t`Remove`}
         onClick={onRemove}
-        onKeyDown={(event) => event.stopPropagation()}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.stopPropagation();
+          }
+        }}
       >
         <Icon name="close" />
       </ActionIcon>
