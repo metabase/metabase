@@ -173,7 +173,7 @@ function main() {
 
   const bytesByFile = new Map(candidates.map((f) => [f, readFileSync(f)]));
   const keyByFile = new Map(
-    candidates.map((f) => [f, cdnKey(bytesByFile.get(f)!, f)]),
+    candidates.map((f) => [f, cdnKey(new Uint8Array(bytesByFile.get(f)!), f)]),
   );
   const urlByRepoPath = new Map(
     candidates.map((f) => [f, `https://cdn.metabase.com/${keyByFile.get(f)}`]),

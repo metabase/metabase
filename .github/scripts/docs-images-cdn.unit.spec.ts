@@ -196,7 +196,7 @@ describe("rewriteMarkdown", () => {
 
 describe("cdnKey", () => {
   it("is the sha256 directory plus a URL-safe basename", () => {
-    expect(cdnKey(Buffer.from("hello"), "docs/x/y z.png")).toBe(
+    expect(cdnKey(new TextEncoder().encode("hello"), "docs/x/y z.png")).toBe(
       "docs/2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824/y-z.png",
     );
   });
@@ -205,7 +205,7 @@ describe("cdnKey", () => {
 describe("imageSize", () => {
   it("reads PNG and GIF headers", () => {
     const png = Buffer.alloc(24);
-    Buffer.from("\x89PNG\r\n\x1a\n", "latin1").copy(png);
+    png.write("\x89PNG\r\n\x1a\n", "latin1");
     png.writeUInt32BE(1280, 16);
     png.writeUInt32BE(720, 20);
     expect(imageSize(png)).toEqual({ width: 1280, height: 720 });
