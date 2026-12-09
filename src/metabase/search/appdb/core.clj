@@ -177,6 +177,9 @@
 (defmethod search.engine/reindex! :search.engine/appdb
   [_ {:keys [in-place?]}]
   (try
+    ;; Sweep before the readiness check too: a tracked table another node has retired is dropped here, so the check
+    ;; finds it missing and resets, instead of this rebuild using it after the sweep below drops it.
+    (search.index/delete-obsolete-tables!)
     (search.index/ensure-ready!)
     ;; A reset in the readiness check orphans the pending table it replaced. Drop it before populating, so a node
     ;; still writing to it finds it gone.

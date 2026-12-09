@@ -1074,3 +1074,17 @@
        ;; The tracked active table is gone, so the reindex's readiness check resets the index.
        #(mc/swap! (search.index/indexes-handle) assoc :active :search_index__missing)
        #(search.engine/reindex! :search.engine/appdb {})))))
+
+(deftest ^:synchronized in-place-reindex-replaces-a-tracked-table-without-metadata-test
+  (when (search/supports-index?)
+    (testing "An in-place rebuild whose tracked active table has lost its metadata resets instead of failing"
+      (let [orphan (search.index/gen-table-name)]
+        (search.index/create-table! orphan)
+        (try
+          ;; A sync that is not due leaves the tracked table as it is.
+          (mc/with-bindings {(search.index/indexes-handle) {:active orphan, :next-sync-at Long/MAX_VALUE}}
+            (search.engine/reindex! :search.engine/appdb {:in-place? true})
+            (is (not= orphan (search.index/active-table))))
+          (finally
+            (search.db/drop-search-index-table-if-exists! orphan)
+            (search.index/sync-from-restored-db!)))))))
