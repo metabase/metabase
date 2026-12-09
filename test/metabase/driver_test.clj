@@ -582,4 +582,19 @@
                             {:fields {12 {:fingerprint {:global {:distinct-count 51}}}}})))
       (is (not (mr/validate ::driver/table-statistics.result {:row-count {:value 5 :kind :estimate}})))
       (is (not (mr/validate ::driver/table-statistics.result
-                            {:row-count {:value -1 :origin {:source :catalog :kind :estimate}}}))))))
+                            {:row-count {:value -1 :origin {:source :catalog :kind :estimate}}}))))
+    (testing "every map is closed: a key the schema does not name is refused"
+      (doseq [answer [{:row-count {:value 5 :origin {:source :catalog :kind :estimate}} :rows 5}
+                      {:row-count {:value 5 :origin {:source :catalog :kind :estimate} :exact? false}}
+                      {:row-count {:value 5 :origin {:source :catalog :kind :estimate :table "t"}}}
+                      {:fields {12 {:fingerprint {:global {:distinct-count 51}}
+                                    :origin      {:source :catalog :kind :exact}
+                                    :histogram   []}}}
+                      {:fields {12 {:values {:complete? true :values ["AK"] :sorted? true}
+                                    :origin {:source :catalog :kind :exact}}}}
+                      {:fields {12 {:fingerprint {:global {:distinct-count 51}}
+                                    :origin      {:source :catalog :kind :exact}
+                                    :parts       {:global.distinct-count {:source :catalog :kind :exact :n 1}}}}}]]
+        (is (not (mr/validate ::driver/table-statistics.result answer)) (pr-str answer)))))
+  (testing "the options are closed: a key the schema does not name is refused"
+    (is (not (mr/validate ::driver/table-statistics.options {:max-cost :metadata :timeout 5})))))

@@ -93,7 +93,7 @@
                  (pr-str (me/humanize (mr/explain ::driver/table-statistics.result {:fields (into {} bad)})))))
     (into {} good)))
 
-(mu/defn- catalog-answer :- [:maybe [:map-of ::lib.schema.id/field :map]]
+(mu/defn- catalog-answer :- [:maybe [:map-of ::lib.schema.id/field ::driver/table-statistics.field]]
   "The answers by Field id of the driver's [[driver/table-statistics]] for `fields` of `table`, at the cost of catalog
   reads only, within the time limit of [[fingerprint-run/call-with-time-limit]]. Only `:fields` of the answer is
   checked, since sync uses nothing else. The answer of a field of a wrong shape is logged and dropped. A failure, a
@@ -115,16 +115,15 @@
         (valid-field-answers table field-answers)
         (give-up-on-catalog! table answer)))))
 
-(mu/defn- catalog-statistics :- [:map-of ::lib.schema.id/field :map]
+(mu/defn- catalog-statistics :- [:map-of ::lib.schema.id/field ::driver/table-statistics.field]
   "What the database's catalog knows of the fingerprints of `fields` of `table`, by Field id, or `{}` for a driver
-  without its own [[driver/table-statistics]], or when the catalog is turned off for the Database. `database` is the
+  that does not support `:table-statistics`, or when the catalog is turned off for the Database. `database` is the
   Lib metadata of the Database of `table`, or nil to read it here."
   [database :- [:maybe ::lib.schema.metadata/database]
    table    :- ::warehouse-schema.schema/table
    fields   :- [:sequential ::warehouse-schema.schema/field]]
   (let [driver (driver.u/database->driver (:db_id table))]
-    (or (when (and (contains? (methods driver/table-statistics) driver)
-                   (not (fingerprint-run/off? :catalog (:db_id table))))
+    (or (when-not (fingerprint-run/off? :catalog (:db_id table))
           (let [database (or database (driver.u/lib-database (:db_id table)))]
             (when (driver.u/supports? driver :table-statistics database)
               (catalog-answer driver database table fields))))

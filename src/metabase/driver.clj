@@ -1177,8 +1177,9 @@
     ;; Only applies to queries compiled with `:stage-ctes`.
     :stage-ctes/nest-single-row-aggregation
     ;;
-    ;; Does this driver give statistics of a table from its database's catalog with [[table-statistics]]? Declare it,
-    ;; and the method, for the driver itself only, as `(= driver :my-driver)`: an inherited method is not called.
+    ;; Does this driver give statistics of a table from its database's catalog with [[table-statistics]]? The
+    ;; statistics depend on the engine's catalog, so a driver declares it for itself only, as `(= driver :my-driver)`,
+    ;; and a child driver does not inherit it.
     :table-statistics
     ;;
     ;; Added in 66; this can be removed in 69 when we make this the default and only supported option.
@@ -1837,7 +1838,7 @@
   :hierarchy #'hierarchy)
 
 (mr/def ::table-statistics.options
-  "The options of [[table-statistics]], an open map: a driver ignores a key it does not know.
+  "The options of [[table-statistics]].
   - `:max-cost` is the cost the caller accepts: `:metadata`, catalog reads only, with no read of the table's data; or
     `:scan`, which also allows reads of the table's data. A driver treats a cost it does not know as `:metadata`.
   - `:want` names the parts the caller wants; with none named, it wants all. A driver spends no cost on a part not
@@ -1845,6 +1846,7 @@
   - `:values-limit` is the most values a field's `:values` may have; without it, the driver uses 1,000, the most a
     stored value list keeps. A driver gives no `:values` for a field with more."
   [:map
+   {:closed true}
    [:max-cost [:enum :metadata :scan]]
    [:want {:optional true} [:set :keyword]]
    [:values-limit {:optional true} ms/PositiveInt]])
@@ -1873,12 +1875,26 @@
   "Where a part of an answer of [[table-statistics]] came from: `:source` `:catalog` or `:query`, its `:kind`, and,
   if the database records it, `:collected-at`, the time the database collected the part."
   [:map
+   {:closed true}
    [:source [:enum :catalog :query]]
    [:kind [:ref ::table-statistics.kind]]
    [:collected-at {:optional true} [:maybe [:ref ::table-statistics.collected-at]]]])
 
+(mr/def ::table-statistics.field
+  "The answer of [[table-statistics]] for one field; see `::table-statistics.result`."
+  [:map
+   {:closed true}
+   [:fingerprint {:optional true} [:ref :metabase.lib.schema.metadata.fingerprint/fingerprint]]
+   [:values {:optional true} [:map
+                              {:closed true}
+                              [:complete? :boolean]
+                              [:declared? {:optional true} :boolean]
+                              [:values [:sequential [:ref ::mu/value]]]]]
+   [:origin [:ref ::table-statistics.origin]]
+   [:parts {:optional true} [:map-of :keyword [:ref ::table-statistics.origin]]]])
+
 (mr/def ::table-statistics.result
-  "An answer of [[table-statistics]], an open map with only what the driver knows, so `{}` when it knows nothing.
+  "An answer of [[table-statistics]], with only what the driver knows, so `{}` when it knows nothing.
   `:row-count` is the table's estimated row count and its origin, like the `:estimated_row_count` of the tables of
   [[describe-database]]. `:fields` is by Field id:
   - `:fingerprint`, a partial fingerprint: the keys the database has, in the shape of a fingerprint. Its
@@ -1890,24 +1906,18 @@
     type, not the values the database saw.
   - `:origin`, where the field's parts came from, and `:parts`, by part, for a part with another origin."
   [:map
+   {:closed true}
    [:row-count {:optional true} [:map
+                                 {:closed true}
                                  [:value [:int {:min 0}]]
                                  [:origin [:ref ::table-statistics.origin]]]]
    [:fields {:optional true}
-    [:map-of :metabase.lib.schema.id/field
-     [:map
-      [:fingerprint {:optional true} [:ref :metabase.lib.schema.metadata.fingerprint/fingerprint]]
-      [:values {:optional true} [:map
-                                 [:complete? :boolean]
-                                 [:declared? {:optional true} :boolean]
-                                 [:values [:sequential :any]]]]
-      [:origin [:ref ::table-statistics.origin]]
-      [:parts {:optional true} [:map-of :keyword [:ref ::table-statistics.origin]]]]]]])
+    [:map-of :metabase.lib.schema.id/field [:ref ::table-statistics.field]]]])
 
 (defmulti table-statistics
   "What the database of `driver` knows about `table` and its `fields`, at a cost no higher than `(:max-cost opts)`; see
   `::table-statistics.options` and `::table-statistics.result`. `database` is Lib metadata; `table` and `fields` are
-  Toucan instances, as for [[table-rows-sample]]. The options and the answer are open maps.
+  Toucan instances, as for [[table-rows-sample]].
 
   The driver returns the parts it has and omits the rest, and sync fills the gaps from a sample. Each part states its
   origin. A driver fills each part from the source that is cheapest for its engine, for example `pg_stats` on Postgres.
@@ -1915,8 +1925,7 @@
   truth, and `:declared? true`. When the driver cannot answer, it returns `{}`. When it throws, sync goes on without
   the answer, unless the throw is an Error or an interrupt.
 
-  The default knows nothing and returns `{}`. Implement this, and declare `:table-statistics`, for the driver itself:
-  an inherited method is not called."
+  The default knows nothing and returns `{}`. Sync calls this only for a driver that supports `:table-statistics`."
   {:arglists '([driver database table fields opts]), :added "0.66.0"}
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)

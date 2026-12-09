@@ -554,6 +554,9 @@
   [driver _feature _database]
   (= driver ::catalog-child))
 
+;; inherits the method and the `(= driver ::catalog)` declaration, which is false for it
+(driver/register! ::catalog-undeclared-child, :parent ::catalog)
+
 (defn- answer-for
   "An answer of `table-statistics` that gives `field-answer` for the fields whose name is in `field-names`, and
   `other-answer`, when given, for the others."
@@ -826,14 +829,17 @@
                              ["NAME" :fingerprint :global :distinct-count])))
           (is (=? [{:level :warn}] (collected-at-warnings (messages)))))))))
 
-(deftest catalog-parts-hold-only-their-origin-keys-test
+(deftest catalog-answer-with-a-key-the-schema-does-not-name-is-not-used-test
   (mt/test-driver :h2
-    (testing "each stored part names the part and its source, kind and time, and no other key of the driver's origin"
+    (testing "control: the field's answer is used"
+      (is (= ["global.distinct-count"]
+             (map :part (get-in (fingerprint-in-one-run! {:answer (answer-for #{"NAME"} name-answer)})
+                                ["NAME" :fingerprint_origin :parts])))))
+    (testing "an answer whose origin has a key that the closed schema does not name is not used"
       (let [answer (assoc-in name-answer [:origin :debug] {:values ["a value of the column"]})
-            parts  (get-in (fingerprint-in-one-run! {:answer (answer-for #{"NAME"} answer)})
-                           ["NAME" :fingerprint_origin :parts])]
-        (is (= ["global.distinct-count"] (map :part parts)))
-        (is (every? #(= #{:part :source :kind :collected-at} (set (keys %))) parts))))))
+            field  (get (fingerprint-in-one-run! {:answer (answer-for #{"NAME"} answer)}) "NAME")]
+        (is (= 100 (get-in field [:fingerprint :global :distinct-count])))
+        (is (nil? (get-in field [:fingerprint_origin :parts])))))))
 
 (deftest catalog-does-not-give-a-primary-key-a-fingerprint-test
   (mt/test-driver :h2
@@ -879,14 +885,18 @@
                                 {:fingerprint nil :fingerprint_version 0 :last_analyzed nil})
                     (.get ^java.util.concurrent.Future (sync.sync/sync-tables-in-background! tables))))))))))
 
-(deftest catalog-of-a-driver-that-only-inherits-the-method-is-not-asked-test
+(deftest catalog-is-asked-only-of-a-driver-that-declares-the-feature-test
   (mt/test-driver :h2
-    (testing "control: the driver with its own method is asked"
+    (testing "control: the driver that declares the feature is asked"
       (is (= 9999 (get-in (fingerprint-in-one-run! {:answer (answer-for #{"NAME"} name-answer)})
                           ["NAME" :fingerprint :global :distinct-count]))))
-    (testing "a driver that declares the feature but only inherits the method is not asked"
+    (testing "a child driver that declares the feature is asked, with the method it inherits"
+      (is (= 9999 (get-in (fingerprint-in-one-run! {:driver ::catalog-child
+                                                    :answer (answer-for #{"NAME"} name-answer)})
+                          ["NAME" :fingerprint :global :distinct-count]))))
+    (testing "a child driver that does not declare the feature is not asked"
       (let [{:keys [fingerprint fingerprint_origin]} (get (fingerprint-in-one-run!
-                                                           {:driver ::catalog-child
+                                                           {:driver ::catalog-undeclared-child
                                                             :answer (answer-for #{"NAME"} name-answer)})
                                                           "NAME")]
         (is (= 100 (get-in fingerprint [:global :distinct-count])))

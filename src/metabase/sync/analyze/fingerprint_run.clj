@@ -60,7 +60,7 @@
         (when-not (realized? call)
           (future-cancel call))))))
 
-(mu/defn call-with-time-limit :- [:maybe [:map [:result :any]]]
+(mu/defn call-with-time-limit :- [:maybe [:map {:closed true} [:result :any]]]
   "Call `thunk`, a driver call of `kind` for `table`, in another thread with the caller's bindings, and wait for it at
   most [[sync.settings/fingerprint-driver-timeout-seconds]]. Returns `{:result r}` with what it returned, or nil when it
   threw or took too long. A failure, a timeout and a call that answered in more than a tenth of the limit are logged

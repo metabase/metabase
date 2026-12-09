@@ -133,7 +133,9 @@
                  #_:index-info
                  :database-replication
                  :stage-ctes/nest-single-row-aggregation
-                 :metadata/table-row-count-estimates]]
+                 :metadata/table-row-count-estimates
+                 ;; so that a child driver, such as Redshift, does not read `pg_stats`
+                 :table-statistics]]
   (defmethod driver/database-supports? [:postgres feature]
     [driver _feat _db]
     (= driver :postgres)))
@@ -180,11 +182,6 @@
       message)))
 
 ;;; ------------------------------------------------ Table statistics -----------------------------------------------
-
-;; Only for `:postgres` itself, so that a child driver, such as Redshift, does not read `pg_stats`.
-(defmethod driver/database-supports? [:postgres :table-statistics]
-  [driver _feature _db]
-  (= driver :postgres))
 
 (def ^:private table-statistics-timeout-seconds
   "The time limit of the catalog query for the statistics of a table."
@@ -261,7 +258,7 @@
               {:timeout     table-statistics-timeout-seconds
                :identifiers u/->kebab-case-en}))
 
-(mu/defn- field-statistics :- [:map-of :metabase.lib.schema.id/field :map]
+(mu/defn- field-statistics :- [:map-of :metabase.lib.schema.id/field ::driver/table-statistics.field]
   "The answers of [[driver/table-statistics]] by Field id for `fields`, from `rows` of [[statistics-rows]], with
   `origin` and `row-count`. A nested JSON field has no column of its own, so it gets nothing."
   [fields    :- [:sequential :map]
