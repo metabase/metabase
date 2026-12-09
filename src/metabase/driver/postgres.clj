@@ -360,39 +360,59 @@
         non-nil                [:in column non-nil]
         has-nil?               [:= column nil]))))
 
-(defn- pk-lookup-filter
-  "WHERE clause restricting the `information_schema` view `view` to the tables that [[describe-fields-sql]] describes."
-  [view schema-names table-names]
-  (let [col #(keyword (str view "." %))]
+(defn- described-tables-filter
+  "WHERE clause restricting `relation`, which has `table_schema` and `table_name` columns, to the tables that
+  `describe-fields-sql` describes: those outside system schemas, in `schema-names` and `table-names` when given."
+  [relation schema-names table-names]
+  (let [col #(keyword (str relation "." %))]
     [:and
-     [:raw (str view ".table_schema !~ '^information_schema|catalog_history|pg_'")]
+     [:raw (str relation ".table_schema !~ '^information_schema|catalog_history|pg_'")]
      (nullable-in (col "table_schema") schema-names)
      (when table-names [:in (col "table_name") table-names])]))
 
+(defn- materialize-pk-lookup?
+  "Whether `describe-fields-sql` should mark the CTEs of its primary-key lookup `MATERIALIZED`: only on PostgreSQL 12
+  or later, which has the keyword, and only when no `table-names` narrow the lookup to a few tables."
+  [dbms-version table-names]
+  ;; With table names, the inlined lookup reads those tables' rows by index; a materialized key_column_usage can scan
+  ;; all of pg_attribute instead (PostgreSQL 14 to 16).
+  (boolean (and (nil? table-names)
+                (some-> (:semantic-version dbms-version) (driver.u/semantic-version-gte [12])))))
+
+(defn- pk-lookup-ctes
+  "CTEs `tc` (primary-key constraints), `kc` (key columns) and `pk` (their join: schema, table and column of each
+  primary-key column) of the tables in `schema-names` and `table-names`."
+  [schema-names table-names materialize?]
+  ;; The planner estimates the PRIMARY KEY filter on table_constraints at about one row, and may then rerun
+  ;; key_column_usage once per constraint, or the whole lookup once per column row; the latter took minutes on large
+  ;; catalogs (#82569). A MATERIALIZED CTE is computed once. Before PostgreSQL 12 every CTE is, and the keyword does not
+  ;; parse. A materialized CTE gets no filters from the outer query, so tc and kc repeat them.
+  (let [cte (fn [cte-name query]
+              (cond-> [cte-name query] materialize? (conj :materialized)))]
+    [(cte :tc {:select [:constraint_name :table_schema :table_name]
+               :from   [:information_schema.table_constraints]
+               :where  [:and
+                        [:= :constraint_type [:inline "PRIMARY KEY"]]
+                        (described-tables-filter "table_constraints" schema-names table-names)]})
+     (cte :kc {:select [:constraint_name :table_schema :table_name :column_name]
+               :from   [:information_schema.key_column_usage]
+               :where  (described-tables-filter "key_column_usage" schema-names table-names)})
+     (cte :pk {:select [:tc.table_schema :tc.table_name :kc.column_name]
+               :from   [:tc]
+               :join   [:kc [:and
+                             [:= :tc.constraint_name :kc.constraint_name]
+                             [:= :tc.table_schema :kc.table_schema]
+                             [:= :tc.table_name :kc.table_name]]]})]))
+
+(defmethod driver/describe-fields :postgres
+  [driver database & {:as args}]
+  (sql-jdbc.sync/describe-fields driver database (assoc args :dbms-version (:dbms-version database))))
+
 (defmethod sql-jdbc.sync/describe-fields-sql :postgres
   ;; The implementation is based on `getColumns` in https://github.com/pgjdbc/pgjdbc/blob/fcc13e70e6b6bb64b848df4b4ba6b3566b5e95a3/pgjdbc/src/main/java/org/postgresql/jdbc/PgDatabaseMetaData.java
-  [driver & {:keys [schema-names table-names]}]
+  [driver & {:keys [schema-names table-names dbms-version]}]
   (sql/format
-   ;; MATERIALIZED makes Postgres compute each CTE once. Inline, the planner misestimates the PRIMARY KEY filter on
-   ;; table_constraints at about one row, then reruns key_column_usage, or the whole PK lookup, once per row of the
-   ;; other side. On catalogs with thousands of tables that takes minutes (#82569).
-   {:with [[:tc {:select [:constraint_name :table_schema :table_name]
-                 :from   [:information_schema.table_constraints]
-                 :where  [:and
-                          [:= :constraint_type [:inline "PRIMARY KEY"]]
-                          (pk-lookup-filter "table_constraints" schema-names table-names)]}
-            :materialized]
-           [:kc {:select [:constraint_name :table_schema :table_name :column_name]
-                 :from   [:information_schema.key_column_usage]
-                 :where  (pk-lookup-filter "key_column_usage" schema-names table-names)}
-            :materialized]
-           [:pk {:select [:tc.table_schema :tc.table_name :kc.column_name]
-                 :from   [:tc]
-                 :join   [:kc [:and
-                               [:= :tc.constraint_name :kc.constraint_name]
-                               [:= :tc.table_schema :kc.table_schema]
-                               [:= :tc.table_name :kc.table_name]]]}
-            :materialized]]
+   {:with (pk-lookup-ctes schema-names table-names (materialize-pk-lookup? dbms-version table-names))
     :union-all
     [{:select [[:c.column_name :name]
                [[:case
@@ -432,10 +452,7 @@
                    [:= :c.table_schema :pk.table_schema]
                    [:= :c.table_name :pk.table_name]
                    [:= :c.column_name :pk.column_name]]]
-      :where [:and
-              [:raw "c.table_schema !~ '^information_schema|catalog_history|pg_'"]
-              (nullable-in :c.table_schema schema-names)
-              (when table-names [:in :c.table_name table-names])]}
+      :where (described-tables-filter "c" schema-names table-names)}
      {:select [[:pa.attname :name]
                [[:case
                  [:in :ptn.nspname [[:inline "public"] [:inline "pg_catalog"]]]

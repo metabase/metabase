@@ -1577,46 +1577,88 @@
             "CREATE MATERIALIZED VIEW public.mv AS SELECT 1 AS id;"])
     details))
 
+(defn- do-with-pk-detection-db!
+  "Calls `f` with the details and the lib metadata of a `:model/Database` for [[create-pk-detection-db!]]'s database,
+  with its `:dbms-version` as the driver reports it."
+  [f]
+  (let [details (create-pk-detection-db!)]
+    (mt/with-temp [:model/Database {db-id :id} {:engine :postgres, :details details}]
+      (let [database (driver.u/lib-database db-id)]
+        (f details (assoc database :dbms-version (driver/dbms-version :postgres database)))))))
+
 (deftest describe-fields-detects-primary-keys-test
   (testing "describe-fields marks exactly the primary key columns, matched by schema, table and column (#82569)"
     (mt/test-driver :postgres
-      (let [details (create-pk-detection-db!)]
-        (mt/with-temp [:model/Database database {:engine :postgres, :details details}]
-          (let [pk-columns (fn [& args]
-                             (into #{}
-                                   (map (juxt :table-schema :table-name :name (comp boolean :pk?)))
-                                   (apply driver/describe-fields :postgres (driver.u/lib-database (:id database)) args)))]
-            (is (= #{["other"  "single_pk"    "a"  true]
-                     ["other"  "single_pk"    "id" false]
-                     ["public" "composite_pk" "a"  true]
-                     ["public" "composite_pk" "b"  true]
-                     ["public" "composite_pk" "c"  false]
-                     ["public" "mv"           "id" false]
-                     ["public" "no_pk"        "a"  false]
-                     ["public" "no_pk"        "id" false]
-                     ["public" "single_pk"    "a"  false]
-                     ["public" "single_pk"    "id" true]}
-                   (pk-columns)))
-            (testing "filtered by schema and table"
-              (is (= #{["other" "single_pk" "a"  true]
-                       ["other" "single_pk" "id" false]}
-                     (pk-columns :schema-names ["other"] :table-names ["single_pk"]))))))))))
+      (do-with-pk-detection-db!
+       (fn [_details database]
+         (doseq [dbms-version [(:dbms-version database) {:semantic-version [11 22]} nil]]
+           (testing (str "with server version " (pr-str (:semantic-version dbms-version)))
+             (let [pk-columns (fn [& args]
+                                (into #{}
+                                      (map (juxt :table-schema :table-name :name (comp boolean :pk?)))
+                                      (apply driver/describe-fields :postgres
+                                             (assoc database :dbms-version dbms-version) args)))]
+               (is (= #{["other"  "single_pk"    "a"  true]
+                        ["other"  "single_pk"    "id" false]
+                        ["public" "composite_pk" "a"  true]
+                        ["public" "composite_pk" "b"  true]
+                        ["public" "composite_pk" "c"  false]
+                        ["public" "mv"           "id" false]
+                        ["public" "no_pk"        "a"  false]
+                        ["public" "no_pk"        "id" false]
+                        ["public" "single_pk"    "a"  false]
+                        ["public" "single_pk"    "id" true]}
+                      (pk-columns)))
+               (testing "filtered by schema"
+                 (is (= #{["other" "single_pk" "a"  true]
+                          ["other" "single_pk" "id" false]}
+                        (pk-columns :schema-names ["other"]))))
+               (testing "filtered by schema and table"
+                 (is (= #{["public" "single_pk" "a"  false]
+                          ["public" "single_pk" "id" true]}
+                        (pk-columns :schema-names ["public"] :table-names ["single_pk"]))))))))))))
 
-(deftest describe-fields-scans-primary-keys-once-test
-  (testing "describe-fields-sql reads table_constraints and key_column_usage once each, and joins them once, as
-            materialized CTEs, whatever plan the planner would prefer (#82569)"
+(defn- explain
+  "The text of the plan of the query `sql-and-params` on `details`, with `options` such as `ANALYZE` (a string)."
+  [details options [sql & params]]
+  (str/join "\n" (map (keyword "query plan")
+                      (jdbc/query (sql-jdbc.conn/connection-details->spec :postgres details)
+                                  (into [(str "EXPLAIN " options " " sql)] params)))))
+
+(deftest describe-fields-materializes-primary-key-lookup-test
+  (testing "describe-fields-sql computes table_constraints, key_column_usage and their join once each, as materialized
+            CTEs, on PostgreSQL 12 and later when no table names are given (#82569)"
     (mt/test-driver :postgres
-      (let [details (create-pk-detection-db!)
-            spec    (sql-jdbc.conn/connection-details->spec :postgres details)
-            plan    (fn [args]
-                      (let [[sql & params] (sql-jdbc.sync/describe-fields-sql :postgres args)]
-                        (str/join "\n" (map (keyword "query plan")
-                                            (jdbc/query spec (into [(str "EXPLAIN " sql)] params))))))]
-        (doseq [args [{} {:schema-names ["public"] :table-names ["single_pk"]}]]
-          (testing (pr-str args)
-            (let [plan (plan args)]
-              (doseq [cte ["tc" "kc" "pk"]]
-                (is (re-find (re-pattern (str "CTE Scan on " cte "\\b")) plan) plan)))))))))
+      (do-with-pk-detection-db!
+       (fn [details {:keys [dbms-version]}]
+         (doseq [args [{:dbms-version dbms-version}
+                       {:dbms-version dbms-version, :schema-names ["public"]}]]
+           (testing (pr-str args)
+             (let [plan (explain details "" (sql-jdbc.sync/describe-fields-sql :postgres args))]
+               (doseq [cte ["tc" "kc" "pk"]]
+                 (is (re-find (re-pattern (str "CTE Scan on " cte "\\b")) plan) plan)))))
+         (testing "without MATERIALIZED, which servers older than 12 cannot parse, for one table or an unknown version"
+           (doseq [args [{:dbms-version {:semantic-version [11 22]}}
+                         {}
+                         {:dbms-version dbms-version, :schema-names ["public"], :table-names ["single_pk"]}]]
+             (testing (pr-str args)
+               (let [[sql] (sql-jdbc.sync/describe-fields-sql :postgres args)]
+                 (is (re-find #"^WITH " sql))
+                 (is (not (re-find #"(?i)MATERIALIZED" sql))))))))))))
+
+(deftest describe-fields-filters-primary-key-lookup-test
+  (testing "the materialized primary-key lookup reads only the requested schema, since it gets no filters from the
+            outer query (#82569)"
+    (mt/test-driver :postgres
+      (do-with-pk-detection-db!
+       (fn [details {:keys [dbms-version]}]
+         (let [plan (explain details "(ANALYZE, COSTS OFF, TIMING OFF)"
+                             (sql-jdbc.sync/describe-fields-sql :postgres {:dbms-version dbms-version
+                                                                           :schema-names ["other"]}))]
+           (testing "one primary key in schema `other`"
+             (is (re-find #"CTE Scan on tc \(actual rows=1 loops=1\)" plan) plan))
+           (testing "one key column in schema `other`"
+             (is (re-find #"CTE Scan on kc \(actual rows=1 loops=1\)" plan) plan))))))))
 
 ;; API tests are in [[metabase.actions-rest.api-test]]
 (deftest ^:parallel actions-maybe-parse-sql-violate-not-null-constraint-test
