@@ -69,7 +69,7 @@
 
 (set! *warn-on-reflection* true)
 
-(deftest default-schema-test
+(deftest ^:parallel default-schema-test
   (mt/test-driver :snowflake
     (testing "details naming no schema fall back to PUBLIC, which is how Metabase has always read them"
       (is (= "PUBLIC"
@@ -327,7 +327,7 @@
                        :wif-token    (fake-jwt {:sub "s"})))]
       (is (not (contains? spec :password-expiry-timestamp))))))
 
-(deftest connection-details->spec-wif-cloud-providers-test
+(deftest ^:parallel connection-details->spec-wif-cloud-providers-test
   (testing "WIF AWS/AZURE/GCP set no client-side credential fields (self-hosted only -- Metabase Cloud rejects these)"
     (mt/with-dynamic-fn-redefs [premium-features/is-hosted? (constantly false)]
       (doseq [provider ["AWS" "AZURE" "GCP"]]
@@ -340,7 +340,7 @@
             (is (not (contains? spec :token)))
             (is (not (contains? spec :token_file_path)))))))))
 
-(deftest connection-details->spec-wif-hosted-rejects-ambient-providers-test
+(deftest ^:parallel connection-details->spec-wif-hosted-rejects-ambient-providers-test
   (testing "On Metabase Cloud, ambnient WIF providers (e.g., AWS, AZURE, GCP) are not allowed."
     (mt/with-dynamic-fn-redefs [premium-features/is-hosted? (constantly true)]
       (doseq [provider ["AWS" "AZURE" "GCP"]]
@@ -379,7 +379,7 @@
             (is (= "WORKLOAD_IDENTITY" (:authenticator spec)))
             (is (= provider (:workloadIdentityProvider spec)))))))))
 
-(deftest wif-provider-options-hidden-when-hosted-test
+(deftest ^:parallel wif-provider-options-hidden-when-hosted-test
   (let [wif-provider-values
         (fn [] (->> (:details-fields (:snowflake (driver.u/available-drivers-info)))
                     (m/find-first #(= "wif-provider" (:name %)))
@@ -735,7 +735,7 @@
         "special,./;'[]-=`~!@#$%^&*()_+|}{:?><}chars"
         "üñïçodé"))))
 
-(deftest ddl-statements-test
+(deftest ^:parallel ddl-statements-test
   (testing "make sure we didn't break the code that is used to generate DDL statements when we add new test datasets"
     (mt/with-dynamic-fn-redefs [test.data.snowflake/qualified-db-name (constantly "v4_test-data")]
       (testing "Create DB DDL statements"
@@ -1285,7 +1285,7 @@
                       {:schema-names [(:schema table)]
                        :table-names  [(:name table)]}))))))))
 
-(deftest can-change-from-password-test
+(deftest ^:parallel can-change-from-password-test
   (mt/test-driver
     :snowflake
     ;; the test DB authenticates with a private key, so give it a password to switch away from
@@ -1640,7 +1640,7 @@
             (is (= [expected]
                    (mt/first-row (qp/process-query query))))))))))
 
-(deftest local-date-time-parameter-test
+(deftest ^:parallel local-date-time-parameter-test
   (test-temporal-instance
    #t "2024-04-25T14:44:00"
    "2024-04-25T14:44:00Z"))
@@ -2026,7 +2026,7 @@
                                     :breakout [tested-day]
                                     :filter [:= tested-field (t/format :iso-local-date yesterday-last)]})))))))))))))))))
 
-(deftest snowflake-all-auth-combos-test
+(deftest ^:parallel snowflake-all-auth-combos-test
   (mt/test-driver
     :snowflake
     (let [dbdef (tx/get-dataset-definition (data.impl/resolve-dataset-definition *ns* 'test-data))
@@ -2070,7 +2070,7 @@
             (is (= :private-key-id (m/find-first #{:private-key-path :private-key-value :private-key-id} (reverse result)))
                 (str [idxs result]))))))))
 
-(deftest have-select-privelege?-timeout-test
+(deftest ^:parallel have-select-privelege?-timeout-test
   (mt/test-driver :snowflake
     (let [{schema :schema, table-name :name} (t2/select-one :model/Table :id (mt/id :checkins))]
       (qp.store/with-metadata-provider (mt/id)
@@ -2164,7 +2164,7 @@
       :type/Text               [:TEXT]
       :type/Time               [:TIME])))
 
-(deftest snowflake-string-filter-tests
+(deftest ^:parallel snowflake-string-filter-tests
   (mt/test-driver :snowflake
     (let [mp (mt/metadata-provider)
           products (lib.metadata/table mp (mt/id :products))
@@ -2289,7 +2289,7 @@
         (testing msg
           (is (str/includes? (compile! filter-clause) expected)))))))
 
-(deftest snowflake-collate-comparison-test
+(deftest ^:parallel snowflake-collate-comparison-test
   (mt/test-driver :snowflake
     (let [mp (mt/metadata-provider)
           products (lib.metadata/table mp (mt/id :products))
@@ -2354,7 +2354,7 @@
         (is (= "users" (:name table)) "Should be plain name, not 'transform_test_users'")
         (is (= "PUBLIC" (:schema table)))))))
 
-(deftest hour-bucketing-time-field-in-source-query-test
+(deftest ^:parallel hour-bucketing-time-field-in-source-query-test
   (testing "Hour group-by on time fields from a source query should work (#68065)"
     (mt/test-driver :snowflake
       (mt/dataset time-test-data
@@ -2388,7 +2388,7 @@
                                         {:kind :clustering :name "by_cat"
                                          :columns [{:name "c\"; DROP TABLE x; --"}]})))))
 
-(deftest upload-type->database-type-test
+(deftest ^:parallel upload-type->database-type-test
   (testing "upload types render to the expected Snowflake DDL via the generic create-table! path"
     ;; End-to-end behavior is covered by [[metabase.upload.impl-test]].
     (let [column-type (fn [upload-type]
@@ -2419,7 +2419,7 @@
                :updated    (column-type :metabase.upload/offset-datetime))
               :primary-key [:_mb_row_id]))))))
 
-(deftest temporal-bind->string-test
+(deftest ^:parallel temporal-bind->string-test
   (testing "temporal upload binds keep full nanosecond precision"
     ;; The CSV parser accepts arbitrary sub-second precision, so formatting with fewer than 9 fractional
     ;; digits would silently truncate values on upload.
@@ -2477,7 +2477,7 @@
                        (catch clojure.lang.ExceptionInfo e (ex-data e))))
               (str "should be refused: " k)))))))
 
-(deftest authenticator-values-read-connection-uri-test
+(deftest ^:parallel authenticator-values-read-connection-uri-test
   ;; private-key auth moves the connection string from `:subname` into `:connection-uri`
   (testing "an `authenticator` in `:connection-uri` is found as well as one in `:subname`"
     (doseq [k [:subname :connection-uri]]

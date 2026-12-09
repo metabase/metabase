@@ -232,7 +232,7 @@
         (execute-ddl! [(format "DROP TABLE %s.%s" s t)
                        (format "DROP SCHEMA %s" s)])))))
 
-(deftest test-database-connection-test
+(deftest ^:parallel test-database-connection-test
   (mt/test-driver :presto-jdbc
     (testing "can-test-database-connection works properly"
       ;; for whatever reason, :let-user-control-scheduling is the only "always available" option that goes into details
@@ -285,7 +285,7 @@
   (doto (File/createTempFile prefix ".jks")
     .deleteOnExit))
 
-(deftest ssl-store-properties-test
+(deftest ^:parallel ssl-store-properties-test
   (testing "SSL keystore and truststore properties are added as URL parameters"
     (let [keystore   (create-dummy-keystore "keystore")
           truststore (create-dummy-keystore "truststore")
@@ -313,11 +313,11 @@
           (.delete truststore)
           (.delete keystore))))))
 
-(deftest bytes-to-varbinary-test
+(deftest ^:parallel bytes-to-varbinary-test
   (is (= ["FROM_BASE64(?)" "YSBzdHJpbmc="]
          (sql/format (sql.qp/->honeysql :presto-jdbc (.getBytes "a string"))))))
 
-(deftest column->field-test
+(deftest ^:parallel column->field-test
   (testing "no field comment with blank column"
     (is (= {:name "foo"
             :database-type "integer"

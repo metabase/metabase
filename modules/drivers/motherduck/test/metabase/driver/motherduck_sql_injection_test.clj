@@ -66,7 +66,7 @@
     {:params (mt/rows (qp/process-query query))
      :inline (mt/rows (qp/process-query (mt/native-query {:query (:query inlined)})))}))
 
-(deftest hostile-values-test
+(deftest ^:parallel hostile-values-test
   (mt/test-driver :motherduck
     (mt/dataset sql-injection
       (let [mp    (mt/metadata-provider)
@@ -91,7 +91,7 @@
                          rows-both-ways)))))))
       (is (canary-intact?)))))
 
-(deftest hostile-identifiers-test
+(deftest ^:parallel hostile-identifiers-test
   (mt/test-driver :motherduck
     (mt/dataset sql-injection
       (let [mp    (mt/metadata-provider)
@@ -116,7 +116,7 @@
                      rows-both-ways)))))
       (is (canary-intact?)))))
 
-(deftest hostile-aliases-test
+(deftest ^:parallel hostile-aliases-test
   (mt/test-driver :motherduck
     (mt/dataset sql-injection
       (let [mp        (mt/metadata-provider)
@@ -168,7 +168,7 @@
         mt/rows
         ffirst)))
 
-(deftest json-key-test
+(deftest ^:parallel json-key-test
   (mt/test-driver :motherduck
     (mt/dataset sql-injection
       (testing "nested JSON fields read exactly their own key"
