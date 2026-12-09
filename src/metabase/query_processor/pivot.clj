@@ -75,7 +75,9 @@
   "Keep the breakouts at `breakout-indexes-to-keep`, which must be in ascending order, and remove all other breakouts
   along with the order-bys on them."
   [query                    :- ::lib.schema/query
-   breakout-indexes-to-keep :- [:maybe ::pivot.common/breakout-combination]]
+   breakout-indexes-to-keep :- [:maybe [:and
+                                        ::pivot.common/breakout-combination
+                                        [:fn {:error/message "ascending indexes"} #(or (empty? %) (apply < %))]]]]
   (let [keep? (set breakout-indexes-to-keep)]
     (reduce
      (fn [query [i a-breakout]]

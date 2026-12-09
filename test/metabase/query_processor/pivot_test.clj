@@ -1307,29 +1307,40 @@
                (mt/rows
                 (qp.pivot/run-pivot-query query))))))))
 
-(deftest ^:parallel pivot-with-breakout-order-by-test
+(deftest pivot-with-breakout-order-by-test
   (testing "Pivot queries keep the direction of an `:order-by` on a breakout (#60041)"
-    (mt/dataset test-data
-      (doseq [[direction sort-fn] [[:desc #(sort-by identity (comp - compare) %)]
-                                   [:asc  sort]]]
-        (testing direction
-          (let [query    (mt/mbql-query products
-                           {:breakout    [!year.created_at $category]
-                            :aggregation [[:count]]
-                            :order-by    [[direction !year.created_at]]})
-                rows     (mt/rows (qp.pivot/run-pivot-query query))
-                ;; row: year, category, pivot-grouping, count. Group 0 has both breakouts; group 2 only the year.
-                years-in (fn [group]
-                           (->> rows
-                                (filter #(= group (nth % 2)))
-                                (map first)
-                                distinct))]
-            (testing "premise: more than one year"
-              (is (< 1 (count (years-in 0)))))
-            (doseq [group [0 2]]
-              (testing (str "pivot-grouping " group)
-                (is (= (sort-fn (years-in group))
-                       (years-in group)))))))))))
+    (doseq [[flow single? drivers] [["multi-query" false (qp.pivot.test-util/applicable-drivers)]
+                                    ["single-query" true (set/intersection
+                                                          (qp.pivot.test-util/applicable-drivers)
+                                                          (mt/normal-drivers-with-feature :native-pivot-tables))]]]
+      (testing flow
+        (mt/test-drivers drivers
+          (qp.pivot.test-util/do-with-pivot-flow-pinned!
+           single?
+           (fn []
+             (doseq [[direction sort-fn] [[:desc #(sort u/reverse-compare %)]
+                                          [:asc  sort]]]
+               (testing direction
+                 (let [mp       (mt/metadata-provider)
+                       year     (lib/with-temporal-bucket (lib.metadata/field mp (mt/id :products :created_at)) :year)
+                       query    (-> (lib/query mp (lib.metadata/table mp (mt/id :products)))
+                                    (lib/aggregate (lib/count))
+                                    (lib/breakout year)
+                                    (lib/breakout (lib.metadata/field mp (mt/id :products :category)))
+                                    (lib/order-by year direction))
+                       rows     (mt/rows (qp.pivot/run-pivot-query query))
+                       ;; row: year, category, pivot-grouping, count. Group 0 has both breakouts; group 2 only the year.
+                       years-in (fn [group]
+                                  (->> rows
+                                       (filter #(== group (nth % 2)))
+                                       (map first)
+                                       distinct))]
+                   (testing "premise: more than one year"
+                     (is (< 1 (count (years-in 0)))))
+                   (doseq [group [0 2]]
+                     (testing (str "pivot-grouping " group)
+                       (is (= (sort-fn (years-in group))
+                              (years-in group)))))))))))))))
 
 (def ^:private order-by-aggregation-expected-results
   ;; breakout 0: rating
