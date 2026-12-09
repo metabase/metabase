@@ -90,7 +90,7 @@ function ScalarComponent(
   const sublabel = settings["scalar.sublabel"];
   const isMetricsViewer = label !== undefined;
 
-  const { tier, availableWidth, titleElement, description } =
+  const { tier, availableWidth, titleElement, description, truncatedTitle } =
     useScalarCardShell(props, {
       hideTitle: isMetricsViewer,
       wrapsTitle: true,
@@ -111,6 +111,7 @@ function ScalarComponent(
       <ScalarCardShell
         actionButtons={actionButtons}
         description={description}
+        truncatedTitle={truncatedTitle}
         tier={tier}
       >
         <GoalResolvingState />
@@ -194,6 +195,7 @@ function ScalarComponent(
       tier={tier}
       actionButtons={actionButtons}
       description={description}
+      truncatedTitle={truncatedTitle}
     >
       <Box maw="100%" pos="relative" px={`${goalWarningWidthPx}px`}>
         <ScalarValueContainer

@@ -1,9 +1,9 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
-import { Children, type ReactNode } from "react";
+import { Children, type ReactNode, useState } from "react";
 
 import { Markdown } from "metabase/common/components/Markdown";
 import { useTranslateContent } from "metabase/content-translation/hooks";
-import { Stack, Tooltip } from "metabase/ui";
+import { Box, Stack, Tooltip } from "metabase/ui";
 import { getRootFontScale } from "metabase/visualizations/lib/scalar_utils";
 import type {
   VisualizationPassThroughProps,
@@ -16,7 +16,9 @@ import { ScalarWrapper } from "./ScalarValue";
 import S from "./ScalarValue.module.css";
 import { type ScalarSizeTier, getScalarSizeTier } from "./sizing";
 
-const DESCRIPTION_TOOLTIP_MAX_WIDTH = "22em";
+const TOOLTIP_MAX_WIDTH = "22em";
+// The line height of the description's Markdown paragraphs.
+const DESCRIPTION_LINE_HEIGHT = "1.57em";
 
 type ScalarCardProps = VisualizationProps & VisualizationPassThroughProps;
 
@@ -49,10 +51,13 @@ export function useScalarCardShell(
   const availableWidth = Math.max(width - 2 * tier.xPadding * rootFontScale, 0);
 
   const tc = useTranslateContent();
-  const title = showTitle && !hideTitle ? tc(settings["card.title"]) : null;
+  const title: string | null | undefined =
+    showTitle && !hideTitle ? tc(settings["card.title"]) : null;
   const isEditingDashboard = isDashboard && isEditing;
   const description: string | null | undefined =
     title && !isEditingDashboard ? tc(settings["card.description"]) : null;
+
+  const [isTitleTruncated, setIsTitleTruncated] = useState(false);
 
   const canSelectTitle =
     onChangeCardAndRun != null &&
@@ -69,6 +74,7 @@ export function useScalarCardShell(
       icon={headerIcon}
       getHref={canSelectTitle ? getHref : undefined}
       onSelectTitle={canSelectTitle ? handleSelectTitle : undefined}
+      onTruncatedChange={setIsTitleTruncated}
     >
       {title}
     </ScalarTitle>
@@ -80,6 +86,7 @@ export function useScalarCardShell(
     availableWidth,
     titleElement,
     description,
+    truncatedTitle: isTitleTruncated ? title : null,
   };
 }
 
@@ -87,6 +94,7 @@ interface ScalarCardShellProps {
   tier: ScalarSizeTier;
   actionButtons: ReactNode;
   description?: string | null;
+  truncatedTitle?: string | null;
   children: ReactNode;
 }
 
@@ -94,17 +102,30 @@ export function ScalarCardShell({
   tier,
   actionButtons,
   description,
+  truncatedTitle,
   children,
 }: ScalarCardShellProps) {
+  // A title above a description takes its line height, and a blank line apart.
+  const titleSpacing = description ? DESCRIPTION_LINE_HEIGHT : undefined;
+
   return (
     <Tooltip
-      disabled={!description}
+      disabled={!truncatedTitle && !description}
       yieldToOthers
-      maw={DESCRIPTION_TOOLTIP_MAX_WIDTH}
+      maw={TOOLTIP_MAX_WIDTH}
       label={
-        <Markdown dark compact disallowHeading unstyleLinks lineClamp={8}>
-          {description ?? ""}
-        </Markdown>
+        <>
+          {truncatedTitle && (
+            <Box lh={titleSpacing} mb={titleSpacing}>
+              {truncatedTitle}
+            </Box>
+          )}
+          {description && (
+            <Markdown dark compact disallowHeading unstyleLinks lineClamp={8}>
+              {description}
+            </Markdown>
+          )}
+        </>
       }
     >
       <ScalarWrapper

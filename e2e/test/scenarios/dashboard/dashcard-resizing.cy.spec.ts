@@ -665,11 +665,8 @@ describe("issue 31628", () => {
     cy.findByRole("tooltip").should("not.exist");
   };
 
-  const assertOnlyDescriptionIsShown = (description: string) =>
-    cy
-      .findByRole("tooltip")
-      .invoke("text")
-      .should((text) => expect(text.trim()).to.eq(description));
+  const assertCardTooltipIsShown = (description: string) =>
+    cy.findByRole("tooltip").should("contain.text", description);
 
   beforeEach(() => {
     H.restore();
@@ -752,7 +749,7 @@ describe("issue 31628", () => {
       .should("contain", SCALAR_QUESTION.name)
       .and("be.visible");
     scalarContainer(card("scalar2x2")).realHover();
-    assertOnlyDescriptionIsShown(SCALAR_QUESTION.description);
+    assertCardTooltipIsShown(SCALAR_QUESTION.description);
     moveMouseAway();
 
     cy.log(
@@ -762,7 +759,7 @@ describe("issue 31628", () => {
       H.assertIsNotEllipsified($element[0]),
     );
     scalarContainer(card("scalar6x3")).realHover();
-    assertOnlyDescriptionIsShown(SCALAR_QUESTION.description);
+    assertCardTooltipIsShown(SCALAR_QUESTION.description);
     moveMouseAway();
 
     cy.log("smart scalar 2x2: should not truncate value");
@@ -775,7 +772,7 @@ describe("issue 31628", () => {
       .should("contain", SMART_SCALAR_QUESTION.name)
       .and("be.visible");
     scalarContainer(card("smart2x2")).realHover();
-    assertOnlyDescriptionIsShown(SMART_SCALAR_QUESTION.description);
+    assertCardTooltipIsShown(SMART_SCALAR_QUESTION.description);
     moveMouseAway();
 
     cy.log(
@@ -809,10 +806,12 @@ describe("issue 31628", () => {
 
     ["smart7x3", "smart7x4"].forEach((key) => {
       cy.log(
-        `${key}: should truncate the inline title and show only the title on hover`,
+        `${key}: should truncate the inline title and show it with the description on hover`,
       );
       card(key).findByTestId("scalar-title").realHover();
-      cy.findByRole("tooltip").should("have.text", SMART_SCALAR_QUESTION.name);
+      cy.findByRole("tooltip")
+        .should("contain.text", SMART_SCALAR_QUESTION.name)
+        .and("contain.text", SMART_SCALAR_QUESTION.description);
       moveMouseAway();
 
       cy.log(
@@ -822,7 +821,7 @@ describe("issue 31628", () => {
         H.assertIsNotEllipsified($element[0]),
       );
       scalarContainer(card(key)).realHover();
-      assertOnlyDescriptionIsShown(SMART_SCALAR_QUESTION.description);
+      assertCardTooltipIsShown(SMART_SCALAR_QUESTION.description);
       moveMouseAway();
 
       cy.log(`${key}: should display the period as part of the comparison`);
@@ -840,7 +839,7 @@ describe("issue 31628", () => {
         `${key}: should not show a panel for a single fully-displayed comparison`,
       );
       previousValue(card(key)).realHover();
-      assertOnlyDescriptionIsShown(SMART_SCALAR_QUESTION.description);
+      assertCardTooltipIsShown(SMART_SCALAR_QUESTION.description);
       moveMouseAway();
     });
 

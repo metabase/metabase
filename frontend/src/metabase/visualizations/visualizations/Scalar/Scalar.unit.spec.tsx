@@ -343,25 +343,22 @@ describe("Scalar", () => {
       );
     });
 
-    it("should show the full title instead of the description when hovering a truncated title", async () => {
+    it("should show the full title and then the description on card hover when the title is truncated", async () => {
       mockTextOverflow();
       setupTooltips({ description: "Scalar description" });
 
-      await userEvent.hover(screen.getByText("Scalar Title"));
+      await userEvent.hover(screen.getByTestId("scalar-root"));
 
-      expect(
-        await screen.findByRole("tooltip", { name: "Scalar Title" }),
-      ).not.toHaveAttribute("data-replaced");
-      expect(
-        screen.getByRole("tooltip", { name: "Scalar description" }),
-      ).toHaveAttribute("data-replaced");
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(
+        /^Scalar Title\s*Scalar description$/,
+      );
     });
 
-    it("should show only the full title when a truncated title has no description", async () => {
+    it("should show only the full title on card hover when a truncated title has no description", async () => {
       mockTextOverflow();
       setupTooltips();
 
-      await userEvent.hover(screen.getByText("Scalar Title"));
+      await userEvent.hover(screen.getByTestId("scalar-root"));
 
       expect(await screen.findByRole("tooltip")).toHaveTextContent(
         /^Scalar Title$/,
