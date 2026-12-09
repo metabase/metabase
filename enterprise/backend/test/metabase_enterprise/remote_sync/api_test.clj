@@ -637,7 +637,9 @@
                   turn-off!   #(mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings"
                                                      {:git-sync-url nil})]
               (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings"
-                                    {:git-sync-url url :git-sync-type "read-write" :collections {(:id collection) true}})
+                                    {:git-sync-url  url
+                                     :git-sync-type "read-write"
+                                     :collections   {(:id collection) true}})
               (is (dirty-card?))
               (turn-off!)
               (testing "nothing is dirty while git integration is off"

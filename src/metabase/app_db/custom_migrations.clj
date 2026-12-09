@@ -2364,7 +2364,7 @@
    "remote-sync-task-time-limit-ms"  "git-sync-task-time-limit-ms"
    "remote-sync-git-timeout-seconds" "git-sync-timeout-seconds"})
 
-(defn- rebind-value-with-aad
+(defn- value-with-aad-for-key
   "`value-with-aad`, a `setting.value_with_aad` stored under the key `from-key`, in the form to store under the key
   `to-key`. With MB_ENCRYPTION_SECRET_KEY set, a value shaped like ciphertext is decrypted under the AAD of `from-key`,
   throwing when it does not decrypt, and encrypted under the AAD of `to-key`; any other value, and every value without
@@ -2379,17 +2379,17 @@
 
 (defn- rename-setting-rows!
   "Move the setting row of each key of `renames` to the key it maps to, replacing any row stored there. The legacy
-  `value` moves unchanged, ciphertext or plaintext alike; `value_with_aad` is rebound with [[rebind-value-with-aad]]."
+  `value` moves unchanged, ciphertext or plaintext alike; `value_with_aad` is rebound with [[value-with-aad-for-key]]."
   [renames]
-  (doseq [{:keys [key value_with_aad]} (t2/query {:select [:key :value_with_aad]
-                                                  :from   [:setting]
-                                                  :where  [:in :key (keys renames)]})
-          :let [new-key (renames key)]]
+  (doseq [{old-key :key, value-with-aad :value_with_aad} (t2/query {:select [:key :value_with_aad]
+                                                                    :from   [:setting]
+                                                                    :where  [:in :key (keys renames)]})
+          :let [new-key (renames old-key)]]
     (t2/query {:delete-from :setting :where [:= :key new-key]})
     (t2/query {:update :setting
                :set    {:key            new-key
-                        :value_with_aad (rebind-value-with-aad value_with_aad key new-key)}
-               :where  [:= :key key]})))
+                        :value_with_aad (value-with-aad-for-key value-with-aad old-key new-key)}
+               :where  [:= :key old-key]})))
 
 (define-reversible-migration RenameRemoteSyncSettingsToGitSync
   (rename-setting-rows! remote-sync-setting-renames)

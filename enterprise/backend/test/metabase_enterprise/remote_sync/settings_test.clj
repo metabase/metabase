@@ -17,19 +17,17 @@
                                     mb-remote-sync-auto-import-rate    "7"
                                     mb-remote-sync-task-time-limit-ms  "1000"
                                     mb-remote-sync-git-timeout-seconds "9"]
-        (is (= {:git-sync-enabled            true
-                :git-sync-url                "https://example.com/repo.git"
-                :git-sync-token              "github_pat_example"
-                :git-sync-branch             "develop"
-                :git-sync-type               :read-write
-                :git-sync-branch-read-only   true
-                :git-sync-auto-import        true
-                :git-sync-auto-import-rate   7
-                :git-sync-task-time-limit-ms 1000
-                :git-sync-timeout-seconds    9}
-               (into {} (map (juxt identity setting/get))
-                     [:git-sync-enabled :git-sync-url :git-sync-token :git-sync-branch :git-sync-type :git-sync-branch-read-only
-                      :git-sync-auto-import :git-sync-auto-import-rate :git-sync-task-time-limit-ms :git-sync-timeout-seconds])))))))
+        (let [expected {:git-sync-enabled            true
+                        :git-sync-url                "https://example.com/repo.git"
+                        :git-sync-token              "github_pat_example"
+                        :git-sync-branch             "develop"
+                        :git-sync-type               :read-write
+                        :git-sync-branch-read-only   true
+                        :git-sync-auto-import        true
+                        :git-sync-auto-import-rate   7
+                        :git-sync-task-time-limit-ms 1000
+                        :git-sync-timeout-seconds    9}]
+          (is (= expected (into {} (map (juxt identity setting/get)) (keys expected)))))))))
 
 (deftest setting-api-accepts-remote-sync-names-test
   (mt/with-premium-features #{:remote-sync}
