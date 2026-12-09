@@ -133,8 +133,11 @@
 (methodical/defmethod events/publish-event! ::worktree-create
   [_topic {:keys [worktree-id]}]
   ;; Built now, while the worktree is empty, the index then takes the worktree's writes, including those of its pulls.
-  (app-db/with-worktree-scope worktree-id
-    (search.worktree/request-index-build!)))
+  ;; The build runs on a connection of its own, which cannot see the worktree before the commit. On MySQL it would wait
+  ;; for the creating transaction while it holds the index's lock, which that transaction may need.
+  (app-db/do-after-commit
+   #(app-db/with-worktree-scope worktree-id
+      (search.worktree/request-index-build!))))
 
 (methodical/defmethod events/publish-event! ::search
   [topic event]

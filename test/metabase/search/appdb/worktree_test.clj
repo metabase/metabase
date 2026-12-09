@@ -413,6 +413,12 @@
           (is (= [(first worktree-ids)]
                  (build-requests! #(events/publish-event! :event/remote-sync-worktree-create
                                                           {:worktree-id (first worktree-ids)})))))
+        (testing "a worktree created in a transaction is built once it commits, and not when it rolls back"
+          (let [create! #(events/publish-event! :event/remote-sync-worktree-create {:worktree-id (first worktree-ids)})]
+            (is (= {:committed [(first worktree-ids)], :rolled-back []}
+                   {:committed   (build-requests! #(t2/with-transaction [_conn] (create!)))
+                    :rolled-back (build-requests! #(t2/with-transaction [_conn nil {:rollback-only true}]
+                                                     (create!)))}))))
         (testing "initializing or rebuilding main's index requests the build of each other worktree's index"
           (is (=? {:init    (every-pred #(every? (set %) worktree-ids) #(not-any? #{mdb/default-worktree-id} %))
                    :reindex (every-pred #(every? (set %) worktree-ids) #(not-any? #{mdb/default-worktree-id} %))}
