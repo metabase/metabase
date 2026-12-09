@@ -10,24 +10,16 @@ import {
   PaneHeader,
   PanelHeaderTitle,
 } from "metabase/common/data-studio/components/PaneHeader";
-import { useNumberFormatter } from "metabase/common/hooks/use-number-formatter";
-import { formatRowCount } from "metabase/common/utils/format-row-count";
 import { usePageTitle } from "metabase/hooks/use-page-title";
 import { useParams } from "metabase/router";
-import type { TreeTableColumnDef } from "metabase/ui";
-import {
-  Card,
-  Center,
-  Code,
-  TreeTable,
-  useTreeTableInstance,
-} from "metabase/ui";
+import { Center } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import { useGetTestFixtureQuery } from "metabase-enterprise/api";
-import type { DataTestColumn, TestFixture } from "metabase-types/api";
+import type { TestFixture } from "metabase-types/api";
 
-import { DataTestDataCard } from "../../components/DataTestDataCard";
-import { DataTestSection } from "../../components/DataTestSection";
+import { TestFixtureExportMenu } from "../../components/TestFixtureExportMenu";
+import { TestFixtureGrid } from "../../components/TestFixtureGrid";
+import { getFixtureDraft } from "../../test-fixtures";
 
 type TestFixtureRouteParams = {
   fixtureId: string;
@@ -62,7 +54,7 @@ type TestFixtureViewProps = {
 };
 
 function TestFixtureView({ fixture }: TestFixtureViewProps) {
-  const formatNumber = useNumberFormatter();
+  const { columns, rows } = useMemo(() => getFixtureDraft(fixture), [fixture]);
 
   return (
     <PageContainer data-testid="test-fixture-page">
@@ -75,73 +67,9 @@ function TestFixtureView({ fixture }: TestFixtureViewProps) {
             {fixture.name}
           </DataStudioBreadcrumbs>
         }
+        actions={<TestFixtureExportMenu fixture={fixture} />}
       />
-      <DataTestSection
-        label={t`Columns`}
-        description={t`A test that uses this fixture casts each cell to its column's type.`}
-      >
-        <TestFixtureColumnsCard columns={fixture.columns} />
-      </DataTestSection>
-      <DataTestSection
-        label={t`Rows`}
-        description={t`A test reads these rows in place of the table its input names.`}
-      >
-        <DataTestDataCard
-          name={fixture.name}
-          icon="table2"
-          description={formatRowCount(fixture.rows.length, formatNumber)}
-          data={{
-            format: "rows",
-            columns: fixture.columns,
-            rows: fixture.rows,
-          }}
-        />
-      </DataTestSection>
+      <TestFixtureGrid columns={columns} rows={rows} />
     </PageContainer>
   );
-}
-
-type TestFixtureColumnsCardProps = {
-  columns: DataTestColumn[];
-};
-
-type ColumnEntry = DataTestColumn & {
-  id: string;
-};
-
-function TestFixtureColumnsCard({ columns }: TestFixtureColumnsCardProps) {
-  const entries = useMemo(
-    () => columns.map((column) => ({ ...column, id: column.name })),
-    [columns],
-  );
-  const tableColumns = useMemo(() => getColumnTableColumns(), []);
-  const instance = useTreeTableInstance({
-    data: entries,
-    columns: tableColumns,
-    getNodeId: (entry) => entry.id,
-  });
-
-  return (
-    <Card withBorder p={0}>
-      <TreeTable instance={instance} static ariaLabel={t`Columns`} />
-    </Card>
-  );
-}
-
-function getColumnTableColumns(): TreeTableColumnDef<ColumnEntry>[] {
-  return [
-    {
-      id: "name",
-      accessorKey: "name",
-      header: t`Name`,
-      minWidth: 160,
-    },
-    {
-      id: "cast_type",
-      accessorKey: "cast_type",
-      header: t`Type`,
-      minWidth: 160,
-      cell: ({ row }) => <Code>{row.original.cast_type}</Code>,
-    },
-  ];
 }

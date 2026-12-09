@@ -1,3 +1,4 @@
+import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import {
@@ -12,6 +13,7 @@ import {
 } from "__support__/ui";
 import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
+import type { TestFixture } from "metabase-types/api";
 import { createMockTestFixture } from "metabase-types/api/mocks";
 
 import { TestFixturePage } from "./TestFixturePage";
@@ -29,15 +31,23 @@ const FIXTURE = createMockTestFixture({
   ],
 });
 
+const FIXTURE_WITH_BLANKS = createMockTestFixture({
+  ...FIXTURE,
+  rows: [{ id: 1, total: null, note: "" }],
+  columns: [...FIXTURE.columns, { name: "note", cast_type: "text" }],
+});
+
 type SetupOpts = {
+  fixture?: TestFixture;
   initialRoute?: string;
 };
 
 function setup({
+  fixture = FIXTURE,
   initialRoute = Urls.dataStudioTestFixture(FIXTURE.id),
 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
-  setupGetTestFixtureEndpoint(FIXTURE);
+  setupGetTestFixtureEndpoint(fixture);
   setupGetTestFixtureEndpointError(99, 404, "Not found.");
   renderWithProviders(
     <Route
@@ -49,21 +59,51 @@ function setup({
 }
 
 describe("TestFixturePage", () => {
-  it("shows the fixture's columns with their types", async () => {
+  it("shows the fixture's columns with their types in one grid", async () => {
     setup();
 
-    const columns = await screen.findByRole("region", { name: "Columns" });
-    expect(within(columns).getByText("total")).toBeInTheDocument();
-    expect(within(columns).getByText("decimal(10,2)")).toBeInTheDocument();
+    const grid = await screen.findByRole("grid");
+    expect(within(grid).getByText("total")).toBeInTheDocument();
+    expect(within(grid).getByText("decimal(10,2)")).toBeInTheDocument();
+    expect(screen.getAllByText("Two orders")).toHaveLength(2);
   });
 
   it("shows the fixture's rows", async () => {
     setup();
 
-    const rows = await screen.findByRole("region", { name: "Rows" });
-    expect(within(rows).getByText("2 rows")).toBeInTheDocument();
-    expect(within(rows).getByText("10.5")).toBeInTheDocument();
-    expect(within(rows).getByText("25")).toBeInTheDocument();
+    const grid = await screen.findByRole("grid");
+    expect(within(grid).getByText("10.5")).toBeInTheDocument();
+    expect(within(grid).getByText("25")).toBeInTheDocument();
+  });
+
+  it("tells a null apart from empty text", async () => {
+    setup({ fixture: FIXTURE_WITH_BLANKS });
+
+    const grid = await screen.findByRole("grid");
+    expect(within(grid).getByText("null")).toBeInTheDocument();
+    expect(within(grid).getByText('""')).toBeInTheDocument();
+  });
+
+  it("says when the fixture has no rows", async () => {
+    setup({ fixture: { ...FIXTURE, rows: [] } });
+
+    expect(
+      await screen.findByText("This fixture has no rows."),
+    ).toBeInTheDocument();
+  });
+
+  it("offers the fixture as a CSV or JSON file", async () => {
+    setup();
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: /Export/ }),
+    );
+    expect(
+      await screen.findByRole("menuitem", { name: "CSV file" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("menuitem", { name: "JSON file" }),
+    ).toBeInTheDocument();
   });
 
   it("links back to the fixture list", async () => {
