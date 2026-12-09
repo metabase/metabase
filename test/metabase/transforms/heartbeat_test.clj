@@ -89,6 +89,37 @@
           (finally
             (canceling/chan-end-run! registered-id)))))))
 
+(deftest heartbeat-and-reconcile-runs!-cancels-runs-timed-out-elsewhere-test
+  (testing "#82183: a run this node executes, timed out by the reaper or the sweeper, is canceled at the next tick"
+    (mt/with-premium-features #{:transforms-basic}
+      (mt/with-temp [:model/Transform    {t1 :id}         {}
+                     :model/Transform    {t2 :id}         {}
+                     :model/TransformRun {reaped-id :id}  {:transform_id   t1
+                                                           :status         :started
+                                                           :is_active      true
+                                                           :run_method     :manual
+                                                           :start_time     (minutes-ago 10)
+                                                           :last_heartbeat (minutes-ago 10)}
+                     :model/TransformRun {running-id :id} {:transform_id   t2
+                                                           :status         :started
+                                                           :is_active      true
+                                                           :run_method     :manual
+                                                           :start_time     (minutes-ago 10)
+                                                           :last_heartbeat (minutes-ago 1)}]
+        (let [reaped-chan  (a/promise-chan)
+              running-chan (a/promise-chan)]
+          (canceling/chan-start-run! reaped-id reaped-chan)
+          (canceling/chan-start-run! running-id running-chan)
+          (try
+            (is (= [reaped-id] (mapv :id (transform-run/reap-orphaned-runs! 5)))
+                "premise: the reaper finished the stale run")
+            (canceling/heartbeat-and-reconcile-runs!)
+            (is (= :cancel! (a/poll! reaped-chan)) "the reaped run's work is canceled")
+            (is (nil? (a/poll! running-chan)) "a run that is still active is not canceled")
+            (finally
+              (canceling/chan-end-run! reaped-id)
+              (canceling/chan-end-run! running-id))))))))
+
 (deftest reap-orphaned-runs!-test
   (mt/with-premium-features #{:transforms-basic :audit-app}
     (mt/with-prometheus-system! [_ _system]
@@ -152,6 +183,27 @@
         (is (not (job-recently-beaten? done-id))))
       (testing "empty id list is a no-op"
         (is (nil? (coordinated-run/heartbeat-runs! :model/TransformJobRun [])))))))
+
+(deftest job-heartbeat-and-reconcile!-aborts-runs-timed-out-elsewhere-test
+  (testing "#82183: a job run this node coordinates, timed out by the reaper, has its `gone` promise delivered"
+    (mt/with-premium-features #{:transforms-basic}
+      (mt/with-temp [:model/TransformJob    {job-id :id}     {:name "hb-job" :schedule "0 0 * * * ? *"}
+                     :model/TransformJobRun {reaped-id :id}  {:job_id         job-id
+                                                              :status         :started
+                                                              :is_active      true
+                                                              :run_method     :manual
+                                                              :last_heartbeat (minutes-ago 10)}
+                     :model/TransformJobRun {running-id :id} {:job_id         job-id
+                                                              :status         :started
+                                                              :is_active      true
+                                                              :run_method     :manual
+                                                              :last_heartbeat (minutes-ago 1)}]
+        (let [active-runs (atom {reaped-id (promise) running-id (promise)})]
+          (is (= [reaped-id] (mapv :id (job-run/reap-orphaned-runs! 5)))
+              "premise: the reaper finished the stale run")
+          (coordinated-run/heartbeat-and-reconcile! :model/TransformJobRun active-runs)
+          (is (realized? (get @active-runs reaped-id)) "the reaped run's coordinator is told to abort")
+          (is (not (realized? (get @active-runs running-id))) "a run that is still active is left alone"))))))
 
 (deftest job-reap-orphaned-runs!-test
   (mt/with-premium-features #{:transforms-basic}
