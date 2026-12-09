@@ -53,27 +53,28 @@
    :action-test    [:action_id :action]})
 
 (def ^:private entity-keys
-  {:table     [:name :description :display_name :db_id :db :schema :fields :transform
-               :owner :owner_user_id :owner_email]
-   :card      [:name :type :display :database_id :view_count :query_type
-               :created_at :creator :creator_id :description
-               :result_metadata :last-edit-info
-               :collection :collection_id :dashboard :dashboard_id :document :document_id]
-   :snippet   [:name :description :created_at :creator :creator_id :collection :collection_id]
-   :transform [:name :description :creator :table :last_run
-               :owner :owner_user_id :owner_email]
-   :dashboard [:name :description :view_count
-               :created_at :creator :creator_id :last-edit-info
-               :collection :collection_id
-               :moderation_reviews]
-   :document  [:name :description :view_count
-               :created_at :creator
-               :collection :collection_id]
-   :sandbox   [:table :table_id]
-   :segment   [:name :description :created_at :creator :creator_id :table :table_id]
-   :measure   [:name :description :created_at :creator :creator_id :table :table_id]
-   :action    [:name :description :type :model_id :parameters :created_at :creator :creator_id :collection :collection_id]
-   :data-app  [:slug :name :description :created_at]
+  {:table          [:name :description :display_name :db_id :db :schema :fields :transform
+                    :owner :owner_user_id :owner_email]
+   :card           [:name :type :display :database_id :view_count :query_type
+                    :created_at :creator :creator_id :description
+                    :result_metadata :last-edit-info
+                    :collection :collection_id :dashboard :dashboard_id :document :document_id]
+   :snippet        [:name :description :created_at :creator :creator_id :collection :collection_id]
+   :transform      [:name :description :creator :table :last_run
+                    :owner :owner_user_id :owner_email]
+   :dashboard      [:name :description :view_count
+                    :created_at :creator :creator_id :last-edit-info
+                    :collection :collection_id
+                    :moderation_reviews]
+   :document       [:name :description :view_count
+                    :created_at :creator
+                    :collection :collection_id]
+   :sandbox        [:table :table_id]
+   :segment        [:name :description :created_at :creator :creator_id :table :table_id]
+   :measure        [:name :description :created_at :creator :creator_id :table :table_id]
+   :action         [:name :description :type :model_id :parameters :created_at :creator :creator_id
+                    :collection :collection_id]
+   :data-app       [:slug :name :description :created_at]
    :transform-test [:name :description :created_at :creator :creator_id :last_run :transform_id :transform]
    :card-test      [:name :description :created_at :creator :creator_id :last_run :card_id :card]
    :segment-test   [:name :description :created_at :creator :creator_id :last_run :segment_id :segment]
@@ -218,35 +219,35 @@
     [:type [:= :data-app]]
     [:data (fields-for :data-app)]]])
 
-(defn- data-testing-entity
+(mu/defn- data-testing-entity :- vector?
   "The schema of a node of the saved tests or test fixtures of `entity-type`."
-  [entity-type]
+  [entity-type :- ::deps.dependency-types/dependency-types]
   [:merge ::base-entity
    [:map
     [:id   ms/PositiveInt]
     [:type [:= entity-type]]
     [:data (fields-for entity-type)]]])
 
-(mr/def ::transform-test-entity (data-testing-entity :transform-test))
-(mr/def ::card-test-entity      (data-testing-entity :card-test))
-(mr/def ::segment-test-entity   (data-testing-entity :segment-test))
-(mr/def ::measure-test-entity   (data-testing-entity :measure-test))
-(mr/def ::action-test-entity    (data-testing-entity :action-test))
-(mr/def ::test-fixture-entity   (data-testing-entity :test-fixture))
+(mr/def ::transform-test-entity "A transform test node." (data-testing-entity :transform-test))
+(mr/def ::card-test-entity      "A card test node."      (data-testing-entity :card-test))
+(mr/def ::segment-test-entity   "A segment test node."   (data-testing-entity :segment-test))
+(mr/def ::measure-test-entity   "A measure test node."   (data-testing-entity :measure-test))
+(mr/def ::action-test-entity    "An action test node."   (data-testing-entity :action-test))
+(mr/def ::test-fixture-entity   "A test fixture node."   (data-testing-entity :test-fixture))
 
 (mr/def ::entity
   [:multi {:dispatch :type}
-   [:table     [:ref ::table-entity]]
-   [:card      [:ref ::card-entity]]
-   [:snippet   [:ref ::snippet-entity]]
-   [:transform [:ref ::transform-entity]]
-   [:dashboard [:ref ::dashboard-entity]]
-   [:document  [:ref ::document-entity]]
-   [:sandbox   [:ref ::sandbox-entity]]
-   [:segment   [:ref ::segment-entity]]
-   [:measure   [:ref ::measure-entity]]
-   [:action    [:ref ::action-entity]]
-   [:data-app  [:ref ::data-app-entity]]
+   [:table          [:ref ::table-entity]]
+   [:card           [:ref ::card-entity]]
+   [:snippet        [:ref ::snippet-entity]]
+   [:transform      [:ref ::transform-entity]]
+   [:dashboard      [:ref ::dashboard-entity]]
+   [:document       [:ref ::document-entity]]
+   [:sandbox        [:ref ::sandbox-entity]]
+   [:segment        [:ref ::segment-entity]]
+   [:measure        [:ref ::measure-entity]]
+   [:action         [:ref ::action-entity]]
+   [:data-app       [:ref ::data-app-entity]]
    [:transform-test [:ref ::transform-test-entity]]
    [:card-test      [:ref ::card-test-entity]]
    [:segment-test   [:ref ::segment-test-entity]]
@@ -316,26 +317,27 @@
 ;; and others (like :last-edit-info) are computed/added separately.
 ;; This map only lists the base database columns to SELECT.
 (def ^:private entity-select-fields
-  {:card      [:id :name :description :type :display :database_id :query_type :collection_id :dashboard_id :document_id :result_metadata
-               :created_at :creator_id :view_count
-               ;; :card_schema always has to be selected, and every column the Card schema upgrade
-               ;; reads has to come with it. The last four are not part of the response — `entity-keys`
-               ;; decides that — they are here only to make the upgrade runnable.
-               :card_schema :entity_id :dataset_query :dimensions :dimension_mappings]
-   :dashboard [:id :name :description :created_at :creator_id :collection_id :view_count]
-   :document  [:id :name :created_at :creator_id :collection_id :view_count]
-   :table     [:id :name :description :display_name :db_id :schema
-               :owner_user_id :owner_email]
-   :transform [:id :name :description :creator_id
-               ;; :source has to be selected otherwise the BE won't know what DB it belongs to
-               :source
-               :owner_user_id :owner_email]
-   :snippet   [:id :name :description :created_at :creator_id :collection_id]
-   :sandbox   [:id :table_id]
-   :segment   [:id :name :description :created_at :creator_id :table_id]
-   :measure   [:id :name :description :created_at :creator_id :table_id]
-   :action    [:id :name :description :type :model_id :parameters :created_at :creator_id :collection_id]
-   :data-app  [:id :slug :name :description :created_at]
+  {:card           [:id :name :description :type :display :database_id :query_type :collection_id :dashboard_id
+                    :document_id :result_metadata
+                    :created_at :creator_id :view_count
+                    ;; :card_schema always has to be selected, and every column the Card schema upgrade
+                    ;; reads has to come with it. The last four are not part of the response — `entity-keys`
+                    ;; decides that — they are here only to make the upgrade runnable.
+                    :card_schema :entity_id :dataset_query :dimensions :dimension_mappings]
+   :dashboard      [:id :name :description :created_at :creator_id :collection_id :view_count]
+   :document       [:id :name :created_at :creator_id :collection_id :view_count]
+   :table          [:id :name :description :display_name :db_id :schema
+                    :owner_user_id :owner_email]
+   :transform      [:id :name :description :creator_id
+                    ;; :source has to be selected otherwise the BE won't know what DB it belongs to
+                    :source
+                    :owner_user_id :owner_email]
+   :snippet        [:id :name :description :created_at :creator_id :collection_id]
+   :sandbox        [:id :table_id]
+   :segment        [:id :name :description :created_at :creator_id :table_id]
+   :measure        [:id :name :description :created_at :creator_id :table_id]
+   :action         [:id :name :description :type :model_id :parameters :created_at :creator_id :collection_id]
+   :data-app       [:id :slug :name :description :created_at]
    :transform-test [:id :name :description :created_at :creator_id :transform_id]
    :card-test      [:id :name :description :created_at :creator_id :card_id]
    :segment-test   [:id :name :description :created_at :creator_id :segment_id]
@@ -500,11 +502,11 @@
     :data-app (cond->> entities
                 (not api/*is-superuser?*) (map #(select-keys % [:id :slug :name])))
     (:transform-test :card-test :segment-test :measure-test :action-test)
-    (let [subject-k (second (saved-test-subject-keys entity-type))]
-      (map #(update % subject-k subject-summary)
+    (let [subject-key (second (saved-test-subject-keys entity-type))]
+      (map #(update % subject-key subject-summary)
            (t2/hydrate entities :creator :last_run (if (#{:card-test :action-test} entity-type)
-                                                     [subject-k [:collection :is_personal]]
-                                                     subject-k))))
+                                                     [subject-key [:collection :is_personal]]
+                                                     subject-key))))
     :test-fixture (t2/hydrate entities :creator)))
 
 (mu/defn- fetch-and-hydrate-nodes :- [:map-of ::deps.schema/node Entity]
@@ -622,9 +624,9 @@
 (mu/defn- in-personal-collection? :- [:maybe :boolean]
   "Returns true if `entity` is in a personal collection, or is a saved test whose subject is."
   [entity :- ::entity-node]
-  (let [[_ subject-k] (saved-test-subject-keys (keyword (:type entity)))]
-    (get-in entity (if subject-k
-                     [:data subject-k :collection :is_personal]
+  (let [[_ subject-key] (saved-test-subject-keys (keyword (:type entity)))]
+    (get-in entity (if subject-key
+                     [:data subject-key :collection :is_personal]
                      [:data :collection :is_personal]))))
 
 (mu/defn- sort-dependents :- [:sequential ::entity-node]

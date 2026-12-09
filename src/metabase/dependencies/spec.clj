@@ -54,28 +54,28 @@
 (def Spec
   "The schema of a dependencies spec."
   [:map {:closed true}
-   [:type               {:optional true} :keyword]
-   [:inlined?           {:optional true} :boolean]
-   [:dependent-only?    {:optional true} :boolean]
-   [:used-by-dependent-only? {:optional true} :boolean]
-   [:items              {:optional true} ifn?]
-   [:hydrate            {:optional true} ifn?]
-   [:dependencies       {:optional true} ifn?]
-   [:analysis           {:optional true} ifn?]
-   [:after-dependencies {:optional true} ifn?]
-   [:dependency-columns {:optional true} [:set :keyword]]
+   [:type                     {:optional true} :keyword]
+   [:inlined?                 {:optional true} :boolean]
+   [:dependent-only?          {:optional true} :boolean]
+   [:used-by-dependent-only?  {:optional true} :boolean]
+   [:items                    {:optional true} ifn?]
+   [:hydrate                  {:optional true} ifn?]
+   [:dependencies             {:optional true} ifn?]
+   [:analysis                 {:optional true} ifn?]
+   [:after-dependencies       {:optional true} ifn?]
+   [:dependency-columns       {:optional true} [:set :keyword]]
    [:dependency-column-values {:optional true} [:map-of :keyword ifn?]]
-   [:written-with-parts? {:optional true} :boolean]
-   [:analysis-columns   {:optional true} [:set :keyword]]
-   [:output-columns     {:optional true} [:set :keyword]]
-   [:part-of            {:optional true} [:map {:closed true}
-                                          [:type :keyword]
-                                          [:key  :keyword]
-                                          [:via  {:optional true} [:tuple :keyword :keyword]]]]
-   [:part-columns       {:optional true} [:set :keyword]]
-   [:dependency-columns-of {:optional true} [:map-of :keyword [:set :keyword]]]
-   [:reads-default-schema? {:optional true} :boolean]
-   [:named-by           {:optional true} ifn?]])
+   [:written-with-parts?      {:optional true} :boolean]
+   [:analysis-columns         {:optional true} [:set :keyword]]
+   [:output-columns           {:optional true} [:set :keyword]]
+   [:part-of                  {:optional true} [:map {:closed true}
+                                                [:type :keyword]
+                                                [:key  :keyword]
+                                                [:via  {:optional true} [:tuple :keyword :keyword]]]]
+   [:part-columns             {:optional true} [:set :keyword]]
+   [:dependency-columns-of    {:optional true} [:map-of :keyword [:set :keyword]]]
+   [:reads-default-schema?    {:optional true} :boolean]
+   [:named-by                 {:optional true} ifn?]])
 
 (defmulti spec
   "The dependencies spec of `model`, or nil when the dependency graph reads nothing of the model."
