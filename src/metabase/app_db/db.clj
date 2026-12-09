@@ -72,6 +72,46 @@
       (finally
         (set-mysql-session-timeouts! conn row-lock-seconds metadata-lock-seconds select-millis)))))
 
+(defn- read-session-timeout [^Connection conn sql]
+  (with-open [statement (.createStatement conn)
+              result    (.executeQuery statement sql)]
+    (.next result)
+    (.getLong result 1)))
+
+(defn- set-session-timeout! [^Connection conn sql value]
+  (with-open [statement (.createStatement conn)]
+    (.execute statement (str sql (long value)))))
+
+(defn- with-session-timeout
+  [conn read-sql set-sql maximum unlimited? thunk]
+  (let [previous (read-session-timeout conn read-sql)
+        timeout  (if (unlimited? previous) maximum (min maximum previous))]
+    (if (= timeout previous)
+      (thunk)
+      (try
+        (set-session-timeout! conn set-sql timeout)
+        (thunk)
+        (finally
+          (set-session-timeout! conn set-sql previous))))))
+
+(defn do-with-lock-timeout
+  "Run `thunk` with the app DB's native lock wait limited to `timeout-ms`.
+  Keep shorter session limits and restore them after the call.
+  MySQL and MariaDB use whole seconds, with a one-second minimum."
+  [conn timeout-ms thunk]
+  (case (mdb.connection/db-type)
+    :postgres (with-session-timeout conn
+                "SELECT setting::bigint FROM pg_settings WHERE name = 'lock_timeout'"
+                "SET lock_timeout = " timeout-ms zero? thunk)
+    :h2       (with-session-timeout conn "SELECT LOCK_TIMEOUT()" "SET LOCK_TIMEOUT " timeout-ms (constantly false) thunk)
+    :mysql    (let [seconds (max 1 (quot timeout-ms 1000))]
+                (with-session-timeout
+                  conn "SELECT @@SESSION.innodb_lock_wait_timeout" "SET SESSION innodb_lock_wait_timeout = "
+                  seconds (constantly false)
+                  #(with-session-timeout
+                     conn "SELECT @@SESSION.lock_wait_timeout" "SET SESSION lock_wait_timeout = "
+                     seconds (constantly false) thunk)))))
+
 (defn streaming-reducible
   "Returns a reducible that, when reduced, opens a transaction (autoCommit=false) with a
   fetch-size set to enable server-side cursor streaming on PostgreSQL app databases.

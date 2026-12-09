@@ -12,6 +12,7 @@
    [metabase.analytics-interface.core :as analytics]
    [metabase.app-db.core :as mdb]
    [metabase.app-db.sql-errors :as sql-errors]
+   [metabase.app-db.transient-error :as transient-error]
    [metabase.global-system.mutable-component :as mc]
    [metabase.global-system.system :as system]
    [metabase.search.db :as search.db]
@@ -109,10 +110,12 @@
   ([f]
    (do-with-lifecycle-connection f nil))
   ([f lock-deadline-ns]
+   (do-with-lifecycle-connection f lock-deadline-ns ::release-timeout))
+  ([f lock-deadline-ns timeout-type]
    (let [read-lock (.readLock ^ReentrantReadWriteLock (:lock (mdb/app-db)))]
      (if lock-deadline-ns
        (when-not (.tryLock read-lock (max 0 (- lock-deadline-ns (System/nanoTime))) TimeUnit/NANOSECONDS)
-         (throw (ex-info "Search lease release timed out waiting for restore" {:type ::release-timeout})))
+         (throw (ex-info "Search lease operation timed out waiting for restore" {:type timeout-type})))
        (.lockInterruptibly read-lock))
      (try
        ;; Keep the restore gate through the operation. Keep the auxiliary pool alive through checkout and use.
@@ -154,54 +157,72 @@
         false
         (throw e)))))
 
-(defn try-acquire!
-  "Try to acquire `coordinate`, returning its owner claim or nil when a live owner already holds it.
+(defn- time-left-ms ^long [deadline-ns]
+  (max 0 (.toMillis TimeUnit/NANOSECONDS (- deadline-ns (System/nanoTime)))))
 
-  The expired-owner update and absent-row insert are individually atomic autocommit statements.
-  A conditional update elects one expired-row taker; the coordinate primary key elects one concurrent
-  inserter.
+(defn- write-claim! [conn coordinate owner lease-duration written?]
+  (let [attempt-start-ns (System/nanoTime)
+        where            (where-coordinate coordinate)
+        {:keys [now expires_at]} (search.db/lease-times conn (.toMillis ^java.time.Duration lease-duration))
+        expiry           (search.db/lease-expiry conn where)
+        claim            (assoc where
+                                :owner owner
+                                :site-locale (or (:site-locale coordinate) (configured-site-locale))
+                                :lease-duration lease-duration
+                                :acquired_at now
+                                :last_renewed_at now
+                                :expires_at expires_at
+                                :last-renewal-start-ns attempt-start-ns)
+        row              (select-keys claim [:owner :acquired_at :last_renewed_at :expires_at])]
+    (when (if expiry
+            (and (not (t/after? expiry now))
+                 (pos? (search.db/take-over-expired-lease! conn where now row)))
+            (try-insert-claim! conn claim))
+      (vreset! written? true)
+      (cond-> claim expiry (assoc :taken-over? true)))))
 
-  The claim keeps its `:lease-duration` (default ten minutes), which every renewal of it extends by."
-  ([coordinate]
-   (try-acquire! coordinate {}))
-  ([coordinate {:keys [lease-duration] :or {lease-duration (:lease-duration default-timings)}}]
-   (do-with-lifecycle-connection
-    (fn [conn]
-      (let [attempt-start-ns (System/nanoTime)
-            owner            (str (random-uuid))
-            input-coordinate coordinate
-            coordinate       (where-coordinate input-coordinate)
-            {:keys [now expires_at]} (search.db/lease-times conn (.toMillis ^java.time.Duration lease-duration))
-            claim            (assoc coordinate
-                                    :owner owner
-                                    :site-locale (or (:site-locale input-coordinate) (configured-site-locale))
-                                    :lease-duration lease-duration
-                                    :acquired_at now
-                                    :last_renewed_at now
-                                    :expires_at expires_at
-                                    :last-renewal-start-ns attempt-start-ns)
-            stolen?          (pos? (search.db/take-over-expired-lease!
-                                    conn coordinate now
-                                    (select-keys claim [:owner :acquired_at :last_renewed_at :expires_at])))]
-        (when (or stolen? (try-insert-claim! conn claim))
-          ;; A claim statement can wait behind a fenced writer longer than the timestamps sampled above remain valid.
-          (if (search.db/live-lease? conn coordinate owner)
-            (cond-> claim stolen? (assoc :taken-over? true))
-            (do
-              (search.db/delete-lease! conn (:engine claim) (:version claim) (:lang_code claim) owner)
-              nil))))))))
+(defn- confirm-owner! [conn {:keys [engine version lang_code owner] :as claim} deadline-ns]
+  ;; A lock wait can use up the acquisition budget or the new lease's lifetime before the write returns.
+  (if (and (pos? (time-left-ms deadline-ns))
+           (search.db/live-lease? conn (where-coordinate claim) owner)
+           (pos? (time-left-ms deadline-ns)))
+    claim
+    (do
+      (search.db/delete-lease! conn engine version lang_code owner)
+      nil)))
+
+(defn- acquire-claim! [coordinate owner lease-duration deadline-ns written?]
+  (do-with-lifecycle-connection
+   (fn [conn]
+     (let [remaining (time-left-ms deadline-ns)]
+       (when (pos? remaining)
+         (mdb/do-with-lock-timeout
+          conn remaining
+          #(when-let [claim (write-claim! conn coordinate owner lease-duration written?)]
+             (confirm-owner! conn claim deadline-ns))))))
+   deadline-ns
+   ::acquisition-timeout))
+
+(defn- renew-under-lock! [conn {:keys [owner] :as claim}]
+  (let [coordinate (where-coordinate claim)]
+    ;; MySQL and H2 sample time at statement start. Read a new timestamp after any wait for the owner row.
+    (and (some? (search.db/lock-lease-owner! conn coordinate owner))
+         (pos? (search.db/renew-lease! conn coordinate owner (lease-duration-millis claim))))))
 
 (defn renew!
-  "Renew `claim` by its `:lease-duration` with a short autocommit operation, or on `conn` when given.
+  "Renew `claim` by its `:lease-duration` in a short transaction. Join the transaction on `conn` when it already has one.
   Returns false if it expired or changed owner."
   ([claim]
    (do-with-lifecycle-connection (fn [conn] (renew! conn claim))))
-  ([conn {:keys [owner] :as claim}]
-   (pos? (search.db/renew-lease! conn (where-coordinate claim) owner (lease-duration-millis claim)))))
+  ([^Connection conn claim]
+   (if (.getAutoCommit conn)
+     (mdb/do-with-independent-connection-transaction conn #(renew-under-lock! % claim))
+     (renew-under-lock! conn claim))))
 
 (defn release!
   "Release `claim` only if it still belongs to this owner, preserving interruption.
-  Restore-gate waits and interrupted retries share a five-second budget; database errors propagate."
+  Restore and DB lock waits share a five-second budget across interrupted retries.
+  Database errors propagate."
   [{:keys [owner] :as claim}]
   (let [deadline-ns  (+ (System/nanoTime) (.toNanos TimeUnit/SECONDS 5))
         interrupted? (volatile! (Thread/interrupted))]
@@ -212,8 +233,13 @@
         (let [result (try
                        (do-with-lifecycle-connection
                         (fn [conn]
-                          (let [{:keys [engine version lang_code]} (where-coordinate claim)]
-                            (pos? (search.db/delete-lease! conn engine version lang_code owner))))
+                          (let [{:keys [engine version lang_code]} (where-coordinate claim)
+                                remaining (time-left-ms deadline-ns)]
+                            (when-not (pos? remaining)
+                              (throw (ex-info "Search lease release timed out" {:type ::release-timeout})))
+                            (mdb/do-with-lock-timeout
+                             conn remaining
+                             #(pos? (search.db/delete-lease! conn engine version lang_code owner)))))
                         deadline-ns)
                        (catch InterruptedException _
                          (vreset! interrupted? true)
@@ -224,6 +250,32 @@
       (finally
         (when @interrupted?
           (.interrupt (Thread/currentThread)))))))
+
+(defn try-acquire!
+  "Try once to acquire `coordinate`. Return its owner claim, or nil on contention.
+  The acquisition budget limits DB lock waits and waits for the restore lock.
+  Connection checkout and network waits follow the app DB's configuration."
+  ([coordinate]
+   (try-acquire! coordinate {}))
+  ([coordinate {:keys [lease-duration deadline-ns]
+                :or   {lease-duration (:lease-duration default-timings)}}]
+   (let [deadline-ns (or deadline-ns (+ (System/nanoTime) (.toNanos TimeUnit/MILLISECONDS
+                                                                    (:acquire-timeout-ms default-timings))))
+         owner       (str (random-uuid))
+         written?    (volatile! false)]
+     (try
+       (when (pos? (time-left-ms deadline-ns))
+         (acquire-claim! coordinate owner lease-duration deadline-ns written?))
+       (catch Throwable e
+         (when-not (and (not @written?)
+                        (or (= ::acquisition-timeout (:type (ex-data e)))
+                            (transient-error/transient-error? (mdb/db-type) e)))
+           ;; Autocommit can write the new owner before verification or JDBC cleanup throws.
+           (try
+             (release! (assoc coordinate :owner owner))
+             (catch Throwable cleanup-error
+               (.addSuppressed e cleanup-error)))
+           (throw e)))))))
 
 (defn- labels [claim event]
   {:engine (:engine claim), :event event})
@@ -397,30 +449,43 @@
           (recur))))))
 
 (defn- wait-for-claim
-  [coordinate {:keys [wait? acquire-timeout-ms acquire-retry-interval-ms] :as opts}]
-  (let [deadline-ns (+ (System/nanoTime) (* 1000000 (long acquire-timeout-ms)))]
+  [coordinate {:keys [wait? acquire-timeout-ms acquire-retry-interval-ms lease-duration]}]
+  (let [deadline-ns (+ (System/nanoTime) (.toNanos TimeUnit/MILLISECONDS (long acquire-timeout-ms)))]
     (loop [reported-busy? false]
-      (if-let [claim (try-acquire! coordinate (select-keys opts [:lease-duration]))]
+      (if-let [claim (try-acquire! coordinate {:lease-duration lease-duration, :deadline-ns deadline-ns})]
         claim
         (do
           (when-not reported-busy?
             (record-event! (where-coordinate coordinate) :busy))
-          (when (and wait? (< (System/nanoTime) deadline-ns))
-            (try
-              (Thread/sleep (long acquire-retry-interval-ms))
-              (catch InterruptedException e
-                (.interrupt (Thread/currentThread))
-                (throw e)))
-            (recur true)))))))
+          (let [remaining (time-left-ms deadline-ns)]
+            (when (and wait? (pos? remaining))
+              (try
+                (Thread/sleep (long (min remaining acquire-retry-interval-ms)))
+                (catch InterruptedException e
+                  (.interrupt (Thread/currentThread))
+                  (throw e)))
+              (recur true))))))))
+
+(defn- collect-expired! [coordinate]
+  (try
+    (do-with-lifecycle-connection
+     #(mdb/do-with-lock-timeout % 1000 (fn [] (search.db/collect-expired-leases! % (where-coordinate coordinate)))))
+    (catch InterruptedException e
+      (.interrupt (Thread/currentThread))
+      (throw e))
+    (catch Exception e
+      (record-event! coordinate :cleanup-error)
+      (log/warnf "Failed to collect expired search leases: %s" (ex-message e)))))
 
 (defn do-with-lease
   "Acquire `coordinate`, run `thunk` with a heartbeat, and release afterward.
 
   By default a busy caller retries every second without holding a connection, for up to five seconds, then
   gives up with `{:acquired? false}`.
-  Pass `{:wait? false}` for a single non-blocking attempt. Options also override the timings in
-  [[default-timings]]: `:lease-duration`, `:heartbeat-interval-ms`, `:acquire-retry-interval-ms` and
-  `:acquire-timeout-ms`."
+  Pass `{:wait? false}` for a single attempt within the same budget.
+  The budget covers restore and database lock waits. MySQL and MariaDB lock waits have one-second granularity.
+  Connection checkout and network limits come from the app DB configuration.
+  Options can override the timings in [[default-timings]]."
   ([coordinate thunk]
    (do-with-lease coordinate thunk {}))
   ([coordinate thunk opts]
@@ -430,14 +495,6 @@
        (throw (ex-info (str "Search reindex leases cannot be acquired inside an app-db transaction."
                             " Schedule the reindex with mdb/do-after-commit, or move it outside the transaction.")
                        {:type ::ambient-transaction, :coordinate (where-coordinate coordinate)})))
-     (try
-       (do-with-lifecycle-connection #(search.db/collect-expired-leases! % (where-coordinate coordinate)))
-       (catch InterruptedException e
-         (.interrupt (Thread/currentThread))
-         (throw e))
-       (catch Exception e
-         (record-event! coordinate :cleanup-error)
-         (log/warnf "Failed to collect expired search leases: %s" (ex-message e))))
      (if-let [claim (wait-for-claim coordinate opts)]
        (let [stopped               (promise)
              heartbeat             (volatile! nil)
@@ -452,6 +509,7 @@
            ;; transaction, so the heartbeat never inherits transaction state either.
            (vreset! heartbeat (binding [t2.conn/*current-connectable* nil]
                                 (future (heartbeat-loop! context stopped heartbeat-interval-ms))))
+           (collect-expired! coordinate)
            {:acquired? true
             :result    (binding [*lease-context* context
                                  i18n/*site-locale-override* (when (seq (:lang_code claim)) (:lang_code claim))]

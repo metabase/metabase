@@ -346,6 +346,15 @@
         (let [db-now      #(:now (t2/query-one {:select [[[:current-timestamp] :now]]}))
               fence-taken (db-now)]
           (tu/poll-until 5000 (t/after? (db-now) (t/plus fence-taken lease-duration))))
+        (testing "A blocked lease attempt exhausts its budget while the fenced writer stays open"
+          (let [attempt (future
+                          (lease/do-with-lease coordinate
+                                               #(throw (ex-info "Still fenced" {}))
+                                               {:acquire-timeout-ms 200}))]
+            (try
+              (is (= {:acquired? false} (deref attempt 3000 ::blocked)))
+              (finally
+                (future-cancel attempt)))))
         ;; Only the original owner needs to expire quickly. The contender must survive its lock wait.
         (reset! contender (future (lease/try-acquire! coordinate {:lease-duration (t/minutes 1)})))
         (is (= ::blocked (deref @contender 50 ::blocked))
@@ -475,8 +484,8 @@
               @events)
           "the refusal is visible in the lease-events metric"))))
 
-(deftest postgres-fence-rejects-lease-that-expired-in-open-transaction-test
-  (when (= :postgres (mdb/db-type))
+(deftest fence-rejects-lease-that-expired-in-open-transaction-test
+  (when (contains? #{:h2 :postgres :mysql} (mdb/db-type))
     (let [coordinate (coordinate)
           claim      (lease/try-acquire! coordinate)]
       (try
@@ -484,15 +493,74 @@
           (mdb/do-with-independent-connection-transaction
            conn
            (fn [conn]
-             (let [expired-at (:now (search.db/lease-times conn 0))]
-               ;; Expire the row from another connection after this transaction has started.
+             (let [started-at (:now (t2/query-one conn {:select [[[:current-timestamp 6] :now]]}))]
+               ;; Give the lease an expiry after the frozen transaction timestamp and let it pass.
                (t2/with-connection [other (mdb/app-db)]
-                 (t2/update! :conn other :search_index_lease
-                             :engine (:engine coordinate) :version (:version coordinate) :lang_code (:lang_code coordinate)
-                             {:expires_at expired-at}))
+                 (let [expired-at (:expires_at (search.db/lease-times other 20))]
+                   (is (t/after? expired-at started-at))
+                   (t2/update! :conn other :search_index_lease
+                               :engine (:engine coordinate) :version (:version coordinate) :lang_code (:lang_code coordinate)
+                               {:expires_at expired-at})
+                   (tu/poll-until 5000 (t/after? (:now (search.db/lease-times other 0)) expired-at))))
                (is (false? (lease/renew! conn claim)))))))
         (finally
           (delete-coordinate! coordinate))))))
+
+(deftest renewal-checks-expiry-after-the-owner-row-unlocks-test
+  (let [coordinate (coordinate)
+        claim      (lease/try-acquire! coordinate)
+        locked     (promise)
+        expire     (promise)
+        waiting    (promise)
+        lock-owner (mt/original-fn #'search.db/lock-lease-owner!)
+        writer     (future
+                     (t2/with-transaction [conn]
+                       (lock-owner conn coordinate (:owner claim))
+                       (deliver locked true)
+                       (deref expire 5000 nil)
+                       (let [now (:now (search.db/lease-times conn 0))]
+                         (t2/update! :conn conn :search_index_lease coordinate {:expires_at now}))))]
+    (try
+      (is (true? (deref locked 5000 false)))
+      (mt/with-dynamic-fn-redefs [search.db/lock-lease-owner! (fn [& args]
+                                                                (deliver waiting true)
+                                                                (apply lock-owner args))]
+        (let [renewal (future (lease/renew! claim))]
+          (try
+            (is (true? (deref waiting 5000 false)))
+            (is (= ::blocked (deref renewal 50 ::blocked)))
+            (deliver expire true)
+            (is (false? (deref renewal 5000 ::timed-out)))
+            (finally
+              (future-cancel renewal)))))
+      (finally
+        (deliver expire true)
+        (deref writer 5000 nil)
+        (delete-coordinate! coordinate)))))
+
+(deftest interrupted-acquisition-removes-its-written-owner-test
+  (let [coordinate (coordinate)]
+    (try
+      (mt/with-dynamic-fn-redefs [search.db/live-lease? (fn [& _] (throw (InterruptedException. "Verification interrupted")))]
+        (is (thrown-with-msg? InterruptedException #"Verification interrupted" (lease/try-acquire! coordinate))))
+      (is (not (t2/exists? :search_index_lease :engine (:engine coordinate)
+                           :version (:version coordinate) :lang_code (:lang_code coordinate))))
+      (is (some? (lease/try-acquire! coordinate)))
+      (finally
+        (delete-coordinate! coordinate)))))
+
+(deftest acquisition-times-out-waiting-for-restore-test
+  (let [coordinate (coordinate)
+        ^ReentrantReadWriteLock lock (:lock (mdb/app-db))]
+    (.. lock writeLock lock)
+    (try
+      (let [attempt (future (lease/do-with-lease coordinate
+                                                 (fn [] (throw (ex-info "Restore still owns the gate" {})))
+                                                 {:acquire-timeout-ms 100, :wait? false}))]
+        (is (= {:acquired? false} (deref attempt 3000 ::waiting))))
+      (finally
+        (.. lock writeLock unlock)
+        (delete-coordinate! coordinate)))))
 
 (deftest successful-fence-advances-heartbeat-deadline-test
   (let [coordinate (coordinate)

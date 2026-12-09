@@ -618,6 +618,12 @@
    row  :- LeaseRow]
   (t2/insert! :conn conn :search_index_lease row))
 
+(mu/defn lease-expiry
+  "Return the current expiry at `coordinate`, or nil if the lease row is absent."
+  [conn :- (ms/InstanceOfClass java.sql.Connection)
+   {:keys [engine version lang_code]} :- LeaseCoordinate]
+  (t2/select-one-fn :expires_at :conn conn :search_index_lease :engine engine :version version :lang_code lang_code))
+
 (mu/defn take-over-expired-lease!
   "Take over the lease at `coordinate` on `conn`, if it expired at or before `now`, by writing `claim`.
   Returns the number of rows updated."
@@ -636,6 +642,14 @@
               :engine engine :lang_code lang_code :version version :owner owner
               :expires_at [:> [:clock-timestamp]]))
 
+(mu/defn lock-lease-owner!
+  "Lock the lease row on `conn` if it still belongs to `owner`. Requires an open transaction."
+  [conn :- (ms/InstanceOfClass java.sql.Connection)
+   {:keys [engine version lang_code]} :- LeaseCoordinate
+   owner :- :string]
+  (t2/select-one-fn :owner :conn conn :search_index_lease
+                    :engine engine :version version :lang_code lang_code :owner owner {:for :update}))
+
 (mu/defn renew-lease!
   "Extend the unexpired lease at `coordinate` held by `owner` by `duration-millis`, on `conn`.
   Returns the number of rows updated."
@@ -643,7 +657,6 @@
    coordinate      :- LeaseCoordinate
    owner           :- :string
    duration-millis :- :int]
-  ;; PostgreSQL's CURRENT_TIMESTAMP is fixed at transaction start, before the fenced write can run.
   (t2/update! :conn conn :search_index_lease
               (assoc coordinate :owner owner :expires_at [:> [:clock-timestamp]])
               {:last_renewed_at [:clock-timestamp]

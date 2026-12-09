@@ -1166,14 +1166,16 @@
       [6 6])))
 
 (deftest ^:parallel current-timestamp-plus-ms-test
-  (testing "the offset starts from a microsecond timestamp, like `[:current-timestamp 6]`"
+  (testing "the offset starts from the same clock as `[:clock-timestamp]`"
     (are [engine expected] (= [expected]
                               (funnysql.format/format [:current-timestamp-plus-ms 1500] engine))
-      :postgres "(current_timestamp(6) + interval '1500 millisecond')"
+      :postgres "(statement_timestamp() + interval '1500 millisecond')"
       :mysql    "timestampadd(microsecond, 1500000, current_timestamp(6))"
-      :h2       "dateadd(millisecond, 1500, current_timestamp(6))"))
+      :h2       (str "dateadd(millisecond, 1500, (select executing_statement_start from information_schema.sessions"
+                     " where session_id = session_id()))")))
   (testing "a negative offset reaches into the past"
-    (is (= ["dateadd(millisecond, -1500, current_timestamp(6))"]
+    (is (= [(str "dateadd(millisecond, -1500, (select executing_statement_start from information_schema.sessions"
+                 " where session_id = session_id()))")]
            (funnysql.format/format [:current-timestamp-plus-ms -1500] :h2))))
   (testing "the offset is spliced, so it has to be one integer"
     (are [args] (thrown-with-msg?
