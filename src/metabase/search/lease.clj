@@ -160,7 +160,7 @@
 (defn- time-left-ms ^long [deadline-ns]
   (max 0 (.toMillis TimeUnit/NANOSECONDS (- deadline-ns (System/nanoTime)))))
 
-(defn- write-claim! [conn coordinate owner lease-duration written?]
+(defn- write-claim! [conn coordinate owner lease-duration deadline-ns written?]
   (let [attempt-start-ns (System/nanoTime)
         where            (where-coordinate coordinate)
         {:keys [now expires_at]} (search.db/lease-times conn (.toMillis ^java.time.Duration lease-duration))
@@ -174,10 +174,11 @@
                                 :expires_at expires_at
                                 :last-renewal-start-ns attempt-start-ns)
         row              (select-keys claim [:owner :acquired_at :last_renewed_at :expires_at])]
-    (when (if expiry
-            (and (not (t/after? expiry now))
-                 (pos? (search.db/take-over-expired-lease! conn where now row)))
-            (try-insert-claim! conn claim))
+    (when (and (pos? (time-left-ms deadline-ns))
+               (if expiry
+                 (and (not (t/after? expiry now))
+                      (pos? (search.db/take-over-expired-lease! conn where now row)))
+                 (try-insert-claim! conn claim)))
       (vreset! written? true)
       (cond-> claim expiry (assoc :taken-over? true)))))
 
@@ -198,7 +199,7 @@
        (when (pos? remaining)
          (mdb/do-with-lock-timeout
           conn remaining
-          #(when-let [claim (write-claim! conn coordinate owner lease-duration written?)]
+          #(when-let [claim (write-claim! conn coordinate owner lease-duration deadline-ns written?)]
              (confirm-owner! conn claim deadline-ns))))))
    deadline-ns
    ::acquisition-timeout))

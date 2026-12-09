@@ -542,7 +542,11 @@
   (let [coordinate (coordinate)]
     (try
       (mt/with-dynamic-fn-redefs [search.db/live-lease? (fn [& _] (throw (InterruptedException. "Verification interrupted")))]
-        (is (thrown-with-msg? InterruptedException #"Verification interrupted" (lease/try-acquire! coordinate))))
+        (let [error (try
+                      (lease/try-acquire! coordinate)
+                      (catch Exception e e))]
+          (is (instance? InterruptedException (ex-cause error)))
+          (is (= "Verification interrupted" (ex-message (ex-cause error))))))
       (is (not (t2/exists? :search_index_lease :engine (:engine coordinate)
                            :version (:version coordinate) :lang_code (:lang_code coordinate))))
       (is (some? (lease/try-acquire! coordinate)))
