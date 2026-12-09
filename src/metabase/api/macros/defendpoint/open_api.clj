@@ -6,6 +6,7 @@
   (:require
    [clojure.string :as str]
    [malli.core :as mc]
+   [malli.util :as mut]
    [medley.core :as m]
    [metabase.api.open-api]
    [metabase.util :as u]
@@ -156,7 +157,15 @@
   [schema  :- :metabase.api.macros/schema-form-or-instance
    in-fn   :- ifn?
    renames :- [:maybe [:map-of :string :string]]]
-  (let [{:keys [properties required]} (mjs-collect-definitions schema)
+  (let [resolved (mc/deref (mc/schema schema))
+        hidden-keys (when (= :map (mc/type resolved))
+                      (for [[k entry] (mc/entries resolved)
+                            :when (:openapi/hidden (mc/properties entry))]
+                        k))
+        schema (if (seq hidden-keys)
+                 (reduce mut/dissoc resolved hidden-keys)
+                 schema)
+        {:keys [properties required]} (mjs-collect-definitions schema)
         required                      (set required)]
     (for [[k param-schema] properties
           :let             [k (get renames k k)]

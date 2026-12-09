@@ -10,6 +10,7 @@
    [clojure.test :refer :all]
    [metabase.actions.models :as action]
    [metabase.analytics-interface.core :as analytics]
+   [metabase.api.open-api :as open-api]
    [metabase.collections.models.collection :as collection]
    [metabase.config.core :as config]
    [metabase.content-verification.models.moderation-review :as moderation-review]
@@ -488,9 +489,10 @@
 
 (deftest vector-search-knobs-test
   (testing "the vector-search tuning/diagnostic knobs are admin-only"
-    (doseq [[param value] {:vector_search_ef_search       100
+    (doseq [[param value] {:vector_search_strategy        "brute-force"
+                           :vector_search_ef_search       100
                            :vector_search_max_scan_tuples 50000
-                           :vector_search_explain         true}]
+                           :vector_search_explain         false}]
       (testing param
         (is (= "You don't have permissions to do that."
                (mt/user-http-request :rasta :get 403 "search" :q "x" param value))))))
@@ -2946,3 +2948,126 @@
                   (search (mt/user->id :rasta))))
           (is (= []
                  (search (mt/user->id :crowberto)))))))))
+
+(defn- keyword-engines []
+  (filter search.engine/supported-engine? [:search.engine/in-place :search.engine/appdb]))
+
+(deftest native-query-false-preserves-models-test
+  (let [search-term (mt/random-name)]
+    (mt/with-temp [:model/Card {card-id :id} {:name search-term}
+                   :model/Dashboard {dashboard-id :id} {:name search-term}
+                   :model/Collection {collection-id :id} {:name search-term}]
+      (search/reindex! {:async? false, :in-place? true})
+      (doseq [engine (keyword-engines)]
+        (testing (name engine)
+          (let [search! (fn [& params]
+                          (->> (apply mt/user-http-request :crowberto :get 200 "search"
+                                      :q search-term :search_engine (name engine) params)
+                               :data
+                               (map (juxt :model :id))
+                               set))]
+            (is (= #{["card" card-id] ["dashboard" dashboard-id] ["collection" collection-id]}
+                   (search!)
+                   (search! :search_native_query false)))))))))
+
+(deftest verified-feature-consistency-test
+  (let [search-term (mt/random-name)]
+    (mt/with-temp [:model/Card {verified-id :id} {:name search-term}
+                   :model/Card _ {:name search-term}]
+      (mt/with-verified! {:card [verified-id]}
+        (doseq [engine (keyword-engines)]
+          (testing (name engine)
+            (mt/with-premium-features #{:content-verification}
+              (is (= #{verified-id}
+                     (->> (mt/user-http-request :crowberto :get 200 "search" :q search-term
+                                                :search_engine (name engine) :verified true)
+                          :data (map :id) set))))
+            (doseq [features [#{} #{:official-collections}]]
+              (mt/with-premium-features features
+                (mt/assert-has-premium-feature-error
+                 "Content Management"
+                 (mt/user-http-request :crowberto :get 402 "search" :q search-term
+                                       :search_engine (name engine) :verified true))))))))))
+
+(deftest archived-available-models-requires-write-test
+  (let [search-term (mt/random-name)]
+    (mt/with-temp [:model/Collection {read-only-id :id} {}
+                   :model/Collection {writable-id :id} {}
+                   :model/Dashboard {dashboard-id :id} {:name search-term, :collection_id read-only-id}
+                   :model/Card {card-id :id} {:name search-term, :collection_id writable-id}]
+      (perms/revoke-collection-permissions! (perms/all-users-group) read-only-id)
+      (perms/grant-collection-read-permissions! (perms/all-users-group) read-only-id)
+      (perms/grant-collection-readwrite-permissions! (perms/all-users-group) writable-id)
+      (mt/user-http-request :crowberto :put 200 (str "dashboard/" dashboard-id) {:archived true})
+      (mt/user-http-request :crowberto :put 200 (str "card/" card-id) {:archived true})
+      (doseq [engine (keyword-engines)]
+        (testing (name engine)
+          (let [response (mt/user-http-request :rasta :get 200 "search" :q search-term
+                                               :search_engine (name engine) :archived true
+                                               :calculate_available_models true)]
+            (is (= #{card-id} (set (map :id (:data response)))))
+            (is (= #{"card"} (set (:available_models response))))))))))
+
+(deftest open-date-boundary-test
+  (let [search-term   (mt/random-name)
+        day-before    #t "2023-05-03T10:30Z[UTC]"
+        minute-before #t "2023-05-04T10:29Z[UTC]"
+        boundary      #t "2023-05-04T10:30Z[UTC]"
+        within-minute #t "2023-05-04T10:30:20Z[UTC]"
+        minute-after  #t "2023-05-04T10:31Z[UTC]"
+        day-after     #t "2023-05-05T10:30Z[UTC]"]
+    (mt/with-temp [:model/Card {day-before-id :id}    {:name search-term, :created_at day-before}
+                   :model/Card {minute-before-id :id} {:name search-term, :created_at minute-before}
+                   :model/Card {boundary-id :id}      {:name search-term, :created_at boundary}
+                   :model/Card {within-minute-id :id} {:name search-term, :created_at within-minute}
+                   :model/Card {minute-after-id :id}  {:name search-term, :created_at minute-after}
+                   :model/Card {day-after-id :id}     {:name search-term, :created_at day-after}]
+      (doseq [[card-id timestamp] [[day-before-id day-before]
+                                   [minute-before-id minute-before]
+                                   [boundary-id boundary]
+                                   [within-minute-id within-minute]
+                                   [minute-after-id minute-after]
+                                   [day-after-id day-after]]]
+        (t2/insert! :model/Revision {:model     "Card"
+                                     :model_id  card-id
+                                     :user_id   (mt/user->id :crowberto)
+                                     :timestamp timestamp
+                                     :object    {}}))
+      (search/reindex! {:async? false, :in-place? true})
+      (doseq [engine (keyword-engines)
+              param [:created_at :last_edited_at]
+              [date-range expected] {"2023-05-04~"          #{day-after-id}
+                                     "2023-05-04T10:30:00~" #{minute-after-id day-after-id}
+                                     "~2023-05-04"          #{day-before-id}
+                                     "~2023-05-04T10:30:00" #{day-before-id minute-before-id}}]
+        (testing (str (name engine) " " param " " date-range)
+          (is (= expected
+                 (->> (mt/user-http-request :crowberto :get 200 "search" :q search-term
+                                            :search_engine (name engine) param date-range)
+                      :data (map :id) set))))))))
+
+(deftest archived-writable-collections-test
+  (mt/with-temp [:model/Collection {shared-id :id} {}]
+    (perms/grant-collection-readwrite-permissions! (perms/all-users-group) shared-id)
+    (let [personal-id (t2/select-one-pk :model/Collection :personal_owner_id (mt/user->id :rasta))]
+      (doseq [[location collection-id] [[:root nil] [:personal personal-id] [:shared shared-id]]]
+        (testing (name location)
+          (let [search-term (mt/random-name)]
+            (mt/with-temp [:model/Card {card-id :id} {:name search-term, :collection_id collection-id}]
+              (mt/user-http-request :rasta :put 200 (str "card/" card-id) {:archived true})
+              (doseq [engine (keyword-engines)]
+                (testing (name engine)
+                  (let [response (mt/user-http-request :rasta :get 200 "search" :q search-term
+                                                       :search_engine (name engine) :archived true
+                                                       :calculate_available_models true)]
+                    (is (= #{card-id} (set (map :id (:data response)))))
+                    (is (= #{"card"} (set (:available_models response))))))))))))))
+
+(deftest ^:parallel internal-search-options-are-not-documented-test
+  (let [spec (open-api/open-api-spec search.api/routes "/api/search")]
+    (doseq [path ["/api/search" "/api/search/debug"]
+            :let [operation (get-in spec [:paths path :get])]]
+      (is (some? operation))
+      (is (some #{"q"} (map :name (:parameters operation))))
+      (is (not-any? #(str/starts-with? (:name %) "vector_search_") (:parameters operation)))
+      (is (not (str/includes? (:description operation) "vector_search_"))))))
