@@ -62,7 +62,10 @@
         (observe! :metabase-metabot/search-permit-wait-ms {:outcome @outcome} (u/since-ms started))))))
 
 (mu/defn with-stage :- :any
-  "Trace a search stage, and time the rank stage of a nonblank query from an instrumented caller, failures included."
+  "Run `thunk` in a `search.<stage>` span, named `search.execute` for `:request`, and return its result.
+  The engine label comes from `:telemetry-engine` when the context sets it, and from `:search-engine` otherwise.
+  Also time the `:rank` stage of a nonblank query from the API or Metabot, failures included.
+  A failure to record the timing is logged, and never fails the search."
   [{:keys [search-engine telemetry-engine search-string telemetry-caller telemetry-query-length models]} :- :map
    stage :- [:enum :request :queue :rank :page :enrich :query :model-set]
    thunk :- fn?]

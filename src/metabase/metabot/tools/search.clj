@@ -350,7 +350,8 @@
 (defn- run-searches
   "Execute multiple search queries in parallel, at most [[max-concurrent-searches]] at a time across every call.
   `search-fn` returns `{:ranked results, :engine engine}`.
-  Return one outcome per query, in order, or `{:error e}` when a query fails or cannot get a turn."
+  Return a vector with one outcome per query, in order.
+  The outcome of a query that fails or cannot get a turn is `{:error e}`."
   [search-fn search-engine all-queries models]
   (let [attempt (fn [query]
                   (try
