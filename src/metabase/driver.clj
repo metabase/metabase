@@ -30,6 +30,7 @@
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
+   [metabase.util.malli.schema :as ms]
    [metabase.util.performance :refer [empty? mapv]]
    [potemkin :as p])
   (:import
@@ -1171,8 +1172,8 @@
     ;; Only applies to queries compiled with `:stage-ctes`.
     :stage-ctes/nest-single-row-aggregation
     ;;
-    ;; Does this driver give statistics of a table from its database's catalog with [[table-statistics]]? Declare it for
-    ;; the driver itself only, as `(= driver :my-driver)`.
+    ;; Does this driver give statistics of a table from its database's catalog with [[table-statistics]]? Declare it,
+    ;; and the method, for the driver itself only, as `(= driver :my-driver)`: an inherited method is not called.
     :table-statistics
     ;;
     ;; Added in 66; this can be removed in 69 when we make this the default and only supported option.
@@ -1832,35 +1833,49 @@
 
 (mr/def ::table-statistics.options
   "The options of [[table-statistics]], an open map: a driver ignores a key it does not know.
-  `:max-cost` is the cost the caller accepts: `:metadata`, catalog reads only, with no read of the table's data, which
-  sync can ask on each run; or `:scan`, which also allows reads of the table's data. A driver treats a cost it does not
-  know as `:metadata`.
-  `:want` names the parts the caller wants; with none named, it wants all. A driver spends no cost on a part not
-  wanted, and may still return it; it ignores a part it does not know.
-  `:values-limit` is the most values a field's `:values` may have, 1,000 by default, the most a stored value list
-  keeps; a driver gives no `:values` for a field with more."
+  - `:max-cost` is the cost the caller accepts: `:metadata`, catalog reads only, with no read of the table's data; or
+    `:scan`, which also allows reads of the table's data. A driver treats a cost it does not know as `:metadata`.
+  - `:want` names the parts the caller wants; with none named, it wants all. A driver spends no cost on a part not
+    wanted, and may still return it; it ignores a part it does not know.
+  - `:values-limit` is the most values a field's `:values` may have; without it, the driver uses 1,000, the most a
+    stored value list keeps. A driver gives no `:values` for a field with more."
   [:map
    [:max-cost [:enum :metadata :scan]]
    [:want {:optional true} [:set :keyword]]
-   [:values-limit {:optional true} pos-int?]])
+   [:values-limit {:optional true} ms/PositiveInt]])
 
 (mr/def ::table-statistics.kind
   "How exact a part of an answer of [[table-statistics]] is: `:exact`; `:sampled`, which the database computed from a
   sample of the rows, as Postgres `ANALYZE` does (not a sample that sync read); or `:estimate`."
   [:enum :exact :sampled :estimate])
 
+(defn- instant-string?
+  "Whether `s` parses as an instant."
+  [s]
+  (try
+    (java.time.Instant/parse s)
+    true
+    (catch java.time.format.DateTimeParseException _
+      false)))
+
+(mr/def ::table-statistics.collected-at
+  "An ISO-8601 instant in UTC, with seconds, such as `2026-11-23T02:10:00Z`."
+  [:and
+   [:re #"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$"]
+   [:fn instant-string?]])
+
 (mr/def ::table-statistics.origin
-  "Where a part of an answer of [[table-statistics]] came from: `:source` `:catalog` or `:query`, its `:kind`, and
-  `:collected-at`, when the database collected it, when it says, as an ISO-8601 instant in UTC."
+  "Where a part of an answer of [[table-statistics]] came from: `:source` `:catalog` or `:query`, its `:kind`, and,
+  if the database records it, `:collected-at`, the time the database collected the part."
   [:map
    [:source [:enum :catalog :query]]
    [:kind [:ref ::table-statistics.kind]]
-   [:collected-at {:optional true} [:maybe [:re #"^\d{4}-\d{2}-\d{2}T.*Z$"]]]])
+   [:collected-at {:optional true} [:maybe [:ref ::table-statistics.collected-at]]]])
 
 (mr/def ::table-statistics.result
   "An answer of [[table-statistics]], an open map with only what the driver knows, so `{}` when it knows nothing.
-  `:row-count` is the table's row count and its origin; it is the same kind of number as the `:estimated_row_count` of
-  `describe-database`, which sync stores. `:fields` is by Field id:
+  `:row-count` is the table's estimated row count and its origin, like the `:estimated_row_count` of the tables of
+  [[describe-database]]. `:fields` is by Field id:
   - `:fingerprint`, a partial fingerprint: the keys the database has, in the shape of a fingerprint. Its
     `:distinct-count` counts NULL as a value, as a sample does; a driver whose catalog does not count NULL (such as
     `pg_stats.n_distinct`) adds 1 when the field has NULLs.
@@ -1873,16 +1888,16 @@
    [:row-count {:optional true} [:map
                                  [:value [:int {:min 0}]]
                                  [:origin [:ref ::table-statistics.origin]]]]
-   [:fields {:optional true} [:map-of :int [:map
-                                            [:fingerprint {:optional true}
-                                             [:ref :metabase.lib.schema.metadata.fingerprint/fingerprint]]
-                                            [:values {:optional true} [:map
-                                                                       [:complete? :boolean]
-                                                                       [:declared? {:optional true} :boolean]
-                                                                       [:values [:sequential :any]]]]
-                                            [:origin [:ref ::table-statistics.origin]]
-                                            [:parts {:optional true}
-                                             [:map-of :keyword [:ref ::table-statistics.origin]]]]]]])
+   [:fields {:optional true}
+    [:map-of :metabase.lib.schema.id/field
+     [:map
+      [:fingerprint {:optional true} [:ref :metabase.lib.schema.metadata.fingerprint/fingerprint]]
+      [:values {:optional true} [:map
+                                 [:complete? :boolean]
+                                 [:declared? {:optional true} :boolean]
+                                 [:values [:sequential :any]]]]
+      [:origin [:ref ::table-statistics.origin]]
+      [:parts {:optional true} [:map-of :keyword [:ref ::table-statistics.origin]]]]]]])
 
 (defmulti table-statistics
   "What the database of `driver` knows about `table` and its `fields`, at a cost no higher than `(:max-cost opts)`; see
@@ -1892,10 +1907,11 @@
   The driver returns the parts it has and omits the rest, and sync fills the gaps from a sample. Each part states its
   origin. A driver fills each part from the source that is cheapest for its engine, for example `pg_stats` on Postgres.
   Declared value lists, such as the labels of an enum type, come as `:values` with `:complete? true`, which must be the
-  truth, and `:declared? true`. When the driver cannot answer, it returns `{}`; sync treats a throw the same way.
+  truth, and `:declared? true`. When the driver cannot answer, it returns `{}`. When it throws, sync goes on without
+  the answer, unless the throw is an Error or an interrupt.
 
-  The default knows nothing and returns `{}`. Sync calls this only for a driver that supports `:table-statistics` for
-  itself."
+  The default knows nothing and returns `{}`. Implement this, and declare `:table-statistics`, for the driver itself:
+  an inherited method is not called."
   {:arglists '([driver database table fields opts]), :added "0.66.0"}
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)

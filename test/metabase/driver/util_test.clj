@@ -1261,3 +1261,22 @@
                                   rand-nth boom
                                   shuffle  boom]
         (is (string? (driver.u/random-workspace-password)))))))
+
+(driver/register! ::table-statistics-driver, :parent :h2)
+
+(defmethod driver/database-supports? [::table-statistics-driver :table-statistics]
+  [_driver _feature _database]
+  true)
+
+(deftest table-statistics-is-not-in-a-databases-features-test
+  (let [db (driver.u/ensure-lib-database (mt/db))]
+    (testing "the driver supports the feature"
+      (is (true? (driver.u/supports? ::table-statistics-driver :table-statistics db))))
+    (doseq [memoize? [true false]]
+      (testing (str "memoized: " memoize?)
+        (binding [driver.u/*memoize-supports?* memoize?]
+          (let [features (driver.u/features ::table-statistics-driver db)]
+            (testing "a supported feature is in the features"
+              (is (contains? features :basic-aggregations)))
+            (testing "the feature that sync asks the driver for itself is not"
+              (is (not (contains? features :table-statistics))))))))))

@@ -272,12 +272,16 @@
            e)
          (throw e))))))
 
+(defn fatal-exception?
+  "Whether `e` is a Throwable with an Error or an interrupt in its chain, which no sync step retries past."
+  [e]
+  (boolean (and (instance? Throwable e)
+                (some #(or (instance? Error %) (instance? InterruptedException %)) (u/full-exception-chain e)))))
+
 (defn rethrow-fatal
-  "Throw `result` when it is a Throwable with an Error or an interrupt in its chain, which no sync step retries past,
-  and return it otherwise."
+  "Throw `result` when it is a [[fatal-exception?]], and return it otherwise."
   [result]
-  (if (and (instance? Throwable result)
-           (some #(or (instance? Error %) (instance? InterruptedException %)) (u/full-exception-chain result)))
+  (if (fatal-exception? result)
     (throw result)
     result))
 

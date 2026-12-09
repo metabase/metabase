@@ -1,6 +1,7 @@
 (ns metabase.warehouse-schema.schema
   (:require
    [malli.util :as mut]
+   [metabase.driver :as driver]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata.fingerprint :as lib.schema.metadata.fingerprint]
@@ -9,10 +10,7 @@
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
-   [metabase.warehouses.schema])
-  (:import
-   (java.time Instant)
-   (java.time.format DateTimeParseException)))
+   [metabase.warehouses.schema]))
 
 (set! *warn-on-reflection* true)
 
@@ -78,20 +76,9 @@
     [:target                     {:optional true} [:maybe [:ref ::field]]]
     [:table                      {:optional true} [:maybe [:ref ::table]]]]])
 
-(defn- instant-string?
-  "Whether `s` parses as an instant."
-  [s]
-  (try
-    (Instant/parse s)
-    true
-    (catch DateTimeParseException _
-      false)))
-
 (mr/def ::field.fingerprint-origin.collected-at
   "An ISO-8601 instant in UTC, as the `:collected-at` of a fingerprint origin and of its `:parts`."
-  [:and
-   [:re #"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$"]
-   [:fn instant-string?]])
+  [:ref ::driver/table-statistics.collected-at])
 
 (mr/def ::field.fingerprint-origin
   "Where the fingerprint of a Field came from, for the whole fingerprint. `:source` is `:sample` for a fingerprint
