@@ -170,6 +170,11 @@ summary: Changes to the Metabase driver interface, listed by release.
 - A table returned by `metabase.driver/describe-database` can no longer have a `:visibility_type` key. No bundled
   driver set it. Sync hides tables that match the cruft patterns itself.
 
+- `metabase.driver/connection-hosts` returning an empty list is now a refusal under the `external-only` and
+  `allow-private` values of `MB_WAREHOUSE_ALLOWED_NETWORKS`. Only H2 and SQLite are exempt, because their database can
+  be a local file. Under `allow-all` nothing changes. If your driver's database is a local file and it returns an empty
+  list, instances that set one of those two policies will refuse its connections.
+
 ## Metabase 0.65.3
 
 - `metabase.driver.sql-jdbc.execute/impl-error-in-query?` `[driver exception]` identifies query errors raised while
