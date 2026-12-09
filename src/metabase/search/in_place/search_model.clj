@@ -31,6 +31,11 @@
     search-native-query
     (conj :dataset_query)))
 
+(defmethod searchable-columns "collection"
+  [_ _]
+  [:name
+   :description])
+
 (defmethod searchable-columns "card"
   [_ search-native-query]
   (cond-> [:name

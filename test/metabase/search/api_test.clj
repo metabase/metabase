@@ -2894,6 +2894,20 @@
         (is (=? [{:model "exploration" :name "desc-probe-exploration"}]
                 (search-request-data :crowberto :q description :search_engine "in-place")))))))
 
+(deftest ^:synchronized collection-search-by-description-test
+  (search.tu/with-temp-index-table-if-supported
+    (testing "collections match on their description"
+      (let [description (mt/random-name)
+            expected    [{:model "collection" :name "desc-probe-collection" :description description}]]
+        (mt/with-temp [:model/Collection _ {:name "desc-probe-collection" :description description}]
+          (testing "in-place engine"
+            (is (=? expected (search-request-data :crowberto :q description :search_engine "in-place"))))
+          (when (search/supports-index?)
+            (testing "appdb engine"
+              (search.tu/with-temp-index-table
+                (search/reindex! {:async? false :in-place? true})
+                (is (=? expected (search-request-data :crowberto :q description :search_engine "appdb")))))))))))
+
 (deftest search-in-worktree-test
   (when config/ee-available?
     (worktree.tu/with-worktree [worktree-id]
