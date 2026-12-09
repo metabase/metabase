@@ -12,8 +12,17 @@
   "The docs are not available on this instance.")
 
 (def ^:private max-read-length
-  "The longest text that one `read_doc` call returns. For a longer page, the model reads a section."
+  "The longest text that one `read_doc` call returns, for all its paths together. For a longer page, the model reads a
+  section."
   40000)
+
+(def ^:private max-read-paths
+  "How many paths one `read_doc` call takes."
+  3)
+
+(def ^:private path-arg
+  "The schema of one path of `read_doc`, in its single and its batched form."
+  [:string {:min 1, :description "For example troubleshooting-guide/sync-fingerprint-scan.md#syncing"}])
 
 (def ^:private max-queries
   "How many queries one `search_docs` call takes."
@@ -70,27 +79,38 @@
        (str/join "\n" (for [[anchor heading] sections] (str "- " anchor ": " heading)))))
 
 (defn- cut-text
-  "`text` cut at [[max-read-length]], with a note that says whether the cut text is a section (`anchor` is not nil) or
-  the whole page."
-  [text anchor sections]
-  (str (subs text 0 max-read-length)
+  "`text` cut at `max-length`, with a note that says whether the cut text is a section (`anchor` is not nil) or the
+  whole page."
+  [text max-length anchor sections]
+  (str (subs text 0 max-length)
        (if anchor
-         (str "\n\n[The section #" anchor " is cut here, at " max-read-length " characters. The text after this point "
+         (str "\n\n[The section #" anchor " is cut here, at " max-length " characters. The text after this point "
               "cannot be read. Its subsections that have an anchor can be read one at a time.]\n")
-         (str "\n\n[The page is cut here, at " max-read-length " characters.]\n"))
+         (str "\n\n[The page is cut here, at " max-length " characters.]\n"))
        (sections-text sections)))
 
-(defn- read-doc-output [path]
-  (if-let [{:keys [title url text anchor sections] :as doc} (doctor.docs/read-doc path)]
+(defn- doc-text
+  "The text of `doc`, the result of [[doctor.docs/read-doc]] for `path`, with its text cut at `max-length`. `doc` is
+  nil when there is no such page."
+  [path doc max-length]
+  (if-let [{:keys [title url text anchor sections]} doc]
     (if (nil? text)
       (str "The page \"" title "\" (" (:path doc) ") has no section #" anchor ".\n" (sections-text sections))
       (str "Page: " title "\nURL to cite: " url "\n\n"
-           (if (< max-read-length (count text))
-             (cut-text text anchor sections)
+           (if (< max-length (count text))
+             (cut-text text max-length anchor sections)
              text)))
-    (if (doctor.docs/available?)
-      (str "No doc page at \"" path "\". Use a path that search_docs returned.")
-      no-docs)))
+    (str "No doc page at \"" path "\". Use a path that search_docs returned.")))
+
+(defn- docs-text
+  "The output of a `read_doc` call from `entries`, the entries of its paths in order (see [[tools/BatchedTool]]): each
+  path in a `<doc>` element. Each entry holds its doc as `:structured-output`, or none when there is no such page.
+  The paths share [[max-read-length]]."
+  [entries]
+  (let [max-length (quot max-read-length (count entries))]
+    (str/join "\n\n" (for [{:keys [item structured-output]} entries
+                            :let [path (:path item)]]
+                        (str "<doc path=\"" path "\">\n" (doc-text path structured-output max-length) "\n</doc>")))))
 
 (defrecord SearchDocsTool []
   tools/Tool
@@ -140,13 +160,34 @@
                        "path that search_docs returned: with #anchor for one section (faster, and usually enough), "
                        "without it for the whole page. Returns the text and the URL to cite.")
      :scope       doctor.common/agent-doctor-read
-     :args        [:map {:closed true}
-                   [:path [:string {:min 1
-                                    :description
-                                    "For example troubleshooting-guide/sync-fingerprint-scan.md#syncing"}]]]})
+     :args        [:map {:closed true} [:path path-arg]]})
+
   (handle [_ {:keys [path]} _ctx]
-    (doctor.common/tool-output (read-doc-output path))))
+    (if (doctor.docs/available?)
+      (let [doc (doctor.docs/read-doc path)]
+        ;; `docs-text` reads the doc of each path, to share the length limit of the call among them.
+        (cond-> (doctor.common/tool-output (doc-text path doc max-read-length))
+          doc (assoc :structured-output doc)))
+      (doctor.common/tool-output no-docs)))
+
+  tools/BatchedTool
+  (batched-declaration [_ declared]
+    (assoc declared
+           :description (str "Read pages of the Metabase docs of this instance's version, or sections of them. Pass "
+                             "up to " max-read-paths " paths that search_docs returned: with #anchor for one section "
+                             "(faster, and usually enough), without it for the whole page. Put all the reads that you "
+                             "need now in one call. Returns the text of each path and the URL to cite. The paths of "
+                             "one call share a limit of " max-read-length " characters.")
+           :args        [:map {:closed true}
+                         [:paths [:sequential {:min 1, :max max-read-paths} path-arg]]]))
+
+  (batched-args [_ {:keys [paths]}]
+    (mapv (fn [path] {:path path}) (distinct (map str/trim paths))))
+
+  (compose [_ entries _ctx]
+    ;; The availability is the same for each path, so the call says once that the docs are not available.
+    (doctor.common/tool-output (if (doctor.docs/available?) (docs-text entries) no-docs))))
 
 (def read-doc-tool
-  "The `read_doc` tool."
+  "`read_doc`: one path through [[tools/handle]], several through [[tools/run-batched]]."
   (->ReadDocTool))
