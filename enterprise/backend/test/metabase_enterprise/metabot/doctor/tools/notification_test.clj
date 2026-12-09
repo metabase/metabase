@@ -185,7 +185,11 @@
           (is (str/includes? (setup-out (str (:id notification))) (str "- alert id " (:id notification) " "))))))))
 
 (deftest alerts-and-subscriptions-subscription-test
-  (mt/with-temp [:model/Dashboard             {dash-id :id}     {:name "Puffin dashboard"}
+  (mt/with-temp [:model/Channel               {hook-id :id}     {:name    "Puffin hook"
+                                                                 :type    :channel/http
+                                                                 :details {:url "https://hooks.example.com"
+                                                                           :auth-method "none"}}
+                 :model/Dashboard             {dash-id :id}     {:name "Puffin dashboard"}
                  :model/Pulse                 {pulse-id :id}    {:name          "Puffin report"
                                                                  :dashboard_id  dash-id
                                                                  :skip_if_empty true}
@@ -202,6 +206,11 @@
                                                                  :schedule_day  "mon"
                                                                  :schedule_hour 9
                                                                  :details       {:channel "#puffin-reports"}}
+                 :model/PulseChannel          _                 {:pulse_id      pulse-id
+                                                                 :channel_type  :http
+                                                                 :channel_id    hook-id
+                                                                 :enabled       true
+                                                                 :schedule_type :hourly}
                  :model/PulseChannelRecipient _                 {:pulse_channel_id email-id
                                                                  :user_id          (mt/user->id :rasta)}
                  :model/Pulse                 {archived-id :id} {:name         "Puffin report old"
@@ -220,6 +229,11 @@
                                     "  - Slack, turned off, schedule: Run weekly on Monday at 9 AM America/New_York "
                                     "(cron `0 0 9 ? * 2 *`), Slack channel "
                                     (quoting/quoted "#puffin-reports")))))
+      (testing "a webhook channel shows the webhook by its name and id"
+        (is (re-find (re-pattern (str "\\n  - webhook " (java.util.regex.Pattern/quote (quoting/quoted "Puffin hook"))
+                                      " \\(channel id " hook-id "\\), on, schedule: [^\\n]+\\n"))
+                     out))
+        (is (not (str/includes? out "0 email addresses"))))
       (testing "an archived subscription is listed last, as archived"
         (is (str/includes? out (str "- " (quoting/quoted "Puffin report old") " (subscription id "
                                     archived-id ") on dashboard id " dash-id ", archived\n  - no channels")))
