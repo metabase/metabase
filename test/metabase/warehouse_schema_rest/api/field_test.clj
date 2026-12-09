@@ -7,7 +7,11 @@
    [metabase.driver :as driver]
    [metabase.driver.mysql :as mysql]
    [metabase.driver.util :as driver.u]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
+   [metabase.parameters.field :as parameters.field]
    [metabase.permissions.data-permissions :as data-perms]
+   [metabase.query-processor :as qp]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.sync.core :as sync]
    [metabase.test :as mt]
@@ -969,6 +973,36 @@
                                     [2 "Small Marble Shoes"]
                                     [3 "Synergistic Granite Chair"]]}
                           (mt/user-http-request :crowberto :get 200 (format "field/%d/values" (mt/id :orders :product_id)))))))))))
+
+(deftest field-values-remapped-fields-has-more-values-test
+  (testing "GET /api/field/:id/values for a Field remapped to another table's column, with `has_field_values` = list"
+    (testing "reports `has_more_values` when the remap target has more values than were returned (#89575)"
+      (mt/dataset test-data
+        (mt/with-column-remappings [orders.user_id people.name]
+          (mt/with-temp-vals-in-db :model/Field (mt/id :orders :user_id) {:has_field_values "list"}
+            (let [{:keys [values has_more_values]} (mt/user-http-request :crowberto :get 200
+                                                                         (format "field/%d/values" (mt/id :orders :user_id)))]
+              (testing "premise: PEOPLE has more rows than the 1,000 values returned"
+                (let [mp    (mt/metadata-provider)
+                      query (-> (lib/query mp (lib.metadata/table mp (mt/id :people)))
+                                (lib/aggregate (lib/count)))]
+                  (is (= [[2500]] (mt/rows (qp/process-query query))))))
+              (is (= 1000 (count values)))
+              (is (true? has_more_values)))))))
+    (mt/with-column-remappings [venues.category_id categories.name]
+      (mt/with-temp-vals-in-db :model/Field (mt/id :venues :category_id) {:has_field_values "list"}
+        (let [request #(mt/user-http-request :crowberto :get 200 (format "field/%d/values" (mt/id :venues :category_id)))]
+          (testing "reports no more values when every value of the remap target was returned"
+            (is (=? {:values #(= 75 (count %)), :has_more_values false}
+                    (request))))
+          (testing "a target with exactly as many values as the limit has no more values"
+            (with-redefs [parameters.field/default-max-field-search-limit 75]
+              (is (=? {:values #(= 75 (count %)), :has_more_values false}
+                      (request)))))
+          (testing "a target with one value more than the limit returns the limit and reports more values"
+            (with-redefs [parameters.field/default-max-field-search-limit 74]
+              (is (=? {:values #(= 74 (count %)), :has_more_values true}
+                      (request))))))))))
 
 (deftest rescan-values-reports-scan-failure-test
   (testing "POST /api/field/:id/rescan_values"

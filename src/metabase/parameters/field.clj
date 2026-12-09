@@ -80,18 +80,18 @@
 (mu/defn field->values :- ms/FieldValuesResult
   "Fetch FieldValues, if they exist, for a `field` and return them in an appropriate format for public/embedded
   use-cases."
-  [{has-field-values-type :has_field_values, field-id :id, has_more_values :has_more_values, :as field}
-   :- [:merge
-       ::warehouse-schema.schema/field
-       [:map {:closed true}
-        [:has_more_values {:optional true} [:maybe :boolean]]]]]
+  [{has-field-values-type :has_field_values, field-id :id, :as field} :- ::warehouse-schema.schema/field]
   ;; TODO: explain why using remapped fields is restricted to `has_field_values=list`
   (if-let [remapped-field-id (when (= has-field-values-type :list)
                                (chain-filter/remapped-field-id field-id))]
-    {:values          (search-values (api/check-404 field)
-                                     (api/check-404 (parameters.db/field remapped-field-id)))
-     :field_id        field-id
-     :has_more_values (boolean has_more_values)}
+    ;; one row past the limit tells whether the target has more values than are returned
+    (let [values (search-values (api/check-404 field)
+                                (api/check-404 (parameters.db/field remapped-field-id))
+                                nil
+                                (inc default-max-field-search-limit))]
+      {:values          (vec (take default-max-field-search-limit values))
+       :field_id        field-id
+       :has_more_values (> (count values) default-max-field-search-limit)})
     (params.field-values/get-or-create-field-values-for-current-user! (api/check-404 field))))
 
 (defn- resolve-search-fields
