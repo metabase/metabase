@@ -47,7 +47,10 @@
  [metabase.actions.audit
   with-audited-execution]
  [metabase.actions.db
-  http-actions]
+  action-counts-by-collection
+  http-actions
+  unarchived-http-action-clause
+  unarchived-http-actions]
  [metabase.actions.error
   incorrect-value-type
   violate-check-constraint

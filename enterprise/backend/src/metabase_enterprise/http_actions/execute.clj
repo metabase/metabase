@@ -34,18 +34,20 @@
                    (random-uuid))]
     (str (UUID/nameUUIDFromBytes (.getBytes (str user-id ":" client) StandardCharsets/UTF_8)))))
 
-(defn- not-allowed []
+(defn not-allowed
+  "A 403 `not-allowed` for a call of an HTTP action without a grant."
+  []
   (http-request/error 403 "not-allowed" (tru "This action can''t be run here.")))
 
 (defn- check-grant
   "Throws a 403 `not-allowed` unless there is a current user and `opts` hold a grant: `:data-app` with a saved app, or
-  `:admin-test`, which only the endpoint that checks it sets."
+  `:dev-run` or `:admin-test`, which only the endpoints that check them set."
   [{:keys [http-grant data-app]}]
   ;; never `api/*is-superuser?*`: the public endpoints run as an admin
   (when-not (and api/*current-user-id*
                  (case http-grant
-                   :data-app   (some? (:id data-app))
-                   :admin-test true
+                   :data-app              (some? (:id data-app))
+                   (:dev-run :admin-test) true
                    false))
     (throw (not-allowed))))
 

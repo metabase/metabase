@@ -40,6 +40,7 @@ export * from "./formatting";
 export * from "./geojson";
 export * from "./glossary";
 export * from "./group";
+export * from "./http-actions";
 export * from "./icon";
 export * from "./index-manager";
 export * from "./insight";

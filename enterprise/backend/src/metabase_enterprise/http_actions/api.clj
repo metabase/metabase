@@ -11,10 +11,12 @@
    [metabase.actions.core :as actions]
    [metabase.actions.schema :as actions.schema]
    [metabase.analytics.core :as analytics]
+   [metabase.api-scope.data-app :as api-scope]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
    [metabase.data-apps.core :as data-apps]
+   [metabase.lib.schema.common :as lib.schema.common]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.serialization.core :as serialization]
    [metabase.util.api-error :as api-error]
@@ -27,11 +29,11 @@
 
 (defn- track-http-action-executed!
   "Send the Snowplow event of a run of the HTTP `action`, saved or a draft, under the grant `http-grant`, which is its
-  source."
+  source, a dev run's being a dev preview's."
   [action http-grant]
   (analytics/track-event! :snowplow/action
                           (cond-> {:event  :action-executed
-                                   :source http-grant
+                                   :source (get {:dev-run :dev-preview} http-grant http-grant)
                                    :type   (keyword (:type action))}
                             (:id action) (assoc :action_id (:id action)))))
 
@@ -44,24 +46,29 @@
      :headers {"Retry-After" (str retry-after)}
      :body    (merge {:message (ex-message e)} (api-error/response-data data))}))
 
+(defn- http-action-response
+  "The Ring response to a run of the HTTP `action` with `parameters` under `opts`, which hold the grant its endpoint
+  checked: its result, or an error. A call over [[limits/check-call!]] gets a 429 with a `Retry-After` header."
+  [request action parameters opts]
+  (try
+    (limits/check-call!)
+    (track-http-action-executed! action (:http-grant opts))
+    ;; a Ring response, as the result's fields come from the upstream: returned as they are, `status`, `body` and
+    ;; `headers` fields would make the response
+    (let [opts (assoc opts :client-request-id (get-in request [:headers "x-metabase-request-id"]))]
+      {:status 200 :body (actions/execute-action! action parameters opts)})
+    (catch ExceptionInfo e
+      (if (:retry-after (ex-data e))
+        (retry-after-response e)
+        (throw e)))))
+
 (defenterprise execute-http-action!
   "Run the HTTP `action` with `parameters` under the grant a data app's `request` gives, in place of the read check,
-  which only admins pass. A call over [[limits/check-call!]] gets a 429 with a `Retry-After` header."
+  which only admins pass, and answer [[http-action-response]]."
   :feature :data-apps
   [request action parameters]
-  (let [grant             (data-apps/http-action-grant request action)
-        client-request-id (get-in request [:headers "x-metabase-request-id"])]
-    (try
-      (limits/check-call!)
-      (track-http-action-executed! action (:http-grant grant))
-      ;; a Ring response, as the result's fields come from the upstream: returned as they are, `status`, `body` and
-      ;; `headers` fields would make the response
-      {:status 200
-       :body   (actions/execute-action! action parameters (assoc grant :client-request-id client-request-id))}
-      (catch ExceptionInfo e
-        (if (:retry-after (ex-data e))
-          (retry-after-response e)
-          (throw e))))))
+  (let [grant (data-apps/http-action-grant request action)]
+    (http-action-response request action parameters grant)))
 
 (api.macros/defendpoint :post "/test" :- [:map {:closed                  true
                                                 :openapi/response-schema ::http-actions.schema/http-action.test-run}
@@ -125,6 +132,29 @@
                           [:contents ms/NonBlankString]]]
   (api/check-superuser)
   (service-file contents))
+
+(api.macros/defendpoint :post "/run" :- [:map {:closed true}
+                                         [:status  ms/PositiveInt]
+                                         [:headers {:optional true} [:maybe [:map-of :string :string]]]
+                                         [:body    :any]]
+  "Run the HTTP action that `definition` defines, checked as `POST /generate` checks it, with `parameters`, and answer
+  what `POST /api/action/:id/execute` answers for it once imported: a data app's dev preview runs the actions its code
+  defines before they are on the instance. Only a dev preview that a superuser's API key authenticates may call it."
+  {:scope api-scope/data-app}
+  [_route-params
+   _query-params
+   {:keys [definition parameters]}
+   :- [:map {:closed true}
+       [:definition ::lib.schema.common/open-json.object]
+       [:parameters {:optional true} [:maybe ::actions.schema/execute-parameter-values]]]
+   request]
+  (when-not (data-apps/admin-key-preview? request)
+    (throw (execute/not-allowed)))
+  (let [entity (generate/definition-entity definition)]
+    (http-action-response request
+                          (assoc (select-keys entity [:entity_id :name :description :http_action]) :type :http_action)
+                          (update-keys parameters name)
+                          {:http-grant :dev-run :data-app (data-apps/request-data-app request)})))
 
 (def routes
   "`/api/ee/http-action` routes."

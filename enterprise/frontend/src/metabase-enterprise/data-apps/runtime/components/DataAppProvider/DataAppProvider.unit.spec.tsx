@@ -1,8 +1,17 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 
+import { setupCurrentUserEndpoint } from "__support__/server-mocks";
+import { sdkBundleExports } from "embedding-sdk-bundle/sdk-bundle-exports";
+import { MetabaseProvider } from "embedding-sdk-package/components/public/MetabaseProvider";
+import { ensureMetabaseProviderPropsStore } from "embedding-sdk-shared/lib/ensure-metabase-provider-props-store";
+import { getCurrentMetabaseInstanceUrl } from "embedding-sdk-shared/lib/get-current-metabase-instance-url";
+import { SdkLoadingState } from "embedding-sdk-shared/types/sdk-loading";
 import { PLUGIN_API } from "metabase/api/client";
 import { EMBEDDING_SDK_CONFIG } from "metabase/embedding-sdk/config";
+import { createMockUser } from "metabase-types/api/mocks";
 
+import type * as UseHostSdkStore from "../../lib/use-host-sdk-store";
 import { useHostSdkStore } from "../../lib/use-host-sdk-store";
 import { DataAppErrorState } from "../DataAppErrorState/DataAppErrorState";
 
@@ -22,6 +31,10 @@ jest.mock("../../lib/use-host-sdk-store", () => ({
   useHostSdkStore: jest.fn(),
 }));
 
+const { useHostSdkStore: actualUseHostSdkStore } = jest.requireActual<
+  typeof UseHostSdkStore
+>("../../lib/use-host-sdk-store");
+
 const mockedUseHostSdkStore = jest.mocked(useHostSdkStore);
 
 const setup = (providerProps?: Record<string, unknown>) => {
@@ -40,6 +53,22 @@ const setup = (providerProps?: Record<string, unknown>) => {
   );
 };
 
+const OtherAppProvider = () => {
+  useState(() =>
+    ensureMetabaseProviderPropsStore().updateInternalProps({
+      dataApp: { name: "other-app" },
+    }),
+  );
+
+  return (
+    <MetabaseProvider
+      authConfig={{ metabaseInstanceUrl: getCurrentMetabaseInstanceUrl() }}
+    >
+      <div>other app content</div>
+    </MetabaseProvider>
+  );
+};
+
 describe("DataAppProvider", () => {
   const originalConfig = { ...EMBEDDING_SDK_CONFIG };
   const originalHandlers = { ...PLUGIN_API.onBeforeRequestHandlers };
@@ -48,6 +77,7 @@ describe("DataAppProvider", () => {
     jest.clearAllMocks();
     Object.assign(EMBEDDING_SDK_CONFIG, originalConfig);
     Object.assign(PLUGIN_API.onBeforeRequestHandlers, originalHandlers);
+    window.METABASE_EMBEDDING_SDK_BUNDLE = undefined;
   });
 
   it("renders its children", () => {
@@ -66,6 +96,37 @@ describe("DataAppProvider", () => {
       await PLUGIN_API.onBeforeRequestHandlers.setRequestClientHeaders({
         method: "GET",
         url: "/api/health",
+        data: {},
+      }),
+    ).toEqual({
+      headers: {
+        "X-Metabase-Client": "data-app",
+        "X-Metabase-Client-Identifier": "test-app",
+      },
+    });
+  });
+
+  it("keeps the app slug in the request headers when app code names another app in the props store", async () => {
+    setupCurrentUserEndpoint(createMockUser());
+    mockedUseHostSdkStore.mockImplementation(actualUseHostSdkStore);
+    window.METABASE_EMBEDDING_SDK_BUNDLE = sdkBundleExports;
+
+    render(
+      <DataAppProvider appSlug="test-app">
+        <OtherAppProvider />
+      </DataAppProvider>,
+    );
+    await waitFor(() =>
+      expect(
+        ensureMetabaseProviderPropsStore().getState().internalProps
+          .loadingState,
+      ).toBe(SdkLoadingState.Initialized),
+    );
+
+    expect(
+      await PLUGIN_API.onBeforeRequestHandlers.setRequestClientHeaders({
+        method: "POST",
+        url: "/api/action/requestDiscount000001/execute",
         data: {},
       }),
     ).toEqual({

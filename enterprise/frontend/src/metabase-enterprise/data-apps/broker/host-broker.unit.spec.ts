@@ -145,7 +145,7 @@ describe("handleBrokerRequest", () => {
     expect(call?.request?.headers.get("x-metabase-client")).toBe("data-app");
   });
 
-  it("forwards the SDK version", async () => {
+  it("forwards the SDK version and the request id", async () => {
     fetchMock.post("path:/api/dataset", { status: 200, body: {} });
 
     await handleBrokerRequest(
@@ -155,6 +155,7 @@ describe("handleBrokerRequest", () => {
         body: encode("{}"),
         headers: {
           "x-metabase-client-version": "1.2.3",
+          "x-metabase-request-id": "req-1",
         },
       }),
     );
@@ -164,6 +165,7 @@ describe("handleBrokerRequest", () => {
     expect(call?.request?.headers.get("x-metabase-client-version")).toBe(
       "1.2.3",
     );
+    expect(call?.request?.headers.get("x-metabase-request-id")).toBe("req-1");
   });
 
   it("forwards the embed referrer, so usage rows record the embedding host as they do same-origin", async () => {

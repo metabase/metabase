@@ -155,6 +155,27 @@
                                 (str action-id)))))
   nil)
 
+(defn- not-allowed
+  "A 403 `not-allowed` with `message`."
+  [message]
+  (ex-info message {:status-code 403 :error-code "not-allowed"}))
+
+(defenterprise http-action-grant
+  "The grant under which a data app's `request`, confined to the data-app scope by its middleware, runs the HTTP
+  `action`: `{:http-grant :data-app :data-app app}` when the action is in the collection of the app, as
+  [[request-data-app]] checks it. A dev preview's request is no app's, nor is one that token scopes alone confine, an
+  OAuth, agent or MCP token's. Otherwise throws a 403 `not-allowed`."
+  :feature :data-apps
+  [request action]
+  (let [app (when (:data-app-scoped? request)
+              (request-data-app request))]
+    (when (or (nil? app) (preview? app))
+      (throw (not-allowed (tru "This action can''t be run here."))))
+    (when-not (in-app-collection? app action)
+      (throw (not-allowed (tru "The data app {0} can''t run the action {1}: it isn''t in the app''s collection."
+                               (:slug app) (str (:entity_id action))))))
+    {:http-grant :data-app :data-app app}))
+
 (defenterprise-schema check-adhoc-action :- :nil
   "Throws a 400 unless `data-app` is a dev preview and the ad-hoc `action` is an implicit action of no model on a table."
   :feature :data-apps
