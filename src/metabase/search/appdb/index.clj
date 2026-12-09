@@ -797,9 +797,9 @@
   ;; Be extra careful against races on initializing the setting
   (mc/with-slot-lock indexes-component
     (when-not *mocking-tables*
-      ;; A lease covers one locale and version, while the table cache is shared by the process.
-      (when (or (search.lease/leased?) (nil? (active-table)))
-        (sync-tracking-atoms!)))
+      ;; A rebuild writes to the table this returns, and checks the metadata says it is still active.
+      ;; The tracked state can lag the metadata for minutes, so read the metadata.
+      (sync-tracking-atoms!))
     (when (or force-reset? (not (exists? (active-table))))
       (reset-index!))))
 

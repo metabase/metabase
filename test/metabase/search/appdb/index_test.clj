@@ -27,6 +27,7 @@
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
    [metabase.util.connection :as u.conn]
+   [metabase.util.i18n :as i18n]
    [metabase.util.json :as json]
    [metabase.warehouses.models.database :as database]
    [toucan2.core :as t2]))
@@ -1162,6 +1163,24 @@
               (search.db/drop-search-index-table-if-exists! pending)
               (t2/with-connection [conn (mdb/app-db)]
                 (search-index-metadata/delete-search-index-metadata-for-index! conn (name pending))))))))))
+
+(deftest ^:synchronized in-place-reindex-uses-the-active-table-from-metadata-test
+  (when (search/supports-index?)
+    (testing "An unleased in-place rebuild targets the active table in the metadata, not a stale tracked table"
+      (binding [search.ingestion/*force-sync* true]
+        (search.index/ensure-ready!)
+        (let [active (t2/with-connection [conn (mdb/app-db)]
+                       (keyword (search.db/active-index-name conn :appdb (search.index/index-version)
+                                                             (i18n/site-locale-string))))
+              stale  (search.index/gen-table-name)]
+          (search.index/create-table! stale)
+          (try
+            ;; A sync that is not due leaves the tracked table as it is.
+            (mc/with-bindings {(search.index/indexes-handle) {:active stale, :next-sync-at Long/MAX_VALUE}}
+              (search.engine/reindex! :search.engine/appdb {:in-place? true})
+              (is (= active (search.index/active-table))))
+            (finally
+              (search.db/drop-search-index-table-if-exists! stale))))))))
 
 (deftest ^:synchronized reset-sweeps-replaced-pending-index-before-population-test
   (when (search/supports-index?)
