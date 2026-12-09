@@ -33,7 +33,7 @@ export function OfficialCollectionsWarning({
         {t`Git integration replaces Official collections and content verification: synced content is what's official now. While git integration is on, those features and their badges are hidden.`}
       </Text>
       <Text>
-        {t`The collections below are still marked as official, each under its parent collections. To keep them official, sync them: choose "Use git-backed version control", turn off "Protect the main branch", then turn on each collection marked "Official content" under Advanced. A collection you turn on syncs with everything in it, including sub-collections.`}
+        {t`The collections below are still marked as official, each under its parent collections. To keep them official, sync them: choose "Use git-backed version control", turn off "Protect the main branch", then turn on each one's top-level collection under Advanced. A collection you turn on syncs with everything in it, including sub-collections.`}
       </Text>
       {collections.length > 0 && (
         <OfficialCollectionsTable
