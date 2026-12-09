@@ -94,7 +94,6 @@
     {:minutes 10}                4 ["GET /api/card/1" "Database 31"]
     {:namespace "metabase.sync"} 2 ["Database 3 'Toucans'" "Database 31"]
     {:text "PASSWORD auth"}      1 ["Failed to connect"]
-    {:database_id 3}             1 ["Database 3 'Toucans'"]
     {:level "error" :minutes 10} 2 ["Failed to connect" "Database 31"])
   (testing "the namespace filter compares whole name parts"
     (let [task-events [(event 0 Level/INFO "metabase.task" "the namespace")
@@ -105,11 +104,11 @@
           (is (= 2 (count (event-lines out))))
           (is (not (str/includes? out "another namespace")))))))
   (testing "the filters line names each filter"
-    (is (str/includes? (logs-text {:level "error" :minutes 10 :namespace "metabase.sync" :text "x" :database_id 3})
+    (is (str/includes? (logs-text {:level "error" :minutes 10 :namespace "metabase.sync" :text "x"})
                        (str "Filters: level ERROR and above, the last 10 minutes, "
-                            "namespace metabase.sync and the namespaces under it, text \"x\", names Database 3"))))
+                            "namespace metabase.sync and the namespaces under it, text \"x\""))))
   (testing "one match"
-    (is (str/includes? (logs-text {:database_id 3}) "1 event matches.")))
+    (is (str/includes? (logs-text {:text "PASSWORD auth"}) "1 event matches.")))
   (testing "no match"
     (is (str/includes? (logs-text {:text "nothing like this"}) "No event matches."))))
 
