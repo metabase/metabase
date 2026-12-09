@@ -1,5 +1,7 @@
 ## Where the fingerprint of a Field came from: the source, the sample method, the row count of the table and the time,
 ## so that sync can later tell a weak fingerprint from a good one and take a new one when the table grew.
+## v_worktree_field gives every column of metabase_field, so it gets fingerprint_origin too. Only sync writes the
+## column, and metabase_field_user_settings has no column for it, so the view gives the value in metabase_field.
 
 databaseChangeLog:
   - changeSet:
@@ -16,3 +18,18 @@ databaseChangeLog:
                   remarks: JSON map of where the fingerprint came from; null when unknown, as for a fingerprint from before origins were recorded or from a metadata seed
                   constraints:
                     nullable: true
+
+  - changeSet:
+      id: fzj3x2
+      author: nvoxland
+      comment: Recreate v_worktree_field with metabase_field.fingerprint_origin as its last column
+      changes:
+        - sqlFile:
+            path: ../worktree_views/field/v3/worktree_field.sql
+            relativeToChangelogFile: true
+      rollback:
+        - sql:
+            sql: DROP VIEW v_worktree_field
+        - sqlFile:
+            path: ../worktree_views/field/v2/worktree_field.sql
+            relativeToChangelogFile: true
