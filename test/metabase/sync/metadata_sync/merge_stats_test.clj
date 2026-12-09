@@ -1,6 +1,7 @@
 (ns metabase.sync.metadata-sync.merge-stats-test
   (:require
    [clojure.test :refer :all]
+   [metabase.sync.db :as sync.db]
    [metabase.sync.metadata-sync.hashes :as hashes]
    [metabase.sync.metadata-sync.merge :as merge]
    [metabase.sync.metadata-sync.merge-stats :as merge-stats]
@@ -107,3 +108,21 @@
         (is (= "Edited" (t2/select-one-fn :description :model/Field :table_id table-id :name "status")))
         (is (not= (get (hashes/change-tokens [table-id]) table-id)
                   (t2/select-one-fn :tables_token :model/MetadataSyncMergedHash :table_id table-id)))))))
+
+(deftest the-fields-of-a-table-with-no-values-are-not-read-test
+  (mt/with-temp [:model/Database {db-id :id} {}]
+    (let [people-entry (assoc orders-entry :name "people")]
+      (merge/merge-tables! db-id {:covers everything
+                                  :tables (mapv #(assoc % :hash (tables/entry-hash %)) [orders-entry people-entry])})
+      (let [read-ids (atom [])
+            read     (mt/original-fn #'sync.db/top-level-fields-of-tables)
+            with-values    (stats-entry {:estimated_row_count 1 :field_values [{:field ["status"] :values ["a"]}]})
+            without-values (assoc (stats-entry {:estimated_row_count 2 :field_values []}) :name "people")]
+        (mt/with-dynamic-fn-redefs [sync.db/top-level-fields-of-tables (fn [table-ids]
+                                                                         (swap! read-ids into table-ids)
+                                                                         (read table-ids))]
+          (is (=? {:stats_tables_updated 2 :field_values_inserted 1}
+                  (merge-stats/merge-stats! db-id {:covers everything :tables [with-values without-values]}))))
+        (is (= [(:id (orders db-id))] @read-ids))
+        (testing "its row count is still merged"
+          (is (= 2 (t2/select-one-fn :estimated_row_count :model/Table :db_id db-id :name "people"))))))))

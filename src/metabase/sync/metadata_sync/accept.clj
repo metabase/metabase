@@ -232,8 +232,9 @@
 (defn- accepted-table
   "`[entry dropped left-out]` for the Table entry `entry` as this Metabase takes it for the Database with
   `database-id`, or nil when it takes no row for the Table. A Field that it takes no row for is left out with its
-  nested Fields: the Table is still merged, and its hash stored, so that the copy goes on. `dropped` counts the
-  columns left out, and `left-out` the Fields."
+  nested Fields: the Table is still merged, and its hash stored, so that the copy goes on. The entry's `:field_count`
+  is the number of Fields sent, with those left out. `dropped` counts the columns left out, and `left-out` the
+  Fields."
   [database-id entry]
   (when-let [table (without-unaccepted #(table-accepted? database-id %) (dissoc entry :fields) [:schema :name]
                                        table-column-groups)]
@@ -241,7 +242,7 @@
           refused (into #{} (keep (fn [[path accepted]] (when-not accepted path))) fields)
           kept    (keep (fn [[path accepted]] (when-not (under? refused path) accepted)) fields)
           [table-entry dropped] (with-known-user-set table (set tables/table-user-set-columns))]
-      [(assoc table-entry :fields (mapv first kept))
+      [(assoc table-entry :fields (mapv first kept) :field_count (count fields))
        (transduce (map second) + dropped kept)
        (- (count fields) (count kept))])))
 

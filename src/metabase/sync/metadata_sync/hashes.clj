@@ -209,9 +209,9 @@
 
 (mu/defn table-stats-hashes! :- [:map-of ::lib.schema.id/table ::stats-hash]
   "The stats hash and the size of the stats entry of each of `tables`, which are rows from [[tables/selection]], by
-  Table id. A Table with no stats has no hash. Each Table's stats are stored on its row of the hash cache, so call
-  [[table-hashes!]] first. The entries are built a batch at a time (see [[stats-batches]]) and not kept: a caller
-  builds the ones it sends again."
+  Table id. A Table with no stats has the hash of an entry with none. Each Table's stats hash is stored on its row of
+  the hash cache, so call [[table-hashes!]] first. The entries are built a batch at a time (see [[stats-batches]]) and
+  not kept: a caller builds the ones it sends again."
   [tables :- [:sequential ::sync.db/described-table]]
   (let [table-ids  (mapv :id tables)
         token-rows (stats-token-rows table-ids)

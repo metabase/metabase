@@ -85,7 +85,9 @@
           applied     (merge/tables-to-apply :stats_hash merged batch {})
           applied-ids (mapv (comp :id second) applied)
           before      (merge/tokens-before applied-ids)
-          fields      (sync.db/top-level-fields-of-tables applied-ids)
+          ;; most Tables of a first copy can have no field values, and need no Field read
+          with-values (into [] (keep (fn [[entry table]] (when (seq (:field_values entry)) (:id table)))) applied)
+          fields      (sync.db/top-level-fields-of-tables with-values)
           index       (merge/field-index fields)
           current     (field-values/batched-get-latest-full-field-values (mapv :id fields))
           {:keys [row-counts creates updates]}

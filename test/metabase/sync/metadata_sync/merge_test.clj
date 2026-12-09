@@ -186,6 +186,8 @@
       (is (=? {:tables_retired 0} (merge! db-id [{:from nil :to ["z" "outside"]}] []))))
     (testing "a range's start is inclusive"
       (is (=? {:tables_retired 1} (merge! db-id [{:from ["z" "outside"] :to nil}] []))))
+    (testing "a retired Table has no stored hashes, which would be out of date when the sender has it again"
+      (is (= {"inside" nil "outside" nil "no_schema" nil} (merged-hashes db-id))))
     (testing "a retired Table that the sender has again is made active again"
       (is (=? {:tables_updated 1} (merge! db-id [(assoc orders-entry :schema "a" :name "inside")])))
       (is (true? (:active (table-row db-id "inside")))))))
@@ -521,7 +523,17 @@
                 (merge! db-id [(assoc orders-entry :data_source "ingested" :description "Changed"
                                       :user_set ["data_source" "description"])])))
         (is (=? {:data_source :metabase-transform :description "Changed"} (table-row db-id "orders")))
-        (is (=? {:description "Changed"} (t2/select-one :model/TableUserSettings :table_id table-id)))))))
+        (is (=? {:description "Changed"} (t2/select-one :model/TableUserSettings :table_id table-id))))
+      (testing "nor does one that a user cleared on the sender, which the entry only names in `user_set`"
+        (is (=? {:tables_updated 1}
+                (merge! db-id [(assoc orders-entry :description "Cleared" :user_set ["data_source" "description"])])))
+        (is (=? {:data_source :metabase-transform :description "Cleared"} (table-row db-id "orders"))))
+      (testing "a data authority that a user set back to unconfigured on the sender does not replace a configured one"
+        (t2/update! (t2/table-name :model/Table) :id table-id {:data_authority "ingested"})
+        (is (=? {:tables_updated 1}
+                (merge! db-id [(assoc orders-entry :data_authority "unconfigured" :description "Third"
+                                      :user_set ["data_authority" "description"])])))
+        (is (=? {:data_authority :ingested :description "Third"} (table-row db-id "orders")))))))
 
 (deftest a-table-with-no-schema-takes-the-senders-empty-schema-test
   (mt/with-temp [:model/Database {db-id :id} {}]

@@ -52,7 +52,7 @@
   (json/decode+kw (json/encode x)))
 
 (defn- answer!
-  "The answer! to a request for the h2 Database named `database-name`, with `more` keys, through JSON both ways."
+  "The answer to a request for the h2 Database named `database-name`, with `more` keys, through JSON both ways."
   ([database-name]
    (answer! database-name {}))
   ([database-name more]
@@ -80,7 +80,7 @@
                                                             :dbms_version        {:flavor "H2"}}]
     (add-links-and-stats! (add-tables! db-id some-tables))
     (let [response (answer! db-name)]
-      (testing "the answer! is valid, of this format version"
+      (testing "the answer is valid, of this format version"
         (is (mr/validate ::wire/response response))
         (is (= wire/format-version (:format_version response))))
       (testing "a request with no `known` gets the database values, then every Table, and there is more"
@@ -99,7 +99,7 @@
 
 (deftest database-values-are-sent-when-they-differ-test
   (mt/with-temp [:model/Database {db-name :name} {:initial_sync_status "complete" :timezone "UTC"}]
-    (testing "a Database with no Tables gets one answer!, with only its values, and no more"
+    (testing "a Database with no Tables gets one answer, with only its values, and no more"
       (is (= {:batches [{:type "database" :hash (wire/database-hash {:timezone "UTC"}) :timezone "UTC"}]
               :more    false}
              (select-keys (answer! db-name) [:batches :more]))))
@@ -169,12 +169,12 @@
 (deftest answer-names-its-database-test
   (mt/with-temp [:model/Database {db-id :id db-name :name} {:initial_sync_status "complete"}]
     (add-tables! db-id some-tables)
-    (testing "the answer! names the Database of its request, by name and engine"
+    (testing "the answer names the Database of its request, by name and engine"
       (is (= [db-name "h2"] ((juxt :database :engine) (answer! db-name)))))))
 
 (deftest format-versions-of-the-request-test
   (mt/with-temp [:model/Database {db-name :name} {:initial_sync_status "complete"}]
-    (testing "a request that names the format versions its receiver reads gets an answer! in one of them"
+    (testing "a request that names the format versions its receiver reads gets an answer in one of them"
       (is (= wire/format-version (:format_version (answer! db-name {:format_versions [wire/format-version 99]})))))
     (testing "a request whose receiver reads no version this sender writes, as a receiver of version 1, is refused"
       (is (= {:status-code 400 :error-code "metadata-sync-format-version-not-read"}

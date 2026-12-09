@@ -748,7 +748,11 @@
         (is (= #{"long_field" "fine"} (t2/select-fn-set :name :model/Table :db_id receiver-id)))
         (is (= #{"id"} (t2/select-fn-set :name :model/Field
                                          :table_id (t2/select-one-pk :model/Table :db_id receiver-id
-                                                                     :name "long_field"))))))))
+                                                                     :name "long_field")))))
+      (testing "the receiver weighs the Table by the Fields that were sent, as the sender does"
+        (is (= 3 (t2/select-one-fn :field_count :model/MetadataSyncMergedHash
+                                   :table_id (t2/select-one-pk :model/Table :db_id receiver-id
+                                                               :name "long_field"))))))))
 
 (defn- app-db-columns
   "`{column {:size n :type java.sql.Types int}}` of the app DB table `table-name`, from the JDBC metadata."

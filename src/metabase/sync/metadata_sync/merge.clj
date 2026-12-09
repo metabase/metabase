@@ -38,7 +38,9 @@
 (mr/def ::batch
   [:map
    [:covers  [:sequential ::blocks/range]]
-   [:tables  [:sequential [:merge ::tables/table [:map [:hash :string]]]]]
+   [:tables  [:sequential [:merge ::tables/table [:map
+                                                  [:hash :string]
+                                                  [:field_count {:optional true} nat-int?]]]]]
    [:skipped {:optional true} [:set [:tuple [:maybe :string] :string]]]])
 
 (mr/def ::counts
@@ -124,14 +126,16 @@
 (defn- refused-columns
   "The columns of `values`, a Table entry or changes to the Table `existing`, that the Table model refuses outside of
   serialization, which would fail the whole answer: `data_authority` back to `unconfigured`, and `data_source` to or
-  from `metabase-transform`. The sender never sends `metabase-transform`."
+  from `metabase-transform`. The sender never sends `metabase-transform`. An entry names a data source that a user
+  cleared only in its `user_set`."
   [values existing]
   (cond-> #{}
     (and (= :unconfigured (some-> (:data_authority values) keyword))
          (not= :unconfigured (some-> (:data_authority existing) keyword)))
     (conj :data_authority)
 
-    (and (contains? values :data_source)
+    (and (or (contains? values :data_source)
+             (some #{"data_source"} (:user_set values)))
          (= :metabase-transform (some-> (:data_source existing) keyword)))
     (conj :data_source)))
 
@@ -459,7 +463,8 @@
 
 (defn- retire-tables!
   "Retire the active Tables of the Database with `database-id` inside the ranges `covers` whose keys are not
-  `in-batch`, and return how many. A Table that is not [[tables/sendable?]] is never retired: no sender sends it."
+  `in-batch`, and return how many. A Table that is not [[tables/sendable?]] is never retired: no sender sends it.
+  The stored hashes of a retired Table are deleted: they would be out of date if the sender has the Table again."
   [database-id covers in-batch]
   (let [retired (into []
                       (comp (filter #(blocks/covered? covers (pages/table-key %)))
@@ -468,7 +473,8 @@
                             (map (fn [{table-id :id}] {:id table-id :active false})))
                       (sync.db/described-tables database-id))]
     (when (seq retired)
-      (table/update-tables! retired))
+      (table/update-tables! retired)
+      (sync.db/delete-merged-hash-rows! (mapv :id retired)))
     (count retired)))
 
 ;;; ------------------------------------------------ Hashes ------------------------------------------------
@@ -611,8 +617,9 @@
             to-update      (into [] (comp (remove unchanged?) (map (juxt identity current))) matched)
             {:keys [ids fields]} (insert-tables! database-id added)
             field-counts   (update-tables! to-update)
-            ;; the receiver weighs a merged Table by the sender's count of its Fields, as the sender does
-            field-count    (fn [entry] {:field_count (count (:fields entry))})
+            ;; the receiver weighs a merged Table by the sender's count of its Fields, as the sender does, also when it
+            ;; left some of them out
+            field-count    (fn [entry] {:field_count (or (:field_count entry) (count (:fields entry)))})
             written        (concat (for [entry added]
                                      [(ids (pages/table-key entry)) (:hash entry) (field-count entry)])
                                    (for [[entry {table-id :id}] to-update]
