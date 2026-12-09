@@ -11,6 +11,7 @@
    [metabase.metabot.tools.dashboard-card :as dashboard-card]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
+   [metabase.query-processor :as qp]
    [metabase.query-processor.pivot :as qp.pivot]
    [metabase.test :as mt]
    [metabase.users.models.user-parameter-value :as user-parameter-value]
@@ -306,6 +307,73 @@
      (fn [{:keys [dashboard-id dashcard-id]}]
        (is (not (str/includes? (:output (run-card! [{:type "dashboard", :id dashboard-id}] {:dashcard_id dashcard-id}))
                                "pivot table")))))))
+
+(defn- venues-rows
+  "A query for the rows of venues."
+  []
+  (let [mp (mt/metadata-provider)]
+    (lib/query mp (lib.metadata/table mp (mt/id :venues)))))
+
+(defn- native-venues-rows
+  "A SQL query for the rows of venues, with a Price variable that filters venue price."
+  []
+  (let [query (lib/native-query (mt/metadata-provider) "SELECT * FROM venues WHERE {{price}}")]
+    (lib/with-template-tags query
+      (mapv #(assoc % :type :dimension, :field-id (mt/id :venues :price), :widget-type :category)
+            (lib/template-tags query)))))
+
+(defn- do-with-rows-dashboard
+  "Call `f` with `{:dashboard-id :dashcard-id}` for a dashboard whose Price filter is connected to a card of venue rows
+   holding `dataset-query`, through `target`."
+  [dataset-query target f]
+  (mt/with-temp [:model/Card          {card-id :id}      {:dataset_query   dataset-query
+                                                          ;; As a saved card stores it: a native card's columns come
+                                                          ;; only from a run
+                                                          :result_metadata (-> (qp/process-query dataset-query)
+                                                                               :data :results_metadata :columns)}
+                 :model/Dashboard     {dashboard-id :id} {:parameters [(dissoc price-filter :default)]}
+                 :model/DashboardCard {dashcard-id :id}  {:dashboard_id       dashboard-id
+                                                          :card_id            card-id
+                                                          :parameter_mappings [{:parameter_id "price"
+                                                                                :card_id      card-id
+                                                                                :target       target}]}]
+    (f {:dashboard-id dashboard-id, :dashcard-id dashcard-id})))
+
+(deftest stages-run-on-top-of-the-filtered-card-test
+  (doseq [[card-kind dataset-query target] [["a notebook card" (venues-rows) (mt/$ids venues [:dimension $price])]
+                                            ["a SQL card" (native-venues-rows) [:dimension [:template-tag "price"]]]]]
+    (testing (str card-kind ": stages read the card's rows with the value on screen applied")
+      (do-with-rows-dashboard
+       dataset-query target
+       (fn [{:keys [dashboard-id dashcard-id]}]
+         (let [run (fn [args]
+                     (run-card! [{:type "dashboard", :id dashboard-id, :parameters [{:id "price", :value [1]}]}]
+                                (assoc args :dashcard_id dashcard-id)))]
+           (testing "a count of the card's 22 rows at price 1, which a read of its first rows can't give"
+             (let [{:keys [output structured-output]} (run {:stages [{"aggregation" [["count" {}]]}]})]
+               (is (= 22 (count-shown output)))
+               (is (str/includes? output "the `stages` run on top of the card's rows"))
+               (is (=? {:returned 1, :truncated? false} structured-output))))
+           (testing "a later stage reads the stage before it: the most venues at price 1 in one category"
+             (is (= 6 (count-shown
+                       (:output (run {:stages [{"aggregation" [["count" {}]]
+                                                "breakout"    [["field" {} "CATEGORY_ID"]]}
+                                               {"order-by" [["desc" {} ["field" {} "count"]]]
+                                                "limit"    1
+                                                "fields"   [["field" {} "count"]]}]}))))))
+           (testing "a column the card doesn't have is refused"
+             (is (=? {:error some?}
+                     (run {:stages [{"aggregation" [["sum" {} ["field" {} "NO_SUCH_COLUMN"]]]}]}))))))))))
+
+(deftest truncated-read-suggests-stages-test
+  (testing "a read that leaves rows out says how to read past them with `stages`"
+    (do-with-rows-dashboard
+     (venues-rows) (mt/$ids venues [:dimension $price])
+     (fn [{:keys [dashboard-id dashcard-id]}]
+       (let [run #(:output (run-card! [{:type "dashboard", :id dashboard-id, :parameters [{:id "price", :value [1]}]}]
+                                      {:dashcard_id dashcard-id, :row_limit %}))]
+         (is (str/includes? (run 5) "run it again with `stages`"))
+         (is (not (str/includes? (run 50) "run it again with `stages`"))))))))
 
 (deftest leaves-user-state-alone-test
   (testing "Metabot's run stores no last-used filter values and adds no recent view of the card"

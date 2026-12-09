@@ -9,11 +9,13 @@
    The values come from the viewing context the frontend sent this turn, never from the model."
   (:require
    [clojure.string :as str]
+   [clojure.walk :as walk]
    [medley.core :as m]
    [metabase.lib.core :as lib]
    [metabase.metabot.db :as metabot.db]
    [metabase.metabot.query-execution :as query-execution]
    [metabase.metabot.scope :as scope]
+   [metabase.metabot.tools.construct :as construct]
    [metabase.metabot.tools.core :as tools]
    [metabase.metabot.tools.entity-details :as entity-details]
    [metabase.metabot.tools.run-query :as run-query]
@@ -21,6 +23,7 @@
    [metabase.metabot.tools.shared.llm-shape :as llm-shape]
    [metabase.models.interface :as mi]
    [metabase.parameters.params :as params]
+   [metabase.util.malli :as mu]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -218,11 +221,34 @@
     (str "This card is a pivot table, and these rows are those of its query: any subtotal or total rows on the"
          " user's screen are not among them.")))
 
+(defn- card-stages
+  "The MBQL 5 stages the model wrote as `stages`, over the columns of `card`, repaired and checked as
+   `construct_notebook_query` checks a query built on a saved question.
+   The first stage reads the card, so a source it names is replaced by the card."
+  [card stages]
+  (let [[first-stage & more] (map walk/stringify-keys stages)
+        query                {"lib/type" "mbql/query"
+                              "stages"   (into [(-> first-stage
+                                                    (dissoc "source-table")
+                                                    (assoc "lib/type" "mbql.stage/mbql"
+                                                           "source-card" (:entity_id card)))]
+                                               more)}
+        built                (:structured-output (tools/with-pipeline-errors
+                                                   (construct/execute-representations-query query)))
+        [built-first & built-more] (get-in built [:query :stages])]
+    (into [(dissoc built-first :source-card)] built-more)))
+
+(def ^:private stages-advice
+  "The line telling the model how to read the rows a truncated read left out."
+  (str "The card has more rows than these. To describe, total or compare the whole card, run it again with `stages`"
+       " that aggregate its rows, such as a total per month, or that sort the latest rows first."))
+
 (defn- run-dashboard-card
   "Run the dashcard `dashcard_id` on the dashboard the user is viewing, with the filter values on their screen, for at
    most `row_limit` rows.
+   With `stages`, those stages run on top of the card's query, and the rows are theirs.
    Returns `{:output :structured-output}`, and throws this namespace's refusals and those of `run_query`."
-  [{:keys [dashcard_id row_limit]}]
+  [{:keys [dashcard_id row_limit stages]}]
   (run-query/check-rows-may-reach-model!)
   (let [item (viewed-dashboard)]
     (cond
@@ -230,10 +256,13 @@
       (not (pos-int? (:id item))) (automatic-dashboard! {}))
     (let [{:keys [dashboard dashcard card questions] :as runnable} (runnable-dashcard (:id item) dashcard_id)
           values                                                   (filter-values item dashboard)
+          built-stages                                             (when (seq stages) (card-stages card stages))
           page                                                     (run-query/do-with-run-errors
                                                                     #(no-permission! {:dashcard-id dashcard_id})
                                                                     #(query-execution/execute-dashcard-page!
-                                                                      (assoc runnable :parameters values)
+                                                                      (assoc runnable
+                                                                             :parameters values
+                                                                             :stages     built-stages)
                                                                       (or row_limit run-query/default-row-limit)
                                                                       :metabot
                                                                       (run-query/run-options)))
@@ -246,22 +275,49 @@
                     (variable-defaults-note (cons card questions))
                     (combined-note dashcard card card-type)
                     (pivot-note card)
+                    (when (seq built-stages)
+                      "These rows are those of the `stages` run on top of the card's rows, not the card's own rows.")
                     (format "Link to the %s as `metabase://%s/%d`." card-type card-type (:id card))]})]
-      {:output            output
+      {:output            (cond-> output truncated? (str "\n" stages-advice))
        :structured-output {:dashcard-id dashcard_id
                            :card-id     (:id card)
                            :returned    returned
                            :truncated?  truncated?}})))
 
+(def ^:private stages-json-schema
+  "What the model is told the `stages` argument is."
+  {:type        "array"
+   :minItems    1
+   :description (str "MBQL 5 stages to run on top of the card's rows, after the dashboard's filter values are applied,"
+                     " as the later stages of a `construct_notebook_query` query. The first stage reads the card's"
+                     " columns, and each later stage reads the stage before it. Name a column by its name, as"
+                     " `[\"field\", {}, \"<column name>\"]`. Leave out `source-table` and `source-card`. Example, the"
+                     " total amount per status in December 2024: `[{\"filters\": [[\">=\", {}, [\"field\", {}, \"day\"],"
+                     " \"2024-12-01\"]], \"aggregation\": [[\"sum\", {}, [\"field\", {}, \"amount\"]]], \"breakout\":"
+                     " [[\"field\", {}, \"status\"]]}]`.")
+   :items       {:type       "object"
+                 :properties {"aggregation" {:type "array" :items {:type "array" :items {}}}
+                              "breakout"    {:type "array" :items {:type "array" :items {}}}
+                              "filters"     {:type "array" :items {:type "array" :items {}}}
+                              "expressions" {:type "object"}
+                              "fields"      {:type "array" :items {:type "array" :items {}}}
+                              "order-by"    {:type "array" :items {:type "array" :items {}}}
+                              "limit"       {:type "integer"}}}})
+
 (def ^:private run-dashboard-card-args
   [:map {:closed true}
    [:dashcard_id pos-int?]
    [:row_limit {:optional true}
-    [:maybe [:int {:min 1 :max run-query/max-row-limit}]]]])
+    [:maybe [:int {:min 1 :max run-query/max-row-limit}]]]
+   [:stages {:optional true}
+    [:maybe (mu/with [:sequential {:min 1} [:map {:closed false}]]
+                     {:json-schema stages-json-schema})]]])
 
 (def ^:private run-dashboard-card-description
   (str "Run a card on the dashboard the user is viewing, with the dashboard filter values on the user's screen, and"
        " read its first rows (default 20, max 200).\n"
+       "To answer from more rows than that, such as a total, a peak or the latest period, pass `stages` that filter,"
+       " aggregate or sort the card's rows. They run after the dashboard's filter values are applied.\n"
        "Use it to read the values a dashboard card shows. `run_query` with the question's ID runs the saved question"
        " without the dashboard's filters.\n"
        "`dashcard_id` is the card's `dashcard_id` from `metabase://dashboard/{id}/items`, not the question's ID.\n"
