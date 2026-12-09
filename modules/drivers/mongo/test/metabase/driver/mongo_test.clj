@@ -114,6 +114,39 @@
                                       {:dropUser cert-subject}))))))
     (is true "Don't try X509 if mongo isn't configured with the necessary certs")))
 
+(deftest can-connect-to-database-without-collections-test
+  (testing "A user can connect to a database that has no collections yet, if it holds a role on it (#49438)"
+    (mt/test-driver :mongo
+      (mt/dataset test-data (mt/db)
+        ;; each call opens its own client: a client bound around `can-connect-with-details?` would be reused by it
+        (let [empty-db     (str "empty_db_" (random-uuid))
+              user         (str "user_" (random-uuid))
+              details      (merge (:details (mt/db))
+                                  {:user user, :pass "password", :dbname empty-db, :authdb empty-db})
+              run-as-admin (fn [f]
+                             (mongo.connection/with-mongo-client [c (mt/id)]
+                               (f c (mongo.util/database c empty-db))))]
+          (run-as-admin (fn [_c db]
+                          (mongo.util/run-command db {:createUser user
+                                                      :pwd        "password"
+                                                      :roles      [{:role "readWrite", :db empty-db}]})))
+          (try
+            (testing "premise: Mongo does not list a database that has no collections"
+              (is (not (some #{empty-db} (run-as-admin (fn [c _db] (mongo.util/list-database-names c)))))))
+            (is (true? (driver.u/can-connect-with-details? :mongo details)))
+            (testing "a database name the user holds no role on is still refused"
+              (is (false? (driver.u/can-connect-with-details? :mongo (assoc details :dbname (str empty-db "_typo"))))))
+            (testing "the test data user, which holds no role on the empty database by name, is still refused"
+              (is (false? (driver.u/can-connect-with-details? :mongo (assoc (:details (mt/db)) :dbname empty-db)))))
+            (testing "control: the database connects once it holds a collection"
+              (run-as-admin (fn [_c db]
+                              (mongo.util/insert-one (mongo.util/collection db "things") {:a 1})))
+              (is (true? (driver.u/can-connect-with-details? :mongo details))))
+            (finally
+              (run-as-admin (fn [_c ^com.mongodb.client.MongoDatabase db]
+                              (mongo.util/run-command db {:dropUser user})
+                              (.drop db))))))))))
+
 (deftest database-supports?-test
   (mt/test-driver :mongo
     (doseq [{:keys [dbms_version expected]}
