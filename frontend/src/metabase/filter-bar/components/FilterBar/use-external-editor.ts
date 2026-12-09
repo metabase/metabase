@@ -23,7 +23,7 @@ export const useExternalEditor = <F>(adapter: FilterBarAdapter<F>) => {
   const render = (editor: Editor): ExternalEditorView | null =>
     request && {
       pos: request.pos,
-      content: adapter.stage(request.targetStage).renderExternalEditor({
+      content: adapter.stage(request.targetStage).renderExternalEditor?.({
         ...request,
         onChange: (filter) => {
           if (editor) {
