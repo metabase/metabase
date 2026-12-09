@@ -19,7 +19,7 @@ import {
 } from "metabase-types/api/mocks";
 
 import { PERMISSION_ERROR } from "./constants";
-import type { MockResponse } from "./types";
+import type { MockRequestOpts, MockResponse } from "./types";
 import { parseObjectRequestBody } from "./util";
 
 const mockTrashCollection = createMockCollection({
@@ -820,9 +820,11 @@ export function setupCreateCollectionEndpoint(
 export function setupUpdateCollectionEndpoint(
   collection: Collection,
   response: Collection | Promise<Collection> = collection,
+  opts: MockRequestOpts = {},
 ) {
   fetchMock.put(`path:/api/collection/${collection.id}`, response, {
     name: `update-collection-${collection.id}`,
+    ...opts,
   });
 }
 
@@ -842,10 +844,19 @@ export function setupCreateCollectionEndpointWithError({
 
 export function setupUpdateCollectionEndpointWithError(
   collectionId: CollectionId,
+  {
+    error = "Something went wrong",
+    status = 500,
+  }: {
+    error?: string;
+    status?: number;
+  } = {},
 ) {
-  fetchMock.put(`path:/api/collection/${collectionId}`, 500, {
-    name: `update-collection-${collectionId}`,
-  });
+  fetchMock.put(
+    `path:/api/collection/${collectionId}`,
+    { body: error, status },
+    { name: `update-collection-${collectionId}` },
+  );
 }
 
 export function setupDeleteCollectionEndpoint(collectionId: number) {

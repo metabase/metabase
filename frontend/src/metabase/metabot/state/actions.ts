@@ -79,6 +79,7 @@ import type {
   SlashCommand,
 } from "./types";
 import {
+  SERVER_MESSAGE_ERROR_CODES,
   createMessageId,
   getServerErrorDisplay,
   parseSlashCommand,
@@ -206,10 +207,13 @@ const handleResponseError = (
     .with(
       {
         status: P.number,
-        data: { "error-code": "ai_usage_limit_reached", message: P.string },
+        data: {
+          "error-code": P.union(...SERVER_MESSAGE_ERROR_CODES),
+          message: P.string,
+        },
       },
-      ({ data: { message } }) => ({
-        error: { type: "ai_usage_limit_reached", message },
+      ({ data: { "error-code": type, message } }) => ({
+        error: { type, message },
         display: { type: "message" as const, message },
       }),
     )

@@ -64,9 +64,6 @@ bin/ui-package @metabase/devex
 # .clj-kondo/ratchets-test.edn @metabase/devex
 # .clj-kondo/config.edn @metabase/devex
 
-# @metabase/cloud-ops
-src/metabase/analytics/prometheus.clj @metabase/cloud-ops
-
 # @metabase/metabot
 # Backend modules are in the generated block below.
 enterprise/frontend/src/metabase-enterprise/metabot @metabase/metabot
@@ -279,3 +276,6 @@ test/metabase/tenants @metabase/embedding
 test/metabase/tenants_test.* @metabase/embedding
 
 # ===== END generated module ownership =====
+
+# @metabase/cloud-ops
+src/metabase/analytics/prometheus/metrics.clj @metabase/cloud-ops
