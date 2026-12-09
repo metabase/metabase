@@ -316,7 +316,7 @@
 
 (defn- add-data-authority-and-curated-columns!
   "Migration 5: add `data_authority` and the precomputed `curated` flag to index tables.
-  `curated` backs Metabot's \"verified or curated content\" filter.
+  `curated` backs the `curated` search filter, which the browse and search pages and Metabot use.
   Non-table rows compute `curated` from index columns via [[metabase.collections.curation/curated-honeysql]]
   (is_published forced false — the index lacks it), covering verified cards, official cards, and library
   content via `root_collection_type`. Two bounded appdb sweeps fix what the index columns can't express for

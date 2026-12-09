@@ -73,7 +73,6 @@ import { UrlInput } from "./UrlInput";
 import {
   getAdvancedDescription,
   getInitialValues,
-  getOfficialCollectionIds,
   getSettingsRequest,
   isLibraryCreated,
   isSyncableRootCollection,
@@ -307,8 +306,6 @@ function LoadedSettingsForm({
               <ModalFormBody
                 regularCollections={regularCollections}
                 tenantCollections={tenantCollections}
-                officialCollections={officialCollections}
-                officialTenantCollections={officialTenantCollections}
                 hasNonDefaultWorktrees={hasNonDefaultWorktrees}
                 hasUnpushedChanges={hasUnpushedChanges}
                 onCancel={onCancel}
@@ -386,8 +383,6 @@ function PageFormBody({
             <SyncSection
               regularCollections={regularCollections}
               tenantCollections={tenantCollections}
-              officialCollections={officialCollections}
-              officialTenantCollections={officialTenantCollections}
               hasUnpushedChanges={hasUnpushedChanges}
             />
             <ActionsSection hasNonDefaultWorktrees={hasNonDefaultWorktrees} />
@@ -402,8 +397,6 @@ function PageFormBody({
 type ModalFormBodyProps = {
   regularCollections: CollectionItem[];
   tenantCollections: CollectionItem[];
-  officialCollections: Collection[];
-  officialTenantCollections: Collection[];
   hasNonDefaultWorktrees: boolean;
   hasUnpushedChanges: boolean;
   onCancel?: () => void;
@@ -412,8 +405,6 @@ type ModalFormBodyProps = {
 function ModalFormBody({
   regularCollections,
   tenantCollections,
-  officialCollections,
-  officialTenantCollections,
   hasNonDefaultWorktrees,
   hasUnpushedChanges,
   onCancel,
@@ -430,8 +421,6 @@ function ModalFormBody({
         <SyncSection
           regularCollections={regularCollections}
           tenantCollections={tenantCollections}
-          officialCollections={officialCollections}
-          officialTenantCollections={officialTenantCollections}
           hasUnpushedChanges={hasUnpushedChanges}
         />
         <FormFooter onCancel={onCancel} />
@@ -453,16 +442,12 @@ function ConnectionSection() {
 type SyncSectionProps = {
   regularCollections: CollectionItem[];
   tenantCollections: CollectionItem[];
-  officialCollections: Collection[];
-  officialTenantCollections: Collection[];
   hasUnpushedChanges: boolean;
 };
 
 function SyncSection({
   regularCollections,
   tenantCollections,
-  officialCollections,
-  officialTenantCollections,
   hasUnpushedChanges,
 }: SyncSectionProps) {
   const { values } = useFormikContext<SettingsFormValues>();
@@ -478,8 +463,6 @@ function SyncSection({
               <CollectionsSection
                 regularCollections={regularCollections}
                 tenantCollections={tenantCollections}
-                officialCollections={officialCollections}
-                officialTenantCollections={officialTenantCollections}
               />
             )}
           </>
@@ -493,37 +476,19 @@ function SyncSection({
 type CollectionsSectionProps = {
   regularCollections: CollectionItem[];
   tenantCollections: CollectionItem[];
-  officialCollections: Collection[];
-  officialTenantCollections: Collection[];
 };
 
 function CollectionsSection({
   regularCollections,
   tenantCollections,
-  officialCollections,
-  officialTenantCollections,
 }: CollectionsSectionProps) {
   const isTenantsEnabled = useSetting("use-tenants");
-  const officialCollectionIds = useMemo(
-    () =>
-      getOfficialCollectionIds([
-        ...officialCollections,
-        ...officialTenantCollections,
-      ]),
-    [officialCollections, officialTenantCollections],
-  );
 
   return (
     <>
-      <MainCollectionList
-        collections={regularCollections}
-        officialCollectionIds={officialCollectionIds}
-      />
+      <MainCollectionList collections={regularCollections} />
       {isTenantsEnabled && (
-        <TenantCollectionList
-          collections={tenantCollections}
-          officialCollectionIds={officialCollectionIds}
-        />
+        <TenantCollectionList collections={tenantCollections} />
       )}
     </>
   );

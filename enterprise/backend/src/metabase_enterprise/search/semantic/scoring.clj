@@ -111,13 +111,12 @@
                           (search.scoring/prefix (search.scoring/normalize-text-expr :postgres :name)
                                                  (search.scoring/normalize-text search-string))
                           [:inline 0])
-     :library           (search.scoring/library-score-expr)
+     :official-collection (search.scoring/official-collection-score-expr search-ctx
+                                                                         (search.scoring/official-collection-columns))
      :data-layer        (search.scoring/data-layer-score-expr search-ctx)}))
 
 (def ^:private enterprise-scorers
-  {:official-collection {:expr (search.scoring/truthy :postgres :official_collection)
-                         :pred #(premium-features/has-feature? :official-collections)}
-   :verified            {:expr (search.scoring/truthy :postgres :verified)
+  {:verified            {:expr #(search.scoring/truthy :postgres :verified)
                          :pred #(premium-features/has-feature? :content-verification)}})
 
 (defn- additional-scorers
@@ -126,7 +125,7 @@
   (into {}
         (keep (fn [[k {:keys [expr pred]}]]
                 (when (pred)
-                  [k expr])))
+                  [k (expr)])))
         enterprise-scorers))
 
 (defn semantic-scorers

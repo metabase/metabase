@@ -15,7 +15,6 @@
                                 semantic.scoring/view-count-percentiles (constantly {})]
       (let [scorers (semantic.scoring/semantic-scorers "unused" {:search-string "orders"})]
         (doseq [[scorer column] [[:pinned "pinned"]
-                                 [:official-collection "official_collection"]
                                  [:verified "verified"]]]
           (testing (name scorer)
             (is (= [(format "COALESCE(CAST(\"%s\" AS INTEGER), 0)" column)]

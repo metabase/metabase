@@ -48,14 +48,20 @@
   "Search-model strings backed by `report_card`, moderated as \"card\"."
   #{"card" "dataset" "metric"})
 
+(def curation-features
+  "The premium feature of each curation signal of [[feature-gates]], any one of which lets a Metabot be limited to
+  curated content."
+  {:verified?      :content-verification
+   :official?      :official-collections
+   :remote-synced? :remote-sync
+   :library?       :library})
+
 (defn- feature-gates
   "Which curation signals the licence currently grants. The signals are read live from the source tables, where a
   review, an official collection, or a Library stays after a downgrade, so each one counts only while its feature
   is active, as in [[metabot.db/metabot-metrics-and-models]] and the in-place search filter."
   []
-  {:verified? (premium-features/has-feature? :content-verification)
-   :official? (premium-features/has-feature? :official-collections)
-   :library?  (premium-features/has-feature? :library)})
+  (update-vals curation-features premium-features/has-feature?))
 
 (defn- verified-item-ids
   "Subset of `ids` whose most-recent moderation review for `item-type` is \"verified\"."
