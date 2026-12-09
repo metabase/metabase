@@ -16,7 +16,6 @@ const FIELD_CASES = [
       "/15 9 * * ?",
       "5/15 9 * * ?",
       "0-30/5 9 * * ?",
-      "*/0 9 * * ?",
       "*/59 9 * * ?",
       "0, 9 * * ?",
     ],
@@ -75,7 +74,6 @@ const FIELD_CASES = [
       "0 9 15W * ?",
       "0 9 1W * ?",
       "0 9 31W * ?",
-      "0 9 1,15W * ?",
       "0 9 l * ?",
       "0 9 lw * ?",
     ],
@@ -152,7 +150,6 @@ const FIELD_CASES = [
       "0 9 ? * fril",
       "0 9 ? * 6#3",
       "0 9 ? * FRI#3",
-      "0 9 ? * 6#3,2",
     ],
     invalid: [
       "0 9 ? * 0",
@@ -176,13 +173,7 @@ const FIELD_CASES = [
   },
   {
     field: "day of month and day of week",
-    valid: [
-      "0 9 ? * *",
-      "0 9 * * ?",
-      "0 9 L * ?",
-      "0 9 ? * L",
-      "0 9 1,? * MON",
-    ],
+    valid: ["0 9 ? * *", "0 9 * * ?", "0 9 L * ?", "0 9 ? * L"],
     invalid: [
       "0 9 * * *",
       "0 9 1 * MON",
@@ -217,6 +208,19 @@ const QUARTZ_UNCHECKED_VALUES = [
   "0 9 ? * 8#3",
 ];
 
+const QUARTZ_DIFFERENT_READINGS = [
+  "0 9 ? * MON,FRI#3",
+  "0 9 ? * 6#3,2",
+  "0 9 1,15W * ?",
+  "0 9 1-5,15W * ?",
+  "0 9 1,? * MON",
+  "0 9 1 * MON,?",
+  "*/0 9 * * ?",
+  "5/0 9 * * ?",
+  "0-5/0 9 * * ?",
+  "0 9 ? * */0",
+];
+
 const ERROR_MESSAGES = [
   [
     "60 9 * * ?",
@@ -237,6 +241,9 @@ const ERROR_MESSAGES = [
   ["0 9 ? * 6#6", "A numeric value between 1 and 5 must follow the # option"],
   ["0 9 * * *", "You must use ? in the day-of-week or day-of-month field"],
   ["0 9 ? * 6#3,2#1", "Invalid cron expression"],
+  ["0 9 1,15W * ?", "Invalid cron expression"],
+  ["0 9 1,? * MON", "Invalid cron expression"],
+  ["*/0 9 * * ?", "Invalid cron expression"],
   ["0 9 * *", "Invalid cron expression"],
   ["", "Invalid cron expression"],
   ["0 0 9 * * ?", "Seconds and year properties are not allowed"],
@@ -263,6 +270,12 @@ describe("validateCronExpression", () => {
 
   describe("values that Quartz does not range-check", () => {
     it.each(QUARTZ_UNCHECKED_VALUES)("should reject %p", (expression) => {
+      expect(validateCronExpression(expression)).toEqual(expect.any(String));
+    });
+  });
+
+  describe("expressions that Quartz reads differently from how they are written", () => {
+    it.each(QUARTZ_DIFFERENT_READINGS)("should reject %p", (expression) => {
       expect(validateCronExpression(expression)).toEqual(expect.any(String));
     });
   });

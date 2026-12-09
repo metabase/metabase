@@ -105,6 +105,9 @@ function validateRangeItem(item: string, field: CronField) {
     if (!isNumber(step)) {
       return field.getSyntaxError();
     }
+    if (Number(step) === 0) {
+      return getInvalidExpressionError();
+    }
     if (Number(step) > field.max) {
       return field.getRangeError();
     }
@@ -135,7 +138,7 @@ function validateRangeItem(item: string, field: CronField) {
 }
 
 function validateDayOfMonthItem(item: string) {
-  if (item === "?" || item === "L" || item === "LW") {
+  if (item === "L" || item === "LW") {
     return;
   }
 
@@ -161,7 +164,7 @@ function validateDayOfWeek(day: string) {
 }
 
 function validateDayOfWeekItem(item: string) {
-  if (item === "?" || item === "L") {
+  if (item === "L") {
     return;
   }
 
@@ -199,25 +202,27 @@ function validateField(
 }
 
 function validateDayOfMonthField(value: string) {
-  // Quartz rejects L in a list of days.
-  if (value.includes("L") && value.includes(",")) {
+  if (value === "?") {
+    return;
+  }
+  // Quartz rejects L in a list of days, keeps only the lowest day of a list with W,
+  // and ignores the days in a list with ?.
+  if (value.includes(",") && /[?LW]/.test(value)) {
     return getInvalidExpressionError();
   }
   return validateField(value, DAYS_OF_MONTH, validateDayOfMonthItem);
 }
 
 function validateDayOfWeekField(value: string) {
-  // Quartz rejects L in a list of days, and more than one #.
-  const hasLastDayInList = value.includes("L") && value.includes(",");
-  const hasSeveralNthDays = value.split("#").length > 2;
-  if (hasLastDayInList || hasSeveralNthDays) {
+  if (value === "?") {
+    return;
+  }
+  // Quartz rejects L in a list of days, keeps only the lowest day of a list with #,
+  // and ignores the days in a list with ?.
+  if (value.includes(",") && /[?L#]/.test(value)) {
     return getInvalidExpressionError();
   }
   return validateField(value, DAYS_OF_WEEK, validateDayOfWeekItem);
-}
-
-function hasNoSpecificValue(value: string) {
-  return value.split(",").includes("?");
 }
 
 // Validates minutes, hours, day of month, month and day of week against Quartz's cron syntax.
@@ -245,7 +250,9 @@ export function validateCronExpression(
     return fieldError;
   }
 
-  if (hasNoSpecificValue(daysOfMonth) === hasNoSpecificValue(daysOfWeek)) {
+  const hasDaysOfMonth = daysOfMonth !== "?";
+  const hasDaysOfWeek = daysOfWeek !== "?";
+  if (hasDaysOfMonth === hasDaysOfWeek) {
     return getNoSpecificValueError();
   }
 }
