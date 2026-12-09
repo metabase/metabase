@@ -63,9 +63,10 @@
   (mi/vary-meta-each libraries k (can-access?)))
 
 (methodical/defmethod t2/batched-hydrate [:model/PythonLibrary :can_write]
-  "Whether the current user can write each of `libraries`, answered once for all of them."
+  "Whether the current user can write each of `libraries`, answered once for all of them, which nobody can where synced
+  content is read-only."
   [_model k libraries]
-  (mi/assoc-each libraries k (can-access?)))
+  (mi/assoc-each libraries k (and (not (remote-sync/current-worktree-read-only?)) (can-access?))))
 
 ;;; ---------------------------------------------------- Library -----------------------------------------------------
 

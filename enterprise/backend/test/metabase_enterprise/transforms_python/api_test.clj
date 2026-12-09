@@ -5,6 +5,7 @@
    [clojure.test :refer :all]
    [metabase-enterprise.transforms-python.models.python-library :as python-library]
    [metabase.permissions.models.permissions-group :as perms-group]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.test :as mt]
    [metabase.transforms.test-dataset :as transforms-dataset]
    [metabase.transforms.test-util :as transforms.tu]
@@ -34,6 +35,21 @@
           (testing "rejects invalid paths"
             (is (=? {:errors {:path "Invalid library path. Only 'common' is currently supported."}}
                     (mt/user-http-request :lucky :get 400 "ee/transforms-python/library/invalid-path")))))))))
+
+(deftest get-library-can-write-test
+  (testing "GET /api/ee/transforms-python/library/:path says whether the current user can write the library"
+    (mt/with-premium-features #{:transforms-python :transforms-basic}
+      (mt/with-data-analyst-role! (mt/user->id :lucky)
+        (mt/with-db-perm-for-group! (perms-group/all-users) (mt/id) :perms/transforms :yes
+          (t2/delete! :model/PythonLibrary)
+          (python-library/update-python-library-source! "common" "def my_function():\n    return 42")
+          (testing "where synced content can be edited"
+            (is (=? {:can_write true}
+                    (mt/user-http-request :lucky :get 200 "ee/transforms-python/library/common"))))
+          (testing "where synced content is read-only"
+            (mt/with-dynamic-fn-redefs [remote-sync/current-worktree-read-only? (constantly true)]
+              (is (=? {:can_write false}
+                      (mt/user-http-request :lucky :get 200 "ee/transforms-python/library/common"))))))))))
 
 (deftest put-library-path-test
   (testing "PUT /api/ee/transforms-python/library/:path"

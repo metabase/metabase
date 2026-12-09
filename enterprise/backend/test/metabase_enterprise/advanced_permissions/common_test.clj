@@ -15,6 +15,7 @@
    [metabase.test :as mt]
    [metabase.test.data.sql :as sql.tx]
    [metabase.test.fixtures :as fixtures]
+   [metabase.transforms.core :as transforms]
    [metabase.upload.impl-test :as upload-test]
    [metabase.users.models.user :as user]
    [metabase.util :as u]
@@ -89,16 +90,13 @@
         (data-perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/transforms :yes)
         (mt/with-current-user (mt/user->id :rasta)
           (mt/with-premium-features #{:advanced-permissions}
-            (is (true? (get-in (advanced-permissions.common/with-advanced-permissions {})
-                               [:permissions :can_access_transforms]))))
+            (is (true? (transforms/current-user-can-access-transforms?))))
           (mt/with-premium-features #{}
-            (is (false? (get-in (advanced-permissions.common/with-advanced-permissions {})
-                                [:permissions :can_access_transforms])))))))
+            (is (false? (transforms/current-user-can-access-transforms?)))))))
     (testing "a superuser is unaffected"
       (mt/with-current-user (mt/user->id :crowberto)
         (mt/with-premium-features #{}
-          (is (true? (get-in (advanced-permissions.common/with-advanced-permissions {})
-                             [:permissions :can_access_transforms]))))))))
+          (is (true? (transforms/current-user-can-access-transforms?))))))))
 
 (deftest current-user-query-permissions-published-table-test
   (testing "GET /api/user/current can_create_queries respects published tables"

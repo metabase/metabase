@@ -18,11 +18,12 @@
    [toucan2.core :as t2]))
 
 (defn get-python-library-by-path
-  "Get Python library details by path for use by other APIs."
+  "Get Python library details by path, with whether the current user can write it."
   [path]
   (-> (python-library/get-python-library-by-path path)
       api/read-check
-      (select-keys [:source :path :created_at :updated_at])))
+      (t2/hydrate :can_write)
+      (select-keys [:source :path :created_at :updated_at :can_write])))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen

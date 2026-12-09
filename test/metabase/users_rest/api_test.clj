@@ -14,6 +14,7 @@
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.permissions.util :as perms-util]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.session.models.session :as session]
    [metabase.sso.ldap-test-util :as ldap.test]
@@ -590,6 +591,20 @@
       (testing "checkout back to main app shows default worktree"
         (is (=? {:worktree {:id mdb/default-worktree-id :is_default true}}
                 (mt/user-http-request :crowberto :get 200 "user/current")))))))
+
+(deftest get-current-user-transforms-permissions-test
+  (testing "GET /api/user/current says whether the user may use and create transforms, in every edition"
+    (mt/with-premium-features #{}
+      (testing "a superuser"
+        (is (=? {:permissions {:can_access_transforms true :can_create_transforms true}}
+                (mt/user-http-request :crowberto :get 200 "user/current"))))
+      (testing "a superuser where synced content is read-only"
+        (mt/with-dynamic-fn-redefs [remote-sync/current-worktree-read-only? (constantly true)]
+          (is (=? {:permissions {:can_access_transforms true :can_create_transforms false}}
+                  (mt/user-http-request :crowberto :get 200 "user/current")))))
+      (testing "a user who is neither a superuser nor a data analyst"
+        (is (=? {:permissions {:can_access_transforms false :can_create_transforms false}}
+                (mt/user-http-request :rasta :get 200 "user/current")))))))
 
 (deftest get-current-user-custom-homepage-test
   (testing "GET /api/user/current"
