@@ -8,6 +8,7 @@ import type {
   HttpActionResultField,
 } from "metabase-types/api";
 
+import { GRAPHQL_DEFAULT_ERROR_MESSAGE } from "../../utils";
 import {
   DefinitionSection,
   NamedValueRow,
@@ -17,6 +18,8 @@ import {
 } from "../HttpDefinitionParts";
 import { getTypeLabel } from "../HttpParametersDefinition";
 
+import { HttpFailureWhenSection } from "./HttpFailureWhenSection";
+
 const PATH_EXAMPLES = "error.message, errors[0].text, error['detail.text']";
 
 type HttpResponseDefinitionProps = {
@@ -24,12 +27,15 @@ type HttpResponseDefinitionProps = {
   response: HttpActionResponse | null | undefined;
   /** The service's response, of which an action uses each part until it sets its own. */
   inherited?: HttpActionResponse | null;
+  /** Whether the action's request has a GraphQL body, whose defaults apply to what neither it nor its service sets. */
+  isGraphqlBody?: boolean;
 };
 
-/** How an action or a service reads the response. */
+/** How an action or a service reads the response; an action's GraphQL body sets defaults. */
 export function HttpResponseDefinition({
   response,
   inherited,
+  isGraphqlBody = false,
 }: HttpResponseDefinitionProps) {
   return (
     <Stack gap="2.5rem">
@@ -46,12 +52,17 @@ export function HttpResponseDefinition({
       </DefinitionSection>
       <DefinitionSection
         label={t`Error message`}
-        description={t`Where the message is in an error response, which the app shows: ${PATH_EXAMPLES}. Without one, a short text response is shown as it is.`}
+        description={
+          isGraphqlBody
+            ? t`Where the message is in an error response, which the app shows: ${PATH_EXAMPLES}. Default: ${GRAPHQL_DEFAULT_ERROR_MESSAGE}`
+            : t`Where the message is in an error response, which the app shows: ${PATH_EXAMPLES}. Without one, a short text response is shown as it is.`
+        }
       >
         <MetadataCard>
           <ErrorMessageRow
             path={response?.error_message}
             inherited={inherited?.error_message}
+            isGraphqlBody={isGraphqlBody}
           />
         </MetadataCard>
       </DefinitionSection>
@@ -66,6 +77,11 @@ export function HttpResponseDefinition({
           />
         </MetadataCard>
       </DefinitionSection>
+      <HttpFailureWhenSection
+        failureWhen={response?.failure_when}
+        inherited={inherited?.failure_when}
+        isGraphqlBody={isGraphqlBody}
+      />
     </Stack>
   );
 }
@@ -102,11 +118,20 @@ function SuccessStatusRow({
 type ErrorMessageRowProps = {
   path: string | undefined;
   inherited: string | undefined;
+  isGraphqlBody: boolean;
 };
 
 /** The path of the error message in effect, and where it comes from when it isn't set here. */
-function ErrorMessageRow({ path, inherited }: ErrorMessageRowProps) {
-  const inEffect = getValueInEffect(path === "" ? undefined : path, inherited);
+function ErrorMessageRow({
+  path,
+  inherited,
+  isGraphqlBody,
+}: ErrorMessageRowProps) {
+  const inEffect = getValueInEffect(
+    path === "" ? undefined : path,
+    inherited,
+    isGraphqlBody ? GRAPHQL_DEFAULT_ERROR_MESSAGE : undefined,
+  );
   if (inEffect === undefined) {
     return (
       <MetadataRow icon="warning" muted>

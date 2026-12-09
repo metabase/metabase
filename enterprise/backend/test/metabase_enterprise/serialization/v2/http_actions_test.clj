@@ -49,20 +49,23 @@
     (t2/select-one-fn k :model/Action :entity_id entity-id)))
 
 (deftest unknown-keys-import-test
-  (testing (str "an import drops the keys an HTTP action's definition doesn't declare, at any depth, as it drops those "
-                "of any entity, and keeps the keys of the request's own maps, such as its JSON body's; so an action's "
-                "`sign_identity`, which only its service sets, is dropped")
+  (testing (str "an import drops the keys an HTTP action's definition doesn't declare, at any depth, a failure "
+                "condition's too, as it drops those of any entity, and keeps the keys of the request's own maps, "
+                "such as its JSON body's; so an action's `sign_identity`, which only its service sets, is dropped")
     ;; the definition check needs the feature: without it, an import stores the definition unchecked
     (doseq [features [#{:data-apps} #{}]]
       (testing (str "with the features " features)
         (mt/with-premium-features features
-          (let [yaml   @http-actions.tu/request-discount-yaml
+          (let [yaml   (with-text-after @http-actions.tu/request-discount-yaml
+                         "    error_message: error.message\n"
+                         "    failure_when: [{ path: error, equals: false }]\n")
                 edited (-> yaml
                            (with-text-after "  service: crmservicehttpaction1\n" "  version: 2\n")
                            (with-text-after "      max_length: 500\n" "      max_lenght: 5\n")
                            (with-text-after "        priority: \"{{params.priority}}\"\n" "        retries: 3\n")
                            (with-text-after "    timeout_ms: 10000\n" "    sign_identity: true\n")
-                           (with-text-after "{ path: id, type: string" ", format: uuid"))]
+                           (with-text-after "{ path: id, type: string" ", format: uuid")
+                           (with-text-after "{ path: error, equals: false" ", note: x"))]
             (is (= (assoc-in (stored! yaml :http_action "2cfpNUk0Pb5sItOz4jVAg") [:request :body :content :retries] 3)
                    (stored! edited :http_action "2cfpNUk0Pb5sItOz4jVAg")))))))))
 
