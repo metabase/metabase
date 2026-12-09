@@ -1,7 +1,6 @@
 import { useElementSize } from "@mantine/hooks";
 import cx from "classnames";
 import { type ComponentProps, useCallback, useMemo } from "react";
-import { t } from "ttag";
 
 import CS from "metabase/css/core/index.css";
 import { useSelector } from "metabase/redux";
@@ -13,14 +12,19 @@ import { getScalarSizeTier } from "metabase/visualizations/components/ScalarValu
 import Visualization from "metabase/visualizations/components/Visualization";
 import { LegendLayout } from "metabase/visualizations/components/legend/LegendLayout";
 import { useBrowserRenderingContext } from "metabase/visualizations/hooks/use-browser-rendering-context";
+import { SAVING_DOM_IMAGE_SCROLL_ATTRIBUTE } from "metabase/visualizations/lib/save-chart-image";
 import type { ClickObject } from "metabase/visualizations/types";
-import type { SmallMultiple } from "metabase/viz-core";
+import {
+  type SmallMultiple,
+  getCardKey,
+  getSharedLegendItems,
+  getSmallMultiplesNote,
+} from "metabase/viz-core";
 import type { DatasetColumn, SeriesCard } from "metabase-types/api";
 
 import S from "./SmallMultiplesVisualization.module.css";
 import {
   type SmallMultiplesCharts,
-  getSharedLegendItems,
   getSmallMultiplesCharts,
   withGroupDimension,
 } from "./utils";
@@ -119,6 +123,9 @@ const SmallMultiplesCharts = ({
       style={style}
       gap={0}
       data-testid="small-multiples"
+      // The charts below carry the same key. The image of a card is taken
+      // from the first element with it, which has to be the whole card.
+      data-card-key={getCardKey(card.id)}
     >
       {cardLevelFilters && (
         <Box pos="relative" h={0} flex="0 0 auto">
@@ -162,7 +169,13 @@ const SmallMultiplesCharts = ({
           measureText={renderingContext.measureText}
         >
           <Box flex={1} mih={0} pos="relative">
-            <Stack className={S.charts} pos="absolute" inset={0} gap="md">
+            <Stack
+              className={S.charts}
+              pos="absolute"
+              inset={0}
+              gap="md"
+              {...{ [SAVING_DOM_IMAGE_SCROLL_ATTRIBUTE]: true }}
+            >
               {charts.map((chart, index) => (
                 <SmallMultiplesChart
                   key={index}
@@ -175,7 +188,7 @@ const SmallMultiplesCharts = ({
               ))}
               {groupCount > charts.length && (
                 <Text className={S.note} c="text-secondary" ta="center" pb="sm">
-                  {t`Showing the first ${charts.length} of ${groupCount} groups`}
+                  {getSmallMultiplesNote(charts.length, groupCount)}
                 </Text>
               )}
             </Stack>

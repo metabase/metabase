@@ -323,8 +323,11 @@ export {
 } from "./lib/renderer_utils";
 export {
   MAX_SMALL_MULTIPLES,
+  getSharedLegendItems,
   getSmallMultiples,
   getSmallMultiplesColumn,
+  getSmallMultiplesNote,
+  withoutSplitPanels,
 } from "./lib/small-multiples";
 export type { SmallMultiple, SmallMultiples } from "./lib/small-multiples";
 export {

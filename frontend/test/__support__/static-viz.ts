@@ -117,3 +117,59 @@ export function getStaticLegendGeometry(
 }
 
 export const getSpanCenter = ({ left, right }: Span) => (left + right) / 2;
+
+export interface StaticSmallMultiplesGeometry {
+  imageWidth: number;
+  imageHeight: number;
+  /** The height of each group's chart, top to bottom. */
+  chartHeights: number[];
+  chartLabels: string[];
+  /** The names in the legend drawn once for the whole image. */
+  legendItems: string[];
+  notes: string[];
+}
+
+const getDescendants = (root: Element, tagPath: string[]): Element[] =>
+  tagPath.reduce(
+    (elements, tag) =>
+      elements.flatMap((element) =>
+        Array.from(element.children).filter((child) => child.tagName === tag),
+      ),
+    [root],
+  );
+
+const getTexts = (elements: Element[]) =>
+  elements.map((element) => element.textContent ?? "");
+
+/**
+ * Reads a static image of small multiples by where its parts sit in the SVG:
+ * the legend and the note at the top level, and a label and a chart in a group
+ * per chart. An image of one chart has no charts and no labels here.
+ */
+export function getStaticSmallMultiplesGeometry(
+  container: HTMLElement,
+): StaticSmallMultiplesGeometry {
+  const image = container.firstElementChild;
+  if (!image) {
+    throw new Error("No image rendered");
+  }
+  const charts = getDescendants(image, ["g", "g", "svg"]).filter((chart) =>
+    chart.hasAttribute("height"),
+  );
+
+  return {
+    imageWidth: Number(image.getAttribute("width")),
+    imageHeight: Number(image.getAttribute("height")),
+    chartHeights: charts.map((chart) => Number(chart.getAttribute("height"))),
+    chartLabels:
+      charts.length > 0
+        ? getTexts(getDescendants(image, ["g", "svg", "text"]))
+        : [],
+    legendItems: getTexts(
+      getDescendants(image, ["g", "g", "rect"]).flatMap(
+        (marker) => marker.parentElement ?? [],
+      ),
+    ),
+    notes: getTexts(getDescendants(image, ["svg", "text"])),
+  };
+}

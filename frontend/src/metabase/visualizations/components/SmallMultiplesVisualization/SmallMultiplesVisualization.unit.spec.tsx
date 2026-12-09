@@ -3,9 +3,10 @@ import type { ComponentProps } from "react";
 
 import { renderWithProviders, screen, within } from "__support__/ui";
 import type Visualization from "metabase/visualizations/components/Visualization";
+import { SAVING_DOM_IMAGE_SCROLL_ATTRIBUTE } from "metabase/visualizations/lib/save-chart-image";
 import { registerVisualizations } from "metabase/visualizations/register";
 import type { ClickObject } from "metabase/visualizations/types";
-import { MAX_SMALL_MULTIPLES } from "metabase/viz-core";
+import { MAX_SMALL_MULTIPLES, getChartSelector } from "metabase/viz-core";
 
 import { SmallMultiplesVisualization } from "./SmallMultiplesVisualization";
 import {
@@ -292,5 +293,21 @@ describe("SmallMultiplesVisualization", () => {
       [onUpdateWarnings, onVisualizationRendered],
       [undefined, undefined],
     ]);
+  });
+
+  it("gives the image export the whole card, and marks the charts as content that scrolls", () => {
+    const { rawSeries } = setup();
+
+    const exported = document.querySelector(
+      getChartSelector({ cardId: rawSeries[0].card.id }),
+    );
+    const scrollArea = exported?.querySelector(
+      `[${SAVING_DOM_IMAGE_SCROLL_ATTRIBUTE}]`,
+    );
+
+    expect(exported).toBe(screen.getByTestId("small-multiples"));
+    expect(
+      scrollArea?.querySelectorAll("[data-testid='small-multiples-chart']"),
+    ).toHaveLength(2);
   });
 });
