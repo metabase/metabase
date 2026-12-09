@@ -655,7 +655,7 @@
 
    Optional parameters:
    - `dependent-types`: Dependency types to filter by. Can be single value or array.
-     If not provided, returns all types. Example: ?dependent-types=card&dependent-types=dashboard
+     If not provided, returns every type but saved tests and test fixtures. Example: ?dependent-types=card&dependent-types=dashboard
    - `dependent-card-types`: Card types to filter by when dependent-types includes :card.
      Ignored if dependent-types doesn't include :card. Example: ?dependent-card-types=question&dependent-card-types=model
    - `broken`: Return only broken entities (default: false)
