@@ -27,6 +27,11 @@ summary: Breaking changes to the Metabase API, listed by release.
 - `GET /api/search` with `verified=true` needs the Content verification feature, and returns `402 Payment Required`
   without it. Before, the Official collections feature alone was also accepted.
 
+- `GET /api/search/weights` and `PUT /api/search/weights` no longer have the `library` ranker. Library content gets
+  the `official-collection/library` weight of the `official-collection` ranker, in place of `official-collection/official`
+  and never with it. `PUT /api/search/weights` returns `400 Bad Request` for `library`, and a stored `library` override
+  no longer applies.
+
 - Transform jobs have `can_execute` in place of `can_query` in the responses of `GET /api/transform-job`,
   `GET /api/transform-job/:job-id`, `POST /api/transform-job` and `PUT /api/transform-job/:job-id`. It is `true` when
   the user can read the job, the job has tags, and the request is not in a remote sync worktree.

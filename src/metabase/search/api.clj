@@ -228,6 +228,7 @@
    [:vector_search_explain               {:optional true} [:maybe :boolean]]
    [:search_native_query                 {:optional true} [:maybe :boolean]]
    [:verified                            {:optional true} [:maybe true?]]
+   [:curated                             {:optional true} [:maybe true?]]
    [:ids                                 {:optional true} [:maybe (ms/QueryVectorOf ms/PositiveInt)]]
    [:calculate_available_models          {:optional true} [:maybe true?]]
    [:include_dashboard_questions         {:default false} [:maybe :boolean]]
@@ -243,7 +244,7 @@
 
 (defn- params->search-context
   "Build a search context from the raw `GET /api/search` query params. Shared by the search and debug endpoints."
-  [{:keys                               [q context archived models verified ids]
+  [{:keys                               [q context archived models verified curated ids]
     calculate-available-models          :calculate_available_models
     collection                          :collection
     created-at                          :created_at
@@ -293,6 +294,7 @@
     :search-string                       (some-> q str/trim not-empty)
     :table-db-id                         table-db-id
     :verified                            verified
+    :curated                             curated
     :ids                                 (set ids)
     :calculate-available-models?         calculate-available-models
     :include-dashboard-questions?        include-dashboard-questions
@@ -325,6 +327,9 @@
   - `vector_search_max_scan_tuples`: override pgvector's `hnsw.max_scan_tuples` for the iterative strategies; (admin only)
   - `vector_search_explain`: set to true to record vector-scan instrumentation for this search (expensive); (admin only)
   - `verified`: set to true to search for verified items only (requires the Content verification premium feature)
+  - `curated`: set to true to search for curated items only: verified items, items in official collections, and
+    Library content (a published table only at the `final` data layer); the in-place engine leaves
+    out Library cards and dashboards
   - `ids`: search for items with those ids, works iff single value passed to `models`
   - `display_type`: search for cards/models with specific display types
 

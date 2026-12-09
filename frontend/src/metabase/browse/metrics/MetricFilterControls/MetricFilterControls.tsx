@@ -2,7 +2,7 @@ import { t } from "ttag";
 
 import { useUserSetting } from "metabase/settings";
 
-import { VerifiedToggle } from "../../components/VerifiedToggle";
+import { CuratedToggle } from "../../components/CuratedToggle";
 import { VERIFIED_METRICS_SETTING_KEY } from "../selectors";
 import type { MetricFilterSettings } from "../types";
 
@@ -19,19 +19,17 @@ export const MetricFilterControls = ({
     VERIFIED_METRICS_SETTING_KEY,
   );
 
-  const handleVerifiedFilterChange = (verified: boolean) => {
-    setMetricFilters({ ...metricFilters, verified });
-    setUserSetting(verified);
+  const handleCuratedFilterChange = (curated: boolean) => {
+    setMetricFilters({ ...metricFilters, curated });
+    setUserSetting(curated);
   };
 
-  const { verified } = metricFilters;
-
   return (
-    <VerifiedToggle
-      verified={verified}
-      handleVerifiedFilterChange={handleVerifiedFilterChange}
-      labelWhenOn={t`Show unverified metrics, too`}
-      labelWhenOff={t`Only show verified metrics`}
+    <CuratedToggle
+      labelWhenOn={t`Show all metrics`}
+      labelWhenOff={t`Only show verified or curated metrics`}
+      curated={metricFilters.curated}
+      onChange={handleCuratedFilterChange}
     />
   );
 };

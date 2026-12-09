@@ -12,5 +12,5 @@ export interface RecentMetric extends RecentCollectionItem {
 export type SortColumn = "name" | "collection" | "description";
 
 export type MetricFilterSettings = {
-  verified?: boolean;
+  curated?: boolean;
 };
