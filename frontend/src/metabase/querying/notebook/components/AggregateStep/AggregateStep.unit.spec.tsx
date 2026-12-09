@@ -472,6 +472,60 @@ describe("AggregateStep", () => {
     });
   });
 
+  it("should rename the custom columns of later stages whose names are made from the formula of a renamed aggregation", async () => {
+    const { onQueryChange } = setupWithQueryUpdates({
+      query: Lib.createTestQuery(SAMPLE_PROVIDER, {
+        stages: [
+          {
+            source: { type: "table", id: ORDERS_ID },
+            aggregations: [
+              {
+                name: "Sum(Total)",
+                value: {
+                  type: "operator",
+                  operator: "sum",
+                  args: [{ type: "column", name: "TOTAL" }],
+                },
+              },
+            ],
+          },
+          {
+            expressions: [
+              {
+                name: "Sum(Total) * 2",
+                value: {
+                  type: "operator",
+                  operator: "*",
+                  args: [
+                    { type: "column", name: "Sum(Total)" },
+                    { type: "literal", value: 2 },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      }),
+    });
+
+    await userEvent.click(screen.getByText("Sum(Total)"));
+    const nameInput = await screen.findByTestId("expression-name");
+    await userEvent.clear(nameInput);
+    await userEvent.type(nameInput, "Revenue");
+    await userEvent.click(screen.getByRole("button", { name: "Update" }));
+
+    expect(await screen.findByText("Revenue")).toBeInTheDocument();
+    await waitFor(() => {
+      const [recentQuery] = checkNotNull(onQueryChange.mock.lastCall);
+      expect(
+        Lib.expressions(recentQuery, 1).map(
+          (expression) =>
+            Lib.displayInfo(recentQuery, 1, expression).displayName,
+        ),
+      ).toEqual(["Revenue * 2"]);
+    });
+  });
+
   it("should escape brackets of a custom column name when converting an aggregation to a custom expression (metabase#15316)", async () => {
     setup({
       step: createMockNotebookStep({

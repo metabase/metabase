@@ -5,6 +5,7 @@ import { useLocale } from "metabase/common/hooks";
 import { useTranslateContent } from "metabase/content-translation/hooks";
 import { PLUGIN_CONTENT_TRANSLATION } from "metabase/content-translation/plugins";
 import { AggregationPicker } from "metabase/querying/common/components/AggregationPicker";
+import { renameDependentFormulas } from "metabase/querying/components/FormulaEditor";
 import * as Lib from "metabase-lib";
 
 import type { NotebookStepProps } from "../../types";
@@ -112,6 +113,29 @@ function AggregationPopover({
       : baseOperators;
   }, [query, clause, stageIndex, isUpdate]);
 
+  const handleQueryChange = async (nextQuery: Lib.Query) => {
+    const nextClause =
+      clauseIndex != null
+        ? Lib.aggregations(nextQuery, stageIndex).at(clauseIndex)
+        : undefined;
+    if (
+      clause == null ||
+      clauseIndex == null ||
+      nextClause == null ||
+      Lib.displayInfo(nextQuery, stageIndex, nextClause).displayName ===
+        Lib.displayInfo(query, stageIndex, clause).displayName
+    ) {
+      onQueryChange(nextQuery);
+      return;
+    }
+    // the formulas of later stages that refer to the renamed aggregation can have names made from their text
+    const result = await renameDependentFormulas(query, nextQuery, stageIndex, {
+      type: "aggregation",
+      index: clauseIndex,
+    });
+    onQueryChange(result.query);
+  };
+
   return (
     <AggregationPicker
       query={query}
@@ -120,7 +144,7 @@ function AggregationPopover({
       clauseIndex={clauseIndex}
       operators={operators}
       allowCustomExpressions
-      onQueryChange={onQueryChange}
+      onQueryChange={handleQueryChange}
       onClose={onClose}
       readOnly={readOnly}
     />
