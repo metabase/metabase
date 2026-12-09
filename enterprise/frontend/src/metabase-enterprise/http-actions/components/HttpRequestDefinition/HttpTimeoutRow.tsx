@@ -16,10 +16,11 @@ export function HttpTimeoutRow({
   timeoutMs,
   serviceTimeoutMs,
 }: HttpTimeoutRowProps) {
-  const { value, source } = getValueInEffect(timeoutMs, serviceTimeoutMs) ?? {
-    value: DEFAULT_TIMEOUT_MS,
-    source: "default" as const,
-  };
+  const { value, source } = getValueInEffect(
+    timeoutMs,
+    serviceTimeoutMs,
+    DEFAULT_TIMEOUT_MS,
+  );
   return (
     <MetadataRow
       icon="hourglass"

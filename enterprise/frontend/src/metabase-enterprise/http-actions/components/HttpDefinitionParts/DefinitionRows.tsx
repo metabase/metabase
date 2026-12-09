@@ -16,10 +16,21 @@ type ValueInEffect<T> = {
   source?: ValueSource;
 };
 
-/** The value set here, else the service's, with where it comes from; undefined without either. */
+/** The value set here, else the service's, else `fallback`, with where it comes from; undefined without any. */
 export function getValueInEffect<T>(
   own: T | undefined,
   service: T | undefined,
+  fallback: NoInfer<T>,
+): ValueInEffect<T>;
+export function getValueInEffect<T>(
+  own: T | undefined,
+  service: T | undefined,
+  fallback?: T,
+): ValueInEffect<T> | undefined;
+export function getValueInEffect<T>(
+  own: T | undefined,
+  service: T | undefined,
+  fallback?: T,
 ): ValueInEffect<T> | undefined {
   if (own !== undefined) {
     return { value: own };
@@ -27,7 +38,9 @@ export function getValueInEffect<T>(
   if (service !== undefined) {
     return { value: service, source: "service" };
   }
-  return undefined;
+  return fallback === undefined
+    ? undefined
+    : { value: fallback, source: "default" };
 }
 
 /** Where a value in effect comes from; nothing for a value set here. */

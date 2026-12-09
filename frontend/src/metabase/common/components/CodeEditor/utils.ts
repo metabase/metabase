@@ -14,6 +14,7 @@ import {
 import { clojure } from "@codemirror/legacy-modes/mode/clojure";
 import { pug } from "@codemirror/legacy-modes/mode/pug";
 import { ruby } from "@codemirror/legacy-modes/mode/ruby";
+import { simpleMode } from "@codemirror/legacy-modes/mode/simple-mode";
 import { unifiedMergeView } from "@codemirror/merge";
 import type { Extension } from "@codemirror/state";
 import { handlebarsLanguage as handlebars } from "@xiechao/codemirror-lang-handlebars";
@@ -22,6 +23,7 @@ import _ from "underscore";
 
 import { markdownMarkHighlighting } from "metabase/ui/syntax";
 
+import { graphql } from "./graphql";
 import type { CodeLanguage } from "./types";
 
 export function useExtensions({
@@ -60,6 +62,8 @@ export function getLanguageExtension(
   switch (language) {
     case "clojure":
       return StreamLanguage.define(clojure);
+    case "graphql":
+      return StreamLanguage.define(simpleMode(graphql));
     case "html":
       return html();
     case "json":

@@ -4,6 +4,7 @@ import * as Yup from "yup";
 
 import * as Errors from "metabase/utils/errors";
 import type {
+  HttpActionFailureCondition,
   HttpActionParameter,
   HttpService,
   IconName,
@@ -75,6 +76,28 @@ export type HttpParameterType = HttpActionParameter["type"];
 
 /** A value as its input reports it: a number input's text, such as `1.` or `-`, stays as text until a test sends it. */
 export type HttpParameterValue = string | number | boolean;
+
+/** The `failure_when` of an action with a `graphql` body that sets none. */
+export const GRAPHQL_DEFAULT_FAILURE_WHEN: readonly HttpActionFailureCondition[] =
+  [{ path: "errors" }];
+
+/** The `error_message` of an action with a `graphql` body that sets none. */
+export const GRAPHQL_DEFAULT_ERROR_MESSAGE = "errors[0].message";
+
+/** `condition` in words: `ok equals false`. */
+export function getFailureConditionLabel(
+  condition: HttpActionFailureCondition,
+): string {
+  const { path } = condition;
+  if ("absent" in condition) {
+    return t`${path} is missing or null`;
+  }
+  if ("equals" in condition) {
+    const value = JSON.stringify(condition.equals);
+    return t`${path} equals ${value}`;
+  }
+  return t`${path} has a value`;
+}
 
 /** Whether `value` is a value of a parameter of `type`. */
 export function isValueOfType(

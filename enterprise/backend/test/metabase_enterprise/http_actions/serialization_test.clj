@@ -56,6 +56,25 @@
           (is (= (dissoc entity :serdes/meta)
                  (dissoc (yaml/parse-string (yaml/generate-string (export :model/Action :id id))) :serdes/meta))))))))
 
+(deftest import-round-trip-test
+  (doseq [[description f]
+          [["failure conditions"
+            #(assoc-in % [:http_action :response :failure_when]
+                       [{:path "ok" :equals false} {:path "a" :equals {:b 1}} {:path "data" :absent true} {:path "errors"}])]
+           ["a graphql body, its query as written"
+            #(assoc-in % [:http_action :request :body]
+                       {:type      "graphql"
+                        :query     "query Deal($id: ID!) {\n  # don't \\{{ escape\n  deal(id: $id) {note(d: \"{{ x\")}}}"
+                        :variables {:id "{{params.deal_id}}" :opts {:full true}}})]]]
+    (testing (str description ": importing what an HTTP action exports, through its YAML text, leaves it as it is")
+      (mt/with-model-cleanup [:model/Action :model/HttpRequestSecret :model/HttpRequestVariable]
+        (let [entity                    (f (http-actions.tu/request-discount-entity))
+              {:keys [id] :as imported} (import! entity)
+              exported                  (export :model/Action :id id)]
+          (is (= (:http_action entity)
+                 (:http_action (serialization/parse-entity-yaml (serialization/entity-yaml exported)))))
+          (is (= imported (import! exported))))))))
+
 (deftest service-unknown-keys-import-test
   (mt/with-model-cleanup [:model/HttpService]
     (testing "an import drops the keys a service file holds that its definition doesn't declare, at any depth"
