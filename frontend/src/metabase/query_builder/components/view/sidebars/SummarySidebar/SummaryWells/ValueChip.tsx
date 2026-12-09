@@ -1,10 +1,11 @@
+import { renameFormula } from "metabase/querying/components/FormulaEditor";
 import { Ellipsified, FixedSizeIcon } from "metabase/ui";
-import * as Lib from "metabase-lib";
+import type * as Lib from "metabase-lib";
 import type { IconName } from "metabase-types/api";
 
 import type { SummaryFormulaInput } from "../SummaryFormulaBar";
 import { trackSummaryItemRenamed } from "../analytics";
-import type { SummaryValueItem } from "../types";
+import type { SummaryQueryChangeOptions, SummaryValueItem } from "../types";
 import { isFormulaValue } from "../utils";
 
 import { ColumnValueMenu } from "./ColumnValueMenu";
@@ -30,7 +31,7 @@ type ValueChipProps = {
   isEditing: boolean;
   /** Absent when the database can't take formulas in this well. */
   formulaInput?: SummaryFormulaInput;
-  onChange: (nextQuery: Lib.Query) => void;
+  onChange: (nextQuery: Lib.Query, options?: SummaryQueryChangeOptions) => void;
   onRemove: () => void;
 };
 
@@ -45,16 +46,10 @@ export function ValueChip({
 }: ValueChipProps) {
   const wellFieldRef = useWellFieldRef();
   const isFormula = isFormulaValue(item);
-  const handleRename = (name: string) => {
+  const handleRename = async (name: string) => {
     trackSummaryItemRenamed("values");
-    onChange(
-      Lib.replaceClause(
-        query,
-        stageIndex,
-        item.clause,
-        Lib.withExpressionName(item.clause, name),
-      ),
-    );
+    const result = await renameFormula(query, stageIndex, item.clause, name);
+    onChange(result.query, { renamedFormulas: result.renamedExpressions });
   };
   const handleEdit =
     isFormula && formulaInput

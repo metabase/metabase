@@ -33,23 +33,26 @@ export function updateSummaryFormula({
   stageIndex,
   generatedExpressions,
   isFormulaCreated,
-  renamedFormula,
+  renamedFormulas = [],
   editedFormula,
 }: Options) {
-  const index =
+  const getStageNumber = (stageIndex: number) =>
     stageIndex < 0 ? Lib.stageCount(query) + stageIndex : stageIndex;
+  const index = getStageNumber(stageIndex);
   const owned = reconcileSummaryFormulas(query, generatedExpressions).map(
     (formula) => {
-      const isRewrite = isNotNull(renamedFormula) || editedFormula === true;
-      if (!isRewrite || formula.stageIndex !== index) {
+      const isRewrite = renamedFormulas.length > 0 || editedFormula === true;
+      if (!isRewrite || formula.stageIndex < index) {
         return formula;
       }
-      // a rename or an edit replaces the changed formula with a new clause
+      // a rename or an edit replaces the changed formulas with new clause
       const name =
-        formula.name === renamedFormula?.name
-          ? renamedFormula.nextName
-          : formula.name;
-      return makeSummaryFormula(nextQuery, index, name) ?? formula;
+        renamedFormulas.find(
+          (rename) =>
+            getStageNumber(rename.stageIndex) === formula.stageIndex &&
+            rename.name === formula.name,
+        )?.nextName ?? formula.name;
+      return makeSummaryFormula(nextQuery, formula.stageIndex, name) ?? formula;
     },
   );
   let formulas = owned;

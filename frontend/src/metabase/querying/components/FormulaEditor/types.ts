@@ -17,6 +17,20 @@ export type NamedExpression = {
   source: string;
 };
 
+/** A custom column or an aggregation of a stage, by its position. */
+export type FormulaPosition = {
+  type: "expression" | "aggregation";
+  index: number;
+};
+
+/** A custom column that has a new name. */
+export type FormulaRename = {
+  /** The stage of the custom column. A negative index counts from the last stage. */
+  stageIndex: number;
+  name: string;
+  nextName: string;
+};
+
 export type FormulaSourceStatus = "loading" | "ready" | "failed";
 
 export type FormulaEditorProps = {

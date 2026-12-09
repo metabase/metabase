@@ -744,7 +744,13 @@ describe("SummaryWells", () => {
         "New Next day: Month",
       ]);
       expect(onChange.mock.calls[0][1]).toEqual({
-        renamedFormula: { name: "Next day", nextName: "New Next day" },
+        renamedFormulas: [
+          {
+            stageIndex: 0,
+            name: "Next day",
+            nextName: "New Next day",
+          },
+        ],
       });
     });
 

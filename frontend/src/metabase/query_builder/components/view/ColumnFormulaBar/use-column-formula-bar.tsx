@@ -210,14 +210,17 @@ export function useColumnFormulaBar({
           stageIndex,
           editedExpression.clause,
         );
-        const { query: nextQuery } = editExpression(
+        editExpression(
           query,
           stageIndex,
           editedExpression.clause,
           expression,
           !isDefaultFormulaName(displayName, openDraft.source),
+        ).then((result) =>
+          onQuestionChange(question.setQuery(result.query), {
+            isNewColumn: false,
+          }),
         );
-        onQuestionChange(question.setQuery(nextQuery), { isNewColumn: false });
       }
     } else {
       const { name, clause } = expression;

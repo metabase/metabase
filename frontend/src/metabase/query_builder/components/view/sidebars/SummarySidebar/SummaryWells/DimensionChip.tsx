@@ -1,3 +1,4 @@
+import { renameFormula } from "metabase/querying/components/FormulaEditor";
 import { Ellipsified } from "metabase/ui";
 import * as Lib from "metabase-lib";
 import { getUniqueExpressionName } from "metabase-lib/v1/queries/utils/expression";
@@ -56,18 +57,16 @@ export function DimensionChip({
     const { displayName } = Lib.displayInfo(query, stageIndex, expression);
     return {
       name: displayName,
-      onRename: (name) => {
+      onRename: async (name) => {
         const nextName = getUniqueExpressionName(query, stageIndex, name);
         trackSummaryItemRenamed(wellId);
-        onChange(
-          Lib.replaceClause(
-            query,
-            stageIndex,
-            expression,
-            Lib.withExpressionName(expression, nextName),
-          ),
-          { renamedFormula: { name: displayName, nextName } },
+        const result = await renameFormula(
+          query,
+          stageIndex,
+          expression,
+          nextName,
         );
+        onChange(result.query, { renamedFormulas: result.renamedExpressions });
       },
     };
   };

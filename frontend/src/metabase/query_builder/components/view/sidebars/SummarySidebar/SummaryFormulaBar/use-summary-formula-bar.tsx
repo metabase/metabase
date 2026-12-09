@@ -88,14 +88,13 @@ export function useSummaryFormulaBar({
       // Replacing an unchanged formula still rewrites the clauses that refer to it, so skip it.
       const { original } = openDraft;
       if (expression.source !== original.source) {
-        const result = editSummaryFormula(
+        editSummaryFormula(
           query,
           stageIndex,
           openFormula,
           expression,
           original.hasCustomName,
-        );
-        onEdit(result.query, result.options);
+        ).then((result) => onEdit(result.query, result.options));
       }
     }
     close();

@@ -1,3 +1,4 @@
+import type { FormulaRename } from "metabase/querying/components/FormulaEditor";
 import type * as Lib from "metabase-lib";
 import type {
   ColumnNameColumnSplitSetting,
@@ -16,7 +17,7 @@ export type SummaryPivotChange =
 
 export type SummaryQueryChangeOptions = {
   isFormulaCreated?: boolean;
-  renamedFormula?: { name: string; nextName: string };
+  renamedFormulas?: FormulaRename[];
   /** A formula of the stage changed its definition. */
   editedFormula?: boolean;
 };

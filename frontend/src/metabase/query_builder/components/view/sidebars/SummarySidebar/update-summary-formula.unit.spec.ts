@@ -130,13 +130,93 @@ describe("updateSummaryFormula", () => {
       nextQuery,
       stageIndex: -1,
       generatedExpressions,
-      renamedFormula: { name: "A", nextName: "New A" },
+      renamedFormulas: [{ stageIndex: -1, name: "A", nextName: "New A" }],
     });
 
     expect(result.query).toBe(nextQuery);
     expect(result.generatedExpressions.map(({ name }) => name)).toEqual([
       "New A",
       "B",
+    ]);
+  });
+
+  it("keeps owning the formulas of later stages that are renamed", () => {
+    const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          expressions: [
+            {
+              name: "A",
+              value: {
+                type: "operator",
+                operator: "+",
+                args: [
+                  { type: "column", name: "TOTAL" },
+                  { type: "literal", value: 10 },
+                ],
+              },
+            },
+          ],
+          aggregations: [{ type: "operator", operator: "count" }],
+          breakouts: [{ type: "column", name: "A" }],
+        },
+        {
+          expressions: [
+            {
+              name: "C",
+              value: {
+                type: "operator",
+                operator: "+",
+                args: [
+                  { type: "column", name: "A" },
+                  { type: "literal", value: 1 },
+                ],
+              },
+            },
+          ],
+          aggregations: [{ type: "operator", operator: "count" }],
+          breakouts: [{ type: "column", name: "C" }],
+        },
+      ],
+    });
+    const generatedExpressions = [
+      makeSummaryFormula(query, 0, "A"),
+      makeSummaryFormula(query, 1, "C"),
+    ].filter(isNotNull);
+    const renameExpression = (
+      currentQuery: Lib.Query,
+      stageIndex: number,
+      nextName: string,
+    ) => {
+      const [expression] = Lib.expressions(currentQuery, stageIndex);
+      return Lib.replaceClause(
+        currentQuery,
+        stageIndex,
+        expression,
+        Lib.withExpressionName(expression, nextName),
+      );
+    };
+    const nextQuery = renameExpression(
+      renameExpression(query, 0, "New A"),
+      1,
+      "New C",
+    );
+
+    const result = updateSummaryFormula({
+      query,
+      nextQuery,
+      stageIndex: 0,
+      generatedExpressions,
+      renamedFormulas: [
+        { stageIndex: 0, name: "A", nextName: "New A" },
+        { stageIndex: 1, name: "C", nextName: "New C" },
+      ],
+    });
+
+    expect(result.generatedExpressions).toEqual([
+      makeSummaryFormula(nextQuery, 0, "New A"),
+      makeSummaryFormula(nextQuery, 1, "New C"),
     ]);
   });
 });

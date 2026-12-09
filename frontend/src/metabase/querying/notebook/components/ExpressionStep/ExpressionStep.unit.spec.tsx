@@ -284,6 +284,67 @@ describe("Notebook Editor > Expression Step", () => {
     );
   });
 
+  it("should rename the custom columns whose names are made from the formula of a renamed custom column", async () => {
+    const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          expressions: [
+            {
+              name: "Total + 1",
+              value: {
+                type: "operator",
+                operator: "+",
+                args: [
+                  { type: "column", name: "TOTAL" },
+                  { type: "literal", value: 1 },
+                ],
+              },
+            },
+            {
+              name: "Total + 1 * 2",
+              value: {
+                type: "operator",
+                operator: "*",
+                args: [
+                  { type: "column", name: "Total + 1" },
+                  { type: "literal", value: 2 },
+                ],
+              },
+            },
+            {
+              name: "Doubled",
+              value: {
+                type: "operator",
+                operator: "*",
+                args: [
+                  { type: "column", name: "Total + 1" },
+                  { type: "literal", value: 2 },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    });
+    const { getRecentQuery } = setup({ query });
+
+    await userEvent.click(screen.getByText("Total + 1"));
+    const nameField = await screen.findByTestId("expression-name");
+    await userEvent.clear(nameField);
+    await userEvent.type(nameField, "Base{enter}");
+
+    await waitFor(() => {
+      const recentQuery = getRecentQuery();
+      expect(
+        Lib.expressions(recentQuery, 0).map(
+          (expression) =>
+            Lib.displayInfo(recentQuery, 0, expression).displayName,
+        ),
+      ).toEqual(["Base", "Base * 2", "Doubled"]);
+    });
+  });
+
   it("should handle removing existing expression", async () => {
     const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
       stages: [

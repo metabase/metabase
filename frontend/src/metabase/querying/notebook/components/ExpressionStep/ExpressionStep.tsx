@@ -1,6 +1,7 @@
 import { type JSX, useMemo } from "react";
 
 import { useTranslateContent } from "metabase/content-translation/hooks";
+import { renameDependentFormulas } from "metabase/querying/components/FormulaEditor";
 import * as Lib from "metabase-lib";
 import { getUniqueExpressionName } from "metabase-lib/v1/queries/utils/expression";
 
@@ -113,7 +114,10 @@ function ExpressionPopover({
     [query, stageIndex, expressionIndex],
   );
 
-  const handleChangeClause = (name: string, clause: Lib.ExpressionClause) => {
+  const handleChangeClause = async (
+    name: string,
+    clause: Lib.ExpressionClause,
+  ) => {
     const uniqueName = getUniqueClauseName(query, stageIndex, expression, name);
     const namedClause = Lib.withExpressionName(clause, uniqueName);
     const isUpdate = expression != null;
@@ -125,7 +129,20 @@ function ExpressionPopover({
         expression,
         namedClause,
       );
-      updateQuery(nextQuery);
+      if (uniqueName === expressionInfo?.displayName) {
+        updateQuery(nextQuery);
+        return;
+      }
+
+      const result = await renameDependentFormulas(
+        query,
+        nextQuery,
+        stageIndex,
+        expressionIndex !== undefined
+          ? { type: "expression", index: expressionIndex }
+          : undefined,
+      );
+      updateQuery(result.query);
     } else {
       const nextQuery = Lib.expression(
         query,
