@@ -9,7 +9,7 @@
   (and (seq (:aggregation stage)) (empty? (:breakout stage))))
 
 (defn- previous-stage-with-clauses [stages index]
-  (some (fn [stage] (when (seq (lib.stage.util/stage-clauses stage)) stage))
+  (some (fn [stage] (when (seq (lib.stage.util/stage-clause-keys stage)) stage))
         (rseq (subvec (vec stages) 0 index))))
 
 (defn step-restriction
@@ -27,19 +27,20 @@
   ;; The picker renders the first stage's source table/card. It has no editor for stages inside the join.
   (for [[j join]   (map-indexed vector (:joins stage))
         [i source] (map-indexed vector (:stages join))
-        clause     (sort (keys (lib.stage.util/stage-clauses source)))]
+        clause     (sort (lib.stage.util/stage-clause-keys source))]
     {:path   (conj path :joins j :stages i clause)
      :reason :join-source}))
 
 (defn hidden-clauses
-  "Locations of known hidden operations in an authored MBQL query. Paths refer to the input query.
-  A saved source is a separate notebook and can be checked independently."
+  "Return a vector of diagnostics for operations the notebook hides.
+  Each diagnostic has a `:path` into the supplied query and a `:reason` keyword identifying the restriction.
+  Saved questions have their own notebooks and are checked separately."
   [{:keys [stages]}]
   (into []
         (mapcat (fn [[i stage]]
                   (let [path [:stages i]]
                     (concat
-                     (for [clause (sort (keys (lib.stage.util/stage-clauses stage)))
+                     (for [clause (sort (lib.stage.util/stage-clause-keys stage))
                            :let [reason (step-restriction stages i clause)]
                            :when reason]
                        {:path (conj path clause), :reason reason})
