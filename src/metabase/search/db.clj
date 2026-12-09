@@ -592,10 +592,12 @@
 
 (defn postgres-idle-transaction-timeout-ms
   "Read the PostgreSQL idle transaction timeout on `conn`. Zero means unlimited."
-  [conn]
-  (:timeout_ms (t2/query-one conn {:select [[[:cast :setting :bigint] :timeout_ms]]
-                                   :from   [:pg_catalog.pg_settings]
-                                   :where  [:= :name "idle_in_transaction_session_timeout"]})))
+  [^Connection conn]
+  (with-open [statement (.createStatement conn)
+              result    (.executeQuery statement "SELECT setting::bigint FROM pg_catalog.pg_settings
+                                                  WHERE name = 'idle_in_transaction_session_timeout'")]
+    (.next result)
+    (.getLong result 1)))
 
 (defn set-local-postgres-idle-transaction-timeout!
   "Set the PostgreSQL idle transaction timeout in the current transaction on `conn`."
