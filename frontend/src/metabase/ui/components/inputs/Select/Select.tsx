@@ -50,7 +50,11 @@ function SelectWrapper<Value extends string | null>(
   const inputRef = useRef<HTMLInputElement>(null);
   const combinedRef = useMemo(() => mergeRefs(ref, inputRef), [ref]);
   const filterWithoutEmptyGroups = useMemo(
-    () => dropEmptyGroups(filter ?? defaultOptionsFilter),
+    () =>
+      dropEmptyGroups(
+        // defaultOptionsFilter is typed for Primitive values but returns the string options it is given
+        filter ?? (defaultOptionsFilter as OptionsFilter),
+      ),
     [filter],
   );
   const handleDropdownOpen = useCallback(() => {

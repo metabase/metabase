@@ -5,14 +5,15 @@ import {
   type ComboboxLikeProps,
   type ComboboxLikeRenderOptionInput,
   OptionsDropdown,
+  type OptionsFilter,
   Pill,
   PillsInput,
+  type Primitive,
   Text,
   Tooltip,
   type __InputWrapperProps,
   extractStyleProps,
   getParsedComboboxData,
-  isOptionsGroup,
 } from "@mantine/core";
 import cx from "classnames";
 import type { ReactNode } from "react";
@@ -98,14 +99,14 @@ export function MultiAutocomplete({
   ...otherProps
 }: MultiAutocompleteProps) {
   const sortedData = useMemo(() => {
-    const parsedData = getParsedComboboxData(data);
+    const parsedData = getParsedComboboxData<string>(data);
     if (!sortComparator) {
       return parsedData;
     }
 
     return parsedData
       .map((item) => {
-        if (isOptionsGroup(item)) {
+        if ("group" in item) {
           return {
             ...item,
             items: [...item.items].sort((a, b) =>
@@ -116,9 +117,11 @@ export function MultiAutocomplete({
         return item;
       })
       .sort((a, b) => {
-        const aValue = isOptionsGroup(a) ? a.group : a.value;
-        const bValue = isOptionsGroup(b) ? b.group : b.value;
-        return sortComparator(aValue, bValue);
+        const aValue = "group" in a ? a.group : a.value;
+        const bValue = "group" in b ? b.group : b.value;
+        return typeof aValue === "string" && typeof bValue === "string"
+          ? sortComparator(aValue, bValue)
+          : 0;
       });
   }, [data, sortComparator]);
 
@@ -228,7 +231,8 @@ export function MultiAutocomplete({
           value={value}
           data={filteredOptions}
           search={searchValue}
-          filter={filter}
+          // OptionsDropdown takes Primitive values; ours are strings, as in Mantine's own MultiSelect
+          filter={filter as OptionsFilter<Primitive> | undefined}
           limit={limit}
           maxDropdownHeight={maxDropdownHeight}
           nothingFoundMessage={nothingFoundMessage}
