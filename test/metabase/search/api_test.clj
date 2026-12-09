@@ -2330,6 +2330,16 @@
       (is (not-any? (comp #{:metabase-api/unhandled-errors :metabase-search/index-error} first) @events)
           "expected contention is not counted as an initialization or unhandled API error"))))
 
+(deftest reset-open-api-declares-the-busy-response-test
+  (let [responses (get-in (open-api/open-api-spec search.api/routes "/api/search")
+                          [:paths "/api/search/re-init" :post :responses])]
+    (is (contains? responses "2XX"))
+    (is (= {:type       :object
+            :required   ["error-code" "message"]
+            :properties {"error-code" {:type :string, :const "search-index-busy"}
+                         "message"    {:type :string}}}
+           (get-in responses ["409" :content "application/json" :schema])))))
+
 (deftest ^:synchronized force-reindex-test
   (when (search/supports-index?)
     (search.tu/with-temp-index-table
