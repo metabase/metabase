@@ -3,7 +3,8 @@
    [clojure.test :refer :all]
    [metabase-enterprise.dependencies.test-util :as deps.test]
    [metabase-enterprise.http-actions.test-util :as http-actions.tu
-    :refer [crm-service-eid request-discount saved! thrown with-crm-service]]
+    :refer [call! crm-service-eid graphql-action request-discount saved! thrown with-crm-service]]
+   [metabase-enterprise.http-request.builtin-services :as builtin-services]
    [metabase-enterprise.http-request.core :as http-request]
    [metabase-enterprise.http-request.models :as http-request.models]
    [metabase.actions.core :as actions]
@@ -110,11 +111,66 @@
                                                                [:http_action :request :body :content :requested_by :note]
                                                                (str "token " secret))}]
         (testing k
-          (is (= {k message} (select-keys (import-errors! action) [k]))))))))
+          (is (= {k message} (select-keys (import-errors! action) [k])))))
+      (testing "nor in a GraphQL body's variables"
+        (is (=? {:http_action.request.body message}
+                (import-errors! (assoc-in (graphql-action nil) [:http_action :request :body :variables :team] secret))))))))
 
 (deftest import-of-unknown-service-test
   (testing "an import stores an action whose service isn't there, which its service brings later"
     (is (=? {:id pos-int?} (saved! (assoc-in (request-discount) [:http_action :service] "missingservice0000001"))))))
+
+(deftest failure-condition-test-run-only-test
+  (testing "a matched condition is named in the admin test's error, and not in the app's"
+    (http-actions.tu/do-with-http-action!
+     (assoc-in (request-discount) [:http_action :response]
+               {:error_message "error" :failure_when [{:path "ok" :equals false}]})
+     (constantly (http-actions.tu/json-response 200 {:ok false :error "not_in_channel"}))
+     (fn [action _requests]
+       (let [params {:deal_id 5 :discount_pct 10}]
+         (is (= {:message "not_in_channel" :error-code "upstream-rejected" :upstream-status 200}
+                (:body (call! :rasta 400 action params))))
+         (is (=? {:response {:status 200}
+                  :error    {:message           "not_in_channel"
+                             :error-code        "upstream-rejected"
+                             :failure-condition {:index 0 :path "ok"}}}
+                 (mt/user-http-request :crowberto :post 200 "ee/http-action/test"
+                                       {:action_id (:id action) :parameters params}))))))))
+
+(deftest slack-failure-test
+  (testing "an action of the built-in Slack service fails on Slack's 200 {ok: false}, with Slack's error as its message"
+    (let [slack (first (filter #(= "slack" (:builtin %)) (builtin-services/all)))]
+      (http-actions.tu/do-with-http-setup!
+       (constantly (http-actions.tu/json-response 200 {:ok false :error "channel_not_found"}))
+       {}
+       (fn [base-url _requests]
+         (mt/with-temp [:model/HttpService {eid :entity_id} (-> slack
+                                                                (dissoc :builtin :entity_id)
+                                                                (assoc :name (mt/random-name)))
+                        :model/HttpRequestEnv _ {:service_entity_id eid :name "slack_api_url" :value base-url}
+                        :model/HttpRequestSecret _ {:service_entity_id eid
+                                                    :name              "slack_bot_token"
+                                                    :value             "xoxb-1"
+                                                    :allowed_hosts     [base-url]}]
+           (mt/with-model-cleanup [:model/Action]
+             (let [action (saved!
+                           {:name        (str "a" (mt/random-name))
+                            :type        "http_action"
+                            :http_action {:service eid
+                                          :request {:method "POST"
+                                                    :path   "/chat.postMessage"
+                                                    :body   {:type "json" :content {:channel "C1" :text "hi"}}}}})]
+               (is (= {:message "channel_not_found" :error-code "upstream-rejected" :upstream-status 200}
+                      (:body (call! :rasta 400 action {}))))))))))))
+
+(deftest graphql-defaults-test
+  (testing "an answer with data and errors fails by default"
+    (http-actions.tu/do-with-http-action!
+     (graphql-action {:result {:a {:path "data.a" :type "integer"}}})
+     (constantly (http-actions.tu/json-response 200 {:data {:a 1} :errors [{:message "x"}]}))
+     (fn [action _requests]
+       (is (= {:message "x" :error-code "upstream-rejected" :upstream-status 200}
+              (:body (call! :rasta 400 action {:team "ENG" :first 5}))))))))
 
 (def ^:private placement-message
   "The 400 message of an HTTP action outside a data app's collection."

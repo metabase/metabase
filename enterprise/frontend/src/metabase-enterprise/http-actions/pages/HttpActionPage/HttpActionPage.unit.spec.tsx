@@ -50,6 +50,28 @@ const REQUEST_DISCOUNT = createMockHttpAction({
   },
 });
 
+const TEAM_QUERY = "query Team($id: String!) {\n  team(id: $id) { name }\n}";
+
+const TEAM_NAME = createMockHttpAction({
+  id: REQUEST_DISCOUNT.id,
+  name: "teamName",
+  http_action: {
+    service: MOCK_HTTP_SERVICE_ENTITY_ID,
+    request: {
+      method: "POST",
+      path: "/graphql",
+      body: {
+        type: "graphql",
+        query: TEAM_QUERY,
+        variables: { id: "{{params.team_id}}" },
+      },
+    },
+    response: {
+      result: { name: { path: "data.team.name", type: "string" } },
+    },
+  },
+});
+
 type SetupOpts = Partial<SetupHttpActionPageOpts> & {
   action?: HttpAction;
 };
@@ -116,30 +138,44 @@ describe("HttpActionPage", () => {
   });
 
   describe("definition", () => {
-    it("shows the saved definition as values, and a JSON body in a read-only code editor", async () => {
-      setup();
+    it("shows the saved definition as values, and a GraphQL body in read-only code editors", async () => {
+      const action = createMockHttpAction({
+        ...TEAM_NAME,
+        http_action: {
+          ...TEAM_NAME.http_action,
+          response: { failure_when: [{ path: "ok", equals: false }] },
+        },
+      });
+      setup({ action });
 
       const request = await screen.findByRole("region", { name: "Request" });
       expect(within(request).getByText("POST")).toBeInTheDocument();
+      expect(within(request).getByText("/graphql")).toBeInTheDocument();
       expect(
-        within(request).getByText("/deals/{{params.deal_id}}"),
+        within(getRegion("Body")).getByText("GraphQL"),
       ).toBeInTheDocument();
-      expect(within(getRegion("Body")).getByText("JSON")).toBeInTheDocument();
-      const jsonBody = await screen.findByLabelText("JSON body");
-      expect(jsonBody).toHaveTextContent('"source": "metabase"');
-      expect(screen.getAllByRole("textbox")).toEqual([jsonBody]);
-      expect(jsonBody).toBeDisabled();
+      const query = await screen.findByLabelText("GraphQL query");
+      const variables = screen.getByLabelText("GraphQL variables");
+      expect(query).toHaveTextContent("query Team($id: String!) {");
+      expect(variables).toHaveTextContent('"id": "{{params.team_id}}"');
+      expect(screen.getAllByRole("textbox")).toEqual([query, variables]);
+      [query, variables].forEach((editor) => expect(editor).toBeDisabled());
       expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
 
       await userEvent.click(screen.getByRole("tab", { name: "Parameters" }));
-      const dealId = await screen.findByRole("region", { name: "Deal Id" });
-      expect(within(dealId).getByText("Required")).toBeInTheDocument();
+      const teamId = await screen.findByRole("region", { name: "Team Id" });
+      expect(within(teamId).getByText("Required")).toBeInTheDocument();
       expectNoInputs();
 
       await userEvent.click(screen.getByRole("tab", { name: "Response" }));
+      const failureWhen = await screen.findByRole("region", {
+        name: "Failure when",
+      });
+      expect(within(failureWhen).getByText("ok equals false")).toBeVisible();
       expect(
-        await screen.findByRole("region", { name: "Result" }),
-      ).toBeInTheDocument();
+        within(failureWhen).queryByText("Default"),
+      ).not.toBeInTheDocument();
+      expect(within(failureWhen).queryAllByRole("button")).toHaveLength(0);
       expectNoInputs();
     });
 
@@ -456,6 +492,50 @@ describe("HttpActionPage", () => {
       expect(within(result).getByText("Enum: open")).toBeInTheDocument();
       expect(within(result).getByText("From the service")).toBeInTheDocument();
     });
+
+    it("shows the service's failure conditions while the action has none of its own", async () => {
+      setup({
+        initialRoute: "/data-studio/apps/deal-desk/actions/1/response",
+        services: [
+          createMockHttpService({
+            ...CRM_SERVICE,
+            response: { failure_when: [{ path: "ok", equals: false }] },
+          }),
+        ],
+      });
+
+      const failureWhen = await screen.findByRole("region", {
+        name: "Failure when",
+      });
+      expect(
+        within(failureWhen).getByText("ok equals false"),
+      ).toBeInTheDocument();
+      expect(
+        within(failureWhen).getByText("From the service"),
+      ).toBeInTheDocument();
+    });
+
+    it("shows the GraphQL defaults while the action sets none of its own", async () => {
+      setup({
+        action: TEAM_NAME,
+        initialRoute: "/data-studio/apps/deal-desk/actions/1/response",
+        services: [createMockHttpService({ ...CRM_SERVICE, response: {} })],
+      });
+
+      const failureWhen = await screen.findByRole("region", {
+        name: "Failure when",
+      });
+      expect(
+        within(failureWhen).getByText("errors has a value"),
+      ).toBeInTheDocument();
+      expect(within(failureWhen).getByText("Default")).toBeInTheDocument();
+      expect(within(failureWhen).queryAllByRole("button")).toHaveLength(0);
+      const errorMessage = getRegion("Error message");
+      expect(
+        within(errorMessage).getByText("errors[0].message"),
+      ).toBeInTheDocument();
+      expect(within(errorMessage).getByText("Default")).toBeInTheDocument();
+    });
   });
 
   describe("test", () => {
@@ -470,6 +550,33 @@ describe("HttpActionPage", () => {
           { action_id: REQUEST_DISCOUNT.id, parameters: { deal_id: 5 } },
         ]),
       );
+    });
+
+    it("names a failure condition the action takes from its service", async () => {
+      setupTestActionEndpoint(
+        createMockActionTestResult({
+          error: {
+            message: "The request failed.",
+            "error-code": "failure-condition",
+            "failure-condition": { index: 0, path: "ok" },
+          },
+        }),
+      );
+      setup({
+        services: [
+          {
+            ...CRM_SERVICE,
+            response: { failure_when: [{ path: "ok", equals: false }] },
+          },
+        ],
+        initialRoute: "/data-studio/apps/deal-desk/actions/1/test",
+      });
+
+      await sendTest();
+
+      expect(
+        await screen.findByText("Failed: condition 1, ok equals false"),
+      ).toBeInTheDocument();
     });
   });
 

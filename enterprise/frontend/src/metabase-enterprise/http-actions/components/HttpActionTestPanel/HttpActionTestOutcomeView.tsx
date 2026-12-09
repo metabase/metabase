@@ -7,7 +7,11 @@ import type { ActionTestBody } from "metabase-types/api";
 import { FormSection } from "../HttpActionForm";
 
 import type { HttpActionTestOutcome } from "./types";
-import { getBodyText, getRefusedTestError } from "./utils";
+import {
+  getBodyText,
+  getFailedConditionMessage,
+  getRefusedTestError,
+} from "./utils";
 
 export function HttpActionTestOutcomeView({
   outcome,
@@ -25,6 +29,7 @@ export function HttpActionTestOutcomeView({
     );
   }
   const { request, response, result, error } = outcome.run;
+  const failedCondition = error?.["failure-condition"];
   return (
     <>
       <FormSection
@@ -61,6 +66,11 @@ export function HttpActionTestOutcomeView({
             : t`The result fields of the response.`
         }
       >
+        {failedCondition !== undefined && (
+          <WarningAlert>
+            {getFailedConditionMessage(failedCondition, outcome.failureWhen)}
+          </WarningAlert>
+        )}
         <BodyCode>{toJson(error ?? result ?? {})}</BodyCode>
       </FormSection>
     </>

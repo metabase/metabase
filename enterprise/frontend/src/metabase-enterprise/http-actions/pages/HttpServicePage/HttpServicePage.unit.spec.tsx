@@ -119,6 +119,7 @@ describe("HttpServicePage", () => {
             success_status: [200],
             error_message: "error.message",
             result: { id: "string" },
+            failure_when: [{ path: "ok", equals: false }],
           },
         }),
       ],
@@ -161,6 +162,9 @@ describe("HttpServicePage", () => {
     ).toBeInTheDocument();
     expect(within(getRegion("Result")).getByText("id")).toBeInTheDocument();
     expect(within(getRegion("Result")).getByText("String")).toBeInTheDocument();
+    expect(
+      within(getRegion("Failure when")).getByText("ok equals false"),
+    ).toBeInTheDocument();
   });
 
   it("says what it doesn't set", async () => {
@@ -202,6 +206,11 @@ describe("HttpServicePage", () => {
     expect(
       within(getRegion("Result")).getByText(
         "No result fields. The app gets an empty result.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(getRegion("Failure when")).getByText(
+        "No conditions. Only the status decides.",
       ),
     ).toBeInTheDocument();
   });

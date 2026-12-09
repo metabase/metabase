@@ -1,4 +1,7 @@
-import type { ActionTestResult } from "metabase-types/api";
+import type {
+  ActionTestResult,
+  HttpActionFailureCondition,
+} from "metabase-types/api";
 
 import type {
   HttpActionParameterFields,
@@ -17,6 +20,8 @@ export type HttpActionTestValues = Partial<Record<string, HttpParameterValue>>;
 export type HttpActionTestRunOutcome = {
   type: "run";
   run: ActionTestResult;
+  /** The action's `failure_when` conditions, defaults included, when it was sent, which the run's error indexes. */
+  failureWhen: readonly HttpActionFailureCondition[];
 };
 
 export type HttpActionTestOutcome =
