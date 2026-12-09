@@ -1,9 +1,10 @@
 import { QueryFilterBar } from "metabase/querying/filters/components/QueryFilterBar";
 import { Box } from "metabase/ui";
-import type * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
 
 import ViewTitleHeaderS from "../../ViewTitleHeader.module.css";
+
+import { useAutoRun } from "./use-auto-run";
 
 type QuestionFilterBarHeaderProps = {
   question: Question;
@@ -16,9 +17,7 @@ export const QuestionFilterBarHeader = ({
   expanded,
   updateQuestion,
 }: QuestionFilterBarHeaderProps) => {
-  const handleChange = (query: Lib.Query) => {
-    updateQuestion(question.setQuery(query), { run: true });
-  };
+  const { handleChange } = useAutoRun({ question, updateQuestion });
 
   if (!expanded) {
     return null;
