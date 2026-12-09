@@ -427,6 +427,32 @@
        (testing "a query, which looks the details up many times, reads them once"
          (is (= 1 @reads)))))))
 
+(deftest a-worktree-sees-another-nodes-first-remapping-at-once-test
+  (testing "a worktree with a workspace of its own reads its remappings past this node's cache of the Databases with
+            remappings, so a remapping that another node just wrote is used at once"
+    (do-with-committed-worktrees!
+     (fn [tree _tree-b]
+       (own-workspace! tree "ws_tree" (guest-details))
+       (table-remapping/invalidate-database-ids!)
+       (is (not (contains? (table-remapping/database-ids-with-remappings) (mt/id)))
+           "premise: this node's cache has no remapping for the Database")
+       ;; a plain HoneySQL insert skips the model hooks, as another node's insert does
+       (mdb/with-worktree-scope tree
+         (t2/query-one {:insert-into (t2/table-name :model/TableRemapping)
+                        :values      [{:database_id     (mt/id)
+                                       :from_db         ""
+                                       :from_schema     "PUBLIC"
+                                       :from_table_name "VENUES"
+                                       :to_db           ""
+                                       :to_schema       "ws_tree"
+                                       :to_table_name   "PUBLIC__VENUES"
+                                       :created_at      [:now]}]}))
+       (is (not (contains? (table-remapping/database-ids-with-remappings) (mt/id)))
+           "premise: this node's cache still misses the row")
+       (mdb/with-worktree-scope tree
+         (is (= {:db "" :schema "ws_tree" :table "PUBLIC__VENUES"}
+                (ws.remapping/get-mapping (mt/id) {:db "" :schema "PUBLIC" :table "VENUES"}))))))))
+
 (deftest workspace-writes-run-a-fixed-number-of-statements-test
   (mt/with-temp [:model/Database {db-1 :id} {}
                  :model/Database {db-2 :id} {}
