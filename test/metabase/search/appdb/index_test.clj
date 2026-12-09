@@ -1010,52 +1010,67 @@
   (jdbc/query {:datasource (mdb/data-source)}
               [(str "SELECT pg_cancel_backend(pid) FROM pg_stat_activity " waiting-drops-where)]))
 
+(defn- check-reset-drops-the-replaced-pending-table-first!
+  "Hold a transaction that wrote the pending table, as an incremental update does, while `run-reset!` replaces that
+  table. `prepare!` runs before the writer starts. Check that both finish and that the replaced table is gone for
+  other connections when population starts."
+  [prepare! run-reset!]
+  (with-temp-index-version "slot-lock-drop-test"
+    (mc/with-bindings {(search.index/indexes-handle) {:active nil, :pending nil}}
+      (search.index/reset-index!)
+      (let [pending (search.index/maybe-create-pending!)
+            entries (map (comp #'search.index/document->entry #'search.ingestion/->document)
+                         [{:model "card", :id 1, :name "slot lock probe"}])
+            wrote   (promise)
+            go      (promise)
+            _       (prepare!)
+            writer  (future
+                      ;; Like the ingestion worker: index writes inside the transaction that streams its rows.
+                      (t2/with-transaction [_]
+                        (specialization/batch-upsert! pending entries)
+                        (deliver wrote true)
+                        @go
+                        ;; A later batch finds the tracking state due a sync.
+                        (mc/swap! (search.index/indexes-handle) assoc :next-sync-at nil)
+                        (search.index/active-table)))]
+        (is (true? (deref wrote 10000 :timeout)))
+        (let [at-population (promise)
+              documents     (mt/original-fn #'search.ingestion/searchable-documents)
+              reset         (future
+                              (mt/with-dynamic-fn-redefs [search.ingestion/searchable-documents
+                                                          (fn []
+                                                            (deliver at-population (table-visible? pending))
+                                                            (documents))]
+                                (run-reset!)))]
+          (try
+            ;; let the reset go as far as it can: it finishes, or its drop waits on the writer
+            (is (u/poll {:thunk       #(or (realized? reset) (drop-waiting-on-lock?))
+                         :done?       identity
+                         :timeout-ms  10000
+                         :interval-ms 100})
+                "the reset finished or reached the writer")
+            (deliver go true)
+            (is (not= ::timeout (deref reset 30000 ::timeout)) "the reset finished")
+            (is (not= ::timeout (deref writer 10000 ::timeout)) "the incremental update finished")
+            (is (false? (deref at-population 0 ::timeout))
+                "the replaced pending table is already gone for other connections when population starts")
+            (finally
+              (deliver go true)
+              (when-not (and (realized? reset) (realized? writer))
+                (cancel-waiting-drops!)
+                (deref reset 10000 nil)
+                (deref writer 10000 nil)))))))))
+
 (deftest ^:synchronized reset-does-not-drop-a-table-under-the-slot-lock-test
   (when (= :postgres (mdb/db-type))
     (testing "A reset while an incremental update holds a transaction that wrote the pending table: both finish"
-      (with-temp-index-version "slot-lock-drop-test"
-        (mc/with-bindings {(search.index/indexes-handle) {:active nil, :pending nil}}
-          (search.index/reset-index!)
-          (let [pending (search.index/maybe-create-pending!)
-                entries (map (comp #'search.index/document->entry #'search.ingestion/->document)
-                             [{:model "card", :id 1, :name "slot lock probe"}])
-                wrote   (promise)
-                go      (promise)
-                writer  (future
-                          ;; Like the ingestion worker: index writes inside the transaction that streams its rows.
-                          (t2/with-transaction [_]
-                            (specialization/batch-upsert! pending entries)
-                            (deliver wrote true)
-                            @go
-                            ;; A later batch finds the tracking state due a sync.
-                            (mc/swap! (search.index/indexes-handle) assoc :next-sync-at nil)
-                            (search.index/active-table)))]
-            (is (true? (deref wrote 10000 :timeout)))
-            (let [at-population (promise)
-                  documents     (mt/original-fn #'search.ingestion/searchable-documents)
-                  reset         (future
-                                  (mt/with-dynamic-fn-redefs [search.ingestion/searchable-documents
-                                                              (fn []
-                                                                (deliver at-population (table-visible? pending))
-                                                                (documents))]
-                                    ;; Under the reindex lock, as the init job runs it.
-                                    (#'search.task/do-with-index-lock
-                                     #(search.engine/init! :search.engine/appdb {:force-reset? true}))))]
-              (try
-                ;; let the reset go as far as it can: it finishes, or its drop waits on the writer
-                (is (u/poll {:thunk       #(or (realized? reset) (drop-waiting-on-lock?))
-                             :done?       identity
-                             :timeout-ms  10000
-                             :interval-ms 100})
-                    "the reset finished or reached the writer")
-                (deliver go true)
-                (is (not= ::timeout (deref reset 30000 ::timeout)) "the reset finished")
-                (is (not= ::timeout (deref writer 10000 ::timeout)) "the incremental update finished")
-                (is (false? (deref at-population 0 ::timeout))
-                    "the replaced pending table is already gone for other connections when population starts")
-                (finally
-                  (deliver go true)
-                  (when-not (and (realized? reset) (realized? writer))
-                    (cancel-waiting-drops!)
-                    (deref reset 10000 nil)
-                    (deref writer 10000 nil)))))))))))
+      (check-reset-drops-the-replaced-pending-table-first!
+       (constantly nil)
+       ;; Under the reindex lock, as the init job runs it.
+       #(#'search.task/do-with-index-lock
+         (fn [] (search.engine/init! :search.engine/appdb {:force-reset? true})))))
+    (testing "A reindex that finds no usable active table resets the index, and drops the pending table it replaced"
+      (check-reset-drops-the-replaced-pending-table-first!
+       ;; The tracked active table is gone, so the reindex's readiness check resets the index.
+       #(mc/swap! (search.index/indexes-handle) assoc :active :search_index__missing)
+       #(search.engine/reindex! :search.engine/appdb {})))))

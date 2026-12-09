@@ -177,8 +177,10 @@
 (defmethod search.engine/reindex! :search.engine/appdb
   [_ {:keys [in-place?]}]
   (try
-    (search.index/delete-obsolete-tables!)
     (search.index/ensure-ready!)
+    ;; A reset in the readiness check orphans the pending table it replaced. Drop it before populating, so a node
+    ;; still writing to it finds it gone.
+    (search.index/delete-obsolete-tables!)
     (if in-place?
       (when-let [table (search.index/active-table)]
         ;; keep the current table, just delete its contents
