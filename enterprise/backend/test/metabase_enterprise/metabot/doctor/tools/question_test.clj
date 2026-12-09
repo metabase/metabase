@@ -57,6 +57,23 @@
         (testing "when the newest successful run started"
           (is (some #(re-find #"^Newest successful run started: \d{4}-" %) lines)))))))
 
+(deftest question-status-routed-run-test
+  (testing "a run on a destination database of database routing names that database"
+    (mt/with-temp [:model/Database       {dest-id :id} {:engine :h2 :details {:db "mem:doctor-destination"}}
+                   :model/Card           {card-id :id} {:name "Routed" :dataset_query (venues-query)}
+                   :model/QueryExecution _ (assoc (run card-id (t/offset-date-time) "relation does not exist")
+                                                  :database_id dest-id)
+                   :model/QueryExecution _ (assoc (run card-id (t/minus (t/offset-date-time) (t/hours 1)) nil)
+                                                  :database_id (mt/id))]
+      (let [out (run-tool card-id)]
+        (is (str/includes? out (str ", on database id " dest-id ": failed: relation does not exist")))
+        (is (re-find #"(?m)^- [^\n]*, context question: succeeded$" out))
+        (is (str/includes? out "ran on a destination database of database routing")))))
+  (testing "with no routed run, there is no note about routing"
+    (mt/with-temp [:model/Card           {card-id :id} {:name "Plain" :dataset_query (venues-query)}
+                   :model/QueryExecution _ (assoc (run card-id (t/offset-date-time) nil) :database_id (mt/id))]
+      (is (not (str/includes? (run-tool card-id) "database routing"))))))
+
 (deftest question-status-no-runs-test
   (mt/with-temp [:model/Card {card-id :id} {:name "Never run" :dataset_query (venues-query)}]
     (let [out (run-tool card-id)]

@@ -61,9 +61,17 @@
     (str "Newest successful sync of the database ended: "
          (doctor.common/format-time (:last_sync_ended_at summary)))))
 
-(defn- run-line [{:keys [started_at context error]}]
+(defn- other-database?
+  "Whether the run ran on a database other than `database-id`, the database of the question. With database routing, a
+  run stores the destination database that it ran on."
+  [database-id run]
+  (some-> (:database_id run) (not= database-id)))
+
+(defn- run-line [database-id {:keys [started_at context error] :as run}]
   (str "- " (doctor.common/format-time started_at)
        (when context (str ", context " (name context)))
+       (when (other-database? database-id run)
+         (str ", on database id " (:database_id run)))
        (if error
          (str ": failed: " (doctor.common/error-text error))
          ": succeeded")))
@@ -82,15 +90,19 @@
        (table-line card)
        (newest-sync-line database_id)
        (str "Newest runs of this question, newest first (up to " recent-run-count "):")]
-      (or (seq (map run-line runs)) ["- none stored"])
+      (or (seq (map (partial run-line database_id) runs)) ["- none stored"])
       [(str "Newest successful run started: "
             ;; Read the history again only when no shown run succeeded.
             (if-let [started-at (or (:started_at (first (remove :error runs)))
                                     (when (= recent-run-count (count runs))
                                       (queries/card-newest-success-started-at id)))]
               (doctor.common/format-time started-at)
-              "none stored"))
-       (str "The runs are those of this saved question, from its page, dashboards and subscriptions, for as long as the "
+              "none stored"))]
+      (when (some (partial other-database? database_id) runs)
+        [(str "A run \"on database id\" ran on a destination database of database routing. The sync above is the "
+              "sync of the question's database. Call database_status with the id of the destination database for its "
+              "connection and sync.")])
+      [(str "The runs are those of this saved question, from its page, dashboards and subscriptions, for as long as the "
             "instance keeps query history. An edited, unsaved version of the question writes no run here.")
        (str "A table stays active in Metabase until a sync does not find it. A table that was renamed or dropped "
             "after the newest sync is still active. A sync marks a table not active when the table was renamed or "
