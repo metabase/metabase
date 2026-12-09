@@ -34,8 +34,8 @@ export function checkSupportedFunctions({
       !hasRequiredFeature(database, clause.requiresFeature)
     ) {
       throw new UnsupportedFunctionError(
-        t`Unsupported function ${clause.displayName}`,
-        position(node),
+        t`This database doesn't support \`${clause.displayName}()\`. Try a different function.`,
+        { ...position(node), kind: "unsupported" },
       );
     }
   });

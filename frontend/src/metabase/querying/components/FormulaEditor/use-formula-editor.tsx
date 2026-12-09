@@ -127,7 +127,6 @@ export function useFormulaEditor(props: FormulaEditorProps) {
         query={query}
         stageIndex={stageIndex}
         database={database}
-        expressionMode={expressionMode}
         {...tooltipProps}
       />
     ),

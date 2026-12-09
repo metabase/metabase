@@ -27,6 +27,7 @@ export const CodeMirror = forwardRef(function CodeMirrorInner(
     autoFocus,
     autoCorrect,
     tabIndex,
+    matchBrackets,
     indentWithTab,
     tabMovesFocus,
     extensions,
@@ -39,6 +40,7 @@ export const CodeMirror = forwardRef(function CodeMirrorInner(
     autoFocus,
     autoCorrect,
     tabIndex,
+    matchBrackets,
     tabMovesFocus,
   });
 

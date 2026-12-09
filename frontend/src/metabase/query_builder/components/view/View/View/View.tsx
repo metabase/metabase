@@ -21,6 +21,7 @@ import CS from "metabase/css/core/index.css";
 import QueryBuilderS from "metabase/css/query_builder.module.css";
 import { HasResultsAlertPrompt } from "metabase/notifications/HasResultsAlertPrompt";
 import { hasPrimarySource } from "metabase/querying/common/utils";
+import { ExpressionSidebarProvider } from "metabase/querying/components/expressions/ExpressionSidebar";
 import { MetricEditor } from "metabase/querying/metrics/components/MetricEditor";
 import { connect, useDispatch } from "metabase/redux";
 import { updateQuestionCard } from "metabase/redux/cards";
@@ -43,6 +44,7 @@ import { SavedQuestionIntroModal } from "../../../SavedQuestionIntroModal";
 import { FormulaBarSlotProvider } from "../../FormulaBar";
 import { ResizableSummaryPanel } from "../../ResizableSummaryPanel";
 import { ViewSidebar } from "../../ViewSidebar";
+import { ExpressionSidebarSlot } from "../ExpressionSidebarSlot";
 import { NotebookContainer } from "../NotebookContainer";
 import { ViewHeaderContainer } from "../ViewHeaderContainer";
 import { ViewLeftSidebarContainer } from "../ViewLeftSidebarContainer";
@@ -323,6 +325,9 @@ const ViewInner = forwardRef<HTMLDivElement, ViewInnerProps>(
                 <ViewRightSidebarContainer {...props} />
               </ViewSidebar>
             )}
+            {/* The docs of the expression editors in the popovers of the
+                chart screen. The notebook has its own slot. */}
+            {!isNative && !isNotebookContainerOpen && <ExpressionSidebarSlot />}
           </Flex>
         </Flex>
 
@@ -356,7 +361,11 @@ const ViewInner = forwardRef<HTMLDivElement, ViewInnerProps>(
         />
       </div>
     );
-    return <FormulaBarSlotProvider>{content}</FormulaBarSlotProvider>;
+    return (
+      <FormulaBarSlotProvider>
+        <ExpressionSidebarProvider>{content}</ExpressionSidebarProvider>
+      </FormulaBarSlotProvider>
+    );
   },
 );
 
