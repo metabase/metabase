@@ -204,6 +204,21 @@
    deadline-ns
    ::acquisition-timeout))
 
+(defn- tighter-timeout-ms [configured limit]
+  (when (or (zero? configured) (< limit configured))
+    limit))
+
+(defn- limit-postgres-lease-transaction!
+  [conn claim]
+  (let [{:keys [idle-ms lock-ms]} (search.db/postgres-fence-timeouts-ms conn)
+        duration-ms              (lease-duration-millis claim)
+        idle-limit-ms            (min 60000 (max 1 duration-ms))
+        ;; Leave time to renew again after a lock timeout rolls back the transaction.
+        lock-limit-ms            (min 60000 (max 1 (quot duration-ms 4)))]
+    (search.db/set-local-postgres-fence-timeouts!
+     conn {:idle-ms (tighter-timeout-ms idle-ms idle-limit-ms)
+           :lock-ms (tighter-timeout-ms lock-ms lock-limit-ms)})))
+
 (defn- renew-under-lock! [conn {:keys [owner] :as claim}]
   (let [coordinate (where-coordinate claim)]
     ;; MySQL and H2 sample time at statement start. Read a new timestamp after any wait for the owner row.
@@ -217,7 +232,12 @@
    (do-with-lifecycle-connection (fn [conn] (renew! conn claim))))
   ([^Connection conn claim]
    (if (.getAutoCommit conn)
-     (mdb/do-with-independent-connection-transaction conn #(renew-under-lock! % claim))
+     (mdb/do-with-independent-connection-transaction
+      conn
+      (fn [conn]
+        (when (= :postgres (mdb/db-type))
+          (limit-postgres-lease-transaction! conn claim))
+        (renew-under-lock! conn claim)))
      (renew-under-lock! conn claim))))
 
 (defn release!
@@ -352,21 +372,6 @@
           (throw (lost-ex claim))))))
   true)
 
-(defn- tighter-timeout-ms [configured limit]
-  (when (or (zero? configured) (< limit configured))
-    limit))
-
-(defn- limit-postgres-fence!
-  [conn claim]
-  (let [{:keys [idle-ms lock-ms]} (search.db/postgres-fence-timeouts-ms conn)
-        duration-ms              (lease-duration-millis claim)
-        idle-limit-ms            (min 60000 (max 1 duration-ms))
-        ;; Leave time for the heartbeat to renew after a lock timeout rolls back the fence's renewal.
-        lock-limit-ms            (min 60000 (max 1 (quot duration-ms 4)))]
-    (search.db/set-local-postgres-fence-timeouts!
-     conn {:idle-ms (tighter-timeout-ms idle-ms idle-limit-ms)
-           :lock-ms (tighter-timeout-ms lock-ms lock-limit-ms)})))
-
 (defn do-in-fenced-transaction!
   "Run `thunk` in a short transaction on the explicit mutation `conn`, fencing lease ownership first.
 
@@ -382,7 +387,7 @@
      ;; The server can release the lease row if the client goes idle or a statement waits for a lock.
      (when (and (leased?) (= :postgres (mdb/db-type)))
        (throw-if-lost!)
-       (limit-postgres-fence! conn (:claim *lease-context*)))
+       (limit-postgres-lease-transaction! conn (:claim *lease-context*)))
      (assert-current-in-transaction! conn)
      (thunk conn))))
 
