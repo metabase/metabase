@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useRef } from "react";
 
 import { observeLinkForPrefetch } from "./prefetch";
 
@@ -8,19 +8,20 @@ import { observeLinkForPrefetch } from "./prefetch";
  * Returns a ref callback. Pass `null` for a link with no target, or one that
  * should not be watched.
  *
- * The element is held in state rather than a ref so the effect runs when the
- * node mounts, which a ref alone would not trigger.
+ * react-router's `Link` passes a new ref on every render, so this runs on each
+ * one and must not set state, or every link render would schedule another.
  */
 export function usePrefetchOnVisible(path: string | null) {
-  const [element, setElement] = useState<HTMLElement | null>(null);
+  const stopObservingRef = useRef<(() => void) | null>(null);
 
-  useEffect(() => {
-    if (element == null || path == null) {
-      return;
-    }
-
-    return observeLinkForPrefetch(element, path);
-  }, [element, path]);
-
-  return setElement;
+  return useCallback(
+    (element: HTMLElement | null) => {
+      stopObservingRef.current?.();
+      stopObservingRef.current =
+        element != null && path != null
+          ? observeLinkForPrefetch(element, path)
+          : null;
+    },
+    [path],
+  );
 }
