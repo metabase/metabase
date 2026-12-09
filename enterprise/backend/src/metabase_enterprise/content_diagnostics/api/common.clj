@@ -13,7 +13,6 @@
    [metabase-enterprise.content-diagnostics.common :as common]
    [metabase-enterprise.content-diagnostics.db :as cd.db]
    [metabase.api.common :as api]
-   [metabase.collections.db :as collections.db]
    [metabase.collections.models.collection :as collection]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
@@ -118,7 +117,7 @@
     :from   [(t2/table-name :model/Collection)]
     :where  [:or
              [:not= :personal_owner_id nil]
-             [:in (collections.db/first-location-segment-expr :location) (personal-root-prefixes)]]}])
+             [:in (collection/first-location-segment-expr :location) (personal-root-prefixes)]]}])
 
 (defn name-search-clause
   "Case-insensitive substring match on the denormalized `entity_name`. Nil for a blank/absent query.

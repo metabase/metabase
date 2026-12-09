@@ -2,7 +2,6 @@
   (:require
    [clojure.set :as set]
    [honey.sql.helpers :as sql.helpers]
-   [metabase.collections.db :as collections.db]
    [metabase.collections.models.collection :as collection]
    [metabase.premium-features.core :as premium-features]
    [metabase.query-processor.parameters.dates :as qp.parameters.dates]
@@ -140,7 +139,7 @@
                         collection-id-col)]
       [:or (with-filter "only-mine") (with-filter "exclude")])
 
-    (let [root-path (collections.db/first-location-segment-expr :collection.location)
+    (let [root-path (collection/first-location-segment-expr :collection.location)
           personal-root-paths ^:allow-subquery
           {:select [[[:concat [:literal "/"] :pc.id [:literal "/"]]]]
            :from   [[(t2/table-name :model/Collection) :pc]]

@@ -203,7 +203,8 @@
               :no-collection    {:location nil, :personal_owner_id nil, :collection_id nil}
               :prefix-lookalike {:location          (str "/" own-root "0000000000/")
                                  :personal_owner_id nil
-                                 :collection_id     800007}}
+                                 :collection_id     800007}
+              :public-under-lookalike {:location (str "/800004/" own-root "/"), :personal_owner_id nil, :collection_id 800008}}
         own #{:own-root :own-child :own-grandchild}
         personal (into own [:other-root :other-child])
         public (apply disj (set (keys rows)) personal)
