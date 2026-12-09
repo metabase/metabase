@@ -26,6 +26,8 @@ export const popoverOverrides: Record<"Popover", MantineThemeComponent> = {
       hideDetached: false,
       middlewares: DEFAULT_POPOVER_MIDDLEWARES,
       transitionProps: { duration: 0 },
+      // v9 hides closed keepMounted dropdowns in a React <Activity>, which unmounts their effects; keep v8's display: none
+      keepMountedMode: "display-none",
     },
     classNames: {
       dropdown: PopoverStyles.dropdown,
