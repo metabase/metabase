@@ -538,16 +538,29 @@
        (driver/native-query-deps ::mock-deps-driver nil nil))))
 
 (deftest ^:parallel table-statistics-default-test
-  (testing "a driver with no statistics of its own knows nothing, so sync takes everything from the sample"
+  (testing "a driver with no statistics of its own knows nothing, and does not support the feature"
     (is (= {} (driver/table-statistics :h2 nil {:id 1 :name "t"} [{:id 2 :name "f"}] {:max-cost :metadata})))
     (is (false? (driver/database-supports? :h2 :table-statistics nil)))))
+
+(deftest ^:parallel table-statistics-fingerprint-schema-test
+  (testing "a fingerprint of the distinct count and the nil fraction only"
+    (is (mr/validate ::driver/table-statistics.result
+                     {:fields {12 {:fingerprint {} :origin {:source :catalog :kind :exact}}}}))
+    (doseq [fingerprint [{:global {:distinct-count 51} :type {:type/Number {:min 1.0}}}
+                         {:type {:type/Text {:average-length 3.0}}}
+                         {:global {:distinct-count 51 :min 1}}]]
+      (is (not (mr/validate ::driver/table-statistics.result
+                            {:fields {12 {:fingerprint fingerprint :origin {:source :catalog :kind :exact}}}}))
+          (pr-str fingerprint)))))
 
 (deftest ^:parallel table-statistics-schemas-test
   (testing "the options: the cost the caller accepts, the parts it wants, and the most values of a list"
     (is (mr/validate ::driver/table-statistics.options {:max-cost :metadata}))
-    (is (mr/validate ::driver/table-statistics.options {:max-cost :scan :want #{:values :fingerprint} :values-limit 1000}))
+    (is (mr/validate ::driver/table-statistics.options
+                     {:max-cost :scan :want #{:values :fingerprint} :values-limit 1000}))
     (is (not (mr/validate ::driver/table-statistics.options {:max-cost :all})))
-    (is (not (mr/validate ::driver/table-statistics.options {}))))
+    (is (not (mr/validate ::driver/table-statistics.options {})))
+    (is (not (mr/validate ::driver/table-statistics.options {:max-cost :metadata :values-limit 0}))))
   (testing "the answer: what the driver knows, each part with its origin"
     (is (mr/validate ::driver/table-statistics.result {}))
     (is (mr/validate ::driver/table-statistics.result
@@ -563,11 +576,36 @@
                             {:fields {12 {:fingerprint {:global {:distinct-count "51"}}
                                           :origin      {:source :catalog :kind :exact}}}}))))
     (testing "values only when the driver says whether they are complete"
-      (is (not (mr/validate ::driver/table-statistics.result {:fields {12 {:values {:values ["AK"]}
-                                                                           :origin {:source :catalog :kind :exact}}}}))))
+      (is (not (mr/validate ::driver/table-statistics.result
+                            {:fields {12 {:values {:values ["AK"]}
+                                          :origin {:source :catalog :kind :exact}}}}))))
+    (testing "by Field id"
+      (is (not (mr/validate ::driver/table-statistics.result
+                            {:fields {0 {:fingerprint {:global {:distinct-count 51}}
+                                         :origin      {:source :catalog :kind :exact}}}}))))
+    (testing "a time with seconds, as the stored origin of a fingerprint takes it"
+      (doseq [collected-at ["2026-11-23T02:10Z" "2026-13-01T00:00:00Z"]]
+        (is (not (mr/validate ::driver/table-statistics.result
+                              {:fields {12 {:fingerprint {:global {:distinct-count 51}}
+                                            :origin      {:source :catalog :kind :exact :collected-at collected-at}}}})))))
     (testing "each field answer has an origin, and a row count has one too and is not negative"
       (is (not (mr/validate ::driver/table-statistics.result
                             {:fields {12 {:fingerprint {:global {:distinct-count 51}}}}})))
       (is (not (mr/validate ::driver/table-statistics.result {:row-count {:value 5 :kind :estimate}})))
       (is (not (mr/validate ::driver/table-statistics.result
-                            {:row-count {:value -1 :origin {:source :catalog :kind :estimate}}}))))))
+                            {:row-count {:value -1 :origin {:source :catalog :kind :estimate}}}))))
+    (testing "every map is closed: a key the schema does not name is refused"
+      (doseq [answer [{:row-count {:value 5 :origin {:source :catalog :kind :estimate}} :rows 5}
+                      {:row-count {:value 5 :origin {:source :catalog :kind :estimate} :exact? false}}
+                      {:row-count {:value 5 :origin {:source :catalog :kind :estimate :table "t"}}}
+                      {:fields {12 {:fingerprint {:global {:distinct-count 51}}
+                                    :origin      {:source :catalog :kind :exact}
+                                    :histogram   []}}}
+                      {:fields {12 {:values {:complete? true :values ["AK"] :sorted? true}
+                                    :origin {:source :catalog :kind :exact}}}}
+                      {:fields {12 {:fingerprint {:global {:distinct-count 51}}
+                                    :origin      {:source :catalog :kind :exact}
+                                    :parts       {:global.distinct-count {:source :catalog :kind :exact :n 1}}}}}]]
+        (is (not (mr/validate ::driver/table-statistics.result answer)) (pr-str answer)))))
+  (testing "the options are closed: a key the schema does not name is refused"
+    (is (not (mr/validate ::driver/table-statistics.options {:max-cost :metadata :timeout 5})))))

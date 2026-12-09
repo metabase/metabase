@@ -3,7 +3,10 @@
   (:require
    [clojure.test :refer :all]
    [medley.core :as m]
+   [metabase.app-db.core :as mdb]
+   [metabase.config.core :as config]
    [metabase.driver :as driver]
+   [metabase.driver.connection :as driver.conn]
    [metabase.driver.sql.util :as sql.u]
    [metabase.driver.util :as driver.u]
    [metabase.lib-be.metadata.jvm :as lib.metadata.jvm]
@@ -12,6 +15,7 @@
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.query-processor.test :as qp]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
    [metabase.transforms-base.util :as transforms-base.u]
@@ -116,7 +120,10 @@
                   (is (= user-id (:owner_user_id response))))
                 (testing "Response hydrates owner"
                   (is (map? (:owner response)))
-                  (is (= user-id (get-in response [:owner :id]))))))))))))
+                  (is (= user-id (get-in response [:owner :id]))))
+                (testing "Response includes can_run"
+                  (is (true? (:can_run response)))
+                  (is (not (contains? response :can_execute))))))))))))
 
 (deftest update-transform-without-schema-test
   (testing "Updating a transform to clear its schema is rejected on schemas-supporting databases"
@@ -757,7 +764,10 @@
                       :target    {:schema "public", :name "orders_2", :type "table"}}]
                     deps-resp))
             (testing "Dependencies response hydrates creator"
-              (is (every? #(map? (:creator %)) deps-resp)))))))))
+              (is (every? #(map? (:creator %)) deps-resp)))
+            (testing "Dependencies response includes can_run"
+              (is (every? #(true? (:can_run %)) deps-resp))
+              (is (not-any? #(contains? % :can_execute) deps-resp)))))))))
 
 (deftest put-transforms-test
   (mt/with-premium-features #{:advanced-permissions :transforms-basic :hosting}
@@ -788,7 +798,10 @@
                         (update-in put-resp [:source :query] lib/normalize)))
                 (testing "PUT response hydrates creator"
                   (is (map? (:creator put-resp)))
-                  (is (= user-id (get-in put-resp [:creator :id]))))))))))))
+                  (is (= user-id (get-in put-resp [:creator :id]))))
+                (testing "PUT response includes can_run"
+                  (is (true? (:can_run put-resp)))
+                  (is (not (contains? put-resp :can_execute))))))))))))
 
 (deftest change-target-table-test
   (mt/with-premium-features #{:advanced-permissions :transforms-basic :hosting}
@@ -2258,6 +2271,44 @@
               (testing "cancelling a transform with no running run is a 404"
                 (mt/user-http-request :crowberto :post 404 (format "transform/%s/cancel" id))))))))))
 
+(deftest force-cancel-transform-run-endpoint-test
+  (testing "POST /api/transform/:id/cancel?force=true"
+    (mt/with-premium-features #{:advanced-permissions :transforms-basic :hosting}
+      ;; A run that is active and that no process executes: what a process killed while it ran a transform leaves.
+      (mt/with-temp [:model/Transform    {id :id}     {:source {:type  :query
+                                                                :query (lib/query (mt/metadata-provider)
+                                                                                  (lib.metadata/table (mt/metadata-provider)
+                                                                                                      (mt/id :venues)))}}
+                     :model/TransformRun {run-id :id} {:transform_id id
+                                                       :status       :started
+                                                       :is_active    true
+                                                       :run_method   :manual
+                                                       :start_time   (parse-instant "2025-09-01T10:00:00")}]
+        (let [run    #(t2/select-one [:model/TransformRun :status :is_active :message] :id run-id)
+              cancel (fn [user status & params]
+                       (apply mt/user-http-request user :post status (format "transform/%s/cancel" id) params))]
+          (testing "a cancel is only a request, which no process acts on, so the run stays active"
+            (cancel :crowberto 204)
+            (is (true? (:is_active (run))))
+            (is (some? (transforms.core/running-run-for-transform-id id))))
+          ;; Only EE has a user who may cancel a run and is not a superuser: a data analyst reaches the transforms
+          ;; API with `advanced-permissions`, which no OSS build can have.
+          (mt/when-ee-evailable
+           (with-transform-db-perms!
+             (mt/with-data-analyst-role! (mt/user->id :lucky)
+               (testing "a user who may cancel a run may not force it unless they are a superuser"
+                 (cancel :lucky 204)
+                 (cancel :lucky 403 :force true)
+                 (is (true? (:is_active (run))))))))
+          (testing "a forced cancel finishes the run, so the transform can run again"
+            (cancel :crowberto 204 :force true)
+            (is (= {:status :canceled, :is_active nil, :message "Canceled by force"}
+                   (run)))
+            (is (nil? (transforms.core/running-run-for-transform-id id)))
+            (is (not (t2/exists? :model/TransformRunCancelation :run_id run-id))))
+          (testing "with no active run it is a 404, forced or not"
+            (cancel :crowberto 404 :force true)))))))
+
 ;;; ------------------------------------------------------------
 ;;; DELETE /api/transform/collection/:id
 ;;; ------------------------------------------------------------
@@ -2480,6 +2531,32 @@
               (is (=? {:name "Edited" :last_checkpoint_value "9" :target_table_id table-id}
                       (t2/select-one :model/Transform :id id))))))))))
 
+(deftest transform-entity-id-test
+  (mt/with-premium-features #{:advanced-permissions :transforms-basic :hosting}
+    (testing "GET and DELETE /api/transform/:id accept an entity id"
+      (mt/with-temp [:model/Transform {transform-id :id entity-id :entity_id} {:name "Entity id transform"}]
+        (testing "GET"
+          (is (=? {:id transform-id :name "Entity id transform"}
+                  (mt/user-http-request :crowberto :get 200 (str "transform/" entity-id)))))
+        (testing "an unknown entity id is a 404"
+          (is (= "Not found."
+                 (mt/user-http-request :crowberto :get 404 "transform/aaaaaaaaaaaaaaaaaaaaa"))))
+        (testing "DELETE"
+          (mt/user-http-request :crowberto :delete 204 (str "transform/" entity-id))
+          (is (not (t2/exists? :model/Transform :id transform-id))))))
+    (testing "PUT /api/transform/:id accepts an entity id"
+      ;; An update checks that the database supports the transform, so it needs a driver that does.
+      (mt/test-drivers (mt/normal-drivers-with-feature :transforms/table)
+        (mt/with-temp [:model/Transform {transform-id :id entity-id :entity_id}
+                       {:name   "Entity id transform"
+                        :source {:type  :query
+                                 :query (lib/native-query (mt/metadata-provider) "SELECT 1")}
+                        :target {:type "table"
+                                 :name (mt/random-name)}}]
+          (is (=? {:id transform-id :name "Renamed by entity id"}
+                  (mt/user-http-request :crowberto :put 200 (str "transform/" entity-id)
+                                        {:name "Renamed by entity id"}))))))))
+
 (deftest list-transforms-statement-count-test
   (mt/with-premium-features #{:advanced-permissions :transforms-basic :hosting}
     (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
@@ -2551,3 +2628,44 @@
                                                           :direction "downstream")))
                                #(t2/update! (t2/table-name :model/Transform) {:table_dependencies nil}))]
                (is (= few many))))))))))
+
+(deftest delete-target-table-uses-write-connection-test
+  (mt/test-driver :h2
+    (mt/with-premium-features #{:transforms-basic}
+      (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+        (mt/with-temp [:model/Transform {transform-id :id} {:target {:type     "table"
+                                                                     :schema   "PUBLIC"
+                                                                     :name     "write_connection_drop_target"
+                                                                     :database (mt/id)}}]
+          (let [drop-connection-types (atom [])]
+            (with-redefs [driver/drop-transform-target! (fn [_driver _database _target]
+                                                          (swap! drop-connection-types conj
+                                                                 @#'driver.conn/*connection-type*))]
+              (mt/user-http-request :crowberto :delete 204 (format "transform/%d/table" transform-id)))
+            (is (= [:write-data] @drop-connection-types))))))))
+
+(deftest run-transform-in-worktree-test
+  (when config/ee-available?
+    (mt/test-driver :h2
+      (worktree.tu/with-worktree [worktree-id]
+        (mt/with-additional-premium-features #{:transforms-basic}
+          (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+            (mdb/with-worktree-scope worktree-id
+              (mt/with-temp [:model/Transform {transform-id :id} {}]
+                (let [opts (worktree.tu/worktree-request-options worktree-id)]
+                  (testing "worktree transform is read and cannot be run"
+                    (is (=? {:id transform-id :can_run false}
+                            (mt/user-http-request :crowberto :get 200 (format "transform/%d" transform-id) opts))))
+                  (testing "run in worktree is refused and starts nothing"
+                    (mt/user-http-request :crowberto :post 403 (format "transform/%d/run" transform-id) opts)
+                    (is (not (t2/exists? :model/TransformRun :transform_id transform-id))))))
+              (mt/with-temp [:model/Transform {transform-id :id} {:target {:type     "table"
+                                                                           :schema   "PUBLIC"
+                                                                           :name     "worktree_drop_target"
+                                                                           :database (mt/id)}}]
+                (testing "target table delete in worktree is refused and drops nothing"
+                  (let [drops (atom [])]
+                    (with-redefs [driver/drop-transform-target! (fn [_driver _database target] (swap! drops conj target))]
+                      (mt/user-http-request :crowberto :delete 400 (format "transform/%d/table" transform-id)
+                                            (worktree.tu/worktree-request-options worktree-id)))
+                    (is (empty? @drops))))))))))))

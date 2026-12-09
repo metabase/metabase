@@ -16,6 +16,7 @@
    [clojure.string :as str]
    [medley.core :as m]
    [metabase.api.common :as api]
+   [metabase.appearance.core :as appearance]
    [metabase.lib-be.core :as lib-be]
    [metabase.metabot.agent.streaming :as streaming]
    [metabase.metabot.curation :as curation]
@@ -612,7 +613,7 @@
             (save-entity/savable-charts (mapv :chart_id ops))))))
 
 (defn- comparable-query
-  "A value equal for two forms of the same query, such as a chart's legacy query and the question saved from it."
+  "A value equal for two forms of the same query, such as a chart's query and the question saved from it."
   [query]
   ;; The results cache's key: its canonical form drops uuids and names each aggregation ref by index, in every stage.
   (vec (lib-be/query-hash query)))
@@ -890,8 +891,9 @@
          (str "The change " (when (seq readable) "also ") "archived " n " " (u/format-plural n "subscription")
               " the user can't see, which used filters the dashboard doesn't have. This change may have removed "
               "them, or they were missing before.")))
-     (str "Tell the user. Metabase notifies each subscription's creator and the dashboard's creator, when email is set "
-          "up. Restoring the dashboard from its History doesn't bring the subscriptions back.")]))
+     (str "Tell the user. " (appearance/application-name) " notifies each subscription's creator and the dashboard's "
+          "creator, when email is set up. Restoring the dashboard from its History doesn't bring the subscriptions "
+          "back.")]))
 
 (defn- result
   "The tool result for a save: the `dashboard` and `effects` [[dashboard-write/write!]] returned, the `action` the save

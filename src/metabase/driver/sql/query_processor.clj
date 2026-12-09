@@ -1718,16 +1718,6 @@
      [:lower field])
    pattern])
 
-(def ^:private ^{:deprecated "0.64.0"} LegacyStringValueOrFieldOrExpression
-  "Deprecated: use MBQL 5 going forward."
-  ;; a deprecated schema assembled from equally-deprecated legacy MBQL schemas; they go away together
-  #_{:clj-kondo/ignore [:deprecated-var]}
-  [:or
-   [:and driver-api/mbql.schema.value
-    [:fn {:error/message "string value"} #(string? (second %))]]
-   driver-api/mbql.schema.FieldOrExpressionDef
-   [:ref :metabase.lib.schema.expression/string]])
-
 (defmulti escape-like-pattern
   "Handle escaping a literal string into a `LIKE` clause pattern which will match literally.
 
@@ -1768,8 +1758,11 @@
   "Generate pattern to match against in like clause. Lowercasing for case insensitive matching also happens here."
   [driver :- :keyword
    pre    :- [:maybe :string]
-   ;; still typed by the deprecated legacy schema above; both go away with the MBQL 5 migration
-   [type _ :as arg] :- #_{:clj-kondo/ignore [:deprecated-var]} LegacyStringValueOrFieldOrExpression
+   ;; a `:value` clause is valid whatever its type: [[metabase.query-processor.middleware.wrap-value-literals]] gives
+   ;; a wrapped literal the type of the column it is compared to, which is not always a string type
+   [type _ :as arg] :- [:or
+                        [:ref :metabase.lib.schema.expression/string]
+                        [:ref :mbql.clause/value]]
    post   :- [:maybe :string]
    {:keys [case-sensitive] :or {case-sensitive true} :as _options}
    :- [:merge :metabase.lib.schema.common/options :metabase.lib.schema.filter/string-filter-options]]

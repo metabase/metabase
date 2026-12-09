@@ -89,6 +89,20 @@
          (str (pr-str table-schema) \.))
        (pr-str table-name)))
 
+(defn- database-reachable?
+  "Whether a valid connection to the database opens now that `conn` is closed."
+  [driver conn]
+  (sql-jdbc.execute/is-conn-open? (sql-jdbc.execute/try-ensure-open-conn! driver conn) :check-valid? true))
+
+(defn- probe-completes?
+  "Whether the probe query `sql-args` completes on the connection that replaced the closed `conn`."
+  [driver conn sql-args]
+  (try
+    (execute-select-probe-query driver (sql-jdbc.execute/try-ensure-open-conn! driver conn) sql-args)
+    true
+    (catch Throwable _
+      false)))
+
 (defmethod sql-jdbc.sync.interface/have-select-privilege? :sql-jdbc
   [driver ^Connection outer-conn table-schema table-name & {:keys [retry?]}]
   ;; Query completes = we have SELECT privileges
@@ -104,7 +118,7 @@
     (try
       (log/debug "have-select-privilege? sql-jdbc: Attempt to execute probe query")
       (execute-select-probe-query driver conn sql-args)
-      (log/infof "%s: SELECT privileges confirmed" (pr-table table-schema table-name))
+      (log/debugf "%s: SELECT privileges confirmed" (pr-table table-schema table-name))
       true
       (catch Throwable e
         (let [;; Let's try to ensure the connection is not just open but also valid.
@@ -122,9 +136,11 @@
           (try (when-not (.getAutoCommit conn)
                  (.rollback conn))
                (catch Throwable _))
-          (if (and (not allow?) (not retry?) (not is-open))
-            (sql-jdbc.sync.interface/have-select-privilege? driver conn table-schema table-name :retry? true)
-            allow?))))))
+          (cond
+            (or allow? is-open)               allow?
+            (not retry?)                      (sql-jdbc.sync.interface/have-select-privilege? driver conn table-schema table-name :retry? true)
+            (database-reachable? driver conn) (probe-completes? driver conn sql-args)
+            :else                             (throw e)))))))
 
 (defn- jdbc-get-tables
   [driver ^DatabaseMetaData metadata catalog schema-pattern tablename-pattern types]
@@ -238,12 +254,17 @@
       :else
       (let [can-check-writable?          (driver/database-supports? driver :metadata/table-writable-check {:connection conn})
             check-writable-privilege-map (when can-check-writable?
-                                           (build-privilege-map driver conn))]
+                                           (try
+                                             (build-privilege-map driver conn)
+                                             (catch Exception e
+                                               (log/warnf "Could not read table privileges for %s, leaving table writability unknown: %s"
+                                                          driver (ex-message e))
+                                               nil)))]
         (fn [{schema :schema table :name} privilege]
           (assert (#{:select :write} privilege))
           (case privilege
             :select (sql-jdbc.sync.interface/have-select-privilege? driver conn schema table)
-            :write  (when can-check-writable?
+            :write  (when check-writable-privilege-map
                       (contains? (get-in check-writable-privilege-map [schema table] #{}) privilege))))))))
 
 (defn fast-active-tables
@@ -298,19 +319,61 @@
   [[metabase.driver.sql-jdbc.sync.describe-table]]'s `describe-fields`/`describe-fks`), so a large table
   list streams a batch at a time instead of being realized into a set up front. Building the reducible is
   eager -- satisfying [[metabase.driver/do-with-resilient-connection]], which requires an eager `f` -- while
-  the connection is opened lazily at reduction time (with a fresh connection, outside the resilient scope)."
+  the connection is opened lazily at reduction time, inside a resilient scope of its own."
   [driver   :- :keyword
    database :- ::lib.schema.metadata/database]
   {:tables
    (reify clojure.lang.IReduceInit
      (reduce [_this rf init]
-       (sql-jdbc.execute/do-with-connection-with-options
+       (driver/do-with-resilient-connection
         driver
         database
-        nil
-        (fn [^Connection conn]
-          (let [schema-filter-prop   (driver.u/find-schema-filters-prop driver)
-                [inclusion-patterns
-                 exclusion-patterns] (when (some? schema-filter-prop)
-                                       (driver.s/db-details->schema-filter-patterns (:name schema-filter-prop) database))]
-            (reduce rf init (sql-jdbc.sync.interface/active-tables driver conn inclusion-patterns exclusion-patterns)))))))})
+        (fn [driver database]
+          (sql-jdbc.execute/do-with-connection-with-options
+           driver
+           database
+           nil
+           (fn [^Connection conn]
+             (let [schema-filter-prop   (driver.u/find-schema-filters-prop driver)
+                   [inclusion-patterns
+                    exclusion-patterns] (when (some? schema-filter-prop)
+                                          (driver.s/db-details->schema-filter-patterns (:name schema-filter-prop) database))]
+               (reduce rf init (sql-jdbc.sync.interface/active-tables driver conn inclusion-patterns exclusion-patterns)))))))))})
+
+(def row-count-estimates-timeout-seconds
+  "The time limit, in seconds, of a driver's row count estimate query."
+  15)
+
+(mu/defn row-count-estimates :- [:map-of [:or :string [:sequential [:maybe :string]]] pos-int?]
+  "A map of `(row-key row)` to the count `(row-count row)` of each of `rows`, without the rows whose count is nil or 0.
+  An estimate of 0 counts as none, as on Postgres."
+  [row-key   :- ifn?
+   row-count :- ifn?
+   rows      :- [:sequential :map]]
+  (into {}
+        (keep (fn [row]
+                (let [n (row-count row)]
+                  (when (some-> n pos?)
+                    [(row-key row) (long n)]))))
+        rows))
+
+(mu/defn with-row-count-estimates
+  "`tables` with the `:estimated_row_count` of each table: its value under `(table-key table)` in the map that
+  `(read-estimates)` returns, or nil. When `driver` does not support `:metadata/table-row-count-estimates`, returns
+  `tables` unchanged without calling `read-estimates`. When the read fails, logs the failure with `where`, which names
+  the owner of the tables, such as `database sales`, and returns `tables` without the key, so that sync keeps the
+  stored estimates."
+  [driver         :- :keyword
+   where          :- [:maybe :string]
+   read-estimates :- ifn?
+   table-key      :- ifn?
+   tables         :- [:fn {:error/message "a collection or reducible of table maps"}
+                      #(or (coll? %) (instance? clojure.lang.IReduceInit %))]]
+  (if-let [estimates (when (driver/database-supports? driver :metadata/table-row-count-estimates nil)
+                       (try
+                         (read-estimates)
+                         (catch Exception e
+                           (log/warnf e "Could not read the row count estimates of the tables of %s" where)
+                           nil)))]
+    (eduction (map #(assoc % :estimated_row_count (get estimates (table-key %)))) tables)
+    tables))

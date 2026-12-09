@@ -234,6 +234,11 @@
      "FROM duckdb_views()"
      "WHERE database_name = current_database() AND internal = false"])])
 
+;; the query above gives each table its estimate; the method of the parent, Postgres, answers false for its children
+(defmethod driver/database-supports? [:motherduck :metadata/table-row-count-estimates]
+  [driver _feature _db]
+  (= driver :motherduck))
+
 (defmethod driver/describe-database* :motherduck
   [_driver database]
   (let [[inclusion-patterns exclusion-patterns] (driver.s/db-details->schema-filter-patterns database)]
@@ -630,6 +635,10 @@
   (let [{sql-query :query sql-params :params} query
         table-name (first (sql.qp/format-honeysql driver (keyword output-table)))]
     [(str "CREATE OR REPLACE TABLE " table-name " AS " sql-query) sql-params]))
+
+(defmethod driver/supported-index-methods :motherduck
+  [_driver _database]
+  {})
 
 ;; Python transforms create their target table from Metabase types. Three of the inherited Postgres type names mean
 ;; something else on the endpoint, or don't exist there: Postgres's `float` is double precision, but DuckDB's FLOAT

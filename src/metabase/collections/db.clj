@@ -27,15 +27,7 @@
      (when-not (:include-archived? opts)
        [:= (column :archived) false])
      [:or
-      [:exists ^:allow-subquery {:select [[[:inline 1] :one]]
-                                 :from   [[(t2/table-name :model/Collection) :synced_root]]
-                                 :where  [:and
-                                          [:= :synced_root.is_remote_synced true]
-                                          [:= :synced_root.location "/"]
-                                          [:or
-                                           [:= :synced_root.id (column :id)]
-                                           [:like (column :location)
-                                            [:concat [:literal "/"] :synced_root.id [:literal "/%"]]]]]}]
+      [:= (column :is_remote_synced) true]
       [:in (column :namespace) (mapv name always-synced)]]]))
 
 (mu/defn collection
@@ -188,16 +180,39 @@
   [effective-children-clause :- [:maybe vector?]]
   (t2/select [:model/Collection :id :name :description :type] {:where effective-children-clause}))
 
+(mu/defn locations-below-hidden-parents :- [:maybe [:set :string]]
+  "The locations below `children-location`, excluding it, of the Collections matching `visibility-clause` over
+  `:collection.id` whose parent does not match `parent-visibility-clause` over `:parent.id`, both
+  `perms/visible-collections-filter-clause`s built by the caller."
+  [children-location        :- :string
+   visibility-clause        :- [:maybe vector?]
+   parent-visibility-clause :- [:maybe vector?]]
+  (t2/select-fn-set :location [:model/Collection :location]
+                    {:where [:and
+                             [:like :collection.location (str children-location "%")]
+                             [:not= :collection.location children-location]
+                             visibility-clause
+                             [:not [:exists ^:allow-subquery
+                                    {:select [[[:inline 1]]]
+                                     :from   [[(t2/table-name :model/Collection) :parent]]
+                                     :where  [:and
+                                              [:= :collection.location [:concat :parent.location :parent.id [:literal "/"]]]
+                                              parent-visibility-clause]}]]]}))
+
+(mu/defn collection-ids-matching :- [:set ::lib.schema.id/collection]
+  "The IDs among `collection-ids` of the Collections matching `clause` over `:collection.id`, a
+  `perms/visible-collections-filter-clause` built by the caller."
+  [collection-ids :- [:sequential ::lib.schema.id/collection]
+   clause         :- [:maybe vector?]]
+  (or (app-db/select-batched-set #(t2/select-pks-set :model/Collection {:where [:and [:in :collection.id %] clause]})
+                                 collection-ids)
+      #{}))
+
 (mu/defn collection-count-of-types
   "The number of Collections with `collection-id` whose type is one of `types`."
   [collection-id :- ::lib.schema.id/collection
    types         :- [:sequential :string]]
   (t2/count :model/Collection :id collection-id :type [:in types]))
-
-(mu/defn remote-synced-collection-count
-  "The number of remote-synced Collections."
-  []
-  (t2/count :model/Collection :is_remote_synced true))
 
 (mu/defn collection-ids-with-location-like
   "The IDs of the Collections whose location matches the SQL `pattern`."
@@ -344,20 +359,27 @@
 
 (mu/defn move-descendant-collections!
   "Move the Collections under the old children locations of `moves`, each `{:old-location :new-location
-  :remote-synced?}`, to the new ones and set their `is_remote_synced`, except the Collections with `except-ids`, which
-  a Collection under more than one location follows the nearest of, in one statement, returning the number updated."
+  :remote-synced?}`, to the new ones and set their `is_remote_synced`, clearing the `authority_level` of those that
+  become synced, except the Collections with `except-ids`, which a Collection under more than one location follows the
+  nearest of, in one statement, returning the number updated. It assigns `location` last, since MySQL assigns left to
+  right and the other columns read the old location."
   [moves      :- [:sequential [:map [:old-location :string] [:new-location :string] [:remote-synced? :boolean]]]
    except-ids :- [:sequential ::lib.schema.id/collection]]
   (let [nearest-first (sort-by (comp - count :old-location) moves)]
     (t2/query-one {:update (t2/table-name :model/Collection)
-                   :set    {:location         (into [:case]
-                                                    (mapcat (fn [{:keys [old-location new-location]}]
+                   :set    {:authority_level  (into [:case]
+                                                    (mapcat (fn [{:keys [old-location remote-synced?]}]
                                                               [(location-below old-location)
-                                                               [:replace :location old-location new-location]]))
+                                                               (when-not remote-synced? :authority_level)]))
                                                     nearest-first)
                             :is_remote_synced (into [:case]
                                                     (mapcat (fn [{:keys [old-location remote-synced?]}]
                                                               [(location-below old-location) remote-synced?]))
+                                                    nearest-first)
+                            :location         (into [:case]
+                                                    (mapcat (fn [{:keys [old-location new-location]}]
+                                                              [(location-below old-location)
+                                                               [:replace :location old-location new-location]]))
                                                     nearest-first)}
                    :where  [:and
                             (into [:or] (map (comp location-below :old-location)) moves)
@@ -539,13 +561,14 @@
                                                                            [:in :collection_id %]]}) collection-ids))
 
 (defn published-table-collection-ids-in
-  "The distinct `:collection_id`s of the published, unarchived Tables in the Collections with `collection-ids`."
+  "The distinct `:collection_id`s of the published, active, unarchived Tables in the Collections with `collection-ids`."
   [collection-ids]
   (app-db/select-batched #(t2/query {:select-distinct [:s.collection_id]
                                      :from            [[(t2/table-name :model/TableUserSettings) :s]]
                                      :join            [[(t2/table-name :model/Table) :t] [:= :t.id :s.table_id]]
                                      :where           [:and
                                                        [:= :s.is_published true]
+                                                       [:= :t.active true]
                                                        [:= :t.archived_at nil]
                                                        [:in :s.collection_id %]]})
                          collection-ids))
@@ -569,6 +592,12 @@
                                      :where           [:and
                                                        [:= :archived false]
                                                        [:in :collection_id %]]})
+                         collection-ids))
+
+(defn sample-collection-ids-in
+  "The ids of the Collections with `collection-ids` that are part of the sample content (`is_sample`)."
+  [collection-ids]
+  (app-db/select-batched #(t2/select-pks-vec :model/Collection :id [:in %] :is_sample true)
                          collection-ids))
 
 (defn unarchived-dashboard-collection-ids-in
@@ -626,10 +655,11 @@
   [collection-ids :- [:set ::lib.schema.id/collection]]
   (into #{} (app-db/select-batched #(t2/select-pks-set :model/Collection :id [:in %] :personal_owner_id [:not= nil]) collection-ids)))
 
-(mu/defn non-api-key-user-ids
-  "The IDs of the Users among `user-ids` that are not API key users."
+(mu/defn personal-collection-user-ids
+  "The IDs of the Users among `user-ids` that get a Personal Collection: all but API key and permission preview users."
   [user-ids :- [:set ::lib.schema.id/user]]
-  (app-db/select-batched-set #(t2/select-pks-set :model/User :id [:in %] :type [:not= :api-key]) user-ids))
+  (app-db/select-batched-set #(t2/select-pks-set :model/User :id [:in %] :type [:not-in [:api-key :permission-preview]])
+                             user-ids))
 
 (mu/defn synced-collection-items :- [:sequential ::collections.schema/collection]
   "The Collections with `ids`, with their ancestors, as remote sync lists them."

@@ -3,6 +3,15 @@ import fetchMock from "fetch-mock";
 import type { ComponentProps } from "react";
 
 import {
+  setupAdhocQueryMetadataEndpoint,
+  setupCommentEndpoints,
+  setupExplorationEndpoint,
+  setupExplorationQueryResultEndpoint,
+  setupSetExplorationPageStarredEndpoint,
+  setupSetExplorationPagesHiddenEndpoint,
+  setupTimelinesEndpoints,
+} from "__support__/server-mocks";
+import {
   fireEvent,
   renderWithProviders,
   screen,
@@ -18,6 +27,10 @@ import {
 import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
 import type { Exploration } from "metabase-types/api";
+import {
+  createMockCardQueryMetadata,
+  createMockDataset,
+} from "metabase-types/api/mocks";
 
 import type { ExplorationGroupVisualization } from "../components/ExplorationVisualization";
 import { ActionToolbar } from "../components/ExplorationVisualization/ActionToolbar";
@@ -103,19 +116,20 @@ function setup({
   writeStatus = 204,
 }: SetupOpts = {}) {
   fetchMock.removeRoutes().clearHistory();
-  fetchMock.get(`path:/api/exploration/${exploration.id}`, exploration);
-  fetchMock.get("path:/api/comment", { comments: [] });
-  fetchMock.get("path:/api/timeline", []);
-  fetchMock.get("express:/api/exploration/query/:id", {
-    data: { rows: [], cols: [] },
+  setupExplorationEndpoint(exploration);
+  setupCommentEndpoints([], {
+    target_type: "exploration",
+    target_id: exploration.id,
   });
-  fetchMock.post("path:/api/dataset/query_metadata", {
-    databases: [],
-    tables: [],
-    fields: [],
-  });
-  fetchMock.put("path:/api/exploration/pages/hidden", writeStatus);
-  fetchMock.put("express:/api/exploration/page/:id/starred", writeStatus);
+  setupTimelinesEndpoints([]);
+  setupExplorationQueryResultEndpoint(
+    createMockDataset({ data: { rows: [], cols: [] } }),
+  );
+  setupAdhocQueryMetadataEndpoint(
+    createMockCardQueryMetadata({ databases: [], tables: [], fields: [] }),
+  );
+  setupSetExplorationPagesHiddenEndpoint({ status: writeStatus });
+  setupSetExplorationPageStarredEndpoint({ status: writeStatus });
 
   const { router, unmount } = renderWithProviders(
     <Route

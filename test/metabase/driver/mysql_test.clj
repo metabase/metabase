@@ -50,7 +50,7 @@
    [toucan2.core :as t2])
   (:import
    (java.io File)
-   (java.sql Connection SQLException SQLTransientConnectionException)
+   (java.sql Connection DatabaseMetaData PreparedStatement SQLException SQLTimeoutException SQLTransientConnectionException)
    (java.util Properties)
    (org.mariadb.jdbc UrlParser)))
 
@@ -727,6 +727,21 @@
                               #"Invalid database type for MySQL CONVERT"
                               (sql.qp/json-query :mysql boop-identifier evil-field)))))))
 
+(deftest ^:parallel json-query-timestamp-version-test
+  (testing "JSON datetimes are parsed with REGEXP_REPLACE only on MySQL versions that have it"
+    (let [identifier (h2x/identifier :field "boop" "bleh -> meh")
+          field      {:nfc-path [:bleh :meh] :database-type "timestamp"}
+          sql-for    (fn [semantic-version]
+                       (qp.store/with-metadata-provider (lib.tu/mock-metadata-provider
+                                                         {:database {:id           1
+                                                                     :engine       :mysql
+                                                                     :dbms-version {:flavor           "MySQL"
+                                                                                    :semantic-version semantic-version}}})
+                         (first (sql.qp/format-honeysql :mysql (sql.qp/json-query :mysql identifier field)))))]
+      (is (str/includes? (sql-for [5 7 44]) "STR_TO_DATE("))
+      (is (not (str/includes? (sql-for [5 7 44]) "REGEXP_REPLACE(")))
+      (is (str/includes? (sql-for [8 4 0]) "REGEXP_REPLACE(")))))
+
 (tx/defdataset json-unquote-test
   [["json_test"
     [{:field-name "data", :base-type :type/JSON}]
@@ -748,6 +763,47 @@
                        (lib/with-fields [int-field str-field])
                        (qp/process-query)
                        (mt/rows))))))))))
+
+(tx/defdataset json-datetime-test
+  [["json_datetime_test"
+    [{:field-name "data", :base-type :type/JSON}]
+    [["{\"created_at\": \"2025-05-19T10:00:00.250Z\"}"]
+     ["{\"created_at\": \"2025-05-19T12:00:00.250+02:00\"}"]
+     ["{\"created_at\": \"2025-05-19T12:00+02:00\"}"]
+     ["{\"created_at\": \"2025-05-19T10:00Z\"}"]
+     ["{\"created_at\": \"2025-05-19T10:00:00-00:00\"}"]
+     ["{\"created_at\": \"2025-05-19T12:00:00+02:00:00\"}"]
+     ["{\"created_at\": \"2025-05-20 11:30:00\"}"]]]])
+
+(deftest json-unfolding-returns-datetime-values-test
+  (testing "JSON unfolding parses nested UTC, offset and local datetime strings (#58869)"
+    (mt/test-driver :mysql
+      (when-not (mysql/mariadb? (mt/db))
+        (mt/dataset json-datetime-test
+          (let [mp         (mt/metadata-provider)
+                table      (lib.metadata/table mp (mt/id :json_datetime_test))
+                created-at (lib.metadata/field mp (mt/id :json_datetime_test "data → created_at"))
+                query      (-> (lib/query mp table)
+                               (lib/with-fields [created-at])
+                               (lib/order-by created-at))]
+            (is (= [["2025-05-19T10:00:00Z"]
+                    ["2025-05-19T10:00:00Z"]
+                    ["2025-05-19T10:00:00Z"]
+                    ["2025-05-19T10:00:00Z"]
+                    ["2025-05-19T10:00:00.25Z"]
+                    ["2025-05-19T10:00:00.25Z"]
+                    ["2025-05-20T11:30:00Z"]]
+                   (mt/rows (qp/process-query query))))
+            (testing "in report timezone other than UTC"
+              (mt/with-temporary-setting-values [report-timezone "America/New_York"]
+                (is (= [["2025-05-19T06:00:00-04:00"]
+                        ["2025-05-19T06:00:00-04:00"]
+                        ["2025-05-19T06:00:00-04:00"]
+                        ["2025-05-19T06:00:00-04:00"]
+                        ["2025-05-19T06:00:00.25-04:00"]
+                        ["2025-05-19T06:00:00.25-04:00"]
+                        ["2025-05-20T11:30:00-04:00"]]
+                       (mt/rows (qp/process-query query))))))))))))
 
 ;; MariaDB doesn't have support for explicit JSON columns, it does it in a more SQL Server-ish way
 ;; where LONGTEXT columns are the actual JSON columns and there's JSON functions that just work on them,
@@ -1066,6 +1122,18 @@
                                             "test-data"
                                             ["foo" "bar"])))))
 
+(deftest ^:parallel table-names->privileges-wildcard-database-grants-test
+  (testing "database grants match database names with MySQL wildcards and escapes (#38701)"
+    (let [privileges (fn [grants database-name]
+                       (#'mysql/table-names->privileges (map #'mysql/parse-grant grants) database-name ["foo"]))]
+      (is (= {"foo" #{:select}} (privileges ["GRANT SELECT ON `%`.* TO 'u'@'%'"] "testdb")))
+      (is (= {"foo" #{:select}} (privileges ["GRANT SELECT ON `test%`.* TO 'u'@'%'"] "testdb")))
+      (is (= {"foo" #{:select}} (privileges ["GRANT SELECT ON `my\\_db`.* TO 'u'@'%'"] "my_db")))
+      (is (= {"foo" #{:select}} (privileges ["GRANT SELECT ON `my_db`.* TO 'u'@'%'"] "myxdb")))
+      (is (= {} (privileges ["GRANT SELECT ON `my\\_db`.* TO 'u'@'%'"] "myxdb")))
+      (is (= {} (privileges ["GRANT SELECT ON `prod%`.* TO 'u'@'%'"] "testdb")))
+      (is (= {} (privileges ["GRANT SELECT ON `test.b`.* TO 'u'@'%'"] "testdb"))))))
+
 (deftest table-privileges-test
   (mt/test-driver :mysql
     (when-not (mysql/mariadb? (mt/db))
@@ -1240,6 +1308,31 @@
               (jdbc/execute! spec "SET GLOBAL partial_revokes = OFF;")
               (jdbc/execute! spec "DROP USER IF EXISTS 'partial_revokes_test_user';"))))))))
 
+(deftest describe-database-when-show-grants-fails-test
+  (mt/test-driver :mysql
+    (when-not (mysql/mariadb? (mt/db))
+      (let [mp          (mt/metadata-provider)
+            venues      (:name (lib.metadata/table mp (mt/id :venues)))
+            writability (fn []
+                          (into {}
+                                (map (juxt :name :is_writable))
+                                (:tables (driver/describe-database driver/*driver* (lib.metadata/database mp)))))]
+        (testing "MySQL reads table writability from `SHOW GRANTS`"
+          (is (true? (get (writability) venues))))
+        (testing "A server that rejects `SHOW GRANTS FOR CURRENT_USER()` still lists its tables, with unknown writability (#68309)"
+          (with-redefs [jdbc/query (let [orig jdbc/query]
+                                     (fn [spec sql-args & options]
+                                       (if (and (string? sql-args)
+                                                (str/starts-with? sql-args "SHOW GRANTS FOR "))
+                                         (throw (java.sql.SQLSyntaxErrorException.
+                                                 (str "You have an error in your SQL syntax; check the manual that corresponds to"
+                                                      " your MySQL server version for the right syntax to use near"
+                                                      " 'CURRENT_USER()' at line 1")))
+                                         (apply orig spec sql-args options))))]
+            (let [tables (writability)]
+              (is (contains? tables venues))
+              (is (= #{nil} (set (vals tables)))))))))))
+
 (deftest ^:parallel only-connect-when-non-malicious-properties
   (mt/test-driver :mysql
     (let [details (:details (mt/db))]
@@ -1276,26 +1369,63 @@
          "webapp@localhost"
          "SET ROLE 'webapp'@'localhost';")))))
 
+(defn- timeout-recording-connection
+  "A MariaDB Connector/J `Connection` to a MySQL `version` server whose statements record their query timeouts."
+  ^Connection [^String version timeouts]
+  (let [metadata  (reify DatabaseMetaData
+                    (getDriverName [_] "MariaDB Connector/J")
+                    (getDatabaseProductVersion [_] version)
+                    (getDatabaseMajorVersion [_] (parse-long (first (str/split version #"\.")))))
+        statement (fn [conn]
+                    (reify PreparedStatement
+                      (getConnection [_] conn)
+                      (setQueryTimeout [_ seconds] (swap! timeouts conj seconds))
+                      (setObject [_ _ _])))]
+    (reify Connection
+      (getMetaData [_] metadata)
+      (createStatement [this _ _ _] (statement this))
+      (prepareStatement [this _ _ _ _] (statement this)))))
+
+(defn- statement-query-timeouts
+  "The query timeouts set on the statement that sql-jdbc creates with `params` for a MySQL `version` server."
+  [version params]
+  (let [timeouts (atom [])]
+    (sql-jdbc.execute/statement-or-prepared-statement
+     :mysql (timeout-recording-connection version timeouts) "SELECT 1" params nil)
+    @timeouts))
+
+(deftest mysql-26-statements-carry-no-query-timeout-test
+  (binding [driver.settings/*query-timeout-ms* 7000]
+    (doseq [[statement-type params] [["statement" []] ["prepared statement" ["shop"]]]]
+      (testing statement-type
+        (testing "a MySQL 9 server gets the query timeout"
+          (is (= [7] (statement-query-timeouts "9.7.1" params))))
+        (testing "a MySQL 26 server gets none, since MariaDB Connector/J would send it as SQL MySQL 26 rejects (#83703)"
+          (is (= [] (statement-query-timeouts "26.7.0" params))))))))
+
 (deftest ^:synchronized cancel-slow-mysql-query-via-query-timeout-test
   (mt/test-driver :mysql
-    (testing "Slow MySQL query is cancelled server-side when *query-timeout-ms* elapses (GHY-3266)"
-      ;; `SELECT SLEEP(60)` would normally take 60s. With `*query-timeout-ms*` of 2s the canceled-chan timer fires
-      ;; (and `Statement.setQueryTimeout` also fires); both reach the MariaDB Connector/J `.cancel()` path which
-      ;; issues `KILL QUERY` on a side connection. The query should error within a few seconds, not run to
-      ;; completion. Cancellation evidence: the query throws AND finishes far short of 60s. We don't assert on the
-      ;; exception message because QP output-schema middleware wraps the underlying SQLException — the timing is
-      ;; the load-bearing assertion.
-      (binding [driver.settings/*query-timeout-ms* 2000]
-        (let [timer   (u/start-timer)
-              query   (mt/native-query {:query "SELECT SLEEP(60) AS s"})
-              result  (try
-                        (qp/process-query query)
-                        (catch Throwable e e))
-              elapsed (u/since-ms timer)]
-          (is (instance? Throwable result)
-              "query should throw rather than completing normally")
-          (is (< elapsed 30000)
-              (format "query should be cancelled well before SLEEP(60) completes naturally — took %.0f ms" elapsed)))))))
+    (testing "Slow MySQL query is cancelled server-side when *query-timeout-ms* elapses (GHY-3266, #59070)"
+      (let [spec            (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))
+            running-queries #(jdbc/query spec [(str "SELECT ID FROM information_schema.PROCESSLIST"
+                                                    " WHERE ID <> CONNECTION_ID() AND INFO LIKE '%timeout_probe%'")])]
+        (binding [driver.settings/*query-timeout-ms* 2000]
+          (let [timer  (u/start-timer)
+                query  (lib/native-query (mt/metadata-provider)
+                                         (str "SELECT x AS timeout_probe FROM (SELECT 1 AS x UNION ALL SELECT 2 AS x) t"
+                                              " WHERE SLEEP(30) = 0"))
+                result (future
+                         (try
+                           (qp/process-query query)
+                           (catch Throwable e e)))]
+            (is (seq (u/poll {:thunk running-queries, :done? seq, :timeout-ms 10000}))
+                "the query runs on the server before the timeout")
+            (is (some #(instance? SQLTimeoutException %) (u/full-exception-chain @result))
+                "the query fails with a timeout, which MySQL raises only when a row follows the interrupted SLEEP")
+            (is (< (u/since-ms timer) 30000)
+                "the query fails well before its 60 seconds of SLEEP complete")
+            (is (some? (u/poll {:thunk running-queries, :done? empty?}))
+                "the query no longer runs on the server")))))))
 
 (deftest ^:parallel compile-create-index-test
   (testing "btree renders with backticks; UNIQUE only when asked, direction only on btree"
@@ -1465,3 +1595,88 @@
                    nil
                    (catch clojure.lang.ExceptionInfo e
                      (ex-data e))))))))
+
+(deftest table-row-count-estimates-test
+  (mt/test-driver :mysql
+    (testing "describe-database gives venues its row count estimate, from information_schema.TABLES"
+      (let [tables (into [] (:tables (driver/describe-database :mysql (lib.metadata/database (mt/metadata-provider)))))
+            venues (m/find-first (comp #{"venues"} :name) tables)]
+        (is (pos-int? (:estimated_row_count venues)))))
+    (testing "when the estimates cannot be read, the tables come without them"
+      (mt/with-dynamic-fn-redefs [mysql/query-row-count-estimates (fn [_conn] (throw (ex-info "no estimates" {})))]
+        (let [tables (into [] (:tables (driver/describe-database :mysql (lib.metadata/database (mt/metadata-provider)))))]
+          (is (seq tables))
+          (is (not-any? #(contains? % :estimated_row_count) tables)))))))
+
+(deftest row-count-estimates-come-from-the-current-database-only-test
+  (mt/test-driver :mysql
+    (let [database (lib.metadata/database (mt/metadata-provider))
+          spec     (sql-jdbc.conn/db->pooled-connection-spec database)
+          catalog  #(-> (jdbc/query spec [(str "SELECT TABLE_ROWS AS table_rows FROM information_schema.TABLES"
+                                               " WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'venues'")])
+                        first :table_rows long)]
+      (try
+        (jdbc/execute! spec ["CREATE DATABASE IF NOT EXISTS row_count_estimates_other"])
+        (jdbc/execute! spec ["CREATE TABLE IF NOT EXISTS row_count_estimates_other.venues (id INT PRIMARY KEY)"])
+        (jdbc/execute! spec ["INSERT IGNORE INTO row_count_estimates_other.venues VALUES (1), (2), (3)"])
+        (jdbc/execute! spec ["ANALYZE TABLE row_count_estimates_other.venues"])
+        (let [venues (m/find-first (comp #{"venues"} :name)
+                                   (into [] (:tables (driver/describe-database :mysql database))))]
+          (testing "premise: the estimate of venues in the synced database is not 3"
+            (is (not= 3 (catalog))))
+          (testing "venues gets the estimate of the synced database, not of a same-named table in another database"
+            (is (= (catalog) (:estimated_row_count venues)))))
+        (finally
+          (jdbc/execute! spec ["DROP DATABASE IF EXISTS row_count_estimates_other"]))))))
+
+(deftest row-count-estimates-query-has-a-time-limit-test
+  (testing "The estimate query is sent with a 15 second limit"
+    (let [opts (atom nil)]
+      (mt/with-dynamic-fn-redefs [jdbc/query (fn [_db _sql-params & [options]] (reset! opts options) [])]
+        (#'mysql/query-row-count-estimates (reify java.sql.Connection (getCatalog [_] "sales"))))
+      (is (= 15 (:timeout @opts))))))
+
+(deftest row-count-estimates-query-strips-the-vitess-routing-suffix-test
+  (testing "On a PlanetScale replica connection the bound database is `<db>@replica`, which no TABLE_SCHEMA matches"
+    (doseq [[catalog expected] [["sales@replica" "sales"]
+                                ["sales@primary" "sales"]
+                                ["sales" "sales"]]]
+      (testing catalog
+        (let [params (atom nil)
+              conn   (reify java.sql.Connection
+                       (getCatalog [_] catalog))]
+          (mt/with-dynamic-fn-redefs [jdbc/query (fn [_db sql-params & _] (reset! params (vec (rest sql-params))) [])]
+            (#'mysql/query-row-count-estimates conn))
+          (is (= [expected] @params)))))))
+
+(deftest row-count-estimates-leave-out-system-versioned-tables-test
+  (mt/test-driver :mysql
+    (when (mysql/mariadb? (mt/db))
+      (let [database (lib.metadata/database (mt/metadata-provider))
+            spec     (sql-jdbc.conn/db->pooled-connection-spec database)]
+        (try
+          (jdbc/execute! spec ["CREATE TABLE row_count_versioned (id INT PRIMARY KEY, v INT) WITH SYSTEM VERSIONING"])
+          (jdbc/execute! spec ["INSERT INTO row_count_versioned VALUES (1, 1), (2, 2), (3, 3)"])
+          (jdbc/execute! spec ["UPDATE row_count_versioned SET v = v + 1"])
+          (jdbc/execute! spec ["UPDATE row_count_versioned SET v = v + 1"])
+          (jdbc/execute! spec ["ANALYZE TABLE row_count_versioned"])
+          (let [table (m/find-first (comp #{"row_count_versioned"} :name)
+                                    (into [] (:tables (driver/describe-database :mysql database))))]
+            (testing "premise: the catalog counts the history rows of the table"
+              (is (< 3 (-> (jdbc/query spec [(str "SELECT TABLE_ROWS AS n FROM information_schema.TABLES"
+                                                  " WHERE TABLE_SCHEMA = DATABASE()"
+                                                  " AND TABLE_NAME = 'row_count_versioned'")])
+                           first :n))))
+            (testing "a system-versioned table gets no estimate, since the catalog counts its history rows"
+              (is (some? table))
+              (is (nil? (:estimated_row_count table)))))
+          (finally
+            (jdbc/execute! spec ["DROP TABLE IF EXISTS row_count_versioned"])))))))
+
+(driver/register! ::mysql-child, :parent :mysql)
+
+(deftest ^:parallel table-row-count-estimates-feature-test
+  (testing "MySQL declares row count estimates"
+    (is (true? (driver/database-supports? :mysql :metadata/table-row-count-estimates nil))))
+  (testing "a child of :mysql does not inherit them, since its engine may have no such catalog"
+    (is (false? (driver/database-supports? ::mysql-child :metadata/table-row-count-estimates nil)))))

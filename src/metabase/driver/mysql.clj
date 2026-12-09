@@ -10,7 +10,6 @@
    [honey.sql :as sql]
    [java-time.api :as t]
    [malli.util :as mut]
-   [medley.core :as m]
    [metabase.driver :as driver]
    [metabase.driver-api.core :as driver-api]
    [metabase.driver.common :as driver.common]
@@ -46,7 +45,8 @@
    (java.net MalformedURLException URL URLDecoder)
    (java.sql Connection DatabaseMetaData ResultSet ResultSetMetaData SQLException Statement Types)
    (java.time LocalDateTime OffsetDateTime OffsetTime ZonedDateTime ZoneOffset)
-   (java.time.format DateTimeFormatter)))
+   (java.time.format DateTimeFormatter)
+   (java.util.regex Pattern)))
 
 (set! *warn-on-reflection* true)
 
@@ -139,7 +139,9 @@
   [_driver database]
   (:db (:details database)))
 
-(doseq [feature [:actions :actions/custom :actions/data-editing]]
+(doseq [feature [:actions :actions/custom :actions/data-editing
+                 ;; a child driver's engine may have no such catalog, or fill it with something else
+                 :metadata/table-row-count-estimates]]
   (defmethod driver/database-supports? [:mysql feature]
     [driver _feat _db]
     ;; Only supported for MySQL right now. Revise when a child driver is added.
@@ -510,6 +512,14 @@
    "double precision" "double"
    "bigint"           "unsigned"})
 
+(defn- regexp-replace-supported?
+  "False when the query's database is a MySQL older than 8.0.4, which has no `REGEXP_REPLACE`."
+  []
+  (let [version (when (driver-api/initialized?)
+                  (-> (driver-api/database (driver-api/metadata-provider)) :dbms-version :semantic-version))]
+    (or (nil? version)
+        (driver.u/semantic-version-gte version [8 0 4]))))
+
 (defmethod sql.qp/json-query :mysql
   [_driver unwrapped-identifier stored-field]
   {:pre [(h2x/identifier? unwrapped-identifier)]}
@@ -521,11 +531,19 @@
           jsonpath-query        (format "$.%s" (str/join "." (map handle-name (rest nfc-path))))
           json-extract+jsonpath [:json_unquote [:json_extract parent-identifier jsonpath-query]]]
       (case (u/lower-case-en field-type)
-        ;; If we see JSON datetimes we expect them to be in ISO8601. However, MySQL expects them as something different.
-        ;; We explicitly tell MySQL to go and accept ISO8601, because that is JSON datetimes, although there is no real standard for JSON, ISO8601 is the de facto standard.
-        "timestamp" [:convert
-                     [:str_to_date json-extract+jsonpath "\"%Y-%m-%dT%T.%fZ\""]
-                     [:raw "DATETIME"]]
+        "timestamp" (if (regexp-replace-supported?)
+                      [:convert
+                       [:regexp_replace
+                        [:regexp_replace
+                         [:regexp_replace json-extract+jsonpath "^(.{16})([+-]|Z|$)" "$1:00$2"]
+                         "([+-][0-9]{2}:[0-9]{2}):00$"
+                         "$1"]
+                        "(Z|-00:00)$"
+                        "+00:00"]
+                       [:raw "DATETIME(6)"]]
+                      [:convert
+                       [:str_to_date json-extract+jsonpath "\"%Y-%m-%dT%T.%fZ\""]
+                       [:raw "DATETIME"]])
 
         "boolean" json-extract+jsonpath
 
@@ -840,8 +858,30 @@
            (sql-jdbc.common/handle-additional-options details)
            (set-local-infile false))))))
 
+(defn- bound-schema-name
+  "The schema name of the database that `conn` is bound to, as `information_schema` stores it. On a Vitess or
+  PlanetScale connection that targets a tablet type, such as `<db>@replica`, the bound name carries that routing suffix,
+  which no `TABLE_SCHEMA` has."
+  ^String [^java.sql.Connection conn]
+  (some-> (.getCatalog conn) (str/replace #"@(?:primary|master|replica|rdonly)$" "")))
+
+(defn- query-row-count-estimates
+  "The row count estimates of the tables of the database of `conn`, by table name."
+  [^java.sql.Connection conn]
+  (sql-jdbc.sync/row-count-estimates
+   :table_name :table_rows
+   ;; On MySQL 8, `TABLE_ROWS` can come from a cache that lasts up to `information_schema_stats_expiry` seconds, so a
+   ;; new table can show 0 and a changed table an old count. Only base tables: a view has no count, and on MariaDB the
+   ;; count of a `SYSTEM VERSIONED` table includes its history rows. The bound database is the schema that `getTables`
+   ;; reads for a nil catalog, as in `active-tables` below.
+   (jdbc/query {:connection conn}
+               [(str "SELECT TABLE_NAME AS table_name, TABLE_ROWS AS table_rows FROM information_schema.TABLES"
+                     " WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'BASE TABLE'")
+                (bound-schema-name conn)]
+               {:timeout sql-jdbc.sync/row-count-estimates-timeout-seconds})))
+
 (defmethod sql-jdbc.sync/active-tables :mysql
-  [& args]
+  [driver conn & args]
   ;; Pass `nil` for the catalog filter (the default). Our MySQL/MariaDB JDBC driver defaults to
   ;; `nullCatalogMeansCurrent=true`, so a `nil` catalog already scopes `getTables()` to the connection's
   ;; current (bound) database — it does NOT enumerate every DB the user can read.
@@ -856,7 +896,9 @@
   ;;
   ;; (If no database is bound, current-DB scoping resolves to nothing and `getTables` returns zero tables;
   ;; this fails safe and is unreachable in practice since a MySQL Database always has `:dbname`.)
-  (apply sql-jdbc.sync/post-filtered-active-tables args))
+  (sql-jdbc.sync/with-row-count-estimates driver (str "database " (.getCatalog ^java.sql.Connection conn))
+    #(query-row-count-estimates conn) :name
+    (apply sql-jdbc.sync/post-filtered-active-tables driver conn args)))
 
 (defmethod sql-jdbc.sync/excluded-schemas :mysql
   [_]
@@ -1240,13 +1282,27 @@
         privilege-grants)
       privilege-grants)))
 
+(mu/defn- database-grant-matches? :- :boolean
+  "Whether a database grant object such as `` `test\\_db%`.* `` matches a database name, with MySQL's `%` and `_` wildcards."
+  [object        :- :string
+   database-name :- :string]
+  (boolean
+   (when-let [[_ name-pattern] (re-matches #"`(.+)`\.\*" object)]
+     (re-matches (re-pattern (str/join (map (fn [token]
+                                              (case token
+                                                "%" ".*"
+                                                "_" "."
+                                                (Pattern/quote (str/replace token #"^\\" ""))))
+                                            (re-seq #"\\.|%|_|[^\\%_]+" name-pattern))))
+                 database-name))))
+
 (defn- table-names->privileges
   "Given a set of parsed grants for a user, a database name, and a list of table names in the database,
    return a map with table names as keys, and the set of privilege types that the user has on the table as values.
 
    The rules are:
    - global grants apply to all tables
-   - database grants apply to all tables in the database
+   - database grants apply to all tables in the databases their name pattern matches
    - table grants apply to the table"
   [privilege-grants database-name table-names]
   (let [{global-grants   :global
@@ -1254,8 +1310,10 @@
          table-grants    :table} (group-by :level privilege-grants)
         lower-database-name  (u/lower-case-en database-name)
         all-table-privileges (set/union (:privilege-types (first global-grants))
-                                        (:privilege-types (m/find-first #(= (:object %) (str "`" lower-database-name "`.*"))
-                                                                        database-grants)))
+                                        (into #{}
+                                              (comp (filter #(database-grant-matches? (:object %) lower-database-name))
+                                                    (mapcat :privilege-types))
+                                              database-grants))
         table-privileges (into {}
                                (keep (fn [grant]
                                        (when-let [match (re-find (re-pattern (str "^`" lower-database-name "`.`(.+)`")) (:object grant))]

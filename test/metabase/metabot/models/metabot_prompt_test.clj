@@ -125,7 +125,7 @@
   (when config/ee-available?
     (mt/with-temp [:model/Metabot             {metabot-id :id}  {:name "Test Metabot"}
                    :model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
-      (mdb/with-worktree-scope {:type :worktree :worktree-id worktree-id}
+      (mdb/with-worktree-scope worktree-id
         (mt/with-temp [:model/Card {card-id :id} {}]
           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"can only use an existing Card of the default worktree"
                                 (metabot-prompt/create-metabot-prompts! [{:metabot_id metabot-id

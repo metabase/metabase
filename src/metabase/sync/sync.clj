@@ -19,7 +19,7 @@
    [metabase.sync.analyze.fingerprint-run :as fingerprint-run]
    [metabase.sync.db :as sync.db]
    [metabase.sync.field-values :as sync.field-values]
-   [metabase.sync.interface :as i]
+   [metabase.sync.schema :as sync.schema]
    [metabase.sync.sync-metadata :as sync-metadata]
    [metabase.sync.updates :as sync.updates]
    [metabase.sync.util :as sync-util]
@@ -30,6 +30,7 @@
    [metabase.util.malli.schema :as ms]
    [metabase.util.quick-task :as quick-task]
    [metabase.warehouse-schema.models.field :as field]
+   [metabase.warehouse-schema.schema :as warehouse-schema.schema]
    [metabase.warehouses.core :as warehouses])
   (:import
    (java.time.temporal Temporal)))
@@ -86,8 +87,7 @@
    (sync-database! database-id nil))
 
   ([database-id                      :- ::lib.schema.id/database
-    {:keys [scan], :or {scan :full}} :- [:maybe [:map {:closed true}
-                                                 [:scan {:optional true} [:maybe [:enum :schema :full]]]]]]
+    {:keys [scan], :or {scan :full}} :- ::sync.schema/sync-database-options]
    (let [database (driver.u/lib-database database-id)]
      (tracing/with-span :sync "sync.database" {:db/id database-id}
        (sync-util/sync-operation :sync database (format "Sync %s" (sync-util/name-for-logging database))
@@ -98,7 +98,7 @@
 (mu/defn sync-table!
   "Perform all the different sync operations synchronously for a given `table`. Since often called on a sequence of
   tables, caller should check if can connect."
-  [table :- i/TableInstance]
+  [table :- ::warehouse-schema.schema/table]
   (database-routing/with-anonymous-router-access
     (let [database (driver.u/lib-database (:db_id table))]
       (sync-metadata/sync-table-metadata! database table)
@@ -149,7 +149,7 @@
 (mu/defn refingerprint-field!
   "Refingerprint a field, usually after its type changes. Checks if can connect to database, returning
   `:sync/no-connection` if not."
-  [field :- i/FieldInstance]
+  [field :- ::warehouse-schema.schema/field]
   (let [database (driver.u/lib-database (:db_id (field/table field)))]
     ;; it's okay to allow testing H2 connections during sync. We only want to disallow you from testing them for the
     ;; purposes of creating a new H2 database.

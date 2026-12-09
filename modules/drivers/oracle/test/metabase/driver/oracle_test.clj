@@ -47,7 +47,10 @@
    [metabase.warehouses.models.database :as database]
    [toucan2.core :as t2])
   (:import
-   (java.time LocalDateTime)))
+   (java.io ByteArrayOutputStream FileInputStream)
+   (java.security KeyStore)
+   (java.time LocalDateTime)
+   (java.util Base64)))
 
 (set! *warn-on-reflection* true)
 
@@ -980,6 +983,76 @@
         (is (= [[1345 "Alice Connelly"]]
                (mt/formatted-rows [int str] result)
                (mt/formatted-rows [int str] (qp/process-query native-query))))))))
+
+(deftest table-row-count-estimates-test
+  (mt/test-driver :oracle
+    (let [database (lib.metadata/database (mt/metadata-provider))
+          venues   (t2/select-one :model/Table :id (mt/id :venues))
+          describe #(into [] (:tables (driver/describe-database :oracle database)))
+          find     (fn [tables] (m/find-first (comp #{(:name venues)} :name) tables))]
+      (testing "describe-database gives venues its row count estimate, from the statistics in ALL_TABLES"
+        (jdbc/execute! (sql-jdbc.conn/db->pooled-connection-spec database)
+                       ;; quoted, since DBMS_STATS makes an unquoted name upper case
+                       ["BEGIN DBMS_STATS.GATHER_TABLE_STATS(?, ?); END;"
+                        (str \" (:schema venues) \") (str \" (:name venues) \")])
+        (is (= 100 (:estimated_row_count (find (describe))))))
+      (testing "when the estimates cannot be read, the tables come without them"
+        (mt/with-dynamic-fn-redefs [oracle/query-row-count-estimates (fn [_driver _conn] (throw (ex-info "no estimates" {})))]
+          (let [tables (describe)]
+            (is (seq tables))
+            (is (not-any? #(contains? % :estimated_row_count) tables))))))))
+
+(deftest row-count-estimates-query-test
+  (let [captured (atom nil)]
+    (mt/with-dynamic-fn-redefs [jdbc/query (fn [_db sql-params & [options]]
+                                             (reset! captured {:sql-params sql-params :options options})
+                                             [])]
+      (#'oracle/query-row-count-estimates :oracle nil))
+    (let [{[sql & params] :sql-params options :options} @captured]
+      (testing "Temporary tables are left out"
+        (is (str/includes? sql "temporary = 'N'")))
+      (testing "The excluded schemas are left out, one parameter each"
+        (is (str/includes? sql "owner NOT IN ("))
+        (is (= (vec (sql-jdbc.sync/excluded-schemas :oracle)) (vec params)))
+        (is (contains? (set params) "SYS")))
+      (testing "The query is sent with a 15 second limit"
+        (is (= 15 (:timeout options)))))))
+
+(driver/register! ::oracle-child, :parent :oracle)
+
+(deftest ^:parallel table-row-count-estimates-feature-test
+  (testing "Oracle declares row count estimates"
+    (is (true? (driver/database-supports? :oracle :metadata/table-row-count-estimates nil))))
+  (testing "a child of :oracle does not inherit them, since its engine may have no such catalog"
+    (is (false? (driver/database-supports? ::oracle-child :metadata/table-row-count-estimates nil)))))
+
+(defn- keystore-data-uri [^String type ^String password]
+  (let [store (doto (KeyStore/getInstance type)
+                (.load nil nil))
+        out   (ByteArrayOutputStream.)]
+    (.store store out (.toCharArray password))
+    (str "data:application/octet-stream;base64," (.encodeToString (Base64/getEncoder) (.toByteArray out)))))
+
+(defn- open-keystore [^String type path ^String password]
+  (with-open [in (FileInputStream. (str path))]
+    (doto (KeyStore/getInstance type)
+      (.load in (.toCharArray password)))))
+
+(deftest ^:parallel uploaded-jks-keystore-and-truststore-open-test
+  (testing "uploaded JKS keystores and truststores are decoded and open with the detected type (#28129)"
+    (let [spec (sql-jdbc.conn/connection-details->spec
+                :oracle
+                {:host "h", :port 1521, :sid "ORCL", :ssl true
+                 :ssl-use-keystore              true
+                 :ssl-keystore-options          "uploaded"
+                 :ssl-keystore-value            (keystore-data-uri "JKS" "pw")
+                 :ssl-keystore-password-value   "pw"
+                 :ssl-use-truststore            true
+                 :ssl-truststore-options        "uploaded"
+                 :ssl-truststore-value          (keystore-data-uri "JKS" "pw")
+                 :ssl-truststore-password-value "pw"})]
+      (is (instance? KeyStore (open-keystore (:javax.net.ssl.keyStoreType spec) (:javax.net.ssl.keyStore spec) "pw")))
+      (is (instance? KeyStore (open-keystore (:javax.net.ssl.trustStoreType spec) (:javax.net.ssl.trustStore spec) "pw"))))))
 
 (defn- do-with-stats-table!
   "Create the table `kb_stats` in the test schema with 1,000 rows, `a` with 9 values and NULL in a tenth of the rows and

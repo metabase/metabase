@@ -123,20 +123,34 @@
   {:in  mi/json-in
    :out (comp update-semantic-numeric-values mi/json-out-with-keywordization)})
 
+(def ^:private transform-fingerprint-origin
+  "The transform of `:fingerprint_origin`: a stored origin that is not JSON, or does not match its schema, reads as
+  nil, an unknown origin."
+  (let [{:keys [in out]} (mi/transform-json-with-schema "metabase_field.fingerprint_origin"
+                                                        ::warehouse-schema.schema/field.fingerprint-origin)]
+    {:in  in
+     :out (fn [s]
+            (let [origin (out s)]
+              (if (or (nil? origin)
+                      (mr/validate ::warehouse-schema.schema/field.fingerprint-origin origin))
+                origin
+                (do (log/warnf "metabase_field.fingerprint_origin %s does not match its schema; returning nil"
+                               (u/truncate (pr-str origin) 200))
+                    nil))))}))
+
 (def ^:private field-transforms
-  {:base_type         transform-field-base-type
-   :effective_type    transform-field-effective-type
-   :coercion_strategy transform-field-coercion-strategy
-   :semantic_type     transform-field-semantic-type
-   :visibility_type   mi/transform-keyword
-   :has_field_values  mi/transform-keyword
-   :data_sensitivity  mi/transform-keyword
-   :fingerprint       transform-json-fingerprints
-   :fingerprint_origin (mi/transform-json-with-schema "metabase_field.fingerprint_origin"
-                                                      ::warehouse-schema.schema/field.fingerprint-origin)
-   :settings          mi/transform-json
-   :nfc_path          mi/transform-json
-   :json_unfolding    mi/transform-boolean})
+  {:base_type          transform-field-base-type
+   :effective_type     transform-field-effective-type
+   :coercion_strategy  transform-field-coercion-strategy
+   :semantic_type      transform-field-semantic-type
+   :visibility_type    mi/transform-keyword
+   :has_field_values   mi/transform-keyword
+   :data_sensitivity   mi/transform-keyword
+   :fingerprint        transform-json-fingerprints
+   :fingerprint_origin transform-fingerprint-origin
+   :settings           mi/transform-json
+   :nfc_path           mi/transform-json
+   :json_unfolding     mi/transform-boolean})
 
 (t2/deftransforms :model/Field field-transforms)
 
@@ -150,7 +164,8 @@
 
 (t2/define-after-select :model/Field
   [field]
-  (dissoc field :is_defective_duplicate :unique_field_helper :worktree_id))
+  (dissoc field :is_defective_duplicate :unique_field_helper :worktree_id
+          :field_fk_target_field_id :settings_fk_target_field_id))
 
 (defn- enforce-effective-type-invariant
   "GHY-3388 invariant: a Field row with no coercion_strategy must have effective_type=base_type.

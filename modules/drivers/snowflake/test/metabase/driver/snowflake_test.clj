@@ -638,7 +638,7 @@
               (let [initial-exp (get-in (pool-cache) [cache-key :password-expiry-timestamp])]
                 (is (integer? initial-exp)
                     ":password-expiry-timestamp propagated from resolve-wif-credentials to the pool spec")
-                (is (< (System/currentTimeMillis) initial-exp)
+                (is (< (u/now-epoch-ms) initial-exp)
                     "initial expiry is in the future — pool wouldn't be invalidated yet")
                 (testing "after simulating expiry + rotating file, next query rebuilds the pool with the new token"
                   ;; Sleep 1.1s so the fresh mint gets a strictly-later `exp` (GH exp is second-precision).
@@ -850,6 +850,11 @@
                         :private-key-value "pk"
                         :additional-options "foo=bar"))))))))
 
+(defn- without-estimates
+  "`tables`, as `describe-database` gives them, without their row count estimates."
+  [tables]
+  (into #{} (map #(dissoc % :estimated_row_count)) tables))
+
 (deftest describe-database-test
   ;; This test calls driver/describe-database which queries Snowflake directly.
   ;; Requires real sync (not fake-sync) so tables actually exist in Snowflake.
@@ -863,17 +868,58 @@
                                   {:name "country", :schema "PUBLIC", :description nil}
                                   {:name "airport", :schema "PUBLIC", :description nil}}]
             (testing "should work with normal details"
-              (is (= expected-tables
-                     (into #{} (:tables (driver/describe-database :snowflake (lib.metadata/database (mt/metadata-provider))))))))
+              (let [tables (:tables (driver/describe-database :snowflake (lib.metadata/database (mt/metadata-provider))))]
+                (is (= expected-tables
+                       (without-estimates tables)))
+                (testing "with the row count estimate of each table"
+                  (is (every? (comp pos-int? :estimated_row_count) tables)))))
             (testing "should accept either `:db` or `:dbname` in the details, working around a bug with the original impl"
               (is (= expected-tables
-                     (into #{} (:tables (driver/describe-database :snowflake (driver.u/ensure-lib-database (update (mt/db) :details set/rename-keys {:db :dbname}))))))))
+                     (without-estimates
+                      (:tables (driver/describe-database :snowflake (driver.u/ensure-lib-database (update (mt/db) :details set/rename-keys {:db :dbname}))))))))
             (testing "should throw an Exception if details have neither `:db` nor `:dbname`"
               (is (thrown? Exception
                            (driver/describe-database :snowflake (driver.u/ensure-lib-database (update (mt/db) :details set/rename-keys {:db :xyz}))))))
             (testing "should use the NAME FROM DETAILS instead of the DB DISPLAY NAME to fetch metadata (#8864)"
               (is (= expected-tables
-                     (:tables (driver/describe-database :snowflake (driver.u/ensure-lib-database (assoc (mt/db) :name "ABC")))))))))))))
+                     (without-estimates
+                      (:tables (driver/describe-database :snowflake (driver.u/ensure-lib-database (assoc (mt/db) :name "ABC"))))))))))))))
+
+(deftest ^:parallel row-count-estimates-sql-test
+  (testing "One SHOW TABLES for the database, with the most rows SHOW can return, so that it does not fail above that"
+    (is (= "SHOW TABLES IN DATABASE \"my \"\"db\"\"\" LIMIT 10000"
+           (#'driver.snowflake/row-count-estimates-sql "my \"db\"")))))
+
+(defn- query-row-count-estimates-with-rows
+  "Calls `query-row-count-estimates` with `SHOW TABLES` giving `n` rows. Returns the options of the query and whether
+  the limit was logged."
+  [n]
+  (let [options (atom nil)
+        rows    (vec (for [i (range n)] {:schema_name "PUBLIC" :name (str "t" i) :rows 1}))]
+    (log.capture/with-log-messages-for-level [messages [metabase.driver.snowflake :info]]
+      (mt/with-dynamic-fn-redefs [jdbc/query (fn [_db _sql-params & [opts]] (reset! options opts) rows)]
+        (#'driver.snowflake/query-row-count-estimates nil "db"))
+      {:options       @options
+       :limit-logged? (boolean (some #(re-find #"may have more tables than the 10000" (:message %))
+                                     (messages)))})))
+
+(deftest row-count-estimates-show-tables-limit-is-logged-test
+  (testing "Fewer rows than the LIMIT log nothing"
+    (is (false? (:limit-logged? (query-row-count-estimates-with-rows 9999)))))
+  (testing "As many rows as the LIMIT log that later tables get no estimate"
+    (is (true? (:limit-logged? (query-row-count-estimates-with-rows 10000))))))
+
+(deftest row-count-estimates-query-has-a-time-limit-test
+  (testing "The estimate query is sent with a 15 second limit"
+    (is (= 15 (:timeout (:options (query-row-count-estimates-with-rows 1)))))))
+
+(driver/register! ::snowflake-child, :parent :snowflake)
+
+(deftest ^:parallel table-row-count-estimates-feature-test
+  (testing "Snowflake declares row count estimates"
+    (is (true? (driver/database-supports? :snowflake :metadata/table-row-count-estimates nil))))
+  (testing "a child of :snowflake does not inherit them, since its engine may have no such catalog"
+    (is (false? (driver/database-supports? ::snowflake-child :metadata/table-row-count-estimates nil)))))
 
 (deftest describe-database-default-schema-test
   (testing "describe-database should include Tables from all schemas even if the DB has a default schema (#38135)"
@@ -905,8 +951,9 @@
         ;; fetch metadata
         (mt/with-model-cleanup [:model/Database :model/Secret]
           (let [[database] (database/create-databases! [{:name db-name, :engine :snowflake, :details details}])]
-            (is (=? {:tables #{{:name table-name, :schema schema-name, :description nil}}}
-                    (driver/describe-database :snowflake (driver.u/ensure-lib-database database))))))))))
+            (is (= #{{:name table-name, :schema schema-name, :description nil}}
+                   (without-estimates
+                    (:tables (driver/describe-database :snowflake (driver.u/ensure-lib-database database))))))))))))
 
 (deftest describe-database-views-test
   (mt/test-driver :snowflake
@@ -2334,7 +2381,8 @@
                        {:name "region",       :schema "PUBLIC", :description nil}
                        {:name "country",      :schema "PUBLIC", :description nil}
                        {:name "airport",      :schema "PUBLIC", :description nil}}
-                     (:tables (driver/describe-database :snowflake (driver.u/ensure-lib-database db)))))))))))))
+                     (without-estimates
+                      (:tables (driver/describe-database :snowflake (driver.u/ensure-lib-database db))))))))))))))
 
 ;;; ------------------------------------------------ Fake Sync Tests ------------------------------------------------
 ;; Tests to validate that fake sync produces correct metadata for Snowflake.
@@ -2484,3 +2532,27 @@
       (is (= ["https://localhost/"]
              (#'driver.snowflake/authenticator-values {k "//acct.snowflakecomputing.com/?authenticator=https://localhost/"}))
           (str "should be found in " k)))))
+
+(deftest timestamp-tz-breakout-converted-to-report-timezone-test
+  (testing "truncating a TIMESTAMP_TZ column in a breakout converts it to the report timezone first (#24400)"
+    (let [mp    (lib.tu/mock-metadata-provider
+                 {:database {:id 1 :engine :snowflake :details {:db "TEST_DB"} :features #{:basic-aggregations :set-timezone}}
+                  :tables   [{:id 1 :name "TIMESTAMP_TEST" :db-id 1}]
+                  :fields   [{:id 1 :table-id 1 :name "TS" :database-type "TIMESTAMPTZ"
+                              :base-type :type/DateTimeWithLocalTZ :effective-type :type/DateTimeWithLocalTZ}]})
+          query (-> (lib/query mp (lib.metadata/table mp 1))
+                    (lib/aggregate (lib/count))
+                    (lib/breakout (lib/with-temporal-bucket (lib.metadata/field mp 1) :minute)))
+          sql   (mt/with-empty-h2-app-db!
+                  (driver/with-driver :snowflake
+                    (mt/with-report-timezone-id! "Asia/Kolkata"
+                      (:query (qp.compile/compile query)))))]
+      (is (str/includes? (u/lower-case-en sql) "to_timestamp_ltz")))))
+
+(deftest ^:parallel old-temp-database-names-test
+  (testing "GC takes the database name from each `SHOW TERSE DATABASES` row, and keeps only old temp databases"
+    (is (= ["temp_2023_02_01_00_82e897cb_ad31_4c82_a4b6_3e9e2e1dc1cb_test_data"]
+           (#'test.data.snowflake/old-temp-database-names
+            4
+            [{:name "temp_2023_02_01_00_82e897cb_ad31_4c82_a4b6_3e9e2e1dc1cb_test_data", :kind "STANDARD"}
+             {:name "temp_2050_02_01_00_82e897cb_ad31_4c82_a4b6_3e9e2e1dc1cb_test_data", :kind "STANDARD"}])))))

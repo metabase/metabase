@@ -1014,6 +1014,36 @@
                             :from   [[table-identifier]]}]
       (sql-jdbc/query driver database query))))
 
+(def ^:private show-tables-max-rows
+  "The most rows that `SHOW TABLES` returns."
+  10000)
+
+(defn- row-count-estimates-sql
+  "`SHOW TABLES` for the database `db`, a quoted identifier, with the most rows that it can return."
+  [db]
+  ;; without a `LIMIT`, `SHOW TABLES` fails when it has more rows than that
+  (format "SHOW TABLES IN DATABASE %s LIMIT %d" (quote-schema db) show-tables-max-rows))
+
+(defn- query-row-count-estimates
+  "The row count estimates of the tables of the database `db`, by schema and table name, with the connection `conn`."
+  [^Connection conn db]
+  ;; `SHOW TABLES` reads metadata and needs no running warehouse. It has no views, and `rows` is NULL for an external
+  ;; table. It sorts by schema and name, so when the database has more tables than it returns, the tables of the last
+  ;; schemas get no estimate.
+  (let [rows (jdbc/query {:connection conn}
+                         [(row-count-estimates-sql db)]
+                         {:timeout sql-jdbc.sync/row-count-estimates-timeout-seconds
+                          :row-fn  #(select-keys % [:schema_name :name :rows])})]
+    (when (>= (count rows) show-tables-max-rows)
+      (log/infof (str "Database %s may have more tables than the %d that SHOW TABLES returns; tables after those get"
+                      " no row count estimate.")
+                 db show-tables-max-rows))
+    (sql-jdbc.sync/row-count-estimates (juxt :schema_name :name) :rows rows)))
+
+(defmethod driver/database-supports? [:snowflake :metadata/table-row-count-estimates]
+  [driver _feature _db]
+  (= driver :snowflake))
+
 (defmethod driver/describe-database* :snowflake
   [driver database]
   (let [db-name          (db-name database)
@@ -1049,7 +1079,10 @@
                           ;; See [[metabase.driver.snowflake/describe-database-default-schema-test]] and
                           ;; https://metaboat.slack.com/archives/C04DN5VRQM6/p1706220295862639?thread_ts=1706156558.940489&cid=C04DN5VRQM6
                           ;; for more info.
-                          (vec (sql-jdbc.sync.interface/db-tables driver (.getMetaData conn) "%" db-name)))}))))))
+                          (sql-jdbc.sync/with-row-count-estimates
+                            driver (str "database " db-name)
+                            #(query-row-count-estimates conn db-name) (juxt :schema :name)
+                            (vec (sql-jdbc.sync.interface/db-tables driver (.getMetaData conn) "%" db-name))))}))))))
 
 (defn- fallback-fields-metadata
   "When JDBC DatabaseMetaData.getColumns() fails (e.g. due to unsupported column types like UUID),
