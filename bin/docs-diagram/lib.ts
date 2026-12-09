@@ -248,6 +248,17 @@ const ICONS = {
     `<path fill="${iconFill}" ${stroke(icon)} d="M19 20a3 3 0 0 1 3-3h24v25H22a3 3 0 0 0-3 3z"/>` +
     linePath("M19 45a3 3 0 0 0 3 3h24v-6M26 24h13M26 30h9", icon),
 
+  // A cylinder, for a database.
+  database: ({ icon, iconFill }) =>
+    `<path fill="${iconFill}" ${stroke(icon)} d="M18 22v20c0 3.3 6.3 6 14 6s14-2.7 14-6V22"/>` +
+    `<ellipse cx="32" cy="22" rx="14" ry="6" fill="${iconFill}" ${stroke(icon)}/>` +
+    linePath("M18 32c0 3.3 6.3 6 14 6s14-2.7 14-6", icon),
+
+  // A shield, for a proxy or firewall in front of a service.
+  shield: ({ icon, iconFill }) =>
+    `<path fill="${iconFill}" ${stroke(icon)} d="M32 16l14 5v10c0 9-6 15-14 18-8-3-14-9-14-18V21z"/>` +
+    linePath("M26 32l4 4 8-8", icon),
+
   person: ({ icon, iconFill }) =>
     `<path transform="translate(-414.52 -267)" fill="${iconFill}" ${stroke(icon)} d="M455.188 288.333a8.667 8.667 0 1 1-17.334 0 8.667 8.667 0 0 1 17.334 0M432.78 318.333h27.48c3.046 0 5.391-2.618 3.969-5.311-2.092-3.961-6.861-8.689-17.709-8.689s-15.616 4.728-17.708 8.689c-1.422 2.693.923 5.311 3.968 5.311"/>`,
 } satisfies Record<string, (colors: TileColors) => string>;
