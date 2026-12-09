@@ -49,6 +49,7 @@ jobs:
       postgres: ${{ steps.versions.outputs.postgres }}
       shards: ${{ steps.versions.outputs.shards }}
       mariadb-extra: ${{ steps.versions.outputs.mariadb-extra }}
+      mysql-extra: ${{ steps.versions.outputs.mysql-extra }}
     steps:
       - name: Select versions and shards to test
         id: versions
@@ -56,6 +57,7 @@ jobs:
         env:
           RUN_ALL: ${{ needs.gate.outputs.force-run }}
           MATCHED_FILTERS: ${{ needs.gate.outputs.matched }}
+          RUNNER_EXPERIMENT: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'experiment/app-db-blacksmith-runners' }}
         with:
           script: | # js
             const runAll = process.env.RUN_ALL === 'true';
@@ -149,6 +151,24 @@ jobs:
             ];
             core.setOutput('shards', JSON.stringify(shards));
 
+            const mysql9 = versions.mysql.find(v => v.latest);
+            const mysqlExtra = process.env.RUNNER_EXPERIMENT === 'true'
+              ? ['blacksmith-4vcpu-ubuntu-2604', 'blacksmith-8vcpu-ubuntu-2604'].flatMap(runner =>
+                  [2, 3].map(part => {
+                    const base = shards.find(s => s.name === `EE App DB Tests (Part ${part})`);
+                    return {
+                      runner,
+                      version: { ...mysql9, 'junit-name': `mysql-9-${runner}` },
+                      job: {
+                        ...base,
+                        name: `EE App DB Tests (Part ${part}, ${runner})`,
+                      },
+                    };
+                  }),
+                )
+              : [];
+            core.setOutput('mysql-extra', JSON.stringify(mysqlExtra));
+
             // MariaDB 10.6 is the only server that loads the mariadb_legacy_timestamp snapshot, so a PR that runs the
             // drift comparison also runs the migrations shard there.
             const migrationsShard = shards.find((shard) => shard['snapshot-drift'] !== undefined);
@@ -214,6 +234,13 @@ jobs:
     # Shared by every app DB job below via `*app-db-test-steps`.
     steps: &app-db-test-steps
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      - name: Log runner CPU and memory
+        if: >-
+          ${{ github.event.pull_request.head.repo.full_name == github.repository
+          && github.head_ref == 'experiment/app-db-blacksmith-runners' && matrix.version.name == 'MySQL 9' }}
+        run: |
+          lscpu | grep -E 'Model name|^CPU\(s\):' || true
+          free -h || true
       - name: Test ${{ matrix.version.name }}
         id: test-driver
         uses: ./.github/actions/test-driver
@@ -225,13 +252,14 @@ jobs:
 
   be-tests-mysql:
     needs: [app-db-matrix, runners]
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['app-db - be-tests-mysql'] }}
+    runs-on: ${{ matrix.runner || fromJSON(needs.runners.outputs.map)['app-db - be-tests-mysql'] }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         version: ${{ fromJSON(needs.app-db-matrix.outputs.mysql) }}
         job: ${{ fromJSON(needs.app-db-matrix.outputs.shards) }}
+        include: ${{ fromJSON(needs.app-db-matrix.outputs.mysql-extra) }}
 
     services:
       mysql:
