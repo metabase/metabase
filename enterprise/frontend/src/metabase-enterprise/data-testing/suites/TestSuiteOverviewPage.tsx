@@ -21,22 +21,23 @@ export function TestSuiteOverviewPage() {
   const { suite, isLoading, error } = useRouteTestSuite();
   const catalog = useSuiteTestCatalog();
   const lastRunId = suite?.last_run?.id;
-  const { data: lastRun, isLoading: isLoadingLastRun } =
-    useGetTestSuiteRunQuery(
-      suite != null && lastRunId != null
-        ? { id: suite.id, runId: lastRunId }
-        : skipToken,
-    );
+  const {
+    data: lastRun,
+    isLoading: isLoadingLastRun,
+    error: lastRunError,
+  } = useGetTestSuiteRunQuery(
+    suite !== undefined && lastRunId !== undefined
+      ? { id: suite.id, runId: lastRunId }
+      : skipToken,
+  );
   usePageTitle(suite?.name ?? t`Test suite`);
 
   const isPageLoading = isLoading || catalog.isLoading || isLoadingLastRun;
-  if (suite === undefined || isPageLoading || catalog.error != null) {
+  const pageError = error ?? catalog.error ?? lastRunError;
+  if (suite === undefined || isPageLoading || pageError != null) {
     return (
       <Center h="100%">
-        <LoadingAndErrorWrapper
-          loading={isPageLoading}
-          error={error ?? catalog.error}
-        />
+        <LoadingAndErrorWrapper loading={isPageLoading} error={pageError} />
       </Center>
     );
   }
@@ -47,7 +48,7 @@ export function TestSuiteOverviewPage() {
       <DataTestRunSection
         lastRun={suite.last_run}
         label={t`Run this suite`}
-        description={t`Runs each test in the suite, in order, on its own test data. The real tables aren't touched.`}
+        description={t`Runs each test in the suite, in order, on its own test data. Action tests are rolled back, but SQL that a rollback can't undo can still change real data.`}
         neverRunMessage={t`This suite hasn't been run before.`}
         runsUrl={Urls.dataStudioTestSuiteRuns(suite.id)}
         runButton={

@@ -1,6 +1,9 @@
+import userEvent from "@testing-library/user-event";
+
 import {
   setupGetTestSuiteEndpoint,
   setupListTestSuiteRunsEndpoint,
+  setupRunTestSuiteEndpoint,
 } from "__support__/server-mocks";
 import {
   mockGetBoundingClientRect,
@@ -8,6 +11,7 @@ import {
   screen,
   within,
 } from "__support__/ui";
+import type * as Analytics from "metabase/analytics";
 import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
 import type { TestSuiteRun } from "metabase-types/api";
@@ -19,6 +23,9 @@ import {
 } from "metabase-types/api/mocks";
 
 import { TestSuiteRunsPage } from "./TestSuiteRunsPage";
+
+const { trackSimpleEvent } =
+  jest.requireMock<typeof Analytics>("metabase/analytics");
 
 const SUITE = createMockTestSuite({
   id: 1,
@@ -96,5 +103,27 @@ describe("TestSuiteRunsPage", () => {
     setup({ runs: [] });
 
     expect(await screen.findByText("No runs yet")).toBeInTheDocument();
+  });
+
+  it("tracks a run started from the runs page", async () => {
+    jest.mocked(trackSimpleEvent).mockClear();
+    setup({ runs: [] });
+    setupRunTestSuiteEndpoint({
+      id: 8,
+      suite_id: SUITE.id,
+      status: "passed",
+      members: [],
+    });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: /Run now/ }),
+    );
+
+    expect(trackSimpleEvent).toHaveBeenCalledTimes(1);
+    expect(trackSimpleEvent).toHaveBeenCalledWith({
+      event: "data_test_suite_trigger_manual_run",
+      target_id: SUITE.id,
+      triggered_from: "suite_runs",
+    });
   });
 });

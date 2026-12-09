@@ -63,11 +63,11 @@ export function SuiteMemberTable({
   const getRowUrl = useCallback(
     (row: SuiteMemberRow) => {
       const catalogTest = catalog.getTest(row.testType, row.testEntityId);
-      if (catalogTest == null) {
+      if (catalogTest === undefined) {
         return undefined;
       }
       const runId = row.outcome?.data_test_run_id;
-      return runId != null
+      return runId !== undefined
         ? getSuiteTestRunUrl(catalogTest, runId)
         : catalogTest.url;
     },

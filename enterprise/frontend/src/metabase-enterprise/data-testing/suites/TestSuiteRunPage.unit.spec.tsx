@@ -10,9 +10,10 @@ import {
 } from "__support__/ui";
 import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
-import type { TestSuiteRun } from "metabase-types/api";
+import type { TestSuite, TestSuiteRun } from "metabase-types/api";
 import {
   createMockTestSuite,
+  createMockTestSuiteMember,
   createMockTestSuiteRun,
   createMockTestSuiteRunStoredMember,
 } from "metabase-types/api/mocks";
@@ -28,12 +29,13 @@ const SUITE = createMockTestSuite({ id: 1, name: "Nightly smoke" });
 
 type SetupOpts = {
   run: TestSuiteRun;
+  suite?: TestSuite;
 };
 
-function setup({ run }: SetupOpts) {
+function setup({ run, suite = SUITE }: SetupOpts) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
   setupSuiteTestCatalog();
-  setupGetTestSuiteEndpoint(SUITE);
+  setupGetTestSuiteEndpoint(suite);
   setupGetTestSuiteRunEndpoint(run);
   renderWithProviders(
     <Route
@@ -48,7 +50,7 @@ function setup({ run }: SetupOpts) {
 }
 
 describe("TestSuiteRunPage", () => {
-  it("lists each test's result and links it to the test's own run", async () => {
+  it("lists each test's result and links it to its run, or to the test when it has none", async () => {
     setup({
       run: createMockTestSuiteRun({
         id: 9,
@@ -86,6 +88,66 @@ describe("TestSuiteRunPage", () => {
     expect(screen.getByRole("region", { name: "Info" })).toHaveTextContent(
       "Test User",
     );
+  });
+
+  it("names a test the reader can't read apart from a test that is gone", async () => {
+    setup({
+      suite: {
+        ...SUITE,
+        members: [
+          createMockTestSuiteMember({
+            test_entity_id: "hidden-test",
+            status: "unreadable",
+            test_id: undefined,
+            name: undefined,
+          }),
+        ],
+      },
+      run: createMockTestSuiteRun({
+        id: 9,
+        suite_id: SUITE.id,
+        status: "failed",
+        members: [
+          createMockTestSuiteRunStoredMember({
+            test_entity_id: "hidden-test",
+            status: "failed",
+            position: 0,
+          }),
+          createMockTestSuiteRunStoredMember({
+            test_entity_id: "forbidden-test",
+            status: "forbidden",
+            data_test_run_id: undefined,
+            position: 1,
+          }),
+          createMockTestSuiteRunStoredMember({
+            test_entity_id: "deleted-test",
+            status: "error",
+            data_test_run_id: undefined,
+            position: 2,
+          }),
+        ],
+      }),
+    });
+
+    expect(await screen.findAllByText("A test you can't see")).toHaveLength(2);
+    expect(screen.getAllByText("Missing test")).toHaveLength(1);
+  });
+
+  it("explains that a run that ended with an error has no results", async () => {
+    setup({
+      run: createMockTestSuiteRun({
+        id: 9,
+        suite_id: SUITE.id,
+        status: "error",
+        members: null,
+      }),
+    });
+
+    expect(
+      await screen.findByText(
+        "This run ended with an error before it recorded its results.",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("explains why a timed-out run has no results", async () => {

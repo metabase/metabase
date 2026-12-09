@@ -11,8 +11,10 @@ import {
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
+  waitFor,
   within,
 } from "__support__/ui";
+import type * as Analytics from "metabase/analytics";
 import { UndoListing } from "metabase/common/components/UndoListing";
 import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
@@ -39,9 +41,8 @@ import {
   setupSuiteTestCatalog,
 } from "./test-utils";
 
-const { trackSimpleEvent } = jest.requireMock<{
-  trackSimpleEvent: jest.Mock;
-}>("metabase/analytics");
+const { trackSimpleEvent } =
+  jest.requireMock<typeof Analytics>("metabase/analytics");
 
 type SetupOpts = {
   suite: TestSuite;
@@ -134,7 +135,7 @@ function getResultCell(testName: string | RegExp) {
 
 describe("TestSuiteOverviewPage", () => {
   beforeEach(() => {
-    trackSimpleEvent.mockClear();
+    jest.mocked(trackSimpleEvent).mockClear();
   });
 
   it("says when the last run failed and links to the runs", async () => {
@@ -224,6 +225,19 @@ describe("TestSuiteOverviewPage", () => {
     expect(getResultCell(/Keeps only paid orders/)).toHaveTextContent("—");
   });
 
+  it("shows an error when the last run can't be loaded", async () => {
+    fetchMock.get(`path:/api/ee/test-suite/${SUITE.id}/runs/${LAST_RUN.id}`, {
+      status: 500,
+      body: { message: "The run couldn't be loaded." },
+    });
+    setup({ suite: SUITE });
+
+    expect(
+      await screen.findByText("The run couldn't be loaded."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("row")).not.toBeInTheDocument();
+  });
+
   it("runs the suite and tracks the run", async () => {
     setup({ suite: { ...SUITE, last_run: null } });
     setupRunTestSuiteEndpoint({
@@ -246,6 +260,13 @@ describe("TestSuiteOverviewPage", () => {
       target_id: SUITE.id,
       triggered_from: "suite_overview",
     });
+    await waitFor(() =>
+      expect(
+        fetchMock.callHistory.calls(`path:/api/ee/test-suite/${SUITE.id}`, {
+          method: "GET",
+        }),
+      ).toHaveLength(2),
+    );
   });
 
   it("shows the server's reason when the suite can't run", async () => {
@@ -260,7 +281,7 @@ describe("TestSuiteOverviewPage", () => {
 
     expect(
       await screen.findByText(
-        "The suite didn't run: You don't have permissions to do that.",
+        "The suite run failed: You don't have permissions to do that.",
       ),
     ).toBeInTheDocument();
   });
