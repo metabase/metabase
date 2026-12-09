@@ -94,6 +94,22 @@
       (is (re-find #"(?m)^- sync-tables: failed, started .*: ERROR: relation \"x\" does not exist Hint: check it$"
                    (run-tool doctor.warehouse/database-status-tool db-id))))))
 
+(deftest database-status-task-error-fallback-test
+  (mt/with-temp [:model/Database    {db-id :id} {:engine :h2 :details {:db "mem:doctor-fallback"}}
+                 :model/TaskHistory _           {:db_id        db-id
+                                                 :task         "sync-tables"
+                                                 :status       :failed
+                                                 :task_details {:exception "class java.net.UnknownHostException"}}
+                 :model/TaskHistory _           {:db_id        db-id
+                                                 :task         "sync-fields"
+                                                 :status       :failed
+                                                 :task_details {}}]
+    (let [out (run-tool doctor.warehouse/database-status-tool db-id)]
+      (testing "a failed task with no message shows the class of its exception"
+        (is (re-find #"(?m)^- sync-tables: failed, started .*: class java\.net\.UnknownHostException$" out)))
+      (testing "a failed task with no message and no exception says that it has no error message"
+        (is (re-find #"(?m)^- sync-fields: failed, started .*: no error message$" out))))))
+
 (deftest database-status-failed-tasks-of-every-job-test
   (testing "a job that fails often does not push the failure of another task out, and its error entries are shown"
     (let [now (t/offset-date-time)]
