@@ -259,6 +259,17 @@
           (testing "row deleted between reading blob ids and content"
             (is (=? {:status :success} (push! #(card/delete-cards! [(:id deleted)]))))))))))
 
+(deftest push-names-same-named-files-by-entity-id-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
+                     :model/Card       older  {:name "Dup Name" :collection_id (:id synced) :entity_id "bbbbbbbbbbbbbbbbbbbbb"}
+                     :model/Card       newer  {:name "Dup Name" :collection_id (:id synced) :entity_id "aaaaaaaaaaaaaaaaaaaaa"}]
+        (remote-sync.tu/push! url nil)
+        (testing "same-named entities of one folder get their file names by entity id, whatever order they were created in"
+          (is (str/ends-with? (remote-sync.tu/entity-path! url "main" newer) "/dup_name.yaml"))
+          (is (str/ends-with? (remote-sync.tu/entity-path! url "main" older) "/dup_name_2.yaml")))))))
+
 (deftest pull-keeps-local-changes-test
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]

@@ -660,28 +660,28 @@
                                   :source {:type :query :query (lib/native-query (mt/metadata-provider) "SELECT 1 AS X")}
                                   :target {:type :table :schema "PUBLIC" :name "WORKTREE_RUN"}}))
 
-(defn- insert-and-check-can-execute!
+(defn- insert-and-check-can-run!
   "Whether a new transform of the test Database can run in the worktree with `worktree-id`."
   [worktree-id]
   (mdb/with-worktree-scope worktree-id
-    (let [transform (insert-transform! (str "can-execute-" worktree-id))]
+    (let [transform (insert-transform! (str "can-run-" worktree-id))]
       (try
         (mt/with-current-user (mt/user->id :crowberto)
-          (:can_execute (t2/hydrate transform :can_execute)))
+          (:can_run (t2/hydrate transform :can_run)))
         (finally
           (t2/delete! :model/Transform :id (:id transform)))))))
 
-(deftest can-execute-follows-the-worktrees-workspace-test
+(deftest can-run-follows-the-worktrees-workspace-test
   (mt/with-premium-features #{:workspaces :transforms-basic}
     (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
       (worktree.tu/with-worktree [owner-id]
         (worktree.tu/with-worktree [reader-id]
           (own-workspace! owner-id "ws_tree" (guest-details))
           (testing "a transform can run in the default worktree, and in a worktree that owns a workspace for its database"
-            (is (true? (insert-and-check-can-execute! mdb/default-worktree-id)))
-            (is (true? (insert-and-check-can-execute! owner-id))))
+            (is (true? (insert-and-check-can-run! mdb/default-worktree-id)))
+            (is (true? (insert-and-check-can-run! owner-id))))
           (testing "it can not run in a worktree with no workspace of its own for its database"
-            (is (false? (insert-and-check-can-execute! reader-id)))))))))
+            (is (false? (insert-and-check-can-run! reader-id)))))))))
 
 (defn- wait-for-run
   "The TransformRun of the transform with `transform-id` in the worktree with `worktree-id`, once it is finished."

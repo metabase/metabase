@@ -1,5 +1,5 @@
 import {
-  isLibraryCollection,
+  isLibraryRootOrSubCollection,
   isSyncedCollection,
 } from "metabase/common/collections/utils";
 import type { NavbarCollection } from "metabase/nav/types";
@@ -15,7 +15,7 @@ export function getOfficialCollections({
 }: GetOfficialCollectionsOpts): NavbarCollection[] {
   return rootCollections.filter(
     (collection) =>
-      !isLibraryCollection(collection) &&
+      !isLibraryRootOrSubCollection(collection) &&
       isSyncedCollection(collection, { isRemoteSyncEnabled }),
   );
 }

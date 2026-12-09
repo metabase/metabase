@@ -6404,3 +6404,58 @@
         (migrate! :down 64)
         (is (some? (:recipient_external (subscription))))
         (is (some? (:recipient_external (alert))))))))
+
+(deftest remote-sync-auto-import-off-over-unsynced-content-test
+  (doseq [[label {:keys [library-synced? transforms-synced? content]} off?]
+          [["a snippet while the Library isn't synced turns auto-import off"
+            {:library-synced? false :content :snippet} true]
+           ["a snippet while the Library is synced keeps auto-import"
+            {:library-synced? true :content :snippet} false]
+           ["a collection in a Library that isn't synced turns auto-import off"
+            {:library-synced? false :content :library-collection} true]
+           ["a transform tag while transforms don't sync turns auto-import off"
+            {:library-synced? true :transforms-synced? false :content :transform-tag} true]
+           ["a transform tag while transforms sync keeps auto-import"
+            {:library-synced? true :transforms-synced? true :content :transform-tag} false]]]
+    (testing (str "zecel9: " label)
+      (impl/test-migrations ["zecel9"] [migrate!]
+        (t2/insert! :setting {:key "remote-sync-auto-import" :value "true"})
+        (when transforms-synced?
+          (t2/insert! :setting {:key "remote-sync-transforms" :value "true"}))
+        (let [library-id (or (t2/select-one-pk :collection :entity_id "librarylibrarylibrary")
+                             (t2/insert-returning-pk! :collection {:name       "Library"
+                                                                   :slug       "library"
+                                                                   :location   "/"
+                                                                   :entity_id  "librarylibrarylibrary"
+                                                                   :created_at [:now]}))]
+          (t2/update! :collection :id library-id {:is_remote_synced library-synced?})
+          (case content
+            :snippet
+            (let [user-id (t2/insert-returning-pk! :core_user {:first_name    "Test"
+                                                               :last_name     "User"
+                                                               :email         "user@example.com"
+                                                               :entity_id     "remotesynctestuser000"
+                                                               :date_joined   [:now]
+                                                               :password      "password"
+                                                               :password_salt "salt"})]
+              (t2/insert! :native_query_snippet {:name       "Snippet"
+                                                 :content    "1 = 1"
+                                                 :creator_id user-id
+                                                 :entity_id  "remotesynctestsnippet"
+                                                 :created_at [:now]
+                                                 :updated_at [:now]}))
+
+            :library-collection
+            (t2/insert! :collection {:name       "Library collection"
+                                     :slug       "library_collection"
+                                     :location   (format "/%d/" library-id)
+                                     :entity_id  "remotesynctestcollect"
+                                     :created_at [:now]})
+
+            :transform-tag
+            (t2/insert! :transform_tag {:name       "Tag"
+                                        :entity_id  "remotesynctesttag0000"
+                                        :created_at [:now]
+                                        :updated_at [:now]}))
+          (migrate!)
+          (is (= (not off?) (t2/exists? :setting :key "remote-sync-auto-import"))))))))
