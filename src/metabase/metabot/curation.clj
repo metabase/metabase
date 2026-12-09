@@ -58,8 +58,8 @@
 
 (defn- feature-gates
   "Which curation signals the licence currently grants. The signals are read live from the source tables, where a
-  review, an official collection, or a Library stays after a downgrade, so each one counts only while its feature
-  is active, as in [[metabot.db/metabot-metrics-and-models]] and the in-place search filter."
+  review, an official or remote-synced collection, or a Library stays after a downgrade, so each one counts only
+  while its feature is active, as in [[metabot.db/metabot-metrics-and-models]] and the in-place search filter."
   []
   (update-vals curation-features premium-features/has-feature?))
 
@@ -71,11 +71,11 @@
     (metabot.db/verified-item-ids ids item-type)))
 
 (defn- collection-info
-  "`collection-id → {:authority_level :location :type}` for the given ids."
+  "`collection-id → {:authority_level :is_remote_synced :location :type}` for the given ids."
   [coll-ids]
   (when (seq coll-ids)
     (update-vals (metabot.db/collection-curation-info-by-id coll-ids)
-                 #(select-keys % [:authority_level :location :type]))))
+                 #(select-keys % [:authority_level :is_remote_synced :location :type]))))
 
 (defn- root-id-of
   "The id of the top-level ancestor in `location`, or nil for a top-level Collection."
@@ -106,7 +106,7 @@
   "`[id signal-map]` pairs for collection-housed, moderatable models (report_card-backed and dashboards). An archived
   item, or a Card owned by a document, gets no pair: search never returns either, so neither is curated."
   [search-model t2-model item-type ids]
-  (let [{:keys [verified? official? library?]} (feature-gates)
+  (let [{:keys [verified? official? remote-synced? library?]} (feature-gates)
         rows     (->> (case t2-model
                         :model/Card      (metabot.db/card-curation-rows ids)
                         :model/Dashboard (metabot.db/dashboard-curation-rows ids))
@@ -120,6 +120,7 @@
            ;; authority_level is keyword-transformed on read (collection :type is not — it stays a string,
            ;; which is what curated? and library-root-collection-types expect)
            :official_collection  (and official? (= :official (:authority_level (get coll collection_id))))
+           :is_remote_synced     (and remote-synced? (:is_remote_synced (get coll collection_id)))
            :root_collection_type (when library? (root-collection-type-of coll roots collection_id))}])))
 
 (defn- table-curation-signals

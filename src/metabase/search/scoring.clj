@@ -115,10 +115,11 @@
 
 (defn official-collection-columns
   "The index columns that rank a result higher for its collection: `official_collection` with the official collections
-  feature."
+  feature, and `is_remote_synced` with the remote sync feature."
   []
   (cond-> []
-    (premium-features/has-feature? :official-collections) (conj :official_collection)))
+    (premium-features/has-feature? :official-collections) (conj :official_collection)
+    (premium-features/has-feature? :remote-sync)          (conj :is_remote_synced)))
 
 (defn library-collection-type?
   "Whether `collection-type`, the `type` of a Collection, puts it in the Library."
