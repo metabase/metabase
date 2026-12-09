@@ -20,18 +20,20 @@
    [metabase.warehouses.models.database :as database]
    [toucan2.core :as t2]))
 
-(set! *warn-on-reflection* true)
-
 (defn- dependencies
   "The dependencies that the dependency job computes for the saved test `test-id` of `model` and `entity-type`."
   [model entity-type test-id]
   (let [[hydrated] (deps.calculation/hydrate-entities entity-type [(t2/select-one model :id test-id)])]
     (deps.calculation/calculate-deps entity-type hydrated)))
 
+(def ^:private id-columns
+  "The columns of an input or a fixture with one integer column `id`."
+  [{:name "id" :cast_type "INTEGER"}])
+
 (defn- rows-input
   "A rows input standing in for `table`, with one integer column `id` and no rows."
   [table]
-  {:table table :format :rows :columns [{:name "id" :cast_type "INTEGER"}] :rows []})
+  {:table table :format :rows :columns id-columns :rows []})
 
 (defn- sql-input
   "A SQL input standing in for `table`, whose rows `sql` selects."
@@ -54,7 +56,8 @@
                    :model/CardTest {test-id :id} {:card_id      card-id
                                                   :inputs       [(sql-input (table-ref :orders)
                                                                             (str "SELECT o.* FROM orders o"
-                                                                                 " JOIN products p ON p.id = o.product_id"))]
+                                                                                 " JOIN products p"
+                                                                                 " ON p.id = o.product_id"))]
                                                   :expectations []}]
       (is (= {:card  #{card-id}
               :table        #{(mt/id :orders) (mt/id :products)}
@@ -71,7 +74,9 @@
     (mt/with-temp [:model/Card     {card-id :id} {:dataset_query (data-testing.test-util/table-query :venues)}
                    :model/CardTest {test-id :id} {:card_id      card-id
                                                   :inputs       [(rows-input {:schema "PUBLIC" :name "no_such_table"})]
-                                                  :expectations [{:type :empty :name "e" :sql "SELECT * FROM checkins"}]}]
+                                                  :expectations [{:type :empty
+                                                                  :name "e"
+                                                                  :sql  "SELECT * FROM checkins"}]}]
       (is (= {:card #{card-id} :table #{} :test-fixture #{}}
              (dependencies :model/CardTest :card-test test-id))))))
 
@@ -91,7 +96,8 @@
         (is (= {:measure #{measure-id} :table #{} :test-fixture #{}}
                (dependencies :model/MeasureTest :measure-test measure-test)))))
     (mt/with-actions-test-data-and-actions-enabled
-      (mt/with-actions [_                   {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
+      (mt/with-actions [_                   {:type          :model
+                                             :dataset_query (data-testing.test-util/table-query :categories)}
                         {:keys [action-id]} {}]
         (mt/with-temp [:model/ActionTest {action-test :id} {:action_id action-id :inputs [] :expectations []}]
           (is (= {:action #{action-id} :table #{} :test-fixture #{}}
@@ -123,6 +129,13 @@
             (is (= #{[:card card-id] [:table (mt/id :venues)]}
                    (edges-from :card-test test-id)))))))))
 
+(defn- unreferenced
+  "The `[type id]` of each node that `GET /graph/unreferenced` lists to `user` for `params`."
+  [user & params]
+  (into #{}
+        (map (juxt :type :id))
+        (:data (apply mt/user-http-request user :get 200 "ee/dependencies/graph/unreferenced" params))))
+
 (deftest ^:synchronized graph-api-test
   (mt/with-premium-features #{:dependencies :transforms-testing}
     (mt/with-temp [:model/Collection {collection-id :id} {}
@@ -140,9 +153,9 @@
                                                       :id test-id :type "card-test")]
             (is (=? {:data {:name "Orders test" :card {:id card-id :name "Orders card"}}}
                     (m/find-first #(= ["card-test" test-id] ((juxt :type :id) %)) nodes)))
-            (testing "and leaves tests out of the counts of the dependents of the card, as the frontend does not show them yet"
-              (is (not (contains? (:dependents_count (m/find-first #(= ["card" card-id] ((juxt :type :id) %)) nodes))
-                                  :card-test))))))
+            (testing "and leaves tests out of the counts of the dependents of the card"
+              (is (=? {:dependents_count nil}
+                      (m/find-first #(= ["card" card-id] ((juxt :type :id) %)) nodes))))))
         (testing "GET /graph/dependents lists a card's tests when asked for their type, and only then"
           (let [dependents (fn [& params]
                              (into #{}
@@ -152,23 +165,15 @@
             (is (= #{["card-test" test-id]} (dependents :dependent-types "card-test")))
             (is (not (contains? (dependents) ["card-test" test-id])))))
         (testing "the lists hold a card's tests for a user who can read the card, and for no one else"
-          (let [listed? (fn []
-                          (->> (mt/user-http-request :rasta :get 200 "ee/dependencies/graph/unreferenced"
-                                                     :query "Orders test" :types "card-test")
-                               :data
-                               (some #(= ["card-test" test-id] ((juxt :type :id) %)))
-                               boolean))]
+          (let [listed? #(contains? (unreferenced :rasta :query "Orders test" :types "card-test")
+                                    ["card-test" test-id])]
             (mt/with-non-admin-groups-no-collection-perms collection-id
               (is (false? (listed?)))
               (perms/grant-collection-read-permissions! (perms/all-users-group) collection-id)
               (is (true? (listed?))))))
         (testing "GET /graph/unreferenced leaves tests out unless asked for their type"
-          (let [unreferenced? (fn [& params]
-                                (->> (apply mt/user-http-request :crowberto :get 200 "ee/dependencies/graph/unreferenced"
-                                            :query "Orders test" params)
-                                     :data
-                                     (some #(= ["card-test" test-id] ((juxt :type :id) %)))
-                                     boolean))]
+          (let [unreferenced? #(contains? (apply unreferenced :crowberto :query "Orders test" %&)
+                                          ["card-test" test-id])]
             (is (false? (unreferenced?)))
             (is (true? (unreferenced? :types "card-test")))))))))
 
@@ -176,14 +181,14 @@
   (testing "computing the dependencies of saved tests reads the app DB a number of times that does not grow with them"
     (mt/with-temp [:model/Card {card-id :id} {:dataset_query (data-testing.test-util/table-query :orders)}]
       (mt/with-model-cleanup [:model/CardTest]
-        (let [tests   (fn [n]
+        (let [inputs  [(rows-input (table-ref :orders)) (fixture-input (table-ref :venues) "some-fixture")]
+              tests   (fn [n]
                         (vec (for [i (range n)]
                                (t2/insert-returning-instance! :model/CardTest
                                                               {:card_id      card-id
                                                                :creator_id   (mt/user->id :crowberto)
                                                                :name         (str "test " i)
-                                                               :inputs       [(rows-input (table-ref :orders))
-                                                                              (fixture-input (table-ref :venues) "some-fixture")]
+                                                               :inputs       inputs
                                                                :expectations []}))))
               counted (fn [n]
                         (let [rows (tests n)]
@@ -194,12 +199,12 @@
 (deftest fixture-edges-test
   (testing "a saved test depends on the test fixtures its inputs name that this instance has"
     (mt/with-temp [:model/TestFixture {fixture-id :id fixture-eid :entity_id} {:name         "orders fixture"
-                                                                               :columns      [{:name "id" :cast_type "INTEGER"}]
+                                                                               :columns      id-columns
                                                                                :fixture_rows [{"id" 1}]}
                    :model/Card        {card-id :id}  {:dataset_query (data-testing.test-util/table-query :orders)}
                    :model/CardTest    {test-id :id}  {:card_id      card-id
                                                       :inputs       [(fixture-input (table-ref :orders) fixture-eid)
-                                                                     (fixture-input (table-ref :venues) "no-such-fixture-xyz")]
+                                                                     (fixture-input (table-ref :venues) "absent")]
                                                       :expectations []}]
       (is (= {:card         #{card-id}
               :table        #{(mt/id :orders) (mt/id :venues)}
@@ -209,7 +214,7 @@
 (deftest ^:synchronized fixture-node-test
   (mt/with-premium-features #{:dependencies :transforms-testing}
     (mt/with-temp [:model/TestFixture {fixture-id :id} {:name         "Unused fixture qx"
-                                                        :columns      [{:name "id" :cast_type "INTEGER"}]
+                                                        :columns      id-columns
                                                         :fixture_rows [{"id" 1}]}]
       (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
         (deps.test/synchronously-run-dependency-job!)
@@ -218,14 +223,8 @@
                   (m/find-first #(= ["test-fixture" fixture-id] ((juxt :type :id) %))
                                 (:nodes (mt/user-http-request :crowberto :get 200 "ee/dependencies/graph"
                                                               :id fixture-id :type "test-fixture"))))))
-        (testing "GET /graph/unreferenced lists a fixture no test names only when asked for fixtures, and only to a user
-                  who may read fixtures"
-          (let [listed? (fn [user & params]
-                          (->> (apply mt/user-http-request user :get 200 "ee/dependencies/graph/unreferenced"
-                                      :query "Unused fixture qx" params)
-                               :data
-                               (some #(= ["test-fixture" fixture-id] ((juxt :type :id) %)))
-                               boolean))]
+        (testing "GET /graph/unreferenced lists an unused fixture only when asked for fixtures, to its readers"
+          (let [listed? #(contains? (apply unreferenced %1 :query "Unused fixture qx" %&) ["test-fixture" fixture-id])]
             (is (false? (listed? :crowberto)))
             (is (true? (listed? :crowberto :types "test-fixture")))
             (is (false? (listed? :rasta :types "test-fixture")))))))))
@@ -234,7 +233,7 @@
   (testing "GET /graph/unreferenced does not count a test's edges as uses, except its edges to fixtures"
     (mt/with-premium-features #{:dependencies :transforms-testing}
       (mt/with-temp [:model/TestFixture {fixture-id :id fixture-eid :entity_id} {:name         "Used fixture qz"
-                                                                                 :columns      [{:name "id" :cast_type "INTEGER"}]
+                                                                                 :columns      id-columns
                                                                                  :fixture_rows [{"id" 1}]}
                      :model/Card        {card-id :id}  {:name          "Tested card qz"
                                                         :dataset_query (data-testing.test-util/table-query :orders)}
@@ -245,11 +244,7 @@
                                                         :expectations []}]
         (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
           (deps.test/synchronously-run-dependency-job!)
-          (let [listed (fn [& params]
-                         (into #{}
-                               (map (juxt :type :id))
-                               (:data (apply mt/user-http-request :crowberto :get 200 "ee/dependencies/graph/unreferenced"
-                                             :query "qz" params))))]
+          (let [listed #(apply unreferenced :crowberto :query "qz" %&)]
             (testing "a card that only its test reads is listed"
               (is (contains? (listed) ["card" card-id])))
             (testing "a fixture that a test reads is not"
@@ -267,12 +262,7 @@
                                                     :expectations []}]
         (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
           (deps.test/synchronously-run-dependency-job!)
-          (let [listed? (fn []
-                          (->> (mt/user-http-request :crowberto :get 200 "ee/dependencies/graph/unreferenced"
-                                                     :query "qa" :types "card-test")
-                               :data
-                               (some #(= ["card-test" test-id] ((juxt :type :id) %)))
-                               boolean))]
+          (let [listed? #(contains? (unreferenced :crowberto :query "qa" :types "card-test") ["card-test" test-id])]
             (is (true? (listed?)))
             (t2/update! :model/Card :id card-id {:archived true})
             (is (false? (listed?)))))))))
@@ -292,7 +282,7 @@
   (:id (first (test-fixture/create-test-fixtures! [{:entity_id  fixture-eid
                                                     :name       "fixture"
                                                     :creator_id (mt/user->id :crowberto)
-                                                    :columns    [{:name "id" :cast_type "INTEGER"}]
+                                                    :columns    id-columns
                                                     :rows       [{"id" 1}]}]))))
 
 (deftest ^:synchronized fixture-created-after-test-edge-test
@@ -322,8 +312,7 @@
                    (edges-from :card-test control)))))))))
 
 (deftest ^:synchronized fixture-writes-statement-count-test
-  (testing "the event consumers of creating and deleting fixtures run a number of statements that does not grow with
-            the fixtures"
+  (testing "the event consumers of fixture writes run a number of statements that does not grow with the fixtures"
     (mt/with-premium-features #{:dependencies :transforms-testing}
       (mt/with-temp [:model/Card {card-id :id} {:dataset_query (data-testing.test-util/table-query :orders)}]
         (mt/with-model-cleanup [:model/CardTest :model/TestFixture :model/Dependency :model/DependencyStatus]
@@ -337,7 +326,7 @@
                                                                      {:entity_id  eid
                                                                       :name       eid
                                                                       :creator_id (mt/user->id :crowberto)
-                                                                      :columns    [{:name "id" :cast_type "INTEGER"}]
+                                                                      :columns    id-columns
                                                                       :rows       []})
                                                                    eids))))]
                               [create
@@ -382,13 +371,6 @@
             (is (= #{[:card card-b] [:table (mt/id :orders)]}
                    (edges-from :card-test test-id)))))))))
 
-(defn- unreferenced
-  "The `[type id]` of each node that `GET /graph/unreferenced` lists to `user` for `params`."
-  [user & params]
-  (into #{}
-        (map (juxt :type :id))
-        (:data (apply mt/user-http-request user :get 200 "ee/dependencies/graph/unreferenced" params))))
-
 (deftest ^:synchronized unreferenced-default-without-hidden-types-test
   (testing "with no hidden types, GET /graph/unreferenced still leaves tests out unless asked for their type"
     (mt/with-premium-features #{:dependencies :transforms-testing}
@@ -422,7 +404,8 @@
                      :model/Card     {tested-id :id} {:dataset_query (data-testing.test-util/table-query :orders)}
                      :model/Card     {mixed-id :id}  {:dataset_query (data-testing.test-util/table-query :orders)}
                      :model/Card     _               {:type          :question
-                                                      :dataset_query (mt/mbql-query nil {:source-table (str "card__" mixed-id)})}
+                                                      :dataset_query (mt/mbql-query nil
+                                                                       {:source-table (str "card__" mixed-id)})}
                      :model/CardTest _               {:card_id tested-id :inputs [] :expectations []}
                      :model/CardTest _               {:card_id mixed-id :inputs [] :expectations []}]
         (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
@@ -446,11 +429,12 @@
   (testing "GET /graph/unreferenced lists a fixture to a data analyst while advanced permissions are on, and not to a
             user without the role"
     (mt/with-temp [:model/TestFixture {fixture-id :id} {:name         "Analyst fixture qd"
-                                                        :columns      [{:name "id" :cast_type "INTEGER"}]
+                                                        :columns      id-columns
                                                         :fixture_rows [{"id" 1}]}]
       (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
         (let [listed? (fn []
-                        (contains? (unreferenced :lucky :query "qd" :types "test-fixture") ["test-fixture" fixture-id]))]
+                        (contains? (unreferenced :lucky :query "qd" :types "test-fixture")
+                                   ["test-fixture" fixture-id]))]
           (mt/with-premium-features (conj data-testing.test-util/data-analyst-features :dependencies)
             (deps.test/synchronously-run-dependency-job!)
             (testing "a user without the role does not list it"
@@ -523,17 +507,20 @@
       (let [input   (rows-input (table-ref :categories))
             counted (fn counted [n action-ids]
                       (if (zero? n)
-                        (let [tests (mapv #(t2/insert-returning-instance! :model/ActionTest {:action_id    %
-                                                                                             :creator_id   (mt/user->id :crowberto)
-                                                                                             :name         "counted"
-                                                                                             :inputs       [input]
-                                                                                             :expectations []})
+                        (let [tests (mapv #(t2/insert-returning-instance! :model/ActionTest
+                                                                          {:action_id    %
+                                                                           :creator_id   (mt/user->id :crowberto)
+                                                                           :name         "counted"
+                                                                           :inputs       [input]
+                                                                           :expectations []})
                                           action-ids)]
                           (try
                             (events.tu/statement-count! #(deps.calculation/hydrate-entities :action-test tests))
                             (finally
                               (t2/delete! :model/ActionTest :id [:in (map :id tests)]))))
-                        (mt/with-actions [_                   {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
+                        (mt/with-actions [_                   {:type          :model
+                                                               :dataset_query (data-testing.test-util/table-query
+                                                                               :categories)}
                                           {:keys [action-id]} {}]
                           (counted (dec n) (conj action-ids action-id)))))]
         (counted 1 [])
@@ -588,7 +575,7 @@
                                                             :start_time (later 2)}
                        :model/TestFixture {fixture-id :id} {:name       "Creator fixture"
                                                             :creator_id (mt/user->id :rasta)
-                                                            :columns    [{:name "id" :cast_type "INTEGER"}]
+                                                            :columns    id-columns
                                                             :fixture_rows [{"id" 1}]}]
           (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
             (deps.test/synchronously-run-dependency-job!)
