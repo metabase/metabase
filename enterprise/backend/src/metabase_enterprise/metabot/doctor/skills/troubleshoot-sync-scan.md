@@ -14,6 +14,7 @@ Check first:
 - Call `database_status` for that database. It gives the initial sync status, the schema filter, and the newest sync and scan tasks with the error of each failed step.
 - A `sync` row can say success while one of its steps failed: look at the failed tasks too.
 - No failed tasks does not show that sync works. A scheduled sync that cannot connect writes no task at all, so call `check_database_connection` as well.
+- If `database_status` or `database_overview` says that scheduled syncs are off, no scheduled sync runs, and that explains a sync that is old or missing, not a connection problem. Tell the admin to sync the database by hand, and ask whether the setting is on for a reason before they turn it off.
 - `database_status` shows the schema filter as `*-filters-type` (inclusion or exclusion) and `*-filters-patterns` (comma-separated, `*` is a wildcard). If the filter leaves out the schema of the missing table, that is the cause.
 - When a question fails, or says that a relation or table does not exist, call `question_status` for it. If you do not have its id, find it with `search`. `question_status` gives the error of each failed run, the source table of the question and whether that table is active in Metabase, and when the database last synced. For a question written in SQL, read its SQL with read_resource (`metabase://question/{id}`).
 - A check can't tell whether it's missing for everyone or only some people, or whether it's new, so still ask those.

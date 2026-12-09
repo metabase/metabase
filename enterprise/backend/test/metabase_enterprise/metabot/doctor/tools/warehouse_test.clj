@@ -129,6 +129,19 @@
             (is (= 5 (count (re-seq #"(?m)^- persist-refresh: failed, .*permission denied for schema cache" out))))
             (is (not (str/includes? out "\"success\"")))))))))
 
+(deftest auto-sync-off-test
+  (mt/with-temp [:model/Database {db-id :id} {:engine :h2 :details {:db "mem:doctor-auto-sync"}}]
+    (testing "when scheduled syncs are off, both tools say so"
+      (mt/with-temporary-setting-values [disable-auto-sync true]
+        (doseq [out [(run-tool doctor.warehouse/database-status-tool db-id)
+                     (run-tool doctor.warehouse/database-overview-tool)]]
+          (is (str/includes? out "Scheduled syncs and scans are off on this instance")))))
+    (testing "when they are on, no line says anything about it"
+      (mt/with-temporary-setting-values [disable-auto-sync false]
+        (doseq [out [(run-tool doctor.warehouse/database-status-tool db-id)
+                     (run-tool doctor.warehouse/database-overview-tool)]]
+          (is (not (str/includes? out "disable-auto-sync"))))))))
+
 (deftest database-status-engine-specific-details-test
   (testing "the connection details that name the target on Oracle, Athena and Databricks are shown"
     (mt/with-temp [:model/Database {db-id :id} {:engine  :h2

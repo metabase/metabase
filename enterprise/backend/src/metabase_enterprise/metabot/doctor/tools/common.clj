@@ -10,10 +10,12 @@
   The tools read instance state only through the `:api` functions of the modules that own it (for example
   `premium-features`), never through app-DB queries of their own, so the rules of that state stay in its module.
 
-  Everything a tool returns goes to the AI provider and into the saved conversation. So an output never holds setting
-  values, and each area names the data that its outputs hold. [[tool-output]] puts the whole text through
-  [[redact/redact]], which does not change the text yet. [[error-text]] also redacts each error before it shortens it,
-  so a redaction rule sees the whole error."
+  Everything a tool returns goes to the AI provider and into the saved conversation. So an output holds no setting
+  values, and each area names the data that its outputs hold. The one exception is `disable-auto-sync` in the
+  warehouse tools, a boolean that is not secret: when it is on, no scheduled sync runs.
+
+  [[tool-output]] puts the whole text through [[redact/redact]], which does not change the text yet. [[error-text]]
+  also redacts each error before it shortens it, so a redaction rule sees the whole error."
   (:require
    [clojure.string :as str]
    [java-time.api :as t]

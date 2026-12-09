@@ -62,6 +62,16 @@
   []
   (t/minus (t/offset-date-time) (t/days failure-days)))
 
+(defn- auto-sync-lines
+  "One line that says that scheduled syncs are off, when the `disable-auto-sync` setting is on, else none. Then a
+  scheduled sync or scan does not run and writes no task history row, so no rows does not show a connection problem.
+  The setting has no field in the Admin settings: an admin sets it with its environment variable."
+  []
+  (when (warehouses/disable-auto-sync)
+    [(str "Scheduled syncs and scans are off on this instance: the setting `disable-auto-sync` (environment variable "
+          "`MB_DISABLE_AUTO_SYNC`) is on. No scheduled sync or scan runs, and none writes a task. A sync that someone "
+          "starts by hand still runs.")]))
+
 (def ^:private database-id-arg
   [:map {:closed true}
    [:database_id [:int {:min         1
@@ -140,6 +150,7 @@
     (task-lines (str "Failed tasks of this database in the last " failure-days " days, of every job and sync step, "
                      "newest first (up to " failed-task-count " of each task):")
                 (task-history/failed-for-database id failed-task-count (failed-since)))
+    (auto-sync-lines)
     ["Each sync step has its own row. A `sync` row can say success while one of its steps failed."
      "A scheduled sync that cannot connect writes no row at all. So no failed rows does not show that sync works."])))
 
@@ -280,6 +291,7 @@
           ["- none"])
       (when (> (count dbs) max-overview-databases)
         [(str "(" (- (count dbs) max-overview-databases) " more databases are not listed.)")])
+      (auto-sync-lines)
       ["The sync schedule is a Quartz cron expression in the time zone of the Metabase server."
        (str "A scheduled sync that cannot connect writes no task. So a newest successful sync that is much older than "
             "the sync schedule can show a failure that has no failed task.")
