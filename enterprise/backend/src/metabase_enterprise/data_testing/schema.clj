@@ -799,19 +799,6 @@
     [:name    {:optional true} :string]
     [:result  {:optional true} ::run-result]]])
 
-(mr/def ::test-suite-run
-  "A run of a test suite. `:members` is nil while the run is started, and stays nil when it ends in `:error`, or in
-  `:timeout` because the process running it stopped. `:suite_id` is nil once the suite is deleted."
-  [:map {:closed true}
-   [:id             ms/PositiveInt]
-   [:suite_id       [:maybe ms/PositiveInt]]
-   [:initiated_by   [:maybe ::lib.schema.id/user]]
-   [:status         ::run-status]
-   [:start_time     ms/TemporalInstant]
-   [:end_time       [:maybe ms/TemporalInstant]]
-   [:last_heartbeat ms/TemporalInstant]
-   [:members        [:maybe ::test-suite-run.stored-members]]])
-
 (mr/def ::test-suite.last-run
   "The newest run of a test suite, without its members."
   [:map {:closed true}
@@ -819,6 +806,17 @@
    [:status     ::run-status]
    [:start_time ms/TemporalInstant]
    [:end_time   [:maybe ms/TemporalInstant]]])
+
+(mr/def ::test-suite-run
+  "A run of a test suite. `:members` is nil while the run is started, and stays nil when it ends in `:error`, or in
+  `:timeout` because the process running it stopped. `:suite_id` is nil once the suite is deleted."
+  [:merge
+   ::test-suite.last-run
+   [:map {:closed true}
+    [:suite_id       [:maybe ms/PositiveInt]]
+    [:initiated_by   [:maybe ::lib.schema.id/user]]
+    [:last_heartbeat ms/TemporalInstant]
+    [:members        [:maybe ::test-suite-run.stored-members]]]])
 
 (mr/def ::test-suite-run.result
   "The outcome of a suite run as the run endpoint returns it. `:status` is `:timeout` when the cluster reaper timed the
