@@ -65,17 +65,13 @@ Once you save a question, you can click on the **info** icon in the upper right 
 
 ![Info sidesheet](./images/info-sidesheet.png)
 
-### Overview tab
+- **Description**: You can add a description, and descriptions even support Markdown!
+- **Details**: Who created the question and who edited it last, the collection or dashboard the question is saved in, and the data the question is based on.
+- **_N_ fields**: The columns the question returns.
+- **Linked tables**: The tables the question is linked to.
+- **History**: See [history](../exploration-and-organization/history.md).
 
-- Description, which you can add–descriptions even support Markdown!
-- Who created the question, and who edited it last
-- The collection or dashboard the question is saved in
-- The data the question is based on.
-- The question's Entity ID (which you can use with [Serialization](../installation-and-operation/serialization.md) to keep IDs consistent across multiple Metabases).
-
-### History tab
-
-See [history](../exploration-and-organization/history.md).
+On Pro and Enterprise plans, click **Entity ID info** at the bottom of the info panel to see the question's Entity ID (which you can use with [Serialization](../installation-and-operation/serialization.md) to keep IDs consistent across multiple Metabases).
 
 ## Downloading your question's results
 
