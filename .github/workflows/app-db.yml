@@ -214,6 +214,13 @@ jobs:
     # Shared by every app DB job below via `*app-db-test-steps`.
     steps: &app-db-test-steps
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      - name: Log runner CPU and memory
+        if: >-
+          ${{ github.event.pull_request.head.repo.full_name == github.repository
+          && github.head_ref == 'experiment/app-db-multi-jvm-per-runner' && matrix.version.name == 'MySQL 9' }}
+        run: |
+          lscpu | grep -E 'Model name|^CPU\(s\):' || true
+          free -h || true
       - name: Test ${{ matrix.version.name }}
         id: test-driver
         uses: ./.github/actions/test-driver
@@ -282,6 +289,68 @@ jobs:
     # "be-tests-mariadb-10-6-ee (0)"
     name: "${{ matrix.version.name }} ${{ matrix.job.name }}"
     steps: *app-db-test-steps
+
+  be-tests-mysql-multi-jvm:
+    needs: [app-db-matrix, runners]
+    if: >-
+      ${{ github.event.pull_request.head.repo.full_name == github.repository
+      && github.head_ref == 'experiment/app-db-multi-jvm-per-runner' }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['app-db - be-tests-mysql'] }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        runner-index: [0, 1]
+    name: "MySQL 9 EE App DB Tests (2 JVMs, Runner ${{ matrix.runner-index }})"
+    env:
+      CI: 'true'
+      MB_APP_DB_SNAPSHOT_DRIFT_TEST: 'false'
+      DRIVERS: mysql
+      MB_DB_TYPE: mysql
+      MB_DB_HOST: localhost
+      MB_DB_DBNAME: mb_test
+      MB_DB_USER: root
+      MB_MYSQL_TEST_USER: root
+      MB_MYSQL_SSL_TEST_SSL: 'true'
+      MB_MYSQL_SSL_TEST_HOST: ${{ secrets.MYSQL_RDS_SSL_INSTANCE_HOST }}
+      MB_MYSQL_SSL_TEST_ADDITIONAL_OPTIONS: 'verifyServerCertificate=true'
+      MB_MYSQL_SSL_TEST_SSL_CERT: ${{ secrets.MB_MYSQL_SSL_TEST_SSL_CERT }}
+      MB_MYSQL_SSL_TEST_USER: metabase
+      MB_MYSQL_SSL_TEST_PASSWORD: ${{ secrets.MYSQL_RDS_SSL_INSTANCE_PASSWORD }}
+      MB_MYSQL_AWS_IAM_TEST: 'true'
+      MB_MYSQL_AWS_IAM_TEST_HOST: ${{ secrets.MYSQL_AURORA_IAM_INSTANCE_HOST }}
+      MB_MYSQL_AWS_IAM_TEST_PORT: 3306
+      MB_MYSQL_AWS_IAM_TEST_USER: my_iam_user
+      MB_MYSQL_AWS_IAM_TEST_DBNAME: test_db
+      MB_MYSQL_AWS_IAM_TEST_SSL_CERT: trust
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_AURORA_IAM_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_AURORA_IAM_SECRET_ACCESS_KEY }}
+    steps:
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      - name: Log runner CPU and memory
+        run: |
+          lscpu | grep -E 'Model name|^CPU\(s\):' || true
+          free -h || true
+      - name: Prepare back-end environment
+        uses: ./.github/actions/prepare-backend
+      - name: Download static viz bundle
+        uses: ./.github/actions/download-static-viz
+        with:
+          edition: ee
+      - name: Run 2 concurrent JVMs with isolated MySQL 9 containers
+        env:
+          RUNNER_INDEX: ${{ matrix.runner-index }}
+          CLOJURE_ALIASES: dev:ci:ee:ee-dev:drivers:drivers-dev:test
+          HEAP_PER_JVM: 4g
+        run: bash .github/scripts/run-app-db-multi-jvm.sh
+      - name: Upload first-attempt JUnit for multi-JVM experiment
+        if: ${{ !cancelled() && github.run_attempt == '1' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: multi-jvm-runner-${{ matrix.runner-index }}-attempt-${{ github.run_attempt }}
+          path: target/junit/
+          if-no-files-found: error
+          retention-days: 7
 
   be-tests-postgres:
     needs: [app-db-matrix, runners]
