@@ -429,6 +429,30 @@
           (finally
             (t2/delete! :model/Database :id (mt/id))))))))
 
+(deftest base-type-change-clears-fingerprint-origin-test
+  (let [origin {:source :sample, :method :unspecified, :row-count 7, :collected-at "2026-01-02T03:04:05Z"}]
+    (testing "a base type change clears the fingerprint and its origin together"
+      (mt/with-temp [:model/Field {field-id :id} {:base_type           :type/Integer
+                                                  :effective_type      :type/Integer
+                                                  :fingerprint_version 5
+                                                  :fingerprint         {:global {:distinct-count 1, :nil% 0.0}}
+                                                  :fingerprint_origin  origin}]
+        (is (= origin (t2/select-one-fn :fingerprint_origin :model/Field :id field-id)))
+        (perform-updates!
+         (merge default-metadata {:base-type :type/Text, :effective-type :type/Text})
+         (merge default-metadata {:id field-id, :base-type :type/Integer, :effective-type :type/Integer}))
+        (is (=? {:base_type :type/Text, :fingerprint nil, :fingerprint_origin nil}
+                (t2/select-one :model/Field :id field-id)))))
+    (testing "a change of only the database type keeps the origin"
+      (mt/with-temp [:model/Field {field-id :id} {:base_type          :type/Integer
+                                                  :effective_type     :type/Integer
+                                                  :fingerprint_origin origin}]
+        (perform-updates!
+         (merge default-metadata {:database-type "BIGINT"})
+         (merge default-metadata {:id field-id, :base-type :type/Integer, :effective-type :type/Integer}))
+        (is (=? {:database_type "BIGINT", :fingerprint_origin origin}
+                (t2/select-one :model/Field :id field-id)))))))
+
 (deftest untyped-field-getting-its-base-type-keeps-user-settings-test
   (testing "A Field that never had a real base type, like one serdes synthesized for a stub database, keeps its user settings"
     (mt/with-temp [:model/Field {field-id :id} {:base_type :type/* :active false}]
