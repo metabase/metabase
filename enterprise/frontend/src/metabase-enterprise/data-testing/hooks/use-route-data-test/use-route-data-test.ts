@@ -21,10 +21,11 @@ export function useRouteDataTest<K extends DataTestType>(
   const definition = getDataTestTypeDefinition(testType);
   const canRequestTest = subjectId !== undefined && testId !== undefined;
   const {
-    data: test,
-    isLoading,
+    currentData: test,
+    isFetching,
     error,
   } = definition.useGetTestQuery(canRequestTest ? testId : skipToken);
+  const isLoading = isFetching && test === undefined;
 
   const isMissing =
     !canRequestTest ||

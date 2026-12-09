@@ -220,6 +220,27 @@ describe.each(TABLE_ITEM_FIXTURES)("$kind test overview page", (fixture) => {
     ).not.toBeInTheDocument();
   });
 
+  it(`shows a loading indicator, not the previous test, while another test of the ${kind} loads`, async () => {
+    const { router } = setup();
+    expect(
+      await screen.findAllByText("Refunds are not counted"),
+    ).not.toHaveLength(0);
+
+    act(() => {
+      router?.navigate(
+        Urls.dataTest(fixture.getPublishedItemUrl(), SLOW_TEST_ID),
+      );
+    });
+
+    expect(await screen.findByTestId("loading-indicator")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId(`${kind}-test-overview`),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Refunds are not counted"),
+    ).not.toBeInTheDocument();
+  });
+
   it("selects the Overview tab", async () => {
     setup();
 

@@ -368,7 +368,7 @@ describe("ActionTestListPage", () => {
     ).toHaveAttribute("href", "/data-studio/actions/42/tests/5/runs");
   });
 
-  it("hides the row menu from users who can't run native queries on the database", async () => {
+  it(`offers "View runs" and not "Run test" for users who can't run native queries on the database`, async () => {
     setup({
       tests: [
         createMockActionTest({ id: 1, action_id: ACTION_ID, name: "Refunds" }),
@@ -377,12 +377,16 @@ describe("ActionTestListPage", () => {
     });
 
     const row = await findRow("Refunds");
+    await userEvent.click(within(row).getByLabelText("Test options"));
     expect(
-      within(row).queryByLabelText("Test options"),
+      await screen.findByRole("menuitem", { name: /View runs/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("menuitem", { name: /Run test/ }),
     ).not.toBeInTheDocument();
   });
 
-  it("hides the row menu when actions are disabled for the database", async () => {
+  it('offers "View runs" and not "Run test" when actions are disabled for the database', async () => {
     setup({
       tests: [
         createMockActionTest({ id: 1, action_id: ACTION_ID, name: "Refunds" }),
@@ -391,8 +395,12 @@ describe("ActionTestListPage", () => {
     });
 
     const row = await findRow("Refunds");
+    await userEvent.click(within(row).getByLabelText("Test options"));
     expect(
-      within(row).queryByLabelText("Test options"),
+      await screen.findByRole("menuitem", { name: /View runs/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("menuitem", { name: /Run test/ }),
     ).not.toBeInTheDocument();
   });
 });

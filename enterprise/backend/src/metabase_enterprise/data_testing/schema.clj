@@ -572,7 +572,7 @@
   "A card test as the read endpoints return it, with its newest run and `can_run`: whether the current user has the
   permissions that a run needs, the card is not archived, and the user may read the test fixtures that the inputs
   name, all of which exist. A run of a test with `can_run` true can still be refused for other reasons, such as an
-  input that lacks a column the card reads, or a Database with routing where the user's routing names no destination."
+  input that lacks a column the card reads."
   [:merge
    ::card-test
    [:map {:closed true}
@@ -590,7 +590,7 @@
   "A segment test as the read endpoints return it, with its newest run and `can_run`: whether the current user has the
   permissions that a run needs, the segment is not archived, and the user may read the test fixtures that the inputs
   name, all of which exist. A run of a test with `can_run` true can still be refused for other reasons, such as an
-  input that lacks a column the segment reads, or a Database with routing where the user's routing names no destination."
+  input that lacks a column the segment reads."
   [:merge
    ::segment-test
    [:map {:closed true}
