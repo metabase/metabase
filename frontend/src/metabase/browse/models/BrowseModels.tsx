@@ -28,6 +28,7 @@ import {
   Tooltip,
 } from "metabase/ui";
 import { isWithinIframe } from "metabase/utils/iframe";
+import type { SearchRequest } from "metabase-types/api";
 
 import S from "../components/BrowseContainer.module.css";
 
@@ -218,7 +219,6 @@ function useFilteredModels(modelFilters: ModelFilterSettings) {
 
   // Unjustified type cast. FIXME
   const models = modelsResult.data?.data as ModelResult[] | undefined;
-  const modelIds = new Set(models?.map((model) => model.id));
 
   const recentsCap = getMaxRecentModelCount(models?.length ?? 0);
 
@@ -243,7 +243,7 @@ function useFilteredModels(modelFilters: ModelFilterSettings) {
 
     recentModels: (recentModelsResult.data ?? [])
       .filter(isRecentModel)
-      .filter((model) => !filters.curated || modelIds.has(model.id))
+      .filter((model) => !filters.curated || model.curated)
       .slice(0, recentsCap),
   };
 }

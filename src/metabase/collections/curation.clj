@@ -36,6 +36,8 @@
     - metabase.search.in-place.filter/build-optional-filter-query (the `[:curated …]` methods) — in-place
       engine SQL filter
     - metabase.metabot.db/metabot-metrics-and-models-query — suggested-prompt source filter
+    - metabase.queries.curation/card-curation-signals — source-of-truth reader of the Card (and Dashboard)
+      signals, shared by metabase.metabot.curation/curated-ids and metabase.queries.recent-views
     - metabase.metabot.curation/curated-ids — source-of-truth check for recent views
     - metabase-enterprise.data-complexity-score.complexity/enumerate-catalogs — set-membership mirror
       for the `:metabot` catalog's Cards (Tables call [[curated?]] directly)

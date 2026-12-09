@@ -865,7 +865,9 @@
                            [:mr.status :moderated-status]
                            [(u/qualified-key (t2/table-name :model/Collection) :id) :collection_id]
                            [(u/qualified-key (t2/table-name :model/Collection) :name) :collection_name]
-                           [(u/qualified-key (t2/table-name :model/Collection) :authority_level) :collection_authority_level]]
+                           [(u/qualified-key (t2/table-name :model/Collection) :authority_level) :collection_authority_level]
+                           [(u/qualified-key (t2/table-name :model/Collection) :location) :collection_location]
+                           [(u/qualified-key (t2/table-name :model/Collection) :type) :collection_type]]
                   :from [[(t2/table-name :model/Card) :card]]
                   :where [:in :card.id card-ids]
                   :left-join [[(t2/table-name :model/ModerationReview) :mr]
@@ -975,3 +977,27 @@
    cutoff      :- ms/TemporalInstant
    batch-size  :- ms/PositiveInt]
   (mdb/delete-oldest-rows! :model/QueryExecution time-column cutoff batch-size))
+
+(mu/defn card-curation-rows
+  "The ID, Collection ID, archived flag, and Document ID of the Cards with `ids`."
+  [ids :- [:sequential ms/PositiveInt]]
+  (mdb/select-batched #(t2/select [:model/Card :id :collection_id :archived :document_id] :id [:in %]) ids))
+
+(mu/defn verified-item-ids
+  "The subset of `item-ids` of `item-type` whose most recent moderation review is verified."
+  [item-ids :- [:sequential ms/PositiveInt]
+   item-type :- :string]
+  (mdb/select-batched-set #(t2/select-fn-set :moderated_item_id :model/ModerationReview
+                                             :moderated_item_id   [:in %]
+                                             :moderated_item_type item-type
+                                             :most_recent         true
+                                             :status              "verified")
+                          item-ids))
+
+(mu/defn collection-curation-info-by-id
+  "A map of ID to the ID, authority level, remote-synced flag, location, and type of the Collections with
+  `collection-ids`."
+  [collection-ids :- [:set ::lib.schema.id/collection]]
+  (mdb/select-batched-map #(t2/select-pk->fn identity [:model/Collection :id :authority_level :is_remote_synced :location :type]
+                                             :id [:in %])
+                          collection-ids))

@@ -2,9 +2,29 @@
   "The recent views of Cards, Models and Metrics."
   (:require
    [metabase.activity-feed.recent-views.render :as recent-views.render]
-   [metabase.models.interface :as mi]))
+   [metabase.collections.curation :as curation]
+   [metabase.models.interface :as mi]
+   [metabase.queries.curation :as queries.curation]
+   [metabase.queries.db :as queries.db]))
 
-(set! *warn-on-reflection* true)
+(defn- curated-model-ids
+  "The ids of the curated Models among `models`, read from the source tables as Metabot reads them."
+  [models]
+  (into #{}
+        (comp (filter (comp curation/curated? second))
+              (map first))
+        (queries.curation/card-curation-signals "dataset" (mapv :id models))))
+
+(defn load-cards
+  "Load recent Cards with canonical curation verdicts for Models, independent of search pagination."
+  [card-ids]
+  (let [cards       (queries.db/recent-view-cards card-ids)
+        models      (filterv #(= :model (:type %)) cards)
+        curated-ids (when (seq models) (curated-model-ids models))]
+    (mapv (fn [card]
+            (cond-> card
+              (= :model (:type card)) (assoc :curated (contains? curated-ids (:id card)))))
+          cards)))
 
 (defn render-card
   "The recent view item of the loaded Question `card`, or nil when it must not be shown."
@@ -41,6 +61,7 @@
      :database_id       (:database_id dataset)
      :description       (:description dataset)
      :model             :dataset
+     :curated           (:curated dataset)
      :result_metadata   (:result_metadata dataset)
      :can_write         (mi/can-write? dataset)
      :timestamp         (str timestamp)

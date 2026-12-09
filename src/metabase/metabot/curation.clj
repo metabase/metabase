@@ -11,7 +11,6 @@
    [clojure.set :as set]
    [metabase.audit-app.core :as audit-app]
    [metabase.collections.curation :as curation]
-   [metabase.collections.models.collection :as collection]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -19,7 +18,7 @@
    [metabase.metabot.db :as metabot.db]
    [metabase.metabot.tools.recoverable.common :as recoverable.common]
    [metabase.models.interface :as mi]
-   [metabase.premium-features.core :as premium-features]
+   [metabase.queries.core :as queries.core]
    [metabase.util :as u]
    [metabase.util.log :as log]
    [toucan2.core :as t2]))
@@ -63,79 +62,18 @@
   #{"card" "dataset" "metric"})
 
 (def curation-features
-  "The premium feature of each curation signal of [[feature-gates]], any one of which lets a Metabot be limited to
-  curated content."
-  {:verified?      :content-verification
-   :official?      :official-collections
-   :remote-synced? :remote-sync
-   :library?       :library})
-
-(defn- feature-gates
-  "Which curation signals the licence currently grants. The signals are read live from the source tables, where a
-  review, an official or remote-synced collection, or a Library stays after a downgrade, so each one counts only
-  while its feature is active, as in [[metabot.db/metabot-metrics-and-models]] and the in-place search filter."
-  []
-  (update-vals curation-features premium-features/has-feature?))
-
-(defn- verified-item-ids
-  "Subset of `ids` whose most-recent moderation review for `item-type` is \"verified\"."
-  [ids item-type]
-  (if (empty? ids)
-    #{}
-    (metabot.db/verified-item-ids ids item-type)))
-
-(defn- collection-info
-  "`collection-id → {:authority_level :is_remote_synced :location :type}` for the given ids."
-  [coll-ids]
-  (when (seq coll-ids)
-    (update-vals (metabot.db/collection-curation-info-by-id coll-ids)
-                 #(select-keys % [:authority_level :is_remote_synced :location :type]))))
-
-(defn- root-id-of
-  "The id of the top-level ancestor in `location`, or nil for a top-level Collection."
-  [location]
-  (when (and location (not= "/" location))
-    (first (collection/location-path->ids location))))
-
-(defn- root-collection-types
-  "The type of the top-level ancestors of the Collections of `coll-id->info`, by ancestor id, read together."
-  [coll-id->info]
-  (let [root-ids (into #{} (keep (comp root-id-of :location)) (vals coll-id->info))]
-    (if (seq root-ids)
-      (into {}
-            (keep (fn [[id {:keys [location type]}]] (when (= "/" location) [id type])))
-            (metabot.db/collection-curation-info-by-id root-ids))
-      {})))
-
-(defn- root-collection-type-of
-  "The `:type` of the top-level ancestor of the Collection with `coll-id`, which is its own type when it is top-level."
-  [coll-id->info root-id->type coll-id]
-  (when coll-id
-    (let [{:keys [location type]} (get coll-id->info coll-id)]
-      (if-let [root-id (root-id-of location)]
-        (get root-id->type root-id)
-        type))))
+  "The premium feature of each curation signal, any one of which lets a Metabot be limited to curated content."
+  queries.core/curation-features)
 
 (defn- moderatable-curation-signals
   "`[id signal-map]` pairs for collection-housed, moderatable models (report_card-backed and dashboards). An archived
   item, or a Card owned by a document, gets no pair: search never returns either, so neither is curated."
-  [search-model t2-model item-type ids]
-  (let [{:keys [verified? official? remote-synced? library?]} (feature-gates)
-        rows     (->> (case t2-model
-                        :model/Card      (metabot.db/card-curation-rows ids)
-                        :model/Dashboard (metabot.db/dashboard-curation-rows ids))
-                      (remove #(or (:archived %) (:document_id %))))
-        coll     (collection-info (into #{} (keep :collection_id) rows))
-        roots    (if library? (root-collection-types coll) {})
-        verified (if verified? (verified-item-ids (mapv :id rows) item-type) #{})]
-    (for [{:keys [id collection_id]} rows]
-      [id {:model                search-model
-           :verified             (contains? verified id)
-           ;; authority_level is keyword-transformed on read (collection :type is not — it stays a string,
-           ;; which is what curated? and library-root-collection-types expect)
-           :official_collection  (and official? (= :official (:authority_level (get coll collection_id))))
-           :is_remote_synced     (and remote-synced? (:is_remote_synced (get coll collection_id)))
-           :root_collection_type (when library? (root-collection-type-of coll roots collection_id))}])))
+  [search-model t2-model ids]
+  (case t2-model
+    :model/Card      (queries.core/card-curation-signals search-model ids)
+    :model/Dashboard (->> (metabot.db/dashboard-curation-rows ids)
+                          (remove :archived)
+                          (queries.core/collection-housed-curation-signals search-model "dashboard"))))
 
 (defn- table-curation-signals
   "The `[id signal-map]` pairs for tables, whose curation comes from is_published and data_layer.
@@ -147,7 +85,7 @@
   Omitting it avoids re-deriving from a possibly-stale collection_id.
   The is_published signal is coerced to a boolean here, so a Table without settings counts as unpublished."
   [ids]
-  (let [{:keys [library?]} (feature-gates)
+  (let [{:keys [library?]} (queries.core/feature-gates)
         rows          (metabot.db/table-curation-rows ids)
         destinations  (let [db-ids (into #{} (keep :db_id) rows)]
                         (if (seq db-ids) (metabot.db/destination-database-ids db-ids) #{}))]
@@ -164,8 +102,8 @@
   "`[id signal-map]` pairs for the given search-model string and ids, read from source-of-truth tables."
   [model ids]
   (cond
-    (report-card-models model) (moderatable-curation-signals model :model/Card "card" ids)
-    (= "dashboard" model)      (moderatable-curation-signals model :model/Dashboard "dashboard" ids)
+    (report-card-models model) (moderatable-curation-signals model :model/Card ids)
+    (= "dashboard" model)      (moderatable-curation-signals model :model/Dashboard ids)
     (= "table" model)          (table-curation-signals ids)))
 
 (def ^:private curation-batch-size

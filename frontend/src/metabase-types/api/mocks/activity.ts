@@ -44,10 +44,13 @@ export const createMockRecentCollectionItem = (
 });
 
 export const createMockRecentModel = (
-  model: Partial<RecentCollectionItem>,
-): RecentModel =>
-  // Unjustified type cast. FIXME
-  createMockRecentCollectionItem({ ...model, model: "dataset" }) as RecentModel;
+  model: Partial<RecentModel>,
+): RecentModel => ({
+  ...createMockRecentCollectionItem(model),
+  ...model,
+  model: "dataset",
+  curated: model.curated ?? false,
+});
 
 export const createMockPopularTableItem = (
   opts?: Partial<RecentTableItem>,
