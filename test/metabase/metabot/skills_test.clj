@@ -98,7 +98,7 @@
 (deftest register-profile-skills-test
   (do-with-restored-registry
    (fn []
-     (skills/register-profile-skills! :scratch "metabot/profile_skills/own")
+     (skills/register-profile-skills! :scratch (skills/profile-skills :scratch "metabot/profile_skills/own"))
      (testing "a profile's own skill is restricted to that profile"
        (is (= [:scratch] (:profiles (skills/get-skill :scratch-profile-skill)))))
      (testing "the profile gets its own skill when the skill's tool is active"
@@ -117,14 +117,15 @@
      (testing "a skill id that a shared skill already has is refused, and the registry does not change"
        (let [before @@#'skills/*skills]
          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Duplicate skill ids"
-                               (skills/register-profile-skills! :scratch "metabot/profile_skills/duplicate")))
+                               (skills/register-profile-skills!
+                                :scratch (skills/profile-skills :scratch "metabot/profile_skills/duplicate"))))
          (is (= before @@#'skills/*skills))))
      (testing "a skill that names another profile is refused"
        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"names other profiles"
-                             (skills/register-profile-skills! :scratch "metabot/profile_skills/other_profile"))))
+                             (skills/profile-skills :scratch "metabot/profile_skills/other_profile"))))
      (testing "a directory that does not exist is refused"
        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Skill directory not found"
-                             (skills/register-profile-skills! :scratch "metabot/profile_skills/missing")))))))
+                             (skills/profile-skills :scratch "metabot/profile_skills/missing")))))))
 
 (deftest ^:parallel build-skill-manifest-test
   ;; :internal declares no :always-on-skills, so every relevant skill is on-demand (catalog).

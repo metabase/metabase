@@ -184,22 +184,30 @@
 
 (load-skills!)
 
-(mu/defn register-profile-skills! :- :nil
-  "Register the markdown skills directly under the resource directory `dir` as skills of the profile `profile-name`
-  only. A profile that keeps its skills with its own code, for example an Enterprise profile, names `dir` as its
-  `:skill-dir`, and [[metabase.metabot.agent.profiles/register-profile!]] calls this. Registering the same profile
-  again replaces its skills. A skill file must not name other profiles in its `profiles` frontmatter."
+(mu/defn profile-skills :- [:sequential :map]
+  "The markdown skills directly under the resource directory `dir`, as skills of the profile `profile-name` only. It
+  reads them and does not register them: [[register-profile-skills!]] does that. A profile that keeps its skills with
+  its own code, for example an Enterprise profile, names `dir` as its `:skill-dir`. A skill file must not name other
+  profiles in its `profiles` frontmatter."
   [profile-name :- :keyword
    dir          :- :string]
   (when-not (io/resource dir)
     (throw (ex-info "Skill directory not found" {:profile profile-name :dir dir})))
-  (set-source-skills!
-   profile-name
+  (vec
    (for [skill (markdown-skills dir)]
      (if (contains? #{nil [profile-name]} (:profiles skill))
        (assoc skill :profiles [profile-name])
        (throw (ex-info "A profile's own skill names other profiles"
                        {:profile profile-name :skill (:id skill) :profiles (:profiles skill)}))))))
+
+(mu/defn register-profile-skills! :- :nil
+  "Register `skills`, from [[profile-skills]], as the skills of the profile `profile-name`.
+  [[metabase.metabot.agent.profiles/register-profile!]] calls this after the profile passes its checks. Registering the
+  same profile again replaces its skills. A skill id that another skill already has is refused, and then the registry
+  does not change."
+  [profile-name :- :keyword
+   skills       :- [:sequential :map]]
+  (set-source-skills! profile-name skills))
 
 ;;; Lookup / resolution
 

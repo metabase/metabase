@@ -4,6 +4,7 @@
    [metabase.api-scope.core :as api-scope]
    [metabase.metabot.agent.profiles :as profiles]
    [metabase.metabot.scope :as scope]
+   [metabase.metabot.skills :as skills]
    [metabase.metabot.tools :as tools]
    [metabase.metabot.tools.legacy :as tools.legacy]
    [metabase.search.entity-retrieval.core :as entity-retrieval]
@@ -274,6 +275,26 @@
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"disables skills but has a :skill-dir"
                             (#'profiles/register-profile!
                              (assoc base :skills? false :skill-dir "metabot/profile_skills/own")))))
+    (testing "a profile that fails a check does not change the skill registry"
+      (let [registry @@#'skills/*skills]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"terminal tools it does not expose"
+                              (#'profiles/register-profile!
+                               (assoc base
+                                      :skill-dir      "metabot/profile_skills/own"
+                                      :terminal-tools #{"nonexistent_tool"}))))
+        (is (= registry @@#'skills/*skills))
+        (is (nil? (skills/get-skill :scratch-profile-skill)))))
+    (testing "a profile can inline one of its own skills"
+      (let [skill-registry   @@#'skills/*skills
+            profile-registry @@#'profiles/*profiles]
+        (try
+          (#'profiles/register-profile! (assoc base
+                                               :skill-dir        "metabot/profile_skills/own"
+                                               :always-on-skills [:scratch-profile-skill]))
+          (is (= [:scratch] (:profiles (skills/get-skill :scratch-profile-skill))))
+          (finally
+            (reset! @#'skills/*skills skill-registry)
+            (reset! @#'profiles/*profiles profile-registry)))))
     (testing "needs exactly one of :prompt-template and :prompt-resource"
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"exactly one of :prompt-template and :prompt-resource"
                             (#'profiles/register-profile!
