@@ -362,7 +362,8 @@
   "The id of the Database named `db-name` that is not a routing destination, which serialization never names. See
   [[api/read-check-named]] for `write?` and what it throws."
   [db-name write?]
-  (:id (api/read-check-named (warehouses-rest.db/databases-named db-name)
+  ;; the name is compared again here: the collation of a MySQL or MariaDB app DB ignores case and trailing spaces
+  (:id (api/read-check-named (filterv #(= db-name (:name %)) (warehouses-rest.db/databases-named db-name))
                              write?
                              (tru "More than one Database has this name."))))
 
@@ -1281,11 +1282,11 @@
                  :include-editable-data-model? include_editable_data_model
                  :can-query?                   can-query
                  :include-measures?            include_measures}
-        schemas (if (no-schema? schema) [nil ""] [schema])]
-    ;; the schema is compared again here: the app DB's collation can ignore trailing spaces
+        schemas (if (no-schema? schema) [nil ""] [schema])
+        ;; the schema is compared again here: the collation of a MySQL or MariaDB app DB ignores trailing spaces
+        exact?  (comp (partial contains? (set schemas)) :schema)]
     (api/check-404 (seq (into []
-                              (comp (mapcat #(schema.table/schema-tables-list db-id % opts))
-                                    (filter #(contains? (set schemas) (:schema %))))
+                              (comp (mapcat #(schema.table/schema-tables-list db-id % opts)) (filter exact?))
                               schemas)))))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
@@ -1309,18 +1310,12 @@
   [{:keys [id schema]} :- [:map {:closed true}
                            [:id ms/PositiveInt]
                            [:schema ms/NonBlankString]]
-   {:keys [include_hidden include_editable_data_model can-query include_measures]} :- [:map {:closed true}
-                                                                                       [:include_hidden              {:default false} [:maybe ms/BooleanValue]]
-                                                                                       [:include_editable_data_model {:default false} [:maybe ms/BooleanValue]]
-                                                                                       [:can-query                   {:optional true} [:maybe :boolean]]
-                                                                                       [:include_measures            {:optional true} [:maybe :boolean]]]]
-  (api/check-404 (seq (schema.table/schema-tables-list
-                       id
-                       schema
-                       {:include-hidden?              include_hidden
-                        :include-editable-data-model? include_editable_data_model
-                        :can-query?                   can-query
-                        :include-measures?            include_measures}))))
+   query-params :- [:map {:closed true}
+                    [:include_hidden              {:default false} [:maybe ms/BooleanValue]]
+                    [:include_editable_data_model {:default false} [:maybe ms/BooleanValue]]
+                    [:can-query                   {:optional true} [:maybe :boolean]]
+                    [:include_measures            {:optional true} [:maybe :boolean]]]]
+  (schema-tables id (assoc query-params :schema schema) (constantly false)))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
 ;; of the REST API

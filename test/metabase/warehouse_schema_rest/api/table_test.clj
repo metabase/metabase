@@ -28,6 +28,7 @@
    [metabase.util :as u]
    [metabase.util.quick-task :as quick-task]
    [metabase.warehouse-schema-rest.api.table :as api.table]
+   [metabase.warehouse-schema-rest.db :as warehouse-schema-rest.db]
    [metabase.warehouse-schema.models.field-values :as field-values]
    [metabase.warehouse-schema.table :as schema.table]
    [toucan2.core :as t2])
@@ -1713,6 +1714,27 @@
         "S"  "T "
         "S " "T"
         " "  "NO_SCHEMA"))))
+
+(deftest table-by-name-inexact-match-test
+  (testing "a Table is not found by a name that is not exactly its own, also when the app DB's collation matches the
+           two"
+    (mt/with-temp [:model/Database {db-id :id :as database} {:name "by-name table collation" :engine :h2 :details {}}
+                   :model/Table    {table-id :id :as table} {:db_id db-id :schema "S" :name "T"}]
+      (mt/with-dynamic-fn-redefs [warehouse-schema-rest.db/databases-named (constantly [database])
+                                  warehouse-schema-rest.db/tables-named    (constantly [table])]
+        (is (=? {:id table-id}
+                (mt/user-http-request :crowberto :get 200 "table/by-name"
+                                      :db "by-name table collation" :schema "S" :table "T")))
+        (are [db schema table-name] (= "Not found."
+                                       (mt/user-http-request :crowberto :get 404 "table/by-name"
+                                                             :db db :schema schema :table table-name)
+                                       (mt/user-http-request :crowberto :put 404 "table/by-name" {:description "No"}
+                                                             :db db :schema schema :table table-name))
+          "By-Name Table Collation" "S"  "T"
+          "by-name table collation " "S"  "T"
+          "by-name table collation" "S " "T"
+          "by-name table collation" "S"  "T ")
+        (is (nil? (t2/select-one-fn :description :model/Table :id table-id)))))))
 
 (deftest table-by-name-query-params-test
   (testing "GET /api/table/by-name passes the query params of GET /api/table/:id on"

@@ -3677,7 +3677,15 @@
         (are [param] (= (mt/user-http-request :crowberto :get 200 (str "database/" (mt/id)) param true)
                         (mt/user-http-request :crowberto :get 200 "database/by-name" :db db-name param true))
           :include_editable_data_model
-          :exclude_uneditable_details))
+          :exclude_uneditable_details)
+        (testing "and they change the permission check, as they do there"
+          (mt/with-premium-features #{}
+            (mt/user-http-request :rasta :get 200 "database/by-name" :db db-name)
+            (are [param] (= "You don't have permissions to do that."
+                            (mt/user-http-request :rasta :get 403 (str "database/" (mt/id)) param true)
+                            (mt/user-http-request :rasta :get 403 "database/by-name" :db db-name param true))
+              :include_editable_data_model
+              :exclude_uneditable_details))))
       (testing "an unknown name is a 404"
         (is (= "Not found."
                (mt/user-http-request :crowberto :get 404 "database/by-name" :db "no such database"))))
@@ -3746,7 +3754,38 @@
                                     :db "by-name padded schemas" :schema " ")))
       (is (=? [{:id named-t}]
               (mt/user-http-request :crowberto :get 200 "database/by-name/schema"
-                                    :db "by-name padded schemas" :schema "S"))))))
+                                    :db "by-name padded schemas" :schema "S")))
+      (testing "and so do GET /api/database/:id/schema/ and GET /api/database/:id/schema/:schema"
+        (is (=? [{:id named-t}]
+                (mt/user-http-request :crowberto :get 200 (format "database/%d/schema/" db-id) :schema "S")))
+        (is (=? [{:id named-t}]
+                (mt/user-http-request :crowberto :get 200 (format "database/%d/schema/S" db-id))))))))
+
+(deftest database-by-name-inexact-match-test
+  (testing "a row is not found by a name that is not exactly its own, also when the app DB's collation matches the two"
+    (mt/with-temp [:model/Database {db-id :id :as database} {:name "by-name collation" :engine :h2 :details {}}
+                   :model/Table    {table-id :id :as table} {:db_id db-id :schema "S" :name "T"}]
+      (testing "a Database"
+        (mt/with-dynamic-fn-redefs [warehouses-rest.db/databases-named (constantly [database])]
+          (is (=? {:id db-id}
+                  (mt/user-http-request :crowberto :get 200 "database/by-name" :db "by-name collation")))
+          (doseq [inexact ["By-Name Collation" "by-name collation "]]
+            (testing (pr-str inexact)
+              (is (= "Not found."
+                     (mt/user-http-request :crowberto :get 404 "database/by-name" :db inexact)
+                     (mt/user-http-request :crowberto :put 404 "database/by-name" {:description "No"} :db inexact)
+                     (mt/user-http-request :crowberto :get 404 "database/by-name/schema" :db inexact :schema "S")))))
+          (is (nil? (t2/select-one-fn :description :model/Database :id db-id)))))
+      (testing "a schema"
+        (mt/with-dynamic-fn-redefs [schema.table/schema-tables-list (constantly [table])]
+          (is (=? [{:id table-id}]
+                  (mt/user-http-request :crowberto :get 200 "database/by-name/schema"
+                                        :db "by-name collation" :schema "S")))
+          (is (= "Not found."
+                 (mt/user-http-request :crowberto :get 404 "database/by-name/schema"
+                                       :db "by-name collation" :schema "S ")
+                 (mt/user-http-request :crowberto :get 404 (format "database/%d/schema/" db-id) :schema "S ")
+                 (mt/user-http-request :crowberto :get 404 (format "database/%d/schema/S%%20" db-id)))))))))
 
 (deftest database-by-name-schema-test
   (testing "GET /api/database/by-name/schema returns the Tables of a schema, like GET /api/database/:id/schema/:schema"

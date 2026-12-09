@@ -7,6 +7,7 @@
   several Databases share one, a read names the row of the oldest Database, then the oldest row; a write refuses the
   name."
   (:require
+   [malli.util :as mut]
    [metabase.api.common :as api]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli.schema :as ms]
@@ -22,10 +23,15 @@
    [:schema {:optional true} [:maybe :string]]
    [:table  ms/NonBlankString]])
 
+(def ^:private max-field-path-length
+  "The most names the `field` query param takes. A lookup runs one query for each name, so this bounds them."
+  50)
+
 (def field-entries
   "The entries of the query params naming a Field: those naming its Table, and `field`, its name, repeated for a nested
   Field to name each of its ancestors, root first."
-  (conj table-entries [:field (ms/QueryVectorOf ms/NonBlankString)]))
+  (conj table-entries [:field (mut/update-properties (ms/QueryVectorOf ms/NonBlankString)
+                                                     assoc :max max-field-path-length)]))
 
 (def TableQuery
   "The query params naming a Table, and nothing else."
@@ -47,12 +53,23 @@
   (let [position (zipmap parent-ids (range))]
     (sort-by (juxt (comp position parent-key) :id) rows)))
 
+;; The app DB's collation decides which rows a query by name returns. That of a MySQL or MariaDB app DB ignores
+;; trailing spaces, and for the name of a Database also case. So each lookup below keeps only the rows with exactly
+;; the name asked for.
+
+(defn- named
+  "Those of `rows` whose `:name` is exactly `row-name`."
+  [row-name rows]
+  (filterv #(= row-name (:name %)) rows))
+
 (defn- tables
   "The Tables that `db`, `schema` and `table` name, those of the oldest Database first."
   [db schema table]
-  (when-let [database-ids (not-empty (warehouse-schema-rest.db/database-ids-named db))]
-    (let [schemas (if (no-schema? schema) [nil ""] [schema])]
-      (in-parent-order database-ids :db_id (warehouse-schema-rest.db/tables-named database-ids schemas table)))))
+  (when-let [database-ids (not-empty (mapv :id (named db (warehouse-schema-rest.db/databases-named db))))]
+    (let [schemas (if (no-schema? schema) #{nil ""} #{schema})]
+      (->> (warehouse-schema-rest.db/tables-named database-ids (vec schemas) table)
+           (filter #(and (= table (:name %)) (contains? schemas (:schema %))))
+           (in-parent-order database-ids :db_id)))))
 
 (defn- fields
   "The Fields that `db`, `schema`, `table` and `field-names`, root first, name, those of the first of [[tables]] first."
@@ -61,11 +78,13 @@
             (if (empty? parents)
               (reduced [])
               (let [parent-ids (mapv :id parents)]
-                (in-parent-order parent-ids
-                                 :parent_id
-                                 (warehouse-schema-rest.db/child-fields-named parent-ids field-name)))))
+                (->> (warehouse-schema-rest.db/child-fields-named parent-ids field-name)
+                     (named field-name)
+                     (in-parent-order parent-ids :parent_id)))))
           (when-let [table-ids (not-empty (mapv :id (tables db schema table)))]
-            (in-parent-order table-ids :table_id (warehouse-schema-rest.db/top-level-fields-named table-ids root)))
+            (->> (warehouse-schema-rest.db/top-level-fields-named table-ids root)
+                 (named root)
+                 (in-parent-order table-ids :table_id)))
           nested))
 
 (defn table-id

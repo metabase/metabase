@@ -15,6 +15,7 @@
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
    [metabase.util.quick-task :as quick-task]
+   [metabase.warehouse-schema-rest.db :as warehouse-schema-rest.db]
    [metabase.warehouse-schema.models.field-values :as field-values]
    [toucan2.core :as t2]))
 
@@ -1219,6 +1220,40 @@
                         (apply mt/user-http-request :crowberto :get 404 "field/by-name" :field field params))
           "address "
           ["address" "city "])))))
+
+(deftest field-by-name-inexact-match-test
+  (testing "a Field is not found by a name that is not exactly its own, also when the app DB's collation matches the
+           two"
+    (mt/with-temp [:model/Database {db-id :id}             {:name "by-name field collation" :engine :h2 :details {}}
+                   :model/Table    {table-id :id}          {:db_id db-id :schema "S" :name "T"}
+                   :model/Field    {root-id :id :as root}  {:table_id table-id :name "address"}
+                   :model/Field    {city-id :id :as city}  {:table_id table-id :name "city" :parent_id root-id}]
+      (let [params [:db "by-name field collation" :schema "S" :table "T"]]
+        (mt/with-dynamic-fn-redefs [warehouse-schema-rest.db/top-level-fields-named (constantly [root])
+                                    warehouse-schema-rest.db/child-fields-named     (constantly [city])]
+          (is (=? {:id city-id}
+                  (apply mt/user-http-request :crowberto :get 200 "field/by-name" :field ["address" "city"] params)))
+          (are [field] (= "Not found."
+                          (apply mt/user-http-request :crowberto :get 404 "field/by-name" :field field params)
+                          (apply mt/user-http-request :crowberto :put 404 "field/by-name" {:description "No"}
+                                 :field field params))
+            "address "
+            ["address " "city"]
+            ["address" "city "])
+          (is (= #{nil} (t2/select-fn-set :description :model/Field :id [:in [root-id city-id]]))))))))
+
+(deftest field-by-name-depth-test
+  (testing "a Field path of more names than the deepest path has is a bad request"
+    (mt/with-temp [:model/Database {db-id :id} {:name "by-name field depth" :engine :h2 :details {}}
+                   :model/Table    _           {:db_id db-id :schema "S" :name "T"}]
+      (let [params [:db "by-name field depth" :schema "S" :table "T"]]
+        (is (= "Not found."
+               (apply mt/user-http-request :crowberto :get 404 "field/by-name" :field (vec (repeat 50 "NO")) params)))
+        (is (=? {:errors {:field some?}}
+                (apply mt/user-http-request :crowberto :get 400 "field/by-name" :field (vec (repeat 51 "NO")) params)))
+        (is (=? {:errors {:field some?}}
+                (apply mt/user-http-request :crowberto :put 400 "field/by-name" {:description "No"}
+                       :field (vec (repeat 51 "NO")) params)))))))
 
 (deftest field-by-name-defective-duplicate-test
   (testing "a Field name never names a defective duplicate, which the live Field with the name replaced"
