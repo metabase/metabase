@@ -57,12 +57,7 @@ import {
   isVisualizerDashboardCard,
 } from "metabase-types/guards/dashboard";
 
-import {
-  CardStyleBar,
-  editCardQuery,
-  hasStyleBar,
-  isAdhocCard,
-} from "../CardQuerySidebar";
+import { CardStyleBar, editCardQuery, isAdhocCard } from "../CardQuerySidebar";
 import { useDashboardMode } from "../DashboardMode";
 import { useDashCardQuestionDrop } from "../QuestionDrag/DashCardDropTarget";
 
@@ -407,14 +402,13 @@ function DashCardInner({
       question.type() === "question" ||
       question.type() === "metric") &&
     canEditQuery(question.query());
-  // In "Style", a bar, line or combo chart shows its essential style choices
-  // on hover, in place of the card's own buttons, which belong to "Build"
+  // In "Style", a card shows its essential style choices on hover, in place
+  // of the card's own buttons, which belong to "Build"
   const showsStyleBar =
     isEditing &&
     mode === "style" &&
     isQuestionDashCard(dashcard) &&
-    !isVisualizerDashboardCard(dashcard) &&
-    hasStyleBar(dashcard.card.display);
+    !isVisualizerDashboardCard(dashcard);
   const isBuildingQuery =
     sidebar.name === "cardQuery" && sidebar.props.dashcardId === dashcard.id;
   // a question dragged from the "Add" side panel onto the card becomes one of

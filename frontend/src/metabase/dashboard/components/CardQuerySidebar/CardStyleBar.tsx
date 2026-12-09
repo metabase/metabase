@@ -1,35 +1,43 @@
+import cx from "classnames";
 import { type RefObject, useEffect, useRef, useState } from "react";
 import { t } from "ttag";
 
-import { ColorSelector } from "metabase/common/components/ColorSelector";
+import { ColorSelectorPopover } from "metabase/common/components/ColorSelector/ColorSelectorPopover";
+import { PrototypeIcon, getPrototypeIconName } from "metabase/prototype";
+import expandSmallIcon from "metabase/prototype_img/icons/Icon=expand-small.svg?source";
 import { useDispatch } from "metabase/redux";
 import { Box, Icon, Menu, Popover, UnstyledButton } from "metabase/ui";
 import { getAccentColors } from "metabase/ui/colors/groups";
 import { visualizations } from "metabase/viz-core";
-import type {
-  LegendPosition,
-  QuestionDashboardCard,
-  SeriesSettings,
-  VisualizationDisplay,
+import {
+  type CardDisplayType,
+  type IconName,
+  type LegendPosition,
+  type QuestionDashboardCard,
+  type VisualizationDisplay,
+  isCardDisplayType,
 } from "metabase-types/api";
 
 import S from "./CardStyleBar.module.css";
 import { getSeriesItems } from "./DisplaySeries";
+import { useChartTypes } from "./DisplayTab";
 import { setCardDisplayType } from "./actions";
 import { useCardDisplay } from "./use-card-display";
 
-const BAR_CHART_TYPES = ["line", "bar", "combo", "row"] as const;
-type BarChartType = (typeof BAR_CHART_TYPES)[number];
+/*
+ * PROTOTYPE: the bar of essential style choices above a card, in "Style".
+ * Figma: "Replace the visualizer", nodes 133:10290 and 162:14716.
+ */
 
-/** The charts that get the bar. A row chart is only offered as a type to switch to. */
-const STYLED_CHART_TYPES: readonly VisualizationDisplay[] = [
-  "bar",
-  "line",
-  "combo",
-];
+const MAX_CHART_TYPES = 5;
+const MAX_COLORS = 6;
 
-export const hasStyleBar = (display: VisualizationDisplay) =>
-  STYLED_CHART_TYPES.includes(display);
+const CHART_TYPE_CONTROL = "chart-type";
+const LEGEND_CONTROL = "legend";
+
+// The icon is a mask, not an image, so that it takes a color of the theme. The file is inlined:
+// see PrototypeIcon for why it isn't emitted.
+const EXPAND_ICON_MASK = `url("data:image/svg+xml;utf8,${encodeURIComponent(expandSmallIcon)}")`;
 
 // long enough to move the pointer from the card to the bar, across the gap between them
 const CLOSE_DELAY_MS = 250;
@@ -79,9 +87,9 @@ function useIsHovered(
 }
 
 /**
- * PROTOTYPE: in "Style", hovering a bar, line or combo chart shows a bar above the card with the
- * essential style choices: chart type, the color of each series, the line shape and where the
- * legend goes. Everything else stays in the side panel.
+ * PROTOTYPE: in "Style", hovering a card shows a bar above it with the essential style choices:
+ * the chart type, the colors of the series and where the legend goes. Everything else stays in
+ * the side panel.
  */
 export function CardStyleBar({
   dashcard,
@@ -116,12 +124,6 @@ export function CardStyleBar({
   );
 }
 
-const getLineShapes = (): { value: string; label: string }[] => [
-  { value: "linear", label: t`Straight` },
-  { value: "step-after", label: t`Stepped` },
-  { value: "cardinal", label: t`Curved` },
-];
-
 const getLegendPositions = (): { value: LegendPosition; label: string }[] => [
   { value: "auto", label: t`Auto` },
   { value: "top", label: t`Top` },
@@ -131,7 +133,7 @@ const getLegendPositions = (): { value: LegendPosition; label: string }[] => [
   { value: "off", label: t`Off` },
 ];
 
-function getChartType(display: BarChartType) {
+function getChartType(display: VisualizationDisplay) {
   const visualization = visualizations.get(display);
   return {
     iconName: visualization?.iconName ?? "unknown",
@@ -139,34 +141,38 @@ function getChartType(display: BarChartType) {
   };
 }
 
+/** The most suited chart types, with the current one always among them. */
+function getOfferedChartTypes(
+  suited: CardDisplayType[],
+  current: VisualizationDisplay,
+) {
+  const offered = suited.slice(0, MAX_CHART_TYPES);
+  return !isCardDisplayType(current) || offered.includes(current)
+    ? offered
+    : [...offered.slice(0, MAX_CHART_TYPES - 1), current];
+}
+
 function StyleControls({ dashcard }: { dashcard: QuestionDashboardCard }) {
   const dispatch = useDispatch();
   const cardDisplay = useCardDisplay(dashcard);
-  const { series, settings, storedSettings, update } = cardDisplay;
+  const { settings, storedSettings, has, update } = cardDisplay;
   const { display } = dashcard.card;
-  const seriesItems = getSeriesItems(cardDisplay, display);
-  const currentType = BAR_CHART_TYPES.find((type) => type === display);
-  const hasLines = display === "line" || display === "combo";
+  const { suited } = useChartTypes(cardDisplay, display);
+  const chartTypes = getOfferedChartTypes(suited, display);
+  // One control is open at a time. The bar stops the clicks on it from reaching the document,
+  // so a menu can't tell that another control was clicked and has to be closed from here.
+  const [openControl, setOpenControl] = useState<string | null>(null);
+  const getOpenProps = (control: string) => ({
+    opened: openControl === control,
+    onChange: (isOpen: boolean) => setOpenControl(isOpen ? control : null),
+  });
 
-  /** Changes a setting of some series, keeping the other settings they have. */
-  const updateSeries = (keys: string[], change: SeriesSettings) =>
-    update({
-      series_settings: {
-        ...storedSettings.series_settings,
-        ...Object.fromEntries(
-          keys.map((key) => [
-            key,
-            { ...storedSettings.series_settings?.[key], ...change },
-          ]),
-        ),
-      },
-    });
+  const coloredSeries = getSeriesItems(cardDisplay, display).flatMap((item) =>
+    item.color != null ? [{ ...item, color: item.color }] : [],
+  );
+  const shownSeries = coloredSeries.slice(0, MAX_COLORS);
+  const hiddenCount = coloredSeries.length - shownSeries.length;
 
-  const firstSeries = series?.[0];
-  const lineShape =
-    (firstSeries && settings.series?.(firstSeries)?.["line.interpolate"]) ??
-    "linear";
-  const lineShapes = getLineShapes();
   const legendPosition = settings["legend.position"] ?? "auto";
   const legendPositions = getLegendPositions();
   const legendLabel = legendPositions.find(
@@ -175,24 +181,28 @@ function StyleControls({ dashcard }: { dashcard: QuestionDashboardCard }) {
 
   return (
     <>
-      <Menu position="bottom-start">
+      <Menu position="bottom-start" {...getOpenProps(CHART_TYPE_CONTROL)}>
         <Menu.Target>
-          <UnstyledButton className={S.Control} aria-label={t`Chart type`}>
-            <Icon
-              name={
-                currentType ? getChartType(currentType).iconName : "unknown"
-              }
+          <UnstyledButton
+            className={cx(S.Segment, S.isButton, S.ChartType)}
+            aria-label={t`Chart type`}
+          >
+            <ChartTypeIcon
+              name={getChartType(display).iconName}
+              className={S.ChartTypeIcon}
             />
-            <Icon name="chevrondown" size={10} />
+            <ExpandIcon />
           </UnstyledButton>
         </Menu.Target>
         <Menu.Dropdown>
-          {BAR_CHART_TYPES.map((type) => {
+          {chartTypes.map((type) => {
             const { iconName, label } = getChartType(type);
             return (
               <Menu.Item
                 key={type}
-                leftSection={<Icon name={iconName} />}
+                className={cx({ [S.MenuItemSelected]: type === display })}
+                aria-current={type === display || undefined}
+                leftSection={<ChartTypeIcon name={iconName} />}
                 onClick={() =>
                   dispatch(
                     setCardDisplayType({
@@ -208,63 +218,130 @@ function StyleControls({ dashcard }: { dashcard: QuestionDashboardCard }) {
           })}
         </Menu.Dropdown>
       </Menu>
-      {seriesItems.map(
-        (item) =>
-          item.color != null && (
-            <Box key={item.key} className={S.Color} title={item.title}>
-              <ColorSelector
-                value={item.color}
-                colors={getAccentColors()}
-                aria-label={t`Color of ${item.title}`}
-                onChange={(color) => updateSeries([item.key], { color })}
-              />
-            </Box>
-          ),
+      {shownSeries.length > 0 && (
+        <Box className={cx(S.Segment, S.Colors)}>
+          {shownSeries.map((item) => (
+            <SeriesColor
+              key={item.key}
+              title={item.title}
+              color={item.color}
+              {...getOpenProps(item.key)}
+              onColorChange={(color) =>
+                update({
+                  series_settings: {
+                    ...storedSettings.series_settings,
+                    [item.key]: {
+                      ...storedSettings.series_settings?.[item.key],
+                      color,
+                    },
+                  },
+                })
+              }
+            />
+          ))}
+          {hiddenCount > 0 && (
+            <Box
+              component="span"
+              className={S.ColorCount}
+              data-testid="card-style-bar-color-count"
+            >{`+${hiddenCount}`}</Box>
+          )}
+        </Box>
       )}
-      {hasLines && (
-        <Menu position="bottom-start">
+      {has("legend.position") && (
+        <Menu position="bottom-end" {...getOpenProps(LEGEND_CONTROL)}>
           <Menu.Target>
-            <UnstyledButton className={S.Control} aria-label={t`Line shape`}>
-              {lineShapes.find((shape) => shape.value === lineShape)?.label ??
-                t`Line shape`}
-              <Icon name="chevrondown" size={10} />
+            <UnstyledButton
+              className={cx(S.Segment, S.isButton, S.Legend)}
+              aria-label={t`Legend position`}
+            >
+              <Box component="span" className={S.LegendLabel}>{t`Legend`}</Box>
+              <Box component="span" className={S.LegendValue}>
+                {legendLabel}
+              </Box>
+              <ExpandIcon />
             </UnstyledButton>
           </Menu.Target>
           <Menu.Dropdown>
-            {lineShapes.map((shape) => (
+            {legendPositions.map((position) => (
               <Menu.Item
-                key={shape.value}
-                onClick={() =>
-                  updateSeries(
-                    seriesItems.map((item) => item.key),
-                    { "line.interpolate": shape.value },
-                  )
-                }
+                key={position.value}
+                className={cx({
+                  [S.MenuItemSelected]: position.value === legendPosition,
+                })}
+                aria-current={position.value === legendPosition || undefined}
+                onClick={() => update({ "legend.position": position.value })}
               >
-                {shape.label}
+                {position.label}
               </Menu.Item>
             ))}
           </Menu.Dropdown>
         </Menu>
       )}
-      <Menu position="bottom-start">
-        <Menu.Target>
-          <UnstyledButton className={S.Control} aria-label={t`Legend position`}>
-            {t`Legend ${legendLabel?.toLowerCase()}`}
-            <Icon name="chevrondown" size={10} />
-          </UnstyledButton>
-        </Menu.Target>
-        <Menu.Dropdown>
-          {legendPositions.map((position) => (
-            <Menu.Item
-              key={position.value}
-              onClick={() => update({ "legend.position": position.value })}
-            >
-              {position.label}
-            </Menu.Item>
-          ))}
-        </Menu.Dropdown>
-      </Menu>
     </>
+  );
+}
+
+function ExpandIcon() {
+  return (
+    <Box
+      component="span"
+      className={S.ExpandIcon}
+      style={{ maskImage: EXPAND_ICON_MASK }}
+      aria-hidden
+    />
+  );
+}
+
+/** A chart type's icon: the new one when there is one, else the app's. */
+function ChartTypeIcon({
+  name,
+  className,
+}: {
+  name: IconName;
+  className?: string;
+}) {
+  const prototypeName = getPrototypeIconName(name);
+  return prototypeName != null ? (
+    <PrototypeIcon name={prototypeName} className={className} />
+  ) : (
+    <Icon name={name} className={className} />
+  );
+}
+
+function SeriesColor({
+  title,
+  color,
+  opened,
+  onChange,
+  onColorChange,
+}: {
+  title: string;
+  color: string;
+  opened: boolean;
+  onChange: (isOpen: boolean) => void;
+  onColorChange: (color: string) => void;
+}) {
+  return (
+    <Popover opened={opened} position="bottom" onChange={onChange}>
+      <Popover.Target>
+        <UnstyledButton
+          className={S.Color}
+          style={{ backgroundColor: color }}
+          title={title}
+          aria-label={t`Color of ${title}`}
+          aria-expanded={opened}
+          onClick={() => onChange(!opened)}
+        />
+      </Popover.Target>
+      <Popover.Dropdown>
+        <ColorSelectorPopover
+          value={color}
+          colors={getAccentColors()}
+          onChange={onColorChange}
+          onClose={() => onChange(false)}
+        />
+      </Popover.Dropdown>
+    </Popover>
   );
 }

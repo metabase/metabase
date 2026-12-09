@@ -69,7 +69,8 @@ export function ChartSettings({
  * The chart types that suit the card's data, and the others. A pivot table is left out: it needs
  * its own kind of results. The type in use is always among the first ones.
  */
-function useChartTypes(
+/** The chart types that suit the card's results, best first, and the ones that don't. */
+export function useChartTypes(
   cardDisplay: CardDisplay,
   current: VisualizationDisplay,
 ) {
