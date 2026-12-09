@@ -74,7 +74,7 @@
                                 :ee.data-testing.expectations.equals/->EqualsRows  1
                                 :ee.data-testing.expectations.equals/->EqualsSql   1
                                 :global-system.mutable-component/call-with-binding 1
-                                :global-system.mutable-component/with-bindings     1
+                                :global-system.mutable-component/with-bindings     2
                                 :global-system.mutable-component/with-bindings*    3
                                 :lib.equality/find-column-indexes-for-refs         1
                                 :malli.core/explain                                1

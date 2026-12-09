@@ -37,11 +37,13 @@
    [metabase.util.malli.schema :as ms])
   (:import
    (java.io InvalidClassException)
-   (java.sql SQLException)
+   (java.sql Connection SQLException)
    (java.util Map)
    (org.quartz CronTrigger JobDetail JobExecutionContext JobExecutionException JobKey JobListener
                JobPersistenceException ObjectAlreadyExistsException Scheduler SchedulerException Trigger TriggerKey
-               TriggerListener)))
+               TriggerListener)
+   (org.quartz.impl.jdbcjobstore DriverDelegate)
+   (org.quartz.spi ClassLoadHelper)))
 
 (set! *warn-on-reflection* true)
 
@@ -146,14 +148,31 @@
     (catch LinkageError e
       (failed-read e))))
 
+(defn- still-unreadable-job?
+  "Whether the job still has a missing class or unreadable data."
+  [^DriverDelegate delegate ^Connection conn ^JobKey job-key ^ClassLoadHelper loader]
+  (try
+    (.selectJobDetail delegate conn job-key loader)
+    false
+    (catch ClassNotFoundException _
+      true)
+    (catch Exception e
+      (fails-on-every-node? e))
+    (catch StackOverflowError _
+      true)
+    (catch LinkageError _
+      false)))
+
 (defn- delete-job-at-startup!
   "Delete the job `job-key`, or log why it could not be deleted and leave it."
   [^Scheduler scheduler job-key]
-  ;; Quartz deletes a job without reading its own job data, but it reads each of its triggers', so an unreadable trigger
-  ;; makes the delete fail. [[check-triggers-at-startup!]] handles that trigger next.
   (let [leave! #(log/warnf % "Could not delete Quartz job %s at startup; leaving it" job-key)]
     (try
-      (qs/delete-job scheduler job-key)
+      (if (secure-delegate/guarded-deletion-supported?)
+        ;; `deleteJob` unschedules triggers in separate transactions before removing the job. `deleteJobs` removes
+        ;; the job and its triggers in one Quartz transaction, so the delegate guard runs before any deletion.
+        (secure-delegate/with-delete-guard still-unreadable-job? #(.deleteJobs scheduler [job-key]))
+        (log/warnf "Could not verify Quartz delegate's startup deletion guard; leaving job %s" job-key))
       (catch Exception e
         (leave! e))
       ;; Quartz lets an Error from reading a trigger through, such as exhausted stack or a class that cannot link.

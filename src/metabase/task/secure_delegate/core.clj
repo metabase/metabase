@@ -16,14 +16,37 @@
   (:require
    [metabase.classloader.core :as classloader]
    [metabase.config.core :as config]
+   [metabase.global-system.mutable-component :as mc]
+   [metabase.global-system.system :as system]
    [metabase.util.deserialization-allowlist :as deserialization-allowlist]
    [metabase.util.log :as log])
   (:import
    (java.io ByteArrayInputStream ByteArrayOutputStream IOException ObjectOutputStream)
    (java.lang.reflect InvocationTargetException Method)
-   (java.sql Blob ResultSet)))
+   (java.sql Blob Connection ResultSet SQLException)
+   (org.quartz JobKey)
+   (org.quartz.impl.jdbcjobstore DriverDelegate)
+   (org.quartz.spi ClassLoadHelper)))
 
 (set! *warn-on-reflection* true)
+
+(def ^:private delete-guard
+  (system/mutable-component-handle ::delete-guard (constantly nil)))
+
+(defn with-delete-guard
+  "Call `thunk` with `guard` checked inside Quartz's job deletion transaction."
+  [guard thunk]
+  ;; Quartz invokes the delegate on this thread inside its deletion transaction.
+  #_{:clj-kondo/ignore [:discouraged-var]}
+  (mc/with-bindings {delete-guard guard}
+    (thunk)))
+
+(defn check-delete-guard!
+  "Check the current deletion guard before Quartz removes a job's triggers."
+  [^DriverDelegate delegate ^Connection conn ^JobKey job-key ^ClassLoadHelper loader]
+  (when-let [guard @delete-guard]
+    (when-not (guard delegate conn job-key loader)
+      (throw (SQLException. "Quartz job changed before startup cleanup")))))
 
 ;;; ------------------------------------------------ the blob reads ------------------------------------------------
 
@@ -85,6 +108,21 @@
     (try
       (Class/forName class-name false (classloader/the-classloader))
       (catch ClassNotFoundException _ nil))))
+
+(defn guarded-deletion-supported?
+  "Whether the configured Quartz delegate checks the startup deletion guard."
+  []
+  (try
+    (when-let [^Class delegate-class (find-class (System/getProperty driver-delegate-property))]
+      (let [method (.getMethod delegate-class "selectTriggerKeysForJob" (into-array Class [Connection JobKey]))
+            owner  (.getName (.getDeclaringClass method))]
+        (contains? #{"metabase.task.secure_delegate.SecureStdDelegate"
+                     "metabase.task.secure_delegate.SecurePostgresDelegate"
+                     "metabase.mq.QueueAffinityStdDelegate"
+                     "metabase.mq.QueueAffinityPostgresDelegate"}
+                   owner)))
+    (catch Exception _ false)
+    (catch LinkageError _ false)))
 
 (defn class-loadable?
   "Whether the class named `class-name` can be found by Metabase's classloader, without initializing it."

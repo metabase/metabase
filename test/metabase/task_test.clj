@@ -15,6 +15,7 @@
    [metabase.task.core :as task]
    [metabase.task.impl :as task.impl]
    [metabase.task.job-factory :as job-factory]
+   [metabase.task.secure-delegate.core :as secure-delegate]
    [metabase.task.test-util :as task.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -874,6 +875,33 @@
           (finally
             (delete-test-rows!)))))))
 
+(deftest startup-keeps-a-replaced-job-test
+  (with-jdbc-scheduler!
+    (let [^Scheduler scheduler (#'task/scheduler)
+          job-name             "metabase.task-test.job"
+          trigger-name         "metabase.task-test.race"
+          original-get         (mt/original-fn #'qs/get-job)
+          replacement          (jobs/build (jobs/of-type TestJob)
+                                           (jobs/with-identity (jobs/key job-name))
+                                           (jobs/store-durably))]
+      (try
+        (.addJob scheduler replacement true)
+        (.scheduleJob scheduler (trigger-with-job-data trigger-name {"n" 1}))
+        (t2/update! (capitalize-if-mysql :qrtz_job_details) (capitalize-if-mysql :job_name) job-name
+                    {(capitalize-if-mysql :job_data) (byte-array [1 2 3 4])})
+        (mt/with-dynamic-fn-redefs [qs/get-job (fn [sched job-key]
+                                                 (try
+                                                   (original-get sched job-key)
+                                                   (catch JobPersistenceException e
+                                                     (.addJob scheduler replacement true)
+                                                     (is (.checkExists scheduler (triggers/key trigger-name)))
+                                                     (throw e))))]
+          (#'task.impl/delete-unreadable-jobs!))
+        (is (.checkExists scheduler (jobs/key job-name)))
+        (is (.checkExists scheduler (triggers/key trigger-name)))
+        (finally
+          (delete-test-rows!))))))
+
 (deftest startup-keeps-a-job-whose-data-another-node-may-read-test
   (with-jdbc-scheduler!
     (let [job-name "metabase.task-test.job"
@@ -892,8 +920,8 @@
         (finally
           (delete-test-rows!))))))
 
-(deftest startup-survives-a-refused-job-whose-trigger-cannot-be-read-test
-  (testing "a refused job that Quartz cannot delete stays, and the startup pass sets its trigger to ERROR"
+(deftest startup-deletes-a-refused-job-whose-trigger-cannot-be-read-test
+  (testing "Quartz removes the job and trigger without reading the trigger data"
     (with-jdbc-scheduler!
       (try
         (let [scheduler ^Scheduler (#'task/scheduler)]
@@ -902,38 +930,43 @@
                                          (jobs/store-durably))
                    true)
           (.scheduleJob scheduler (trigger-with-job-data "metabase.task-test.unreadable" {"n" 1}))
-          ;; Written after scheduling, which reads the job. Quartz reads each trigger of a job to delete it, and this
-          ;; one's job data cannot be read either.
+          ;; Write unreadable data after scheduling, which reads the job.
           (t2/update! (capitalize-if-mysql :qrtz_job_details) (capitalize-if-mysql :job_name) "metabase.task-test.job"
                       {(capitalize-if-mysql :job_data) (serialize-job-data {"point" (java.awt.Point. 1 2)})})
           (set-trigger-job-data! "metabase.task-test.unreadable" (serialize-job-data {"point" (java.awt.Point. 1 2)}))
-          (mt/with-log-messages-for-level [messages [metabase.task.impl :warn]]
-            (#'task.impl/delete-unreadable-jobs!)
-            (#'task.impl/check-triggers-at-startup! scheduler)
-            (is (= {:job-kept?      true
-                    :trigger        "ERROR"
-                    :delete-logged? true}
-                   {:job-kept?      (t2/exists? (capitalize-if-mysql :qrtz_job_details)
-                                                (capitalize-if-mysql :job_name) "metabase.task-test.job")
-                    :trigger        (trigger-state "metabase.task-test.unreadable")
-                    :delete-logged? (boolean (some #(re-find #"Could not delete Quartz job" (:message %))
-                                                   (messages)))}))))
+          (#'task.impl/delete-unreadable-jobs!)
+          (is (not (t2/exists? (capitalize-if-mysql :qrtz_job_details)
+                               (capitalize-if-mysql :job_name) "metabase.task-test.job")))
+          (is (nil? (trigger-state "metabase.task-test.unreadable"))))
         (finally
           (delete-test-rows!))))))
 
 (deftest delete-job-at-startup-survives-errors-from-reading-triggers-test
   (testing "an exhausted stack or a class that cannot link, from reading a trigger, leaves the job and startup goes on"
     (doseq [error [(StackOverflowError.) (NoClassDefFoundError. "x/MissingSuperclass")]]
-      (mt/with-dynamic-fn-redefs [qs/delete-job (fn [_scheduler _job-key] (throw error))]
-        (is (nil? (#'task.impl/delete-job-at-startup! (reify Scheduler) (JobKey. "metabase.task-test.job"))))))))
+      (let [scheduler (reify Scheduler
+                        (^boolean deleteJobs [_ ^java.util.List _job-keys] (throw error)))]
+        (mt/with-dynamic-fn-redefs [secure-delegate/guarded-deletion-supported? (constantly true)]
+          (is (nil? (#'task.impl/delete-job-at-startup! scheduler (JobKey. "metabase.task-test.job")))))))))
+
+(deftest startup-keeps-job-when-delete-guard-is-unavailable-test
+  (let [deleted? (atom false)
+        scheduler (reify Scheduler
+                    (^boolean deleteJobs [_ ^java.util.List _job-keys]
+                      (reset! deleted? true)))]
+    (mt/with-dynamic-fn-redefs [secure-delegate/guarded-deletion-supported? (constantly false)]
+      (#'task.impl/delete-job-at-startup! scheduler (JobKey. "metabase.task-test.job"))
+      (is (false? @deleted?)))))
 
 (defn- do-with-one-stored-job
   "Call `f` with [[task.impl/scheduler]] bound to a scheduler that lists one job, `metabase.task-test.job`."
-  [f]
-  (let [scheduler (reify Scheduler
-                    (getJobKeys [_ _] #{(JobKey. "metabase.task-test.job")}))]
-    (mc/with-bindings {(task.impl/scheduler-handle) scheduler}
-      (f))))
+  ([f] (do-with-one-stored-job (constantly true) f))
+  ([delete! f]
+   (let [scheduler (reify Scheduler
+                     (getJobKeys [_ _] #{(JobKey. "metabase.task-test.job")})
+                     (^boolean deleteJobs [_ ^java.util.List job-keys] (boolean (delete! job-keys))))]
+     (mc/with-bindings {(task.impl/scheduler-handle) scheduler}
+       (f)))))
 
 (deftest delete-unreadable-jobs-survives-errors-from-reading-job-data-test
   (testing "a job whose job data exhausts the stack is deleted; one with a class that cannot link is left"
@@ -941,10 +974,10 @@
                               [(NoClassDefFoundError. "x/MissingSuperclass") []]]]
       (let [deleted (atom [])]
         (do-with-one-stored-job
+         (fn [job-keys] (swap! deleted into (map #(.getName ^JobKey %) job-keys)))
          (fn []
-           (mt/with-dynamic-fn-redefs [qs/get-job    (fn [_scheduler _job-key] (throw error))
-                                       qs/delete-job (fn [_scheduler job-key]
-                                                       (swap! deleted conj (.getName ^JobKey job-key)))]
+           (mt/with-dynamic-fn-redefs [qs/get-job (fn [_scheduler _job-key] (throw error))
+                                       secure-delegate/guarded-deletion-supported? (constantly true)]
              (#'task.impl/delete-unreadable-jobs!)
              (is (= expected @deleted) (str (class error))))))))))
 
@@ -954,11 +987,11 @@
     (testing (str "a job that fails to load with " label ", which another node may not see, is logged and left")
       (let [deleted (atom [])]
         (do-with-one-stored-job
+         (fn [job-keys] (swap! deleted into job-keys))
          (fn []
            (mt/with-dynamic-fn-redefs [qs/get-job    (fn [_scheduler _job-key]
                                                        (throw (JobPersistenceException. "Couldn't retrieve job" cause)))
-                                       qs/delete-job (fn [_scheduler job-key]
-                                                       (swap! deleted conj job-key))]
+                                       secure-delegate/guarded-deletion-supported? (constantly true)]
              (mt/with-log-messages-for-level [messages [metabase.task.impl :warn]]
                (#'task.impl/delete-unreadable-jobs!)
                (is (=? {:deleted []

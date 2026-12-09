@@ -18,10 +18,10 @@
   (:import
    (java.io ByteArrayInputStream ByteArrayOutputStream ObjectOutputStream)
    (java.lang.reflect InvocationTargetException Method)
-   (java.sql Blob ResultSet)
+   (java.sql Blob ResultSet SQLException)
    (java.time Instant)
-   (org.quartz TriggerKey)
-   (org.quartz.impl.jdbcjobstore Util)))
+   (org.quartz JobKey TriggerKey)
+   (org.quartz.impl.jdbcjobstore DriverDelegate Util)))
 
 (set! *warn-on-reflection* true)
 
@@ -259,6 +259,29 @@
                :postgres {:class "metabase.mq.QueueAffinityPostgresDelegate", :result :refused}}
               {:h2       (installed-delegate-reads! :h2 (unlisted-object))
                :postgres (installed-delegate-reads! :postgres (unlisted-object))}))))))
+
+(defn- delegate-checks-delete-guard? []
+  (let [class-name (System/getProperty secure-delegate/driver-delegate-property)
+        klass      (Class/forName class-name true (classloader/the-classloader))
+        delegate   ^DriverDelegate (.newInstance (.getDeclaredConstructor klass (into-array Class [])) (object-array 0))]
+    (try
+      (secure-delegate/with-delete-guard (constantly false)
+        #(.selectTriggerKeysForJob delegate nil (JobKey. "job")))
+      false
+      (catch SQLException _ true))))
+
+(deftest installed-delegates-support-guarded-deletion-test
+  (do-with-saved-delegate-property!
+   (fn []
+     (doseq [db-type [:h2 :postgres]]
+       (secure-delegate/install! db-type)
+       (is (true? (secure-delegate/guarded-deletion-supported?)))
+       (is (true? (delegate-checks-delete-guard?)))
+       (affinity/install-delegate! db-type)
+       (is (true? (secure-delegate/guarded-deletion-supported?)))
+       (is (true? (delegate-checks-delete-guard?))))
+     (System/setProperty secure-delegate/driver-delegate-property "org.quartz.impl.jdbcjobstore.StdJDBCDelegate")
+     (is (false? (boolean (secure-delegate/guarded-deletion-supported?)))))))
 
 (deftest installed-delegate-still-reads-allowed-job-data-test
   (do-with-saved-delegate-property!

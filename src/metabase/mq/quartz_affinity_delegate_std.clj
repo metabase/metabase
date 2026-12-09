@@ -1,7 +1,8 @@
 (ns metabase.mq.quartz-affinity-delegate-std
-  "Affinity `DriverDelegate` for H2/MySQL: a `StdJDBCDelegate` subclass that overrides two methods.
+  "Affinity `DriverDelegate` for H2/MySQL: a `StdJDBCDelegate` subclass that overrides three methods.
   Its `selectTriggerToAcquire` re-issues the acquire query with this node's queue capability spliced into its
-  `WHERE` clause, and its `getObjectFromBlob` reads job data through the allow-list; see
+  `WHERE` clause, its `getObjectFromBlob` reads job data through the allow-list, and its
+  `selectTriggerKeysForJob` checks the startup deletion guard; see
   [[metabase.mq.quartz-affinity]] for why.
 
   This is `gen-class`, so it is AOT-compiled in the uberjar and runtime-compiled in dev by
@@ -11,7 +12,9 @@
   The two differ in their base class and in the BLOB reader each calls, which matches how its base class reads."
   (:gen-class :extends org.quartz.impl.jdbcjobstore.StdJDBCDelegate
               :name metabase.mq.QueueAffinityStdDelegate
-              :exposes-methods {rtp superRtp})
+              :exposes {classLoadHelper {:get getDelegateClassLoadHelper}}
+              :exposes-methods {rtp                     superRtp
+                                selectTriggerKeysForJob superSelectTriggerKeysForJob})
   (:require
    [metabase.mq.quartz-affinity :as quartz-affinity]
    [metabase.task.secure-delegate.core :as secure-delegate]))
@@ -25,6 +28,12 @@
 
 ;; `-selectTriggerToAcquire` makes one call that can only be reflective; see the comment inside it.
 (set! *warn-on-reflection* false)
+
+(defn -selectTriggerKeysForJob
+  "Check startup cleanup before Quartz deletes the job's triggers."
+  [this conn job-key]
+  (secure-delegate/check-delete-guard! this conn job-key (.getDelegateClassLoadHelper this))
+  (.superSelectTriggerKeysForJob this conn job-key))
 
 (defn -selectTriggerToAcquire
   "gen-class override: acquire triggers with this node's queue-affinity predicate baked into the query

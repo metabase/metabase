@@ -3280,7 +3280,10 @@
   task.secure-delegate
   {:team "UX West"
    :api  #{metabase.task.secure-delegate.core}
-   :uses #{util util.classloader util.config}}
+   :uses #{global-system
+           util
+           util.classloader
+           util.config}}
 
   testing-api
   {:team "Gadget"
