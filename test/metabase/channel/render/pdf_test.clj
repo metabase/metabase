@@ -942,12 +942,52 @@
     (testing "when every row is drawn, the footer gives the row count"
       (is (= "10 rows" (html-text (:footer (table-body-html 10))))))
     (testing "when rows are cut at the attachment row limit, the footer says how many of how many are shown"
-      (is (= "Showing 20 of 4,812 rows" (html-text (:footer (table-body-html 4812))))))
-    (testing "the footer uses the same 100-row cap as the table body"
+      (is (= "20 of 4,812 rows" (html-text (:footer (table-body-html 4812))))))
+    (testing "with the setting above 100, the body draws 100 rows and the footer names 100"
       (mt/with-temporary-setting-values [attachment-table-row-limit 500]
-        (is (= "Showing 100 of 4,812 rows" (html-text (:footer (table-body-html 4812)))))))
+        (let [{:keys [clipped footer]} (table-body-html 4812)]
+          (is (= 100 (dec (count (re-seq #"<tr" clipped)))))
+          (is (= "100 of 4,812 rows" (html-text footer))))))
     (testing "the notice is not repeated inside the height-clipped body, where a short card would cut it off"
       (is (not (str/includes? (:clipped (table-body-html 4812)) "Showing"))))))
+
+(defn- footer-text-extent
+  "Horizontal extent, in device pixels, of the text in the footer band of the rasterized body of a one-column
+  `:table` card of `n-rows` rows in a `px-w` x 300 cell, as `{:left <x>, :right <x>, :image-w <px>}`."
+  [px-w n-rows]
+  (let [part               {:card     {}
+                            :dashcard nil
+                            :result   {:data {:cols [{:name "n" :display_name "N" :base_type :type/Integer}]
+                                              :rows (mapv vector (range n-rows))}}}
+        ^BufferedImage img (ImageIO/read (io/input-stream (#'pdf/table-body-png nil part :table px-w 300)))
+        ss                 (long @#'pdf/table-supersample)
+        h                  (.getHeight img)
+        ;; the footer band, below its 1px top border
+        top                (- h (* ss (- (long @#'pdf/table-footer-px) 2)))
+        ;; footer text is #696E7B on white; the frame and divider colors are lighter than 200
+        xs                 (for [y     (range top h)
+                                 x     (range (.getWidth img))
+                                 :let  [red (bit-and (bit-shift-right (.getRGB img x y) 16) 0xFF)]
+                                 :when (< red 200)]
+                             x)]
+    {:left (apply min xs) :right (apply max xs) :image-w (.getWidth img)}))
+
+;; not ^:parallel: exercises the real CSSBox HTML rendering path
+(deftest ^:synchronized table-footer-fits-the-narrowest-table-card-test
+  (testing "on the narrowest table card (163px on A4), the cut-table footer is one line inside the card (#82070)"
+    (doseq [[limit n-rows] [[nil 4812] [500 123456]]]
+      (mt/with-temporary-setting-values [attachment-table-row-limit limit]
+        (let [narrow (footer-text-extent 163 n-rows)
+              wide   (footer-text-extent 600 n-rows)]
+          (testing (format "limit %s, %d rows" limit n-rows)
+            (testing "the text is as wide as on a wide card, so no part of it wrapped onto a hidden line"
+              (is (<= (abs (- (- (:right narrow) (:left narrow))
+                              (- (:right wide) (:left wide))))
+                      2)))
+            (testing "the text ends inside the card"
+              (let [card-w (* (long @#'pdf/table-supersample) 163)]
+                (is (<= (:image-w narrow) card-w))
+                (is (< (:right narrow) card-w))))))))))
 
 (deftest ^:parallel table-like-chart-types-test
   (testing "native table, pivot, and object-detail cards all classify into the framed table path"

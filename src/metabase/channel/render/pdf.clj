@@ -892,7 +892,7 @@
   16)
 
 (def ^:private table-footer-css
-  "Style of the `N rows` footer row at the bottom of a table image."
+  "Style of the row-count footer at the bottom of a table image."
   (format (str "height:%1$dpx;line-height:%1$dpx;box-sizing:border-box;"
                "text-align:right;padding-right:%2$dpx;%3$s;border-top:1px solid %4$s")
           table-footer-px footer-pad-px footer-text-css table-border-color))
@@ -916,17 +916,17 @@
   (some-> (some #(when (element? % :div) %) (drop 2 content)) last))
 
 (defn- card-footer
-  "The pinned footer for a table-like card body, as `{:footer <hiccup-or-nil>, :footer-h <reserved-px>}`: the
-  native `:table` shows its row count, or \"Showing N of M rows\" when it draws only the first
-  [[body/table-row-limit]] of its `n-rows`, and object-detail its \"Showing 1 of N\" `note` text (both inheriting
-  the shared footer style from their box); a pivot has neither."
+  "The pinned footer for a table-like card body, as `{:footer <hiccup-or-nil>, :footer-h <reserved-px>}`. A native
+  `:table` shows `n-rows` as \"<n-rows> rows\", or as \"<limit> of <n-rows> rows\" when `n-rows` exceeds
+  [[body/table-row-limit]]; the short form fits one line on the narrowest table card. Object-detail shows its
+  \"Showing 1 of N\" `note`. Both inherit the shared footer style from their box. A pivot has no footer."
   [chart-type note n-rows]
   (cond
     (= :table chart-type)
     (let [row-limit (body/table-row-limit)]
       {:footer   [:div {:style table-footer-css}
                   (if (> n-rows row-limit)
-                    (tru "Showing {0} of {1} rows" row-limit n-rows)
+                    (tru "{0} of {1} rows" row-limit n-rows)
                     (trun "{0} row" "{0} rows" n-rows))]
        :footer-h table-footer-px})
 
@@ -952,9 +952,8 @@
   than the cell, and a wider table (e.g. a many-column pivot) overflows and is clipped at the cell edge. (The
   card frame itself is stroked around the full cell in [[draw-table-card!]], not around this content.)
 
-  A pinned footer (see [[card-footer]]) is kept visible below the (possibly height-clipped) body: the native
-  `:table` gets a row-count footer, and object-detail keeps its \"Showing 1 of N\" note (pulled out of the
-  clipped body so a short card can't hide it). A pivot has neither."
+  A pinned footer (see [[card-footer]]) is kept visible below the (possibly height-clipped) body, and the text it
+  carries is removed from the clipped body. A pivot has no footer."
   ^bytes [timezone {:keys [card dashcard result]} chart-type px-w px-h]
   (let [;; Render directly, not via render-pulse-card: its <p>/.pulse-body margins escape CSSBox's
         ;; height clip and push the image past the cell. body/render gives the bare table. Opt out of the email/Slack
@@ -964,8 +963,8 @@
                    (body/render chart-type :inline timezone card dashcard (:data result)))
         body-type (body-chart-type chart-type (:data result))
         note     (when (= :object chart-type) (object-detail-note (:content info)))
-        ;; the object-detail note, and a flat table's "Showing N of M rows" notice, are body/render's trailing
-        ;; element; drop it from the clipped body, where a short card would cut it off (the footer says it instead)
+        ;; body/render ends with the object-detail note or a flat table's "Showing N of M rows" notice; pop that
+        ;; last element from the clipped body, where a short card would cut it off. The footer carries the same fact.
         body     (cond-> (:content info) (or note (= :table body-type)) pop)
         {:keys [footer footer-h]} (card-footer body-type note (count (get-in result [:data :rows])))
         max-h    (max 0 (- (long px-h) footer-h 2))

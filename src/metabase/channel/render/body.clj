@@ -224,8 +224,8 @@
    [:cached                  {:optional true} [:maybe :string]]
    [:tenant_id               {:optional true} [:maybe :int]]])
 
-(defn table-row-limit
-  "The most rows a flat `:table` card draws: `attachment-table-row-limit`, capped at 100."
+(mu/defn table-row-limit :- pos-int?
+  "The most rows a flat `:table` card draws: [[channel.settings/attachment-table-row-limit]], capped at 100."
   []
   (min (channel.settings/attachment-table-row-limit) 100))
 
