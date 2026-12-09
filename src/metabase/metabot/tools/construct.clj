@@ -1525,9 +1525,10 @@
     :visualization_settings {:chart_type (if chart-type (name chart-type) "table")}}))
 
 (def ^:private notebook-warnings-lead
-  (str "Notebook editing notes. The query is valid and runs as written. Act on these notes only if the user asked "
-       "for a question they can edit in the notebook: then change the query, or tell them which part they cannot "
-       "edit. Otherwise do not mention them, and do not save anything to work around them unless the user asks."))
+  (str "Notebook editing notes. The user cannot see or change these parts of the query in the notebook. Prefer a "
+       "query they can edit: if you can get the same result without these parts, call this tool again with the "
+       "rewritten query. If you cannot, keep this query and tell the user which part they cannot edit in the "
+       "notebook. Do not save a question to work around this unless the user asks."))
 
 (defn notebook-query-output
   "Wrap the rendered result and instructions for the model, appending XML-escaped warning text to the instructions."
