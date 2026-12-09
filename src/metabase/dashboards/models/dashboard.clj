@@ -481,9 +481,9 @@
                                   :user-id (mi/current-user-id)})))
 
 (defn- split-dashcards
-  "The dashcards of a replacement of `current-dashcards`, those of one Dashboard, by `new-dashcards`, as the write
-  makes it: `:current`, the current ones not on the tabs with `deleted-tab-ids`, which go with their tab, and the
-  `:to-update`, `:to-create` and `:to-delete` of the replacement of `:current`."
+  "Splits `new-dashcards` against `current-dashcards`, those of one Dashboard, into `:to-update`, `:to-create` and
+  `:to-delete`. The dashcards on the tabs with `deleted-tab-ids` go with their tab, so they are left out of `:current`
+  and a new dashcard with one of their ids is created anew."
   [current-dashcards deleted-tab-ids new-dashcards]
   (let [deleted-tab? (set deleted-tab-ids)
         current      (into [] (remove (comp deleted-tab? :dashboard_tab_id)) current-dashcards)
@@ -495,9 +495,8 @@
      :to-delete (filterv #(not (contains? new-ids (:id %))) current)}))
 
 (defn check-replaced-dashcards-goal-references
-  "[[dashboard-card/check-goal-references]] for the replacement of `current-dashcards`, those of one Dashboard, by
-  `new-dashcards`, deleting the tabs with `deleted-tab-ids`, compared as the write applies it. Call it before the
-  write."
+  "[[dashboard-card/check-goal-references]] for replacing `current-dashcards` by `new-dashcards`, split as the write
+  splits them ([[split-dashcards]]). Call it before the write."
   [current-dashcards deleted-tab-ids new-dashcards]
   (let [{:keys [current to-update to-create]} (split-dashcards current-dashcards deleted-tab-ids new-dashcards)]
     (dashboard-card/check-goal-references current (dashboard-card/written-dashcards current to-update to-create))))

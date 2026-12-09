@@ -499,8 +499,9 @@
            (dissoc dashboard-card :id :created_at :updated_at :entity_id :series :card :collection_authority_level))))
 
 (defn written-dashcards
-  "The dashcards a write leaves that updates `to-update` among `current-dashcards` and creates `to-create`: an update
-  keeps the stored columns and series it lacks, and a new one is its [[insert-row]] with its series."
+  "The dashcards as the write leaves them: the columns the write updates of each of `to-update` over its row in
+  `current-dashcards`, which keeps its series when the update has no `:series` key, and each of `to-create` as
+  [[insert-row]] builds it."
   [current-dashcards to-update to-create]
   (let [id->current (u/index-by :id current-dashcards)]
     (into (mapv (fn [row]

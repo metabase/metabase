@@ -474,15 +474,17 @@
                                :total-num-tabs (count tabs)}))))
 
 (defn- replaced-dashcards
-  "The dashcards a save of `new-dashcards` replaces: `loaded`, the dashcards of the Dashboard with `dashboard-id` as it
-  is loaded, which leaves out those of archived cards, and those of them that `new-dashcards` name. The save replaces
-  every dashcard of the Dashboard, so a dashcard it names is an update even when the load left it out."
+  "`loaded`, the dashcards of the Dashboard `dashboard-id` as it loads, plus, with their series, its dashcards that
+  `new-dashcards` name and the load leaves out, such as those of archived cards. The save replaces every dashcard of
+  the Dashboard, so it updates these too."
   [dashboard-id loaded new-dashcards]
   (let [loaded-ids (into #{} (map :id) loaded)
         unloaded   (into [] (comp (keep :id) (filter pos-int?) (remove loaded-ids) (distinct)) new-dashcards)]
     (into (vec loaded)
-          (filter #(= dashboard-id (:dashboard_id %)))
-          (when (seq unloaded) (dashboards.db/dashcards-by-ids unloaded)))))
+          (when-let [named (and (seq unloaded)
+                                (not-empty (filterv #(= dashboard-id (:dashboard_id %))
+                                                    (dashboards.db/dashcards-by-ids unloaded))))]
+            (dashboards.db/hydrate-series named)))))
 
 (defn update-dashboard!
   "Update the Dashboard with `id` and return the saved row.
