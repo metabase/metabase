@@ -8,7 +8,6 @@
    [metabase.api.common :as api]
    [metabase.metabot.agent.profiles :as profiles]
    [metabase.metabot.agent.prompts :as prompts]
-   [metabase.metabot.conversation-title :as conversation-title]
    [metabase.metabot.scope :as scope]
    [metabase.metabot.skills :as skills]
    [metabase.metabot.test-util :as mut]
