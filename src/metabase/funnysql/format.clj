@@ -663,9 +663,11 @@
     precision (str "(" precision ")")))
 
 (defn- clock-timestamp-sql [context]
-  (if (= (engine context) :postgres)
-    "clock_timestamp()"
-    (current-timestamp-sql 6)))
+  (case (engine context)
+    :postgres "statement_timestamp()"
+    ;; H2 freezes CURRENT_TIMESTAMP at transaction start. Its own session reports the current statement's start.
+    :h2       "(select executing_statement_start from information_schema.sessions where session_id = session_id())"
+    :mysql    (current-timestamp-sql 6)))
 
 (defn- call-current-timestamp-plus-ms!
   "The database's current timestamp, to the microsecond, plus a whole number of milliseconds:

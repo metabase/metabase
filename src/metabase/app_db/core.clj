@@ -108,6 +108,7 @@
   current-timestamp-string
   delete-batched!
   delete-oldest-rows!
+  do-with-lock-timeout
   increment-counts!
   insert-returning-instances!
   quartz-table
