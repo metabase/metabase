@@ -29,8 +29,8 @@ function setup() {
     {
       storeInitialState: createMockState({
         settings: mockSettings({
-          "remote-sync-enabled": true,
-          "remote-sync-type": "read-only",
+          "git-sync-enabled": true,
+          "git-sync-type": "read-only",
         }),
       }),
     },

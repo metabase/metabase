@@ -1,10 +1,8 @@
 import { P, match } from "ts-pattern";
 import { msgid, ngettext, t } from "ttag";
 
-import { isRootCollection } from "metabase/common/collections/utils";
 import type {
   Collection,
-  CollectionId,
   CollectionItem,
   EnterpriseSettings,
   GetLibraryCollectionResponse,
@@ -183,17 +181,4 @@ export function getAdvancedDescription(
       () => t`Pushes and pulls changes on ${branch} when you choose to.`,
     )
     .exhaustive();
-}
-
-export function getOfficialCollectionIds(
-  officialCollections: Collection[],
-): Set<CollectionId> {
-  return new Set(officialCollections.map(getTopLevelCollectionId));
-}
-
-function getTopLevelCollectionId(collection: Collection): CollectionId {
-  const topLevelAncestor = collection.effective_ancestors?.find(
-    (ancestor) => !isRootCollection(ancestor),
-  );
-  return topLevelAncestor?.id ?? collection.id;
 }

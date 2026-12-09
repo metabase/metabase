@@ -4,6 +4,7 @@
    [clojure.string :as str]
    [medley.core :as m]
    [metabase.api.common :as api]
+   [metabase.collections.core :as collections]
    [metabase.global-system.system :as system]
    [metabase.metabot.agent.streaming :as streaming]
    [metabase.metabot.config :as metabot.config]
@@ -53,8 +54,8 @@
         ;; the precomputed rollup (present on the appdb/semantic engines); `:data_layer` is table-only.
         ;; assoc-some keeps them off results that don't carry them (e.g. the in-place fallback).
         official? (= "official" (:authority_level collection-info))
-        ;; Both indexed engines score Library membership as 0 or 1 before weighting.
-        library-score (:score (u/seek #(= :library (:name %)) scores))
+        ;; Only the indexed engines score :official-collection, so only their results carry `:in_library`.
+        indexed-engine? (u/seek #(= :official-collection (:name %)) scores)
         common-fields (m/assoc-some {:id          (:id result)
                                      :type        (metabot.search-models/search-model->entity-type model)
                                      :name        (:name result)
@@ -62,7 +63,8 @@
                                      :updated_at  (:updated_at result)
                                      :created_at  (:created_at result)}
                                     :weak_match (when (:weak_match result) true)
-                                    :in_library (some-> library-score pos?))]
+                                    :in_library (when indexed-engine?
+                                                  (contains? collections/library-collection-types (:type collection))))]
     (case model
       "database"
       common-fields
