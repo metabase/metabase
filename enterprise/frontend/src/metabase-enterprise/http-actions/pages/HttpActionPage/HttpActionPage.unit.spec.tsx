@@ -1,4 +1,5 @@
 import userEvent from "@testing-library/user-event";
+import fetchMock from "fetch-mock";
 
 import {
   getRouteRequestBodies,
@@ -17,6 +18,7 @@ import {
 
 import {
   type SetupHttpActionPageOpts,
+  clickButton,
   setupHttpActionPage,
 } from "./tests/setup";
 
@@ -27,6 +29,11 @@ const CRM_SERVICE = createMockHttpService({
     headers: { Authorization: "Bearer {{secrets.crm_api_token}}" },
   },
   response: { error_message: "errors[0].message" },
+});
+
+const CACHING_SERVICE = createMockHttpService({
+  ...CRM_SERVICE,
+  response: { ...CRM_SERVICE.response, cache: { ttl_seconds: 300 } },
 });
 
 const REQUEST_DISCOUNT = createMockHttpAction({
@@ -455,6 +462,25 @@ describe("HttpActionPage", () => {
       ).toBeInTheDocument();
       expect(within(errorMessage).getByText("Default")).toBeInTheDocument();
     });
+
+    it("clears the cached results", async () => {
+      setup({
+        action: TEAM_NAME,
+        services: [CACHING_SERVICE],
+        initialRoute: "/data-studio/apps/deal-desk/actions/1/response",
+      });
+
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Clear cache" }),
+      );
+      await clickButton(await screen.findByRole("dialog"), "Clear cache");
+
+      await waitFor(() =>
+        expect(
+          fetchMock.callHistory.calls("http-action-1-cache-invalidate"),
+        ).toHaveLength(1),
+      );
+    });
   });
 
   describe("test", () => {
@@ -469,6 +495,19 @@ describe("HttpActionPage", () => {
           { action_id: REQUEST_DISCOUNT.id, parameters: { deal_id: 5 } },
         ]),
       );
+    });
+
+    it("says a test calls the service even while the action caches the result its service keeps", async () => {
+      setup({
+        services: [CACHING_SERVICE],
+        initialRoute: "/data-studio/apps/deal-desk/actions/1/test",
+      });
+
+      expect(
+        await screen.findByText(
+          "A test always calls the service, even though the action caches its result.",
+        ),
+      ).toBeInTheDocument();
     });
 
     it("names a failure condition the action takes from its service", async () => {

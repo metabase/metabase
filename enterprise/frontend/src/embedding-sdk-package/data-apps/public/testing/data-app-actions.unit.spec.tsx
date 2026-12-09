@@ -1,8 +1,17 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 
-import { useDataAppAction } from "embedding-sdk-package/hooks/public/use-action";
+import {
+  LINEAR_PROJECTS,
+  REQUEST_DISCOUNT,
+} from "embedding-sdk-bundle/test/mocks/http-action";
+import {
+  type ActionExecuteError,
+  useDataAppAction,
+} from "embedding-sdk-package/hooks/public/use-action";
+import { useActionInfiniteQuery } from "embedding-sdk-package/hooks/public/use-action-infinite-query";
+import { useActionQuery } from "embedding-sdk-package/hooks/public/use-action-query";
 import { defineAction } from "embedding-sdk-package/hooks/public/use-action/define-action";
 import {
   type MetabaseTestOptions,
@@ -49,6 +58,84 @@ const REFUND_ORDER = defineAction({
   table: ORDERS_TABLE,
 });
 
+function FieldErrors({
+  errors,
+}: {
+  errors: ActionExecuteError["data"]["errors"];
+}) {
+  return (
+    <p>
+      {errors === undefined
+        ? "No field errors"
+        : `Field errors ${JSON.stringify(errors)}`}
+    </p>
+  );
+}
+
+function DiscountButton({ parameters }: { parameters: { deal_id: number } }) {
+  const { execute, result } = useDataAppAction(REQUEST_DISCOUNT);
+
+  return (
+    <div>
+      <button onClick={() => execute(parameters).catch(() => null)}>
+        Request
+      </button>
+      {result && <p>Discount {result.status}</p>}
+    </div>
+  );
+}
+
+function ProjectsReader({
+  parameters,
+}: {
+  parameters: { first: number; after?: string };
+}) {
+  const { data, error, fetchedAt } = useActionQuery(
+    LINEAR_PROJECTS,
+    parameters,
+  );
+
+  return (
+    <div>
+      {data && <p>Cursor {data.end_cursor}</p>}
+      {fetchedAt !== null && <p>Fetched</p>}
+      {error && (
+        <>
+          <p>
+            {error.data.message}
+            {error.data.errorCode &&
+              ` (${error.data.errorCode}, upstream ${error.data.upstreamStatus}, retry after ${error.retryAfter} s)`}
+          </p>
+          <FieldErrors errors={error.data.errors} />
+        </>
+      )}
+    </div>
+  );
+}
+
+function ProjectsPager() {
+  const { pages, hasNextPage, fetchNextPage, refetch } = useActionInfiniteQuery(
+    LINEAR_PROJECTS,
+    {
+      params: { first: 50 },
+      getNextParams: (lastPage) =>
+        lastPage.has_next_page === true && lastPage.end_cursor !== undefined
+          ? { first: 50, after: lastPage.end_cursor }
+          : null,
+    },
+  );
+
+  return (
+    <div>
+      <p>Cursors {pages.map((page) => page.end_cursor).join(", ")}</p>
+      {hasNextPage && (
+        <button onClick={() => fetchNextPage()}>Next page</button>
+      )}
+      <button onClick={() => refetch()}>Refetch</button>
+    </div>
+  );
+}
+
 function RefundButton({ parameters }: RefundButtonProps) {
   const { execute, result, error } = useDataAppAction(REFUND_ORDER);
   const [thrownMessage, setThrownMessage] = useState("");
@@ -65,6 +152,7 @@ function RefundButton({ parameters }: RefundButtonProps) {
       {result && <p>Refunded {result["rows-updated"]} order</p>}
       {error && <p>{error.data.message}</p>}
       {error?.data.errors?.status && <p>{error.data.errors.status}</p>}
+      {error && <FieldErrors errors={error.data.errors} />}
       {thrownMessage && <p>{thrownMessage}</p>}
     </div>
   );
@@ -137,6 +225,102 @@ describe("mockDataAppAction", () => {
   });
 });
 
+describe("mockDataAppAction with an HTTP action", () => {
+  it("resolves useAction's execute with the mocked result", async () => {
+    const requestDiscount = mockDataAppAction(REQUEST_DISCOUNT, {
+      status: "pending",
+    });
+    render(
+      <MetabaseTestProvider dataAppActions={[requestDiscount]}>
+        <DiscountButton parameters={{ deal_id: 7 }} />
+      </MetabaseTestProvider>,
+    );
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Request" }),
+    );
+
+    expect(await screen.findByText("Discount pending")).toBeInTheDocument();
+    expect(requestDiscount.calls()).toEqual([{ parameters: { deal_id: 7 } }]);
+  });
+
+  it("answers useActionQuery with the result for its parameters", async () => {
+    const linearProjects = mockDataAppAction(LINEAR_PROJECTS, ({ after }) => ({
+      end_cursor: after === undefined ? "c-1" : `${after}-next`,
+    }));
+    render(
+      <MetabaseTestProvider dataAppActions={[linearProjects]}>
+        <ProjectsReader parameters={{ first: 50, after: "c-4" }} />
+      </MetabaseTestProvider>,
+    );
+
+    expect(await screen.findByText("Cursor c-4-next")).toBeInTheDocument();
+    expect(screen.getByText("Fetched")).toBeInTheDocument();
+    expect(linearProjects.lastCall()).toEqual({
+      parameters: { first: 50, after: "c-4" },
+    });
+  });
+
+  it("answers useActionInfiniteQuery with a page for each parameters, and every page again on refetch", async () => {
+    const linearProjects = mockDataAppAction(LINEAR_PROJECTS, ({ after }) =>
+      after === undefined
+        ? { end_cursor: "c-1", has_next_page: true }
+        : { end_cursor: "c-2", has_next_page: false },
+    );
+    render(
+      <MetabaseTestProvider dataAppActions={[linearProjects]}>
+        <ProjectsPager />
+      </MetabaseTestProvider>,
+    );
+    expect(await screen.findByText("Cursors c-1")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Next page" }));
+
+    expect(await screen.findByText("Cursors c-1, c-2")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Next page" }),
+    ).not.toBeInTheDocument();
+    expect(linearProjects.calls()).toEqual([
+      { parameters: { first: 50 } },
+      { parameters: { first: 50, after: "c-1" } },
+    ]);
+
+    await userEvent.click(screen.getByRole("button", { name: "Refetch" }));
+
+    await waitFor(() => expect(linearProjects.calls()).toHaveLength(4));
+    expect(linearProjects.calls().slice(2)).toEqual([
+      { parameters: { first: 50 } },
+      { parameters: { first: 50, after: "c-1" } },
+    ]);
+    expect(screen.getByText("Cursors c-1, c-2")).toBeInTheDocument();
+  });
+});
+
+describe("mockDataAppActionError with an HTTP action", () => {
+  it("rejects useActionQuery with the error code, upstream status and Retry-After, and no field errors", async () => {
+    const linearProjects = mockDataAppActionError(LINEAR_PROJECTS, {
+      status: 429,
+      message: "Too many requests",
+      errorCode: "too-many-requests",
+      upstreamStatus: 429,
+      retryAfter: 540,
+    });
+    render(
+      <MetabaseTestProvider dataAppActions={[linearProjects]}>
+        <ProjectsReader parameters={{ first: 50 }} />
+      </MetabaseTestProvider>,
+    );
+
+    expect(
+      await screen.findByText(
+        "Too many requests (too-many-requests, upstream 429, retry after 540 s)",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("No field errors")).toBeInTheDocument();
+    expect(linearProjects.lastCall()).toEqual({ parameters: { first: 50 } });
+  });
+});
+
 describe("mockDataAppActionError", () => {
   it("rejects action with mocked error and field errors", async () => {
     const refund = mockDataAppActionError(REFUND_ORDER, {
@@ -150,5 +334,21 @@ describe("mockDataAppActionError", () => {
     expect(await screen.findByText("Refund failed")).toBeInTheDocument();
     expect(screen.getByText("Status is required")).toBeInTheDocument();
     expect(refund.lastCall()).toEqual({ parameters: { id: 1 } });
+  });
+
+  it("rejects a data action without field errors with the empty map the server sends", async () => {
+    const refund = mockDataAppActionError(REFUND_ORDER, {
+      status: 400,
+      message: "Other rows refer to this row so it cannot be deleted.",
+    });
+
+    await setup({ dataAppActions: [refund] });
+
+    expect(
+      await screen.findByText(
+        "Other rows refer to this row so it cannot be deleted.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Field errors {}")).toBeInTheDocument();
   });
 });

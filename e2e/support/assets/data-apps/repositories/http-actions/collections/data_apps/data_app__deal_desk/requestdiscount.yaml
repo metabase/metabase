@@ -39,6 +39,7 @@ http_action:
       source: metabase
     timeout_ms: 10000
   response:
+    cache: false
     error_message: error.message
     result:
       approved_by: string

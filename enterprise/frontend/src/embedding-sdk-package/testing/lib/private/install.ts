@@ -11,10 +11,22 @@ type MockSdkStore = {
   subscribe: (listener: () => void) => () => void;
 };
 
+const mockSdkStoreListeners = new Set<() => void>();
+
 const MOCK_SDK_STORE: MockSdkStore = {
   getState: () => undefined,
-  subscribe: () => () => undefined,
+  subscribe: (listener) => {
+    mockSdkStoreListeners.add(listener);
+    return () => {
+      mockSdkStoreListeners.delete(listener);
+    };
+  },
 };
+
+/** Tells the mock store's readers that a mock's state changed, as a dispatch to the real store would. */
+export function notifyMockSdkStore() {
+  mockSdkStoreListeners.forEach((listener) => listener());
+}
 
 function getPropsStore() {
   return ensureMetabaseProviderPropsStore<

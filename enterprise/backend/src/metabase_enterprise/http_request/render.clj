@@ -15,7 +15,7 @@
    [ring.util.codec :as codec])
   (:import
    (clojure.lang ExceptionInfo)
-   (graphql.language OperationDefinition)
+   (graphql.language OperationDefinition OperationDefinition$Operation)
    (graphql.parser InvalidSyntaxException Parser ParserEnvironment)
    (java.net URI URISyntaxException)
    (java.nio.charset StandardCharsets)
@@ -67,6 +67,15 @@
       nil
       (catch InvalidSyntaxException e
         (tru "The query isn''t valid GraphQL: {0}" (ex-message e))))))
+
+(defn- graphql-writes?
+  "Whether the GraphQL document `query` holds a mutation or a subscription (the GraphQL spec, 2.3), wherever it comes;
+  false for one that doesn't parse, which a save refuses."
+  [query]
+  (try
+    (boolean (some #(not= OperationDefinition$Operation/QUERY %) (graphql-operations query)))
+    (catch InvalidSyntaxException _
+      false)))
 
 ;;; ----------------------------------------------- Reading templates ----------------------------------------------
 
@@ -248,7 +257,8 @@
 (defn- same-name-errors
   "The errors of the names of `headers` that are equal ignoring case, by the path of each."
   [headers]
-  ;; the order of one name's lines is significant (RFC 9110, section 5.3)
+  ;; the order of one name's lines is significant (RFC 9110, section 5.3), and the result cache's key sorts names
+  ;; lower-cased, which would merge them
   (into {}
         (mapcat (fn [ks]
                   (when (next ks)
@@ -414,6 +424,22 @@
       (when-not (contains? parse-errors [:url])
         (some->> (url-template-error url) (hash-map [:url])))
       parse-errors))))
+
+(mu/defn write-reason
+  "Why a result of `request-template`, whose placeholders are `names`, can't be kept, or nil: it sends an idempotency
+  key or writes, by its method or as a GraphQL mutation or subscription, and a kept result would answer a second write
+  without sending it."
+  [{:keys [method body]} :- ::http-request.schema/request-template
+   names                 :- [:maybe [:map-of :keyword [:set :string]]]]
+  (cond
+    (seq (:request names))
+    (tru "A request that sends {0}, an idempotency key, can''t cache its result." "{{request.id}}")
+
+    (#{:put :patch :delete} (method-key method))
+    (tru "A {0} request writes, so it can''t cache its result." method)
+
+    (and (= :graphql (body-type-key body)) (graphql-writes? (:query body)))
+    (tru "A GraphQL mutation or subscription writes, so it can''t cache its result.")))
 
 ;;; --------------------------------------------------- Rendering --------------------------------------------------
 

@@ -54,6 +54,7 @@ function TestPanel(props: Required<Pick<SetupOpts, "parameters">>) {
     <HttpActionTestPanel
       {...props}
       failureWhen={[]}
+      isCaching={false}
       actionId={1}
       state={state}
       onStateChange={setState}

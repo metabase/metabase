@@ -2,7 +2,8 @@ export const stableStringifyQuery = (query: unknown) =>
   JSON.stringify(sortQueryObject(query));
 
 function sortQueryObject(value: unknown): unknown {
-  if (value === null || typeof value !== "object") {
+  // a date has no entries; left as it is, `JSON.stringify` writes its ISO string, as RTK Query's keys do
+  if (value === null || typeof value !== "object" || value instanceof Date) {
     return value;
   }
 

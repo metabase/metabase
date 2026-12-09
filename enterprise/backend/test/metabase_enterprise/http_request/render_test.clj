@@ -304,6 +304,33 @@
                                                    :body   {:type "graphql" :query "mutation"}})
                   [:body :query]))))))
 
+(def ^:private graphql-writes-cases
+  "Whether each GraphQL query writes: a mutation or a subscription, wherever it comes, as graphql-java reads it."
+  [["mutation M { a }"                                             true]
+   ["subscription { s }"                                           true]
+   ["query Q { a } mutation W { b }"                               true]
+   [graphql-query                                                  false]
+   ;; a query that doesn't parse, which a save refuses, is no write
+   ["mutation"                                                     false]])
+
+(deftest ^:parallel write-reason-test
+  (testing "a GraphQL mutation or subscription writes"
+    (doseq [[query writes?] graphql-writes-cases]
+      (testing (pr-str query)
+        (is (= (when writes? "A GraphQL mutation or subscription writes, so it can't cache its result.")
+               (render/write-reason {:method "POST" :url "https://h/x" :body {:type "graphql" :query query}} {}))))))
+  (testing "an idempotency key, then a method that writes"
+    (doseq [[request names expected]
+            [[{:method "GET"}                  {}                  nil]
+             [{:method "POST"}                 {:request #{}}      nil]
+             [{:method "POST"}                 {:request #{"id"}}  "A request that sends {{request.id}}, an idempotency key, can't cache its result."]
+             [{:method "PUT"}                  {:request #{"id"}}  "A request that sends {{request.id}}, an idempotency key, can't cache its result."]
+             [{:method "PUT"}                  nil                 "A PUT request writes, so it can't cache its result."]
+             [{:method "PATCH"}                {}                  "A PATCH request writes, so it can't cache its result."]
+             [{:method "DELETE"}               {}                  "A DELETE request writes, so it can't cache its result."]]]
+      (testing [request names]
+        (is (= expected (render/write-reason (assoc request :url "https://h/x") names)))))))
+
 (deftest ^:parallel list-values-test
   (let [rendered (render {:method  "POST"
                           :url     "https://h/g/{{user.groups}}"

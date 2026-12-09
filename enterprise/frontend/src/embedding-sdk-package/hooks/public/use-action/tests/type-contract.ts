@@ -1,10 +1,13 @@
 // --------
-// Compile-time contracts of HTTP action definitions and `useDataAppAction`.
+// Compile-time contracts of HTTP action definitions, `useDataAppAction` and the read hooks.
 //
 // Enforced by the TypeScript compiler: an `@ts-expect-error` fails the check when its line compiles.
 // These fixtures never run.
 // --------
 
+import type { UseActionInfiniteQueryOptions } from "../../use-action-infinite-query/types";
+import { useActionInfiniteQuery } from "../../use-action-infinite-query/use-action-infinite-query";
+import { useActionQuery } from "../../use-action-query/use-action-query";
 import { defineHttpAction } from "../define-http-action";
 import type {
   HttpActionParameters,
@@ -165,10 +168,45 @@ export type EveryTypeHook = Expect<
   Equal<ReturnType<typeof useEveryType>, UseHttpActionResult<typeof EVERY_TYPE>>
 >;
 
+const useEveryTypeRead = () =>
+  useActionQuery(EVERY_TYPE, { deal_id: 1, priority: "low" });
+
+export type EveryTypeRead = Expect<
+  Equal<
+    ReturnType<typeof useEveryTypeRead>["data"],
+    HttpActionResult<typeof EVERY_TYPE> | null
+  >
+>;
+
+const useEveryTypePages = () =>
+  useActionInfiniteQuery(EVERY_TYPE, {
+    params: { deal_id: 1, priority: "low" },
+    getNextParams: () => null,
+  });
+
+export type EveryTypePages = Expect<
+  Equal<
+    ReturnType<typeof useEveryTypePages>["pages"],
+    HttpActionResult<typeof EVERY_TYPE>[]
+  >
+>;
+
+export type EveryTypeNextParams = Expect<
+  Equal<
+    UseActionInfiniteQueryOptions<typeof EVERY_TYPE>["getNextParams"],
+    (
+      lastPage: HttpActionResult<typeof EVERY_TYPE>,
+      pages: HttpActionResult<typeof EVERY_TYPE>[],
+    ) => HttpActionParameters<typeof EVERY_TYPE> | null | undefined
+  >
+>;
+
 function SdkTypeContract() {
   // @ts-expect-error only a data app runs an HTTP action
   return useAction(EVERY_TYPE);
 }
 
 void useEveryType;
+void useEveryTypeRead;
+void useEveryTypePages;
 void SdkTypeContract;

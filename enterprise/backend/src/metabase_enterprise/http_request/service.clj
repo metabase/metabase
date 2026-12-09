@@ -57,6 +57,10 @@
     (or (seq (problems/schema-problems ::http-request.schema/service.definition definition []))
         (concat
          (own-request-problems (:request definition))
+         (when (get-in definition [:response :cache])
+           (when-let [message (render/write-reason (assoc (:request definition) :method "GET")
+                                                   (render/template-names (assoc (:request definition) :method "GET")))]
+             [[[:response :cache] message]]))
          (for [k     [:secrets :variables]
                :let  [twice (twice-ignoring-case (map :name (get definition k)))]
                :when twice]

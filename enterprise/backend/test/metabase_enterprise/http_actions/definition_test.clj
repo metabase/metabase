@@ -186,6 +186,45 @@
       (is (=? [{:status :broken :reasons [#".*service.*missing.*"]}]
               (http-actions.resolve/statuses [action]))))))
 
+(defmacro ^:private with-crm-cache
+  "Run `body` with the CRM service keeping a successful result for `ttl-seconds`."
+  [ttl-seconds & body]
+  `(mt/with-temp-vals-in-db :model/HttpService (t2/select-one-pk :model/HttpService :entity_id crm-service-eid)
+                            {:response {:cache {:ttl_seconds ~ttl-seconds}}}
+     ~@body))
+
+(deftest service-cache-test
+  (let [read-discount (update-in (request-discount) [:http_action :request :headers] dissoc :X-Idempotency-Key)
+        with-cache    (fn [action cache] (assoc-in action [:http_action :response :cache] cache))
+        cache-of      #(get-in (http-actions.resolve/resolve-action (update % :type keyword))
+                               [:definition :response :cache])]
+    (with-crm-cache 300
+      (testing "an action of a service that caches 300 seconds caches 300 seconds"
+        (is (nil? (http-actions.resolve/validate! [read-discount] false)))
+        (is (= {:ttl_seconds 300} (cache-of read-discount))))
+      (testing "an action's TTL lowers the service's, and false keeps no result"
+        (is (= {:ttl_seconds 60} (cache-of (with-cache read-discount {:ttl_seconds 60}))))
+        (is (nil? (cache-of (with-cache read-discount false)))))
+      (testing "raising the service's TTL is a save error at the action's cache"
+        (is (=? {:http_action.response.cache #".*300.*"}
+                (errors-of! (with-cache read-discount {:ttl_seconds 600})))))
+      (testing "any value but false or a TTL of 1 to 3600 seconds is refused under its key"
+        (doseq [cache [{:ttl_seconds 0} {:ttl_seconds 3601} {:ttl_seconds "300"} {:ttl_seconds 300 :scope "user"}
+                       {} true]]
+          (testing (pr-str cache)
+            (is (refuses! "http_action.response.cache" (with-cache read-discount cache))))))
+      (testing "an action that may write, as it sends an idempotency key, is refused unless it turns the cache off, as
+                the message says"
+        (is (=? {:http_action.response.cache #".*cache to false.*"} (errors-of! (request-discount))))
+        (is (nil? (http-actions.resolve/validate! [(with-cache (request-discount) false)] false)))))
+    (with-crm-cache 30
+      (testing "a service later lowered below the action's TTL gives the action the service's"
+        (is (= {:ttl_seconds 30} (cache-of (with-cache read-discount {:ttl_seconds 60}))))))
+    (testing "an action of a service that doesn't cache can't set a TTL, and false changes nothing"
+      (is (=? {:http_action.response.cache #".*doesn't cache.*"}
+              (errors-of! (with-cache read-discount {:ttl_seconds 60}))))
+      (is (nil? (http-actions.resolve/validate! [(with-cache read-discount false)] false))))))
+
 (deftest unexpected-resolve-error-propagates-test
   (testing "an error that isn't a refusal of the definition doesn't make the action valid: it propagates"
     (mt/with-dynamic-fn-redefs [http-actions.definition/effective-problems (fn [_ _] (throw (ex-info "a defect" {})))]
