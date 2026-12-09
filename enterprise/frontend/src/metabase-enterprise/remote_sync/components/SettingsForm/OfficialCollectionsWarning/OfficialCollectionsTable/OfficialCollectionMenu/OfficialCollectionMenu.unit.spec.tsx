@@ -62,9 +62,9 @@ function setup({
   renderWithProviders(<OfficialCollectionMenu row={row} />, {
     storeInitialState: createMockState({
       settings: mockSettings({
-        "remote-sync-enabled": isRemoteSyncEnabled,
-        "remote-sync-type": remoteSyncType,
-        "remote-sync-branch-read-only": isBranchReadOnly,
+        "git-sync-enabled": isRemoteSyncEnabled,
+        "git-sync-type": remoteSyncType,
+        "git-sync-branch-read-only": isBranchReadOnly,
       }),
     }),
     withUndos: true,

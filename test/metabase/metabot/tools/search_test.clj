@@ -817,14 +817,14 @@
       (is (not (str/includes? xml "data_authority"))))))
 
 (deftest ^:parallel postprocess-search-result-library-membership-test
-  (let [metric {:model "metric", :id 9, :name "Completed deliveries"}]
-    (testing "Library membership comes from the raw score at zero weight"
-      (let [scores [{:name         :library
-                     :score        1
-                     :weight       0
-                     :contribution 0}]]
-        (is (true? (:in_library (#'search/postprocess-search-result (assoc metric :scores scores)))))))
-    (testing "A result without a Library score leaves membership unspecified"
+  (let [metric {:model  "metric", :id 9, :name "Completed deliveries"
+                :scores [{:name :official-collection, :score 0, :weight 1, :contribution 0}]}]
+    (testing "Library membership comes from the type of the result's collection"
+      (is (true? (:in_library (#'search/postprocess-search-result
+                               (assoc metric :collection {:id 3 :name "Metrics" :type "library-metrics"})))))
+      (is (false? (:in_library (#'search/postprocess-search-result
+                                (assoc metric :collection {:id 4 :name "Other" :type nil}))))))
+    (testing "A result from an engine without the official collection score leaves membership unspecified"
       (let [result (assoc metric :scores [{:name :text, :score 1}])]
         (is (not (contains? (#'search/postprocess-search-result result) :in_library)))))))
 

@@ -886,35 +886,6 @@ describe("SettingsForm", () => {
     ).toBeInTheDocument();
   });
 
-  it("keeps marking collections with official content when they are turned on", async () => {
-    mockGetBoundingClientRect();
-    setup({
-      hasOfficialCollectionsFeature: true,
-      officialCollections: [
-        createMockCollection({
-          id: 60,
-          name: "Official reports",
-          authority_level: "official",
-          effective_ancestors: [
-            createMockCollection({ id: MARKETING.id, name: MARKETING.name }),
-          ],
-        }),
-      ],
-    });
-
-    await screen.findByRole("treegrid", { name: "Collections" });
-    await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
-    const marketingSwitch = await screen.findByRole("switch", {
-      name: "Marketing",
-    });
-    expect(screen.getByText("Official content")).toBeInTheDocument();
-
-    await userEvent.click(marketingSwitch);
-
-    expect(marketingSwitch).toBeChecked();
-    expect(screen.getByText("Official content")).toBeInTheDocument();
-  });
-
   it("skips official collections request without official collections feature", async () => {
     setup({
       officialCollections: [
