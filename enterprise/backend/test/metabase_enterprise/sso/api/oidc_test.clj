@@ -86,27 +86,41 @@
                                         :client-secret "new-client-secret"})))
           (is (= [test-provider] (sso-settings/oidc-providers))))))))
 
-(deftest create-provider-with-idp-that-refuses-client-credentials-grant-81559-test
-  (testing "An admin can save a provider whose IdP refuses the client_credentials grant that the connection check uses (#81559)"
+(defn- create-against-stub!
+  "POSTs `test-provider`, with the issuer URI of a stub IdP (`stub` as `oidc.tu/do-with-stub-idp` takes it), expecting
+  HTTP `expected-status`. Returns the response and the number of stored providers."
+  [stub expected-status]
+  (oidc.tu/do-with-stub-idp
+   stub
+   (fn [issuer]
+     (mt/with-temporary-setting-values [oidc-providers []]
+       {:response (mt/user-http-request :crowberto :post expected-status "ee/sso/oidc"
+                                        (assoc test-provider :issuer-uri issuer))
+        :stored   (count (sso-settings/oidc-providers))}))))
+
+(deftest create-provider-with-idp-that-does-not-offer-client-credentials-81559-test
+  (testing "An admin can save a provider whose IdP does not offer the client_credentials grant (#81559)"
     (mt/with-additional-premium-features #{:sso-oidc}
-      (oidc.tu/do-with-stub-idp
-       (oidc.tu/token-error-response 400 "invalid_grant")
-       (fn [issuer]
-         (mt/with-temporary-setting-values [oidc-providers []]
-           (is (= "test-okta"
-                  (:key (mt/user-http-request :crowberto :post 200 "ee/sso/oidc" (assoc test-provider :issuer-uri issuer)))))
-           (is (= [issuer] (map :issuer-uri (sso-settings/oidc-providers))))))))))
+      (let [{:keys [response stored]} (create-against-stub!
+                                       {:grant-types-supported ["authorization_code" "refresh_token"]
+                                        :token-response        (oidc.tu/token-error-response 400 "invalid_grant")}
+                                       200)]
+        (is (= "test-okta" (:key response)))
+        (is (= 1 stored))))))
 
 (deftest create-provider-rejected-client-81559-test
-  (testing "Saving still fails with a 400 when the IdP rejects the client credentials (#81559)"
+  (testing "Saving still fails with a 400 and stores nothing when the IdP rejects the client ID or secret (#81559)"
     (mt/with-additional-premium-features #{:sso-oidc}
-      (oidc.tu/do-with-stub-idp
-       (oidc.tu/token-error-response 401 "invalid_client")
-       (fn [issuer]
-         (mt/with-temporary-setting-values [oidc-providers []]
-           (is (= "Invalid client ID or client secret"
-                  (mt/user-http-request :crowberto :post 400 "ee/sso/oidc" (assoc test-provider :issuer-uri issuer))))
-           (is (= [] (sso-settings/oidc-providers)))))))))
+      (testing "an IdP that does not offer client_credentials answers invalid_client"
+        (is (= {:response "Invalid client ID or client secret" :stored 0}
+               (create-against-stub! {:grant-types-supported ["authorization_code" "refresh_token"]
+                                      :token-response        (oidc.tu/token-error-response 401 "invalid_client")}
+                                     400))))
+      (testing "an IdP that offers client_credentials answers invalid_grant, as authentik does for a wrong secret"
+        (is (= {:response "Unexpected response from token endpoint (HTTP 400): stub refused: invalid_grant" :stored 0}
+               (create-against-stub! {:grant-types-supported ["authorization_code" "client_credentials"]
+                                      :token-response        (oidc.tu/token-error-response 400 "invalid_grant")}
+                                     400)))))))
 
 (deftest read-providers-test
   (testing "Reading OIDC providers"
