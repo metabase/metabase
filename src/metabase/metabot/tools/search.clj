@@ -24,6 +24,7 @@
    [metabase.metabot.tools.util :as metabot.tools.u]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
+   [metabase.queries.core :as queries.core]
    [metabase.search.core :as search]
    [metabase.search.engine :as search.engine]
    [metabase.transforms.core :as transforms]
@@ -140,7 +141,7 @@
         synced-ids (when (seq coll-ids)
                      (into #{}
                            (keep (fn [[id coll]] (when (:is_remote_synced coll) id)))
-                           (metabot.db/collection-curation-info-by-id coll-ids)))]
+                           (queries.core/collection-curation-info-by-id coll-ids)))]
     (cond->> results
       (seq synced-ids) (map #(cond-> %
                                (synced-ids (get-in % [:collection :id]))
@@ -494,7 +495,7 @@
                           (set (distinct (keep metabot.search-models/entity-type->search-model entity-types)))
                           metabot-search-models)
         _               (log/infof "[METABOT-SEARCH] Converted entity-types %s to search-models %s" entity-types search-models)
-        use-verified?   (curation/curated-search? metabot profile-id)
+        use-curated?   (curation/curated-search? metabot profile-id)
         ;; The confined collection is a containment boundary, not a default, so a caller-supplied
         ;; collection-id — which the v2 search tool fills from a request filter — can never
         ;; replace it. Unconfined, the caller's collection-id applies.
@@ -528,7 +529,7 @@
                                                   (not= :cutoff vector-rule)
                                                   (assoc :vector-selection vector-rule
                                                          :vector-k         vector-k)
-                                                  use-verified?
+                                                  use-curated?
                                                   (assoc-in [:filters :curated] true)
                                                   weights
                                                   (assoc :weights weights)
@@ -672,7 +673,7 @@
                     (u/index-by :id (metabot.db/collection-summaries coll-ids)))
         ;; verified is already a set (t2/select-fn-set), possibly nil when there were no ids
         verified  (when (and (seq ids) (contains? (collections.curation/official-signals) :verified))
-                    (metabot.db/verified-item-ids ids "card"))]
+                    (queries.core/verified-item-ids ids "card"))]
     (for [id ids
           :let [c (id->card id)]
           :when c]
@@ -867,12 +868,12 @@
    :text (apply str "Find the data with `read_resource` instead: " uri-text)})
 
 (mr/def ::search-scope
-  "What a search reaches: the collection or database it is limited to, if any. `verified-only` is true when the
-  search is limited to verified content but `read_resource` is not, as in the profiles exempt from curation."
+  "What a search reaches: the collection or database it is limited to, if any. `curated-only` is true when the
+  search is limited to curated content but `read_resource` is not, as in the profiles exempt from curation."
   [:map {:closed true}
    [:collection-id [:maybe :int]]
    [:database-id   [:maybe :int]]
-   [:verified-only :boolean]])
+   [:curated-only :boolean]])
 
 (defn search-scope
   "The [[::search-scope]] of a search for the Metabot row `metabot`.
@@ -881,15 +882,15 @@
   [metabot profile-id database-id]
   {:collection-id (confined-collection-id metabot profile-id)
    :database-id   database-id
-   :verified-only (and (curation/curated-search? metabot profile-id)
+   :curated-only  (and (curation/curated-search? metabot profile-id)
                        (not (shared/curated-only?)))})
 
 (defn browse-steps
   "The recovery steps that find with `read_resource` what a search over a [[::search-scope]] could have found.
-  They browse only what the search was limited to, so a `verified-only` scope gets none."
-  [{:keys [collection-id database-id verified-only]}]
+  They browse only what the search was limited to, so a `curated-only` scope gets none."
+  [{:keys [collection-id database-id curated-only]}]
   (cond
-    verified-only
+    curated-only
     []
 
     collection-id

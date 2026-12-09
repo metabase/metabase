@@ -79,6 +79,7 @@ export type RecentCollectionItem = BaseRecentItem & {
  */
 export interface RecentModel extends RecentCollectionItem {
   model: "dataset";
+  curated: boolean;
 }
 
 export type RecentItem = RecentTableItem | RecentCollectionItem;
