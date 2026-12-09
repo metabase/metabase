@@ -609,7 +609,7 @@
               (let [dep-key (setting-name deprecated-name)
                     [old-warned _] (swap-vals! *deprecated-db-key-warned* conj dep-key)]
                 (when-not (contains? old-warned dep-key)
-                  (log/warnf "Deprecated setting key %s found in database; rename it to %s."
+                  (log/warnf "Deprecated setting key %s found in database; set %s to move its value to the new key."
                              dep-key (setting-name setting))))
               v))))))
 

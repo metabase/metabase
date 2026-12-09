@@ -195,8 +195,9 @@
                                      :cancelled false}))
 
 (mu/defn supersede-stale-tasks!
-  "Cancels and ends the running tasks whose last heartbeat is older than `git-sync-task-time-limit-ms`, with a
-  message the UI shows, and returns their ids."
+  "Cancels and ends the running tasks whose last heartbeat is older than
+  [[metabase-enterprise.remote-sync.settings/git-sync-task-time-limit-ms]], with a message the UI shows, and returns
+  their ids."
   []
   (let [cutoff  (liveness-cutoff)
         minutes (max 1 (quot (setting/get :git-sync-task-time-limit-ms) 60000))

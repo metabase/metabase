@@ -155,7 +155,7 @@
   (not (and (git-sync-enabled) (= :read-only (git-sync-type)))))
 
 (defn branch
-  "The branch the current request syncs: its worktree's, or the `git-sync-branch` setting in the main app."
+  "The branch the current request syncs: its worktree's, or the [[git-sync-branch]] setting in the main app."
   []
   (if-let [worktree-id (when (mdb/non-default-worktree?) (mdb/worktree-id))]
     (remote-sync.db/worktree-branch worktree-id)
