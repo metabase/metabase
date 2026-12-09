@@ -6,13 +6,13 @@ import {
 } from "metabase/common/collections/constants";
 import { isRootCollection } from "metabase/common/collections/utils";
 import { EntityNameCell, type TreeTableColumnDef } from "metabase/ui";
-import * as Urls from "metabase/urls";
 import type {
   Collection,
   CollectionEssentials,
   CollectionId,
 } from "metabase-types/api";
 
+import { OfficialCollectionMenu } from "./OfficialCollectionMenu";
 import type { OfficialCollectionsTableRow } from "./types";
 
 function getCollectionPath(collection: Collection): CollectionEssentials[] {
@@ -79,16 +79,21 @@ function getNameColumn(): TreeTableColumnDef<OfficialCollectionsTableRow> {
   };
 }
 
+function getMenuColumn(): TreeTableColumnDef<OfficialCollectionsTableRow> {
+  return {
+    id: "menu",
+    header: "",
+    width: 48,
+    cell: ({ row }) => <OfficialCollectionMenu row={row.original} />,
+  };
+}
+
 export function getColumns(): TreeTableColumnDef<OfficialCollectionsTableRow>[] {
-  return [getNameColumn()];
+  return [getNameColumn(), getMenuColumn()];
 }
 
 export function getRowId(row: OfficialCollectionsTableRow): string {
   return String(row.id);
-}
-
-export function getRowUrl(row: OfficialCollectionsTableRow): string {
-  return Urls.collection(row);
 }
 
 export function getSubRows(
