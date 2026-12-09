@@ -72,6 +72,17 @@
     (throw (ex-info "Search rebuild deadline exceeded"
                     {:run-id (:run-id *run-context*), :type ::exceeded}))))
 
+(defn committed!
+  "Record that the current run has committed its result, so its deadline no longer applies to the cleanup after it.
+  A deadline that passed after the commit only clears the interrupt it sent. Does nothing outside a rebuild."
+  []
+  (when-let [{:keys [state]} *run-context*]
+    (locking state
+      (when (#{:running :timed-out} (:status @state))
+        (when (= :timed-out (:status @state))
+          (Thread/interrupted))
+        (swap! state assoc :status :committed)))))
+
 (defn clear-timeout-interrupt!
   "Clear the current thread's interrupt flag during cleanup of a timed-out rebuild.
   The rebuild remains timed out."
@@ -118,6 +129,10 @@
         (let [result (thunk)]
           (locking state
             (check!)
+            (when (and (= :committed (:status @state))
+                       (pos? timeout-ms)
+                       (>= (- (System/nanoTime) (:started-ns context)) (:timeout-ns context)))
+              (log/warnf "Search rebuild %s finished its cleanup after its deadline" (:run-id context)))
             (swap! state assoc :status :finished))
           result)
         (catch Throwable e
@@ -128,7 +143,7 @@
             (throw e)))
         (finally
           (locking state
-            (swap! state #(assoc % :exited? true :status (if (= :running (:status %)) :finished (:status %))))
+            (swap! state #(assoc % :exited? true :status (if (#{:running :committed} (:status %)) :finished (:status %))))
             (when (= :timed-out (:status @state))
               (Thread/interrupted)))
           (doseq [^ScheduledFuture task @tasks]
