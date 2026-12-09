@@ -10,6 +10,16 @@
    [methodical.core :as methodical]
    [toucan2.pipeline :as t2.pipeline]))
 
+(deftest latest-suite-runs-breaks-start-time-tie-by-id-test
+  (let [start (t/instant)]
+    (mt/with-temp [:model/TestSuite    {suite-id :id} {}
+                   :model/TestSuiteRun {run-1 :id}    {:suite_id suite-id :status :failed :start_time start}
+                   :model/TestSuiteRun {run-2 :id}    {:suite_id suite-id :status :passed :start_time start}]
+      (testing "premise: the run inserted first has the smaller id"
+        (is (< run-1 run-2)))
+      (testing "of two runs that started at the same time, the newest is the one with the larger id"
+        (is (= [run-2] (mapv :id (data-testing.db/latest-suite-runs [suite-id]))))))))
+
 (deftest ^:synchronized reads-over-partitions-test
   (let [later #(t/plus (t/instant) (t/minutes %))]
     (mt/with-temp [:model/Transform     {tf :id}     {}

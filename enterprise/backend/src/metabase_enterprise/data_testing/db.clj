@@ -26,6 +26,20 @@
   [k]
   (u/qualified-key (t2/table-name :model/DataTestRun) k))
 
+(defn- suite-run-col
+  "The column `k` qualified with the TestSuiteRun table, for queries that join other tables."
+  [k]
+  (u/qualified-key (t2/table-name :model/TestSuiteRun) k))
+
+(defn- started-later-clause
+  "The run aliased `:newer` started after the run whose columns `col` qualifies, or at the same time with a larger id."
+  [col]
+  [:or
+   [:> :newer.start_time (col :start_time)]
+   [:and
+    [:= :newer.start_time (col :start_time)]
+    [:> :newer.id (col :id)]]])
+
 (mu/defn synced-transform-tests-clause :- [:fn vector?]
   "The clause over the TransformTest table aliased `alias` selecting the tests of the transforms remote sync syncs."
   [alias :- :keyword
@@ -343,23 +357,17 @@
 (defn- newer-suite-run-exists-clause
   "A suite run is newer if it started later, or if it started at the same time and has a larger id."
   []
-  (let [suite-run-col #(u/qualified-key (t2/table-name :model/TestSuiteRun) %)]
-    [:exists ^:allow-subquery {:select [1]
-                               :from   [[(t2/table-name :model/TestSuiteRun) :newer]]
-                               :where  [:and
-                                        [:= :newer.suite_id (suite-run-col :suite_id)]
-                                        [:or
-                                         [:> :newer.start_time (suite-run-col :start_time)]
-                                         [:and
-                                          [:= :newer.start_time (suite-run-col :start_time)]
-                                          [:> :newer.id (suite-run-col :id)]]]]}]))
+  [:exists ^:allow-subquery {:select [1]
+                             :from   [[(t2/table-name :model/TestSuiteRun) :newer]]
+                             :where  [:and
+                                      [:= :newer.suite_id (suite-run-col :suite_id)]
+                                      (started-later-clause suite-run-col)]}])
 
 (mu/defn latest-suite-runs :- [:sequential [:merge
                                             ::data-testing.schema/test-suite.last-run
                                             [:map {:closed true}
                                              [:suite_id ms/PositiveInt]]]]
-  "The newest TestSuiteRun, by start time and then id, without its members, of each of the suites with `suite-ids` that
-  has run."
+  "For each suite in `suite-ids` that has run, its newest TestSuiteRun by start time and then id, without its members."
   [suite-ids :- [:sequential ms/PositiveInt]]
   (app-db/select-batched
    #(t2/select [:model/TestSuiteRun :id :suite_id :status :start_time :end_time]
@@ -542,11 +550,7 @@
                              :where  [:and
                                       [:= :newer.test_type (run-col :test_type)]
                                       [:= :newer.test_id (run-col :test_id)]
-                                      [:or
-                                       [:> :newer.start_time (run-col :start_time)]
-                                       [:and
-                                        [:= :newer.start_time (run-col :start_time)]
-                                        [:> :newer.id (run-col :id)]]]]}])
+                                      (started-later-clause run-col)]}])
 
 (mu/defn latest-test-runs :- [:sequential ::data-testing.schema/data-test-run]
   "The newest DataTestRun, by start time and then id, of each of the `test-type` tests with `test-ids`, among the runs

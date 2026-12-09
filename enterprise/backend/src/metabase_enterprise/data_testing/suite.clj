@@ -82,7 +82,8 @@
       :else                      (assoc member :status :unreadable))))
 
 (mu/defn suite-responses :- [:sequential ::data-testing.schema/test-suite.response]
-  "`suites`, each with its members in order, as the current user sees them, and its newest run, or nil."
+  "`suites`, each with its members in order, as the current user sees them, and its newest run as `:last_run`, nil when
+  it has never run."
   [suites :- [:sequential ::data-testing.schema/test-suite]]
   (let [suite-ids (mapv :id suites)
         members   (data-testing.db/suite-members suite-ids)

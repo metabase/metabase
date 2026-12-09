@@ -622,3 +622,21 @@
         (testing "a Data Studio user can"
           (mt/with-data-analyst-role! (mt/user->id :lucky)
             (is (=? {:id run-id} (mt/user-http-request :lucky :get 200 (run-path suite-id run-id))))))))))
+
+(deftest one-run-withholds-errors-of-deleted-test-test
+  (mt/with-premium-features data-testing.test-util/data-analyst-features
+    (mt/with-temp [:model/TestSuite    {suite-id :id} {}
+                   :model/TestSuiteRun {run-id :id}   {:suite_id     suite-id
+                                                       :initiated_by (mt/user->id :crowberto)
+                                                       :status       :failed
+                                                       :end_time     (t/instant)
+                                                       :members      [{:test_type      :card
+                                                                       :test_entity_id (u/generate-nano-id)
+                                                                       :position       0
+                                                                       :status         :error
+                                                                       :error          {:message "SECRET_MARKER"}}]}]
+      (let [one-run (mt/user-http-request :crowberto :get 200 (str (runs-path suite-id) "/" run-id))]
+        (testing "premise: the run and its member are returned"
+          (is (=? {:id run-id :members [{:status "error" :position 0}]} one-run)))
+        (testing "the error of a member whose test no longer exists is withheld, even from the admin who started the run"
+          (is (not (contains? (first (:members one-run)) :error))))))))
