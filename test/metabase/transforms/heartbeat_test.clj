@@ -90,7 +90,7 @@
             (canceling/chan-end-run! registered-id)))))))
 
 (deftest heartbeat-and-reconcile-runs!-cancels-runs-timed-out-elsewhere-test
-  (testing "#82183: a run this node executes, timed out by the reaper or the sweeper, is canceled at the next tick"
+  (testing "a run this node executes, timed out by the reaper or the sweeper, is canceled at the next tick"
     (mt/with-premium-features #{:transforms-basic}
       (mt/with-temp [:model/Transform    {t1 :id}         {}
                      :model/Transform    {t2 :id}         {}
@@ -185,7 +185,7 @@
         (is (nil? (coordinated-run/heartbeat-runs! :model/TransformJobRun [])))))))
 
 (deftest job-heartbeat-and-reconcile!-aborts-runs-timed-out-elsewhere-test
-  (testing "#82183: a job run this node coordinates, timed out by the reaper, has its `gone` promise delivered"
+  (testing "a job run this node coordinates, timed out by the reaper, has its `gone` promise delivered"
     (mt/with-premium-features #{:transforms-basic}
       (mt/with-temp [:model/TransformJob    {job-id :id}     {:name "hb-job" :schedule "0 0 * * * ? *"}
                      :model/TransformJobRun {reaped-id :id}  {:job_id         job-id
