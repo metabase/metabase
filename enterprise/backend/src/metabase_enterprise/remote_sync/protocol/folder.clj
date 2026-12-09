@@ -100,6 +100,16 @@
   []
   (ex-info (tru "The folder changed while Metabase read it. Try again.") {}))
 
+(defn- url-error
+  "The error for the URL `url` when no folder on the server is at it."
+  [url]
+  (ex-info (cond
+             (str/blank? url)                  (tru "Git integration isn''t set up.")
+             (str/starts-with? url "file:///") (tru "There is no folder on the server at {0}." url)
+             :else (tru "{0} doesn''t start with file:///. Use the file URL of a folder, such as file:///srv/metabase."
+                        url))
+           {:url url}))
+
 (defn- read-only-error
   "The error of a write to a folder."
   []
@@ -148,16 +158,6 @@
 
   (create-branch! [_ _branch _version]
     (throw (read-only-error))))
-
-(defn- url-error
-  "The error for the URL `url` when no folder on the server is at it."
-  [url]
-  (ex-info (cond
-             (str/blank? url)                  (tru "Git integration isn''t set up.")
-             (str/starts-with? url "file:///") (tru "There is no folder on the server at {0}." url)
-             :else (tru "{0} doesn''t start with file:///. Use the file URL of a folder, such as file:///srv/metabase."
-                        url))
-           {:url url}))
 
 (defn repository
   "The repository of the folder at the `file:///` URL `url`. Throws when there is no folder at `url`."
