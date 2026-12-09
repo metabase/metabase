@@ -89,6 +89,8 @@
  [metabase.settings.models.setting
   admin-write-only?
   admin-writable-site-wide-settings
+  anonymous-readable-visibilities
+  authenticated-readable-visibilities
   can-read-setting?
   csv-string-entries
   current-user-readable-visibilities

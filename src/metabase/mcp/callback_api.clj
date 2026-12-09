@@ -49,7 +49,7 @@
   "Setting visibilities the iframe may read: exactly what a non-admin authenticated user sees, even when the
    credential holder is an admin. The iframe renders one visualization and needs no admin-only setting, and a
    credential minted from a narrow MCP scope must not widen into instance configuration."
-  #{:public :authenticated :admin-write-authed-read :admin-write-public-read})
+  setting/authenticated-readable-visibilities)
 
 (mr/def ::bootstrap-user
   "The projection of the current user the MCP iframe may read. Closed on purpose: a field belongs here only when

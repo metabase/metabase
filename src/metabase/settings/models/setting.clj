@@ -472,6 +472,14 @@
 (def ^:private non-admin-write-visibilities
   #{:public :authenticated :settings-manager})
 
+(def anonymous-readable-visibilities
+  "Setting visibilities that anyone may read, logged in or not."
+  #{:public :admin-write-public-read})
+
+(def authenticated-readable-visibilities
+  "Setting visibilities that any logged-in user may read, without Settings access or admin rights."
+  (into anonymous-readable-visibilities #{:authenticated :admin-write-authed-read}))
+
 (mu/defn admin-write-only? :- :boolean
   "Returns true if `setting-definition-or-name` has `:admin` or an `:admin-write-*` visibility.
 
@@ -489,13 +497,9 @@
   (or (not *enforce-setting-access-checks*)
       (nil? api/*current-user-id*)
       api/*is-superuser?*
-      (and
-       (not api/*is-superuser?*)
-       (has-advanced-setting-access?)
-       (contains? non-admin-write-visibilities (:visibility setting)))
-      (and
-       (allows-user-local-values? setting)
-       (contains? non-admin-write-visibilities (:visibility setting)))))
+      (and (contains? non-admin-write-visibilities (:visibility setting))
+           (or (has-advanced-setting-access?)
+               (allows-user-local-values? setting)))))
 
 (defn- munge-setting-name
   "Munge names so that they are legal for bash. Only allows for alphanumeric characters,  underscores, and hyphens."
@@ -1717,10 +1721,9 @@
 (defn current-user-readable-visibilities
   "Returns a set of setting visibilities that the current user has read access to."
   []
-  (set (concat [:public :admin-write-public-read]
-               (when @api/*current-user*
-                 [:authenticated
-                  :admin-write-authed-read])
+  (set (concat (if @api/*current-user*
+                 authenticated-readable-visibilities
+                 anonymous-readable-visibilities)
                (when (has-advanced-setting-access?)
                  [:settings-manager])
                (when api/*is-superuser?*
