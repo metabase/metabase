@@ -1,7 +1,7 @@
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
-import type { RowValue, Table } from "metabase-types/api";
-import { createMockColumn } from "metabase-types/api/mocks";
+import type { Card, RowValue, Table } from "metabase-types/api";
+import { createMockCard, createMockColumn } from "metabase-types/api/mocks";
 import { createOrdersTable } from "metabase-types/api/mocks/presets";
 
 import { computeAnalysisSettings } from "./analyses/config";
@@ -59,3 +59,13 @@ export function getHabitDrill(
     }),
   );
 }
+
+export const createMockAnalysisCard = (opts: Partial<Card> = {}): Card =>
+  createMockCard({
+    id: 7,
+    name: "Weekly habit",
+    type: "product-analysis",
+    display: "bar",
+    can_write: true,
+    ...opts,
+  });
