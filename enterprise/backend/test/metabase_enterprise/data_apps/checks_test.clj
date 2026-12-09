@@ -6,7 +6,8 @@
    [clojure.test :refer :all]
    [metabase-enterprise.data-apps.db :as data-apps.db]
    [metabase-enterprise.data-apps.group-access :as group-access]
-   [metabase-enterprise.data-apps.test-util :as data-apps.tu :refer [do-with-app-collection]]
+   [metabase-enterprise.data-apps.test-util :as data-apps.tu
+    :refer [as-app do-with-app-collection preview-headers]]
    [metabase.collections.models.collection :as collection]
    [metabase.data-apps.core :as data-apps]
    [metabase.lib.core :as lib]
@@ -21,19 +22,13 @@
 
 (set! *warn-on-reflection* true)
 
-(defn- as-app
-  "Request options that mark a request as the data app's named `app-name`, or as an unnamed data app's when nil."
-  [app-name]
-  {:request-options {:headers (cond-> {"x-metabase-client" "data-app"}
-                                app-name (assoc "x-metabase-client-identifier" app-name))}})
-
 (def ^:private as-data-app
   "Request options that mark a request as from the data app of [[do-with-app-collection]]."
   (as-app "birds"))
 
 (def ^:private as-preview
   "Request options that mark a request as from a data app's dev preview."
-  (assoc-in as-data-app [:request-options :headers "x-metabase-data-app-dev"] "true"))
+  {:request-options {:headers (preview-headers "birds")}})
 
 (def ^:private error-formats
   "The format of the error message for each kind of entity a data app may not use."
@@ -120,7 +115,7 @@
          (is (= "Not found." (run-query 404 (card-query card-id) options)))))
      (testing "a dev preview's request reads the Library alone, whether its app exists or not"
        (doseq [app-name ["no-such-app" "birds"]
-               :let [options (assoc-in (as-app app-name) [:request-options :headers "x-metabase-data-app-dev"] "true")]]
+               :let [options {:request-options {:headers (preview-headers app-name)}}]]
          (is (= "completed" (:status (run-query 202 (-> (table-query :venues) (lib/limit 1)) options))))
          (is (= (format "A data app's dev preview cannot build on cards, not the cards %d." card-id)
                 (run-query 400 (card-query card-id) options)))))
@@ -137,7 +132,7 @@
 (deftest preview-needs-superuser-test
   (do-with-app-card!
    (fn [card-id _collection-id]
-     (let [preview-of (fn [app-name] (assoc-in (as-app app-name) [:request-options :headers "x-metabase-data-app-dev"] "true"))
+     (let [preview-of (fn [app-name] {:request-options {:headers (preview-headers app-name)}})
            venues     (-> (table-query :venues) (lib/limit 1))]
        (testing "non-superuser's preview request is checked as its app's"
          (is (= "Not found." (mt/user-http-request :rasta :post 404 "dataset" (preview-of "no-such-app") venues)))

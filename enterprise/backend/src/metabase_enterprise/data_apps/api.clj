@@ -13,11 +13,13 @@
    [metabase-enterprise.data-apps.generate.util :as generate.util]
    [metabase-enterprise.data-apps.group-access :as data-app.group-access]
    [metabase-enterprise.data-apps.models.data-app :as data-app]
+   [metabase-enterprise.http-actions.generate :as http-actions.generate]
    [metabase.api-scope.data-app :as api-scope]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
    [metabase.data-apps.schema :as data-apps.schema]
+   [metabase.lib.schema.common :as lib.schema.common]
    [metabase.server.middleware.security :as mw.security]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
@@ -223,6 +225,21 @@
   (api/check-superuser)
   (generate.actions/generate collection actions))
 
+(api.macros/defendpoint :post "/generate/http-actions" :- [:sequential [:map {:closed true}
+                                                                        [:path     ms/NonBlankString]
+                                                                        [:contents :string]]]
+  "The YAML files of the HTTP actions a data app defines, one per `defineHttpAction` export in `actions`, in its
+  collection with the entity ID `collection`, sorted by path: each named after its action, as an export writes it once
+  a pull reads it. Each is checked as a save checks it; a 400's `errors` name each export refused, or
+  whose entity id or file another's is too. Nothing is saved. Superusers only."
+  [_route-params
+   _query-params
+   {:keys [collection actions]} :- [:map {:closed true}
+                                    [:collection ms/NanoIdString]
+                                    [:actions (ms/string-keyed-map ::lib.schema.common/open-json.object)]]]
+  (api/check-superuser)
+  (http-actions.generate/files collection actions))
+
 (def ^:private GroupPermissionWarning
   [:map
    [:group_id ms/PositiveInt]
@@ -274,7 +291,8 @@
 ;; what iframe to render, before any data-app realm exists, so the request never carries the
 ;; marker. The bundle is fetched from inside that iframe, where it does.
 (api.macros/defendpoint :get ["/:slug" :slug slug-regex] :- [:or DataAppResponse PublicDataAppResponse]
-  "Fetch metadata for a single data app by its slug, disabled ones to superusers only."
+  "Fetch metadata for a single data app by its slug, disabled ones to superusers only. Other users get a 409 for an
+  outdated app; superusers read it, flagged."
   [{:keys [slug]} :- [:map {:closed true} [:slug ms/NonBlankString]]]
   (let [app (data-apps.checks/live-app-by-slug slug)]
     (data-app-response (cond-> app (not api/*is-superuser?*) check-not-outdated))))

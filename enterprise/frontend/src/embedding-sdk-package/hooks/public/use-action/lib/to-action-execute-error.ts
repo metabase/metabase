@@ -1,5 +1,7 @@
 // eslint-disable-next-line metabase/no-external-references-for-sdk-package-code -- reuse the shared abort/status error helpers rather than re-implementing them
 import { getErrorStatus, isAbortError } from "metabase/api/client/errors";
+// eslint-disable-next-line metabase/no-external-references-for-sdk-package-code -- reuse the shared object guard to read the kebab-case keys of an error body
+import { isObject } from "metabase-types/guards";
 
 import type { ActionExecuteError } from "../types";
 
@@ -48,10 +50,17 @@ export const toActionExecuteError = (error: unknown): ActionExecuteError => {
         ? // Unjustified type cast. FIXME
           (rawErrors as Record<string, string>)
         : undefined;
+    const errorCode = isObject(data) ? data["error-code"] : undefined;
+    const upstreamStatus = isObject(data) ? data["upstream-status"] : undefined;
 
     return {
       status,
-      data: { message, ...(errors ? { errors } : {}) },
+      data: {
+        message,
+        ...(errors ? { errors } : {}),
+        ...(typeof errorCode === "string" ? { errorCode } : {}),
+        ...(typeof upstreamStatus === "number" ? { upstreamStatus } : {}),
+      },
       isCancelled: isAbort || Boolean(isCancelled),
     };
   }

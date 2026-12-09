@@ -148,3 +148,43 @@
                                                           (table 2 "2024" ["total"])]}
                                                 {:tables [(table 2 "2024" ["total"])]})]
         (is (= before after))))))
+
+(deftest schema-services-test
+  (testing "each service is an exported const holding its entity id, and the schema lists them by their keys"
+    (is (= (str "export const crm = {\n"
+                "  entityId: \"crmservicehttpaction1\"\n"
+                "} as const;\n"
+                "\n"
+                "export const linear = {\n"
+                "  entityId: \"912P1K0v8o8pu4tx42FtX\"\n"
+                "} as const;\n"
+                "\n"
+                "export const slack = {\n"
+                "  entityId: \"IV7OKnQHmFV6Q2_ugBPA_\"\n"
+                "} as const;\n"
+                "\n"
+                "export const slackIncomingWebhook = {\n"
+                "  entityId: \"m6fW85CzwlYizI8R_xgke\"\n"
+                "} as const;\n"
+                "\n"
+                "export const schema = {\n"
+                "  schemaVersion: 3,\n"
+                "  generatedAt: \"2026-11-03T00:00:00Z\",\n"
+                "  metabase: {\n"
+                "    instanceUrl: \"http://localhost:3000\"\n"
+                "  },\n"
+                "  tables: { },\n"
+                "  metrics: { },\n"
+                "  services: {\n"
+                "    crm,\n"
+                "    linear,\n"
+                "    slack,\n"
+                "    slackIncomingWebhook\n"
+                "  }\n"
+                "} as const;\n")
+           (typescript {:tables   []
+                        :metrics  []
+                        :services [{:id 4 :name "Slack incoming webhook" :entity_id "m6fW85CzwlYizI8R_xgke"}
+                                   {:id 3 :name "Slack" :entity_id "IV7OKnQHmFV6Q2_ugBPA_"}
+                                   {:id 2 :name "Linear" :entity_id "912P1K0v8o8pu4tx42FtX"}
+                                   {:id 1 :name "CRM" :entity_id "crmservicehttpaction1"}]})))))

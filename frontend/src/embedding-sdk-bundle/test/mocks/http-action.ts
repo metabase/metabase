@@ -1,0 +1,94 @@
+import fetchMock from "fetch-mock";
+
+import { getStore } from "__support__/entities-store";
+import { createMockApiState, seedCurrentUserApiState } from "__support__/state";
+import type { SdkStore } from "embedding-sdk-bundle/store/types";
+import { Api } from "metabase/api";
+import { createMockUser } from "metabase-types/api/mocks";
+
+// HTTP action definitions, as a data app's `src/metabase.http-actions.ts` holds them.
+export const REQUEST_DISCOUNT = {
+  entity_id: "requestDiscount000001",
+  name: "requestDiscount",
+  description: "Asks the CRM for a discount on a deal",
+  type: "http_action",
+  http_action: {
+    service: "crmService00000000001",
+    parameters: [
+      { slug: "deal_id", type: "integer", required: true },
+      { slug: "note", type: "string", max_length: 500 },
+      { slug: "source", type: "string", hidden: true, default: "app" },
+    ],
+    request: {
+      method: "POST",
+      path: "/deals/{{params.deal_id}}/discounts",
+      body: {
+        type: "json",
+        content: { note: "{{params.note}}", source: "{{params.source}}" },
+      },
+    },
+    response: {
+      result: { status: { type: "enum", values: ["pending", "granted"] } },
+    },
+  },
+} as const;
+
+export const RUN_PATH = "path:/api/ee/http-action/run";
+
+export type ActionStoreOpts = {
+  isAdmin?: boolean;
+  hasUser?: boolean;
+};
+
+/**
+ * A store with the RTK Query `Api` reducer and middleware, which the action
+ * functions dispatch through, and a current user, an admin with `isAdmin`,
+ * unless `hasUser` is false.
+ */
+export function createActionStore({
+  isAdmin = false,
+  hasUser = true,
+}: ActionStoreOpts = {}) {
+  const store = getStore(
+    { [Api.reducerPath]: Api.reducer },
+    {
+      [Api.reducerPath]: hasUser
+        ? seedCurrentUserApiState(
+            createMockApiState(),
+            createMockUser({ is_superuser: isAdmin }),
+          )
+        : createMockApiState(),
+    },
+    [Api.middleware],
+  );
+  // The test store is built from the main-app `State`, so it does not carry the
+  // SDK-only slices of `SdkStoreState`. The action functions only touch
+  // `dispatch`, and `getState` for the current user, which are compatible.
+  return store as unknown as SdkStore;
+}
+
+export type ExecuteResponse = {
+  status: number;
+  body: Record<string, unknown>;
+};
+
+export const getRequestIds = (path: string) =>
+  fetchMock.callHistory
+    .calls(path)
+    .map((call) =>
+      new Headers(call.options.headers).get("x-metabase-request-id"),
+    );
+
+export function respondInOrder(
+  path: string,
+  responses: (ExecuteResponse | Promise<ExecuteResponse>)[],
+) {
+  const pending = [...responses];
+  fetchMock.post(path, () => {
+    const response = pending.shift();
+    if (response === undefined) {
+      throw new Error(`No response left for ${path}`);
+    }
+    return response;
+  });
+}

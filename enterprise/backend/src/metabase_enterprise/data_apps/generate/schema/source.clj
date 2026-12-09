@@ -11,6 +11,7 @@
    [metabase-enterprise.data-apps.db :as data-apps.db]
    [metabase-enterprise.data-apps.generate.schema.metric :as schemas.metric]
    [metabase-enterprise.data-apps.generate.schema.table :as schemas.table]
+   [metabase-enterprise.http-request.core :as http-request]
    [metabase.collections.core :as collections]
    [metabase.collections.models.collection :as collection]))
 
@@ -44,7 +45,9 @@
   (tables [source table-ids]
     "Schema entities for the tables with `table-ids`.")
   (library-tables [source collection-ids table-ids]
-    "Published table rows in `collection-ids`, only those with `table-ids` when it has any."))
+    "Published table rows in `collection-ids`, only those with `table-ids` when it has any.")
+  (services [source]
+    "The HTTP services, with their `:id`, `:name` and `:entity_id`."))
 
 (defn- curated-library-ids
   [scope-key requested-ids]
@@ -64,4 +67,6 @@
     (library-tables [_ collection-ids table-ids]
       (vec (schemas.table/select-library-tables
             (curated-library-ids :data-collection-ids collection-ids)
-            table-ids)))))
+            table-ids)))
+    (services [_]
+      (http-request/services))))

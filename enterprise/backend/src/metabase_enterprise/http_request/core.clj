@@ -16,6 +16,8 @@
    [potemkin :as p]))
 
 (p/import-vars
+ [http-request.db
+  services]
  [metabase-enterprise.http-request.identity
   sign-identity]
  [metabase-enterprise.http-request.mask

@@ -15,6 +15,16 @@ export type SdkActionDefinition = {
 };
 
 /**
+ * How a data app names an HTTP action: its `defineHttpAction` definition, the
+ * keys of the action's YAML file. A production build runs the saved action
+ * `entity_id` names.
+ */
+export type SdkHttpActionDefinition = {
+  type: "http_action";
+  entity_id: SdkEntityId;
+};
+
+/**
  * How a data app built against an older SDK names an action: the saved action
  * `action.id` names, by its entity ID or numeric id.
  *
@@ -27,4 +37,5 @@ export type SdkLegacyActionDefinition = {
 export type SdkActionInput =
   | SdkActionId
   | SdkActionDefinition
+  | SdkHttpActionDefinition
   | SdkLegacyActionDefinition;
