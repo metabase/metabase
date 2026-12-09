@@ -33,7 +33,7 @@
   :doc false)
 
 (defsetting git-sync-mode
-  (deferred-tru "Where git integration keeps the synced content. With `git`, the default, it syncs with a git repository. With `file-system`, it never pushes, and pulls from the folder at the file URL in `git-sync-url`, which must exist, or from the folder at the file URL in `git-sync-branch` when that is set. Any other value means `git`.")
+  (deferred-tru "Where git integration keeps the synced content. With `git`, the default, it syncs with a git repository. With `file-system`, it never pushes, and pulls from the folder at the file URL in `git-sync-url`, which must exist. Any other value means `git`.")
   :feature :remote-sync
   :type :keyword
   :visibility :admin
@@ -47,7 +47,7 @@
   :audit :never)
 
 (defsetting git-sync-branch
-  (deferred-tru "The branch of the repository to sync with, such as `main`. In the `file-system` mode, the file URL of the folder to pull in place of the folder at `git-sync-url`.")
+  (deferred-tru "The branch of the repository to sync with, such as `main`. The `file-system` mode ignores it.")
   :feature :remote-sync
   :deprecated-name :remote-sync-branch
   :type :string
@@ -211,22 +211,20 @@
                     {}))))
 
 (defn check-repository
-  "Throws unless the repository at the `:git-sync-url` of `settings`, the saved one by default, can be reached and has
-  their `:git-sync-branch` when they give one. In the `git` mode it is reached with their token; in the `file-system`
-  mode the URL and the branch are file URLs of folders."
+  "Throws unless the repository at the `:git-sync-url` of `settings`, the saved one by default, can be reached and, in
+  the `git` mode, has their `:git-sync-branch` when they give one. In the `git` mode it is reached with their token; in
+  the `file-system` mode the URL is the file URL of a folder."
   [settings]
-  (let [url    (or (:git-sync-url settings) (setting/get :git-sync-url))
-        branch (:git-sync-branch settings)]
+  (let [url (or (:git-sync-url settings) (setting/get :git-sync-url))]
     (when (str/blank? url)
       (throw (ex-info (tru "Git integration isn''t set up.") {})))
     (when (= :git (git-sync-mode))
       (check-url url))
-    (with-open [repo (repository-of url (token settings))]
-      (case (git-sync-mode)
-        :git         (when-not (or (str/blank? branch) (some #{branch} (protocol/branches repo)))
-                       (throw (ex-info (tru "The repository has no branch {0}." branch) {:branch branch})))
-        :file-system (when-not (protocol/version repo branch)
-                       (throw (file-system/branch-error branch)))))))
+    (let [branches (with-open [repo (repository-of url (token settings))]
+                     (protocol/branches repo))
+          branch   (:git-sync-branch settings)]
+      (when (and (= :git (git-sync-mode)) (not (str/blank? branch)) (not (some #{branch} branches)))
+        (throw (ex-info (tru "The repository has no branch {0}." branch) {:branch branch}))))))
 
 (defn default-branch
   "The default branch of the repository that `settings` leave remote sync set up with when they leave it no branch."

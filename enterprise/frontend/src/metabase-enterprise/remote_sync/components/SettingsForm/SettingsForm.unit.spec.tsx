@@ -1083,12 +1083,12 @@ describe("SettingsForm", () => {
       ).toHaveLength(2);
     });
 
-    it("names the branch folder when a branch is set", async () => {
+    it("describes folder when branch is saved", async () => {
       setup({ ...FILE_SYSTEM_OPTS, branch: STAGING_FOLDER_URL });
 
       expect(
         await screen.findByText(
-          `Pulls changes from ${STAGING_FOLDER_URL} when you pull them.`,
+          "Pulls changes from the folder when you pull them.",
         ),
       ).toBeInTheDocument();
     });

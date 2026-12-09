@@ -8,8 +8,6 @@
    [metabase-enterprise.remote-sync.dependencies :as remote-sync.dependencies]
    [metabase-enterprise.remote-sync.merge :as remote-sync.merge]
    [metabase-enterprise.remote-sync.protocol :as protocol]
-   [metabase-enterprise.remote-sync.protocol.file-system :as file-system]
-   [metabase-enterprise.remote-sync.settings :as remote-sync.settings]
    [metabase.serialization.core :as serialization]
    [metabase.util.i18n :refer [tru]]))
 
@@ -20,12 +18,8 @@
   [repo branch]
   (protocol/fetch! repo)
   (or (protocol/version repo branch)
-      (throw (case (remote-sync.settings/git-sync-mode)
-               :git         (ex-info
-                             (tru "The branch {0} doesn''t exist in the repository any more. Switch to another branch."
-                                  branch)
-                             {:branch branch})
-               :file-system (file-system/branch-error branch)))))
+      (throw (ex-info (tru "The branch {0} doesn''t exist in the repository any more. Switch to another branch." branch)
+                      {:branch branch}))))
 
 (defn- tip-state
   "The map [[state]] returns for a branch of `repo` whose tip is the fetched version `tip`."

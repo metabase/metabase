@@ -151,7 +151,6 @@ export function getAdvancedDescription(
     .with(
       {
         mode: "file-system",
-        branch: "",
         autoImport: true,
         autoImportRate: P.number,
       },
@@ -163,11 +162,11 @@ export function getAdvancedDescription(
         ),
     )
     .with(
-      { mode: "file-system", branch: "", autoImport: true },
+      { mode: "file-system", autoImport: true },
       () => t`Checks the folder for changes regularly.`,
     )
     .with(
-      { mode: "file-system", branch: "" },
+      { mode: "file-system" },
       () => t`Pulls changes from the folder when you pull them.`,
     )
     .with(

@@ -1,7 +1,6 @@
 (ns metabase-enterprise.remote-sync.protocol.file-system
-  "A repository of folders on the disk of the server. A branch is the `file:///` URL of a folder; without a branch, the
-  repository is the folder at its own `file:///` URL. A folder has only the version it is read as, and nothing is
-  written to it."
+  "A repository that is a folder on the disk of the server. It has no branches: a read of any branch reads the folder.
+  The folder has only the version it is read as, and nothing is written to it."
   (:require
    [clojure.string :as str]
    [metabase-enterprise.remote-sync.protocol :as protocol]
@@ -52,19 +51,16 @@
        :blobs   (into {} (map (fn [[path content]] [(ids path) content])) files)
        :version (serialization/blob-id (pr-str ids))})))
 
-(defn- branch-tree
-  "The tree of the folder at `branch` (a `file:///` URL), or of the folder of `repo` when `branch` is blank, as `repo`
-  first read it since its last fetch; nil when there is no such folder."
-  [{:keys [root state]} branch]
-  (let [branch (when-not (str/blank? branch) branch)]
-    (or (get @state branch)
-        (when-let [path (if branch (folder branch) root)]
-          (get (swap! state assoc branch (read-tree path)) branch)))))
+(defn- tree
+  "The tree of the folder of `repo`, as `repo` first read it since its last fetch."
+  [{:keys [root state]}]
+  (or @state (reset! state (read-tree root))))
 
 (defn- version-tree
-  "The tree of `version` among those `repo` read since its last fetch."
+  "The tree of `version` when `repo` read it since its last fetch."
   [{:keys [state]} version]
-  (some #(when (= version (:version %)) %) (vals @state)))
+  (when (= version (:version @state))
+    @state))
 
 (defn- read-only
   "The error of a write to a folder."
@@ -84,10 +80,10 @@
     (:ids (version-tree this version)))
 
   (read-blobs [_ ids]
-    (select-keys (into {} (map :blobs) (vals @state)) ids))
+    (select-keys (:blobs @state) ids))
 
   (fetch! [_]
-    (reset! state {})
+    (reset! state nil)
     nil)
 
   (branches [_]
@@ -96,24 +92,14 @@
   (default-branch [_]
     nil)
 
-  (version [this branch]
-    (:version (branch-tree this branch)))
+  (version [this _branch]
+    (:version (tree this)))
 
   (commit! [_ _branch _parent _changes _message]
     (throw (read-only)))
 
   (create-branch! [_ _branch _version]
     (throw (read-only))))
-
-(defn branch-error
-  "The error for the branch `branch` when no folder on the server is at it."
-  [branch]
-  (ex-info
-   (if (str/starts-with? (str branch) "file:///")
-     (tru "There is no folder on the server at the branch {0}." branch)
-     (tru "The branch {0} doesn''t start with file:///. Use the file URL of a folder, such as file:///srv/metabase."
-          branch))
-   {:branch branch}))
 
 (defn- url-error
   "The error for the URL `url` when no folder on the server is at it."
@@ -126,7 +112,6 @@
            {:url url}))
 
 (defn repository
-  "The repository of the folder at the `file:///` URL `url`. Reading a branch reads the folder at that `file:///` URL
-  instead. Throws when there is no folder at `url`."
+  "The repository of the folder at the `file:///` URL `url`. Throws when there is no folder at `url`."
   ^java.io.Closeable [url]
-  (->FileSystemRepository (or (folder url) (throw (url-error url))) (atom {})))
+  (->FileSystemRepository (or (folder url) (throw (url-error url))) (atom nil)))
