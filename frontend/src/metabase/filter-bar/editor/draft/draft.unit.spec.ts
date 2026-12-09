@@ -4,6 +4,7 @@ import type { Token } from "../../model";
 import {
   AND,
   OR,
+  TEST_ADAPTER,
   createTestExtensions,
   findDraft,
   getCaretDraft,
@@ -59,7 +60,7 @@ type SetupOpts = {
 
 const setup = ({ tokensByTree }: SetupOpts) => {
   const editor = new Editor({
-    extensions: createTestExtensions(),
+    extensions: createTestExtensions({ getAdapter: () => TEST_ADAPTER }),
     content: tokensToContent(tokensByTree),
   });
   return { editor };

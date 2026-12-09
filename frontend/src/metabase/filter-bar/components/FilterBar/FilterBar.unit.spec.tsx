@@ -841,6 +841,30 @@ describe("FilterBar", () => {
       await waitFor(() => expect(isBarFocused()).toBe(true));
     });
 
+    it("shows the picked value in the draft's input instead of as a separate part", async () => {
+      await setup({
+        value: [
+          leaf(
+            mockFilter(FOCUSED_PICKER_COLUMN, "relative", "previous 3 days"),
+          ),
+        ],
+      });
+
+      await editPill(0);
+      await waitFor(() => expect(getRangeInput()).toHaveFocus());
+
+      const valuePart = within(getEditor()).getByText(
+        (_, element) => element?.classList.contains("node-value") ?? false,
+      );
+      expect(valuePart).toHaveAttribute("data-hidden");
+      expect(
+        within(valuePart).getByText("previous 3 days"),
+      ).toBeInTheDocument();
+      expect(within(getEditor()).getAllByText("previous 3 days")).toHaveLength(
+        2,
+      );
+    });
+
     it("restores an edited pill on Escape", async () => {
       const { onChange } = await setup({
         value: [

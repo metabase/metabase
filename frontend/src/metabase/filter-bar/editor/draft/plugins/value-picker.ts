@@ -1,8 +1,10 @@
-import { type Editor, Extension } from "@tiptap/core";
-import { Plugin } from "@tiptap/pm/state";
+import { type Editor, Extension, findChildren } from "@tiptap/core";
+import { type EditorState, Plugin } from "@tiptap/pm/state";
+import { Decoration, DecorationSet } from "@tiptap/pm/view";
 
 import type { ExtensionContext } from "../../extensions";
-import { findDraftAt, getCaretInput, readDraft } from "../read";
+import { isValueNode } from "../../nodes/types";
+import { findDraftAt, getCaretInput, getInputs, readDraft } from "../read";
 import type { ValuePickerInfo } from "../types";
 
 import { abandonDraft } from "./lifecycle";
@@ -37,6 +39,48 @@ export const dismissValuePicker = (editor: Editor) => {
   }
 };
 
+// HACK: displays the previous (edited) value as if it was typed in the input
+// for visual consistency between `picker` and `single` values
+const createPickedValueDecorations = <F>(
+  context: ExtensionContext<F>,
+  { doc, selection }: EditorState,
+) => {
+  const draft = findDraftAt(selection.$from);
+  if (!draft) {
+    return DecorationSet.empty;
+  }
+  const { step, operator, valuesPart } = readDraft(draft);
+  const [valueNode] = findChildren(draft.node, isValueNode);
+  const input = getInputs(draft).at(-1);
+  const isPicker = operator?.operator.valueKind === "picker";
+  if (step !== "value" || !isPicker || !valuesPart || !valueNode || !input) {
+    return DecorationSet.empty;
+  }
+  const valueFrom = draft.pos + 1 + valueNode.pos;
+  const text = context
+    .getAdapter()
+    .tree(valuesPart.targetTree)
+    .formatValues(valuesPart.parts);
+  return DecorationSet.create(doc, [
+    Decoration.node(valueFrom, valueFrom + valueNode.node.nodeSize, {
+      "data-hidden": "true",
+    }),
+    // before the caret, which is at the same position
+    Decoration.widget(
+      input.from,
+      () => {
+        const element = document.createElement("span");
+        element.textContent = text;
+        return element;
+      },
+      {
+        side: -1,
+        key: `picked-value-${text}`,
+      },
+    ),
+  ]);
+};
+
 /** Forwards keystrokes and editor state to the value picker */
 export const createDraftValuePicker = <F>(context: ExtensionContext<F>) =>
   Extension.create({
@@ -62,6 +106,8 @@ export const createDraftValuePicker = <F>(context: ExtensionContext<F>) =>
               context.onPopoverKeyDown(event),
             // the value is edited in the picker; the input only holds the caret
             handleTextInput: () => hasFocusedValuePicker(editor),
+            decorations: (state) =>
+              createPickedValueDecorations(context, state),
           },
         }),
       ];
