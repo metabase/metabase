@@ -529,6 +529,10 @@
   [_model search-ctx]
   (shared-card-impl :question search-ctx))
 
+(defmethod search-query-for-model "product-analysis"
+  [_model search-ctx]
+  (shared-card-impl :product-analysis search-ctx))
+
 (defmethod search-query-for-model "dataset"
   [_model search-ctx]
   (-> (shared-card-impl :model search-ctx)

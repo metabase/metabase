@@ -38,6 +38,10 @@
     search-native-query
     (conj :dataset_query)))
 
+(defmethod searchable-columns "product-analysis"
+  [_ search-native-query]
+  (searchable-columns "card" search-native-query))
+
 (defmethod searchable-columns "dataset"
   [_ search-native-query]
   (searchable-columns "card" search-native-query))

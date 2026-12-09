@@ -22,7 +22,9 @@
   (testing "the `?models=` values are the names of the items the specs declare, the models of the Collection items listing"
     (let [enum-values (-> (mc/schema collection-items/Models) mc/children first mc/children set)
           item-names  (set (keys (models.resolution/spec-entries-by-name collection-items.spec/spec)))]
-      (is (= (into item-names ["no_models" "measure"])
+      ;; it's OK for product-analysis to be missing here since question types are
+      ;; treated the same as product-analysis
+      (is (= (into item-names ["no_models" "measure" "product-analysis"])
              enum-values)))))
 
 (deftest every-item-name-has-a-spec-test

@@ -145,7 +145,8 @@
     [:= (search.config/column-with-model-alias model :creator_id) (first creator-ids)]
     [:in (search.config/column-with-model-alias model :creator_id) creator-ids]))
 
-(doseq [model ["card" "dataset" "metric" "dashboard" "action" "document" "measure" "segment" "exploration"]]
+(doseq [model ["card" "dataset" "metric" "dashboard" "action" "document" "measure"
+               "segment" "exploration" "product-analysis"]]
   (defmethod build-optional-filter-query [:created-by model]
     [_filter model query creator-ids]
     (sql.helpers/where query (default-created-by-filter-clause model creator-ids))))
@@ -170,13 +171,10 @@
                            [:= :vmr.most_recent true]))
     (sql.helpers/where query false-clause)))
 
-(defmethod build-optional-filter-query [:verified "dataset"]
-  [filter _model query verified]
-  (build-optional-filter-query filter "card" query verified))
-
-(defmethod build-optional-filter-query [:verified "metric"]
-  [filter _model query verified]
-  (build-optional-filter-query filter "card" query verified))
+(doseq [model ["dataset" "metric" "product-analysis"]]
+  (defmethod build-optional-filter-query [:verified model]
+    [filter _model query verified]
+    (build-optional-filter-query filter "card" query verified)))
 
 (defmethod build-optional-filter-query [:verified "dashboard"]
   [_filter model query verified]
@@ -276,8 +274,8 @@
       :else
       [:and [:>= dt-col start] [:< dt-col end]])))
 
-(doseq [model ["collection" "database" "table" "dashboard" "card" "dataset" "metric" "action" "document"
-               "transform" "measure" "exploration" "data-app"]]
+(doseq [model ["collection" "database" "table" "dashboard" "card" "dataset" "metric" "action"
+               "product-analysis" "document" "transform" "measure" "exploration" "data-app"]]
   (defmethod build-optional-filter-query [:created-at model]
     [_filter model query created-at]
     (sql.helpers/where query (date-range-filter-clause
@@ -292,7 +290,7 @@
   (->> (get query join-type) (partition 2) (map first) (some #(= % table)) boolean))
 
 ;; We won't need this post-legacy as it defines the joins à la carte.
-(doseq [model ["dashboard" "card" "dataset" "metric"]]
+(doseq [model ["dashboard" "card" "dataset" "metric" "product-analysis"]]
   (defmethod build-optional-filter-query [:last-edited-by model]
     [_filter model query editor-ids]
     (cond-> query
@@ -309,7 +307,7 @@
       (> (count editor-ids) 1)
       (sql.helpers/where [:in :rev.user_id editor-ids]))))
 
-(doseq [model ["dashboard" "card" "dataset" "metric"]]
+(doseq [model ["dashboard" "card" "dataset" "metric" "product-analysis"]]
   (defmethod build-optional-filter-query [:last-edited-at model]
     [_filter model query last-edited-at]
     (cond-> query
@@ -334,13 +332,14 @@
                             last-edited-at)))
 
 ;; Display types filter
-(doseq [model ["card" "dataset" "metric"]]
+(doseq [model ["card" "dataset" "metric" "product-analysis"]]
   (defmethod build-optional-filter-query [:display-type model]
     [_filter model query display-types]
     (sql.helpers/where query [:in (search.config/column-with-model-alias model :display) display-types])))
 
 ;; Collection filter - filters by collection and all descendants
-(doseq [model ["card" "dataset" "metric" "dashboard" "collection" "document" "exploration"]]
+(doseq [model ["card" "dataset" "metric" "dashboard" "collection" "document" "exploration"
+               "product-analysis"]]
   (defmethod build-optional-filter-query [:collection model]
     [_filter model query collection-id]
     (let [collection-col (search.config/column-with-model-alias model :collection_id)]
