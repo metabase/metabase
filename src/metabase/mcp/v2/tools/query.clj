@@ -56,12 +56,14 @@
 
 (def ^:private query-input-keys [:query :query_handle :cursor])
 
+(def ^:private null-query-input "null")
+
 (defn without-null-query-inputs
   "Remove the literal \"null\" string some JSON-text clients send for unused query inputs."
   [arguments]
   (reduce (fn [args k]
             (cond-> args
-              (= "null" (get args k)) (dissoc k)))
+              (= null-query-input (get args k)) (dissoc k)))
           arguments
           query-input-keys))
 
@@ -253,11 +255,14 @@
 ;;; -------------------------------------------------- The tool ----------------------------------------------------
 
 (defn with-required-query-input
-  "Declare the required input choice for clients that request the JSON-text query schema."
+  "Require one populated query input in the JSON-text schema. The string `\"null\"` counts as omitted."
   [tool]
   (cond-> tool
     (= "execute_query" (:name tool))
-    (assoc-in [:inputSchema :oneOf] (mapv (fn [k] {:required [(name k)]}) query-input-keys))))
+    (assoc-in [:inputSchema :oneOf] (mapv (fn [k]
+                                            {:required   [(name k)]
+                                             :properties {k {:not {:const null-query-input}}}})
+                                          query-input-keys))))
 
 (def ^:private execute-query-args-schema
   [:map {:closed true}

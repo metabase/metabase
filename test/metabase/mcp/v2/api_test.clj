@@ -679,7 +679,9 @@
          (is (= "string" (get-in text [:properties :query :type])))
          (is (= "string" (get-in text [:properties :cursor :type])))
          (is (empty? (:required text)))
-         (is (= [{:required ["query"]} {:required ["query_handle"]} {:required ["cursor"]}]
+         (is (= [{:required ["query"], :properties {:query {:not {:const "null"}}}}
+                 {:required ["query_handle"], :properties {:query_handle {:not {:const "null"}}}}
+                 {:required ["cursor"], :properties {:cursor {:not {:const "null"}}}}]
                 (:oneOf text))))
        (testing "A header on tools/list has no effect"
          (is (= default (listed-input-schema auth "opencode" "execute_query" nil header))))
