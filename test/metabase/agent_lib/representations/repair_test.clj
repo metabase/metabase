@@ -4802,47 +4802,64 @@
 (defn- value-wrapped [clause]
   {"Value" clause})
 
-(deftest ^:parallel issue-89635-unwrap-value-wrapped-clauses-test
-  (let [category ["field" {} ["Sample" "PUBLIC" "PRODUCTS" "CATEGORY"]]
-        nil-opts (fn [[head _opts & args]] (into [head nil] args))]
-    (testing "a clause wrapped as {\"Value\": clause} in a stage clause list is unwrapped, and null options become {}"
-      (is (= {"aggregation" [["count" {}]]
-              "filters"     [["=" {} category "Gizmo"]]
-              "breakout"    [category]
-              "order-by"    [["asc" {} category]]
-              "fields"      [category]}
-             (select-keys (repair-in-stage
-                           {"aggregation" [(value-wrapped ["count" nil])]
-                            "filters"     [(value-wrapped ["=" nil (nil-opts category) "Gizmo"])]
-                            "breakout"    [(value-wrapped (nil-opts category))]
-                            "order-by"    [(value-wrapped ["asc" nil (nil-opts category)])]
-                            "fields"      [(value-wrapped (nil-opts category))]})
-                          ["aggregation" "filters" "breakout" "order-by" "fields"]))))
-    (testing "wrapped expressions and join conditions are unwrapped too"
-      (let [stage (repair-in-stage
-                   {"expressions" [(value-wrapped ["+" {"lib/expression-name" "Twice"} 1 1])]
-                    "joins"       [{"lib/type"   "mbql/join"
-                                    "alias"      "Products"
-                                    "stages"     [{"lib/type"     "mbql.stage/mbql"
-                                                   "source-table" ["Sample" "PUBLIC" "PRODUCTS"]}]
-                                    "conditions" [(value-wrapped
-                                                   ["=" nil
-                                                    ["field" nil ["Sample" "PUBLIC" "ORDERS" "PRODUCT_ID"]]
-                                                    ["field" {"join-alias" "Products"}
-                                                     ["Sample" "PUBLIC" "PRODUCTS" "ID"]]])]}]})]
-        (is (= [["+" {"lib/expression-name" "Twice"} 1 1]] (get stage "expressions")))
-        (is (= [["=" {}
-                 ["field" {} ["Sample" "PUBLIC" "ORDERS" "PRODUCT_ID"]]
-                 ["field" {"join-alias" "Products"} ["Sample" "PUBLIC" "PRODUCTS" "ID"]]]]
-               (get-in stage ["joins" 0 "conditions"])))))
-    (testing "an expression named Value in the map form of `expressions` is an expression, not a wrapper"
-      (is (= [["+" {"lib/expression-name" "Value"} 1 1]]
-             (get (repair-in-stage {"expressions" {"Value" ["+" {} 1 1]}}) "expressions"))))
-    (testing "a map with keys besides Value is left for validation to report"
-      (let [entry {"Value" ["count" {}] "Other" 1}]
-        (is (= [entry] (get (repair-in-stage {"aggregation" [entry]}) "aggregation")))))
-    (testing "the unwrapping is reported as a repair, and a second run changes nothing"
-      (let [q    (filters-query [(value-wrapped status-filter)])
-            once (repair/repair trivial-mp q)]
-        (is (= ["unwrap-value-wrappers"] (repair/repairs once)))
-        (is (= once (repair/repair trivial-mp once)))))))
+(def ^:private category-ref
+  ["field" {} ["Sample" "PUBLIC" "PRODUCTS" "CATEGORY"]])
+
+(defn- with-nil-options [[head _opts & args]]
+  (into [head nil] args))
+
+(deftest ^:parallel unwrap-value-wrapped-stage-clauses-test
+  (testing "a {\"Value\": clause} entry of a stage clause list becomes its clause, with {} for null options (#89635)"
+    (is (= {"aggregation" [["count" {}]]
+            "filters"     [["=" {} category-ref "Gizmo"]]
+            "breakout"    [category-ref]
+            "order-by"    [["asc" {} category-ref]]
+            "fields"      [category-ref]
+            "expressions" [["+" {"lib/expression-name" "Twice"} 1 1]]}
+           (select-keys (repair-in-stage
+                         {"aggregation" [(value-wrapped ["count" nil])]
+                          "filters"     [(value-wrapped ["=" nil (with-nil-options category-ref) "Gizmo"])]
+                          "breakout"    [(value-wrapped (with-nil-options category-ref))]
+                          "order-by"    [(value-wrapped ["asc" nil (with-nil-options category-ref)])]
+                          "fields"      [(value-wrapped (with-nil-options category-ref))]
+                          "expressions" [(value-wrapped ["+" {"lib/expression-name" "Twice"} 1 1])]})
+                        ["aggregation" "filters" "breakout" "order-by" "fields" "expressions"])))))
+
+(deftest ^:parallel unwrap-value-wrapped-join-clauses-test
+  (testing "wrapped join conditions, join fields and clauses of a join's stage are unwrapped (#89635)"
+    (let [product-id    ["field" {} ["Sample" "PUBLIC" "ORDERS" "PRODUCT_ID"]]
+          products-id   ["field" {"join-alias" "Products"} ["Sample" "PUBLIC" "PRODUCTS" "ID"]]
+          products-cat  ["field" {"join-alias" "Products"} ["Sample" "PUBLIC" "PRODUCTS" "CATEGORY"]]
+          joined-filter ["=" {} category-ref "Gizmo"]
+          joined        (-> (repair-in-stage
+                             {"joins" [{"lib/type"   "mbql/join"
+                                        "alias"      "Products"
+                                        "stages"     [{"lib/type"     "mbql.stage/mbql"
+                                                       "source-table" ["Sample" "PUBLIC" "PRODUCTS"]
+                                                       "filters"      [(value-wrapped joined-filter)]}]
+                                        "fields"     [(value-wrapped products-cat)]
+                                        "conditions" [(value-wrapped ["=" nil product-id products-id])]}]})
+                            (get-in ["joins" 0]))]
+      (is (= [["=" {} product-id products-id]] (get joined "conditions")))
+      (is (= [products-cat] (get joined "fields")))
+      (is (= [joined-filter] (get-in joined ["stages" 0 "filters"]))))))
+
+(deftest ^:parallel unwrap-value-wrappers-leaves-map-form-expressions-test
+  (testing "an expression named Value in the map form of `expressions` is an expression, not a wrapper (#89635)"
+    (is (= [["+" {"lib/expression-name" "Value"} 1 1]]
+           (get (repair-in-stage {"expressions" {"Value" ["+" {} 1 1]}}) "expressions"))))
+  (testing "an expression named after a clause list keeps a wrapped argument as it is (#89635)"
+    (let [wrapped-arg (value-wrapped ["field" {} ["Sample" "PUBLIC" "PRODUCTS" "PRICE"]])]
+      (is (= [["+" {"lib/expression-name" "aggregation"} wrapped-arg 1]]
+             (get (repair-in-stage {"expressions" {"aggregation" ["+" {} wrapped-arg 1]}}) "expressions"))))))
+
+(deftest ^:parallel unwrap-value-wrappers-only-single-key-maps-test
+  (testing "a map with keys besides Value is not unwrapped (#89635)"
+    (let [entry {"Value" ["count" {}] "Other" 1}]
+      (is (= [entry] (get (repair-in-stage {"aggregation" [entry]}) "aggregation"))))))
+
+(deftest ^:parallel unwrap-value-wrappers-reported-and-idempotent-test
+  (testing "the unwrapping is reported as a repair, and a second run changes nothing (#89635)"
+    (let [once (repair/repair trivial-mp (filters-query [(value-wrapped status-filter)]))]
+      (is (= ["unwrap-value-wrappers"] (repair/repairs once)))
+      (is (= once (repair/repair trivial-mp once))))))

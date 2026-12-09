@@ -85,13 +85,18 @@
 ;;; ============================================================
 ;;; Pass 0.5 -- unwrap clauses wrapped as `{"Value": clause}`.
 ;;;
-;;; Microsoft Copilot Studio sends each clause of a clause list as `{"Value": ["count", null]}`, the
-;;; shape of a Power Fx one-column table; arrays nested inside a clause arrive unwrapped. Only the
-;;; entries of a clause list are unwrapped: the map form of `expressions` can name an expression `Value`.
+;;; Microsoft Copilot Studio sends each entry of a clause list as `{"Value": clause}` with `null`
+;;; options, e.g. `[{"Value": ["count", null]}]`; the issue that reported it suspects Power Fx, which
+;;; stores a list as a one-column table named `Value`. Arrays nested inside a clause come without the
+;;; wrapper. The pass walks the query's stages and their joins and unwraps only the entries of their
+;;; clause lists, so a map form of `expressions` keeps an expression named `Value` or `aggregation`.
 ;;; ============================================================
 
-(def ^:private clause-list-keys
-  #{"filters" "aggregation" "breakout" "order-by" "fields" "expressions" "conditions"})
+(def ^:private stage-clause-list-keys
+  ["filters" "aggregation" "breakout" "order-by" "fields" "expressions"])
+
+(def ^:private join-clause-list-keys
+  ["conditions" "fields"])
 
 (defn- value-wrapper?
   [x]
@@ -99,20 +104,42 @@
        (= 1 (count x))
        (vector? (get x "Value"))))
 
+(defn- unwrap-clause-lists
+  "`m` with each `{\"Value\": clause}` entry of the clause lists under `ks` replaced by its clause."
+  [m ks]
+  (reduce (fn [m k]
+            (let [entries (get m k)]
+              (cond-> m
+                (and (sequential? entries) (some value-wrapper? entries))
+                (assoc k (mapv #(if (value-wrapper? %) (get % "Value") %) entries)))))
+          m
+          ks))
+
+(defn- update-maps-under
+  "`m` with `f` applied to each map in the list under `k`."
+  [m k f]
+  (cond-> m
+    (sequential? (get m k)) (update k (partial mapv #(if (map? %) (f %) %)))))
+
+(declare ^:private unwrap-value-wrappers-in-stage)
+
+(defn- unwrap-value-wrappers-in-join
+  [join]
+  (-> join
+      (unwrap-clause-lists join-clause-list-keys)
+      (update-maps-under "stages" unwrap-value-wrappers-in-stage)))
+
+(defn- unwrap-value-wrappers-in-stage
+  [stage]
+  (-> stage
+      (unwrap-clause-lists stage-clause-list-keys)
+      (update-maps-under "joins" unwrap-value-wrappers-in-join)))
+
 (defn- unwrap-value-wrappers*
-  [form]
-  (match/replace-all form
-    (m :guard (and (map? m)
-                   (some #(let [entries (get m %)]
-                            (and (sequential? entries) (some value-wrapper? entries)))
-                         clause-list-keys)))
-    (reduce (fn [m k]
-              (let [entries (get m k)]
-                (cond-> m
-                  (sequential? entries)
-                  (assoc k (mapv #(if (value-wrapper? %) (get % "Value") %) entries)))))
-            m
-            clause-list-keys)))
+  [query]
+  (if (map? query)
+    (update-maps-under query "stages" unwrap-value-wrappers-in-stage)
+    query))
 
 ;;; ============================================================
 ;;; Pass 1.7 -- unwrap nested `[field opts [field inner-opts target]]` clauses.
