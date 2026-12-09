@@ -62,10 +62,10 @@
   "One row as a line of JSON, with each string of its `task_details` put through `redactor`, and with no stack trace and
   no nil value."
   [redactor row]
-  (let [row (-> (select-keys row row-keys)
-                (update :task_details #(walk/postwalk (fn [x] (if (string? x) (redactor x) x))
-                                                      (dissoc % :stacktrace))))]
-    (json/encode (into (array-map) (for [k row-keys :let [v (get row k)] :when (some? v)] [k v])))))
+  (let [row (update row :task_details #(walk/postwalk (fn [x] (if (string? x) (redactor x) x))
+                                                      (dissoc % :stacktrace)))]
+    ;; `apply array-map` keeps the order at any size; `into` makes a hash map past 8 entries
+    (json/encode (apply array-map (mapcat (fn [k] (when (some? (get row k)) [k (get row k)])) row-keys)))))
 
 (defn- rows-text
   "The rows that match the tool `args`, as text for the model."
