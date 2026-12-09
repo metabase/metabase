@@ -117,6 +117,8 @@ You can also edit existing SQL. Place your cursor in the query, press **Cmd/Ctrl
 
 When you summarize or group in the [summarize sidebar](../questions/query-builder/summarizing-and-grouping.md), you can describe the formula you want, and Metabot will write it:
 
+![Generate a formula in the summarize sidebar](./images/generate-formula.png)
+
 1. In the **Summarize by** or **Group by** box (**Values**, **Rows**, or **Columns** in a pivot table), type a description, like "revenue per customer."
 2. If no column or metric matches what you typed, select **Generate**, followed by your description.
 3. Check the result. In **Summarize by** and **Values**, Metabot adds an aggregation. In the other boxes, Metabot adds a custom column. If the formula Metabot wrote doesn't work, Metabase opens it for editing so you can fix it.
