@@ -71,6 +71,11 @@
                   {:task "notification-send" :status "success" :task_details {:notification_id 42}}]
                  (rows out)))
          (is (not-any? #(contains? (:task_details %) :stacktrace) (rows out)))
+         (testing "the columns come in a fixed order, with task_details last"
+           (doseq [line (str/split-lines out)
+                   :when (str/starts-with? line "{")]
+             (is (str/starts-with? line "{\"id\":"))
+             (is (< (str/index-of line "\"entity_name\":") (str/index-of line "\"task_details\":")))))
          (testing "a nil value is left out"
            (is (not-any? #(contains? % :db_id) (rows out)))))))))
 
