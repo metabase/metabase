@@ -451,8 +451,9 @@
           (let [initial (remote-sync.tu/tip! url "main")]
             (is (=? {:status "successful"} (push!)))
             (testing "another instance creates the branch on the remote, from a clone of its own"
-              (with-open [elsewhere (git/repository url "another-instance")]
-                (protocol/create-branch! elsewhere "taken" initial)))
+              (mt/with-temporary-setting-values [git-sync-token "another-instance"]
+                (with-open [elsewhere (git/repository)]
+                  (protocol/create-branch! elsewhere "taken" initial))))
             (testing "stashing to that name fails its task and leaves the branch where it was"
               (let [{:keys [task_id]} (mt/user-http-request :crowberto :post 200 "ee/remote-sync/stash"
                                                             {:new_branch "taken" :message "Stash"})]
