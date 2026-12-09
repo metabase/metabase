@@ -78,6 +78,54 @@
                              (search.index/rebuild-context :not-the-pending-table))))
       (is (= active (search.index/active-table))))))
 
+(deftest leased-activation-classifies-replaced-pending-table-test
+  (when (search/supports-index?)
+    (with-temp-index-version "pending-replacement-test"
+      (let [handle         (search.index/indexes-handle)
+            coordinate     (search.lease/coordinates :search.engine/appdb)
+            activate-error (fn [table]
+                             (try
+                               (search.index/activate-table! (search.index/rebuild-context table))
+                               (catch clojure.lang.ExceptionInfo e e)))
+            assert-current! (mt/original-fn #'search.lease/assert-current!)]
+        (mc/with-bindings {handle nil}
+          (search.index/reset-index!)
+          (let [active (search.index/active-table)
+                owner  (search.lease/try-acquire! coordinate)]
+            (is (some? owner))
+            (try
+              (binding [search.lease/*lease-context* {:claim owner, :lost? (atom false)}]
+                (testing "A missing destination under the current owner is a rebuild failure"
+                  (let [error (activate-error :missing-pending-index)]
+                    (is (= ::search.index/pending-replaced (:type (ex-data error))))
+                    (is (not (search.lease/expected-abort? error)))))
+                (let [pending (search.index/maybe-create-pending!)
+                      expired (t/minus (t/offset-date-time) (t/minutes 1))]
+                  (t2/update! :search_index_lease
+                              {:engine    (:engine coordinate)
+                               :version   (:version coordinate)
+                               :lang_code (:lang_code coordinate)}
+                              {:expires_at expired})
+                  (when-let [replacement (is (search.lease/try-acquire! coordinate))]
+                    (try
+                      (let [new-pending (binding [search.lease/*lease-context* {:claim replacement, :lost? (atom false)}]
+                                          (search.index/maybe-create-pending!))]
+                        (is (:taken-over? replacement))
+                        (is (not= pending new-pending))
+                        (testing "The stale owner proves lease loss after releasing the tracking lock"
+                          (mt/with-dynamic-fn-redefs [search.lease/assert-current! (fn []
+                                                                                     (is (not (Thread/holdsLock (mc/slot-lock handle))))
+                                                                                     (assert-current!))]
+                            (let [error (activate-error pending)]
+                              (is (= ::search.lease/lease-lost (:type (ex-data error))))
+                              (is (search.lease/expected-abort? error)))))
+                        (is (= active (search.index/active-table)))
+                        (is (= new-pending (#'search.index/pending-table))))
+                      (finally
+                        (search.lease/release! replacement))))))
+              (finally
+                (search.lease/release! owner)))))))))
+
 (deftest staged-activation-refuses-caller-transaction-test
   (t2/with-transaction [_conn]
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"inside a caller transaction"
