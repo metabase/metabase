@@ -82,11 +82,13 @@
   (mapv u/the-id (:series dashcard)))
 
 (defn- touches-chart?
-  "Whether the dashcard `after` has another card, other series cards or another [[dynamic-goals/goal-view]] than its
-  version `before`."
+  "Whether the dashcard `after` has another card, other series cards when it has no card, or another
+  [[dynamic-goals/goal-view]] than its version `before`."
   [before after]
   (or (not= (:card_id before) (:card_id after))
-      (not= (series-card-ids before) (series-card-ids after))
+      ;; a series card draws goals only on a dashcard without a card
+      (and (nil? (:card_id after))
+           (not= (series-card-ids before) (series-card-ids after)))
       (not= (dynamic-goals/goal-view (:visualization_settings before))
             (dynamic-goals/goal-view (:visualization_settings after)))))
 
@@ -124,25 +126,6 @@
                    (let [before (get id->before (:id dashcard))]
                      (or (nil? before) (touches-chart? before dashcard))))
                  after-dashcards))))))
-
-(defn goal-check-dashcards
-  "The dashcards of the Dashboard with `dashboard-id`, those of archived cards included, each with the ids of its
-  series cards in order as `:series`. One select."
-  [dashboard-id]
-  (into []
-        (map (fn [rows]
-               (-> (first rows)
-                   (dissoc :series_card_id)
-                   (assoc :series (into [] (keep :series_card_id) rows)))))
-        (partition-by :id (dashboards.db/dashcard-series-rows dashboard-id))))
-
-(defn check-saved-goal-references
-  "[[check-goal-references]] for the dashcards of the Dashboard with `dashboard-id` against `before-dashcards`, its
-  dashcards before a write, shaped as [[goal-check-dashcards]] returns them. Call it after the write, in its
-  transaction."
-  [dashboard-id before-dashcards]
-  (when api/*current-user-id*
-    (check-goal-references before-dashcards (goal-check-dashcards dashboard-id))))
 
 (t2/define-before-insert :model/DashboardCard
   [dashcard]
@@ -514,6 +497,19 @@
             :visualization_settings {}
             :inline_parameters      []}
            (dissoc dashboard-card :id :created_at :updated_at :entity_id :series :card :collection_authority_level))))
+
+(defn written-dashcards
+  "The dashcards a write leaves that updates `to-update` among `current-dashcards` and creates `to-create`: an update
+  keeps the stored columns and series it lacks, and a new one is its [[insert-row]] with its series."
+  [current-dashcards to-update to-create]
+  (let [id->current (u/index-by :id current-dashcards)]
+    (into (mapv (fn [row]
+                  (let [stored (get id->current (:id row))]
+                    (assoc (merge stored (select-keys row updatable-columns))
+                           :series (if (contains? row :series) (or (:series row) []) (:series stored)))))
+                to-update)
+          (map #(assoc (insert-row % nil) :series (:series %)))
+          to-create)))
 
 (defn- insert-dashcards!
   "Inserts `rows`, the checked DashboardCards of one batch, with their series, and returns the new DashboardCards,

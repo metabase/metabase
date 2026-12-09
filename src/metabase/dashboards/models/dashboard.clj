@@ -480,6 +480,28 @@
                                                  (group-by :dashboard_id dashcards))
                                   :user-id (mi/current-user-id)})))
 
+(defn- split-dashcards
+  "The dashcards of a replacement of `current-dashcards`, those of one Dashboard, by `new-dashcards`, as the write
+  makes it: `:current`, the current ones not on the tabs with `deleted-tab-ids`, which go with their tab, and the
+  `:to-update`, `:to-create` and `:to-delete` of the replacement of `:current`."
+  [current-dashcards deleted-tab-ids new-dashcards]
+  (let [deleted-tab? (set deleted-tab-ids)
+        current      (into [] (remove (comp deleted-tab? :dashboard_tab_id)) current-dashcards)
+        current-ids  (into #{} (map :id) current)
+        new-ids      (into #{} (keep :id) new-dashcards)]
+    {:current   current
+     :to-update (filterv #(contains? current-ids (:id %)) new-dashcards)
+     :to-create (filterv #(not (contains? current-ids (:id %))) new-dashcards)
+     :to-delete (filterv #(not (contains? new-ids (:id %))) current)}))
+
+(defn check-replaced-dashcards-goal-references
+  "[[dashboard-card/check-goal-references]] for the replacement of `current-dashcards`, those of one Dashboard, by
+  `new-dashcards`, deleting the tabs with `deleted-tab-ids`, compared as the write applies it. Call it before the
+  write."
+  [current-dashcards deleted-tab-ids new-dashcards]
+  (let [{:keys [current to-update to-create]} (split-dashcards current-dashcards deleted-tab-ids new-dashcards)]
+    (dashboard-card/check-goal-references current (dashboard-card/written-dashcards current to-update to-create))))
+
 (defn- replace-parts!
   "Replace the tabs, for each Dashboard of `parts`, a map from its id to the part lists it gives, when it holds
   `:tabs`, and the dashcards, when it holds `:dashcards`, by those of `parts`, deleting the ones the new lists lack,
@@ -502,17 +524,11 @@
                                      tabbed)))
         plans         (into {}
                             (map (fn [id]
-                                   (let [tabs         (get tab-results id)
-                                         deleted-tabs (set (:deleted-tab-ids tabs))
-                                         current      (remove (comp deleted-tabs :dashboard_tab_id) (get current-cards id))
-                                         current-ids  (into #{} (map :id) current)
-                                         new-ids      (into #{} (keep :id) (:dashcards (get parts id)))
-                                         dashcards    (mapv #(cond-> % (:dashboard_tab_id %)
-                                                                     (update :dashboard_tab_id (fn [tab-id] (get (:old->new-tab-id tabs) tab-id tab-id))))
-                                                            (:dashcards (get parts id)))]
-                                     [id {:to-update (filterv #(contains? current-ids (:id %)) dashcards)
-                                          :to-create (filterv #(not (contains? current-ids (:id %))) dashcards)
-                                          :to-delete (filterv #(not (contains? new-ids (:id %))) current)}])))
+                                   (let [tabs      (get tab-results id)
+                                         dashcards (mapv #(cond-> % (:dashboard_tab_id %)
+                                                                  (update :dashboard_tab_id (fn [tab-id] (get (:old->new-tab-id tabs) tab-id tab-id))))
+                                                         (:dashcards (get parts id)))]
+                                     [id (split-dashcards (get current-cards id) (:deleted-tab-ids tabs) dashcards)])))
                             carded)
         to-update     (into [] (mapcat (comp :to-update val)) plans)
         to-delete     (into [] (mapcat (comp :to-delete val)) plans)
@@ -752,13 +768,12 @@
       ;; events, so the current user needs read access to those timelines.
       (queries/check-newly-exposed-dashcards-timeline-permissions!
        (dashboards.db/dashboard dashboard-id) current-cards dashcards)
+      (check-replaced-dashcards-goal-references current-cards (remove kept-tab-ids current-tab-ids) dashcards)
       (update-dashboard! dashboard-id
                          (assoc (select-keys serialized-dashboard (:track (revisions/spec :model/Dashboard)))
                                 :tabs      (mapv #(select-keys % [:id :name :position]) (:tabs serialized-dashboard))
                                 :dashcards dashcards)
                          {:writer :revert})
-      ;; a restored dashcard may reuse goals still on the dashboard; a chart it puts back or changes is checked
-      (dashboard-card/check-saved-goal-references dashboard-id current-cards)
       (dashboard-card/check-archive-internal-dashboard-questions dashboard-id serialized-dashcards)
       (dashboard-card/archive-internal-dashboard-questions! dashboard-id serialized-dashcards))
     serialized-dashboard))

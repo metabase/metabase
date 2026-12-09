@@ -1207,13 +1207,16 @@
           pairs)))
 
 (defn- dashcard-card-ids
-  "The card and series cards `dashcard` runs. Series are maps or bare ids, depending on the caller."
+  "The cards whose goals `dashcard` draws: its card, or, when it has none, its series cards, which are maps or bare ids,
+  depending on the caller."
   [dashcard]
-  (cons (:card_id dashcard) (map #(cond-> % (map? %) :id) (:series dashcard))))
+  (if-let [card-id (:card_id dashcard)]
+    [card-id]
+    (map #(cond-> % (map? %) :id) (:series dashcard))))
 
 (defn dashcards-goal-references
-  "The `[type id column]` of every goal, hidden ones included, of `dashcards`: the goals of their settings and of their
-  card and series cards, which it reads together."
+  "The `[type id column]` of every goal, hidden ones included, of `dashcards`: the goals of their settings and of the
+  cards whose goals they draw, which it reads together."
   [dashcards]
   (let [card-ids (into [] (comp (mapcat dashcard-card-ids) (filter pos-int?) (distinct)) dashcards)
         id->card (when (seq card-ids) (queries.db/cards-by-ids card-ids))]
@@ -1436,10 +1439,10 @@
                        nil))))))))
 
 (defn- updated-goals-readable?
-  "[[goal-references-readable?]] for the goals that the changes of `card-changes`, `[card changes]` pairs, add, and
-  for every goal of the charts they touch."
+  "[[goal-references-readable?]] for the goals that the changes of `card-changes`, `[card changes]` pairs, add.
+  [[check-updated-goal-references]] checks the goals of the charts they touch."
   [card-changes]
-  (goal-references-readable? (updated-goal-entries card-changes) (updated-touched-references card-changes)))
+  (goal-references-readable? (updated-goal-entries card-changes) nil))
 
 (defn- summary-owner-writable
   "A function from one of the cards of `card-changes`, `[card changes]` pairs, to whether the current user writes the
@@ -1464,7 +1467,7 @@
   "Whether the current user may apply `changes` to `card` as far as every rule but where its Collection changes and
   sandboxing go, where `owner-writable-fn` answers an archive or restore of a Summary Card, which no user writes,
   at its Exploration, `dashboard-move-permitted` is whether they may do what `changes` do to its Dashboard, and
-  `goals-readable` is whether they read what the goals that `changes` add or touch reference."
+  `goals-readable` is whether they read what the goals `changes` add reference."
   [card changes owner-writable-fn dashboard-move-permitted goals-readable]
   (and (let [owner-writable (when (mi/changes-only-archived? card changes) (owner-writable-fn card))]
          (if (some? owner-writable)

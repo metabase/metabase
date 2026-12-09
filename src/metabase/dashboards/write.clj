@@ -473,6 +473,17 @@
                                :num-tabs       (count created-tab-ids)
                                :total-num-tabs (count tabs)}))))
 
+(defn- replaced-dashcards
+  "The dashcards a save of `new-dashcards` replaces: `loaded`, the dashcards of the Dashboard with `dashboard-id` as it
+  is loaded, which leaves out those of archived cards, and those of them that `new-dashcards` name. The save replaces
+  every dashcard of the Dashboard, so a dashcard it names is an update even when the load left it out."
+  [dashboard-id loaded new-dashcards]
+  (let [loaded-ids (into #{} (map :id) loaded)
+        unloaded   (into [] (comp (keep :id) (filter pos-int?) (remove loaded-ids) (distinct)) new-dashcards)]
+    (into (vec loaded)
+          (filter #(= dashboard-id (:dashboard_id %)))
+          (when (seq unloaded) (dashboards.db/dashcards-by-ids unloaded)))))
+
 (defn update-dashboard!
   "Update the Dashboard with `id` and return the saved row.
   The `dash-updates` may carry dashboard attributes plus `:dashcards` and `:tabs`, which fully replace the current
@@ -506,8 +517,7 @@
                        :present #{:description :position :width :collection_id :collection_position :cache_ttl :embedding_type}
                        :non-nil #{:name :parameters :caveats :points_of_interest :show_in_getting_started :enable_embedding
                                   :embedding_params :archived :auto_apply_filters})
-              parts   (volatile! nil)
-              before  (volatile! nil)]
+              parts   (volatile! nil)]
           ;; If the dashboard has an updated position, or if the dashboard is moving to a new collection, we might need to
           ;; adjust the collection position of other dashboards in the collection
           (collection/maybe-reconcile-collection-position! (select-keys current-dash [:collection_id :collection_position]) (select-keys dash-updates [:collection_id :collection_position]))
@@ -532,14 +542,16 @@
               (dashboard-card/check-unarchive-internal-dashboard-questions (:id current-dash) dashcards)
               (dashboard-card/unarchive-internal-dashboard-questions! (:id current-dash) dashcards)
               (let [dashcards (check-dashcards hydrated-current-dash dashcards)]
-                (vreset! before (dashboard-card/goal-check-dashcards (:id current-dash)))
+                (dashboard/check-replaced-dashcards-goal-references
+                 (replaced-dashcards id current-dashcards dashcards)
+                 (remove (set (map :id new-tabs)) (map :id current-tabs))
+                 dashcards)
                 (vreset! parts {:tabs (vec new-tabs) :dashcards dashcards})
                 (vreset! tracked [current-dashcards current-tabs dashcards new-tabs]))))
           (let [old-param-field-ids (when @parts (dashboard-id->param-field-ids id))]
             (when (or (seq updates) @parts)
               (dashboard/update-dashboard! id (merge updates @parts)))
             (when @parts
-              (dashboard-card/check-saved-goal-references id @before)
               (update-field-values-for-on-demand-dbs! old-param-field-ids (dashboard-id->param-field-ids id))))
           (when update-dashcards-and-tabs?
             (dashboard-card/check-archive-internal-dashboard-questions id (:dashcards @parts))
