@@ -54,10 +54,7 @@ export function setupCreateTestSuiteEndpoint(
   suite: TestSuite,
   body?: CreateTestSuiteRequest,
 ) {
-  fetchMock.post("path:/api/ee/test-suite", suite, {
-    body,
-    matchPartialBody: body != null,
-  });
+  fetchMock.post("path:/api/ee/test-suite", suite, { body });
 }
 
 export function setupCreateTestSuiteEndpointError(
@@ -71,10 +68,15 @@ export function setupUpdateTestSuiteEndpoint(
   suite: TestSuite,
   body?: Omit<UpdateTestSuiteRequest, "id">,
 ) {
-  fetchMock.put(`path:/api/ee/test-suite/${suite.id}`, suite, {
-    body,
-    matchPartialBody: body != null,
-  });
+  fetchMock.put(`path:/api/ee/test-suite/${suite.id}`, suite, { body });
+}
+
+export function setupUpdateTestSuiteEndpointError(
+  suiteId: TestSuiteId,
+  status: number,
+  body: unknown,
+) {
+  fetchMock.put(`path:/api/ee/test-suite/${suiteId}`, { status, body });
 }
 
 export function setupDeleteTestSuiteEndpoint(suiteId: TestSuiteId) {

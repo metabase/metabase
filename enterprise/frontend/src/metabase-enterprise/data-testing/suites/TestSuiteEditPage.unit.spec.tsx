@@ -6,8 +6,10 @@ import {
   setupCreateTestSuiteEndpointError,
   setupGetTestSuiteEndpoint,
   setupUpdateTestSuiteEndpoint,
+  setupUpdateTestSuiteEndpointError,
 } from "__support__/server-mocks";
 import { renderWithProviders, screen } from "__support__/ui";
+import type * as Analytics from "metabase/analytics";
 import { UndoListing } from "metabase/common/components/UndoListing";
 import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
@@ -24,9 +26,8 @@ import {
   setupSuiteTestCatalog,
 } from "./test-utils";
 
-const { trackSimpleEvent } = jest.requireMock<{
-  trackSimpleEvent: jest.Mock;
-}>("metabase/analytics");
+const { trackSimpleEvent } =
+  jest.requireMock<typeof Analytics>("metabase/analytics");
 
 type SetupOpts = {
   suite?: TestSuite;
@@ -34,7 +35,7 @@ type SetupOpts = {
 
 function setup({ suite }: SetupOpts = {}) {
   setupSuiteTestCatalog();
-  if (suite != null) {
+  if (suite !== undefined) {
     setupGetTestSuiteEndpoint(suite);
   }
   renderWithProviders(
@@ -65,7 +66,7 @@ function setup({ suite }: SetupOpts = {}) {
     {
       withRouter: true,
       initialRoute:
-        suite == null
+        suite === undefined
           ? Urls.newDataStudioTestSuite()
           : Urls.dataStudioTestSuiteEdit(suite.id),
     },
@@ -108,7 +109,7 @@ async function addTests(testNames: string[]) {
 
 describe("TestSuiteEditPage", () => {
   beforeEach(() => {
-    trackSimpleEvent.mockClear();
+    jest.mocked(trackSimpleEvent).mockClear();
   });
 
   it("creates a suite with the picked tests in order and opens it", async () => {
@@ -169,6 +170,7 @@ describe("TestSuiteEditPage", () => {
     setup({ suite: SUITE });
     setupUpdateTestSuiteEndpoint(SUITE, {
       name: SUITE.name,
+      description: null,
       members: [
         { test_type: "transform", test_entity_id: REFUNDS_TEST.entity_id },
       ],
@@ -195,15 +197,16 @@ describe("TestSuiteEditPage", () => {
   it("says why the suite wasn't saved and stays on the editor", async () => {
     setup();
     setupCreateTestSuiteEndpointError(400, {
-      message: "A suite needs at least one test.",
+      message: `There is no transform test "${REFUNDS_TEST.entity_id}" that you can read.`,
     });
 
-    await userEvent.type(await screen.findByLabelText("Name"), "Empty");
+    await userEvent.type(await screen.findByLabelText("Name"), "Nightly");
+    await addTests([REFUNDS_TEST.name]);
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
     expect(
       await screen.findByText(
-        "The suite wasn't saved: A suite needs at least one test.",
+        `The suite wasn't saved: There is no transform test "${REFUNDS_TEST.entity_id}" that you can read.`,
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText("Suite page")).not.toBeInTheDocument();
@@ -211,6 +214,86 @@ describe("TestSuiteEditPage", () => {
     expect(trackSimpleEvent).toHaveBeenCalledWith({
       event: "data_test_suite_created",
       target_id: null,
+      result: "failure",
+    });
+  });
+
+  it("saves an edited description", async () => {
+    setup({ suite: SUITE });
+    setupUpdateTestSuiteEndpoint(SUITE, {
+      name: SUITE.name,
+      description: "Runs every night",
+      members: [
+        { test_type: "transform", test_entity_id: PAID_ORDERS_TEST.entity_id },
+        { test_type: "transform", test_entity_id: REFUNDS_TEST.entity_id },
+      ],
+    });
+
+    await userEvent.type(
+      await screen.findByLabelText("Description"),
+      "Runs every night",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("Suite page")).toBeInTheDocument();
+  });
+
+  it("doesn't let a test already in the suite be picked again", async () => {
+    setup({ suite: SUITE });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: /Add tests/ }),
+    );
+
+    expect(
+      await screen.findByRole("checkbox", {
+        name: new RegExp(PAID_ORDERS_TEST.name),
+      }),
+    ).toBeDisabled();
+    expect(screen.getAllByText("Already in this suite")).toHaveLength(2);
+  });
+
+  it("names a member whose test is gone apart from one the reader can't see", async () => {
+    setup({
+      suite: {
+        ...SUITE,
+        members: [
+          createMockTestSuiteMember({
+            test_entity_id: "deleted-test",
+            status: "missing",
+            test_id: undefined,
+            name: undefined,
+            position: 0,
+          }),
+          createMockTestSuiteMember({
+            test_entity_id: "hidden-test",
+            status: "unreadable",
+            test_id: undefined,
+            name: undefined,
+            position: 1,
+          }),
+        ],
+      },
+    });
+
+    expect(await screen.findByText("Missing test")).toBeInTheDocument();
+    expect(screen.getByText("A test you can't see")).toBeInTheDocument();
+  });
+
+  it("tracks a failed update", async () => {
+    setup({ suite: SUITE });
+    setupUpdateTestSuiteEndpointError(SUITE.id, 500, {});
+
+    await screen.findByLabelText("Name");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(
+      await screen.findByText("The suite wasn't saved. Try again."),
+    ).toBeInTheDocument();
+    expect(trackSimpleEvent).toHaveBeenCalledTimes(1);
+    expect(trackSimpleEvent).toHaveBeenCalledWith({
+      event: "data_test_suite_updated",
+      target_id: SUITE.id,
       result: "failure",
     });
   });

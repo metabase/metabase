@@ -1,9 +1,8 @@
-import { PointerSensor, useSensor } from "@dnd-kit/core";
+import { KeyboardSensor, PointerSensor, useSensor } from "@dnd-kit/core";
 import { useDisclosure } from "@mantine/hooks";
 import { useMemo, useState } from "react";
 import { msgid, ngettext, t } from "ttag";
 
-import { skipToken } from "metabase/api";
 import { Link } from "metabase/common/components/Link";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { Sortable, SortableList } from "metabase/common/components/Sortable";
@@ -34,17 +33,18 @@ import {
 import * as Urls from "metabase/urls";
 import {
   useCreateTestSuiteMutation,
-  useGetTestSuiteQuery,
   useUpdateTestSuiteMutation,
 } from "metabase-enterprise/api";
-import type { TestSuite } from "metabase-types/api";
+import type { TestSuite, TestSuiteMemberStatus } from "metabase-types/api";
 
 import {
   trackDataTestSuiteCreated,
   trackDataTestSuiteUpdated,
 } from "../analytics";
 
+import S from "./TestSuiteEditPage.module.css";
 import { SuiteTestSubject } from "./components";
+import { useRouteTestSuite } from "./use-route-test-suite";
 import {
   type SuiteCatalogTest,
   type SuiteTestCatalog,
@@ -56,6 +56,7 @@ import {
   getTestTypeIcon,
   getTestTypeLabel,
   getTestTypePluralLabel,
+  getUnavailableTestName,
 } from "./utils";
 
 const TEST_TYPES = [
@@ -71,6 +72,7 @@ type DraftMember = {
   test_type: string;
   test_entity_id: string;
   name: string | undefined;
+  status: TestSuiteMemberStatus;
 };
 
 type SuiteDraft = {
@@ -88,6 +90,7 @@ function getInitialDraft(suite: TestSuite | undefined): SuiteDraft {
       test_type: member.test_type,
       test_entity_id: member.test_entity_id,
       name: member.name,
+      status: member.status,
     })),
   };
 }
@@ -98,6 +101,7 @@ function toDraftMember(catalogTest: SuiteCatalogTest): DraftMember {
     test_type: catalogTest.testType,
     test_entity_id: catalogTest.test.entity_id,
     name: catalogTest.test.name,
+    status: "readable",
   };
 }
 
@@ -109,16 +113,12 @@ function matchesSearch(catalogTest: SuiteCatalogTest, searchQuery: string) {
 
 export function TestSuiteEditPage() {
   const { suiteId } = useParams<{ suiteId?: string }>();
-  const id = suiteId == null ? undefined : Number(suiteId);
-  const {
-    data: suite,
-    isLoading,
-    error,
-  } = useGetTestSuiteQuery(id ?? skipToken);
+  const isNew = suiteId === undefined;
+  const { suite, isLoading, error } = useRouteTestSuite();
   const catalog = useSuiteTestCatalog();
-  usePageTitle(id == null ? t`New suite` : t`Edit suite`);
+  usePageTitle(isNew ? t`New suite` : t`Edit suite`);
 
-  const isReady = (id == null || suite != null) && !catalog.isLoading;
+  const isReady = (isNew || suite !== undefined) && !catalog.isLoading;
   const content = !isReady ? (
     <LoadingAndErrorWrapper
       loading={isLoading || catalog.isLoading}
@@ -147,18 +147,20 @@ function useSaveSuite(suite: TestSuite | undefined) {
       })),
     };
     const result =
-      suite == null
+      suite === undefined
         ? await createSuite(body)
         : await updateSuite({ id: suite.id, ...body });
     const trackSave =
-      suite == null ? trackDataTestSuiteCreated : trackDataTestSuiteUpdated;
-    if (result.data == null) {
+      suite === undefined
+        ? trackDataTestSuiteCreated
+        : trackDataTestSuiteUpdated;
+    if (result.data === undefined) {
       trackSave({ suiteId: suite?.id ?? null, result: "failure" });
       sendErrorToast(getSuiteSaveErrorMessage(result.error));
       return;
     }
     trackSave({ suiteId: result.data.id, result: "success" });
-    sendSuccessToast(suite == null ? t`Suite created` : t`Suite saved`);
+    sendSuccessToast(suite === undefined ? t`Suite created` : t`Suite saved`);
     navigate(Urls.dataStudioTestSuite(result.data.id));
   };
 
@@ -178,7 +180,7 @@ function SuiteEditor({
 
   const handleCancel = () =>
     navigate(
-      suite == null
+      suite === undefined
         ? Urls.dataStudioTestSuites()
         : Urls.dataStudioTestSuite(suite.id),
     );
@@ -188,7 +190,7 @@ function SuiteEditor({
 
   const header = (
     <EditorHeader
-      title={suite == null ? t`New suite` : t`Edit ${suite.name}`}
+      title={suite === undefined ? t`New suite` : t`Edit ${suite.name}`}
       canSave={draft.name.trim().length > 0 && !isSaving}
       onSave={() => save(draft)}
       onCancel={handleCancel}
@@ -284,6 +286,7 @@ function SortableMembers({
   const pointerSensor = useSensor(PointerSensor, {
     activationConstraint: { distance: 5 },
   });
+  const keyboardSensor = useSensor(KeyboardSensor);
 
   if (members.length === 0) {
     return (
@@ -297,7 +300,7 @@ function SortableMembers({
     <SortableList
       items={members}
       getId={(member) => member.key}
-      sensors={[pointerSensor]}
+      sensors={[pointerSensor, keyboardSensor]}
       onSortEnd={({ itemIds }) =>
         onChange(
           itemIds.flatMap((itemId) =>
@@ -339,10 +342,7 @@ function MemberRow({
       py="sm"
       wrap="nowrap"
       bg="background_page-primary"
-      style={{
-        borderBottom: "1px solid var(--mb-color-border)",
-        cursor: "grab",
-      }}
+      className={S.memberRow}
     >
       <FixedSizeIcon name="grabber" c="text-secondary" />
       <Text c="text-secondary" w={20}>
@@ -350,9 +350,9 @@ function MemberRow({
       </Text>
       <Stack gap={2} flex={1} miw={0}>
         <Text fw="bold" truncate>
-          {member.name ?? t`A test you can't see`}
+          {member.name ?? getUnavailableTestName(member.status)}
         </Text>
-        {catalogTest != null ? (
+        {catalogTest !== undefined ? (
           <SuiteTestSubject catalogTest={catalogTest} />
         ) : (
           <Text fz="sm" c="text-secondary">
@@ -458,6 +458,7 @@ function TestPickerModal({
     <Modal opened size="lg" title={t`Add tests`} onClose={onClose}>
       <Stack gap="md">
         <TextInput
+          aria-label={t`Search tests`}
           placeholder={t`Search tests…`}
           leftSection={<Icon name="search" />}
           value={searchQuery}

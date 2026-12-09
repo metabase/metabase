@@ -26,7 +26,7 @@ import { SearchableTable } from "../components/SearchableTable";
 import { MB_CLI_NAME } from "../constants";
 import { formatDataTestRunStatus } from "../utils";
 
-import { NewSuiteButton } from "./SuiteEditActions";
+import { NewSuiteButton, useCanEditSuites } from "./SuiteEditActions";
 import { isRunInProgress } from "./utils";
 
 export function TestSuiteListPage() {
@@ -65,6 +65,7 @@ export function TestSuiteListPage() {
 
 function TestSuiteTable({ suites }: { suites: TestSuite[] }) {
   const navigate = useNavigate();
+  const canEdit = useCanEditSuites();
   const columns = useMemo(() => getColumns(), []);
 
   const handleRowActivate = useCallback(
@@ -85,9 +86,15 @@ function TestSuiteTable({ suites }: { suites: TestSuite[] }) {
       emptyState={
         <ListEmptyState
           label={t`No test suites yet`}
-          description={jt`Create test suites with the ${(
-            <Code key="mb">{MB_CLI_NAME}</Code>
-          )} CLI or with git integration.`}
+          description={
+            canEdit
+              ? jt`Create a test suite with New suite, the ${(
+                  <Code key="mb">{MB_CLI_NAME}</Code>
+                )} CLI or git integration.`
+              : jt`Create test suites with the ${(
+                  <Code key="mb">{MB_CLI_NAME}</Code>
+                )} CLI or with git integration.`
+          }
         />
       }
       renderRowLink={(row, props) => (
