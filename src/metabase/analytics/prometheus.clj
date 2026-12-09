@@ -102,29 +102,13 @@
          (map sample)
          (group-by :name))))
 
-(def ^:private label-translation
-  {:maxPoolSize        {:label       "c3p0_max_pool_size"
-                        :description "C3P0 Max pool size"}
-   :minPoolSize        {:label       "c3p0_min_pool_size"
-                        :description "C3P0 Minimum pool size"}
-   :numConnections     {:label       "c3p0_num_connections"
-                        :description "C3P0 Number of connections"}
-   :numIdleConnections {:label       "c3p0_num_idle_connections"
-                        :description "C3P0 Number of idle connections"}
-   :numBusyConnections {:label       "c3p0_num_busy_connections"
-                        :description "C3P0 Number of busy connections"}
-
-   :numThreadsAwaitingCheckoutDefaultUser
-   {:label       "c3p0_num_threads_awaiting_checkout_default_user"
-    :description "C3P0 Number of threads awaiting checkout"}})
-
 (defn- stats->prometheus
   "Create an ArrayList of GaugeMetricFamily objects containing measurements from the c3p0 stats. Stats are grouped by
   the property and the database information is attached as a label to multiple measurements of `:numConnections`."
   [stats]
   (let [arr (ArrayList. (count stats))]
     (doseq [[raw-label measurements] stats]
-      (if-let [{gauge-label :label desc :description} (label-translation raw-label)]
+      (if-let [{gauge-label :label desc :description} (metrics/c3p0-gauges raw-label)]
         (let [gauge (GaugeMetricFamily.
                      ^String gauge-label
                      ^String desc
@@ -189,9 +173,9 @@
   "Declare a collect-time metric refresher. Each implementation returns a map of:
 
     `:min-interval-s` -- run no more often than once every this many seconds
-    `:f`              -- a 0-arg function that refreshes one or more *declared* Prometheus metrics by making
-                         whatever update calls it wants (e.g. [[metabase.analytics-interface.core/set-gauge!]]
-                         or [[inc!]], for any number of metrics)
+    `:f`              -- a 0-arg function that refreshes one or more metrics declared in
+                         [[metabase.analytics.prometheus.metrics]] by making whatever update calls it wants
+                         (e.g. [[metabase.analytics-interface.core/set-gauge!]] or [[inc!]], for any number of metrics)
 
   The dispatch value is any unique keyword identifying the collector. Implementations are run by
   [[product-pull-collectors]] on each scrape (throttled by min-interval-s)."

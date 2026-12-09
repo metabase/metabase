@@ -1,6 +1,6 @@
 (ns metabase.analytics.prometheus.metrics
-  "Declarations of the Prometheus metrics Metabase exports. [[metabase.analytics.prometheus]] registers them and runs
-  the registry and web server.
+  "Declarations of the Prometheus metrics Metabase exports.
+  The namespace [[metabase.analytics.prometheus]] registers them and serves the registry.
 
   Every label value, and every histogram bucket, is one more time series on each instance, so changes here get a
   cardinality review."
@@ -815,8 +815,27 @@
                      {:description "How many tasks are in a given state in the entire quartz cluster"
                       :labels [:state]})])
 
+(def c3p0-gauges
+  "The gauge family for each c3p0 pool stat, by stat key.
+  Each family has one series per pool, labelled `database`."
+  {:maxPoolSize        {:label       "c3p0_max_pool_size"
+                        :description "C3P0 Max pool size"}
+   :minPoolSize        {:label       "c3p0_min_pool_size"
+                        :description "C3P0 Minimum pool size"}
+   :numConnections     {:label       "c3p0_num_connections"
+                        :description "C3P0 Number of connections"}
+   :numIdleConnections {:label       "c3p0_num_idle_connections"
+                        :description "C3P0 Number of idle connections"}
+   :numBusyConnections {:label       "c3p0_num_busy_connections"
+                        :description "C3P0 Number of busy connections"}
+
+   :numThreadsAwaitingCheckoutDefaultUser
+   {:label       "c3p0_num_threads_awaiting_checkout_default_user"
+    :description "C3P0 Number of threads awaiting checkout"}})
+
 (defn collectors
-  "The collectors of every metric declared here, to register in a new registry."
+  "New collectors for every metric declared here.
+  The c3p0 collector builds the [[c3p0-gauges]] itself, at scrape time."
   []
   (concat (jvm-collectors)
           (jetty-collectors)
