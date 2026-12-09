@@ -17,6 +17,9 @@ import type { DatasetColumn } from "metabase-types/api";
 import { createMockColumn, createMockInsight } from "metabase-types/api/mocks";
 
 import {
+  BLUE,
+  GREEN,
+  PURPLE,
   createDateColumn,
   createMetricColumn,
   createSeries,
@@ -476,11 +479,6 @@ describe("CartesianChart legend of a stacked bar chart", () => {
     name: "avg",
     displayName: "Average of Total",
   });
-  // the colors of the first three series
-  const BLUE = "#509EE3";
-  const GREEN = "#88BF4D";
-  const PURPLE = "#A989C5";
-
   const getLegendLabels = () =>
     screen.getAllByTestId("legend-item").map((item) => item.textContent);
 
@@ -489,12 +487,12 @@ describe("CartesianChart legend of a stacked bar chart", () => {
     colors
       .map((color) => ({
         color,
-        y: getChartElementRects(chart, withFill(color))[0].y,
+        y: checkNotNull(getChartElementRects(chart, withFill(color)).at(0)).y,
       }))
       .sort((a, b) => a.y - b.y)
       .map(({ color }) => color);
 
-  it("lists the series of each metric in the sidebar order, as the stack shows them from the top (metabase#85696)", async () => {
+  it("lists the metrics in the legend and tooltip in sidebar order, the order of the stack from the top (metabase#85696)", async () => {
     const chart = await setupChart({
       rawSeries: [
         createSeries({
@@ -519,14 +517,14 @@ describe("CartesianChart legend of a stacked bar chart", () => {
 
     await hoverChartElement(chart, { type: "rect", color: BLUE, index: 0 });
     const tooltip = getTooltipContent(await findShownTooltip());
-    expect(tooltip.rows.map((row) => row.split(" | ")[1])).toEqual([
-      "Count",
-      "Sum of Total",
-      "Average of Total",
+    expect(tooltip.rows).toEqual([
+      expect.stringContaining("| Count |"),
+      expect.stringContaining("| Sum of Total |"),
+      expect.stringContaining("| Average of Total |"),
     ]);
   });
 
-  it("lists the series of each breakout value in the sidebar order, as the stack shows them from the top", async () => {
+  it("lists the breakout values in the legend in sidebar order, the order of the stack from the top", async () => {
     const [first, second, third] = CATEGORIES;
     const chart = await setupChart({
       rawSeries: [

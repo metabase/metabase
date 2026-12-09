@@ -931,10 +931,12 @@ const sortByDimension = (
  * Sorts the series models based on the order specified in the "graph.series_order" property of visualization settings.
  * It defines the breakout series order so that charts where all series are metrics without breakouts do not
  * rely on this property, and the series are sorted based on the metrics order in the original MBQL query.
- * Upright stacked charts get the series in reverse order, so that the stack shows the sidebar order from the top.
+ * When `stackable.stack_type` is set and `isRowChart` is false, returns the series in reverse order, so that a stack
+ * drawn from the bottom shows the sidebar order from the top.
  *
  * @param {SeriesModel[]} seriesModels - The array of series models to be sorted.
  * @param {ComputedVisualizationSettings} settings - The computed visualization settings.
+ * @param {boolean} isRowChart - Whether the chart is a row chart, whose stacks grow left to right and are not reversed.
  * @returns {SeriesModel[]} The sorted array of series models.
  */
 export const getSortedSeriesModels = (
