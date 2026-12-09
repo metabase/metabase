@@ -426,12 +426,12 @@ function openActionMenuFor(actionName: string) {
 }
 
 function assertQueryEditorDisabled() {
-  H.NativeEditor.get().click();
-  H.NativeEditor.get().should("not.be.focused");
   H.NativeEditor.get().should("have.attr", "contenteditable", "false");
 
-  // Type straight into the page: the editor helper waits for focus, and this
-  // editor is read only, so it never takes it.
+  // A read-only editor takes focus, so its text can be selected and copied,
+  // but typing into it changes nothing.
+  H.NativeEditor.get().click();
+  H.NativeEditor.get().should("be.focused");
   cy.realType("QWERTY");
   cy.findByText("QWERTY").should("not.exist");
 }

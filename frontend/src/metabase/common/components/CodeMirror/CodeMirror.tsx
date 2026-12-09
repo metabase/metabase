@@ -29,17 +29,21 @@ export const CodeMirror = forwardRef(function CodeMirrorInner(
     tabIndex,
     indentWithTab,
     tabMovesFocus,
+    editable,
     extensions,
     ...rest
   } = props;
 
+  // a read-only editor would take focus from the page on mount
+  const shouldAutoFocus = autoFocus && editable !== false;
   const extendedExtensions = useExtensions({
     extensions,
     onFormat,
-    autoFocus,
+    autoFocus: shouldAutoFocus,
     autoCorrect,
     tabIndex,
     tabMovesFocus,
+    editable,
   });
 
   const localRef = useRef<ReactCodeMirrorRef>(null);
@@ -52,10 +56,11 @@ export const CodeMirror = forwardRef(function CodeMirrorInner(
     <ReactCodeMirror
       ref={mergedRef}
       {...rest}
-      autoFocus={autoFocus}
+      autoFocus={shouldAutoFocus}
       indentWithTab={tabMovesFocus ? false : indentWithTab}
       className={cx(S.editor, className)}
       basicSetup={setup}
+      editable={editable}
       extensions={extendedExtensions}
     />
   );

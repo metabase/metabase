@@ -49,6 +49,7 @@ export type ExtensionOptions = {
   autoCorrect?: string;
   tabIndex?: number;
   tabMovesFocus?: boolean;
+  editable?: boolean;
   extensions?: (Extension | null)[];
 };
 
@@ -85,6 +86,7 @@ function useBaseExtensions({
   autoCorrect,
   tabIndex,
   tabMovesFocus = false,
+  editable = true,
 }: Omit<ExtensionOptions, "extensions">) {
   return useMemo(
     () => [
@@ -108,9 +110,11 @@ function useBaseExtensions({
         autoFocus,
         autoCorrect,
         tabIndex,
+        editable,
       }),
+      editable ? null : hideCursor(),
     ],
-    [onFormat, tabIndex, autoFocus, autoCorrect, tabMovesFocus],
+    [onFormat, tabIndex, autoFocus, autoCorrect, tabMovesFocus, editable],
   );
 }
 
@@ -135,6 +139,13 @@ function fonts() {
   return EditorView.theme({
     "&": shared,
     ".cm-content": shared,
+  });
+}
+
+// A read-only editor takes focus for selection only; it shows no caret.
+function hideCursor() {
+  return EditorView.theme({
+    ".cm-cursorLayer": { display: "none" },
   });
 }
 
@@ -327,10 +338,12 @@ function contentAttributes({
   autoFocus,
   autoCorrect,
   tabIndex,
+  editable,
 }: {
   autoFocus?: boolean;
   autoCorrect?: string;
   tabIndex?: number;
+  editable: boolean;
 }) {
   const attrs: Record<string, string> = {};
   if (autoFocus) {
@@ -344,6 +357,10 @@ function contentAttributes({
   }
   if (tabIndex != null) {
     attrs.tabIndex = tabIndex.toString();
+  } else if (!editable) {
+    // Without contenteditable the content element cannot take focus, and then
+    // key bindings such as Mod+A never reach the editor.
+    attrs.tabIndex = "0";
   }
   return EditorView.contentAttributes.of(attrs);
 }
