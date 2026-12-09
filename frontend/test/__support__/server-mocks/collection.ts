@@ -3,6 +3,7 @@ import fetchMock from "fetch-mock";
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
 import type { StaleCollectionItem } from "metabase-enterprise/collection-cleanup/types";
 import type {
+  BaseEntityId,
   Collection,
   CollectionId,
   CollectionItem,
@@ -591,6 +592,13 @@ export function setupUnauthorizedCollectionEndpoints(
       body: PERMISSION_ERROR,
     });
   }
+}
+
+export function setupCollectionByEntityIdEndpoint(
+  entityId: BaseEntityId,
+  collection: Collection,
+) {
+  fetchMock.get(`path:/api/collection/${entityId}`, collection);
 }
 
 export function setupCollectionByIdEndpoint({
