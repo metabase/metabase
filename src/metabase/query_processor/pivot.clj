@@ -72,16 +72,17 @@
                        e#)))))
 
 (mu/defn- keep-breakouts-at-indexes :- ::lib.schema/query
-  "Keep the breakouts at indexes, reordering them if needed. Remove all other breakouts."
+  "Keep the breakouts at `breakout-indexes-to-keep`, which must be in ascending order, and remove all other breakouts
+  along with the order-bys on them."
   [query                    :- ::lib.schema/query
    breakout-indexes-to-keep :- [:maybe ::pivot.common/breakout-combination]]
-  (let [all-breakouts (lib/breakouts query)]
+  (let [keep? (set breakout-indexes-to-keep)]
     (reduce
-     (fn [query i]
-       (lib/breakout query (nth all-breakouts i)))
-     (-> (lib/remove-all-breakouts query)
-         (assoc :qp.pivot/remapped-breakout-combination breakout-indexes-to-keep))
-     breakout-indexes-to-keep)))
+     (fn [query [i a-breakout]]
+       (cond-> query
+         (not (keep? i)) (lib/remove-clause a-breakout)))
+     (assoc query :qp.pivot/remapped-breakout-combination breakout-indexes-to-keep)
+     (map-indexed vector (lib/breakouts query)))))
 
 (mu/defn- generate-queries :- [:sequential ::lib.schema/query]
   "Generate the additional queries to perform a generic pivot table"
@@ -97,8 +98,8 @@
                                                  (log/tracef "Using breakout combinations: %s" (pr-str <>)))]
                           (-> query
                               (assoc :qp.pivot/unremapped-breakout-combination breakout-indexes)
-                              qp.nest-for-pivot/remove-non-aggregation-order-bys
-                              (keep-breakouts-at-indexes breakout-indexes)))]
+                              (keep-breakouts-at-indexes breakout-indexes)
+                              qp.nest-for-pivot/remove-order-bys-outside-group-by))]
       (conj (rest (map #(assoc-in % [:info :pivot/result-metadata] :none) all-queries))
             (->
              (assoc-in (first all-queries) [:info :pivot/original-query] query)

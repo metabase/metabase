@@ -828,6 +828,46 @@
         (is (= og-direction new-direction))
         (is (= og-agg-ref new-agg-ref))))))
 
+(deftest ^:parallel wrap-nested-field-breakouts-breakout-order-by-test
+  (testing "an order-by on a nested-field breakout sorts on the same outer column as the breakout (#60041)"
+    (let [mp      lib.tu/metadata-provider-with-nfc-path
+          q       (as-> (lib/query mp (lib.metadata/table mp (meta/id :orders))) q
+                    (lib/breakout q (lib.metadata/field mp (meta/id :orders :product-id)))
+                    (lib/aggregate q (lib/count))
+                    (lib/order-by q (m/find-first :lib/breakout? (lib/orderable-columns q)) :desc))
+          pivot-q (lib.pivot/with-pivot q
+                    {:rows               [(lib.options/uuid (first (lib/breakouts q)))]
+                     :columns            []
+                     :show-row-totals    true
+                     :show-column-totals true})
+          wrapped (nest-for-pivot/wrap-nested-field-breakouts pivot-q)
+          [[direction _opts expr]] (lib.order-by/order-bys wrapped)]
+      (is (= :desc direction))
+      (is (= (last (first (lib/breakouts wrapped)))
+             (last expr))))))
+
+(deftest ^:parallel remove-order-bys-outside-group-by-test
+  (testing "order-bys on a breakout with its bucketing and on an aggregation stay, in order; the others go (#60041)"
+    (let [mp         meta/metadata-provider
+          created-at (lib.metadata/field mp (meta/id :orders :created-at))
+          total      (lib.metadata/field mp (meta/id :orders :total))
+          q          (as-> (lib/query mp (lib.metadata/table mp (meta/id :orders))) q
+                       (lib/breakout q (lib/with-temporal-bucket created-at :year))
+                       (lib/breakout q (lib/with-binning total {:strategy :num-bins, :num-bins 10}))
+                       (lib/aggregate q (lib/count))
+                       (lib/order-by q (lib/with-temporal-bucket created-at :month) :asc)
+                       (lib/order-by q created-at :asc)
+                       (lib/order-by q (lib/with-binning total {:strategy :num-bins, :num-bins 50}) :asc)
+                       (lib/order-by q (lib/aggregation-ref q 0) :asc)
+                       (reduce #(lib/order-by %1 %2 :desc) q (filter :lib/breakout? (lib/orderable-columns q))))
+          kept       (lib.order-by/order-bys (nest-for-pivot/remove-order-bys-outside-group-by q))]
+      (is (= [[:asc :aggregation nil nil]
+              [:desc :field :year nil]
+              [:desc :field nil 10]]
+             (mapv (fn [[direction _opts [tag :as expr]]]
+                     [direction tag (:unit (lib/temporal-bucket expr)) (:num-bins (lib/binning expr))])
+                   kept))))))
+
 (deftest ^:parallel wrap-nested-field-breakouts-with-join-test
   (testing "wrap correctly handles a query that joins another table and aggregates over a joined column"
     (let [mp        lib.tu/metadata-provider-with-nfc-path
@@ -1266,6 +1306,30 @@
                 [nil 1 200]]
                (mt/rows
                 (qp.pivot/run-pivot-query query))))))))
+
+(deftest ^:parallel pivot-with-breakout-order-by-test
+  (testing "Pivot queries keep the direction of an `:order-by` on a breakout (#60041)"
+    (mt/dataset test-data
+      (doseq [[direction sort-fn] [[:desc #(sort-by identity (comp - compare) %)]
+                                   [:asc  sort]]]
+        (testing direction
+          (let [query    (mt/mbql-query products
+                           {:breakout    [!year.created_at $category]
+                            :aggregation [[:count]]
+                            :order-by    [[direction !year.created_at]]})
+                rows     (mt/rows (qp.pivot/run-pivot-query query))
+                ;; row: year, category, pivot-grouping, count. Group 0 has both breakouts; group 2 only the year.
+                years-in (fn [group]
+                           (->> rows
+                                (filter #(= group (nth % 2)))
+                                (map first)
+                                distinct))]
+            (testing "premise: more than one year"
+              (is (< 1 (count (years-in 0)))))
+            (doseq [group [0 2]]
+              (testing (str "pivot-grouping " group)
+                (is (= (sort-fn (years-in group))
+                       (years-in group)))))))))))
 
 (def ^:private order-by-aggregation-expected-results
   ;; breakout 0: rating
