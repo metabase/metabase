@@ -65,6 +65,8 @@ function createRouterWithPendingQuestionRoute(basename: string) {
 }
 
 function getLastNavigation() {
+  // jest types the calls of overloaded `navigate` by its `(delta)` overload;
+  // updateUrl only calls the `(to, options)` one.
   const calls = jest.mocked(navigate).mock.calls as unknown as Array<
     [To, NavigateOptions | undefined]
   >;
