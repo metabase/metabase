@@ -2,6 +2,7 @@
   (:require
    [clojure.string :as str]
    [honey.sql :as sql]
+   [honey.sql.pg-ops :as sql.pg-ops]
    [metabase-enterprise.search.semantic.db :as semantic-search.db]
    [metabase-enterprise.search.semantic.index :as semantic.index]
    [metabase-enterprise.search.semantic.index-metadata :as semantic.index-metadata]
@@ -152,7 +153,7 @@
 (def dynamic-schema-version
   "Code version of dynamic schema (the index_<provider>_<model>_<dims> index tables). If higher than what's found in
   db dynamic schema migration will be attempted."
-  6)
+  8)
 
 (defn- alter-index-tables!
   "Run `alter-fn` against each existing index table whose `index_version` is below `target-version`, then bump those
@@ -327,10 +328,12 @@
   Known limitation: the backfill writes the `curated`/`data_authority` columns (used for filtering) but not
   `legacy_input`, from which results are reconstructed — so migrated rows surface the new is_curated/
   data_layer/data_authority LLM annotations only after their next reindex; the curated *filter* is correct
-  immediately. Changing the rule needs a new migration to recompute this."
+  immediately. Changing the rule needs a new migration to recompute this. The `is_remote_synced` signal counts as
+  false here, since [[add-is-remote-synced-column!]] adds that column and marks the rows of remote-synced collections
+  curated."
   [tx index-metadata]
   (let [curated-expr (collections.curation/curated-honeysql
-                      (fn [signal] (if (= signal :is_published) [:inline false] signal)))
+                      (fn [signal] (if (#{:is_published :is_remote_synced} signal) [:inline false] signal)))
         ;; resolved lazily so the appdb sweeps only run once a non-empty index table is found
         tables       (delay (candidate-table-ids))
         dashboards   (delay (official-collection-dashboard-ids))]
@@ -397,6 +400,51 @@
                                   (qualified temp-name)
                                   (semantic.util/quote-ident final-name))])))))
 
+(def ^:private legacy-input-object
+  "`legacy_input` as a JSON object: some older rows hold it double-encoded, as a JSON string, which `jsonb_set` and
+  key deletion fail on."
+  [:case [:= [:jsonb_typeof :legacy_input] ^:allow-raw-sql [:inline "string"]]
+   [:cast [sql.pg-ops/hash>> :legacy_input ^:allow-raw-sql [:inline "{}"]] :jsonb]
+   :else :legacy_input])
+
+(defn- remote-synced-collection-ids
+  "The ids of the remote-synced Collections.
+  Throws outside tests if the appdb lookup fails."
+  []
+  (try
+    (vec (semantic-search.db/remote-synced-collection-ids))
+    (catch Exception e
+      (when-not config/is-test?
+        (throw e))
+      (log/warnf "Skipping semantic remote-synced backfill — appdb unavailable (test): %s" (ex-message e))
+      nil)))
+
+(defn- add-is-remote-synced-column!
+  "Migration 8: add the `is_remote_synced` column to index tables, and set it and `curated` to true on the card, model,
+  metric and dashboard rows of remote-synced collections.
+  Both the `curated` column (used for filtering) and `legacy_input` (from which results are reconstructed) change.
+  An empty (freshly migrated, not-yet-populated) index table gets the column but no backfill, since ingestion
+  populates it."
+  [tx index-metadata]
+  (let [;; resolved lazily so the appdb lookup only runs once a non-empty index table is found
+        collection-ids (delay (remote-synced-collection-ids))]
+    (alter-index-tables!
+     tx index-metadata 8
+     (fn [execute! table-name]
+       (let [kw-tbl (keyword table-name)]
+         (execute! {:alter-table [kw-tbl] :add-column [[:is_remote_synced :boolean :if-not-exists]]})
+         (when-not (index-empty? execute! kw-tbl)
+           (doseq [chunk (partition-all 5000 @collection-ids)]
+             (execute! {:update kw-tbl
+                        :set    {:is_remote_synced true
+                                 :curated          true
+                                 :legacy_input     [:jsonb_set legacy-input-object
+                                                    ^:allow-raw-sql [:inline "{curated}"]
+                                                    [:cast ^:allow-raw-sql [:inline "true"] :jsonb]]}
+                        :where  [:and
+                                 [:in :model ["card" "dataset" "metric" "dashboard"]]
+                                 [:in :collection_id (vec chunk)]]}))))))))
+
 (defn migrate-dynamic-schema!
   "Migrate runtime-managed schema, i.e. the schema of the `index_...` index tables. Migration author is responsible for
   removing leftovers if necessary."
@@ -407,8 +455,10 @@
   ;; migration 4: add root_collection_type column to index tables
   ;; migration 5: add data_authority and precomputed curated columns to index tables
   ;; migration 6: replace the B-tree index on content with a hash index
+  ;; migration 8: add the is_remote_synced column to index tables (migration 7 exists only in later versions)
   (add-personal-owner-id-column! tx index-metadata)
   (add-collection-type-and-data-layer-columns! tx index-metadata)
   (add-root-collection-type-column! tx index-metadata)
   (add-data-authority-and-curated-columns! tx index-metadata)
-  (replace-content-btree-with-hash-index! tx index-metadata))
+  (replace-content-btree-with-hash-index! tx index-metadata)
+  (add-is-remote-synced-column! tx index-metadata))
