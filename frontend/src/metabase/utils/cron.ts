@@ -4,257 +4,306 @@ import { t } from "ttag";
 import MetabaseSettings from "metabase/utils/settings";
 import { has24HourModeSetting } from "metabase/utils/time-dayjs";
 
-interface CronField {
+// Ported from cron-expression-validator 1.0.20 by Anusha Ihalapathirana, ISC License.
+
+interface FieldResult {
+  isValid: boolean;
+  errors: string[];
+}
+
+interface NamedField {
   min: number;
   max: number;
   names: readonly string[];
   getRangeError: () => string;
-  getSyntaxError: () => string;
+  getNameError: () => string;
+  getStepError: (step: string) => string;
 }
 
+const MAX_SECOND_OR_MINUTE = 59;
+const MAX_HOUR = 23;
+const MIN_DAY_OF_MONTH = 1;
+const MAX_DAY_OF_MONTH = 31;
 const MAX_LAST_DAY_OFFSET = 30;
 const MAX_NTH_DAY_OF_WEEK = 5;
+const MIN_YEAR = 1970;
+const MAX_YEAR = 2099;
+const MAX_YEAR_STEP = 129;
 
+const getInvalidExpressionError = () => t`Invalid cron expression`;
 const getTimeError = () =>
   t`Minute and second values must be between 0 and 59 and hour values must be between 0 and 23`;
 const getDayOfMonthError = () =>
   t`Day of month values must be between 1 and 31`;
 const getNoSpecificValueError = () =>
   t`You must use ? in the day-of-week or day-of-month field`;
-const getInvalidExpressionError = () => t`Invalid cron expression`;
 
-const MINUTES: CronField = {
-  min: 0,
-  max: 59,
-  names: [],
-  getRangeError: getTimeError,
-  getSyntaxError: getTimeError,
-};
-
-const HOURS: CronField = {
-  min: 0,
-  max: 23,
-  names: [],
-  getRangeError: getTimeError,
-  getSyntaxError: getTimeError,
-};
-
-const DAYS_OF_MONTH: CronField = {
-  min: 1,
-  max: 31,
-  names: [],
-  getRangeError: getDayOfMonthError,
-  getSyntaxError: getDayOfMonthError,
-};
-
-const MONTHS: CronField = {
+const MONTH: NamedField = {
   min: 1,
   max: 12,
   names: [
-    "JAN",
-    "FEB",
-    "MAR",
-    "APR",
-    "MAY",
-    "JUN",
-    "JUL",
-    "AUG",
-    "SEP",
-    "OCT",
-    "NOV",
-    "DEC",
+    "jan",
+    "feb",
+    "mar",
+    "apr",
+    "may",
+    "jun",
+    "jul",
+    "aug",
+    "sep",
+    "oct",
+    "nov",
+    "dec",
   ],
   getRangeError: () => t`Month values must be between 1 and 12`,
-  getSyntaxError: () =>
+  getNameError: () =>
     t`Month values must be JAN, FEB, MAR, APR, MAY, JUN, JUL, AUG, SEP, OCT, NOV, DEC or between 1 and 12`,
+  getStepError: (step) =>
+    t`(Month) - Expression ${step} is not a valid increment value. Accepted values are 0-12`,
 };
 
-const DAYS_OF_WEEK: CronField = {
+const DAY_OF_WEEK: NamedField = {
   min: 1,
   max: 7,
-  names: ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"],
+  names: ["sun", "mon", "tue", "wed", "thu", "fri", "sat"],
   getRangeError: () => t`Day-of-week values must be between 1 and 7`,
-  getSyntaxError: () =>
+  getNameError: () =>
     t`Day-of-week values must be SUN, MON, TUE, WED, THU, FRI, SAT OR between 1 and 7, - * ? / L #`,
+  getStepError: (step) =>
+    t`Expression ${step} is not a valid increment value. Accepted values are 0-7`,
 };
 
-function isNumber(value: string) {
-  return /^\d+$/.test(value);
+function toResult(
+  isValid: boolean,
+  errors: (string | false)[] = [],
+): FieldResult {
+  return {
+    isValid,
+    errors: errors.filter((error) => error !== false),
+  };
 }
 
-function validateNumber(value: string, field: CronField) {
-  if (!isNumber(value)) {
-    return field.getSyntaxError();
-  }
-  const number = Number(value);
-  if (number < field.min || number > field.max) {
-    return field.getRangeError();
-  }
+function isNumeric(value: string) {
+  return !Number.isNaN(parseInt(value));
 }
 
-function validateRangeItem(item: string, field: CronField) {
-  if (item === "?") {
-    return getNoSpecificValueError();
-  }
-
-  const [range, step, ...extraSteps] = item.split("/");
-  if (extraSteps.length > 0) {
-    return field.getSyntaxError();
-  }
-  if (step !== undefined) {
-    if (!isNumber(step)) {
-      return field.getSyntaxError();
-    }
-    if (Number(step) === 0) {
-      return getInvalidExpressionError();
-    }
-    if (Number(step) > field.max) {
-      return field.getRangeError();
-    }
-  }
-
-  // Quartz reads an empty start, as in "/5", as "*".
-  if (range === "*" || range === "") {
-    return;
-  }
-
-  const [start, end, ...extraEnds] = range.split("-");
-  if (extraEnds.length > 0) {
-    return field.getSyntaxError();
-  }
-
-  const isNameRange =
-    field.names.includes(start) &&
-    (end === undefined || field.names.includes(end));
-  if (isNameRange) {
-    // Quartz ignores a step after a name, as in "MON-FRI/2", so a name with a step is an error.
-    return step === undefined ? undefined : field.getSyntaxError();
-  }
-
-  return (
-    validateNumber(start, field) ??
-    (end === undefined ? undefined : validateNumber(end, field))
+function isInRange(values: string[], min: number, max: number) {
+  return values.every(
+    (value) => parseInt(value) >= min && parseInt(value) <= max,
   );
 }
 
-function validateDayOfMonthItem(item: string) {
-  if (item === "L" || item === "LW") {
-    return;
-  }
-
-  const lastDayOffset = /^L-(\d+)W?$/.exec(item)?.[1];
-  if (lastDayOffset !== undefined) {
-    return Number(lastDayOffset) <= MAX_LAST_DAY_OFFSET
-      ? undefined
-      : t`Offset from last day must be less or equal 30`;
-  }
-
-  const nearestWeekday = /^(\d+)W$/.exec(item)?.[1];
-  if (nearestWeekday !== undefined) {
-    return validateNumber(nearestWeekday, DAYS_OF_MONTH);
-  }
-
-  return validateRangeItem(item, DAYS_OF_MONTH);
+function isName(values: string[], names: readonly string[]) {
+  return values.every((value) => names.includes(value.toLowerCase()));
 }
 
-function validateDayOfWeek(day: string) {
-  return DAYS_OF_WEEK.names.includes(day)
-    ? undefined
-    : validateNumber(day, DAYS_OF_WEEK);
+function isTimeInRange(values: string[], max: number) {
+  return values.every((value) => Number(value) >= 0 && Number(value) <= max);
 }
 
-function validateDayOfWeekItem(item: string) {
-  if (item === "L") {
-    return;
+function validateTime(value: string, max: number) {
+  if (value === "*") {
+    return toResult(true);
   }
-
-  const lastDayOfWeek = /^(.+)L$/.exec(item)?.[1];
-  if (lastDayOfWeek !== undefined) {
-    return validateDayOfWeek(lastDayOfWeek);
-  }
-
-  const nthDayOfWeek = /^(.+)#(.*)$/.exec(item);
-  if (nthDayOfWeek !== null) {
-    const [, day, nth] = nthDayOfWeek;
-    const isValidNth =
-      isNumber(nth) && Number(nth) >= 1 && Number(nth) <= MAX_NTH_DAY_OF_WEEK;
-    return (
-      validateDayOfWeek(day) ??
-      (isValidNth
-        ? undefined
-        : t`A numeric value between 1 and 5 must follow the # option`)
+  if (value.includes("/")) {
+    const parts = value.split("/");
+    const [start, step] = parts;
+    return toResult(
+      isTimeInRange(parts, max) ||
+        (start === "*" && isTimeInRange([step], max)),
     );
   }
-
-  return validateRangeItem(item, DAYS_OF_WEEK);
+  if (value.includes("-") || value.includes(",")) {
+    const isValid = isTimeInRange(value.split(/[-,]/), max);
+    return toResult(isValid, [!isValid && getTimeError()]);
+  }
+  const isValid = isInRange([value], 0, max);
+  return toResult(isValid, [!isValid && getTimeError()]);
 }
 
-function validateField(
-  value: string,
-  field: CronField,
-  validateItem: (item: string) => string | undefined,
-) {
-  const items = value.split(",").filter((item) => item !== "");
-  if (items.length === 0) {
-    return field.getSyntaxError();
+function validateDayOfMonth(dayOfMonth: string, dayOfWeek: string) {
+  if (
+    (dayOfMonth === "*" && dayOfWeek !== "*") ||
+    (dayOfMonth === "?" && dayOfWeek !== "?")
+  ) {
+    return toResult(true);
   }
-  return items.map(validateItem).find((error) => error !== undefined);
+  if (dayOfWeek === "?") {
+    if (dayOfMonth.includes("/")) {
+      const [start, step] = dayOfMonth.split("/");
+      const isValidStart =
+        start === "*" || isInRange([start], MIN_DAY_OF_MONTH, MAX_DAY_OF_MONTH);
+      const isValidStep = isInRange([step], 0, MAX_DAY_OF_MONTH);
+      return toResult(isValidStart && isValidStep, [
+        getDayOfMonthError(),
+        !isValidStep &&
+          t`(Day of month) - Expression ${step} is not a valid increment value. Accepted values are 0-31`,
+      ]);
+    }
+    if (dayOfMonth.includes("-")) {
+      const parts = dayOfMonth.split("-");
+      const [start, offset] = parts;
+      const isLastDayOffset =
+        start === "L" && isInRange([offset], 1, MAX_LAST_DAY_OFFSET);
+      const isValidRange = isInRange(parts, MIN_DAY_OF_MONTH, MAX_DAY_OF_MONTH);
+      return toResult(isValidRange || isLastDayOffset, [
+        !isLastDayOffset && t`Offset from last day must be less or equal 30`,
+        !isValidRange && start !== "L" && getDayOfMonthError(),
+      ]);
+    }
+    if (dayOfMonth.includes(",")) {
+      const isValid = isInRange(
+        dayOfMonth.split(","),
+        MIN_DAY_OF_MONTH,
+        MAX_DAY_OF_MONTH,
+      );
+      return toResult(isValid, [!isValid && getDayOfMonthError()]);
+    }
+    const lowerCaseDayOfMonth = dayOfMonth.toLowerCase();
+    if (lowerCaseDayOfMonth === "l" || lowerCaseDayOfMonth === "lw") {
+      return toResult(true);
+    }
+    if (dayOfMonth !== "?" && !lowerCaseDayOfMonth.includes("l")) {
+      return toResult(
+        isInRange([dayOfMonth], MIN_DAY_OF_MONTH, MAX_DAY_OF_MONTH),
+      );
+    }
+  }
+  const isSameWildcard =
+    dayOfMonth === dayOfWeek && (dayOfMonth === "*" || dayOfMonth === "?");
+  return toResult(false, [
+    isSameWildcard ? getNoSpecificValueError() : getDayOfMonthError(),
+  ]);
 }
 
-function validateDayOfMonthField(value: string) {
-  if (value === "?") {
-    return;
+function validateNamedField(value: string, field: NamedField) {
+  if (value.includes("/")) {
+    const [start, step] = value.split("/");
+    const isValidStart = isInRange([start], field.min, field.max);
+    const isValidStep = isInRange([step], 0, field.max);
+    return toResult(isValidStart && isValidStep, [
+      !isValidStart && field.getRangeError(),
+      !isValidStep && field.getStepError(step),
+    ]);
   }
-  // Quartz rejects L in a list of days, keeps only the lowest day of a list with W,
-  // and ignores the days in a list with ?.
-  if (value.includes(",") && /[?LW]/.test(value)) {
-    return getInvalidExpressionError();
+  if (value.includes("-")) {
+    const parts = value.split("-");
+    const [start, end] = parts;
+    const isNumericRange = isNumeric(start) && isNumeric(end);
+    const isNameRange = !isNumeric(start) && !isNumeric(end);
+    const isValidNumbers = isInRange(parts, field.min, field.max);
+    const isValidNames = isName(parts, field.names);
+    return toResult(isNumericRange ? isValidNumbers : isValidNames, [
+      isNumericRange && !isValidNumbers && field.getRangeError(),
+      isNameRange && !isValidNames && field.getNameError(),
+    ]);
   }
-  return validateField(value, DAYS_OF_MONTH, validateDayOfMonthItem);
+  const parts = value.split(",");
+  const isNumericList = isNumeric(parts[0]);
+  const isValid = isNumericList
+    ? isInRange(parts, field.min, field.max)
+    : isName(parts, field.names);
+  const error = isNumericList ? field.getRangeError() : field.getNameError();
+  return toResult(isValid, [!isValid && error]);
 }
 
-function validateDayOfWeekField(value: string) {
-  if (value === "?") {
-    return;
+function validateMonth(month: string) {
+  if (month === "*") {
+    return toResult(true);
   }
-  // Quartz rejects L in a list of days, keeps only the lowest day of a list with #,
-  // and ignores the days in a list with ?.
-  if (value.includes(",") && /[?L#]/.test(value)) {
-    return getInvalidExpressionError();
-  }
-  return validateField(value, DAYS_OF_WEEK, validateDayOfWeekItem);
+  return validateNamedField(month, MONTH);
 }
 
-// Validates minutes, hours, day of month, month and day of week against Quartz's cron syntax.
+function validateDayOfWeek(dayOfWeek: string, dayOfMonth: string) {
+  if (
+    (dayOfWeek === "*" && dayOfMonth !== "*") ||
+    (dayOfWeek === "?" && dayOfMonth !== "?") ||
+    dayOfWeek.toLowerCase() === "l"
+  ) {
+    return toResult(true);
+  }
+  if (dayOfWeek === "*") {
+    return toResult(false);
+  }
+  if (dayOfMonth !== "?") {
+    return toResult(false, [
+      t`Day-of-Week values must be SUN, MON, TUE, WED, THU, FRI, SAT OR between 1 and 7, - * ? / L # or * or /`,
+    ]);
+  }
+  const isNthDayOfWeek = dayOfWeek.includes("#") && !/[/,-]/.test(dayOfWeek);
+  if (isNthDayOfWeek) {
+    const [day, nth] = dayOfWeek.split("#");
+    const isValidDay = isInRange([day], DAY_OF_WEEK.min, DAY_OF_WEEK.max);
+    const isValidNth = isInRange([nth], 1, MAX_NTH_DAY_OF_WEEK);
+    return toResult(isValidDay && isValidNth, [
+      !isValidDay &&
+        t`Unsupported day of week value. Possible values are 1-7 or SUN-SAT , - * ? / L #`,
+      !isValidNth &&
+        t`A numeric value between 1 and 5 must follow the # option`,
+    ]);
+  }
+  return validateNamedField(dayOfWeek, DAY_OF_WEEK);
+}
+
+function isYear(values: string[]) {
+  return isInRange(values, MIN_YEAR, MAX_YEAR);
+}
+
+function validateYear(year: string) {
+  if (year === "*") {
+    return toResult(true);
+  }
+  if (year.includes("/")) {
+    const [start, step] = year.split("/");
+    const isValidStart = isYear([start]);
+    const isValidStep = isInRange([step], 0, MAX_YEAR_STEP);
+    return toResult(isValidStart && isValidStep, [
+      !isValidStart &&
+        t`(Year) - Unsupported value ${start} for field. Possible values are 1970-2099 , - * /`,
+      !isValidStep &&
+        t`(Year) - Expression ${step} is not a valid increment value. Accepted values are 0-129`,
+    ]);
+  }
+  if (year.includes("-")) {
+    const parts = year.split("-");
+    const [start, end] = parts;
+    const isValidRange = parseInt(start) <= parseInt(end);
+    return toResult(isYear(parts) && isValidRange, [
+      !isValidRange && t`Start year must be less than stop year`,
+    ]);
+  }
+  const isValid = isYear(year.split(","));
+  return toResult(isValid, [
+    !isValid &&
+      t`Unsupported year value. Possible values are 1970-2099 , - * /`,
+  ]);
+}
+
+// Validates a cron expression that starts with seconds and may end with a year.
 export function validateCronExpression(
   cronExpression: string,
 ): string | undefined {
-  const fields = cronExpression.toUpperCase().split(" ");
-  if (fields.length === 6 || fields.length === 7) {
-    return t`Seconds and year properties are not allowed`;
-  }
-  if (fields.length !== 5) {
+  const fields = cronExpression.split(" ");
+  if (fields.length !== 6 && fields.length !== 7) {
     return getInvalidExpressionError();
   }
 
-  const [minutes, hours, daysOfMonth, months, daysOfWeek] = fields;
-  const fieldError =
-    validateField(minutes, MINUTES, (item) =>
-      validateRangeItem(item, MINUTES),
-    ) ??
-    validateField(hours, HOURS, (item) => validateRangeItem(item, HOURS)) ??
-    validateDayOfMonthField(daysOfMonth) ??
-    validateField(months, MONTHS, (item) => validateRangeItem(item, MONTHS)) ??
-    validateDayOfWeekField(daysOfWeek);
-  if (fieldError !== undefined) {
-    return fieldError;
+  const [seconds, minutes, hours, dayOfMonth, month, dayOfWeek, year = ""] =
+    fields.map((field) => field.trim());
+  const results = [
+    validateTime(seconds, MAX_SECOND_OR_MINUTE),
+    validateTime(minutes, MAX_SECOND_OR_MINUTE),
+    validateTime(hours, MAX_HOUR),
+    validateDayOfMonth(dayOfMonth, dayOfWeek),
+    validateMonth(month),
+    validateDayOfWeek(dayOfWeek, dayOfMonth),
+    ...(year !== "" ? [validateYear(year)] : []),
+  ];
+  if (results.every((result) => result.isValid)) {
+    return;
   }
-
-  const hasDaysOfMonth = daysOfMonth !== "?";
-  const hasDaysOfWeek = daysOfWeek !== "?";
-  if (hasDaysOfMonth === hasDaysOfWeek) {
-    return getNoSpecificValueError();
-  }
+  const errors = results.flatMap((result) => result.errors);
+  return errors.at(-1) ?? getInvalidExpressionError();
 }
 
 export function explainCronExpression(cronExpression: string) {
