@@ -5,12 +5,12 @@
   Table are replaced as a set: a Field that no link of its Table names has no FK target. A Table that a merge of
   tables did not write is left alone."
   (:require
-   [medley.core :as m]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.sync.db :as sync.db]
    [metabase.sync.metadata-sync.blocks :as blocks]
    [metabase.sync.metadata-sync.merge :as merge]
    [metabase.sync.metadata-sync.pages :as pages]
+   [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -41,7 +41,7 @@
   (filter #(= "fk" (:kind %)) (:links entry)))
 
 (defn- retired-targets
-  "The keys of the Tables that the FK links of the `applied` entries point at and that the receiver has, retired."
+  "The keys of the receiver's retired Tables that the FK links of the `applied` entries point at."
   [database-id merged applied]
   (let [missing (into #{} (comp (mapcat (comp fk-links first)) (map target-key) (remove merged)) applied)]
     (into #{} (keys (merge/tables-by-key database-id missing)))))
@@ -129,7 +129,7 @@
                                                                                                   target-ids))))
           index       (merge/field-index fields)
           by-table    (group-by :table_id fields)
-          settings    (m/index-by :field_id (pages/in-batches sync.db/field-user-settings-of-fields
+          settings    (u/index-by :field_id (pages/in-batches sync.db/field-user-settings-of-fields
                                                               (into [] (comp (mapcat by-table) (map :id))
                                                                     applied-ids)))
           published   (merge/published-table-ids applied-ids)
@@ -141,10 +141,14 @@
       (when (seq updates)
         (field/update-fields! updates))
       (write-settings! (keep :settings plans))
-      (let [retired (retired-targets database-id merged applied)]
-        (merge/store-hashes! :links_hash (for [[entry {table-id :id}] applied
-                                               :let [waits? (some (comp retired target-key) (fk-links entry))]]
-                                           [table-id (when-not waits? (:hash entry))])))
-      {:link_tables_updated (count (filter (comp :hash first) applied))
-       :link_tables_cleared (count (remove (comp :hash first) applied))
-       :fks_changed         (count updates)})))
+      (let [retired (retired-targets database-id merged applied)
+            stored  (for [[entry table] applied
+                          :let [waits? (some (comp retired target-key) (fk-links entry))]]
+                      [entry table (when-not waits? (:hash entry))])]
+        (merge/store-hashes! :links_hash (for [[_entry {table-id :id} links-hash] stored] [table-id links-hash]))
+        ;; an entry held back for a retired target and applied again stores what was stored, so it is no progress
+        {:link_tables_updated (count (filter (fn [[entry table links-hash]]
+                                               (and (:hash entry) (not= links-hash (:links_hash table))))
+                                             stored))
+         :link_tables_cleared (count (remove (comp :hash first) applied))
+         :fks_changed         (count updates)}))))

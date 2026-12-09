@@ -5,13 +5,13 @@
   (:require
    [clojure.string :as str]
    [java-time.api :as t]
-   [medley.core :as m]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.sync.db :as sync.db]
    [metabase.sync.metadata-sync.blocks :as blocks]
    [metabase.sync.metadata-sync.pages :as pages]
    [metabase.sync.metadata-sync.stats :as stats]
    [metabase.sync.metadata-sync.tables :as tables]
+   [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -37,7 +37,7 @@
   ;; subquery once per Table, seconds for 1,000 Tables
   (for [batch (partition-all pages/query-batch-size table-ids)
         :let  [by-table (apply merge-with merge (for [query queries]
-                                                  (m/index-by :table_id (query (vec batch)))))]
+                                                  (u/index-by :table_id (query (vec batch)))))]
         row   (vals by-table)]
     row))
 
@@ -119,7 +119,7 @@
 (defn- stored-rows
   "The stored hash rows of the Tables with `table-ids`, by Table id."
   [table-ids]
-  (m/index-by :table_id (pages/in-batches sync.db/hash-cache-rows table-ids)))
+  (u/index-by :table_id (pages/in-batches sync.db/hash-cache-rows table-ids)))
 
 (defn- good-hashes
   "The hashes of the stored `rows` that are still good: computed from the token in `tokens`, by Table id, and younger
@@ -127,9 +127,9 @@
   [rows tokens]
   (let [now (t/offset-date-time)]
     (into {}
-          (keep (fn [{table-id :table_id token :tables_token computed-at :computed_at
+          (keep (fn [{table-id :table_id stored-token :tables_token computed-at :computed_at
                       entry-hash :tables_hash field-count :field_count}]
-                  (when (and (= token (tokens table-id))
+                  (when (and (= stored-token (tokens table-id))
                              (t/after? (t/offset-date-time computed-at) (t/minus now (max-age-of table-id))))
                     [table-id {:hash entry-hash :field-count field-count}])))
           (vals rows))))
@@ -190,8 +190,8 @@
         tokens    (stats-tokens table-ids)
         rows      (stored-rows table-ids)
         good?     (fn [{table-id :id}]
-                    (let [{token :stats_token} (rows table-id)]
-                      (and token (= token (tokens table-id)))))
+                    (let [{stored-token :stats_token} (rows table-id)]
+                      (and stored-token (= stored-token (tokens table-id)))))
         stored    (into {}
                         (keep (fn [{table-id :id :as table}]
                                 (let [{stats-hash :stats_hash stats-size :stats_size} (rows table-id)]

@@ -137,6 +137,11 @@
     (is (true? (t2/select-one-fn :active :model/Table :db_id db-id :name "people")))
     (testing "the stored links hash does not claim a link that the merge skipped"
       (is (not= (links/links-hash [(fk "person_id")]) (links-hash db-id "orders"))))
+    (testing "the same links merged again while the target is retired change nothing, so they count as no update"
+      (t2/update! :model/Table :db_id db-id :name "people" {:active false})
+      (is (= {:link_tables_updated 0 :link_tables_cleared 0 :fks_changed 0}
+             (merge-links! db-id [(fk "person_id")])))
+      (t2/update! :model/Table :db_id db-id :name "people" {:active true}))
     (testing "the same links merged again set the FK target"
       (merge-links! db-id [(fk "person_id")])
       (is (= "people" (get (targets db-id) "person_id"))))))

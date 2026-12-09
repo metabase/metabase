@@ -78,22 +78,42 @@
         (sort-by first blocks/key-compare)
         vec)))
 
+(defn- moved?
+  "Whether the stored token in `token-column` of the merged `table` is not the current one in `current`, by Table id."
+  [current token-column {table-id :id :as table}]
+  (let [stored-token (get table token-column)]
+    (not (and stored-token (= stored-token (current table-id))))))
+
 (defn- forget-changed!
-  "`tables`, rows of [[sync.db/active-merged-tables]], each without its hashes when its rows changed since the last
-  merge into them, by anything but a merge: an admin's edit, for example. The stored hashes of those Tables are
-  deleted, so the sender sends them again, and the merges make them equal to the sender's."
+  "`tables`, rows of [[sync.db/active-merged-tables]], each without the hashes of what changed since the last merge
+  into it by a write that was not a merge's: an admin's edit, or the receiver's own sync, for example. When the app DB
+  rows of the Table, its Fields or their settings changed, it loses every hash; when only its row count or field
+  values changed, its stats hash. Those stored hashes are deleted too, so the sender sends the Table again, and the
+  merges make it equal to the sender's."
   [tables]
-  (let [hashed  (filterv (some-fn :tables_hash :links_hash :stats_hash) tables)
-        tokens  (hashes/change-tokens (mapv :id hashed))
-        changed (into #{}
-                      (comp (remove (fn [{:keys [id] token :tables_token}] (and token (= token (tokens id)))))
-                            (map :id))
-                      hashed)]
-    (doseq [batch (partition-all pages/query-batch-size changed)]
+  (let [hashed        (filterv (some-fn :tables_hash :links_hash :stats_hash) tables)
+        table-ids     (mapv :id hashed)
+        tables-moved? (partial moved? (hashes/change-tokens table-ids) :tables_token)
+        stats-moved?  (partial moved? (hashes/stats-tokens table-ids) :stats_token)
+        changed       (into #{} (comp (filter tables-moved?) (map :id)) hashed)
+        stats-changed (into []
+                            (comp (remove (comp changed :id)) (filter :stats_hash) (filter stats-moved?))
+                            hashed)
+        stats-ids     (into #{} (map :id) stats-changed)
+        forgotten     (into changed stats-ids)]
+    (doseq [batch (partition-all pages/query-batch-size forgotten)]
       (sync.db/delete-merged-hash-rows! (vec batch)))
-    (for [table tables]
-      (cond-> table
-        (changed (:id table)) (assoc :tables_hash nil :links_hash nil :stats_hash nil)))))
+    (doseq [batch (partition-all pages/query-batch-size stats-changed)]
+      (sync.db/insert-merged-hash-rows!
+       (mapv (fn [table]
+               (-> (select-keys table [:tables_hash :links_hash :tables_token :stats_token])
+                   (assoc :table_id (:id table) :stats_hash nil)))
+             batch)))
+    (for [{table-id :id :as table} tables]
+      (cond
+        (changed table-id)   (assoc table :tables_hash nil :links_hash nil :stats_hash nil)
+        (stats-ids table-id) (assoc table :stats_hash nil)
+        :else                table))))
 
 (defn- known!
   "What the receiver has of the Database `database`: the blocks of each kind of its active Tables, from their stored
@@ -110,8 +130,8 @@
 (mu/defn request :- ::wire/request
   "The request to send to the other Metabase for the metadata of the Database with `database-id`. It names the Database
   by name and engine, and by its id here, which the answer repeats, with its schema filters, and what the receiver has
-  of it. It deletes the stored hashes of each Table that something other than a merge wrote since the last merge into
-  it."
+  of it. First it deletes the stored hashes of what a write that was not a merge's changed since the last merge (see
+  [[forget-changed!]])."
   [database-id :- ::lib.schema.id/database]
   (let [database (receiving-database database-id)]
     (u/remove-nils
@@ -253,11 +273,11 @@
   one without the envelope of an answer, and one that is for another Database. It leaves out what only a newer sender
   sends, what it does not take, and what it cannot read, and counts it:
 
-  - a key, batch type or link kind that it does not know: not counted. A null is a key left out.
+  - a key that it does not know: not counted. A null is a key left out.
   - a value that it does not take, such as one longer than its column: `values_dropped`.
   - a Table, with its Fields, that it takes no row for or cannot read: `tables_skipped`.
-  - a Field that it takes no row for, with its nested Fields, and a batch, link or stats entry that it cannot read:
-    `left_out`.
+  - a Field that it takes no row for, with its nested Fields; a batch of a type that it does not know or cannot read;
+    a link of a kind that it does not know or cannot read; and a stats entry that it cannot read: `left_out`.
 
   A base type it does not know is the unknown type, as sync gives one. An answer is applied in one transaction, so one
   that fails while it is written writes nothing (`metadata-sync-apply-failed`), and can be sent again. Each Table a

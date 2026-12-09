@@ -63,9 +63,10 @@
     schema-filter :schema_filters :keys [engine known]} :- ::wire/request]
   (check-format-versions format-versions)
   (when-not receiver-id
-    (throw (ex-info (tru "A request of format version {0} names its receiver''s Database by `receiver_database_id`."
-                         (str wire/format-version))
-                    {:status-code 400})))
+    (throw (ex-info
+            (tru "This request names no Database of its receiver: format version {0} needs `receiver_database_id`."
+                 (str wire/format-version))
+            {:status-code 400})))
   (let [{database-id :id :as database} (served-database database-name engine)
         {:keys [batches more]}         (changes/changes database-id
                                                         {:schema-filter schema-filter

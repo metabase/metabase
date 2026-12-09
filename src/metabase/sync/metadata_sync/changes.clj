@@ -5,7 +5,6 @@
   soft limit, and says whether there is more. Each request is a new comparison: the sender keeps no state about its
   receivers. It stores only the hashes of its own Tables (see [[metabase.sync.metadata-sync.hashes]])."
   (:require
-   [medley.core :as m]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.sync.metadata-sync.blocks :as blocks]
    [metabase.sync.metadata-sync.hashes :as hashes]
@@ -13,6 +12,7 @@
    [metabase.sync.metadata-sync.pages :as pages]
    [metabase.sync.metadata-sync.stats :as stats]
    [metabase.sync.metadata-sync.tables :as tables]
+   [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]))
 
@@ -50,7 +50,7 @@
   [selected entries known]
   (let [hash-of                              (into {} (map (juxt first second)) entries)
         {sent :tables :keys [covered more]}  (blocks/changes entries {:blocks (:tables known)})
-        sent-tables                          (into [] (keep (m/index-by pages/table-key selected)) sent)
+        sent-tables                          (into [] (keep (u/index-by pages/table-key selected)) sent)
         built                                (zipmap (map pages/table-key sent-tables) (tables/entries sent-tables))]
     {:batches (batch "tables" covered (mapv (fn [k] (assoc (built k) :hash (hash-of k))) sent))
      :more    more}))
@@ -60,8 +60,8 @@
   the soft limit.
 
   A receiver counts each Table as one in its links blocks, so, as for stats, the first differing range of an answer
-  sends at least one Table more than [[blocks/max-block-tables]] before it stops at the limit, and each answer makes
-  progress."
+  sends at least one Table more than [[blocks/max-block-tables]], or all of its Tables when it has fewer, before it
+  stops at the limit, and each answer makes progress."
   [selected known]
   (let [table-links                         (links/table-links selected selected)
         links-by-key                        (into {}
@@ -99,8 +99,9 @@
   [[stats-bytes-per-field]].
 
   A receiver counts each Table as one in its stats blocks, so a block holds up to [[blocks/max-block-tables]] Tables
-  whatever their size. The first differing range of an answer therefore sends at least one Table more than that
-  before it stops at the limit: it then always gets past the receiver's block, and each answer makes progress."
+  whatever their size. The first differing range of an answer therefore sends at least one Table more than that, or
+  all of its Tables when it has fewer, before it stops at the limit: it then always gets past the receiver's block,
+  and each answer makes progress."
   [selected known]
   (let [stats-hashes                        (hashes/table-stats-hashes! selected)
         with-stats                          (filterv (comp stats-hashes :id) selected)
@@ -110,7 +111,7 @@
                                                   with-stats)
         {sent :tables :keys [covered more]} (blocks/changes entries {:blocks     (:stats known)
                                                                      :min-tables (inc blocks/max-block-tables)})
-        sent-tables                         (into [] (keep (m/index-by pages/table-key with-stats)) sent)
+        sent-tables                         (into [] (keep (u/index-by pages/table-key with-stats)) sent)
         built                               (stats/table-stats sent-tables)]
     {:batches (batch "stats" covered (mapv (fn [{table-id :id table-schema :schema table-name :name}]
                                              (merge {:schema table-schema

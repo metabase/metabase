@@ -298,7 +298,12 @@
          (t2/update! :model/Field :id receiver-total
                      {:description "edited on the receiver" :updated_at #t "2038-01-01T00:00:00Z"})
          (seed! sender-name receiver-id)
-         (is (= "from the sender" (description))))))))
+         (is (= "from the sender" (description))))
+       (testing "a copy after the receiver wrote its own field values gives it the sender's values again"
+         (t2/update! :model/FieldValues {:field_id receiver-total :type :full}
+                     {:values ["from the receiver"] :updated_at #t "2039-01-01T00:00:00Z"})
+         (seed! sender-name receiver-id)
+         (is (= ["1" "2"] (t2/select-one-fn :values :model/FieldValues :field_id receiver-total :type :full))))))))
 
 (defn- with-a-field-name-too-long-in
   "A `carry` for [[seed!]]: the first Field of the Table named `table-name` gets a name longer than this version's app
@@ -641,8 +646,8 @@
   (mt/with-temp [:model/Database {receiver-id :id} {:initial_sync_status "incomplete"}]
     (let [long-name (apply str (repeat 300 "a"))
           field     (fn [& path] {:path (vec path) :base_type "type/Integer" :database_type "INT"})]
-      (testing "a Table name this version's app DB cannot hold skips the Table, and a Field name leaves out the Field
-                with its nested Fields, and each is counted"
+      (testing (str "a Table name this version's app DB cannot hold skips the Table, and a Field name leaves out the "
+                    "Field with its nested Fields, and each is counted")
         (is (=? {:counts {:tables_inserted 2 :fields_inserted 2 :tables_skipped 1 :left_out 2}}
                 (receive/apply-response!
                  receiver-id

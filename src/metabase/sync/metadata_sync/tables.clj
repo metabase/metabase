@@ -5,7 +5,6 @@
   A Table's entry holds nothing that belongs to one instance. A Table is its schema and name, and a Field is a name
   path in its Table, so two instances with different ids describe the same warehouse table with the same entry."
   (:require
-   [medley.core :as m]
    [metabase.driver.sync :as driver.s]
    [metabase.driver.util :as driver.u]
    [metabase.lib.schema.id :as lib.schema.id]
@@ -80,7 +79,8 @@
 
 (def max-table-name-length
   "The most characters of a Table name that every app DB holds: 256 on H2 and Postgres, and 254 on MySQL. A Table
-  with a longer name is not sent, since no receiver can store it, and so no receiver could store its hash either."
+  with a longer name is not sent, since a MySQL receiver cannot store it or its hash. The limit is part of the format:
+  a receiver takes every Table name that a sender of its format version sends."
   254)
 
 (mr/def ::field
@@ -156,7 +156,7 @@
   "The name path of each of `fields`, the Fields of one Table, by Field id: the names of its parents, top-level first,
   then its own. A Field with a parent that is not in `fields` has none."
   [fields]
-  (let [by-id (m/index-by :id fields)]
+  (let [by-id (u/index-by :id fields)]
     (letfn [(path [{:keys [parent_id] field-name :name} depth]
               (cond
                 (nil? parent_id)            [field-name]
@@ -202,19 +202,18 @@
     "exclusion" [nil patterns]
     [nil nil]))
 
-(defn sendable?
+(mu/defn sendable? :- :boolean
   "Whether a sender can send `table`, a Table or an entry: never one in a workspace's own schema, which no other
   instance has, or one with a name longer than [[max-table-name-length]]."
-  [{:keys [schema name]}]
+  [{:keys [schema name]} :- [:map [:schema {:optional true} [:maybe :string]] [:name :string]]]
   (and (not (driver.u/workspace-isolated-schema? schema))
        (<= (count name) max-table-name-length)))
 
 (mu/defn selection :- [:sequential ::sync.db/described-table]
   "The Tables of the Database with `database-id` that are sent, as `id`, `schema`, `name` and `estimated_row_count`:
   the active ones that are [[sendable?]], in the schemas `schema-filter` allows, or in every schema when it is nil. A
-  Database whose driver has no schemas
-  ignores the filter. They are in key order: by schema, nil first, then by name, compared in Clojure and not by the
-  app DB's collation."
+  Database whose driver has no schemas ignores the filter. They are in key order: by schema, nil first, then by name,
+  compared in Clojure and not by the app DB's collation."
   [database-id   :- ::lib.schema.id/database
    schema-filter :- [:maybe ::schema-filter]]
   (let [database    (sync.db/database database-id)
@@ -242,8 +241,8 @@
   (let [table-ids       (mapv :id tables)
         rows            (u/index-by :id (pages/in-batches sync.db/tables-with-ids table-ids))
         fields-by-table (group-by :table_id (pages/in-batches sync.db/described-fields table-ids))
-        settings-by-table (m/index-by :table_id (pages/in-batches sync.db/table-user-settings-of-tables table-ids))
-        settings-by-field (m/index-by :field_id (pages/in-batches sync.db/field-user-settings-of-fields
+        settings-by-table (u/index-by :table_id (pages/in-batches sync.db/table-user-settings-of-tables table-ids))
+        settings-by-field (u/index-by :field_id (pages/in-batches sync.db/field-user-settings-of-fields
                                                                   (into [] (comp cat (map :id))
                                                                         (vals fields-by-table))))]
     (into []

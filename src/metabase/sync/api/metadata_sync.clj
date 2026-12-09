@@ -78,13 +78,15 @@
 (api.macros/defendpoint :post "/metadata/apply" :- ::receive/result
   "Apply `response`, the other Metabase's answer to a request from `POST /api/warehouse/metadata/request`, to the
   Database with `database_id`. It makes the Tables and Fields in the ranges the answer covers equal to the sender's:
-  it inserts the Tables it does not have, updates the ones it has in place, retires the ones the sender no longer
-  has, and replaces FK targets, row counts and the field values the sender sends. On a Table that is published here,
-  the columns a user can set follow this Metabase's settings, not the sender's. Returns `more`, whether to ask again,
-  `progress`, whether the answer changed what the next request is built from, and counts of what it did. Each
+  it inserts the Tables it does not have, updates the ones it has in place, retires each Table in a covered range
+  that the answer does not hold, and replaces FK targets, row counts and the field values the sender sends. A copy
+  owns every Table of this Database, so a Table that no sender ever had is retired too. On a Table that is published
+  here, the columns a user can set follow this Metabase's settings, not the sender's. Returns `more`, whether to ask
+  again, `progress`, whether the answer changed what the next request is built from, and counts of what it did. Each
   inserted Table counts as synced at once, and after the last answer the Database does too. After the last answer,
   this Metabase also reads the values that depend on its own warehouse login, which no answer holds: the Database's
-  default schema, and whether each Table is writable, with one query each. Needs a superuser.
+  default schema, and whether each Table is writable, with one query for each of the two values, not one per Table.
+  Needs a superuser.
 
   An answer is applied in one transaction, so a refused answer writes nothing and can be sent again. An answer
   applied again writes nothing, and so it has no `progress`: after a lost response, send a new request.
@@ -117,4 +119,4 @@
   (mdb/with-default-worktree-scope
     (u/prog1 (receive/apply-response! database-id response)
       (when-not (:more <>)
-        (login/read-login-values! database-id)))))
+        (login/read-values! database-id)))))

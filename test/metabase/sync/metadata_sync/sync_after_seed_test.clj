@@ -34,7 +34,7 @@
       (cond
         (not more)     nil
         (not progress) (throw (ex-info "the copy makes no progress" {:rounds rounds}))
-        (> rounds 100) (throw (ex-info "the seed does not end" {:rounds rounds}))
+        (> rounds 100) (throw (ex-info "the copy does not end" {:rounds rounds}))
         :else          (recur (inc rounds))))))
 
 (defn- field-state

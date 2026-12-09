@@ -987,11 +987,11 @@
 (comment
   (workspace-full-e2e-test))
 
-;;; ------------------------------------------- Metadata seed over HTTP -------------------------------------------
+;;; ------------------------------------------- Metadata copy over HTTP -------------------------------------------
 ;;
-;; A workspace's Metabase whose first metadata is a seed from another Metabase, over real HTTP, as an app carries it:
-;; the app asks the receiver for a request, sends it to the sender, and gives the answer to the receiver, while there
-;; is a next cursor.
+;; A workspace's Metabase whose first metadata is a copy from another Metabase, over real HTTP, as an app carries it:
+;; the app asks the receiver for a request, sends it to the sender, and gives the answer to the receiver, while the
+;; answer has `more`.
 ;;
 ;; Both sides are this process. The sender is its Database for the warehouse, synced (with fingerprints) before
 ;; workspace mode starts. The receiver is a second Database row, in workspace mode, which Metabase never

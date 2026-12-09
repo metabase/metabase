@@ -613,31 +613,34 @@
    [:name                :string]
    [:estimated_row_count [:maybe :int]]])
 
+(defn- described-tables-query
+  "A query of `columns` of the active Tables of the Database with `database-id`, hidden ones included, except the
+  defective duplicates: legacy rows with the key of another Table, which the unique index on Tables leaves out."
+  [database-id columns]
+  {:select columns
+   :from   [(t2/table-name :model/Table)]
+   :where  [:and
+            [:= :db_id database-id]
+            [:= :active true]
+            [:= :is_defective_duplicate false]]})
+
 (mu/defn described-tables :- [:sequential ::described-table]
   "The `id`, `schema`, `name` and `estimated_row_count` of the active Tables of the Database with `database-id`, hidden
   ones included, except the defective duplicates: legacy rows with the key of another Table, which the unique index
   on Tables leaves out."
   [database-id :- ::lib.schema.id/database]
-  (t2/query {:select [:id :schema :name :estimated_row_count]
-             :from   [(t2/table-name :model/Table)]
-             :where  [:and
-                      [:= :db_id database-id]
-                      [:= :active true]
-                      [:= :is_defective_duplicate false]]}))
+  (t2/query (described-tables-query database-id [:id :schema :name :estimated_row_count])))
 
 (mu/defn table-writability :- [:sequential [:map {:closed true}
-                                            [:id          ::lib.schema.id/table]
-                                            [:schema      [:maybe :string]]
-                                            [:name        :string]
-                                            [:is_writable [:maybe :boolean]]]]
-  "The `id`, `schema`, `name` and `is_writable` of the Tables that [[described-tables]] gives."
+                                            [:id             ::lib.schema.id/table]
+                                            [:schema         [:maybe :string]]
+                                            [:name           :string]
+                                            [:is_writable    [:maybe :boolean]]
+                                            [:data_authority [:maybe :string]]]]
+  "The `id`, `schema`, `name`, `is_writable` and `data_authority` of the Tables that [[described-tables]] gives.
+  `data_authority` is the string that the app DB holds."
   [database-id :- ::lib.schema.id/database]
-  (t2/query {:select [:id :schema :name :is_writable]
-             :from   [(t2/table-name :model/Table)]
-             :where  [:and
-                      [:= :db_id database-id]
-                      [:= :active true]
-                      [:= :is_defective_duplicate false]]}))
+  (t2/query (described-tables-query database-id [:id :schema :name :is_writable :data_authority])))
 
 (mu/defn tables-with-ids :- [:sequential ::warehouse-schema.schema/table]
   "The Tables with `table-ids`."
@@ -902,7 +905,8 @@
    [:tables_hash  [:maybe :string]]
    [:links_hash   [:maybe :string]]
    [:stats_hash   [:maybe :string]]
-   [:tables_token [:maybe :string]]])
+   [:tables_token [:maybe :string]]
+   [:stats_token  [:maybe :string]]])
 
 (mu/defn merged-hash-rows :- [:sequential ::merged-hash-row]
   "The stored merged hash rows of the Tables with `table-ids`."
@@ -927,12 +931,13 @@
                                                [:tables_hash [:maybe :string]]
                                                [:links_hash  [:maybe :string]]
                                                [:stats_hash  [:maybe :string]]
-                                               [:tables_token [:maybe :string]]]]
+                                               [:tables_token [:maybe :string]]
+                                               [:stats_token  [:maybe :string]]]]
   "The `id`, `schema`, `name` and `estimated_row_count` of the active Tables of the Database with `database-id`,
-  except the defective duplicates, each with its stored merged hashes and token, which are nil when it has none."
+  except the defective duplicates, each with its stored merged hashes and tokens, which are nil when it has none."
   [database-id :- ::lib.schema.id/database]
   (t2/query {:select    [:t.id :t.schema :t.name :t.estimated_row_count
-                         :h.tables_hash :h.links_hash :h.stats_hash :h.tables_token]
+                         :h.tables_hash :h.links_hash :h.stats_hash :h.tables_token :h.stats_token]
              :from      [[(t2/table-name :model/Table) :t]]
              :left-join [[(t2/table-name :model/MetadataSyncMergedHash) :h] [:= :h.table_id :t.id]]
              :where     [:and

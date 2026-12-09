@@ -154,7 +154,7 @@
     (->> (pages/in-batches #(sync.db/tables-named database-id %) (distinct (map second table-keys)))
          (remove :is_defective_duplicate)
          (filter (comp wanted unique-key))
-         (m/index-by unique-key))))
+         (u/index-by unique-key))))
 
 ;;; ------------------------------------------------ Inserts ------------------------------------------------
 
@@ -306,7 +306,8 @@
   such a Table.
 
   On a Table that is not published, the sender wins: the entry is written as it is, and its settings rows follow the
-  sender's. A Field that the receiver hid as sensitive is the one exception (see [[keeping-sensitive]])."
+  sender's. A Field that the receiver hid as sensitive is the one exception, which the Table merge applies before it
+  calls this function (see [[keeping-sensitive]])."
   [published? entry receiver-set]
   (if published?
     (let [sender-set (into #{} (map keyword) (:user_set entry))]
@@ -390,8 +391,8 @@
     (let [table-ids      (mapv (comp :id second) pairs)
           existing       (group-by :table_id (pages/in-batches sync.db/fields-of-tables table-ids))
           all-fields     (into [] cat (vals existing))
-          settings       (m/index-by :table_id (pages/in-batches sync.db/table-user-settings-of-tables table-ids))
-          field-settings (m/index-by :field_id (pages/in-batches sync.db/field-user-settings-of-fields
+          settings       (u/index-by :table_id (pages/in-batches sync.db/table-user-settings-of-tables table-ids))
+          field-settings (u/index-by :field_id (pages/in-batches sync.db/field-user-settings-of-fields
                                                                  (mapv :id all-fields)))
           plans          (for [[entry {table-id :id :as current}] pairs]
                            (table-plan entry current (existing table-id []) (settings table-id) field-settings))
@@ -432,27 +433,31 @@
 
 (defn store-hashes!
   "Store `hash-column` of each Table in `hashes`, `[table-id hash]` pairs, keeping the other hashes stored for it, with
-  the Table's change token after the merge's writes. A write by anything but a merge moves the token, and the
-  receiver then asks for the Table again (see `receive`)."
+  the Table's change token and stats token after the merge's writes. A write that moves either token is one that the
+  receiver did not merge, and the receiver then asks for the Table again (see
+  [[metabase.sync.metadata-sync.receive]])."
   [hash-column hashes]
   (doseq [batch (partition-all pages/query-batch-size hashes)]
-    (let [table-ids (mapv first batch)
-          stored    (m/index-by :table_id (sync.db/merged-hash-rows table-ids))
-          tokens    (hashes/change-tokens table-ids)]
+    (let [table-ids    (mapv first batch)
+          stored       (u/index-by :table_id (sync.db/merged-hash-rows table-ids))
+          tokens       (hashes/change-tokens table-ids)
+          stats-tokens (hashes/stats-tokens table-ids)]
       (when (seq stored)
         (sync.db/delete-merged-hash-rows! (vec (keys stored))))
       (sync.db/insert-merged-hash-rows!
        (mapv (fn [[table-id table-hash]]
                (assoc (merge {:table_id table-id :tables_hash nil :links_hash nil :stats_hash nil}
                              (stored table-id))
-                      hash-column  table-hash
-                      :tables_token (tokens table-id)))
+                      hash-column   table-hash
+                      :tables_token (tokens table-id)
+                      :stats_token  (stats-tokens table-id)))
              batch)))))
 
-(defn update-tables-keeping-tokens!
+(mu/defn update-tables-keeping-tokens!
   "Write `changes`, rows of Tables with an `:id`, as part of a copy. A Table whose stored token was current before the
-  write gets the token after it, so that the next request does not take the write for an edit (see `receive`)."
-  [changes]
+  write gets the token after it, so that the next request does not take the write for an edit (see
+  [[metabase.sync.metadata-sync.receive]])."
+  [changes :- [:sequential [:map [:id ::lib.schema.id/table]]]]
   (let [table-ids (mapv :id changes)
         before    (hashes/change-tokens table-ids)
         current   (filterv #(= (:tables_token %) (before (:table_id %)))
@@ -466,14 +471,15 @@
 (defn merged-tables
   "The active Tables of the Database with `database-id`, with their stored hashes, by [[unique-key]]."
   [database-id]
-  (m/index-by unique-key (sync.db/active-merged-tables database-id)))
+  (u/index-by unique-key (sync.db/active-merged-tables database-id)))
 
 (defn tables-to-apply
   "The entries of a links or stats `batch` to apply, as `[entry table]`. `merged` are the receiver's Tables, from
   [[merged-tables]], and `hash-column` is `:links_hash` or `:stats_hash`. A merged Table is one with a stored tables
   hash: the others are not the sender's, and are left alone. The pairs are:
 
-  - each entry whose Table was merged and has a stored hash in `hash-column` other than the entry's;
+  - each entry whose Table was merged, and whose hash differs from the one stored in `hash-column`, or no hash is
+    stored;
   - `none`, an entry with no content, with each merged Table inside the batch's `:covers` that the batch has no entry
     for and that has a stored hash in `hash-column`."
   [hash-column merged {:keys [covers tables]} none]
@@ -496,8 +502,8 @@
   [fields]
   (update-vals (group-by :table_id fields)
                (fn [table-fields]
-                 (let [exact (m/index-by :name table-fields)
-                       lower (m/index-by (comp u/lower-case-en :name) table-fields)]
+                 (let [exact (u/index-by :name table-fields)
+                       lower (u/index-by (comp u/lower-case-en :name) table-fields)]
                    (fn [field-name]
                      (or (exact field-name) (lower (u/lower-case-en field-name))))))))
 

@@ -42,7 +42,8 @@
 
 (def response-field-limit
   "The soft limit of Fields in one answer. An answer can pass it: a Table is never split, and the first differing
-  range of an answer always sends at least `:min-tables` of its Tables, two by default (see `send-range`)."
+  range of an answer always sends at least `:min-tables` of its Tables, two by default, or all of them when it has
+  fewer (see [[send-range]])."
   20000)
 
 (def hash-version
@@ -120,10 +121,10 @@
     [{:from nil :to nil :hash (block-hash [])}]
     (let [blocks (vec (sort-by :start key-compare blocks))
           starts (mapv :start blocks)]
-      (vec (map-indexed (fn [i {block-hash :hash}]
+      (vec (map-indexed (fn [i {start-hash :hash}]
                           {:from (when (pos? i) (starts i))
                            :to   (get starts (inc i))
-                           :hash block-hash})
+                           :hash start-hash})
                         blocks)))))
 
 (defn covered?
@@ -152,13 +153,13 @@
   When it stops partway, the covered range ends at the first Table it did not send. When the answer already reached
   the limit, it sends no Table of the range and sets `:more`.
 
-  Otherwise it stops only after it sent at least `min-tables` Tables of the range, so the first differing range of
-  each answer sends that many, and each answer makes progress. A first
-  Table that alone passes the limit has more Fields than [[max-block-fields]], so on the receiver it is a block by
-  itself. If the answer sent only that Table and the receiver already had it, the receiver would send the same blocks
-  again and get the same answer. The second Table is past that block. This holds while the answer limit is above the
-  block limit. When a receiver weighs Tables in its blocks differently from the sender, as for links and stats, the
-  caller passes a `min-tables` above the receiver's block size."
+  Otherwise it stops only after it sent at least `min-tables` Tables of the range, or all of them when the range has
+  fewer, so each answer makes progress. A first Table that alone passes the limit has more Fields than
+  [[max-block-fields]], so on the receiver it is a block by itself. If the answer sent only that Table and the
+  receiver already had it, the receiver would send the same blocks again and get the same answer. The second Table is
+  past that block. This holds while the answer limit is above the block limit. When a receiver weighs Tables in its
+  blocks differently from the sender, as for links and stats, the caller passes a `min-tables` above the receiver's
+  block size."
   [acc {:keys [from to]} entries field-limit min-tables]
   (if (>= (:fields acc) field-limit)
     (assoc acc :more true)
@@ -179,18 +180,18 @@
   "Which of the sender's Tables to send, given the sender's `[key hash field-count]` `entries` sorted with
   [[key-compare]] and the receiver's `:blocks`. `:field-limit` defaults to [[response-field-limit]]. `:min-tables`, 2
   by default, is the fewest Tables of the first differing range of an answer that it sends before it stops at the
-  limit (see `send-range`).
+  limit, or all of them when the range has fewer (see [[send-range]]).
 
   The sender hashes its own Tables over each block's range and compares. For each range that differs, it sends every
   Table of the range, whole, until the answer passes the soft limit. Returns `{:tables keys :covered ranges :more
   boolean}`: `:covered` are the ranges the receiver has in full after the answer, and `:more` says that something
   that differs was not sent."
   [entries {:keys [blocks field-limit min-tables] :or {field-limit response-field-limit min-tables 2}}]
-  (let [ranges (ranges blocks)]
+  (let [block-ranges (ranges blocks)]
     (-> (reduce (fn [acc [block-range in-range]]
                   (if (= (:hash block-range) (block-hash (map (juxt first second) in-range)))
                     acc
                     (send-range acc block-range in-range field-limit min-tables)))
                 {:tables [] :covered [] :more false :fields 0}
-                (map vector ranges (split-by-ranges entries ranges)))
+                (map vector block-ranges (split-by-ranges entries block-ranges)))
         (dissoc :fields))))
