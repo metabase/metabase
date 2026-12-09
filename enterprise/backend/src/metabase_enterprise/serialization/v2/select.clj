@@ -67,6 +67,10 @@
   ;; a dev-only plugin has no stored bundle to export
   [:not= :bundle_hash nil])
 
+(defmethod where :model/HttpService [_ _opts]
+  ;; every instance has the built-in services, which it keeps in step with the files it ships
+  [:= :builtin nil])
+
 (defmethod where :model/Database [_ {:keys [include-h2?]}]
   [:and
    [:= :router_database_id nil]

@@ -1,0 +1,22 @@
+# Slack's Web API with a bot token, such as chat.postMessage. Slack answers a failed call with a 200 and
+# `{ok: false, error}`, so an action's result keeps `ok` and `error` for the app to check; `error_message` reads the
+# same field of a non-200 answer, such as a 429.
+entity_id: IV7OKnQHmFV6Q2_ugBPA_
+name: Slack
+description: Slack's Web API, called with a bot token
+secrets:
+  - name: slack_bot_token
+    description: A bot token (xoxb-) with the chat:write scope, from a bot that is a member of the channel
+    allowed_hosts: [https://slack.com]
+env:
+  - name: slack_api_url
+    description: The Web API root
+    default: https://slack.com/api
+request:
+  url: "{{env.slack_api_url}}"
+  headers:
+    Authorization: "Bearer {{secrets.slack_bot_token}}"
+    Content-Type: application/json; charset=utf-8
+response:
+  success_status: [200]
+  error_message: error

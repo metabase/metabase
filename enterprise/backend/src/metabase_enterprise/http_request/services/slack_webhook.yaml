@@ -1,0 +1,18 @@
+# An incoming webhook posts to the one channel it was made for, and answers a post with a 200 and the text `ok`, so its
+# actions have no result. It answers a refusal with a 4xx whose `text/html` body names it, such as
+# `channel_not_found`, which the message leaves out, as it does any body that isn't `text/plain`.
+entity_id: m6fW85CzwlYizI8R_xgke
+name: Slack incoming webhook
+description: Posts to the channel of a Slack incoming webhook
+secrets:
+  - name: slack_webhook
+    description: The part of an incoming webhook's URL after https://hooks.slack.com/services/, such as T00000000/B00000000/XXXXXXXXXXXXXXXXXXXXXXXX
+    allowed_hosts: [https://hooks.slack.com]
+env:
+  - name: slack_webhook_url
+    description: The root of incoming webhooks' URLs
+    default: https://hooks.slack.com/services
+request:
+  url: "{{env.slack_webhook_url}}/{{secrets.slack_webhook}}"
+response:
+  success_status: [200]

@@ -147,14 +147,16 @@
   (http-request/without-undeclared-keys ::http-actions.schema/http-action definition))
 
 (defenterprise export-dependencies
-  "The `[model id]` of the service of this worktree that each of the Actions `actions` names, a set for each."
+  "The `[model id]` of the service of this worktree that each of the Actions `actions` names, a set for each, empty for
+  a built-in service, which every instance has."
   ;; whatever the token: an export holds the HTTP actions an import stored without the feature too
   :feature :none
   [actions]
   (let [services (services-of actions)]
-    (mapv #(if-let [{:keys [id]} (get services (get-in % [:http_action :service]))]
-             #{[:model/HttpService id]}
-             #{})
+    (mapv #(let [{:keys [id builtin]} (get services (get-in % [:http_action :service]))]
+             (if (and id (nil? builtin))
+               #{[:model/HttpService id]}
+               #{}))
           actions)))
 
 (defenterprise import-dependencies

@@ -5,9 +5,11 @@
    [clojure.test :refer :all]
    [metabase-enterprise.http-actions.resolve :as http-actions.resolve]
    [metabase-enterprise.http-actions.test-util :as http-actions.tu]
+   [metabase-enterprise.http-request.builtin-services :as builtin-services]
    [metabase-enterprise.serialization.core :as ee.serialization]
    [metabase-enterprise.serialization.test-util :as ts]
    [metabase-enterprise.serialization.v2.extract :as extract]
+   [metabase.app-db.core :as mdb]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [metabase.util :as u]
@@ -151,3 +153,43 @@
             (is (contains? exported ["Action" "2cfpNUk0Pb5sItOz4jVAg"]))
             (is (contains? exported ["HttpService" http-actions.tu/crm-service-eid]))
             (is (not (contains? exported ["HttpService" other-eid])))))))))
+
+(deftest export-leaves-out-builtin-services-test
+  (testing "an export of an HTTP action that names a built-in service leaves the service out: every instance has it"
+    (mt/with-temp [:model/HttpService {builtin-eid :entity_id} {:name    "Built-in Mail"
+                                                                :builtin "builtin_mail"
+                                                                :request {:url "https://mail.example"}}
+                   :model/Action      {id :id}                  {:type        :http_action
+                                                                 :name        "sendMail"
+                                                                 :http_action {:service builtin-eid :request {:method "POST"}}}]
+      (let [exported (set (for [entity (into [] (extract/extract {:targets [[:model/Action id]] :no-settings true}))]
+                            [(:model (last (:serdes/meta entity))) (:entity_id entity)]))]
+        (is (contains? exported ["Action" (t2/select-one-fn :entity_id :model/Action :id id)]))
+        (is (not (contains? exported ["HttpService" builtin-eid])))))))
+
+(defn- service-file
+  "The file of a service named `service-name` with `entity-id`, modelled on [[http-actions.tu/crm-service-yaml]]."
+  [service-name entity-id]
+  (-> @http-actions.tu/crm-service-yaml
+      (str/replace http-actions.tu/crm-service-eid entity-id)
+      (str/replace "name: CRM" (str "name: " service-name))))
+
+(deftest import-of-builtin-entity-id-refused-test
+  (mt/with-model-cleanup [:model/HttpService]
+    (testing "a service file with the entity id of a built-in that the worktree holds fails, naming the entity"
+      (mt/with-temp [:model/HttpService _ {:name      "Built-in Mail"
+                                           :builtin   "builtin_mail"
+                                           :entity_id "builtinmailservice001"
+                                           :request   {:url "https://mail.example"}}]
+        (let [e (is (thrown? Exception (load-files! {"services/mail.yaml" (service-file "Mail" "builtinmailservice001")} {})))]
+          (is (serialization/load-error? e))
+          (is (=? {:model :model/HttpService :id "builtinmailservice001"} (ex-data e)))
+          (is (=? {:name "Built-in Mail" :request {:url "https://mail.example"}}
+                  (t2/select-one :model/HttpService :entity_id "builtinmailservice001"))))))
+    (testing "and so does one with the entity id of a shipped built-in that the worktree lacks"
+      (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch (mt/random-name)}]
+        (mdb/with-worktree-scope worktree-id
+          (let [slack-eid (:entity_id (first (filter #(= "slack" (:builtin %)) (builtin-services/all))))
+                e         (is (thrown? Exception (load-files! {"services/slack.yaml" (service-file "My Slack" slack-eid)} {})))]
+            (is (=? {:model :model/HttpService :id slack-eid} (ex-data e)))
+            (is (not (t2/exists? :model/HttpService :entity_id slack-eid)))))))))
