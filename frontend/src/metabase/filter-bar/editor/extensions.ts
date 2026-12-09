@@ -12,11 +12,8 @@ import {
   type DraftSuggestion,
   createDraftSuggestion,
 } from "./draft/plugins/suggestion";
-import {
-  type ValuePickerInfo,
-  createDraftValuePicker,
-} from "./draft/plugins/value-picker";
-import type { ExternalEditorRequest } from "./draft/types";
+import { createDraftValuePicker } from "./draft/plugins/value-picker";
+import type { ExternalEditorRequest, ValuePickerInfo } from "./draft/types";
 import { type NodeViews, createNodesDefinitions } from "./nodes/nodes";
 import { createBlankClick } from "./plugins/blank-click";
 import { createCaret } from "./plugins/caret";

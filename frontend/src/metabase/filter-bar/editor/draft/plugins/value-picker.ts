@@ -1,18 +1,9 @@
 import { type Editor, Extension } from "@tiptap/core";
 import { Plugin } from "@tiptap/pm/state";
 
-import type { FilterParts } from "../../../types";
 import type { ExtensionContext } from "../../extensions";
-import { commitDraft } from "../actions";
-import { setDraftValues } from "../layout";
-import { findDraftAt, getCaretInput, readDraft } from "../read";
-
-export type ValuePickerInfo = {
-  targetStage: number;
-  parts: FilterParts;
-  query: string;
-  inputIndex: number;
-};
+import { getCaretInput, readDraft } from "../read";
+import type { ValuePickerInfo } from "../types";
 
 const readValuePickerInfo = (editor: Editor): ValuePickerInfo | null => {
   const caret = getCaretInput(editor);
@@ -30,25 +21,6 @@ const readValuePickerInfo = (editor: Editor): ValuePickerInfo | null => {
     query: texts[caret.index] ?? "",
     inputIndex: caret.index,
   };
-};
-
-export const updateDraftValues = <F>(
-  context: ExtensionContext<F>,
-  editor: Editor,
-  values: readonly unknown[],
-  shouldCommit: boolean,
-) => {
-  const draft = findDraftAt(editor.state.selection.$from);
-  if (!draft) {
-    return;
-  }
-  setDraftValues(editor, draft, values);
-  if (shouldCommit) {
-    const updatedDraft = findDraftAt(editor.state.selection.$from);
-    if (updatedDraft) {
-      commitDraft(context, editor, updatedDraft);
-    }
-  }
 };
 
 /** Forwards keystrokes and editor state to the value picker */

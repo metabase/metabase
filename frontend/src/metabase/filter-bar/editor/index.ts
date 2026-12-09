@@ -9,12 +9,10 @@ export {
   replaceDocument,
 } from "./document";
 export { getClickedField } from "./draft/plugins/click";
+export { updateDraftValues } from "./draft/actions";
 export { editClickedPart, placeCaretInField } from "./draft/layout";
 export { findDraftStartingAt, readDraft } from "./draft/read";
-export {
-  type ValuePickerInfo,
-  updateDraftValues,
-} from "./draft/plugins/value-picker";
+export type { ValuePickerInfo } from "./draft/types";
 export type {
   DraftPart,
   DraftState,
