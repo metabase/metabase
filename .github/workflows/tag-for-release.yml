@@ -170,13 +170,16 @@ jobs:
           const releaseBranch = getReleaseBranch(version);
           return releaseBranch;
     - name: Ensure that the specified commit exists in the ${{ steps.release_branch.outputs.result }} release branch
+      env:
+        RELEASE_BRANCH: ${{ steps.release_branch.outputs.result }}
+        RELEASE_SHA: ${{ inputs.commit }}
+      shell: bash
       run: |
-        RELEASE_BRANCH=${{ steps.release_branch.outputs.result }}
-        git checkout $RELEASE_BRANCH
-        (git branch --contains ${{ inputs.commit }} | grep -q $RELEASE_BRANCH \
-          && echo "Commit found in correct release branch") \
-          || (echo "Commit not found in correct release branch" && exit 1)
-        git checkout -
+        [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Expected a full commit SHA"; exit 1; }
+        git merge-base --is-ancestor "$RELEASE_SHA" "refs/remotes/origin/$RELEASE_BRANCH" || {
+          echo "Commit $RELEASE_SHA not found on $RELEASE_BRANCH"
+          exit 1
+        }
 
   manage-milestones:
     # Close the milestone we're about to ship and open the next one BEFORE tagging,
@@ -194,8 +197,20 @@ jobs:
       runner: ${{ fromJSON(needs.runners.outputs.map)['release-milestone-manage - manage-milestones'] }}
       version: ${{ inputs.version }}
 
-  tag-uberjar-for-release:
+  ensure-uberjars:
     needs: [check-version, check-commit, runners]
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/uberjar.yml
+    with:
+      commit: ${{ inputs.commit }}
+      release-version: ${{ needs.check-version.outputs.oss }}
+      runner-map: ${{ needs.runners.outputs.map }}
+
+  tag-uberjar-for-release:
+    needs: [ensure-uberjars, check-version, runners]
+    if: ${{ !cancelled() && needs.ensure-uberjars.result == 'success' && needs.ensure-uberjars.outputs.release-ready == 'true' }}
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['tag-for-release - tag-uberjar-for-release'] }}
     timeout-minutes: 10
     strategy:
@@ -227,6 +242,20 @@ jobs:
       with:
         commit: ${{ inputs.commit }}
         edition: ${{ matrix.edition }}
+
+    - name: Verify release JAR before stamping
+      env:
+        EDITION: ${{ matrix.edition }}
+        RELEASE_SHA: ${{ inputs.commit }}
+      run: |
+        hash=$(unzip -p metabase.jar version.properties | sed -n 's/^hash=//p')
+        if ! [[ "$hash" =~ ^[0-9a-f]{7,40}$ && "$RELEASE_SHA" == "$hash"* ]]; then
+          echo "Unexpected JAR commit '$hash' for $EDITION $RELEASE_SHA"
+          exit 1
+        fi
+        for license in license-{backend,frontend}-third-party.txt; do
+          unzip -tq metabase.jar "$license" || { echo "Invalid $license in $EDITION $RELEASE_SHA"; exit 1; }
+        done
 
     - name: Update version.properties in jar
       run: | # sh
@@ -307,6 +336,7 @@ jobs:
       - start-message
       - check-version
       - check-commit
+      - ensure-uberjars
       - tag-uberjar-for-release
       - upload-to-cloud
     if: ${{ always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}

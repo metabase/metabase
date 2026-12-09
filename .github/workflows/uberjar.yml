@@ -15,7 +15,15 @@ on:
         default: ''
         required: false
   workflow_call:
+    outputs:
+      release-ready:
+        description: Both release inputs were found or built successfully.
+        value: ${{ jobs.release-ready.outputs.ready }}
     inputs:
+      release-version:
+        description: Canonical release version for exact-SHA recovery.
+        required: false
+        type: string
       runner-map:
         description: The caller's runners map. When set, this workflow makes no runner-select request of its own.
         required: false
@@ -46,10 +54,17 @@ jobs:
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
 
+      - name: Require an exact release commit
+        if: ${{ inputs.release-version != '' }}
+        env:
+          RELEASE_SHA: ${{ inputs.commit }}
+        shell: bash
+        run: '[[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]'
+
       - name: Check for existing EE uberjar
         id: check-ee
         uses: ./.github/actions/fetch-artifact
-        continue-on-error: true
+        continue-on-error: ${{ !inputs.release-version }}
         with:
           commit: ${{ inputs.commit || github.event.pull_request.head.sha || github.sha }}
           edition: ee
@@ -58,7 +73,7 @@ jobs:
       - name: Check for existing OSS uberjar
         id: check-oss
         uses: ./.github/actions/fetch-artifact
-        continue-on-error: true
+        continue-on-error: ${{ !inputs.release-version }}
         with:
           commit: ${{ inputs.commit || github.event.pull_request.head.sha || github.sha }}
           edition: oss
@@ -67,11 +82,14 @@ jobs:
       - name: Create build matrix
         id: matrix
         uses: actions/github-script@v9
+        env:
+          EE_HIT: ${{ steps.check-ee.outputs.fetch-hit }}
+          OSS_HIT: ${{ steps.check-oss.outputs.fetch-hit }}
         with:
           script: | # js
             const hit = {
-              ee: "${{ steps.check-ee.outputs.fetch-hit }}" === "true",
-              oss: "${{ steps.check-oss.outputs.fetch-hit }}" === "true",
+              ee: process.env.EE_HIT === "true",
+              oss: process.env.OSS_HIT === "true",
             };
 
             // Don't rebuild an edition whose uberjar already exists for this commit.
@@ -82,18 +100,30 @@ jobs:
             core.setOutput('build_editions', JSON.stringify(editions));
 
       - name: Prepare release scripts
-        if: ${{ contains(github.ref, 'release-x') }}
+        if: &need-tools ${{ (inputs.release-version && steps.matrix.outputs.build_editions != '[]') || (!inputs.release-version && contains(github.ref, 'release-x')) }}
         uses: ./.github/actions/prepare-release-scripts
 
       - name: Get build dependencies
-        if: ${{ contains(github.ref, 'release-x') }}
+        if: *need-tools
         uses: actions/github-script@v9
         id: dependencies
+        env:
+          RELEASE_VERSION: ${{ inputs.release-version }}
+          RELEASE_SHA: ${{ inputs.commit }}
         with:
           script: | # js
-            const { getBuildRequirements, getVersionFromReleaseBranch } = require('${{ github.workspace }}/release/dist/index.cjs');
+            const { getBuildRequirements, getReleaseBranch, getVersionFromReleaseBranch } = require('${{ github.workspace }}/release/dist/index.cjs');
 
-            const version = getVersionFromReleaseBranch('${{ github.ref }}');
+            const version = process.env.RELEASE_VERSION || getVersionFromReleaseBranch(context.ref);
+            if (process.env.RELEASE_VERSION) {
+              const { requireRecoveryCI } = require('./.github/scripts/release-uberjar.cjs');
+              try {
+                await requireRecoveryCI(github.rest.actions.listWorkflowRuns, context.repo, process.env.RELEASE_SHA, getReleaseBranch(version));
+              } catch (err) {
+                await core.summary.addRaw(`Recovery refused: ${err.message}`).addLink('Run tests history', `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/workflows/run-tests.yml`).write();
+                throw err;
+              }
+            }
             const requirements = getBuildRequirements(version);
 
             core.setOutput('java_version', requirements.java);
@@ -121,6 +151,11 @@ jobs:
         uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           ref: ${{ inputs.commit }}
+      - name: Verify release checkout
+        if: ${{ inputs.release-version != '' }}
+        env:
+          RELEASE_SHA: ${{ inputs.commit }}
+        run: test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
       - name: Prepare front-end environment
         uses: ./.github/actions/prepare-frontend
         with:
@@ -157,6 +192,10 @@ jobs:
       - name: Calculate SHA256 checksum
         run: sha256sum ./target/uberjar/metabase.jar > SHA256.sum
         shell: bash
+      - name: Verify startup before uploading a recovery JAR
+        if: ${{ inputs.release-version != '' }}
+        timeout-minutes: 5
+        run: &wait-for-start while ! curl -s 'http://localhost:3000/api/health' | grep '{"status":"ok"}'; do sleep 1; done
       - name: Upload JARs as artifact
         id: upload-jar
         uses: actions/upload-artifact@v7
@@ -171,10 +210,35 @@ jobs:
           # The JAR is already compressed, so zipping it again only costs CPU while Metabase starts.
           compression-level: 0
       - name: Wait for Metabase to start
+        if: ${{ !inputs.release-version }}
         timeout-minutes: 5
-        run: while ! curl -s 'http://localhost:3000/api/health' | grep '{"status":"ok"}'; do sleep 1; done
+        run: *wait-for-start
       - name: Delete the JAR artifact if Metabase did not start
-        if: ${{ (failure() || cancelled()) && steps.upload-jar.outputs.artifact-id != '' }}
+        if: ${{ !inputs.release-version && (failure() || cancelled()) && steps.upload-jar.outputs.artifact-id != '' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh api --method DELETE "repos/${{ github.repository }}/actions/artifacts/${{ steps.upload-jar.outputs.artifact-id }}"
+
+  release-ready:
+    permissions: {}
+    needs: [setup, build, runners]
+    if: >-
+      ${{ !cancelled() && inputs.release-version != '' && needs.setup.result == 'success' && needs.runners.result == 'success'
+      && (needs.build.result == 'success' || (needs.build.result == 'skipped' && needs.setup.outputs.build_editions == '[]')) }}
+    runs-on: ${{ vars.SLIM_RUNNER_KEY }}
+    timeout-minutes: 2
+    outputs:
+      ready: ${{ steps.report.outputs.ready }}
+    steps:
+      - id: report
+        env:
+          VERSION: ${{ inputs.release-version }}
+          SHA: ${{ inputs.commit }}
+          EDITIONS: ${{ needs.setup.outputs.build_editions }}
+        run: |
+          echo "Release $VERSION at $SHA" >> "$GITHUB_STEP_SUMMARY"
+          for edition in ee oss; do
+            if jq -e --arg edition "$edition" 'index($edition) != null' <<< "$EDITIONS" >/dev/null; then result=rebuilt; else result=reused; fi
+            echo "- $edition: $result" >> "$GITHUB_STEP_SUMMARY"
+          done
+          echo "ready=true" >> "$GITHUB_OUTPUT"
