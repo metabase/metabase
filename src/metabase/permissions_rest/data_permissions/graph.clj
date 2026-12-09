@@ -242,12 +242,20 @@
                [::database-level perm-type])]
     (assoc-in perm-map path value)))
 
+(defn- active-tables-by-database
+  "A function of a database id that returns the `:id` and `:schema` of each active table of that database, reading each
+  database's tables at most once."
+  []
+  (memoize (fn [db-id]
+             (filter :active (permissions-rest.db/tables-for-databases #{db-id})))))
+
+;; A perm type with both a db-level row and table-level rows is a state older releases could write (#68792).
 (defn- apply-database-level-values
-  "Places the db-level values that [[add-perm]] set aside in `perm-map`. A db-level value of a perm type with no
-  table-level values is the perm type's value. A perm type with both (rows older releases wrote, #68792) gets for
-  each table the value permission checks give it, the [[perms/coalesce]] of both: the db-level value when that holds
-  for every table, else the table map with each value combined."
-  [perm-map]
+  "Moves the db-level values that [[add-perm]] set aside to `[perm-type]`. For a perm type that also has table-level
+  values, each table value becomes the [[perms/coalesce]] of it and the db-level value, and each of `tables` (a delay
+  of the database's active tables) that has no value gets the db-level value. The perm type's value is the db-level
+  value when every combined value equals it, else that table map."
+  [perm-map tables]
   (reduce-kv (fn [perm-map perm-type db-value]
                (if-let [schema->table->value (get perm-map perm-type)]
                  (let [combined (update-vals schema->table->value
@@ -255,36 +263,44 @@
                                                (update-vals table->value #(perms/coalesce perm-type [db-value %]))))]
                    (assoc perm-map perm-type (if (every? #{db-value} (mapcat vals (vals combined)))
                                                db-value
-                                               combined)))
+                                               (reduce (fn [schema->table->value {:keys [id schema]}]
+                                                         (update-in schema->table->value [(or schema "") id]
+                                                                    #(or % db-value)))
+                                                       combined
+                                                       @tables))))
                  (assoc perm-map perm-type db-value)))
              (dissoc perm-map ::database-level)
              (::database-level perm-map)))
 
 (defn- reduce-into-graph
   "Builds the nested `group-id -> db-id -> <perm-map>` graph by streaming `reducible`, applying `finalize` (e.g. collapse
-  + rename + prune) to each (group, db)'s perm-map and dropping it if `finalize` empties it.
+  + rename + prune) to each (group, db)'s perm-map and dropping it if `finalize` empties it. `database-tables` is a
+  function of a database id returning its active tables as `{:id :schema}` maps; it is called only for a perm type
+  that has both a db-level row and table-level rows.
 
   `reducible` MUST be ordered by `(group_id, db_id)` so each (group, db)'s rows arrive contiguously: we accumulate one
   raw perm-map at a time and commit it as soon as its group ends, so the full raw table-level graph -- which can be on
   the order of a gigabyte -- is never materialized. (Buffering and grouping after the fact, e.g. via `partition-by`,
   would materialize the whole result set.)"
-  [reducible finalize]
-  (let [commit (fn [graph path perm-map]
-                 (if (nil? path)
-                   graph
-                   (let [perm-map (finalize (apply-database-level-values perm-map))]
-                     (cond-> graph (seq perm-map) (assoc-in path perm-map)))))
-        [graph last-path perm-map]
-        (reduce (fn [[graph last-path perm-map] row]
-                  (let [row-path [(:group-id row) (:db-id row)]]
-                    (if (= row-path last-path)
-                      ;; same (group, db) as the previous row: keep accumulating
-                      [graph last-path (add-perm perm-map row)]
-                      ;; new (group, db): commit the finished group, then start the next one
-                      [(commit graph last-path perm-map) row-path (add-perm {} row)])))
-                [{} nil nil]
-                reducible)]
-    (commit graph last-path perm-map)))
+  ([reducible finalize]
+   (reduce-into-graph reducible finalize (active-tables-by-database)))
+  ([reducible finalize database-tables]
+   (let [commit (fn [graph [_group-id db-id :as path] perm-map]
+                  (if (nil? path)
+                    graph
+                    (let [perm-map (finalize (apply-database-level-values perm-map (delay (database-tables db-id))))]
+                      (cond-> graph (seq perm-map) (assoc-in path perm-map)))))
+         [graph last-path perm-map]
+         (reduce (fn [[graph last-path perm-map] row]
+                   (let [row-path [(:group-id row) (:db-id row)]]
+                     (if (= row-path last-path)
+                       ;; same (group, db) as the previous row: keep accumulating
+                       [graph last-path (add-perm perm-map row)]
+                       ;; new (group, db): commit the finished group, then start the next one
+                       [(commit graph last-path perm-map) row-path (add-perm {} row)])))
+                 [{} nil nil]
+                 reducible)]
+     (commit graph last-path perm-map))))
 
 (mu/defn data-permissions-graph :- ::graph
   "Returns a tree representation of all data permissions. Can be optionally filtered by group ID, database ID,
@@ -485,9 +501,17 @@
                     :schema_name schema_name}])))
         current-rows))
 
-(defn- perms->base-state [current-rows current-db-row all-tables]
+(defn- perms->base-state
+  "The current value of each table, `{table-id {:perm_value v :schema_name s}}`. With a db-level row, a table that also
+  has a row of its own gets the [[perms/coalesce]] of both, as permission checks give it."
+  [perm-type current-rows current-db-row all-tables]
   (if current-db-row
-    (expand-to-table-level (:perm_value current-db-row) all-tables)
+    (let [db-value (:perm_value current-db-row)]
+      (merge (expand-to-table-level db-value all-tables)
+             (update-vals (table-permissions-map current-rows)
+                          (fn [entry]
+                            (update entry :perm_value
+                                    #(perms/table-level-value (perms/coalesce perm-type [db-value %])))))))
     (table-permissions-map current-rows)))
 
 (defn- finalize-tuple
@@ -510,7 +534,7 @@
       (let [current-db-row (first (filter #(nil? (:table_id %)) current-rows))
             base-state     (if has-db-level?
                              (expand-to-table-level (:perm_value (desired-entries nil)) all-tables)
-                             (perms->base-state current-rows current-db-row all-tables))
+                             (perms->base-state perm-type current-rows current-db-row all-tables))
             final-state    (merge base-state table-entries)
             values         (into #{} (map :perm_value) (vals final-state))
             all-same?      (and (= 1 (count values))
