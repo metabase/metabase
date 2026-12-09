@@ -37,11 +37,13 @@
    [metabase-enterprise.data-testing.expectations.empty]
    [metabase-enterprise.data-testing.expectations.equals]
    [metabase-enterprise.data-testing.expectations.protocol :as expectations.protocol]
+   [metabase-enterprise.data-testing.fixture :as data-testing.fixture]
    [metabase-enterprise.data-testing.run-tracking :as data-testing.run-tracking]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.data-testing.subject :as data-testing.subject]
    [metabase-enterprise.data-testing.subject.action]
    [metabase-enterprise.data-testing.subject.card]
+   [metabase-enterprise.data-testing.subject.measure]
    [metabase-enterprise.data-testing.subject.segment]
    [metabase-enterprise.data-testing.subject.transform]
    [metabase-enterprise.data-testing.util :as data-testing.u]
@@ -74,6 +76,7 @@
   metabase-enterprise.data-testing.expectations.equals/keep-me
   metabase-enterprise.data-testing.subject.action/keep-me
   metabase-enterprise.data-testing.subject.card/keep-me
+  metabase-enterprise.data-testing.subject.measure/keep-me
   metabase-enterprise.data-testing.subject.segment/keep-me
   metabase-enterprise.data-testing.subject.transform/keep-me)
 
@@ -339,9 +342,11 @@
           expectations)))
 
 (defn runnable-database-ids
-  "Those of `db-ids` where the current user may run native SQL and their connection is not impersonated. A run sends
-  a test's SQL outside the query processor, which is what refuses an impersonated user's SQL that could leave the
-  impersonation role."
+  "Those of `db-ids` where the current user has the permission to run native SQL and their connection is not
+  impersonated. A run sends a test's SQL outside the query processor, which is what refuses an impersonated user's
+  SQL that could leave the impersonation role. Database Routing is not checked: a router Database is returned also
+  for a user whose SQL there routing refuses, who is a non-admin whose routing attribute is missing or any user
+  whose attribute names no destination."
   [db-ids]
   (let [native (query-perms/native-query-database-ids db-ids)]
     ;; `impersonated-user?` reads the user's policies once, so a user with none costs no statement per Database.
@@ -395,20 +400,25 @@
   after the subject's query is compiled and before its SQL is parsed or checked, and throws when the current user may
   not go on.
 
-  Throws the run's typed refusals — an archived subject, parameter values that the subject does not take, a `now` on
-  SQL written by hand, a current user whose connection to the database is impersonated, an untestable subject or
-  driver, a subject that modifies tables on a database with no writable connection, SQL that holds a comment form
-  the database reads differently, SQL that will not parse, SQL that holds a statement the parser keeps as text, SQL
-  that names one table under two catalogs, a table reference that cannot be replaced in the SQL's text, a test the
-  validator rejects — so a caller that only wants the answer to \"could this run?\" gets it by asking for the plan
-  and discarding it. Throws a 403 when no current user is bound."
-  [subject-type                                 :- ::data-testing.subject/subject-type
-   subject                                      :- ::data-testing.subject/subject
-   {:keys [inputs expectations] :as definition} :- ::definition
-   check-user                                   :- ifn?]
+  Throws the run's typed refusals — an archived subject, an input that names a fixture the current user may not read
+  or this instance lacks, parameter values that the subject does not take, a `now` on SQL written by hand, a current
+  user whose connection to the database is impersonated, an untestable subject or driver, a subject that modifies
+  tables on a database with no writable connection, SQL that holds a comment form the database reads differently, SQL
+  that will not parse, SQL that holds a statement the parser keeps as text, SQL that names one table under two
+  catalogs, a table reference that cannot be replaced in the SQL's text, a test the validator rejects — so a caller
+  that only wants the answer to \"could this run?\" gets it by asking for the plan and discarding it. Throws a 403
+  when no current user is bound.
+
+  An input that names a fixture is read as the fixture's rows written in the test, so every check on rows applies to
+  it, and the subject's plan reads it as those rows."
+  [subject-type                          :- ::data-testing.subject/subject-type
+   subject                               :- ::data-testing.subject/subject
+   {:keys [expectations] :as definition} :- ::definition
+   check-user                            :- ifn?]
   (data-testing.subject/check-not-archived subject-type subject)
-  (let [{:keys [database compiled writes? output-tables output-token output-label]}
-        (subject-plan subject-type subject definition)
+  (let [inputs         (data-testing.fixture/resolve-inputs (:inputs definition))
+        {:keys [database compiled writes? output-tables output-token output-label]}
+        (subject-plan subject-type subject (assoc definition :inputs inputs))
         _              (check-user (:id database))
         writes?        (boolean writes?)
         _              (when writes? (check-own-write-connection database))
@@ -460,10 +470,18 @@
   (validated-plan subject-type subject definition data-testing.subject/check-not-impersonated)
   nil)
 
+(mu/defn- run-refusal :- [:maybe ::data-testing.schema/run-refusal]
+  "The message and error code the run endpoint of `subject-type` gives for `e` when it is a typed refusal, else nil."
+  [subject-type :- ::data-testing.subject/subject-type
+   e            :- (ms/InstanceOfClass Throwable)]
+  (when-let [error-type (:error-type (ex-data e))]
+    {:message    (ex-message e)
+     :error-code (data-testing.errors/code (str (name subject-type) "-test") error-type)}))
+
 (mu/defn run-test! :- ::data-testing.schema/run-result
   "Run `saved-test` against `subject`, a `subject-type`, on temp tables and report what each expectation found,
-  recording the run under the test. The optional last argument is a map; its `:on-start`, when given, is called with
-  the run's id once the run is recorded.
+  recording the run under the test with its result, or with the typed refusal that ended it. The optional last argument
+  is a map; its `:on-start`, when given, is called with the run's id once the run is recorded.
 
   Throws a typed refusal from [[metabase-enterprise.data-testing.errors]] when the run cannot happen, and a 403, with
   nothing recorded or sent, unless [[runnable-database-ids]] holds the database the subject runs against. A failing
@@ -479,8 +497,9 @@
                                                                  [:on-start {:optional true} ifn?]]]
    (let [{:keys [driver database input->table input->query output-table labels expectation->query compiled writes?]}
          (validated-plan subject-type subject (test-definition saved-test) check-runnable)
-         {run-id :id} (data-testing.run-tracking/start-run! subject-type test-id api/*current-user-id*)
-         final-status (atom :error)]
+         {run-id :id} (data-testing.run-tracking/start-run! subject-type test-id api/*current-user-id* (:id database))
+         final-status (atom :error)
+         stored       (atom nil)]
      (try
        (when on-start
          (on-start run-id))
@@ -504,6 +523,10 @@
                     (doseq [table (cond->> (vals input->table) output-table (cons output-table))]
                       (data-testing.executor/drop-temp-table! driver conn table))))))]
          (reset! final-status (:status result))
+         (reset! stored result)
          result)
+       (catch Throwable e
+         (reset! stored (run-refusal subject-type e))
+         (throw e))
        (finally
-         (data-testing.run-tracking/finish-run! run-id @final-status))))))
+         (data-testing.run-tracking/finish-run! run-id @final-status @stored))))))

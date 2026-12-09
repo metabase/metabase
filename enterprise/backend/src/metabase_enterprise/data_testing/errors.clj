@@ -14,7 +14,8 @@
   "Every `:error-type` a test run can throw, and the HTTP status it carries.
 
   400 — the test is wrong, and its author can fix it.
-  403 — the current user may not create or run this test, or change its subject, inputs, expectations or `now`.
+  403 — the current user may not create or run this test, or change its subject, inputs, expectations or `now`, or the
+        test reads something the user may not read.
   422 — the test is fine; the subject or its database prevents a run here.
   501 — the test asks for something not built yet."
   {;; 400 — authoring
@@ -33,12 +34,14 @@
    ::unknown-placeholder        400  ; Expectation SQL writes a `{{...}}` that is not the output token.
    ::missing-input-columns      400  ; A rows input lacks a column the query under test reads.
    ::colliding-columns          400  ; An expectation compares one output column twice, or one the comparison names itself.
+   ::missing-fixture            400  ; An input names a test fixture this instance does not have.
    ::no-output                  400  ; An expectation compares the output of a subject that writes and has none.
    ::invalid-parameters         400  ; The test's parameter values do not fit the action: a hidden or unknown parameter.
    ::parameters-not-taken       400  ; A test sets parameter values for a subject type that takes none.
 
    ;; 403 — the current user
    ::impersonated-user          403  ; The user's connection to the subject's database is impersonated.
+   ::unreadable-fixture         403  ; An input names a test fixture, and the user may not read test fixtures.
 
    ;; 422 — the subject or its environment
    ::unsupported-transform      422  ; Not a query transform (Python, say).

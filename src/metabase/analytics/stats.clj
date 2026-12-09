@@ -513,14 +513,14 @@
   :- [:map [:ok :int] [:not-found :int] [:invalid-format :int] [:total :int]]
   "Get and clear the entity-id translation counter. This is meant to be called during the daily stats collection process."
   []
-  (let [counter (setting/get-value-of-type :json :entity-id-translation-counter)]
+  (let [counter (eid-translation/entity-id-translation-counter)]
     (merge counter {:total (apply + (vals counter))})))
 
 (mu/defn- clear-translation-count!
   "We want to reset the eid translation count on every stat ping, so we do it here."
   []
   (u/prog1 eid-translation/default-counter
-    (setting/set-value-of-type! :json :entity-id-translation-counter <>)))
+    (eid-translation/entity-id-translation-counter! <>)))
 
 (defn- ->one-day-ago []
   (t/minus (t/offset-date-time) (t/days 1)))
@@ -766,6 +766,7 @@
                    [:remote_sync_action_count {:optional true} :int]
                    [:remote_sync_card_count {:optional true} :int]
                    [:remote_sync_content_count {:optional true} :int]
+                   [:remote_sync_custom_viz_plugin_count {:optional true} :int]
                    [:remote_sync_dashboard_count {:optional true} :int]
                    [:remote_sync_data_app_count {:optional true} :int]
                    [:remote_sync_dimension_count {:optional true} :int]
@@ -820,6 +821,7 @@
     [:remote_sync_action_count        (:remote_sync_action_count metric-info 0)                       #{"remote_sync"}]
     [:remote_sync_card_count          (:remote_sync_card_count metric-info 0)                         #{"remote_sync"}]
     [:remote_sync_content_count       (:remote_sync_content_count metric-info 0)                      #{"remote_sync"}]
+    [:remote_sync_custom_viz_plugin_count (:remote_sync_custom_viz_plugin_count metric-info 0)        #{"remote_sync"}]
     [:remote_sync_dashboard_count     (:remote_sync_dashboard_count metric-info 0)                    #{"remote_sync"}]
     [:remote_sync_data_app_count      (:remote_sync_data_app_count metric-info 0)                     #{"remote_sync"}]
     [:remote_sync_dimension_count     (:remote_sync_dimension_count metric-info 0)                    #{"remote_sync"}]
@@ -1039,7 +1041,10 @@
     :enabled   (premium-features/enable-writable-connection?)}
    {:name      :ai-controls
     :available (premium-features/enable-ai-controls?)
-    :enabled   (premium-features/enable-ai-controls?)}])
+    :enabled   (premium-features/enable-ai-controls?)}
+   {:name      :metabot-doctor
+    :available (premium-features/enable-metabot-doctor?)
+    :enabled   (premium-features/enable-metabot-doctor?)}])
 
 (defn- snowplow-features
   []

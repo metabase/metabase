@@ -24,6 +24,8 @@
    [metabase-enterprise.data-testing.action-api]
    [metabase-enterprise.data-testing.api]
    [metabase-enterprise.data-testing.card-api]
+   [metabase-enterprise.data-testing.fixture-api]
+   [metabase-enterprise.data-testing.measure-api]
    [metabase-enterprise.data-testing.run-api]
    [metabase-enterprise.data-testing.segment-api]
    [metabase-enterprise.data-testing.suite-api]
@@ -163,12 +165,14 @@
    "/mfa"                          metabase-enterprise.mfa.routes/routes
    "/browser-sandboxing"           metabase-enterprise.browser-sandboxing.api/routes
    "/permission_debug"             (premium-handler metabase-enterprise.permission-debug.api/routes :advanced-permissions)
+   "/test-fixture"                 (premium-handler metabase-enterprise.data-testing.fixture-api/routes :transforms-testing)
    "/test-suite"                   (premium-handler metabase-enterprise.data-testing.suite-api/routes :transforms-testing)
    "/transform-test"               (premium-handler metabase-enterprise.data-testing.api/routes :transforms-testing)
    ;; TODO (Ngoc 2026-03-25) -- use :transforms-advanced feature flag once it exists
    "/transforms"                   (premium-handler metabase-enterprise.transforms.api/routes :transforms-python)
    "/transforms-python"            (premium-handler metabase-enterprise.transforms-python.api/routes :transforms-python)
    "/scim"                         (premium-handler metabase-enterprise.scim.routes/routes :scim)
+   "/measure-test"                 (premium-handler metabase-enterprise.data-testing.measure-api/routes :transforms-testing)
    "/segment-test"                 (premium-handler metabase-enterprise.data-testing.segment-api/routes :transforms-testing)
    "/semantic-search"              (premium-handler metabase-enterprise.search.semantic.api/routes :semantic-search)
    "/security-center"              (premium-handler metabase-enterprise.security-center.api/routes :admin-security-center)

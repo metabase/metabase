@@ -9,7 +9,7 @@ redirect_from:
 
 Sankey charts show how data flows through multi-dimensional steps. They're useful for showing which elements, called nodes, contribute to the overall flow.
 
-![Left-aligned sankey chart](../images/sankey-left-aligned.png)
+![Left-aligned sankey chart](https://cdn.metabase.com/docs/6f7e613f5f2c9dc5609c5ed7aa8668e340fdecc0b71360aa56264028c5e4c25e/sankey-left-aligned.png)
 
 ## Sankey data shape
 
@@ -21,7 +21,7 @@ To create a Sankey chart, you'll need at least three columns in your results:
 
 If you had raw page views where each row had a source page (like the title of a referrer page) and a target page (like the title for the current page view), you could summarize by count and group by the source, then the target.
 
-![Sankey summarize count and group by source and target](../images/sankey-summarize-count-source-target.png)
+![Sankey summarize count and group by source and target](https://cdn.metabase.com/docs/3e47656e3f6ace96dbdaad5faaa0540f9084877e65f877cd47f413d62370270d/sankey-summarize-count-source-target.png)
 
 Here's the data shape used to create the chart above.
 
@@ -53,7 +53,7 @@ If some of your sources point to targets that point back to the same sources, Me
 
 To select which columns Metabase should use as the source, target, and values for the Sankey chart, click on the **settings** icon in the bottom right to view the **Data** tab.
 
-![Sankey data options](../images/sankey-data-options.png)
+![Sankey data options](https://cdn.metabase.com/docs/328072df9005fb6528036f4661af4304eb3e403b5d141bed860d8403f787dcc2/sankey-data-options.png)
 
 Your data can include more than three columns, but each row must include the required three columns: source, target, and a value to scale the size of the target node.
 
@@ -69,7 +69,7 @@ The chart in the section above is left-aligned. The end nodes, `Exit` and `Purch
 
 For right alignment, the end nodes, `Exit` and `Purchase`, move to the chart's right:
 
-![Right-aligned sankey chart](../images/sankey-right-aligned.png)
+![Right-aligned sankey chart](https://cdn.metabase.com/docs/c0c76bbe96027ae22e6ee2193c95d76a854cd5fb08068641b02ff4d3c4403057/sankey-right-aligned.png)
 
 In this case, justified alignment looks the same, as the end nodes move to take up the whole chart.
 
@@ -79,7 +79,7 @@ Whether an edge (a.k.a. link or arrow) displays its value. Options for displayin
 
 ### Edge color
 
-![Sankey gray edges](../images/sankey-gray-edges.png)
+![Sankey gray edges](https://cdn.metabase.com/docs/58ee1976bd68330ee816642a40c6c9bc55118ff9b48594b5800bdc72f90a2ae1/sankey-gray-edges.png)
 
 Options for edge colors include:
 

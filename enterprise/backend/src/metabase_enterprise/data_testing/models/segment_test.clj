@@ -11,6 +11,7 @@
    [metabase-enterprise.data-testing.util :as data-testing.util]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.audit-app.core :as audit]
+   [metabase.eid-translation.spec :as eid-translation]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.remote-sync.core :as remote-sync]
@@ -61,7 +62,7 @@
   {:model      :model/SegmentTest
    :run-topics {:start   :event/segment-test-run-start
                 :timeout :event/segment-test-run-timeout}
-   ;; A suite records a typed refusal of the subject as the member's refusal.
+   ;; A suite records a typed refusal of the subject as the member's refusal, for a caller who may run the test.
    :subject    #(testable-segment (:segment_id %))
    :untested   data-testing.db/untested-segments})
 
@@ -132,12 +133,16 @@
                          :creator_id serialization/user-transform
                          :now        data-testing.models/now-transform}
    :storage-paths       data-testing.serialization/segment-test-storage-paths
-   :import-dependencies data-testing.serialization/segment-test-import-dependencies})
+   :import-dependencies data-testing.serialization/segment-test-import-dependencies
+   :export-dependencies data-testing.serialization/saved-test-export-dependencies})
 
 (defmethod remote-sync/spec :model/SegmentTest
   [_model]
   {:synced-items         data-testing.db/synced-segment-test-items
    :synced-filter-clause data-testing.db/synced-segment-tests-clause})
+
+(defmethod eid-translation/spec :model/SegmentTest [_model]
+  {:names [:segment-test]})
 
 (defmethod revisions/spec :model/SegmentTest [_model]
   {:track         revision-columns

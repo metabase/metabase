@@ -1,6 +1,7 @@
 import type { WritebackAction, WritebackActionId } from "./actions";
 import type { Card, CardId } from "./card";
 import type { DataTestRun } from "./data-test-run";
+import type { Measure, MeasureId } from "./measure";
 import type { Segment, SegmentId } from "./segment";
 import type { Transform, TransformId } from "./transform";
 import type { UserId } from "./user";
@@ -29,11 +30,18 @@ export type DataTestSqlData = {
   sql: string;
 };
 
+export type DataTestFixtureData = {
+  format: "fixture";
+  fixture_id: string;
+};
+
 export type DataTestData = DataTestRowsData | DataTestSqlData;
+
+export type DataTestInputData = DataTestData | DataTestFixtureData;
 
 export type DataTestInput = {
   table: DataTestTable;
-} & DataTestData;
+} & DataTestInputData;
 
 export type DataTestEqualsExpectation = {
   type: "equals";
@@ -73,12 +81,55 @@ export type ListTransformTestsRequest = {
 
 export type TransformTestResultStatus = "passed" | "failed" | "error";
 
-export type TransformTestExpectationResult = {
+export type DataTestResultColumn = {
   name: string;
-  type: DataTestExpectation["type"];
-  status: TransformTestResultStatus;
-  error?: { type: string; message: string };
+  database_type: string;
 };
+
+export type DataTestCellMismatch = {
+  column: string;
+  expected: DataTestRowValue;
+  actual: DataTestRowValue;
+};
+
+type DataTestExpectationResultBase<TType extends DataTestExpectation["type"]> =
+  {
+    name: string;
+    type: TType;
+  };
+
+type DataTestExpectationErrorResult<TType extends DataTestExpectation["type"]> =
+  DataTestExpectationResultBase<TType> & {
+    status: "error";
+    columns?: DataTestResultColumn[];
+    error?: { type: string; message: string };
+  };
+
+export type DataTestEqualsExpectationResult =
+  | DataTestExpectationErrorResult<"equals">
+  | (DataTestExpectationResultBase<"equals"> & {
+      status: "passed" | "failed";
+      columns: DataTestResultColumn[];
+      "row-counts": { actual: number; expected: number };
+      "extra-rows": DataTestRow[];
+      "missing-rows": DataTestRow[];
+      "cell-mismatches": DataTestCellMismatch[];
+      truncated: number;
+    });
+
+export type DataTestEmptyExpectationResult =
+  | DataTestExpectationErrorResult<"empty">
+  | (DataTestExpectationResultBase<"empty"> & { status: "passed" })
+  | (DataTestExpectationResultBase<"empty"> & {
+      status: "failed";
+      columns: DataTestResultColumn[];
+      sample: DataTestRow[];
+      truncated: number;
+    });
+
+export type TransformTestExpectationResult =
+  | DataTestEqualsExpectationResult
+  | DataTestEmptyExpectationResult;
 
 export type RunTransformTestResponse = {
   status: TransformTestResultStatus;
@@ -99,8 +150,17 @@ export type CardTest = {
   expectations: DataTestExpectation[];
   created_at: string;
   updated_at: string;
+  last_run: DataTestRun | null;
+  can_run: boolean;
   card?: Card;
 };
+
+export type ListCardTestsRequest = {
+  "card-id"?: CardId;
+  "include-archived"?: boolean;
+};
+
+export type RunCardTestResponse = RunTransformTestResponse;
 
 export type ActionTestId = number;
 
@@ -116,8 +176,16 @@ export type ActionTest = {
   expectations: DataTestExpectation[];
   created_at: string;
   updated_at: string;
+  last_run: DataTestRun | null;
   action?: WritebackAction;
 };
+
+export type ListActionTestsRequest = {
+  "action-id"?: WritebackActionId;
+  "include-archived"?: boolean;
+};
+
+export type RunActionTestResponse = RunTransformTestResponse;
 
 export type SegmentTestId = number;
 
@@ -132,5 +200,31 @@ export type SegmentTest = {
   expectations: DataTestExpectation[];
   created_at: string;
   updated_at: string;
+  last_run: DataTestRun | null;
+  can_run: boolean;
   segment?: Segment;
+};
+
+export type ListSegmentTestsRequest = {
+  "segment-id"?: SegmentId;
+  "include-archived"?: boolean;
+};
+
+export type RunSegmentTestResponse = RunTransformTestResponse;
+
+export type MeasureTestId = number;
+
+export type MeasureTest = {
+  id: MeasureTestId;
+  entity_id: string;
+  measure_id: MeasureId;
+  creator_id: UserId;
+  name: string;
+  description: string | null;
+  now: string | null;
+  inputs: DataTestInput[];
+  expectations: DataTestExpectation[];
+  created_at: string;
+  updated_at: string;
+  measure?: Measure;
 };

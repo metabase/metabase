@@ -19,7 +19,7 @@ type SetupOpts = {
   measures?: Measure[];
   table?: Partial<Table>;
   isAdmin?: boolean;
-  remoteSyncType?: EnterpriseSettings["remote-sync-type"];
+  remoteSyncType?: EnterpriseSettings["git-sync-type"];
   isEnterprise?: boolean;
 };
 
@@ -43,8 +43,8 @@ export function setup({
 
   if (isEnterprise) {
     const settings = mockSettings({
-      "remote-sync-type": remoteSyncType,
-      "remote-sync-enabled": !!remoteSyncType,
+      "git-sync-type": remoteSyncType,
+      "git-sync-enabled": !!remoteSyncType,
       "token-features": createMockTokenFeatures({
         library: true,
         remote_sync: true,
@@ -59,8 +59,8 @@ export function setup({
   } else {
     state = createMockState({
       settings: mockSettings({
-        "remote-sync-type": remoteSyncType,
-        "remote-sync-enabled": !!remoteSyncType,
+        "git-sync-type": remoteSyncType,
+        "git-sync-enabled": !!remoteSyncType,
       }),
       currentUser: createMockUser({ is_superuser: isAdmin }),
     });

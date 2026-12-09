@@ -166,10 +166,13 @@
      {"orders"  (for [id [1 2 3]] {:id id :model "card" :name (str "Orders " id)})
       "reports" (for [id (range 1 1001)] {:id id :model "card" :name (str "Report " id)})}
      (fn []
-       (testing "a page cut short gives the total as a lower bound, since search caps the ranked pool"
-         (is (= ["Showing 1 of at least 1000 results. To see more, raise `limit` (max 50) or make the queries more specific."]
-                (result-notes (:output (invoke-search [#'search/search-tool]
-                                                      {:keyword_queries ["reports"] :limit 1}))))))
+       (testing "pagination advice respects the maximum limit"
+         (doseq [[limit hint] [[1 "Raise `limit` (max 50) to check more close candidates."]
+                               [50 (str "More close candidates were retrieved. "
+                                        "Use a more specific query to narrow the search.")]]]
+           (is (= [(str "Results on this page: " limit) hint]
+                  (result-notes (:output (invoke-search [#'search/search-tool]
+                                                        {:keyword_queries ["reports"], :limit limit})))))))
        (testing "a page that holds every match gives the total"
          (is (= ["Total results: 3"]
                 (result-notes (:output (invoke-search [#'search/search-tool] {:keyword_queries ["orders"]}))))))
@@ -181,6 +184,150 @@
        (testing "a search whose every query fails is a search failure the agent can recover from"
          (is (= {:class :recoverable :code ::search/search-failed}
                 (:error (invoke-search [#'search/search-tool] {:keyword_queries ["broken" "also broken"]})))))))))
+
+(def ^:private weak-note
+  (str "Results marked weak_match=\"true\" are only loosely related by meaning to the semantic queries. "
+       "Check their names and descriptions before using one."))
+
+(deftest weak-matches-follow-strong-ones-test
+  (mt/with-premium-features #{:semantic-search}
+    (mt/with-test-user :rasta
+      (do-with-search-stub!
+       [:search.engine/semantic]
+       ;; Leads ranks above Pipeline, so only listing weak hits last puts Pipeline first.
+       {"sales pipeline" [{:id 2 :model "card" :name "Leads" :weak_match true}
+                          {:id 1 :model "card" :name "Pipeline"}
+                          {:id 3 :model "card" :name "Opportunities" :weak_match true}]
+        "opportunities"  [{:id 3 :model "card" :name "Opportunities"}]
+        "far away"       [{:id 4 :model "card" :name "Holidays" :weak_match true}]}
+       (fn []
+         (testing "a hit a keyword search also found is not weak, and weak hits come last"
+           (let [{:keys [output structured-output data-parts]}
+                 (invoke-search [#'search/search-tool] {:semantic_queries ["sales pipeline"]
+                                                        :keyword_queries  ["opportunities"]})]
+             ;; Pipeline and Opportunities each lead one strong list, so they tie and either may come first.
+             (is (= #{[3 nil] [1 nil]} (set (take 2 (map (juxt :id :weak_match) (:data structured-output))))))
+             (is (= [2 true] ((juxt :id :weak_match) (last (:data structured-output)))))
+             (let [items (get-in data-parts [0 :data :results])]
+               (is (= 3 (count items)))
+               (is (= [2] (mapv :id (filter :weak_match items)))))
+             (is (str/includes? output "name=\"Leads\" weak_match=\"true\""))
+             (is (not (str/includes? output "name=\"Pipeline\" weak_match")))
+             (is (= ["Total results: 3" weak-note] (result-notes output)))))
+         (testing "weak hits page with the others, but don't count towards the total that promises more results"
+           (is (=? {:total 3 :strong-total 1}
+                   (meta (search/search {:semantic-queries ["sales pipeline"] :limit 1})))))
+         (testing "a truncated page gives the retrieved count when all remaining hits are weak"
+           (doseq [limit [1 2]]
+             (let [notes (result-notes (:output (invoke-search [#'search/search-tool]
+                                                               {:semantic_queries ["sales pipeline"], :limit limit})))]
+               (is (= (str "Showing " limit " of 3 retrieved results (1 close match).") (first notes))))))
+         (testing "a page of only weak hits says that nothing is a close match"
+           (let [notes (result-notes (:output (invoke-search [#'search/search-tool]
+                                                             {:semantic_queries ["far away"]})))]
+             (is (= ["Total results: 1" "<no-close-matches>"] (take 2 notes)))
+             (is (= "</no-close-matches>" (last notes))))))))))
+
+(deftest stale-document-page-count-test
+  (mt/with-premium-features #{:semantic-search}
+    (mt/with-test-user :rasta
+      (let [deleted {:id Integer/MAX_VALUE, :model "document", :name "Deleted"}
+            weak    {:id 1, :model "card", :name "Forecast", :weak_match true}]
+        (do-with-search-stub!
+         [:search.engine/semantic]
+         {"mixed"      [deleted weak]
+          "stale"      [deleted]
+          "short page" [(dissoc weak :weak_match) deleted (assoc weak :id 2)]
+          "truncated"  [deleted (dissoc weak :weak_match)]
+          "stale tail" [(dissoc weak :weak_match) deleted (update deleted :id dec)]}
+         (fn []
+           (let [page (fn [query limit] (invoke-search [#'search/search-tool]
+                                                       {:semantic_queries [query], :limit limit}))]
+             (doseq [[query summary note] [["mixed" "Total results: 1" "<no-close-matches>"]
+                                           ["stale" "Total results: 0" "<no-results>"]]]
+               (let [notes (result-notes (:output (invoke-search [#'search/search-tool] {:semantic_queries [query]})))]
+                 (is (= [summary note] (take 2 notes)))))
+             (testing "a full first page can be followed entirely by stale candidates"
+               (is (= ["Results on this page: 1" "Raise `limit` (max 50) to check more close candidates."]
+                      (result-notes (:output (page "stale tail" 1)))))
+               (is (= ["Forecast"] (mapv :name (get-in (page "stale tail" 3) [:structured-output :data])))))
+             (testing "a larger page can recover a close hit after a stale first hit"
+               (is (= ["Showing 0 of 2 retrieved candidates." "<no-results>"
+                       "Raise `limit` (max 50) to check more close candidates." "</no-results>"]
+                      (result-notes (:output (page "truncated" 1)))))
+               (is (= ["Forecast"] (mapv :name (get-in (page "truncated" 2) [:structured-output :data])))))
+             (testing "a shortened page distinguishes visible hits from retrieved candidates"
+               (let [result (page "short page" 2)]
+                 (is (= ["Showing 1 of 3 retrieved candidates."
+                         "Raise `limit` (max 50) to check the remaining candidates."]
+                        (result-notes (:output result))))))
+             (testing "an empty first page can still have weak candidates beyond the limit"
+               (let [result (page "mixed" 1)]
+                 (let [results (search/search {:semantic-queries ["mixed"], :limit 1, :debug? true})]
+                   (is (empty? results))
+                   (is (=? {:candidates 2, :close_candidates 1, :page_candidates 1, :visible 0, :beyond_page 1}
+                           (:search-debug (meta results)))))
+                 (is (= ["Showing 0 of 2 retrieved candidates." "<no-results>"
+                         "Raise `limit` (max 50) to check the remaining candidates." "</no-results>"]
+                        (result-notes (:output result)))))))))))))
+
+(deftest weak-hits-do-not-reorder-strong-ones-test
+  (testing "a weak hit ranked above strong ones in a query's list leaves their fused order as it is without it"
+    (mt/with-premium-features #{:semantic-search}
+      (mt/with-test-user :rasta
+        (let [card       (fn [id] {:id id :model "card" :name (str "Card " id)})
+              weak       (assoc (card 9) :weak_match true)
+              ids        (fn [lists]
+                           (do-with-search-stub!
+                            [:search.engine/semantic]
+                            lists
+                            #(mapv :id (search/search {:semantic-queries ["first query" "second query"]}))))
+              ;; Folding the weak hit into the first list's ranks would put card 2 ahead of card 3.
+              lists      {"first query"  [(card 1) (card 2) weak (card 3)]
+                          "second query" [(card 3) (card 2)]}
+              strong-ids (ids (update lists "first query" #(vec (remove :weak_match %))))]
+          (is (= [1 3 2] strong-ids))
+          (is (= (conj strong-ids 9) (ids lists))))))))
+
+(deftest strong-hits-take-no-place-in-the-weak-ranking-test
+  (testing "a hit strong for one query and weak for others takes no rank among the weak hits"
+    (mt/with-premium-features #{:semantic-search}
+      (mt/with-test-user :rasta
+        (let [card  (fn [id] {:id id :model "card" :name (str "Card " id)})
+              weak  (fn [id] (assoc (card id) :weak_match true))
+              ;; Card 7 is strong for the last query. Ranked ahead of card 9 in two weak lists, it would leave card 9
+              ;; second in each, behind card 8, which is first in one list and second in another.
+              lists {"a" [(weak 7) (weak 9)]
+                     "b" [(weak 7) (weak 9)]
+                     "c" [(weak 8)]
+                     "d" [(weak 10) (weak 8)]
+                     "e" [(card 7)]}]
+          (is (= [7 9 8 10]
+                 (do-with-search-stub!
+                  [:search.engine/semantic]
+                  lists
+                  #(mapv :id (search/search {:semantic-queries ["a" "b" "c" "d" "e"]}))))))))))
+
+(deftest vector-selection-setting-reaches-the-search-context-test
+  (mt/with-test-user :rasta
+    (let [contexts (atom [])]
+      (mt/with-dynamic-fn-redefs [perms/impersonated-user?     (constantly false)
+                                  perms/sandboxed-user?        (constantly false)
+                                  search.engine/active-engines (constantly [:search.engine/semantic])
+                                  search-core/ranked-results   (fn [ctx] (swap! contexts conj ctx) [])]
+        (testing "the default rule tops searches up to 10"
+          (search/search {:semantic-queries ["orders"]})
+          (is (=? [{:vector-selection :floor :vector-k 10}] @contexts)))
+        (reset! contexts [])
+        (testing "a changed vector count reaches the search context"
+          (mt/with-temporary-setting-values [metabot-search-vector-k 20]
+            (search/search {:semantic-queries ["orders"]})
+            (is (=? [{:vector-selection :floor, :vector-k 20}] @contexts))))
+        (reset! contexts [])
+        (testing "the cutoff rule leaves the context as it was"
+          (mt/with-temporary-setting-values [metabot-search-vector-selection :cutoff]
+            (search/search {:semantic-queries ["orders"]})
+            (is (not-any? :vector-selection @contexts))))))))
 
 (deftest empty-search-explains-itself-test
   (let [explain (fn [tool-var args metabot]
@@ -557,7 +704,7 @@
                (mt/with-log-messages-for-level [logs [metabase.metabot.tools.search :error]]
                  (let [results (search* {:partial-results? true})]
                    (is (= [1] (map :id results)))
-                   (is (= {:total 1 :failed-queries ["broken"]} (meta results)))
+                   (is (= {:total 1 :strong-total 1 :failed-queries ["broken"]} (meta results)))
                    (is (=? [{:level :error :e #(= "Search index unavailable" (ex-message %))}] (logs))))))
              (testing "without partial-results?, any failure fails the search"
                (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Search index unavailable" (search* {}))))
@@ -575,7 +722,7 @@
                                                    (if (= :search.engine/appdb engine)
                                                      [(str/join " OR " terms)]
                                                      terms))]
-           (is (= {:total 1 :failed-queries ["a" "b"]}
+           (is (= {:total 1 :strong-total 1 :failed-queries ["a" "b"]}
                   (meta (search/search {:semantic-queries ["orders"]
                                         :term-queries     ["a" "b"]
                                         :entity-types     ["question"]
@@ -668,6 +815,67 @@
       (is (str/includes? xml "is_official=\"true\""))
       (is (str/includes? xml "data_layer=\"final\""))
       (is (not (str/includes? xml "data_authority"))))))
+
+(deftest ^:parallel postprocess-search-result-library-membership-test
+  (let [metric {:model  "metric", :id 9, :name "Completed deliveries"
+                :scores [{:name :official-collection, :score 0, :weight 1, :contribution 0}]}]
+    (testing "Library membership comes from the type of the result's collection"
+      (is (true? (:in_library (#'search/postprocess-search-result
+                               (assoc metric :collection {:id 3 :name "Metrics" :type "library-metrics"})))))
+      (is (false? (:in_library (#'search/postprocess-search-result
+                                (assoc metric :collection {:id 4 :name "Other" :type nil}))))))
+    (testing "A result from an engine without the official collection score leaves membership unspecified"
+      (let [result (assoc metric :scores [{:name :text, :score 1}])]
+        (is (not (contains? (#'search/postprocess-search-result result) :in_library)))))))
+
+(deftest search-tool-library-membership-test
+  (mt/with-test-user :crowberto
+    (mt/with-premium-features #{:library :official-collections}
+      (search.tu/with-appdb-search-if-available-without-fallback
+        (mt/with-temp [:model/Collection {library-id :id}  {:type collection/library-metrics-collection-type}
+                       :model/Collection {official-id :id} {:authority_level "official"}]
+          (mt/with-model-cleanup [:model/Card]
+            (let [mp (mt/metadata-provider)
+                  metric {:type                   :metric
+                          :creator_id             api/*current-user-id*
+                          :database_id            (mt/id)
+                          :display                :scalar
+                          :visualization_settings {}
+                          :dataset_query          (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                                                      (lib/aggregate (lib/count)))}
+                  [library-metric official-metric]
+                  (card/create-cards! [(assoc metric :name "MembershipScope Cedar" :collection_id library-id)
+                                       (assoc metric :name "MembershipScope Maple" :collection_id official-id)])
+                  result (invoke-search [#'search/search-tool] {:keyword_queries ["MembershipScope"]
+                                                                :entity_types    ["metric"]})
+                  data (get-in result [:structured-output :data])
+                  flags-by-id (u/for-map [hit data]
+                                [(:id hit) (select-keys hit [:in_library :curated :official])])]
+              (is (= {(:id library-metric)  {:in_library true,  :curated true, :official false}
+                      (:id official-metric) {:in_library false, :curated true, :official true}}
+                     flags-by-id)))))))))
+
+(deftest search-tool-document-library-membership-test
+  (mt/with-test-user :crowberto
+    (mt/with-premium-features #{:library}
+      (search.tu/with-appdb-search-if-available-without-fallback
+        (mt/with-temp [:model/Collection {library-id :id} {:type collection/library-dashboards-collection-type}
+                       :model/Collection {plain-id :id}   {}
+                       :model/Document {library-doc-id :id} {:name          "MembershipScope Birch"
+                                                             :collection_id library-id
+                                                             :document      "{\"type\":\"doc\"}"
+                                                             :creator_id    (mt/user->id :crowberto)}
+                       :model/Document {plain-doc-id :id} {:name          "MembershipScope Alder"
+                                                           :collection_id plain-id
+                                                           :document      "{\"type\":\"doc\"}"
+                                                           :creator_id    (mt/user->id :crowberto)}]
+          (search-core/reindex! {:async? false, :in-place? true})
+          (let [result (invoke-search [#'search/search-tool] {:keyword_queries ["MembershipScope"]
+                                                              :entity_types    ["document"]})]
+            (is (= {library-doc-id {:in_library true,  :curated true}
+                    plain-doc-id   {:in_library false, :curated false}}
+                   (u/for-map [hit (get-in result [:structured-output :data])]
+                     [(:id hit) (select-keys hit [:in_library :curated])])))))))))
 
 (deftest ^:parallel postprocess-search-result-test-2
   (testing "model (dataset) result postprocessing"

@@ -43,7 +43,8 @@
   (:import
    (java.io File)
    (java.nio.file Files Path StandardCopyOption)
-   (java.nio.file.attribute FileAttribute)))
+   (java.nio.file.attribute FileAttribute)
+   (java.util Arrays)))
 
 (set! *warn-on-reflection* true)
 
@@ -89,12 +90,16 @@
     diff))
 
 (defn compare-files
-  "Test for differences between two YAML files. Ignores some keys and some key ordering."
-  [file1 file2]
-  (->> (data/diff (read-yaml file1)
-                  (read-yaml file2))
-       (take 2)
-       non-empty-diff))
+  "Test for differences between two YAML files. Ignores some keys and some key ordering. A resource file beside an
+  entity's YAML, such as a plugin's bundle, must match byte for byte."
+  [^File file1 ^File file2]
+  (if (str/ends-with? (.getName file1) ".yaml")
+    (->> (data/diff (read-yaml file1)
+                    (read-yaml file2))
+         (take 2)
+         non-empty-diff)
+    (when-not (Arrays/equals (Files/readAllBytes (.toPath file1)) (Files/readAllBytes (.toPath file2)))
+      [:resource-file-differs])))
 
 (defn load-extract!
   "Perform a round-trip of loading an existing serialization, then serializing it again."
@@ -138,9 +143,12 @@
     metabase-enterprise.serialization.v2.e2e-test;
   - CardTest: the card-test round-trip tests, in metabase-enterprise.serialization.v2.e2e-test;
   - SegmentTest: segment-test-round-trip-test, in metabase-enterprise.serialization.v2.e2e-test;
+  - MeasureTest: measure-test-round-trip-test, in metabase-enterprise.serialization.v2.e2e-test;
   - DataApp: metabase-enterprise.data-apps.serialization-test;
-  - TestSuite: the push and pull tests of metabase-enterprise.data-testing.suite-remote-sync-test."
-  #{:model/ActionTest :model/CardTest :model/DataApp :model/OsiAiContext :model/SegmentTest :model/TestSuite :model/TransformTest})
+  - TestSuite: the push and pull tests of metabase-enterprise.data-testing.suite-remote-sync-test;
+  - TestFixture: the round-trip, push and pull tests of metabase-enterprise.data-testing.fixture-serialization-test."
+  #{:model/ActionTest :model/CardTest :model/DataApp :model/MeasureTest :model/OsiAiContext :model/SegmentTest
+    :model/TestFixture :model/TestSuite :model/TransformTest})
 
 (defn add-to-baseline!
   "Use this within v2.extract-test where relevant to add their fixtures to the baseline."

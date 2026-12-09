@@ -288,6 +288,9 @@
    [:vector-search-max-scan-tuples       {:optional true} [:maybe ms/PositiveInt]]
    [:vector-search-explain?              {:optional true} [:maybe boolean?]]
    [:vector-search-force-index?          {:optional true} [:maybe boolean?]]
+   ;; semantic engine: which vector hits to keep, and how many the `:floor` rule tops a search up to
+   [:vector-selection                    {:optional true} [:maybe [:enum :cutoff :floor]]]
+   [:vector-k                            {:optional true} [:maybe ms/PositiveInt]]
    [:search-native-query                 {:optional true} [:maybe boolean?]]
    [:model-ancestors?                    {:optional true} [:maybe boolean?]]
    [:verified                            {:optional true} [:maybe true?]]
@@ -330,6 +333,8 @@
            vector-search-max-scan-tuples
            vector-search-explain?
            vector-search-force-index?
+           vector-selection
+           vector-k
            search-native-query
            search-string
            table-db-id
@@ -339,9 +344,7 @@
   ;; for prod where Malli is disabled
   {:pre [(pos-int? current-user-id)]}
   (when (some? verified)
-    (premium-features/assert-has-any-features
-     [:content-verification :official-collections]
-     (deferred-tru "Content Management or Official Collections")))
+    (premium-features/assert-has-feature :content-verification (deferred-tru "Content verification")))
   (let [context (some-> context search.config/normalized-context)
         models (if (seq models) models search.config/all-models)
         engine (parse-engine search-engine)
@@ -377,6 +380,8 @@
                  (some? vector-search-max-scan-tuples)       (assoc :vector-search-max-scan-tuples vector-search-max-scan-tuples)
                  (some? vector-search-explain?)              (assoc :vector-search-explain? vector-search-explain?)
                  (some? vector-search-force-index?)          (assoc :vector-search-force-index? vector-search-force-index?)
+                 (some? vector-selection)                    (assoc :vector-selection vector-selection)
+                 (some? vector-k)                            (assoc :vector-k vector-k)
                  (some? search-native-query)                 (assoc :search-native-query search-native-query)
                  (some? verified)                            (assoc :verified verified)
                  (some? curated)                             (assoc :curated? curated)
@@ -576,6 +581,13 @@
              item))
          search-results)))
 
+(defn paginate-results
+  "Select the requested page from the ranked search results."
+  [search-ctx ranked]
+  (cond->> ranked
+    (some? (:offset-int search-ctx)) (drop (:offset-int search-ctx))
+    (some? (:limit-int search-ctx)) (take (:limit-int search-ctx))))
+
 (defn search-results
   "Paginate `ranked` per `search-ctx`, hydrate and serialize that page, and wrap it in the search
   API response shape. `ranked` is any ranked seq of normalized index records — the output of
@@ -591,9 +603,7 @@
   ;; performance — the ranked set is already capped by `max-filtered-results` — but doing the
   ;; slice here lets downstream steps amortize their batch hydrations over ~limit rows instead
   ;; of the full cap.
-  (let [paginated-results (cond->> ranked
-                            (some? (:offset-int search-ctx)) (drop (:offset-int search-ctx))
-                            (some? (:limit-int search-ctx)) (take (:limit-int search-ctx))
+  (let [paginated-results (cond->> (paginate-results search-ctx ranked)
                             true hydrate-dashboards
                             true hydrate-user-metadata
                             (:include-metadata? search-ctx) (add-metadata)

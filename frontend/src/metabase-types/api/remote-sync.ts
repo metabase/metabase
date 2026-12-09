@@ -1,11 +1,13 @@
 import type { WritebackAction } from "./actions";
 import type { Card } from "./card";
 import type { Collection, RegularCollectionId } from "./collection";
+import type { CustomVizPlugin } from "./custom-viz-plugin";
 import type { Dashboard } from "./dashboard";
 import type { DataApp } from "./data-app";
 import type {
   ActionTest,
   CardTest,
+  MeasureTest,
   SegmentTest,
   TransformTest,
 } from "./data-test";
@@ -52,6 +54,11 @@ export type RemoteSyncCollectionData = Pick<
   "id" | "name" | "type" | "location" | "effective_ancestors"
 >;
 
+export type RemoteSyncCustomVizPluginData = Pick<
+  CustomVizPlugin,
+  "id" | "identifier" | "display_name"
+>;
+
 export type RemoteSyncDashboardData = Pick<
   Dashboard,
   "id" | "name" | "collection_id" | "collection"
@@ -79,6 +86,11 @@ export type RemoteSyncGlossaryData = Pick<GlossaryItem, "id" | "term">;
 export type RemoteSyncMeasureData = Pick<
   Measure,
   "id" | "name" | "table_id" | "table"
+>;
+
+export type RemoteSyncMeasureTestData = Pick<
+  MeasureTest,
+  "id" | "name" | "measure_id" | "measure"
 >;
 
 export type RemoteSyncNativeQuerySnippetData = Pick<
@@ -128,6 +140,7 @@ type RemoteSyncItemDataByModel = {
   card: RemoteSyncCardData;
   cardtest: RemoteSyncCardTestData;
   collection: RemoteSyncCollectionData;
+  customvizplugin: RemoteSyncCustomVizPluginData;
   dashboard: RemoteSyncDashboardData;
   dataapp: RemoteSyncDataAppData;
   dimension: RemoteSyncDimensionData;
@@ -135,6 +148,7 @@ type RemoteSyncItemDataByModel = {
   fieldusersettings: RemoteSyncFieldUserSettingsData;
   glossary: RemoteSyncGlossaryData;
   measure: RemoteSyncMeasureData;
+  measuretest: RemoteSyncMeasureTestData;
   nativequerysnippet: RemoteSyncNativeQuerySnippetData;
   pythonlibrary: RemoteSyncPythonLibraryData;
   segment: RemoteSyncSegmentData;
@@ -207,7 +221,6 @@ export type HasRemoteChangesResponse = {
 };
 
 export type ExportChangesRequest = {
-  branch: string;
   message?: string;
   force?: boolean;
   merge?: boolean;
@@ -216,10 +229,6 @@ export type ExportChangesRequest = {
 export type ExportChangesResponse = {
   message: string;
   task_id: RemoteSyncTaskId;
-};
-
-export type ExportPreflightRequest = {
-  branch: string;
 };
 
 export type RemoteSyncMergeSummary = {
@@ -243,10 +252,8 @@ export type ExportPreflightResponse = {
 };
 
 export type ImportChangesRequest = {
-  branch?: string;
   force?: boolean;
   merge?: boolean;
-  expected_branch?: string;
 };
 
 export type ImportChangesResponse = {
@@ -267,12 +274,12 @@ export type StashChangesResponse = {
 };
 
 export type UpdateRemoteSyncSettingsRequest = {
-  "remote-sync-url"?: string | null;
-  "remote-sync-token"?: string | null;
-  "remote-sync-type"?: RemoteSyncType | null;
-  "remote-sync-branch"?: string | null;
-  "remote-sync-auto-import"?: boolean | null;
-  "remote-sync-branch-read-only"?: boolean | null;
+  "git-sync-url"?: string | null;
+  "git-sync-token"?: string | null;
+  "git-sync-type"?: RemoteSyncType | null;
+  "git-sync-branch"?: string | null;
+  "git-sync-auto-import"?: boolean | null;
+  "git-sync-branch-read-only"?: boolean | null;
   collections?: Record<RegularCollectionId, boolean> | null;
 };
 
@@ -349,8 +356,8 @@ export type GetBranchesResponse = {
 };
 
 export type TestRemoteSyncConnectionRequest = {
-  "remote-sync-url"?: string | null;
-  "remote-sync-token"?: string | null;
+  "git-sync-url"?: string | null;
+  "git-sync-token"?: string | null;
 };
 
 export type TestRemoteSyncConnectionResponse = {
