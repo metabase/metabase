@@ -89,7 +89,7 @@
   [_]
   (for [engine (map name (search.engine/known-engines))
         event  [:acquired :busy :taken-over :heartbeat-error :lost :coordinate-obsolete :release-error
-                :refused-in-transaction]]
+                :refused-in-transaction :cleanup-error]]
     {:engine engine, :event event}))
 
 (defmethod analytics.core/known-labels :metabase-search/engine-default
