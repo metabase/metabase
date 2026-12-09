@@ -542,6 +542,17 @@
     (is (= {} (driver/table-statistics :h2 nil {:id 1 :name "t"} [{:id 2 :name "f"}] {:max-cost :metadata})))
     (is (false? (driver/database-supports? :h2 :table-statistics nil)))))
 
+(deftest ^:parallel table-statistics-fingerprint-schema-test
+  (testing "a fingerprint of the distinct count and the nil fraction only"
+    (is (mr/validate ::driver/table-statistics.result
+                     {:fields {12 {:fingerprint {} :origin {:source :catalog :kind :exact}}}}))
+    (doseq [fingerprint [{:global {:distinct-count 51} :type {:type/Number {:min 1.0}}}
+                         {:type {:type/Text {:average-length 3.0}}}
+                         {:global {:distinct-count 51 :min 1}}]]
+      (is (not (mr/validate ::driver/table-statistics.result
+                            {:fields {12 {:fingerprint fingerprint :origin {:source :catalog :kind :exact}}}}))
+          (pr-str fingerprint)))))
+
 (deftest ^:parallel table-statistics-schemas-test
   (testing "the options: the cost the caller accepts, the parts it wants, and the most values of a list"
     (is (mr/validate ::driver/table-statistics.options {:max-cost :metadata}))

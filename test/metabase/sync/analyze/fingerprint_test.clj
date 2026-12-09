@@ -685,18 +685,14 @@
   (testing "a distinct count that is not exact is at least the sample's"
     (is (= 40 (get-in (first (merge-catalog {:global {:distinct-count 5}} :sampled)) [:global :distinct-count])))
     (is (= 5 (get-in (first (merge-catalog {:global {:distinct-count 5}} :exact)) [:global :distinct-count]))))
-  (testing "a range from a catalog that is not exact only widens the sample's"
-    (is (= {:min 1.0 :max 10.0 :avg 7.0}
-           (get-in (first (merge-catalog {:type {:type/Number {:min 1.0 :max 8.0 :avg 3.0}}} :sampled))
-                   [:type :type/Number]))))
-  (testing "an exact catalog gives every part it has"
-    (is (= {:min 1.0 :max 8.0 :avg 3.0}
-           (get-in (first (merge-catalog {:type {:type/Number {:min 1.0 :max 8.0 :avg 3.0}}} :exact))
-                   [:type :type/Number]))))
-  (testing "a type part that the sample does not have is not used"
-    (let [[fingerprint origin] (merge-catalog {:type {:type/Text {:average-length 3.0}}} :exact)]
-      (is (= sample-fingerprint fingerprint))
-      (is (nil? (:parts origin)))))
+  (doseq [kind [:sampled :exact]]
+    (testing (str "a part other than the distinct count and the nil fraction, from a " kind " catalog, is not used")
+      (is (= [sample-fingerprint {:source :sample}]
+             (merge-catalog {:type {:type/Number {:min 1.0 :max 8.0 :avg 3.0}}} kind)))
+      (is (= ["global.distinct-count"]
+             (map :part (:parts (second (merge-catalog {:global {:distinct-count 51}
+                                                        :type   {:type/Number {:min 1.0}}}
+                                                       kind))))))))
   (testing "a nil in the answer is no value"
     (is (= sample-fingerprint (first (merge-catalog {:global {:nil% nil}} :exact)))))
   (testing "a catalog origin that the stored origin's schema does not accept gives the sample's, since the stored
@@ -839,6 +835,18 @@
       (let [answer (assoc-in name-answer [:origin :debug] {:values ["a value of the column"]})
             field  (get (fingerprint-in-one-run! {:answer (answer-for #{"NAME"} answer)}) "NAME")]
         (is (= 100 (get-in field [:fingerprint :global :distinct-count])))
+        (is (nil? (get-in field [:fingerprint_origin :parts])))))))
+
+(deftest catalog-answer-with-another-fingerprint-part-is-not-used-test
+  (mt/test-driver :h2
+    (testing "an answer with a fingerprint part other than the distinct count and the nil fraction, even an exact one,
+             is not used"
+      (let [answer (-> name-answer
+                       (assoc-in [:fingerprint :type :type/Text :average-length] 3.0)
+                       (assoc-in [:origin :kind] :exact))
+            field  (get (fingerprint-in-one-run! {:answer (answer-for #{"NAME"} answer)}) "NAME")]
+        (is (= 100 (get-in field [:fingerprint :global :distinct-count])))
+        (is (not= 3.0 (get-in field [:fingerprint :type :type/Text :average-length])))
         (is (nil? (get-in field [:fingerprint_origin :parts])))))))
 
 (deftest catalog-does-not-give-a-primary-key-a-fingerprint-test
