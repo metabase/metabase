@@ -6284,7 +6284,12 @@
             "engine/version/locale is unique")
         (is (= (select-keys row [:engine :version :lang_code])
                (some-> (t2/select-one :search_index_lease)
-                       (select-keys [:engine :version :lang_code]))))))))
+                       (select-keys [:engine :version :lang_code]))))
+        (testing "a renewal keeps the acquisition time"
+          (let [acquired-at (t2/select-one-fn :acquired_at :search_index_lease)]
+            (Thread/sleep 10)
+            (t2/update! :search_index_lease {:engine "appdb"} {:last_renewed_at [:current-timestamp 6]})
+            (is (= acquired-at (t2/select-one-fn :acquired_at :search_index_lease)))))))))
 
 (deftest remote-sync-auto-import-off-runs-before-rename-test
   (doseq [[label library-synced? auto-import-value]
