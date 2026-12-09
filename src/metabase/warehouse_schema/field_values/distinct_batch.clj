@@ -19,9 +19,9 @@
   which reads from `:select` and doesn't see `:select-distinct`).
 
   The cast goes through [[sql.qp/cast-to-text]] so each driver picks its native text type
-  (Oracle's `VARCHAR2`, SQL Server's `VARCHAR(MAX)`, Spark SQL's `STRING`, etc.). The LIMIT
-  goes through [[sql.qp/apply-top-level-clause]] so Oracle gets `WHERE rownum <= N` and
-  SQL Server gets `SELECT TOP N`.
+  (Oracle's `VARCHAR2`, SQL Server's `NVARCHAR(256)` or `VARCHAR(256)` by the column's type,
+  Spark SQL's `STRING`, etc.). The LIMIT goes through [[sql.qp/apply-top-level-clause]] so
+  Oracle gets `WHERE rownum <= N` and SQL Server gets `SELECT TOP N`.
 
   Arms are then unioned via HoneySQL's `:union-all`, batched into groups so query text stays
   below driver parameter / length limits, and decoded back to native Clojure values using the
@@ -83,14 +83,16 @@
                        (h2x/identifier :table name))))
 
 (defn- cast-to-text-honeysql
-  "Driver-correct HoneySQL fragment for `CAST(col AS <driver's text type>)`."
-  [driver col-name]
-  (sql.qp/->honeysql driver [::sql.qp/cast-to-text {} (h2x/identifier :field col-name)]))
+  "Driver-correct HoneySQL fragment for `CAST(col AS <driver's text type>)` of `field`."
+  [driver {col-name :name, database-type :database_type}]
+  ;; a bare identifier carries no type, and a typed one cannot be compiled again, so the column's database type goes
+  ;; in the options for drivers that choose their text type by it
+  (sql.qp/->honeysql driver [::sql.qp/cast-to-text {:database-type database-type} (h2x/identifier :field col-name)]))
 
 (defn- build-arm
   "HoneySQL for one UNION arm. `idx` is the field's position in the batch and becomes the arm's tag."
   [driver table field idx]
-  (let [cast-expr (cast-to-text-honeysql driver (:name field))
+  (let [cast-expr (cast-to-text-honeysql driver field)
         inner     {:select   [[[:inline idx] :field_idx]
                               [cast-expr :value_out]]
                    ;; `:from` wraps the identifier expression in an extra vector — `[[expr]]` so HoneySQL

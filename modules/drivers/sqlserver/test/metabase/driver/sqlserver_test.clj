@@ -199,40 +199,78 @@
                  mt/rows
                  mt/obj->json->obj)))))) ; convert to JSON + back so the Clob gets stringified
 
-;;; ------------------------------------------- NVARCHAR outside the code page -------------------------------------------
+;;; ------------------------------------------------ Casts to text ------------------------------------------------
 
-(mt/defdataset ^:private persian-names
-  ;; Persian yeh (U+06CC) is in no single-byte code page: casting it to VARCHAR gives Arabic yeh (U+064A) under an
+(mt/defdataset ^:private persian-birds
+  ;; Persian yeh (U+06CC) is in no SQL Server code page: casting it to VARCHAR gives Arabic yeh (U+064A) under an
   ;; Arabic collation and `?` under a Latin one.
-  [["persian-names"
+  [["persian-birds"
     [{:field-name "name", :base-type {:native "NVARCHAR(100)"}, :effective-type :type/Text}]
-    [["Ali"] ["علی"] ["مریم"]]]])
+    [["Toucan"] ["طوطی"] ["قمری"]]]])
+
+(mt/defdataset ^:private sql-collation-birds
+  ;; A SQL_* collation keeps `Strauß` and `Strauss` apart in VARCHAR; Unicode rules, as in NVARCHAR, merge them.
+  [["sql-collation-birds"
+    [{:field-name "name"
+      :base-type  {:native "VARCHAR(50) COLLATE SQL_Latin1_General_CP1_CI_AS"}
+      :effective-type :type/Text}]
+    [["Toucan"] ["Strauß"] ["Strauss"]]]])
+
+(mt/defdataset ^:private binary-birds
+  [["binary-birds"
+    [{:field-name "name", :base-type {:native "VARBINARY(50)"}, :effective-type :type/*}]
+    [[(.getBytes "Kiwi" "US-ASCII")]]]])
+
+(defn- field-values-on-demand-and-after-sync!
+  "The full FieldValues of the `name` Field of `table-name` fetched on demand, then after the sync scan, and the number
+  of errors of the scan."
+  [table-name]
+  (let [field-id (mt/id table-name :name)
+        values   #(set (t2/select-one-fn :values :model/FieldValues :field_id field-id :type :full))]
+    (t2/delete! :model/FieldValues :field_id field-id)
+    (field-values/get-or-create-full-field-values! (t2/select-one :model/Field :id field-id))
+    (let [on-demand        (values)
+          {:keys [errors]} (sync/update-field-values-for-table! (t2/select-one :model/Table :id (mt/id table-name)))]
+      {:on-demand on-demand, :after-sync (values), :sync-errors errors})))
 
 (deftest field-values-sync-keeps-nvarchar-characters-test
   (mt/test-driver :sqlserver
-    (testing "Field values keep every character of NVARCHAR values after the sync scan updates them (#79966)"
-      (mt/dataset persian-names
-        (let [field-id (mt/id :persian-names :name)
-              values   #(set (t2/select-one-fn :values :model/FieldValues :field_id field-id :type :full))]
-          (t2/delete! :model/FieldValues :field_id field-id)
-          (field-values/get-or-create-full-field-values! (t2/select-one :model/Field :id field-id))
-          (testing "premise: values fetched on demand are the warehouse values"
-            (is (= #{"Ali" "علی" "مریم"} (values))))
-          (sync/update-field-values-for-table! (t2/select-one :model/Table :id (mt/id :persian-names)))
-          (is (= #{"Ali" "علی" "مریم"} (values))))))))
+    (testing "Field values of an NVARCHAR column keep every character after the sync scan (#79966)"
+      (mt/dataset persian-birds
+        (is (= {:on-demand #{"Toucan" "طوطی" "قمری"}, :after-sync #{"Toucan" "طوطی" "قمری"}, :sync-errors 0}
+               (field-values-on-demand-and-after-sync! :persian-birds)))))))
+
+(deftest field-values-sync-keeps-varchar-values-apart-test
+  (mt/test-driver :sqlserver
+    (testing "Field values of a VARCHAR column keep values that its SQL_* collation keeps apart (#79966)"
+      (mt/dataset sql-collation-birds
+        (is (= {:on-demand #{"Toucan" "Strauß" "Strauss"}, :after-sync #{"Toucan" "Strauß" "Strauss"}, :sync-errors 0}
+               (field-values-on-demand-and-after-sync! :sql-collation-birds)))))))
+
+(defn- name-and-text-of-name
+  "Rows of the `name` column of `table-name` and of `text(name)`."
+  [table-name]
+  (let [mp       (mt/metadata-provider)
+        name-col (lib.metadata/field mp (mt/id table-name :name))]
+    (-> (lib/query mp (lib.metadata/table mp (mt/id table-name)))
+        (lib/with-fields [name-col])
+        (lib/expression "name_text" (lib/text name-col))
+        qp/process-query
+        mt/rows)))
 
 (deftest ^:parallel text-expression-keeps-nvarchar-characters-test
   (mt/test-driver :sqlserver
     (testing "The text expression keeps every character of NVARCHAR values (#79966)"
-      (mt/dataset persian-names
-        (let [mp       (mt/metadata-provider)
-              name-col (lib.metadata/field mp (mt/id :persian-names :name))
-              query    (-> (lib/query mp (lib.metadata/table mp (mt/id :persian-names)))
-                           (lib/with-fields [name-col])
-                           (lib/expression "name_text" (lib/text name-col))
-                           (lib/order-by name-col))]
-          (is (= #{["Ali" "Ali"] ["علی" "علی"] ["مریم" "مریم"]}
-                 (set (mt/rows (qp/process-query query))))))))))
+      (mt/dataset persian-birds
+        (is (= #{["Toucan" "Toucan"] ["طوطی" "طوطی"] ["قمری" "قمری"]}
+               (set (name-and-text-of-name :persian-birds))))))))
+
+(deftest ^:parallel text-expression-reads-binary-as-code-page-text-test
+  (mt/test-driver :sqlserver
+    (testing "The text expression reads the bytes of a VARBINARY value as code-page text, not UTF-16"
+      (mt/dataset binary-birds
+        (is (= ["Kiwi"]
+               (map second (name-and-text-of-name :binary-birds))))))))
 
 (deftest ^:parallel connection-spec-test
   (testing "Test that additional connection string options work (#5296)"
