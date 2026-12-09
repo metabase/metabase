@@ -101,6 +101,7 @@
   with-conflict-retry]
  [mdb.db
   create-batched!
+  current-timestamp
   current-timestamp-string
   delete-batched!
   delete-oldest-rows!

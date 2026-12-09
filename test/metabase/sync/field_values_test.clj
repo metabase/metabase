@@ -16,6 +16,7 @@
    [metabase.test.data :as data]
    [metabase.test.data.one-off-dbs :as one-off-dbs]
    [metabase.util :as u]
+   [metabase.warehouse-schema.db :as warehouse-schema.db]
    [metabase.warehouse-schema.field-values.distinct-batch :as distinct-batch]
    [metabase.warehouse-schema.models.field-user-settings :as field-user-settings]
    [metabase.warehouse-schema.models.field-values :as field-values]
@@ -395,7 +396,8 @@
                                       {:results (into {} (map (fn [f] [(:id f) {:values []}])) fields)
                                        :queries (count fields)
                                        :failed-fields #{}})]
-          (#'sync.field-values/table-field-values-changes (driver.u/lib-database db-id) table [nested-a nested-b plain-c] {})
+          (#'sync.field-values/table-field-values-changes (driver.u/lib-database db-id) table
+                                                          [nested-a nested-b plain-c] {} {:rescan? false})
           (testing "Plain field goes to batch path"
             (is (= [#{(:id plain-c)}] @calls-to-fetch-distinct-for-table)))
           (testing "Both nested-JSON children with the same name go to per-field, preserving each field's identity"
@@ -431,7 +433,8 @@
                                       {:results (into {} (map (fn [f] [(:id f) {:values []}])) fields)
                                        :queries (count fields)
                                        :failed-fields #{}})]
-          (#'sync.field-values/table-field-values-changes (driver.u/lib-database db-id) table [json-field plain] {})
+          (#'sync.field-values/table-field-values-changes (driver.u/lib-database db-id) table [json-field plain] {}
+                                                          {:rescan? false})
           (is (= [#{(:id plain)}] @calls-to-fetch-distinct-for-table))
           (is (= [#{(:id json-field)}] @calls-to-fetch-distinct-per-field)))))))
 
@@ -526,7 +529,7 @@
   "Run both steps of field values sync over `database`, returning the result of each."
   [database]
   {:expired (#'sync.field-values/delete-expired-advanced-field-values-for-database! database)
-   :updated (#'sync.field-values/update-field-values-for-database! database)})
+   :updated (#'sync.field-values/update-field-values-for-database! database {:rescan? false})})
 
 (deftest update-field-values-statement-count-test
   (mt/with-dynamic-fn-redefs [qp/process-query distinct-values-a-and-b]
@@ -680,3 +683,132 @@
             (is (thrown? StackOverflowError
                          (update-field-values! (driver.u/lib-database (u/the-id db))))))
           (is (= 1 @writes)))))))
+
+(deftest rescan-functions-pass-the-rescan-option-test
+  (testing "the scheduled scan and the scan of one Table are not rescans; the rescan functions are"
+    (let [opts (atom [])]
+      (mt/with-dynamic-fn-redefs [sync.field-values/update-field-values-for-tables!
+                                  (fn [_database _tables scan-opts]
+                                    (swap! opts conj scan-opts)
+                                    {})]
+        (let [table (t2/select-one :model/Table :id (mt/id :venues))
+              opts! (fn [f]
+                      (reset! opts [])
+                      (f)
+                      (distinct @opts))]
+          (is (= [{:rescan? false}] (opts! #(sync.field-values/update-field-values! (mt/id)))))
+          (is (= [{:rescan? true}] (opts! #(sync.field-values/rescan-field-values! (mt/id)))))
+          (is (= [{:rescan? false}] (opts! #(sync.field-values/update-field-values-for-table! table))))
+          (is (= [{:rescan? true}] (opts! #(sync.field-values/rescan-field-values-for-table! table)))))))))
+
+(defn- venues-price-list-id!
+  "The id of the value list of `venues.price`, created when it does not exist."
+  []
+  (:id (field-values/get-or-create-full-field-values! (t2/select-one :model/Field :id (mt/id :venues :price)))))
+
+(deftest ^:synchronized rescan-reads-like-the-scheduled-scan-test
+  (testing "a rescan reads a used list from the warehouse and stores its values"
+    (let [fv-id (venues-price-list-id!)
+          table (t2/select-one :model/Table :id (mt/id :venues))]
+      (mt/with-temp-vals-in-db :model/FieldValues fv-id {:values ["XX"] :last_used_at (t/offset-date-time)}
+        (sync.field-values/rescan-field-values-for-table! table)
+        (is (= [1 2 3 4] (venues-price-field-values)))))))
+
+(deftest ^:synchronized scan-records-when-it-read-each-list-test
+  (testing "each scan records when it read a list, also when the list did not change"
+    (let [table    (t2/select-one :model/Table :id (mt/id :venues))
+          fv-id    (venues-price-list-id!)
+          fv       #(t2/select-one :model/FieldValues :id fv-id)
+          recent?  #(t/after? (:last_scanned_at (fv)) (t/minus (t/offset-date-time) (t/hours 1)))
+          set-old! #(t2/update! (t2/table-name :model/FieldValues) {:id fv-id}
+                                {:last_scanned_at (t/minus (t/offset-date-time) (t/days 2))})]
+      (mt/with-temp-vals-in-db :model/FieldValues fv-id {:last_used_at (t/offset-date-time) :last_scanned_at nil}
+        (sync.field-values/update-field-values-for-table! table)
+        (testing "the first scan records its time"
+          (is (some? (:last_scanned_at (fv)))))
+        (let [updated-at (:updated_at (fv))]
+          (set-old!)
+          (sync.field-values/update-field-values-for-table! table)
+          (testing "the second scan found no change, and still records its time"
+            (is (recent?)))
+          (testing "the record does not change `updated_at`"
+            (is (= updated-at (:updated_at (fv))))))
+        (testing "a rescan records its time too"
+          (set-old!)
+          (sync.field-values/rescan-field-values-for-table! table)
+          (is (recent?)))))))
+
+(deftest ^:synchronized scan-records-the-time-it-started-test
+  (testing "a use of the list after the read and before the save is later than the recorded scan time"
+    (testing "also in the same second as the start of the scan, on app DBs whose clock has whole seconds by default"
+      (let [table      (t2/select-one :model/Table :id (mt/id :venues))
+            fv-id      (venues-price-list-id!)
+            scan-time  (mt/original-fn #'field-values/scan-time)
+            read!      (mt/original-fn #'distinct-batch/run-distinct-batch)
+            ;; a scan time in the first half of a second, so that the use falls in the same second
+            early-time (fn []
+                         (loop []
+                           (let [now (scan-time)]
+                             (if (< (t/as now :milli-of-second) 500)
+                               now
+                               (do (Thread/sleep 50)
+                                   (recur))))))]
+        (mt/with-temp-vals-in-db :model/FieldValues fv-id {:last_used_at (t/offset-date-time) :last_scanned_at nil}
+          (mt/with-dynamic-fn-redefs [field-values/scan-time           early-time
+                                      distinct-batch/run-distinct-batch (fn [& args]
+                                                                          (u/prog1 (apply read! args)
+                                                                            (field-values/touch-field-values!
+                                                                             {:id fv-id})))]
+            (sync.field-values/update-field-values-for-table! table))
+          (let [{last-used-at :last_used_at last-scanned-at :last_scanned_at} (t2/select-one :model/FieldValues
+                                                                                             :id fv-id)]
+            (is (some? last-scanned-at))
+            (is (t/before? last-scanned-at last-used-at))))))))
+
+(deftest ^:synchronized scan-records-the-app-db-time-test
+  (testing "the recorded scan time is the application database's time, not the time of the Metabase host"
+    (let [table   (t2/select-one :model/Table :id (mt/id :venues))
+          fv-id   (venues-price-list-id!)
+          db-time (t/offset-date-time 2020 1 2 3 4 5 0 (t/zone-offset 0))]
+      (mt/with-temp-vals-in-db :model/FieldValues fv-id {:last_used_at (t/offset-date-time) :last_scanned_at nil}
+        (mt/with-dynamic-fn-redefs [warehouse-schema.db/app-db-now (constantly db-time)]
+          (sync.field-values/update-field-values-for-table! table))
+        (is (= (t/instant db-time)
+               (t/instant (t2/select-one-fn :last_scanned_at :model/FieldValues :id fv-id))))))))
+
+(deftest ^:synchronized scan-that-fails-to-read-records-nothing-test
+  (testing "a list the scan failed to read gets no record of the scan"
+    (let [table (t2/select-one :model/Table :id (mt/id :venues))
+          fv-id (venues-price-list-id!)]
+      (mt/with-temp-vals-in-db :model/FieldValues fv-id {:last_used_at (t/offset-date-time) :last_scanned_at nil}
+        (mt/with-dynamic-fn-redefs [distinct-batch/run-distinct-batch (fn [& _] (throw (ex-info "boom" {})))]
+          (sync.field-values/update-field-values-for-table! table))
+        (is (nil? (t2/select-one-fn :last_scanned_at :model/FieldValues :id fv-id)))))))
+
+(deftest ^:synchronized scan-that-fails-to-record-counts-an-error-test
+  (let [table (t2/select-one :model/Table :id (mt/id :venues))
+        fv-id (venues-price-list-id!)]
+    (mt/with-temp-vals-in-db :model/FieldValues fv-id {:last_used_at (t/offset-date-time) :last_scanned_at nil}
+      (testing "a failure to record the scan time counts as an error of the scan"
+        (mt/with-dynamic-fn-redefs [field-values/record-scans! (fn [& _] (throw (ex-info "boom" {})))]
+          (is (= 1 (:errors (sync.field-values/update-field-values-for-table! table))))))
+      (testing "an Error while recording the scan time ends the scan"
+        (mt/with-dynamic-fn-redefs [field-values/record-scans! (fn [& _] (throw (Error. "fatal")))]
+          (is (thrown? Error (sync.field-values/update-field-values-for-table! table))))))))
+
+(deftest core-wrappers-pass-the-rescan-option-test
+  (testing "the functions of `sync` that the endpoints call run a rescan or the scheduled scan, as named"
+    (let [opts (atom [])]
+      (mt/with-dynamic-fn-redefs [sync.field-values/update-field-values-for-tables!
+                                  (fn [_database _tables scan-opts]
+                                    (swap! opts conj scan-opts)
+                                    {})]
+        (let [table (t2/select-one :model/Table :id (mt/id :venues))
+              opts! (fn [f]
+                      (reset! opts [])
+                      (f)
+                      (distinct @opts))]
+          (is (= [{:rescan? false}] (opts! #(sync/update-field-values! (mt/id)))))
+          (is (= [{:rescan? true}] (opts! #(sync/rescan-field-values! (mt/id)))))
+          (is (= [{:rescan? false}] (opts! #(sync/update-field-values-for-table! table))))
+          (is (= [{:rescan? true}] (opts! #(sync/rescan-field-values-for-table! table)))))))))

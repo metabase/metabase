@@ -18,6 +18,7 @@
    [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
+   [metabase.util.malli.registry :as mr]
    [metabase.warehouse-schema.field-values.distinct-batch :as distinct-batch]
    [metabase.warehouse-schema.models.field-values :as field-values]
    [metabase.warehouse-schema.schema :as warehouse-schema.schema]))
@@ -126,11 +127,12 @@
 (defn- table-field-values-changes
   "Fetch distinct values for `fields` from `table` and return `{:queries n :changes pairs}`: the number of warehouse
   queries and, for each of `fields`, a pair of the Field and what [[field-values/field-values-change]] returns for it,
-  or the Throwable fetching or comparing its values threw.
+  or the Throwable fetching or comparing its values threw. It takes the ::scan-options of the scan and reads the same
+  values for every option.
 
   Nested fields (with a `:parent_id`) and unfolded JSON fields (with an `:nfc_path`) do not go in the UNION batch query,
   because it uses only the field name, which is not a column for these fields."
-  [database table fields fvs-map]
+  [database table fields fvs-map _opts]
   (if (empty? fields)
     {:queries 0 :changes []}
     (let [{nested true plain false}    (group-by (comp boolean (some-fn :parent_id :nfc_path)) fields)
@@ -152,10 +154,34 @@
                                       field (get fvs-map field-id) (get-in results [field-id :values] []))))]))
                       fields)})))
 
+(defn- record-scan-times!
+  "Record `scanned-at` on the full FieldValues of each Field that the scan read and that still has a list. `pairs`
+  holds each scanned Field and its outcome. Returns the counts to add to the scan's: one error when the record fails."
+  [pairs scanned-at]
+  (let [field-ids (into []
+                        (comp (remove (fn [[_ outcome]]
+                                        (or (instance? Throwable outcome) (= ::field-values/fv-deleted outcome))))
+                              (map (comp :id first)))
+                        pairs)
+        result    (sync-util/rethrow-fatal
+                   (sync-util/with-error-handling "Error recording the time of the field values scan"
+                     (field-values/record-scans! field-ids scanned-at)))]
+    (if (instance? Throwable result) {:errors 1} {})))
+
+(defn- outcome-counts
+  "The counts of `outcomes`, the result of writing each change of `pairs`, each a Field and its change."
+  [pairs outcomes]
+  (transduce (map (fn [[[_field change] result]]
+                    (merge (result->delta result) (too-large-delta change result))))
+             (partial merge-with +)
+             (assoc empty-counts :probed (count pairs))
+             (map vector pairs outcomes)))
+
 (defn- save-changes!
-  "Write the changes of `pairs`, each a Field and its change or a Throwable, at once, or Field by Field when that
-  fails, and return the counts of their outcomes."
-  [pairs]
+  "Write the changes of `pairs`, each a Field and its change or a Throwable: all at once, or Field by Field when that
+  fails. Then record `scanned-at` on the lists that the scan read and that still exist. Returns the counts of the
+  outcomes of `pairs`, with one more error when the record fails."
+  [pairs scanned-at]
   (let [ok      (into [] (remove (comp #(instance? Throwable %) second)) pairs)
         saved?  (and (next ok)
                      (not (instance? Throwable (sync-util/rethrow-fatal
@@ -169,24 +195,24 @@
                                                   (format "Error updating field values for %s"
                                                           (sync-util/name-for-logging field))
                                                    (sync.updates/save-field-values-changes! [(:id field)] [change])
-                                                   (:result change))))]
-    (transduce (map (fn [[_field change :as pair]]
-                      (let [result (outcome pair)]
-                        (merge (result->delta result) (too-large-delta change result)))))
-               (partial merge-with +)
-               (assoc empty-counts :probed (count pairs))
-               pairs)))
+                                                   (:result change))))
+        outcomes (mapv outcome pairs)]
+    (merge-with + (outcome-counts pairs outcomes)
+                (record-scan-times! (map vector (map first pairs) outcomes) scanned-at))))
 
 (defn- sync-fields-of-tables!
   "Fetch distinct values for the Fields of each of `tables`, by `table-id->fields`, each Table's Database by
-  `table-database`, and write their FieldValues at once, returning the counts of outcomes."
-  [tables table-database table-id->fields fvs-map]
-  (let [fetched (lib-be/with-metadata-provider-cache
-                  (mapv (fn [table]
-                          (database-routing/with-anonymous-router-access
-                            (table-field-values-changes (table-database table) table (table-id->fields (:id table)) fvs-map)))
-                        tables))]
-    (assoc (save-changes! (into [] (mapcat :changes) fetched))
+  `table-database`, write their FieldValues at once, and record on each list it read the application-database time
+  at which this call started. Returns the counts of outcomes. `opts` as for [[table-field-values-changes]]."
+  [tables table-database table-id->fields fvs-map opts]
+  (let [scanned-at (field-values/scan-time)
+        fetched    (lib-be/with-metadata-provider-cache
+                     (mapv (fn [table]
+                             (database-routing/with-anonymous-router-access
+                               (table-field-values-changes (table-database table) table (table-id->fields (:id table))
+                                                           fvs-map opts)))
+                           tables))]
+    (assoc (save-changes! (into [] (mapcat :changes) fetched) scanned-at)
            :queries (transduce (map :queries) + 0 fetched))))
 
 (defn sync-fields-grouped-by-table!
@@ -204,7 +230,7 @@
                            (partition-all table-chunks/tables-per-chunk (keys by-table)))
             id->db   (database-routing/with-anonymous-router-access
                        (into {} (map (juxt identity driver.u/lib-database)) (distinct (map :db_id tables))))]
-        (sync-fields-of-tables! tables (comp id->db :db_id) by-table fvs-map)))))
+        (sync-fields-of-tables! tables (comp id->db :db_id) by-table fvs-map {:rescan? false})))))
 
 (defn- clear-field-values!
   "Delete the FieldValues of `fields`, which should no longer have any, returning the counts of the Fields that had
@@ -241,20 +267,31 @@
     :else
     true))
 
-(mu/defn- update-field-values-for-tables!
-  "Update the FieldValues of the Fields of `tables` that need it, reading their Fields and FieldValues together, with
-  one UNION ALL query per Table on SQL drivers and one DISTINCT query per Field elsewhere."
-  [database :- ::lib.schema.metadata/database
-   tables   :- [:sequential ::warehouse-schema.schema/table]]
+(mr/def ::scan-options
+  "`:rescan?` is true for a rescan that a user asked for through a rescan endpoint, and false for every other scan."
+  [:map {:closed true}
+   [:rescan? :boolean]])
+
+(defn- table-id->fields-to-scan
+  "The Fields to scan of each of `tables`, by Table id: at most `scan-max-fields-per-table` of each, with a warning for
+  a Table that has more."
+  [tables]
   (let [limit             (sync.settings/scan-max-fields-per-table)
-        table-id->scanned (fields-to-scan tables (inc limit))
-        table-id->fields  (into {}
-                                (map (fn [table]
-                                       (let [scanned (table-id->scanned (:id table))]
-                                         (when (> (count scanned) limit)
-                                           (warn-too-many-fields! table limit))
-                                         [(:id table) (take limit scanned)])))
-                                tables)
+        table-id->scanned (fields-to-scan tables (inc limit))]
+    (into {}
+          (map (fn [table]
+                 (let [scanned (table-id->scanned (:id table))]
+                   (when (> (count scanned) limit)
+                     (warn-too-many-fields! table limit))
+                   [(:id table) (take limit scanned)])))
+          tables)))
+
+(mu/defn- update-field-values-for-tables!
+  "Update the FieldValues of the Fields of `tables` that need it, as a scan with the ::scan-options `opts`."
+  [database :- ::lib.schema.metadata/database
+   tables   :- [:sequential ::warehouse-schema.schema/table]
+   opts     :- ::scan-options]
+  (let [table-id->fields  (table-id->fields-to-scan tables)
         {to-sync  true
          to-clear false}  (group-by #(boolean (field-values/field-should-have-field-values? %))
                                     (mapcat val table-id->fields))
@@ -262,26 +299,31 @@
         fvs-map           (field-values/batched-get-latest-full-field-values (map u/the-id to-sync))
         last-used-at      (field-values/fields-last-used-at (vec (vals fvs-map)))
         table-id->to-sync (group-by :table_id (filter #(syncable? last-used-at % (get fvs-map (u/the-id %))) to-sync))]
-    (merge-with + clear-counts (sync-fields-of-tables! tables (constantly database) table-id->to-sync fvs-map))))
+    (merge-with + clear-counts (sync-fields-of-tables! tables (constantly database) table-id->to-sync fvs-map opts))))
 
 (mu/defn update-field-values-for-table!
-  "Update the FieldValues for all Fields (as needed) for `table`.
-  SQL drivers use a single UNION ALL query covering every list-eligible field with an active
-  FieldValues row. Non-SQL drivers fall back to sequential per-field DISTINCT queries."
+  "Update the FieldValues of the Fields of `table` that need it, as a scan that is not a rescan."
   ([table :- ::warehouse-schema.schema/table]
    (update-field-values-for-table! (driver.u/lib-database (:db_id table)) table))
 
   ([database :- ::lib.schema.metadata/database
     table    :- ::warehouse-schema.schema/table]
-   (update-field-values-for-tables! database [table])))
+   (update-field-values-for-tables! database [table] {:rescan? false})))
+
+(mu/defn rescan-field-values-for-table!
+  "Like [[update-field-values-for-table!]], for a rescan that a user asked for, with
+  `{:rescan? true}` as its scan options."
+  [table :- ::warehouse-schema.schema/table]
+  (update-field-values-for-tables! (driver.u/lib-database (:db_id table)) [table] {:rescan? true}))
 
 (mu/defn- update-field-values-for-database!
-  [database :- ::lib.schema.metadata/database]
+  [database :- ::lib.schema.metadata/database
+   opts     :- ::scan-options]
   (tracing/with-span :sync "field-values.update" {:db/id (:id database)}
     (let [groups (table-chunks/groups (sync-util/reducible-sync-tables database)
                                       analyze/normal-field-counts
                                       (inc (sync.settings/scan-max-fields-per-table)))]
-      (transduce (map (partial update-field-values-for-tables! database)) (partial merge-with +) groups))))
+      (transduce (map #(update-field-values-for-tables! database % opts)) (partial merge-with +) groups))))
 
 (defn- update-field-values-summary [{:keys [created updated deleted errors probed queries too-large]}]
   (format "Updated %d field value sets, created %d, deleted %d with %d errors (probed %d fields in %d queries, %d too large)"
@@ -335,19 +377,31 @@
         (field-values/delete-field-values! ids))
       {:deleted (count ids)})))
 
-(def ^:private sync-field-values-steps
+(defn- sync-field-values-steps
+  "The steps of a scan of the FieldValues of a Database, with `opts` as for [[update-field-values-for-tables!]]."
+  [opts]
   [(sync-util/create-sync-step "delete-expired-advanced-field-values"
                                delete-expired-advanced-field-values-for-database!
                                delete-expired-advanced-field-values-summary)
    (sync-util/create-sync-step "update-field-values"
-                               update-field-values-for-database!
+                               #(update-field-values-for-database! % opts)
                                update-field-values-summary)])
 
-(mu/defn update-field-values!
-  "Update the advanced FieldValues (distinct values for categories and certain other fields that are shown
-   in widgets like filters) for the Tables in the Database with `database-id` (as needed)."
-  [database-id :- ::lib.schema.id/database]
+(defn- scan-field-values!
+  "Run the scan of the FieldValues of the Database with `database-id`, with `opts`."
+  [database-id opts]
   (let [database (driver.u/lib-database database-id)]
     (sync-util/sync-operation :cache-field-values database (format "Cache field values in %s"
                                                                    (sync-util/name-for-logging database))
-      (sync-util/run-sync-operation "field values scanning" database sync-field-values-steps))))
+      (sync-util/run-sync-operation "field values scanning" database (sync-field-values-steps opts)))))
+
+(mu/defn update-field-values!
+  "Update the full FieldValues (the distinct values shown in widgets like filters) of the Fields that need it in the
+  Database with `database-id`, and delete its expired advanced FieldValues."
+  [database-id :- ::lib.schema.id/database]
+  (scan-field-values! database-id {:rescan? false}))
+
+(mu/defn rescan-field-values!
+  "Like [[update-field-values!]], for a rescan that a user asked for, with `{:rescan? true}` as its scan options."
+  [database-id :- ::lib.schema.id/database]
+  (scan-field-values! database-id {:rescan? true}))

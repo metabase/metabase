@@ -1143,6 +1143,21 @@
           (finally
             (.shutdownNow pool)))))))
 
+(deftest rescan-values-runs-a-rescan-test
+  (testing "POST /api/table/:id/rescan_values runs a rescan of the Table"
+    (let [rescanned (promise)
+          ;; Isolated pool, for the same reasons as in `sync-schema-with-manage-table-metadata-permission-test`.
+          pool      (Executors/newSingleThreadExecutor)]
+      (try
+        (mt/with-temp [:model/Database {db-id :id} {:engine "h2", :details (:details (mt/db))}
+                       :model/Table    table       {:db_id db-id :schema "PUBLIC"}]
+          (with-redefs [quick-task/executor (delay pool)]
+            (mt/with-dynamic-fn-redefs [sync/rescan-field-values-for-table! (fn [t] (deliver rescanned (:id t)))]
+              (mt/user-http-request :crowberto :post 200 (format "table/%d/rescan_values" (:id table)))
+              (is (= (:id table) (deref rescanned (* 60 1000) :never-rescanned))))))
+        (finally
+          (.shutdownNow pool))))))
+
 (deftest sync-schema-mirror-database-test
   (testing "POST /api/table/:id/sync_schema"
     (testing "Mirror databases (with router_database_id set) return 404"

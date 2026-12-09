@@ -1,0 +1,18 @@
+## When Metabase last read the values of a full FieldValues from the warehouse, also when the read kept the stored
+## values, so that a scan can tell how long ago a list was read.
+
+databaseChangeLog:
+  - changeSet:
+      id: cdj07j
+      author: nvoxland
+      comment: Add metabase_fieldvalues.last_scanned_at
+      changes:
+        - addColumn:
+            tableName: metabase_fieldvalues
+            columns:
+              - column:
+                  name: last_scanned_at
+                  type: ${timestamp_type}
+                  remarks: For a full FieldValues, when Metabase last read the field's values from the warehouse, also when that read did not replace the stored values; null until such a read. Always null for the other types
+                  constraints:
+                    nullable: true
