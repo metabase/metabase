@@ -89,6 +89,12 @@ function setup({
   );
 }
 
+async function startEditingTotal() {
+  await userEvent.click(await screen.findByRole("button", { name: /Edit/ }));
+  await userEvent.click(within(screen.getByRole("grid")).getByText("10.5"));
+  return screen.getByRole("textbox", { name: "Row 1, total" });
+}
+
 async function openDeleteModal() {
   await userEvent.click(
     await screen.findByRole("button", { name: "Test fixture options" }),
@@ -189,9 +195,9 @@ describe("TestFixturePage", () => {
     );
     setup();
 
-    await userEvent.click(await screen.findByRole("button", { name: /Edit/ }));
-    await userEvent.clear(screen.getByLabelText("Row 1, total"));
-    await userEvent.type(screen.getByLabelText("Row 1, total"), "12.5");
+    const input = await startEditingTotal();
+    await userEvent.clear(input);
+    await userEvent.type(input, "12.5{enter}");
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
     expect(await screen.findByText("Test fixture updated")).toBeInTheDocument();
@@ -200,7 +206,6 @@ describe("TestFixturePage", () => {
     expect(trackSimpleEvent).toHaveBeenCalledWith({
       event: "data_test_fixture_updated",
       target_id: FIXTURE.id,
-      event_detail: "table",
       result: "success",
     });
     expect(screen.getByRole("button", { name: /Edit/ })).toBeInTheDocument();
@@ -240,55 +245,30 @@ describe("TestFixturePage", () => {
     setupUpdateTestFixtureEndpointError(FIXTURE.id, "Column types are wrong.");
     setup();
 
-    await userEvent.click(await screen.findByRole("button", { name: /Edit/ }));
-    await userEvent.clear(screen.getByLabelText("Row 1, total"));
-    await userEvent.type(screen.getByLabelText("Row 1, total"), "12.5");
+    const input = await startEditingTotal();
+    await userEvent.clear(input);
+    await userEvent.type(input, "12.5{enter}");
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
     expect(
       await screen.findByText("Column types are wrong."),
     ).toBeInTheDocument();
-    expect(screen.getByLabelText("Row 1, total")).toHaveValue("12.5");
+    expect(
+      within(screen.getByRole("grid")).getByText("12.5"),
+    ).toBeInTheDocument();
     expect(trackSimpleEvent).toHaveBeenCalledTimes(1);
     expect(trackSimpleEvent).toHaveBeenCalledWith({
       event: "data_test_fixture_updated",
       target_id: FIXTURE.id,
-      event_detail: "table",
       result: "failure",
-    });
-  });
-
-  it("records the view a fixture was saved from", async () => {
-    setupUpdateTestFixtureEndpoint(
-      {
-        id: FIXTURE.id,
-        name: FIXTURE.name,
-        columns: FIXTURE.columns,
-        rows: FIXTURE.rows,
-      },
-      FIXTURE,
-    );
-    setup();
-
-    await userEvent.click(await screen.findByRole("button", { name: /Edit/ }));
-    await userEvent.click(screen.getByText("JSON"));
-    await userEvent.click(screen.getByRole("button", { name: "Save" }));
-
-    expect(await screen.findByText("Test fixture updated")).toBeInTheDocument();
-    expect(trackSimpleEvent).toHaveBeenCalledTimes(1);
-    expect(trackSimpleEvent).toHaveBeenCalledWith({
-      event: "data_test_fixture_updated",
-      target_id: FIXTURE.id,
-      event_detail: "json",
-      result: "success",
     });
   });
 
   it("asks before leaving with unsaved edits", async () => {
     setup();
 
-    await userEvent.click(await screen.findByRole("button", { name: /Edit/ }));
-    await userEvent.clear(screen.getByLabelText("Row 1, total"));
+    await userEvent.clear(await startEditingTotal());
+    await userEvent.tab();
     await userEvent.click(screen.getByRole("link", { name: "Test fixtures" }));
 
     expect(
@@ -318,14 +298,80 @@ describe("TestFixturePage", () => {
     );
     setup();
 
-    await userEvent.click(await screen.findByRole("button", { name: /Edit/ }));
-    await userEvent.clear(screen.getByLabelText("Row 1, total"));
+    await userEvent.clear(await startEditingTotal());
+    await userEvent.tab();
     await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
-    const rows = screen.getByRole("region", { name: "Rows" });
-    expect(within(rows).getByText("10.5")).toBeInTheDocument();
+    const grid = screen.getByRole("grid");
+    expect(within(grid).getByText("10.5")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Edit/ })).toBeInTheDocument();
     expect(fetchMock.callHistory.called("update-test-fixture")).toBe(false);
     expect(trackSimpleEvent).not.toHaveBeenCalled();
+  });
+
+  it("deletes the selected rows", async () => {
+    setupUpdateTestFixtureEndpoint(
+      {
+        id: FIXTURE.id,
+        name: FIXTURE.name,
+        columns: FIXTURE.columns,
+        rows: [{ id: 2, total: 25 }],
+      },
+      FIXTURE,
+    );
+    setup();
+
+    await userEvent.click(await screen.findByRole("button", { name: /Edit/ }));
+    await userEvent.click(screen.getByLabelText("Select row 1"));
+    await userEvent.click(screen.getByRole("button", { name: "Delete" }));
+    expect(
+      within(screen.getByRole("grid")).queryByText("10.5"),
+    ).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("Test fixture updated")).toBeInTheDocument();
+  });
+
+  it("renames a column, changes its type and removes another", async () => {
+    setupUpdateTestFixtureEndpoint(
+      {
+        id: FIXTURE.id,
+        name: FIXTURE.name,
+        columns: [{ name: "amount", cast_type: "numeric" }],
+        rows: [{ amount: 10.5 }, { amount: 25 }],
+      },
+      FIXTURE,
+    );
+    setup();
+
+    await userEvent.click(await screen.findByRole("button", { name: /Edit/ }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Edit column id" }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: /Remove/ }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Edit column total" }),
+    );
+    await userEvent.clear(screen.getByLabelText("Name"));
+    await userEvent.type(screen.getByLabelText("Name"), "amount");
+    await userEvent.clear(screen.getByLabelText("Type"));
+    await userEvent.type(screen.getByLabelText("Type"), "numeric");
+    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("Test fixture updated")).toBeInTheDocument();
+  });
+
+  it("shows Delete in red in the fixture menu", async () => {
+    setup();
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Test fixture options" }),
+    );
+
+    expect(await screen.findByRole("menuitem", { name: /Delete/ })).toHaveStyle(
+      { color: "var(--mantine-color-feedback-negative-text)" },
+    );
   });
 
   it("deletes the fixture and goes back to the list", async () => {
@@ -376,9 +422,8 @@ describe("TestFixturePage", () => {
   it("cannot be edited or deleted when synced content is read-only", async () => {
     setup({ isRemoteSyncReadOnly: true });
 
-    expect(
-      await screen.findByRole("region", { name: "Rows" }),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole("grid")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Export/ })).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: /Edit/ }),
     ).not.toBeInTheDocument();

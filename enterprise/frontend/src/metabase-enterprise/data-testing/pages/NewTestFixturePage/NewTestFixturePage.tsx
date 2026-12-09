@@ -18,11 +18,8 @@ import type {
 
 import { trackTestFixtureCreated } from "../../analytics";
 import { TestFixtureBreadcrumbs } from "../../components/TestFixtureBreadcrumbs";
-import type {
-  TestFixtureEditorMode,
-  TestFixtureValues,
-} from "../../components/TestFixtureEditor";
 import { TestFixtureForm } from "../../components/TestFixtureForm";
+import type { TestFixtureValues } from "../../test-fixtures";
 
 const INITIAL_VALUES: TestFixtureValues = {
   columns: [{ name: "id", cast_type: "integer" }],
@@ -44,14 +41,10 @@ export function NewTestFixturePage() {
     }
   }, [createdFixtureId, navigate]);
 
-  const handleSave = async (
-    request: CreateTestFixtureRequest,
-    editorMode: TestFixtureEditorMode,
-  ) => {
+  const handleSave = async (request: CreateTestFixtureRequest) => {
     const { data: fixture, error } = await createTestFixture(request);
     trackTestFixtureCreated({
       fixtureId: fixture?.id ?? null,
-      editorMode,
       result: fixture !== undefined ? "success" : "failure",
     });
     if (fixture !== undefined) {

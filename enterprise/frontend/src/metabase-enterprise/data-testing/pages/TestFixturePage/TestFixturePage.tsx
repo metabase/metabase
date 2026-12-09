@@ -13,45 +13,28 @@ import {
   PanelHeaderTitle,
 } from "metabase/common/data-studio/components/PaneHeader";
 import { useMetadataToasts } from "metabase/common/hooks";
-import { useNumberFormatter } from "metabase/common/hooks/use-number-formatter";
 import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
-import { formatRowCount } from "metabase/common/utils/format-row-count";
 import { usePageTitle } from "metabase/hooks/use-page-title";
 import { useSelector } from "metabase/redux";
 import { useNavigate, useParams } from "metabase/router";
-import type { TreeTableColumnDef } from "metabase/ui";
-import {
-  Button,
-  Card,
-  Center,
-  Code,
-  Group,
-  Icon,
-  Menu,
-  TreeTable,
-  useTreeTableInstance,
-} from "metabase/ui";
+import { Button, Center, Group, Icon, Menu } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import {
   useDeleteTestFixtureMutation,
   useGetTestFixtureQuery,
   useUpdateTestFixtureMutation,
 } from "metabase-enterprise/api";
-import type {
-  CreateTestFixtureRequest,
-  DataTestColumn,
-  TestFixture,
-} from "metabase-types/api";
+import type { CreateTestFixtureRequest, TestFixture } from "metabase-types/api";
 
 import {
   trackTestFixtureDeleted,
   trackTestFixtureUpdated,
 } from "../../analytics";
-import { DataTestDataCard } from "../../components/DataTestDataCard";
-import { DataTestSection } from "../../components/DataTestSection";
 import { TestFixtureBreadcrumbs } from "../../components/TestFixtureBreadcrumbs";
-import type { TestFixtureEditorMode } from "../../components/TestFixtureEditor";
+import { TestFixtureExportMenu } from "../../components/TestFixtureExportMenu";
 import { TestFixtureForm } from "../../components/TestFixtureForm";
+import { TestFixtureGrid } from "../../components/TestFixtureGrid";
+import { getFixtureDraft } from "../../test-fixtures";
 
 type TestFixtureRouteParams = {
   fixtureId: string;
@@ -98,8 +81,11 @@ function TestFixtureContent({ fixture }: TestFixtureContentProps) {
     <TestFixtureView
       fixture={fixture}
       actions={
-        isRemoteSyncReadOnly ? undefined : (
+        isRemoteSyncReadOnly ? (
+          <TestFixtureExportMenu fixture={fixture} />
+        ) : (
           <Group gap="sm" wrap="nowrap">
+            <TestFixtureExportMenu fixture={fixture} />
             <Button
               leftSection={<Icon name="pencil" />}
               onClick={startEditing}
@@ -118,7 +104,7 @@ type TestFixtureViewProps = {
 };
 
 function TestFixtureView({ fixture, actions }: TestFixtureViewProps) {
-  const formatNumber = useNumberFormatter();
+  const { columns, rows } = useMemo(() => getFixtureDraft(fixture), [fixture]);
 
   return (
     <PageContainer data-testid="test-fixture-page">
@@ -145,14 +131,10 @@ function TestFixtureEditView({ fixture, onDone }: TestFixtureEditViewProps) {
   const [updateTestFixture, { isLoading: isSaving }] =
     useUpdateTestFixtureMutation();
 
-  const handleSave = async (
-    request: CreateTestFixtureRequest,
-    editorMode: TestFixtureEditorMode,
-  ) => {
+  const handleSave = async (request: CreateTestFixtureRequest) => {
     const { error } = await updateTestFixture({ id: fixture.id, ...request });
     trackTestFixtureUpdated({
       fixtureId: fixture.id,
-      editorMode,
       result: error ? "failure" : "success",
     });
     if (error) {
@@ -223,6 +205,7 @@ function TestFixtureMenu({ fixture }: TestFixtureMenuProps) {
         </Menu.Target>
         <Menu.Dropdown>
           <Menu.Item
+            c="feedback-negative"
             leftSection={<Icon name="trash" />}
             onClick={openDeleteModal}
           >{t`Delete`}</Menu.Item>
@@ -239,49 +222,4 @@ function TestFixtureMenu({ fixture }: TestFixtureMenuProps) {
       />
     </>
   );
-}
-
-type TestFixtureColumnsCardProps = {
-  columns: DataTestColumn[];
-};
-
-type ColumnEntry = DataTestColumn & {
-  id: string;
-};
-
-function TestFixtureColumnsCard({ columns }: TestFixtureColumnsCardProps) {
-  const entries = useMemo(
-    () => columns.map((column) => ({ ...column, id: column.name })),
-    [columns],
-  );
-  const tableColumns = useMemo(() => getColumnTableColumns(), []);
-  const instance = useTreeTableInstance({
-    data: entries,
-    columns: tableColumns,
-    getNodeId: (entry) => entry.id,
-  });
-
-  return (
-    <Card withBorder p={0}>
-      <TreeTable instance={instance} static ariaLabel={t`Columns`} />
-    </Card>
-  );
-}
-
-function getColumnTableColumns(): TreeTableColumnDef<ColumnEntry>[] {
-  return [
-    {
-      id: "name",
-      accessorKey: "name",
-      header: t`Name`,
-      minWidth: 160,
-    },
-    {
-      id: "cast_type",
-      accessorKey: "cast_type",
-      header: t`Type`,
-      minWidth: 160,
-      cell: ({ row }) => <Code>{row.original.cast_type}</Code>,
-    },
-  ];
 }

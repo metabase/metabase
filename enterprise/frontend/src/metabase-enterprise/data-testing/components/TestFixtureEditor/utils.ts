@@ -1,12 +1,10 @@
 import { parse } from "csv-parse/browser/esm/sync";
-import { stringify } from "csv-stringify/browser/esm/sync";
 import { t } from "ttag";
 
 import type {
   DataTestColumn,
   DataTestRow,
   DataTestRowValue,
-  TestFixture,
 } from "metabase-types/api";
 import {
   isDataTestColumn,
@@ -14,12 +12,7 @@ import {
   isObject,
 } from "metabase-types/guards";
 
-export type TestFixtureValues = Pick<TestFixture, "columns" | "rows">;
-
-export type TestFixtureDraft = {
-  columns: DataTestColumn[];
-  rows: DataTestRowValue[][];
-};
+import { type TestFixtureDraft, getFixtureDraft } from "../../test-fixtures";
 
 export type TestFixtureParseResult =
   | { draft: TestFixtureDraft; error?: undefined }
@@ -51,36 +44,7 @@ const BOOLEAN_CAST_TYPE_PATTERN = /^(bool|boolean)\b/i;
 const INTEGER_TEXT = /^-?\d+$/;
 const NUMBER_TEXT = /^-?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/;
 const BOOLEAN_TEXT = /^(true|false)$/i;
-const EMPTY_TEXT = /^$/;
 const CSV_FIELD_COUNT_ERROR = "CSV_RECORD_INCONSISTENT_FIELDS_LENGTH";
-
-export function getFixtureDraft({
-  columns,
-  rows,
-}: TestFixtureValues): TestFixtureDraft {
-  return {
-    columns,
-    rows: rows.map((row) =>
-      columns.map(({ name }) =>
-        Object.hasOwn(row, name) ? (row[name] ?? null) : null,
-      ),
-    ),
-  };
-}
-
-export function getFixtureValues({
-  columns,
-  rows,
-}: TestFixtureDraft): TestFixtureValues {
-  return {
-    columns,
-    rows: rows.map((cells) =>
-      Object.fromEntries(
-        columns.map(({ name }, index) => [name, cells[index] ?? null]),
-      ),
-    ),
-  };
-}
 
 export function parseCellText(
   text: string,
@@ -99,10 +63,6 @@ export function parseCellText(
     return text.toLowerCase() === "true";
   }
   return text;
-}
-
-export function formatCellText(value: DataTestRowValue | undefined): string {
-  return value == null ? "" : String(value);
 }
 
 export function inferCastType(texts: string[]): string {
@@ -137,22 +97,6 @@ export function getDraftError({ columns }: TestFixtureDraft) {
     return t`Column names must be unique.`;
   }
   return undefined;
-}
-
-export function formatDraftAsCsv({ columns, rows }: TestFixtureDraft) {
-  return stringify(
-    [
-      columns.map(({ name }) => name),
-      ...rows.map((cells) =>
-        columns.map((_, index) => formatCsvField(cells[index] ?? null)),
-      ),
-    ],
-    { quoted_match: EMPTY_TEXT },
-  );
-}
-
-function formatCsvField(value: DataTestRowValue): CsvField {
-  return value === null ? null : String(value);
 }
 
 export function parseCsvDraft(
@@ -226,15 +170,6 @@ function parseCsvField(field: CsvField, castType: string): DataTestRowValue {
   return field === "" ? "" : parseCellText(field, castType);
 }
 
-export function formatDraftAsJson(draft: TestFixtureDraft) {
-  const { columns, rows } = getFixtureValues(draft);
-  const formatList = (items: unknown[]) =>
-    items.length === 0
-      ? "[]"
-      : `[\n${items.map((item) => `    ${JSON.stringify(item)}`).join(",\n")}\n  ]`;
-  return `{\n  "columns": ${formatList(columns)},\n  "rows": ${formatList(rows)}\n}\n`;
-}
-
 export function parseJsonDraft(text: string): TestFixtureParseResult {
   let value: unknown;
   try {
@@ -303,29 +238,27 @@ function isUnsafeInteger(value: DataTestRowValue) {
   );
 }
 
-export function renameColumn(
+export function setColumn(
   draft: TestFixtureDraft,
   index: number,
-  name: string,
+  column: DataTestColumn,
 ): TestFixtureDraft {
   return {
     ...draft,
-    columns: draft.columns.map((column, columnIndex) =>
-      columnIndex === index ? { ...column, name } : column,
+    columns: draft.columns.map((oldColumn, columnIndex) =>
+      columnIndex === index ? column : oldColumn,
     ),
   };
 }
 
-export function setColumnCastType(
+export function removeRows(
   draft: TestFixtureDraft,
-  index: number,
-  castType: string,
+  indexes: number[],
 ): TestFixtureDraft {
+  const removedIndexes = new Set(indexes);
   return {
     ...draft,
-    columns: draft.columns.map((column, columnIndex) =>
-      columnIndex === index ? { ...column, cast_type: castType } : column,
-    ),
+    rows: draft.rows.filter((_, rowIndex) => !removedIndexes.has(rowIndex)),
   };
 }
 
@@ -354,16 +287,6 @@ export function addRow(draft: TestFixtureDraft): TestFixtureDraft {
   return {
     ...draft,
     rows: [...draft.rows, draft.columns.map(() => null)],
-  };
-}
-
-export function removeRow(
-  draft: TestFixtureDraft,
-  index: number,
-): TestFixtureDraft {
-  return {
-    ...draft,
-    rows: draft.rows.filter((_, rowIndex) => rowIndex !== index),
   };
 }
 

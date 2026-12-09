@@ -7,8 +7,6 @@ import type {
   TestFixtureId,
 } from "metabase-types/api";
 
-import type { TestFixtureEditorMode } from "./components/TestFixtureEditor";
-
 export type DataTestRunTriggeredFrom =
   | "test_list"
   | "test_overview"
@@ -44,36 +42,32 @@ export function trackDataTestTriggerManualRun({
 
 export type TestFixtureActionResult = "success" | "failure";
 
+export type TestFixtureImportFormat = "csv" | "json";
+
 export function trackTestFixtureCreated({
   fixtureId,
-  editorMode,
   result,
 }: {
   fixtureId: TestFixtureId | null;
-  editorMode: TestFixtureEditorMode;
   result: TestFixtureActionResult;
 }) {
   trackSimpleEvent({
     event: "data_test_fixture_created",
     target_id: fixtureId,
-    event_detail: editorMode,
     result,
   });
 }
 
 export function trackTestFixtureUpdated({
   fixtureId,
-  editorMode,
   result,
 }: {
   fixtureId: TestFixtureId;
-  editorMode: TestFixtureEditorMode;
   result: TestFixtureActionResult;
 }) {
   trackSimpleEvent({
     event: "data_test_fixture_updated",
     target_id: fixtureId,
-    event_detail: editorMode,
     result,
   });
 }
@@ -92,13 +86,16 @@ export function trackTestFixtureDeleted({
   });
 }
 
-export function trackTestFixtureCsvUploaded({
+export function trackTestFixtureImported({
+  format,
   result,
 }: {
+  format: TestFixtureImportFormat;
   result: TestFixtureActionResult;
 }) {
   trackSimpleEvent({
-    event: "data_test_fixture_csv_uploaded",
+    event: "data_test_fixture_imported",
+    event_detail: format,
     result,
   });
 }

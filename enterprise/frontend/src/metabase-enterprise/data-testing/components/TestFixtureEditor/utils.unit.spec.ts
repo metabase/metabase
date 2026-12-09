@@ -1,61 +1,20 @@
 import {
   type TestFixtureDraft,
-  addColumn,
-  formatDraftAsCsv,
-  formatDraftAsJson,
-  getDraftError,
-  getFixtureDraft,
+  formatFixtureAsCsv,
+  formatFixtureAsJson,
   getFixtureValues,
+} from "../../test-fixtures";
+
+import {
+  addColumn,
+  getDraftError,
   parseCsvDraft,
   parseJsonDraft,
   removeColumn,
-  renameColumn,
+  removeRows,
   setCell,
+  setColumn,
 } from "./utils";
-
-describe("getFixtureDraft", () => {
-  it("reads each row's cells in column order", () => {
-    expect(
-      getFixtureDraft({
-        columns: [
-          { name: "id", cast_type: "integer" },
-          { name: "status", cast_type: "text" },
-        ],
-        rows: [{ status: "paid", id: 1 }],
-      }),
-    ).toEqual({
-      columns: [
-        { name: "id", cast_type: "integer" },
-        { name: "status", cast_type: "text" },
-      ],
-      rows: [[1, "paid"]],
-    });
-  });
-
-  it("reads a missing cell as null, even when the column is named like an object property", () => {
-    expect(
-      getFixtureDraft({
-        columns: [{ name: "constructor", cast_type: "text" }],
-        rows: [{}],
-      }).rows,
-    ).toEqual([[null]]);
-  });
-
-  it("is undone by getFixtureValues", () => {
-    const values = {
-      columns: [
-        { name: "id", cast_type: "integer" },
-        { name: "note", cast_type: "text" },
-      ],
-      rows: [
-        { id: 1, note: "" },
-        { id: 2, note: null },
-      ],
-    };
-
-    expect(getFixtureValues(getFixtureDraft(values))).toEqual(values);
-  });
-});
 
 describe("parseCsvDraft", () => {
   it("reads the columns from the first line and guesses their types", () => {
@@ -150,9 +109,9 @@ describe("parseCsvDraft", () => {
       },
     ],
   ])("reads back the CSV it writes for %s", (_, draft) => {
-    expect(parseCsvDraft(formatDraftAsCsv(draft), draft.columns).draft).toEqual(
-      draft,
-    );
+    expect(
+      parseCsvDraft(formatFixtureAsCsv(draft), draft.columns).draft,
+    ).toEqual(draft);
   });
 });
 
@@ -169,7 +128,9 @@ describe("parseJsonDraft", () => {
       ],
     };
 
-    expect(parseJsonDraft(formatDraftAsJson(draft)).draft).toEqual(draft);
+    expect(
+      parseJsonDraft(formatFixtureAsJson(getFixtureValues(draft))).draft,
+    ).toEqual(draft);
   });
 
   it.each([
@@ -215,7 +176,11 @@ describe("draft changes", () => {
   };
 
   it("keeps every column's values while a renamed column passes through another column's name", () => {
-    const renamed = renameColumn(renameColumn(draft, 1, "id"), 1, "id3");
+    const renamed = setColumn(
+      setColumn(draft, 1, { name: "id", cast_type: "integer" }),
+      1,
+      { name: "id3", cast_type: "integer" },
+    );
 
     expect(renamed).toEqual({
       columns: [
@@ -224,6 +189,15 @@ describe("draft changes", () => {
       ],
       rows: [[1, 2]],
     });
+  });
+
+  it("drops the selected rows", () => {
+    const rows: TestFixtureDraft = {
+      columns: [{ name: "id", cast_type: "integer" }],
+      rows: [[1], [2], [3], [4]],
+    };
+
+    expect(removeRows(rows, [1, 3]).rows).toEqual([[1], [3]]);
   });
 
   it("drops the values of a removed column", () => {

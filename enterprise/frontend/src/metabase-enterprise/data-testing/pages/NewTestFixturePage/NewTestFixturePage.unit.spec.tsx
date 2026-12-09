@@ -8,10 +8,11 @@ import {
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import {
-  fireEvent,
+  mockGetBoundingClientRect,
   renderWithProviders,
   screen,
   waitFor,
+  within,
 } from "__support__/ui";
 import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
@@ -30,6 +31,7 @@ type SetupOpts = {
 };
 
 function setup({ isRemoteSyncReadOnly = false }: SetupOpts = {}) {
+  mockGetBoundingClientRect({ width: 1000, height: 600 });
   renderWithProviders(
     <>
       <Route
@@ -64,12 +66,43 @@ async function typeName(name: string) {
   await userEvent.tab();
 }
 
+async function editCell(currentText: string, label: string, text: string) {
+  const [cell] = within(screen.getByRole("grid")).getAllByText(currentText);
+  await userEvent.click(cell);
+  const input = screen.getByRole("textbox", { name: label });
+  await userEvent.clear(input);
+  await userEvent.type(input, `${text}{enter}`);
+}
+
+async function editColumn(
+  columnName: string,
+  { name, castType }: { name?: string; castType?: string },
+) {
+  await userEvent.click(
+    screen.getByRole("button", { name: `Edit column ${columnName}` }),
+  );
+  if (name !== undefined) {
+    await userEvent.clear(screen.getByLabelText("Name"));
+    await userEvent.type(screen.getByLabelText("Name"), name);
+  }
+  if (castType !== undefined) {
+    await userEvent.clear(screen.getByLabelText("Type"));
+    await userEvent.type(screen.getByLabelText("Type"), castType);
+  }
+}
+
+async function importFile(name: string, text: string) {
+  const file = new File([text], name);
+  file.text = async () => text;
+  await userEvent.upload(screen.getByLabelText("Fixture file"), file);
+}
+
 describe("NewTestFixturePage", () => {
   beforeEach(() => {
     trackSimpleEvent.mockClear();
   });
 
-  it("creates a fixture from the table and opens it", async () => {
+  it("creates a fixture edited in the grid and opens it", async () => {
     setupCreateTestFixtureEndpoint(
       {
         name: "People",
@@ -78,8 +111,8 @@ describe("NewTestFixturePage", () => {
           { name: "name", cast_type: "text" },
         ],
         rows: [
-          { id: 1, name: "Ada" },
-          { id: 2, name: null },
+          { id: 7, name: "Ada" },
+          { id: null, name: null },
         ],
       },
       CREATED_FIXTURE,
@@ -87,12 +120,12 @@ describe("NewTestFixturePage", () => {
     setup();
 
     await typeName("People");
+    await editCell("1", "Row 1, id", "7");
     await userEvent.click(screen.getByRole("button", { name: "Add column" }));
-    await userEvent.clear(screen.getByLabelText("Name of column 2"));
-    await userEvent.type(screen.getByLabelText("Name of column 2"), "name");
-    await userEvent.type(screen.getByLabelText("Row 1, name"), "Ada");
+    await editColumn("column_2", { name: "name" });
+    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+    await editCell("null", "Row 1, name", "Ada");
     await userEvent.click(screen.getByRole("button", { name: /Add row/ }));
-    await userEvent.type(screen.getByLabelText("Row 2, id"), "2");
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
     expect(await screen.findByText("Fixture page")).toBeInTheDocument();
@@ -101,22 +134,89 @@ describe("NewTestFixturePage", () => {
     expect(trackSimpleEvent).toHaveBeenCalledWith({
       event: "data_test_fixture_created",
       target_id: CREATED_FIXTURE.id,
-      event_detail: "table",
       result: "success",
     });
   });
 
-  it("creates a fixture from pasted CSV", async () => {
+  it("changes a column's type", async () => {
+    setupCreateTestFixtureEndpoint(
+      {
+        name: "People",
+        columns: [{ name: "id", cast_type: "decimal(10,2)" }],
+        rows: [{ id: 1 }],
+      },
+      CREATED_FIXTURE,
+    );
+    setup();
+
+    await typeName("People");
+    await editColumn("id", { castType: "decimal(10,2)" });
+    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(
+      within(screen.getByRole("grid")).getByText("decimal(10,2)"),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("Fixture page")).toBeInTheDocument();
+  });
+
+  it("does not let two columns share a name", async () => {
+    setup();
+
+    await userEvent.click(screen.getByRole("button", { name: "Add column" }));
+    await editColumn("column_2", { name: "id" });
+
+    expect(
+      screen.getByText("Another column has this name."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Done" })).toBeDisabled();
+  });
+
+  it("does not remove the only column", async () => {
+    setup();
+
+    await editColumn("id", {});
+
+    expect(screen.getByRole("button", { name: /Remove/ })).toBeDisabled();
+  });
+
+  it("deletes the selected rows", async () => {
+    setupCreateTestFixtureEndpoint(
+      {
+        name: "People",
+        columns: [{ name: "id", cast_type: "integer" }],
+        rows: [{ id: 1 }, { id: 3 }],
+      },
+      CREATED_FIXTURE,
+    );
+    setup();
+
+    await typeName("People");
+    await userEvent.click(screen.getByRole("button", { name: /Add row/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Add row/ }));
+    await editCell("null", "Row 2, id", "2");
+    await editCell("null", "Row 3, id", "3");
+    await userEvent.click(screen.getByLabelText("Select row 2"));
+    expect(screen.getByText("1 row selected")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Delete" }));
+    expect(screen.queryByText("1 row selected")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("Fixture page")).toBeInTheDocument();
+  });
+
+  it("creates a fixture from an imported CSV file and guesses its types", async () => {
     setupCreateTestFixtureEndpoint(
       {
         name: "People",
         columns: [
           { name: "id", cast_type: "integer" },
           { name: "is_active", cast_type: "boolean" },
+          { name: "note", cast_type: "text" },
         ],
         rows: [
-          { id: 1, is_active: true },
-          { id: 2, is_active: false },
+          { id: 1, is_active: true, note: "" },
+          { id: 2, is_active: false, note: null },
         ],
       },
       CREATED_FIXTURE,
@@ -124,24 +224,22 @@ describe("NewTestFixturePage", () => {
     setup();
 
     await typeName("People");
-    await userEvent.click(screen.getByText("CSV"));
-    fireEvent.change(screen.getByLabelText("Rows as CSV"), {
-      target: { value: "id,is_active\n1,true\n2,false" },
-    });
-    expect(screen.getByText("is_active boolean")).toBeInTheDocument();
+    await importFile("people.csv", 'id,is_active,note\n1,true,""\n2,false,\n');
+    const grid = screen.getByRole("grid");
+    expect(await within(grid).findByText("is_active")).toBeInTheDocument();
+    expect(within(grid).getByText("boolean")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
     expect(await screen.findByText("Fixture page")).toBeInTheDocument();
-    expect(trackSimpleEvent).toHaveBeenCalledTimes(1);
+    expect(trackSimpleEvent).toHaveBeenCalledTimes(2);
     expect(trackSimpleEvent).toHaveBeenCalledWith({
-      event: "data_test_fixture_created",
-      target_id: CREATED_FIXTURE.id,
+      event: "data_test_fixture_imported",
       event_detail: "csv",
       result: "success",
     });
   });
 
-  it("creates a fixture from JSON", async () => {
+  it("creates a fixture from an imported JSON file", async () => {
     setupCreateTestFixtureEndpoint(
       {
         name: "People",
@@ -153,114 +251,40 @@ describe("NewTestFixturePage", () => {
     setup();
 
     await typeName("People");
-    await userEvent.click(screen.getByText("JSON"));
-    fireEvent.change(screen.getByLabelText("Columns and rows as JSON"), {
-      target: {
-        value:
-          '{"columns": [{"name": "id", "cast_type": "bigint"}], "rows": [{"id": 7}]}',
-      },
-    });
+    await importFile(
+      "people.json",
+      '{"columns": [{"name": "id", "cast_type": "bigint"}], "rows": [{"id": 7}]}',
+    );
+    expect(
+      await within(screen.getByRole("grid")).findByText("bigint"),
+    ).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
     expect(await screen.findByText("Fixture page")).toBeInTheDocument();
-    expect(trackSimpleEvent).toHaveBeenCalledTimes(1);
     expect(trackSimpleEvent).toHaveBeenCalledWith({
-      event: "data_test_fixture_created",
-      target_id: CREATED_FIXTURE.id,
+      event: "data_test_fixture_imported",
       event_detail: "json",
       result: "success",
     });
   });
 
-  it("shows why JSON cannot be read, and blocks saving and switching views until it can", async () => {
+  it("explains why a file cannot be imported and keeps the fixture", async () => {
     setup();
 
-    await typeName("People");
-    await userEvent.click(screen.getByText("JSON"));
-    const jsonInput = screen.getByLabelText("Columns and rows as JSON");
-    fireEvent.change(jsonInput, { target: { value: '{"rows": []}' } });
-
-    expect(
-      screen.getByText('Give the columns as a "columns" list.'),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-    expect(screen.getByRole("radio", { name: "Table" })).toBeDisabled();
-
-    fireEvent.change(jsonInput, {
-      target: {
-        value:
-          '{"columns": [{"name": "id", "cast_type": "integer"}], "rows": [{"id": 3}]}',
-      },
-    });
-    await userEvent.click(screen.getByText("Table"));
-    expect(screen.getByLabelText("Row 1, id")).toHaveValue("3");
-  });
-
-  it("guesses the types of CSV columns typed key by key", async () => {
-    setup();
-
-    await userEvent.click(screen.getByText("CSV"));
-    const csvInput = screen.getByLabelText("Rows as CSV");
-    await userEvent.clear(csvInput);
-    await userEvent.type(csvInput, "n,flag{enter}1,true");
-
-    expect(screen.getByText("n integer")).toBeInTheDocument();
-    expect(screen.getByText("flag boolean")).toBeInTheDocument();
-  });
-
-  it("creates a fixture from an uploaded CSV file", async () => {
-    setupCreateTestFixtureEndpoint(
-      {
-        name: "People",
-        columns: [{ name: "id", cast_type: "integer" }],
-        rows: [{ id: 5 }],
-      },
-      CREATED_FIXTURE,
-    );
-    setup();
-
-    await typeName("People");
-    await userEvent.click(screen.getByText("CSV"));
-    const file = new File(["id\n5\n"], "people.csv", { type: "text/csv" });
-    file.text = async () => "id\n5\n";
-    await userEvent.upload(screen.getByLabelText("CSV file"), file);
-    await waitFor(() =>
-      expect(screen.getByLabelText("Rows as CSV")).toHaveValue("id\n5\n"),
-    );
-    expect(trackSimpleEvent).toHaveBeenCalledWith({
-      event: "data_test_fixture_csv_uploaded",
-      result: "success",
-    });
-    await userEvent.click(screen.getByRole("button", { name: "Save" }));
-
-    expect(await screen.findByText("Fixture page")).toBeInTheDocument();
-    expect(trackSimpleEvent).toHaveBeenCalledTimes(2);
-    expect(trackSimpleEvent).toHaveBeenLastCalledWith({
-      event: "data_test_fixture_created",
-      target_id: CREATED_FIXTURE.id,
-      event_detail: "csv",
-      result: "success",
-    });
-  });
-
-  it("shows why an uploaded CSV file cannot be read", async () => {
-    setup();
-
-    await userEvent.click(screen.getByText("CSV"));
-    const file = new File(["id,name\n5\n"], "people.csv", {
-      type: "text/csv",
-    });
-    file.text = async () => "id,name\n5\n";
-    await userEvent.upload(screen.getByLabelText("CSV file"), file);
+    await importFile("people.json", '{"rows": []}');
 
     expect(
       await screen.findByText(
-        "Line 2 has a different number of values than the first line.",
+        'Couldn\'t import people.json: Give the columns as a "columns" list.',
       ),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("grid")).getByText("integer"),
     ).toBeInTheDocument();
     expect(trackSimpleEvent).toHaveBeenCalledTimes(1);
     expect(trackSimpleEvent).toHaveBeenCalledWith({
-      event: "data_test_fixture_csv_uploaded",
+      event: "data_test_fixture_imported",
+      event_detail: "json",
       result: "failure",
     });
   });
@@ -297,7 +321,6 @@ describe("NewTestFixturePage", () => {
     expect(trackSimpleEvent).toHaveBeenCalledWith({
       event: "data_test_fixture_created",
       target_id: null,
-      event_detail: "table",
       result: "failure",
     });
   });
@@ -322,17 +345,6 @@ describe("NewTestFixturePage", () => {
     );
     await typeName("People");
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
-  });
-
-  it("cannot save two columns with the same name", async () => {
-    setup();
-
-    await typeName("People");
-    await userEvent.click(screen.getByRole("button", { name: "Add column" }));
-    await userEvent.clear(screen.getByLabelText("Name of column 2"));
-    await userEvent.type(screen.getByLabelText("Name of column 2"), "id");
-
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
   });
 
   it("is not available when synced content is read-only", () => {

@@ -11,13 +11,11 @@ import {
 import type { CreateTestFixtureRequest } from "metabase-types/api";
 
 import {
-  TestFixtureEditor,
-  type TestFixtureEditorMode,
   type TestFixtureValues,
-  getDraftError,
   getFixtureDraft,
   getFixtureValues,
-} from "../TestFixtureEditor";
+} from "../../test-fixtures";
+import { TestFixtureEditor, getDraftError } from "../TestFixtureEditor";
 
 type TestFixtureFormProps = {
   initialName: string;
@@ -26,10 +24,7 @@ type TestFixtureFormProps = {
   breadcrumbs: ReactNode;
   isSaving: boolean;
   isSaved?: boolean;
-  onSave: (
-    request: CreateTestFixtureRequest,
-    editorMode: TestFixtureEditorMode,
-  ) => void;
+  onSave: (request: CreateTestFixtureRequest) => void;
   onCancel: () => void;
 };
 
@@ -46,16 +41,14 @@ export function TestFixtureForm({
   const [name, setName] = useState(initialName);
   const [initialDraft] = useState(() => getFixtureDraft(initialValues));
   const [draft, setDraft] = useState(initialDraft);
-  const [editorMode, setEditorMode] = useState<TestFixtureEditorMode>("table");
-  const [textError, setTextError] = useState<string>();
 
   const nameError =
     name.trim() === "" ? t`Give the test fixture a name.` : undefined;
-  const errorMessage = nameError ?? textError ?? getDraftError(draft);
+  const errorMessage = nameError ?? getDraftError(draft);
   const isDirty = name !== initialName || !_.isEqual(draft, initialDraft);
 
   const handleSave = () =>
-    onSave({ name: name.trim(), ...getFixtureValues(draft) }, editorMode);
+    onSave({ name: name.trim(), ...getFixtureValues(draft) });
 
   return (
     <>
@@ -81,14 +74,7 @@ export function TestFixtureForm({
           />
         }
       />
-      <TestFixtureEditor
-        draft={draft}
-        mode={editorMode}
-        textError={textError}
-        onChange={setDraft}
-        onModeChange={setEditorMode}
-        onTextErrorChange={setTextError}
-      />
+      <TestFixtureEditor draft={draft} onChange={setDraft} />
       <LeaveRouteConfirmModal isEnabled={isDirty && !isSaving && !isSaved} />
     </>
   );
