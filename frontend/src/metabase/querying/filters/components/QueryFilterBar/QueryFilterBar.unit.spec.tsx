@@ -276,6 +276,25 @@ describe("QueryFilterBar", () => {
       ]);
     });
 
+    it("goes back from the date picker to the date operators", async () => {
+      await setup();
+      await pickCreatedAt();
+
+      await userEvent.click(
+        screen.getByRole("option", { name: "Fixed date range…" }),
+      );
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Back" }),
+      );
+
+      expect(
+        await screen.findByRole("option", { name: "Fixed date range…" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("tab", { name: "Before" }),
+      ).not.toBeInTheDocument();
+    });
+
     it("shows a picked relative range that equals a shortcut as the shortcut", async () => {
       await setup();
       await pickCreatedAt();

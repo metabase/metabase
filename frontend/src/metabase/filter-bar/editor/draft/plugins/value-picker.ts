@@ -4,6 +4,7 @@ import { Decoration, DecorationSet } from "@tiptap/pm/view";
 
 import type { ExtensionContext } from "../../extensions";
 import { isValueNode } from "../../nodes/types";
+import { placeDraftInput } from "../layout";
 import { findDraftAt, getCaretInput, getInputs, readDraft } from "../read";
 import type { ValuePickerInfo } from "../types";
 
@@ -36,6 +37,14 @@ export const dismissValuePicker = (editor: Editor) => {
   const draft = findDraftAt(editor.state.selection.$from);
   if (draft) {
     editor.view.dispatch(abandonDraft(editor.state.tr, draft));
+  }
+};
+
+/** Takes the draft from its values back to the operator, as Shift-Tab does */
+export const returnToOperator = (editor: Editor) => {
+  const draft = findDraftAt(editor.state.selection.$from);
+  if (draft) {
+    placeDraftInput(editor, draft, readDraft(draft), "operator");
   }
 };
 

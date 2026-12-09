@@ -93,6 +93,8 @@ export type ValuePickerProps = {
     values: readonly unknown[];
     shouldCommit: boolean;
   }) => void;
+  /** Takes the draft back to the operator list */
+  onBack: () => void;
 };
 
 export type FilterBarTreeAdapter<F> = {

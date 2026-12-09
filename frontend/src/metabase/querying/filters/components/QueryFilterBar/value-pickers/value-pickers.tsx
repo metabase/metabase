@@ -102,6 +102,7 @@ export const renderValuePicker = (
         onChange={(value) =>
           props.onChange({ values: [value], shouldCommit: true })
         }
+        onBack={props.onBack}
       />
     ))
     .with(null, () => null)

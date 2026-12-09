@@ -15,6 +15,7 @@ export { findDraftStartingAt, readDraft } from "./draft/read";
 export {
   dismissValuePicker,
   hasFocusedValuePicker,
+  returnToOperator,
 } from "./draft/plugins/value-picker";
 export type { ValuePickerInfo } from "./draft/types";
 export type {

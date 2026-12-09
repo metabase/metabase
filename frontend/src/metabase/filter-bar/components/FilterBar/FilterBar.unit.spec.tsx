@@ -76,7 +76,11 @@ const MockValuePicker = ({ keys, onKeyDown }: MockValuePickerProps) => {
 
 const FOCUSED_PICKER_COLUMN = "created-at";
 
-const MockFocusedValuePicker = ({ parts, onChange }: ValuePickerProps) => {
+const MockFocusedValuePicker = ({
+  parts,
+  onChange,
+  onBack,
+}: ValuePickerProps) => {
   const [text, setText] = useState(parts.values.map(String).join(""));
   return (
     <>
@@ -90,6 +94,9 @@ const MockFocusedValuePicker = ({ parts, onChange }: ValuePickerProps) => {
         onClick={() => onChange({ values: [text], shouldCommit: true })}
       >
         Pick
+      </button>
+      <button type="button" onClick={onBack}>
+        Back
       </button>
     </>
   );
@@ -826,6 +833,21 @@ describe("FilterBar", () => {
       ]);
       expect(getPillTexts()).toEqual(["Created Atinprevious 3 days"]);
       expect(queryRangeInput()).not.toBeInTheDocument();
+      await waitFor(() => expect(isBarFocused()).toBe(true));
+    });
+
+    it("goes back to the operator list and gives the focus back to the bar on Back", async () => {
+      const { onChange } = await setup();
+      await openPicker();
+
+      await click(screen.getByRole("button", { name: "Back" }));
+
+      expect(queryRangeInput()).not.toBeInTheDocument();
+      expect(
+        screen.getByRole("option", { name: "Relative date range…" }),
+      ).toBeInTheDocument();
+      expect(getEditor()).toHaveTextContent("Created At");
+      expect(onChange).not.toHaveBeenCalled();
       await waitFor(() => expect(isBarFocused()).toBe(true));
     });
 

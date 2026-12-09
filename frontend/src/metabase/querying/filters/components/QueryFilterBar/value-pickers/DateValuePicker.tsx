@@ -26,10 +26,8 @@ type DateValuePickerProps = {
   /** possibly incompatible value (kept after operator change) */
   value: unknown;
   onChange: (value: DatePickerValue) => void;
+  onBack: () => void;
 };
-
-// TODO: the back button doesn't return to the operator list yet
-const handleBack = () => {};
 
 export const DateValuePicker = ({
   query,
@@ -38,6 +36,7 @@ export const DateValuePicker = ({
   type,
   value: anyValue,
   onChange,
+  onBack,
 }: DateValuePickerProps) => {
   const availableUnits = useMemo(
     () => getDatePickerUnits(query, stageIndex, column),
@@ -52,7 +51,7 @@ export const DateValuePicker = ({
         availableOperators={DATE_PICKER_OPERATORS}
         availableUnits={availableUnits}
         onChange={onChange}
-        onBack={handleBack}
+        onBack={onBack}
       />
     ))
     .with("relative", () => (
@@ -61,7 +60,7 @@ export const DateValuePicker = ({
         availableUnits={availableUnits}
         availableDirections={DATE_PICKER_DIRECTIONS}
         onChange={onChange}
-        onBack={handleBack}
+        onBack={onBack}
       />
     ))
     .with("exclude", () => (
@@ -70,7 +69,7 @@ export const DateValuePicker = ({
         availableOperators={DATE_PICKER_OPERATORS}
         availableUnits={availableUnits}
         onChange={onChange}
-        onBack={handleBack}
+        onBack={onBack}
       />
     ))
     .exhaustive();

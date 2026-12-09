@@ -5,6 +5,7 @@ import _ from "underscore";
 import {
   type ExtensionContext,
   type ValuePickerInfo,
+  returnToOperator,
   updateDraftValues,
 } from "../../editor";
 import type { FilterBarAdapter, KeyHandler } from "../../types";
@@ -40,6 +41,10 @@ export const useValuePicker = <F>(
         if (ownsFocus && shouldCommit) {
           editor.commands.focus();
         }
+      },
+      onBack: () => {
+        returnToOperator(editor);
+        editor.commands.focus();
       },
     });
     return content ? { content, ownsFocus } : null;
