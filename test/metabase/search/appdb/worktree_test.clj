@@ -173,7 +173,10 @@
                  wt-index   (search.index/active-table)
                  main-index (mdb/with-default-worktree-scope (search.index/active-table))
                  cards      #(into #{} (filter (ids [main-card wt-card])) (indexed-ids % "card"))]
-             (mdb/with-default-worktree-scope
-               (#'search.ingestion/ingest-batch! [(message main-card) wt-message]))
+             ;; The batch subtracts its messages from the count of pending updates. These were never queued, so it
+             ;; counts against a counter of its own, or the shared one would drop below zero and never read idle again.
+             (with-redefs [search.ingestion/pending-updates (atom 2)]
+               (mdb/with-default-worktree-scope
+                 (#'search.ingestion/ingest-batch! [(message main-card) wt-message])))
              (is (= {:main (ids [main-card]), :worktree (ids [wt-card])}
                     {:main (cards main-index), :worktree (cards wt-index)})))))))))
