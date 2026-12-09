@@ -30,7 +30,10 @@ import {
 } from "../../components/HttpDefinitionParts";
 import { HttpParametersDefinition } from "../../components/HttpParametersDefinition";
 import { HttpRequestDefinition } from "../../components/HttpRequestDefinition";
-import { HttpResponseDefinition } from "../../components/HttpResponseDefinition";
+import {
+  HttpResponseDefinition,
+  getFailureWhenInEffect,
+} from "../../components/HttpResponseDefinition";
 import { HTTP_ACTION_ICON_NAME, getTabOfSegment } from "../../utils";
 
 type HttpActionPageTab = "definition" | Urls.DataStudioHttpActionTab;
@@ -98,6 +101,7 @@ export function HttpActionPage({
     (service) => service.entity_id === definition.service,
   );
   const { request, response } = definition;
+  const bodyType = request.body?.type;
 
   return (
     <PageContainer data-testid="http-action-page" gap="xl">
@@ -157,12 +161,20 @@ export function HttpActionPage({
           <HttpResponseDefinition
             response={response}
             inherited={service?.response}
+            isGraphqlBody={bodyType === "graphql"}
           />
         ))
         .with("test", () => (
           <HttpActionTestPanel
             actionId={action.id}
             parameters={definition.parameters ?? []}
+            failureWhen={
+              getFailureWhenInEffect(
+                response?.failure_when,
+                service?.response?.failure_when,
+                bodyType === "graphql",
+              )?.value ?? []
+            }
             state={testState}
             onStateChange={setTestState}
           />

@@ -9,13 +9,8 @@ type CodeFieldProps = {
   /** The editor's accessible name. */
   label: string;
   /** How `value` is highlighted: `text` isn't. */
-  language: "json" | "text";
+  language: "json" | "graphql" | "text";
 };
-
-const EDITOR_LANGUAGES = {
-  json: "json",
-  text: undefined,
-} as const;
 
 /** A read-only code editor of `value`. */
 export function CodeField({ value, label, language }: CodeFieldProps) {
@@ -32,7 +27,7 @@ export function CodeField({ value, label, language }: CodeFieldProps) {
         value={value}
         // the content attribute labels the editable element, this one the editor as a whole
         aria-label={label}
-        language={EDITOR_LANGUAGES[language]}
+        language={language === "text" ? undefined : language}
         extensions={editorExtensions}
         readOnly
       />

@@ -201,13 +201,15 @@ summary: Breaking changes to the Metabase API, listed by release.
     answer is a `200` with
     `request: {method, url, headers, body, content_type}`, the request as sent, `response: {status, headers, body,
     content_type, truncated}`, the raw response when one arrived, and either `result`, the declared result fields, or
-    `error: {message, error-code}` when the request failed. A whole `body` of a JSON media type (`application/json`,
-    or one ending in `+json`) is its JSON value, with the `content_type` `application/json`. Any other `body` is its
-    text, with its media type as `content_type`: `text/plain` for JSON that was cut or doesn't parse, and null without
-    one. A request without a body has a null `body` and `content_type`. The values of the secrets that the request
-    uses, and of the `X-Metabase-Identity` header, are `***`
-    everywhere in it. What stops the request from being built, such as invalid parameters or a secret that isn't set,
-    is answered as an error of the endpoint. A data app can't call it: it answers `403`.
+    `error: {message, error-code}` when the request failed. When a success status failed because a condition of the
+    response's `failure_when` matched its body, `error` also has `failure-condition: {index, path}`, the condition's
+    index in `failure_when` and its `path`; the execute endpoint's error never names it. A whole `body` of a JSON
+    media type (`application/json`, or one ending in `+json`) is its JSON value, with the `content_type`
+    `application/json`. Any other `body` is its text, with its media type as `content_type`: `text/plain` for JSON
+    that was cut or doesn't parse, and null without one. A request without a body has a null `body` and
+    `content_type`. The values of the secrets that the request uses, and of the `X-Metabase-Identity` header, are
+    `***` everywhere in it. What stops the request from being built, such as invalid parameters or a secret that isn't
+    set, is answered as an error of the endpoint. A data app can't call it: it answers `403`.
   - `POST /api/ee/apps/generate/actions` also takes an HTTP action, `{name, entity_id, type: "http_action",
     http_action}`, the keys of its YAML file, and declares it with `defineHttpAction`: its entity id, and the types
     of the parameters a caller sets, with an enum's values, and of its result's fields. It answers `400` for a

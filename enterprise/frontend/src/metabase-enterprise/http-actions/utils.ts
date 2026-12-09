@@ -6,6 +6,7 @@ import * as Yup from "yup";
 import * as Errors from "metabase/utils/errors";
 import type {
   HttpActionDefinition,
+  HttpActionFailureCondition,
   HttpActionParameter,
   HttpActionRequest,
   HttpService,
@@ -56,6 +57,10 @@ export function getVariableDefaults(
 
 const IDENTIFIER = /^[A-Za-z][A-Za-z0-9_]*$/;
 const PLACEHOLDER = /\{\{\s*([A-Za-z]+)\.([A-Za-z0-9_]+)\s*\}\}/g;
+// a run of backslashes right before a pair, read as `escape-pass` in metabase-enterprise.http-request.render reads it
+const ESCAPED_PAIR = /(\\+)(\{\{|\}\}|\[\[|\]\])/g;
+// a private-use character, as the backend puts in place of an escaped pair, which no placeholder or block holds
+const ESCAPED_PAIR_TEXT = "\uE000";
 
 /** A name of an HTTP action, a secret or a variable: a letter, then letters, digits and underscores. */
 export const getHttpRequestNameSchema = () =>
@@ -83,17 +88,35 @@ type PlaceholderNames = {
 };
 
 /**
+ * `template` as the backend's `escape-pass` reads it, with each pair that a backslash makes text, as in `\{{`, replaced
+ * by a character that is neither a pair nor part of one. In a run of backslashes right before `{{`, `}}`, `[[` or `]]`,
+ * each two are one backslash, and an odd one left makes the pair text. It reads a template once: a second pass would
+ * read the backslashes it leaves as another run.
+ */
+function hideEscapedPairs(template: string): string {
+  return template.replace(
+    ESCAPED_PAIR,
+    (_text, run: string, pair: string) =>
+      run.slice(0, Math.floor(run.length / 2)) +
+      (run.length % 2 === 1 ? ESCAPED_PAIR_TEXT : pair),
+  );
+}
+
+/**
  * The names the `{{params.*}}`, `{{secrets.*}}` and `{{variables.*}}` placeholders of `templates` use, each once, in
- * order.
+ * order. An escaped placeholder, as `\{{params.x}}`, is text, so it uses none.
  */
 export function scanPlaceholders(
   templates: readonly string[],
 ): PlaceholderNames {
   const placeholders = templates.flatMap((template) =>
-    Array.from(template.matchAll(PLACEHOLDER), ([, namespace, name]) => ({
-      namespace,
-      name,
-    })),
+    Array.from(
+      hideEscapedPairs(template).matchAll(PLACEHOLDER),
+      ([, namespace, name]) => ({
+        namespace,
+        name,
+      }),
+    ),
   );
   const namesIn = (namespace: string) =>
     _.uniq(
@@ -109,7 +132,10 @@ export function scanPlaceholders(
   };
 }
 
-/** The templates of `request` that can hold placeholders: its path, query and header values, and its body. */
+/**
+ * The templates of `request` that can hold placeholders: its path, query and header values, and its body, which for a
+ * GraphQL body is its variables, as its query is sent as written.
+ */
 export function getRequestTemplates({
   path = "",
   query = {},
@@ -120,6 +146,7 @@ export function getRequestTemplates({
     .with({ type: "json" }, ({ content }) => getJsonStrings(content))
     .with({ type: "form" }, ({ content }) => Object.values(content))
     .with({ type: "text" }, ({ content }) => [content])
+    .with({ type: "graphql" }, ({ variables }) => getJsonStrings(variables))
     .with({ type: "none" }, () => [])
     .exhaustive();
   return [
@@ -164,6 +191,28 @@ export function getParameterItems({
 export type HttpParameterType = HttpActionParameter["type"];
 
 export type HttpParameterValue = string | number | boolean;
+
+/** The `failure_when` of an action with a `graphql` body that sets none. */
+export const GRAPHQL_DEFAULT_FAILURE_WHEN: readonly HttpActionFailureCondition[] =
+  [{ path: "errors" }];
+
+/** The `error_message` of an action with a `graphql` body that sets none. */
+export const GRAPHQL_DEFAULT_ERROR_MESSAGE = "errors[0].message";
+
+/** `condition` in words: `ok equals false`. */
+export function getFailureConditionLabel(
+  condition: HttpActionFailureCondition,
+): string {
+  const { path } = condition;
+  if ("absent" in condition) {
+    return t`${path} is missing or null`;
+  }
+  if ("equals" in condition) {
+    const value = JSON.stringify(condition.equals);
+    return t`${path} equals ${value}`;
+  }
+  return t`${path} has a value`;
+}
 
 /** Whether `value` is a value of a parameter of `type`. NaN, a number input's text that isn't a number yet, isn't one. */
 export function isValueOfType(
