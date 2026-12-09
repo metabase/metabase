@@ -1,0 +1,141 @@
+## Adds test_fixture, a saved set of rows that any number of data tests use as the data of an input. A test's input names
+## its fixture by the fixture's entity id, with no foreign key: a test pulled from git can name a fixture this instance
+## lacks, and a run then refuses the test. A fixture syncs with remote sync, so it has worktree_id, and its entity id
+## is unique per worktree. Its name is not unique here: a remote-sync pull may swap two fixtures' names.
+
+databaseChangeLog:
+  - changeSet:
+      id: jgxb2f
+      author: galdre
+      comment: Add test_fixture
+      changes:
+        - createTable:
+            tableName: test_fixture
+            remarks: A saved set of rows for one table, which data tests use as the data of an input
+            columns:
+              - column:
+                  name: id
+                  type: int
+                  remarks: Unique ID
+                  autoIncrement: true
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: entity_id
+                  type: ${entity_id.type}
+                  remarks: NanoID for serdes, and the id by which a test's input names the fixture
+                  constraints:
+                    nullable: false
+              - column:
+                  name: name
+                  type: ${text.type}
+                  remarks: The name of the fixture, which names its file in serialization
+                  constraints:
+                    nullable: false
+              - column:
+                  name: format
+                  type: varchar(32)
+                  remarks: How the fixture gives its data; rows is the only format
+                  defaultValue: rows
+                  constraints:
+                    nullable: false
+              - column:
+                  name: columns
+                  type: ${text.type}
+                  remarks: JSON array of the columns, each with its name and the type its cells are cast to
+                  constraints:
+                    nullable: false
+              - column:
+                  name: fixture_rows
+                  type: ${text.type}
+                  remarks: JSON array of the rows, each keyed by column name
+                  constraints:
+                    nullable: false
+              - column:
+                  name: creator_id
+                  type: int
+                  remarks: The user who created the fixture
+                  constraints:
+                    nullable: false
+              - column:
+                  name: created_at
+                  type: ${timestamp_type}
+                  remarks: The timestamp this fixture was created
+                  defaultValueComputed: current_timestamp
+                  constraints:
+                    nullable: false
+              - column:
+                  name: updated_at
+                  type: ${timestamp_type}
+                  remarks: The timestamp this fixture was last updated
+                  defaultValueComputed: current_timestamp
+                  constraints:
+                    nullable: false
+              - column:
+                  name: worktree_id
+                  type: int
+                  remarks: The remote sync worktree of the fixture; 1 is the main app
+                  defaultValueNumeric: 1
+                  constraints:
+                    nullable: false
+
+  - changeSet:
+      id: g6oc68
+      author: galdre
+      comment: Index test_fixture.creator_id
+      changes:
+        - createIndex:
+            tableName: test_fixture
+            indexName: idx_test_fixture_creator_id
+            columns:
+              - column:
+                  name: creator_id
+
+  - changeSet:
+      id: twlji0
+      author: galdre
+      comment: Add FK constraint on test_fixture.creator_id
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: test_fixture
+            baseColumnNames: creator_id
+            referencedTableName: core_user
+            referencedColumnNames: id
+            constraintName: fk_test_fixture_creator_id
+            onDelete: CASCADE
+
+  - changeSet:
+      id: 4h9833
+      author: galdre
+      comment: Index test_fixture.worktree_id, before its foreign key so that MySQL makes no index of its own
+      changes:
+        - createIndex:
+            tableName: test_fixture
+            indexName: idx_test_fixture_worktree_id
+            columns:
+              - column:
+                  name: worktree_id
+
+  - changeSet:
+      id: 3jgm98
+      author: galdre
+      comment: Add FK constraint on test_fixture.worktree_id
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: test_fixture
+            baseColumnNames: worktree_id
+            referencedTableName: remote_sync_worktree
+            referencedColumnNames: id
+            constraintName: fk_test_fixture_worktree_id
+            onDelete: CASCADE
+
+  - changeSet:
+      id: rzmrdu
+      author: galdre
+      comment: A fixture's entity id is unique per worktree
+      changes:
+        - addUniqueConstraint:
+            tableName: test_fixture
+            columnNames: entity_id, worktree_id
+            constraintName: uq_test_fixture_entity_id_worktree_id

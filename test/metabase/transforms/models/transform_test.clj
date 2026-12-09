@@ -17,6 +17,7 @@
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.search.core :as search]
    [metabase.search.test-util :as search.tu]
+   [metabase.serialization.core :as serialization]
    [metabase.stale-test :as stale-test]
    [metabase.staleness.core :as staleness]
    [metabase.test :as mt]
@@ -758,12 +759,56 @@
                      :model/Transform          transform         {}]
         (mt/with-current-user (mt/user->id :crowberto)
           (testing "default worktree"
-            (is (:can_execute (t2/hydrate transform :can_execute))))
-          (mdb/with-worktree-scope (mdb/worktree-id->scope worktree-id)
+            (is (:can_run (t2/hydrate transform :can_run))))
+          (mdb/with-worktree-scope worktree-id
             (testing "transform is queried and not run"
               (is (mi/can-query? (t2/hydrate transform :can_query)))
-              (is (false? (:can_execute (t2/hydrate transform :can_execute)))))
+              (is (false? (:can_run (t2/hydrate transform :can_run)))))
             (testing "run that reaches executor is refused"
               (is (thrown-with-msg? clojure.lang.ExceptionInfo
-                                    #"Transforms can only be run in the default worktree"
+                                    #"Databases can only be written to in the default worktree"
                                     (transforms.core/execute! transform {:run-method :manual}))))))))))
+
+(mt/when-ee-evailable
+ (deftest can-run-hydration-skips-database-permission-prefetch-test
+   (testing "a non-admin's `:can_run` reads no Database permissions, while `:can_write` reads them once"
+     (mt/with-premium-features #{:transforms-basic :hosting :advanced-permissions}
+       (mt/with-temp [:model/PermissionsGroup {group-id :id} {}
+                      :model/PermissionsGroupMembership _ {:user_id (mt/user->id :rasta) :group_id group-id}
+                      :model/Transform transform
+                      {:name   "MBQL Transform"
+                       :source {:type  :query
+                                :query (lib/query (mt/metadata-provider)
+                                                  (lib.metadata/table (mt/metadata-provider) (mt/id :orders)))}}]
+         (let [stored     (t2/select-one :model/Transform :id (:id transform))
+               prefetches (atom 0)
+               hydrate    (fn [k]
+                            (reset! prefetches 0)
+                            [(get (t2/hydrate stored k) k) @prefetches])]
+           (mt/with-data-analyst-role! (mt/user->id :rasta)
+             (mt/with-restored-data-perms!
+               (data-perms/set-database-permission! group-id (mt/id) :perms/view-data :unrestricted)
+               (data-perms/set-database-permission! group-id (mt/id) :perms/create-queries :query-builder-and-native)
+               (data-perms/set-database-permission! group-id (mt/id) :perms/transforms :yes)
+               (mt/with-dynamic-fn-redefs [transform/prefetch-database-permissions
+                                           (let [prefetch (mt/original-fn #'transform/prefetch-database-permissions)]
+                                             (fn [transforms]
+                                               (swap! prefetches inc)
+                                               (prefetch transforms)))]
+                 (mt/with-current-user (mt/user->id :rasta)
+                   (is (= [true 0] (hydrate :can_run)))
+                   (is (= [true 1] (hydrate :can_write)))))))))))))
+
+(deftest import-of-changed-transform-restores-its-tags-test
+  (mt/with-model-cleanup [:model/Transform :model/TransformTag]
+    (let [[tag-a tag-b] (transform-tag/create-transform-tags! [{:name "Import tag A"} {:name "Import tag B"}])
+          id            (:id (first (transform/create-transforms!
+                                     [(assoc (mt/with-temp-defaults :model/Transform) :name "Imported transform")])))
+          _             (transform/update-transform! id {:tag_ids [(:id tag-b)]})
+          entity        (first (serialization/export-batch :model/Transform [(t2/select-one :model/Transform :id id)]))]
+      (transform/update-transform! id {:name "Changed transform" :tag_ids [(:id tag-a)]})
+      (serialization/load :model/Transform [entity])
+      (testing "the import restores the name of the Transform"
+        (is (= "Imported transform" (t2/select-one-fn :name :model/Transform :id id))))
+      (testing "the import restores the tags of the Transform whose name it changed"
+        (is (= [(:id tag-b)] (t2/select-fn-vec :tag_id :model/TransformTransformTag :transform_id id)))))))

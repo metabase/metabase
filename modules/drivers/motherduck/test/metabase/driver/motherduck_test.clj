@@ -256,6 +256,10 @@
          (driver/compile-transform :motherduck {:query        {:query "SELECT x FROM src WHERE y = ?", :params [5]}
                                                 :output-table :main/out}))))
 
+(deftest ^:parallel supported-index-methods-test
+  (testing "transforms offer no index methods, since the endpoint cannot create or read back the inherited Postgres ones"
+    (is (= {} (driver/supported-index-methods :motherduck {:engine :motherduck})))))
+
 (deftest ^:parallel type->database-type-test
   (testing "the Postgres names that mean something else on the endpoint, or don't exist there"
     (are [base-type database-type] (= database-type (driver/type->database-type :motherduck base-type))
@@ -780,6 +784,10 @@
                      (->> (lib.metadata/database (mt/metadata-provider))
                           (driver/describe-database :motherduck)
                           :tables))))))))
+
+(deftest ^:parallel table-row-count-estimates-feature-test
+  (testing "MotherDuck declares row count estimates, although its parent's declaration is for Postgres alone"
+    (is (true? (driver/database-supports? :motherduck :metadata/table-row-count-estimates nil)))))
 
 (def ^:private schema-filters
   (mt/dataset-definition

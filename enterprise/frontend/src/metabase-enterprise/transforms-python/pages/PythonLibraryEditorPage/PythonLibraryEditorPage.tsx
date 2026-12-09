@@ -5,6 +5,7 @@ import { LeaveRouteConfirmModal } from "metabase/common/components/LeaveConfirmM
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import { useMetadataToasts } from "metabase/common/hooks";
+import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
 import { useSelector } from "metabase/redux";
 import { useParams } from "metabase/router";
 import { Alert, Box, Card, Stack } from "metabase/ui";
@@ -14,7 +15,6 @@ import {
   useGetPythonLibraryQuery,
   useUpdatePythonLibraryMutation,
 } from "metabase-enterprise/api/python-transform-library";
-import { getIsRemoteSyncReadOnly } from "metabase-enterprise/remote_sync/selectors";
 
 import { PythonEditor } from "../../components/PythonEditor";
 
@@ -39,7 +39,7 @@ type PythonLibraryEditorProps = {
 
 function PythonLibraryEditor({ path }: PythonLibraryEditorProps) {
   const [source, setSource] = useState(EMPTY_LIBRARY_SOURCE);
-  const isRemoteSyncReadOnly = useSelector(getIsRemoteSyncReadOnly);
+  const isRemoteSyncReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
 
   const {
     data: library,
@@ -109,7 +109,7 @@ function PythonLibraryEditor({ path }: PythonLibraryEditorProps) {
               size="compact"
               className={S.flexStart}
               color="warning"
-              title={t`The Python library is not editable because Remote Sync is in read-only mode.`}
+              title={t`The Python library is not editable because synced content is read-only here.`}
               w="auto"
             />
           )}

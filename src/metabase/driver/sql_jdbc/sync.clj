@@ -16,7 +16,6 @@
 (p/import-vars
  [sql-jdbc.sync.interface
   active-tables
-  alter-columns-sql
   alter-table-columns-sql
   column->semantic-type
   current-user-table-privileges
@@ -26,7 +25,8 @@
   excluded-schemas
   fallback-metadata-query
   filtered-syncable-schemas
-  have-select-privilege?]
+  have-select-privilege?
+  nested-field-source?]
  [sql-jdbc.describe-table
   add-table-pks
   database-type->base-type-or-warn
@@ -49,6 +49,9 @@
  [sql-jdbc.describe-database
   describe-database
   fast-active-tables
-  post-filtered-active-tables]
+  post-filtered-active-tables
+  row-count-estimates
+  row-count-estimates-timeout-seconds
+  with-row-count-estimates]
  [sql-jdbc.dbms-version
   dbms-version])

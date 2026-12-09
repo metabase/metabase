@@ -8,6 +8,7 @@
    [metabase.driver :as driver]
    [metabase.driver-api.core :as driver-api]
    [metabase.driver.clickhouse :as clickhouse]
+   [metabase.driver.clickhouse-introspection :as clickhouse-introspection]
    [metabase.driver.clickhouse-qp :as clickhouse-qp]
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.settings :as driver.settings]
@@ -548,7 +549,7 @@
       [:model/Database db
        {:engine  :clickhouse
         :details (mt/dbdef->connection-details :clickhouse :db {:database-name "default"})}]
-      (let [table (keyword (format "insert_table_%s" (System/currentTimeMillis)))]
+      (let [table (keyword (format "insert_table_%s" (u/now-epoch-ms)))]
         (driver/create-table! :clickhouse (:id db) table {:id "Int64", :name "String"})
         (try
           (driver/insert-into! :clickhouse (:id db) table [:id :name] [[42 "Bob"] [43 "Alice"]])
@@ -646,6 +647,22 @@
                 {:query "-- foo
                          /* comment */
                          select 1;"}))))))))
+
+(deftest ^:parallel empty-line-comment-field-filter-test
+  (mt/test-driver :clickhouse
+    (testing "a query with an empty line comment runs with a field filter (#87105)"
+      (let [query (-> (lib/native-query (mt/metadata-provider)
+                                        "--\nSELECT count(*) FROM `test_data`.`checkins` WHERE 1 = 1 [[AND {{date}}]]")
+                      (lib/with-template-tags {"date" {:name         "date"
+                                                       :display-name "Date"
+                                                       :type         :dimension
+                                                       :field-id     (mt/id :checkins :date)
+                                                       :widget-type  :date/all-options}})
+                      (assoc :parameters [{:type   :date/all-options
+                                           :target [:dimension [:template-tag "date"]]
+                                           :value  "2015-04-01~2015-04-30"}]))]
+        (is (= [[27]]
+               (mt/formatted-rows [int] (qp/process-query query))))))))
 
 (deftest ^:parallel subquery-with-cte-test
   (mt/test-driver :clickhouse
@@ -970,7 +987,10 @@
                              "toInt64(getSetting('max_execution_time'))")
                         (lib/native-query (mt/metadata-provider))
                         qp/process-query
-                        mt/rows)))))
+                        mt/rows)))
+            (testing "and sync can read the row counts of the tables, with no time limit it cannot set"
+              (is (map? (#'clickhouse-introspection/query-row-count-estimates
+                         :clickhouse (driver.u/ensure-lib-database db) ["default"]))))))
         (finally
           (ctd/exec-statements ["DROP USER IF EXISTS metabase_readonly_user;"
                                 "DROP SETTINGS PROFILE IF EXISTS metabase_readonly_profile;"]
@@ -1492,6 +1512,46 @@
            (finally
              (jdbc/execute! admin [(format "DROP DATABASE IF EXISTS `%s` SYNC" input)]))))))))
 
+(deftest ^:synchronized revoke-workspace-read-access-with-a-view-on-an-input-table-test
+  (mt/test-driver :clickhouse
+    (mt/when-ee-evailable
+     (mt/with-premium-features #{:workspaces}
+       (let [admin     (sql-jdbc.conn/connection-details->spec :clickhouse (:details (mt/db)))
+             input     (str "mb_test_ws_input_" (rand-int 100000000))
+             workspace (workspace-for-test "ws-revoke-view")
+             insert!   #(sql-error-code (fn [] (jdbc/execute! admin [(format "INSERT INTO `%s`.src VALUES ('%s')" input %)])))
+             read-src  #(sql-error-code (fn [] (jdbc/query (workspace-user-spec workspace)
+                                                           [(format "SELECT v FROM `%s`.src" input)])))]
+         (try
+           (jdbc/execute! admin [(format "CREATE DATABASE `%s`" input)])
+           (jdbc/execute! admin [(format "CREATE TABLE `%s`.src (v String) ENGINE = MergeTree ORDER BY v" input)])
+           (driver/init-workspace-isolation! :clickhouse (mt/db) workspace)
+           (driver/grant-workspace-read-access! :clickhouse (mt/db) workspace [input])
+           ;; 23.3 has no DEFINER syntax, so the view part runs on newer servers only
+           (when (create-workspace-view! :definer workspace input)
+             (testing "with a materialized view in the output database, the revoke refuses (409) and names it"
+               (let [e (is (thrown? clojure.lang.ExceptionInfo
+                                    (driver/revoke-workspace-read-access! :clickhouse (mt/db) workspace [input])))]
+                 (is (=? {:status-code 409
+                          :error-code  "workspace_schema_in_use"
+                          :views       [(format "`%s`.`mv`" (:schema workspace))]}
+                         (ex-data e)))))
+             (testing "and revokes nothing: the user still reads the table, and an INSERT into it succeeds"
+               (is (nil? (read-src)))
+               (is (nil? (insert! "a"))))
+             ;; a view made between the check and the REVOKE: see metabase.driver.clickhouse-workspace-revoke-test
+             (jdbc/execute! admin [(format "DROP VIEW `%s`.mv SYNC" (:schema workspace))]))
+           (testing "without such a view, the revoke succeeds, the user cannot read the table, and INSERTs succeed"
+             (driver/revoke-workspace-read-access! :clickhouse (mt/db) workspace [input])
+             (is (= 497 (read-src))) ; ACCESS_DENIED
+             (is (nil? (insert! "b"))))
+           (testing "a second revoke succeeds too"
+             (driver/revoke-workspace-read-access! :clickhouse (mt/db) workspace [input])
+             (is (= 497 (read-src))))
+           (finally
+             (drop-workspace-objects! admin workspace)
+             (jdbc/execute! admin [(format "DROP DATABASE IF EXISTS `%s` SYNC" input)]))))))))
+
 (defn- statement-failing-on
   "Wraps `stmt`: `execute` throws `error` for SQL that starts with `prefix`, and runs any other SQL on `stmt`."
   ^Statement [^Statement stmt ^String prefix ^SQLException error]
@@ -1731,3 +1791,66 @@
                (is (some? e))
                (is (false? (:workspace/cleanup? (ex-data e)))
                    (ex-message e))))))))))
+
+(deftest previous-month-filter-uses-report-timezone-boundaries-test
+  (mt/test-driver :clickhouse
+    (let [pacific        (java.time.ZoneId/of "US/Pacific")
+          this-month     (-> (java.time.ZonedDateTime/now pacific)
+                             (.withDayOfMonth 1)
+                             .toLocalDate
+                             (.atStartOfDay pacific))
+          previous-month (.minusMonths this-month 1)
+          utc-of         (fn [^java.time.ZonedDateTime zdt]
+                           (.toLocalDateTime (.withZoneSameInstant zdt java.time.ZoneOffset/UTC)))
+          hour-before    (fn [^java.time.ZonedDateTime zdt] (.minusHours zdt 1))
+          hour-after     (fn [^java.time.ZonedDateTime zdt] (.plusHours zdt 1))]
+      (mt/dataset (mt/dataset-definition
+                   "previous_month_report_tz"
+                   [["events"
+                     [{:field-name "label",       :base-type :type/Text}
+                      {:field-name "happened_at", :base-type {:native "DateTime('UTC')"}}]
+                     [["before-previous-month" (utc-of (hour-before previous-month))]
+                      ["start-of-previous-month" (utc-of (hour-after previous-month))]
+                      ["end-of-previous-month" (utc-of (hour-before this-month))]
+                      ["start-of-this-month" (utc-of (hour-after this-month))]]]])
+        (mt/with-report-timezone-id! "US/Pacific"
+          (let [mp     (mt/metadata-provider)
+                column (lib.metadata/field mp (mt/id :events :happened_at))
+                query  (-> (lib/query mp (lib.metadata/table mp (mt/id :events)))
+                           (lib/filter (lib/time-interval column -1 :month))
+                           (lib/with-fields [(lib.metadata/field mp (mt/id :events :label))]))]
+            (is (= #{"start-of-previous-month" "end-of-previous-month"}
+                   (into #{} (map first) (mt/rows (qp/process-query query)))))))))))
+
+(deftest next-hundred-years-filter-with-report-timezone-test
+  (mt/test-driver :clickhouse
+    (let [next-year (-> (java.time.LocalDateTime/now java.time.ZoneOffset/UTC)
+                        (.plusYears 1)
+                        (.withDayOfYear 100)
+                        (.truncatedTo java.time.temporal.ChronoUnit/DAYS))]
+      (mt/dataset (mt/dataset-definition
+                   "next_hundred_years_report_tz"
+                   [["events"
+                     [{:field-name "label",       :base-type :type/Text}
+                      {:field-name "happened_at", :base-type {:native "DateTime('UTC')"}}]
+                     [["next-year" next-year]]]])
+        (mt/with-report-timezone-id! "US/Pacific"
+          (let [mp     (mt/metadata-provider)
+                column (lib.metadata/field mp (mt/id :events :happened_at))
+                query  (-> (lib/query mp (lib.metadata/table mp (mt/id :events)))
+                           (lib/filter (lib/time-interval column 100 :year))
+                           (lib/with-fields [(lib.metadata/field mp (mt/id :events :label))]))]
+            (is (= [["next-year"]]
+                   (mt/rows (qp/process-query query))))))))))
+
+(deftest features-of-unreachable-database-need-no-connection-test
+  (testing "Checking the features of a ClickHouse database that cannot be reached does not wait on connections (#52188)"
+    (let [database {:lib/type     :metadata/database
+                    :id           1
+                    :engine       :clickhouse
+                    :details      {:host "192.0.2.1", :port 8123, :user "default", :password "", :dbname "default"}
+                    :dbms-version {:cloud false, :single-node true, :semantic-version {:major 24, :minor 8}}}
+          timer    (u/start-timer)
+          features (driver.u/features :clickhouse database)]
+      (is (contains? features :left-join))
+      (is (< (u/since-ms timer) 2000)))))

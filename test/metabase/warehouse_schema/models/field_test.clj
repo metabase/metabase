@@ -11,6 +11,7 @@
    [metabase.sync.updates :as sync.updates]
    [metabase.test :as mt]
    [metabase.util :as u]
+   [metabase.util.json :as json]
    [metabase.warehouse-schema.db :as warehouse-schema.db]
    [metabase.warehouse-schema.models.field :as field]
    [metabase.warehouse-schema.models.field-user-settings :as field-user-settings]
@@ -326,6 +327,28 @@
       (is (nil? (t2/select-one-fn :data_sensitivity :model/Field :id field-id)))
       (is (not (t2/exists? :model/FieldUserSettings :field_id field-id))))))
 
+(deftest fingerprint-origin-transform-test
+  (let [origin {:source :sample, :method :unspecified, :row-count 7, :collected-at "2026-01-02T03:04:05Z"}]
+    (mt/with-temp [:model/Field {a :id} {:name "a"}
+                   :model/Field {b :id} {:name "b", :fingerprint_origin origin}]
+      (testing "the origin is stored as JSON and read back with keywords"
+        (is (= {:source "sample", :method "unspecified", :row-count 7, :collected-at "2026-01-02T03:04:05Z"}
+               (json/decode+kw (t2/select-one-fn :fingerprint_origin (t2/table-name :model/Field) :id b))))
+        (is (= origin (t2/select-one-fn :fingerprint_origin :model/Field :id b))))
+      (testing "an origin that is not JSON reads as nil and does not fail the select"
+        (t2/update! (t2/table-name :model/Field) :id a {:fingerprint_origin "{not json"})
+        (is (= {a nil, b origin}
+               (t2/select-pk->fn :fingerprint_origin :model/Field :id [:in [a b]]))))
+      (testing "an origin that is JSON of another shape reads as nil"
+        (doseq [blob ["{\"source\":\"sample\",\"row-count\":\"many\"}"
+                      "{\"source\":5}"
+                      "{\"method\":\"unspecified\"}"
+                      "[1,2]"]]
+          (t2/update! (t2/table-name :model/Field) :id a {:fingerprint_origin blob})
+          (is (= {a nil, b origin}
+                 (t2/select-pk->fn :fingerprint_origin :model/Field :id [:in [a b]]))
+              blob))))))
+
 (deftest data-sensitivity-user-setting-test
   (testing "user-set label is written to Field and recorded in its settings"
     (mt/with-temp [:model/Field {field-id :id :as field} {:data_sensitivity :PII}]
@@ -469,11 +492,11 @@
   (testing "settings another writer inserts between the read and the insert are updated, not duplicated"
     (mt/with-temp [:model/Field {field-id :id :as field} {}]
       (t2/insert! :model/FieldUserSettings {:field_id field-id :description "Other Writer"})
-      (let [reads (atom 0)
-            read  (mt/original-fn #'warehouse-schema.db/field-user-settings)]
+      (let [reads    (atom 0)
+            original (mt/original-fn #'warehouse-schema.db/field-user-settings)]
         (mt/with-dynamic-fn-redefs [warehouse-schema.db/field-user-settings (fn [id]
                                                                               (when (> (swap! reads inc) 1)
-                                                                                (read id)))]
+                                                                                (original id)))]
           (field-user-settings/upsert-field-user-settings! field {:display_name "User Name"})))
       (is (=? [{:description "Other Writer" :display_name "User Name"}]
               (t2/select :model/FieldUserSettings :field_id field-id)))

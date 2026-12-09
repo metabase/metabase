@@ -6,6 +6,7 @@
   (:require
    [clojure.java.jdbc :as jdbc]
    [clojure.set :as set]
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.driver :as driver]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
@@ -27,7 +28,7 @@
    [metabase.warehouses.models.database :as database]
    [toucan2.core :as t2])
   (:import
-   (java.sql ResultSet Connection)))
+   (java.sql Connection ResultSet SQLException SQLSyntaxErrorException)))
 
 (set! *warn-on-reflection* true)
 
@@ -324,7 +325,10 @@
                            (when (< n probe-errors)
                              (probe-error-fn conn' sql))))
                        driver/query-canceled? (constantly query-canceled)]
-           [(sql-jdbc.sync/have-select-privilege? driver/*driver* conn schema table-name)
+           [(try
+              (sql-jdbc.sync/have-select-privilege? driver/*driver* conn schema table-name)
+              (catch SQLException e
+                e))
             @select-probes]))))))
 
 (deftest retry-have-select-privilege-test
@@ -345,11 +349,158 @@
                                                                           (throw (ex-info "not connection closed error" {}))))]
           (is (false? result))
           (is (= 1 probes))))
-      (testing "we won't retry syncing a table more than once if the connection is closed"
+      (testing "we won't retry syncing a table more than once, and throw if the connection is still closed (#61709)"
         (let [[result probes] (run-retry-have-select-privilege! 3 false probe-error-fn)]
-          (is (false? result))
+          (is (instance? SQLException result))
           (is (= 2 probes))))
       (testing "we won't retry syncing a table if the probe query was canceled"
         (let [[result probes] (run-retry-have-select-privilege! 3 true probe-error-fn)]
           (is (true? result))
           (is (= 1 probes)))))))
+
+(deftest sync-keeps-tables-when-select-probe-loses-connection-test
+  (mt/test-drivers (mt/normal-driver-select
+                    {:+parent :sql-jdbc
+                     :+fns [#(identical? (get-method sql-jdbc.sync/have-select-privilege? :sql-jdbc)
+                                         (get-method sql-jdbc.sync/have-select-privilege? %))
+                            #(identical? (get-method driver/describe-database* :sql-jdbc)
+                                         (get-method driver/describe-database* %))]
+                     :-features [:table-privileges]})
+    (mt/with-temp-copy-of-db
+      (let [table-name        (t2/select-one-fn :name :model/Table :id (mt/id :venues))
+            probe             (mt/original-fn #'sql-jdbc.describe-database/execute-select-probe-query)
+            sync!             (fn [before-table-probe]
+                                (mt/with-dynamic-fn-redefs [sql-jdbc.describe-database/execute-select-probe-query
+                                                            (fn [driver conn [sql :as query]]
+                                                              (when (str/includes? sql table-name)
+                                                                (before-table-probe conn))
+                                                              (probe driver conn query))]
+                                  (sync/sync-db-metadata! (mt/id))))
+            sync-tables-error (fn [results]
+                                (some (fn [[step-name {:keys [throwable]}]]
+                                        (when (= "sync-tables" step-name)
+                                          throwable))
+                                      (:steps results)))
+            active?           #(t2/select-one-fn :active :model/Table :id (mt/id :venues))]
+        (testing "a probe whose connection is closed on every attempt, while new connections open, reports no SELECT privileges"
+          (let [results (sync! (fn [^Connection conn]
+                                 (.close conn)))]
+            (is (nil? (sync-tables-error results)))
+            (is (false? (active?)))))
+        (testing "a probe whose connection is closed once is retried on a fresh connection"
+          (let [closed? (volatile! false)
+                results (sync! (fn [^Connection conn]
+                                 (when-not @closed?
+                                   (vreset! closed? true)
+                                   (.close conn))))]
+            (is (nil? (sync-tables-error results)))
+            (is (true? (active?)))))
+        (testing "a probe whose connection is closed while no new connection opens fails table sync and keeps the table active (#61709)"
+          (let [outage?     (volatile! false)
+                data-source (mt/original-fn #'sql-jdbc.execute/do-with-resolved-connection-data-source)
+                results     (mt/with-dynamic-fn-redefs [sql-jdbc.execute/do-with-resolved-connection-data-source
+                                                        (fn [driver db options]
+                                                          (when @outage?
+                                                            (throw (SQLException. "Connection refused" "08001")))
+                                                          (data-source driver db options))]
+                              (sync! (fn [^Connection conn]
+                                       (vreset! outage? true)
+                                       (.close conn))))]
+            (is (instance? SQLException (sync-tables-error results)))
+            (is (true? (active?)))))
+        (testing "a probe whose connection is closed by an outage that ends before the reachability check keeps the table active"
+          (let [outage?     (volatile! false)
+                probes      (volatile! 0)
+                data-source (mt/original-fn #'sql-jdbc.execute/do-with-resolved-connection-data-source)
+                results     (mt/with-dynamic-fn-redefs [sql-jdbc.execute/do-with-resolved-connection-data-source
+                                                        (fn [driver db options]
+                                                          (when @outage?
+                                                            (throw (SQLException. "Connection refused" "08001")))
+                                                          (data-source driver db options))]
+                              (sync! (fn [^Connection conn]
+                                       (case (long (vswap! probes inc))
+                                         1 (do (vreset! outage? true)
+                                               (.close conn))
+                                         2 (vreset! outage? false)
+                                         nil))))]
+            (is (nil? (sync-tables-error results)))
+            (is (true? (active?)))))
+        (testing "a probe that fails on an open connection reports no SELECT privileges"
+          (let [results (sync! (fn [_conn]
+                                 (throw (SQLSyntaxErrorException. "SELECT command denied" "42000" 1142))))]
+            (is (nil? (sync-tables-error results)))
+            (is (false? (active?)))))))))
+
+(deftest describe-database-tables-probe-inside-resilient-context-test
+  (mt/test-drivers (mt/normal-driver-select
+                    {:+parent :sql-jdbc
+                     :+fns [#(identical? (get-method sql-jdbc.sync/have-select-privilege? :sql-jdbc)
+                                         (get-method sql-jdbc.sync/have-select-privilege? %))]
+                     :-features [:table-privileges]})
+    (testing "reducing describe-database tables does not request resilient connections outside resilient context (#76902)"
+      (mt/with-log-messages-for-level [log-messages :warn]
+        (let [tables (into [] (:tables (driver/describe-database driver/*driver* (lib.metadata/database (mt/metadata-provider)))))]
+          (is (seq tables))
+          (is (empty? (filter #(re-find #"not in a resilient context" (str (:message %))) (log-messages)))))))))
+
+(deftest describe-database-does-not-log-confirmed-select-privileges-at-info-test
+  (mt/test-drivers (mt/normal-driver-select
+                    {:+parent :sql-jdbc
+                     :+fns [#(identical? (get-method sql-jdbc.sync/have-select-privilege? :sql-jdbc)
+                                         (get-method sql-jdbc.sync/have-select-privilege? %))]
+                     :-features [:table-privileges]})
+    (testing "confirmed SELECT privileges are not logged at info level for every table (#74779)"
+      (mt/with-log-messages-for-level [log-messages :info]
+        (let [tables (into [] (:tables (driver/describe-database driver/*driver* (lib.metadata/database (mt/metadata-provider)))))]
+          (is (seq tables))
+          (is (empty? (filter #(re-find #"SELECT privileges confirmed" (str (:message %))) (log-messages)))))))))
+
+(deftest ^:parallel row-count-estimates-test
+  (testing "The counts by key, without the rows whose count is nil or 0, as on Postgres"
+    (is (= {["s" "venues"] 100
+            ["o" "venues"] 18000
+            ["s" "big"]    7}
+           (sql-jdbc.sync/row-count-estimates
+            (juxt :schema :name) :n
+            [{:schema "s" :name "venues" :n 100}
+             {:schema "o" :name "venues" :n (biginteger 18000)}
+             {:schema "s" :name "big" :n 7M}
+             {:schema "s" :name "empty" :n 0}
+             {:schema "s" :name "a_view" :n nil}])))))
+
+(driver/register! ::estimating-driver, :parent :sql-jdbc, :abstract? true)
+
+(defmethod driver/database-supports? [::estimating-driver :metadata/table-row-count-estimates]
+  [driver _feature _database]
+  (= driver ::estimating-driver))
+
+(driver/register! ::child-of-estimating-driver, :parent ::estimating-driver, :abstract? true)
+
+(deftest ^:parallel with-row-count-estimates-test
+  (let [tables [{:schema "s" :name "venues"} {:schema "s" :name "empty"}]
+        with-estimates (fn [driver read-estimates table-key]
+                         (into [] (sql-jdbc.sync/with-row-count-estimates
+                                    driver "database d" read-estimates table-key tables)))]
+    (testing "A table with no estimate gets nil, so that sync clears a stored one"
+      (is (= [{:schema "s" :name "venues" :estimated_row_count 100}
+              {:schema "s" :name "empty" :estimated_row_count nil}]
+             (with-estimates ::estimating-driver (constantly {["s" "venues"] 100}) (juxt :schema :name)))))
+    (testing "The key of a table is the caller's, such as the name alone"
+      (is (= [{:schema "s" :name "venues" :estimated_row_count 100}
+              {:schema "s" :name "empty" :estimated_row_count nil}]
+             (with-estimates ::estimating-driver (constantly {"venues" 100}) :name))))
+    (testing "A driver without :metadata/table-row-count-estimates, such as a child of one with it, reads none"
+      (let [read? (atom false)]
+        (is (= tables
+               (with-estimates ::child-of-estimating-driver #(do (reset! read? true) {"venues" 100}) :name)))
+        (is (false? @read?))))))
+
+(deftest with-row-count-estimates-failed-read-test
+  (testing "A failed read is logged with the database; the tables come without the key, so sync keeps the estimates"
+    (let [tables [{:schema "s" :name "venues"}]]
+      (mt/with-log-messages-for-level [messages [metabase.driver.sql-jdbc.sync.describe-database :warn]]
+        (is (= tables
+               (into [] (sql-jdbc.sync/with-row-count-estimates
+                          ::estimating-driver "database d" #(throw (ex-info "no estimates" {})) :name tables))))
+        (is (some #(= "Could not read the row count estimates of the tables of database d" (:message %))
+                  (messages)))))))

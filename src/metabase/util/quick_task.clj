@@ -12,6 +12,8 @@
 (set! *warn-on-reflection* true)
 
 (defonce ^:private thread-factory
+  ;; loads the classloader in `newThread` and is called directly below, which u/thread-factory doesn't cover
+  #_{:clj-kondo/ignore [:metabase/discourage-thread-factory]}
   (reify ThreadFactory
     (newThread [_ r]
       ;; Ensure that the classloader is in the current thread context so it gets passed on.

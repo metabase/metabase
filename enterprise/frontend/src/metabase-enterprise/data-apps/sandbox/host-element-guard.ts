@@ -31,10 +31,6 @@ class HostRealmElementGuard {
     FORBID_TAGS: Array.from(HostRealmElementGuard.REALM_CREATING_TAGS),
   };
 
-  // `<iframe>`s the in-flight chart export may still create. A grant allows exactly
-  // one (html2canvas's transient clone), consumed on first use in `isBlocked` — so a
-  // guest render can't slip one through while the export's promise is still pending.
-  // Not endowed, so the guest can't raise it.
   private iframeGrantAllowance = 0;
 
   // DOMPurify parses by assigning `innerHTML` on a detached node, re-entering the
@@ -72,8 +68,6 @@ class HostRealmElementGuard {
     const name = getXmlElementLocalName(tag).toLowerCase();
 
     if (name === "iframe" && this.iframeGrantAllowance > 0) {
-      // Consume the one-shot grant: only html2canvas's clone gets through, not a
-      // guest render racing the still-pending export.
       this.iframeGrantAllowance -= 1;
       return false;
     }

@@ -8,6 +8,7 @@
    [metabase.agent-lib.representations.repair :as repr.repair]
    [metabase.agent-lib.representations.resolve :as repr.resolve]
    [metabase.api.common :as api]
+   [metabase.appearance.core :as appearance]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -433,7 +434,7 @@
                      (lib.metadata.protocols/table metadata-provider table-id)
                      (catch Exception _ nil))]
     (when (and (not (false? (:active table)))
-               (not (contains? #{:hidden :technical :cruft} (:visibility-type table))))
+               (not (contains? #{:hidden "hidden"} (:data-layer table))))
       table)))
 
 (def ^:private hidden-field-visibility-types
@@ -1416,8 +1417,8 @@
              "source table and columns.")
 
         "Failed to replace metric"
-        (str "Metabase could not expand a metric reference. Check that it is in an aggregation and applies "
-             "to this stage's source.")
+        (str (appearance/application-name) " could not expand a metric reference. Check that it is in an "
+             "aggregation and applies to this stage's source.")
 
         nil))))
 
@@ -1434,7 +1435,7 @@
                  (not-any? #(or (= 403 (:status-code (ex-data %)))
                                 (instance? java.sql.SQLException %)
                                 (contains? (ex-data %) :toucan2/context-trace)) chain))
-          (throw (ex-info (str "Metabase could not prepare this query to run: "
+          (throw (ex-info (str (appearance/application-name) " could not prepare this query to run: "
                                message)
                           {:agent-error? true
                            :error        :query-preprocessing-failed

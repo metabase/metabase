@@ -11,6 +11,7 @@
    [metabase.driver.util :as driver.u]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.sync.core :as sync]
+   [metabase.sync.metadata-sync.receive :as receive]
    [metabase.sync.sync-metadata :as sync-metadata]
    [metabase.sync.sync-metadata.tables :as sync-tables]
    [metabase.test :as mt]
@@ -18,7 +19,6 @@
    [metabase.test.data.sql :as sql.tx]
    [metabase.test.mock.toucanery :as toucanery]
    [metabase.util :as u]
-   [metabase.warehouse-schema.models.table :as table]
    [metabase.warehouses.models.database :as database]
    [next.jdbc :as next.jdbc]
    [toucan2.core :as t2]))
@@ -38,11 +38,11 @@
      ["main" "0002_add_toucans"]]]])
 
 (deftest crufty-tables-test
-  (testing "south_migrationhistory, being a CRUFTY table, should still be synced, but marked as such"
+  (testing "south_migrationhistory, being a CRUFTY table, should still be synced, but hidden"
     (mt/dataset metabase.sync.sync-metadata.tables-test/db-with-a-crufty-table
-      (is (= #{{:name "SOUTH_MIGRATIONHISTORY" :visibility_type :cruft :initial_sync_status "complete"}
-               {:name "ACQUIRED_TOUCANS"       :visibility_type nil :initial_sync_status "complete"}}
-             (set (for [table (t2/select [:model/Table :name :visibility_type :initial_sync_status] :db_id (mt/id))]
+      (is (= #{{:name "SOUTH_MIGRATIONHISTORY" :data_layer :hidden :initial_sync_status "complete"}
+               {:name "ACQUIRED_TOUCANS"       :data_layer :internal :initial_sync_status "complete"}}
+             (set (for [table (t2/select [:model/Table :name :data_layer :initial_sync_status] :db_id (mt/id))]
                     (into {} table))))))))
 
 (deftest transform-temp-tables-are-skipped-without-premium-features
@@ -108,90 +108,86 @@
   `(do ~@body ~@body))
 
 (deftest auto-cruft-all-tables-test
-  (testing "Make sure a db's settings.auto-cruft-tables actually mark tables as crufty"
+  (testing "Make sure a db's settings.auto-cruft-tables actually hide tables"
     (mt/with-temp [:model/Database db {:engine ::toucanery/toucanery
                                        :settings {:auto-cruft-tables [".*"]}}]
       (run-twice
        (sync-metadata/sync-db-metadata! (:id db))
-       (is (= #{:cruft}
-              (t2/select-fn-set :visibility_type
+       (is (= #{:hidden}
+              (t2/select-fn-set :data_layer
                                 :model/Table
                                 :db_id
                                 (u/the-id db))))))))
 
 (deftest cruft-does-not-happen-during-update-test
-  (testing "Make sure a db's settings.auto-cruft-tables actually mark tables as crufty"
+  (testing "Make sure a db's settings.auto-cruft-tables actually hide tables"
     (mt/with-temp [:model/Database db {:engine ::toucanery/toucanery
                                        :settings {:auto-cruft-tables [".*"]}}]
-      (let [->tables-info #(t2/select-fn-set (juxt :name :visibility_type) :model/Table :db_id (u/the-id db))]
+      (let [->tables-info #(t2/select-fn-set (juxt :name :data_layer) :model/Table :db_id (u/the-id db))]
         (sync-metadata/sync-db-metadata! (:id db))
-        (testing "Observe: the tables are marked as crufty"
-          (is (= #{["employees" :cruft] ["transactions" :cruft]} (->tables-info))))
+        (testing "Observe: the tables are hidden"
+          (is (= #{["employees" :hidden] ["transactions" :hidden]} (->tables-info))))
         ;; make employees visible:
-        (t2/update! :model/Table :db_id (u/the-id db) :name "employees" {:visibility_type nil})
-        (testing "Observe: employees is visible, but transactions is still crufty"
-          (is (= #{["employees" nil] ["transactions" :cruft]} (->tables-info))))
+        (t2/update! :model/Table :db_id (u/the-id db) :name "employees" {:data_layer :internal})
+        (testing "Observe: employees is visible, but transactions is still hidden"
+          (is (= #{["employees" :internal] ["transactions" :hidden]} (->tables-info))))
         (sync-metadata/sync-db-metadata! (:id db))
         (testing "tables are unchanged after sync"
-          (is (= #{["employees" nil] ["transactions" :cruft]} (->tables-info))))))))
+          (is (= #{["employees" :internal] ["transactions" :hidden]} (->tables-info))))))))
 
-(defn run-auto-cruft-hidden-test! [original-vis-type]
-  (testing (str "Make sure a db's settings.auto-cruft-tables do not unhide " original-vis-type " tables")
+(deftest empty-auto-cruft-keeps-hidden-tables-test
+  (testing "Make sure a db's settings.auto-cruft-tables do not unhide hidden tables"
     (mt/with-temp [:model/Database db {:engine ::toucanery/toucanery
                                        :settings {:auto-cruft-tables []}}]
       (try
         (sync-metadata/sync-db-metadata! (:id db))
-        (t2/update! :model/Table :db_id (u/the-id db) {:visibility_type original-vis-type})
+        (t2/update! :model/Table :db_id (u/the-id db) {:data_layer :hidden})
         (sync-metadata/sync-db-metadata! (:id db))
-        (is (= #{["employees" original-vis-type]
-                 ["transactions" original-vis-type]}
-               (t2/select-fn-set (juxt :name :visibility_type) :model/Table :db_id (u/the-id db))))
+        (is (= #{["employees" :hidden]
+                 ["transactions" :hidden]}
+               (t2/select-fn-set (juxt :name :data_layer) :model/Table :db_id (u/the-id db))))
         (finally
           (testing "removes the nested Fields it synced through delete-databases!, since on MySQL a plain delete cannot: their parent reference is ON DELETE RESTRICT"
             (database/delete-databases! [(:id db)])))))))
 
-(deftest auto-cruft-no-tables-hidden-test
-  (doseq [vis-type (sort table/visibility-types)]
-    (run-auto-cruft-hidden-test! vis-type)))
-
 (deftest auto-cruft-employee-table-test
-  (testing "Make sure a db's settings.auto-cruft-tables actually mark tables as crufty"
+  (testing "Make sure a db's settings.auto-cruft-tables actually hide tables"
     (mt/with-temp [:model/Database db {:engine ::toucanery/toucanery
                                        :settings {:auto-cruft-tables ["employees"]}}]
       (try
         (run-twice
          (sync-metadata/sync-db-metadata! (:id db))
-         (is (= #{["employees" :cruft]
-                  ["transactions" nil]}
-                (t2/select-fn-set (juxt :name :visibility_type) :model/Table :db_id (u/the-id db)))))
+         (is (= #{["employees" :hidden]
+                  ["transactions" :internal]}
+                (t2/select-fn-set (juxt :name :data_layer) :model/Table :db_id (u/the-id db)))))
         (finally
           (testing "removes the nested Fields it synced through delete-databases!, since on MySQL a plain delete cannot: their parent reference is ON DELETE RESTRICT"
             (database/delete-databases! [(:id db)])))))))
 
 (deftest auto-cruft-tables-with-an-l-test
-  (testing "Make sure a db's settings.auto-cruft-tables actually mark tables as crufty"
+  (testing "Make sure a db's settings.auto-cruft-tables actually hide tables"
     (mt/with-temp [:model/Database db {:engine ::toucanery/toucanery
                                        :settings {:auto-cruft-tables ["l"]}}]
       (try
         (run-twice
          (sync-metadata/sync-db-metadata! (:id db))
-         (is (= #{["employees" :cruft]
-                  ["transactions" nil]}
-                (t2/select-fn-set (juxt :name :visibility_type) :model/Table :db_id (u/the-id db)))))
+         (is (= #{["employees" :hidden]
+                  ["transactions" :internal]}
+                (t2/select-fn-set (juxt :name :data_layer) :model/Table :db_id (u/the-id db)))))
         (finally
           (testing "removes the nested Fields it synced through delete-databases!, since on MySQL a plain delete cannot: their parent reference is ON DELETE RESTRICT"
             (database/delete-databases! [(:id db)])))))))
 
 (deftest auto-cruft-tables-with-an-l-or-a-y-test
-  (testing "Make sure a db's settings.auto-cruft-tables actually mark tables as crufty"
+  (testing "Make sure a db's settings.auto-cruft-tables actually hide tables"
     (mt/with-temp [:model/Database db {:engine ::toucanery/toucanery
                                        :settings {:auto-cruft-tables ["l" "y"]}}]
       (try
         (run-twice
          (sync-metadata/sync-db-metadata! (:id db))
-         (is (= #{["employees" :cruft]
-                  ["transactions" nil]}
-                (t2/select-fn-set (juxt :name :visibility_type) :model/Table :db_id (u/the-id db)))))
+         (is (= #{["employees" :hidden]
+                  ["transactions" :internal]}
+                (t2/select-fn-set (juxt :name :data_layer) :model/Table :db_id (u/the-id db)))))
         (finally
           (testing "removes the nested Fields it synced through delete-databases!, since on MySQL a plain delete cannot: their parent reference is ON DELETE RESTRICT"
             (database/delete-databases! [(:id db)])))))))
@@ -341,7 +337,6 @@
                                         :database_require_filter nil
                                         :estimated_row_count     100
                                         :initial_sync_status     "complete"
-                                        :visibility_type         nil
                                         :is_writable             false
                                         :data_authority          :unconfigured}]
       (let [select-cols        (into [:model/Table :id :name :schema :data_authority]
@@ -370,6 +365,43 @@
           (is (= 999
                  (t2/select-one-fn :estimated_row_count :model/Table :id (:id tbl)))))))))
 
+(driver/register! ::toucanery-with-estimates, :parent ::toucanery/toucanery, :abstract? true)
+
+(defmethod driver/database-supports? [::toucanery-with-estimates :metadata/table-row-count-estimates]
+  [_driver _feature _database]
+  true)
+
+(defn- sync-estimate!
+  "Syncs `table` with `table-metadata` as the driver's map of it, and returns its stored row count estimate."
+  [table table-metadata]
+  (let [select-cols (into [:model/Table :id :name :schema :data_authority] @#'sync-tables/keys-to-update)]
+    (#'sync-tables/update-tables-metadata-if-needed!
+     #{(merge {:name (:name table), :schema nil} table-metadata)}
+     #{(t2/select-one select-cols :id (:id table))}
+     (driver.u/lib-database (:db_id table)))
+    (t2/select-one-fn :estimated_row_count :model/Table :id (:id table))))
+
+(deftest stored-estimated-row-count-without-a-new-one-test
+  (testing "for a driver with row count estimates"
+    (mt/with-temp [:model/Database db    {:engine ::toucanery-with-estimates}
+                   :model/Table    table {:name                "counted_table"
+                                          :db_id               (u/the-id db)
+                                          :estimated_row_count 100
+                                          :initial_sync_status "complete"}]
+      (testing "sync keeps the stored estimate when the table has no :estimated_row_count key, as after a failed read"
+        (is (= 100 (sync-estimate! table {}))))
+      (testing "a new estimate replaces it"
+        (is (= 200 (sync-estimate! table {:estimated_row_count 200}))))
+      (testing "an explicit nil clears it"
+        (is (nil? (sync-estimate! table {:estimated_row_count nil}))))))
+  (testing "for a driver without row count estimates, sync clears a stored estimate"
+    (mt/with-temp [:model/Database db    {:engine ::toucanery/toucanery}
+                   :model/Table    table {:name                "counted_table"
+                                          :db_id               (u/the-id db)
+                                          :estimated_row_count 100
+                                          :initial_sync_status "complete"}]
+      (is (nil? (sync-estimate! table {}))))))
+
 (deftest create-or-reactivate-tables-deterministic-id-order-test
   (testing "new tables are inserted sorted by [schema name] so auto-increment ids are assigned deterministically"
     (let [metadatas #{{:schema "public" :name "zebra"}
@@ -382,6 +414,83 @@
                (map :name (t2/select [:model/Table :name]
                                      :db_id (u/the-id db)
                                      {:order-by [[:id :asc]]}))))))))
+
+(deftest new-table-gets-estimated-row-count-test
+  (testing "a new table stores the row count estimate of its first sync, so it does not wait for the next sync"
+    (mt/with-temp [:model/Database db {}]
+      (#'sync-tables/create-tables! (driver.u/lib-database (:id db))
+                                    #{{:schema "public" :name "counted" :estimated_row_count 42}
+                                      {:schema "public" :name "uncounted"}}
+                                    {:sample? false})
+      (is (= {"counted" 42, "uncounted" nil}
+             (t2/select-fn->fn :name :estimated_row_count [:model/Table :name :estimated_row_count]
+                               :db_id (u/the-id db)))))))
+
+(deftest estimated-row-count-through-sync-tables-and-database-test
+  (mt/with-temp [:model/Database db {:engine ::toucanery-with-estimates}]
+    (let [sync!    (fn [& tables]
+                     (sync-tables/sync-tables-and-database! (driver.u/lib-database (:id db))
+                                                            {:tables (set tables)}))
+          estimate #(t2/select-one-fn :estimated_row_count :model/Table :db_id (:id db) :name %)
+          active?  #(t2/select-one-fn :active :model/Table :db_id (:id db) :name %)]
+      (testing "the first sync stores the estimate of a new table"
+        (sync! {:schema "s" :name "a" :estimated_row_count 42}
+               {:schema "s" :name "b" :estimated_row_count 7})
+        (is (= {"a" 42, "b" 7} {"a" (estimate "a"), "b" (estimate "b")})))
+      (testing "a sync without the key keeps the stored estimate"
+        (sync! {:schema "s" :name "a"} {:schema "s" :name "b" :estimated_row_count 7})
+        (is (= 42 (estimate "a"))))
+      (testing "a sync with a new number replaces it"
+        (sync! {:schema "s" :name "a" :estimated_row_count 50} {:schema "s" :name "b" :estimated_row_count 7})
+        (is (= 50 (estimate "a"))))
+      (testing "a sync with an explicit nil clears it"
+        (sync! {:schema "s" :name "a" :estimated_row_count nil} {:schema "s" :name "b" :estimated_row_count 7})
+        (is (nil? (estimate "a"))))
+      (testing "a reactivated table takes the estimate of the sync that reactivates it"
+        (sync! {:schema "s" :name "a" :estimated_row_count nil})
+        (is (false? (active? "b")))
+        (sync! {:schema "s" :name "a" :estimated_row_count nil} {:schema "s" :name "b" :estimated_row_count 9})
+        (is (true? (active? "b")))
+        (is (= 9 (estimate "b"))))
+      (testing "a reactivated table keeps its stored estimate when the sync gives no key"
+        (sync! {:schema "s" :name "a" :estimated_row_count nil})
+        (is (false? (active? "b")))
+        (sync! {:schema "s" :name "a" :estimated_row_count nil} {:schema "s" :name "b"})
+        (is (true? (active? "b")))
+        (is (= 9 (estimate "b")))))))
+
+(defn- h2-sends-estimates?
+  "Whether `describe-database` of the H2 Database with `db-id` gives `:estimated_row_count` for any table."
+  [db-id]
+  (boolean (some #(contains? % :estimated_row_count)
+                 (into [] (:tables (driver/describe-database :h2 (driver.u/lib-database db-id)))))))
+
+(deftest sync-of-a-driver-without-estimates-clears-a-stored-estimate-test
+  (mt/test-driver :h2
+    (mt/with-temp-copy-of-db
+      (testing "premise: H2 gives no row count estimates"
+        (is (false? (h2-sends-estimates? (mt/id)))))
+      (testing "a sync of a driver that never gives estimates clears an estimate that another source stored"
+        (t2/update! :model/Table :id (mt/id :venues) {:estimated_row_count 987654})
+        (sync/sync-database! (mt/id) {:scan :schema})
+        (is (nil? (t2/select-one-fn :estimated_row_count :model/Table :id (mt/id :venues))))))))
+
+(deftest received-estimate-is-refreshed-on-a-receiver-without-estimates-test
+  (mt/test-driver :h2
+    (mt/with-temp-copy-of-db
+      (let [venues-id (mt/id :venues)
+            receive!  (fn [n]
+                        (#'receive/apply-stats! (mt/id) {:tables [{:schema "PUBLIC" :name "VENUES"
+                                                                   :estimated_row_count n}]})
+                        (t2/select-one-fn :estimated_row_count :model/Table :id venues-id))]
+        (t2/update! :model/Table :id venues-id {:estimated_row_count nil})
+        (testing "a receive stores the estimate when the receiver has none"
+          (is (= 500 (receive! 500))))
+        (testing "a receive does not replace a stored estimate"
+          (is (= 500 (receive! 700))))
+        (testing "after the receiver's own sync, which gives no estimates, the next receive stores the new estimate"
+          (sync-tables/sync-tables-and-database! (driver.u/lib-database (mt/id)))
+          (is (= 700 (receive! 700))))))))
 
 (deftest sample-database-tables-data-authority-test
   (testing "Tables from sample databases should be marked as :ingested"

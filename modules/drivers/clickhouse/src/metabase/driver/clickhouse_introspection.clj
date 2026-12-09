@@ -168,13 +168,47 @@
        (tables-set)
        (set)))
 
+(def ^:private max-schemas-in-filter
+  "The most databases that the row count query names. Above this many, it reads all of `system.tables`, which keeps the
+  query under ClickHouse's maximum query size."
+  1000)
+
+(defn- query-row-count-estimates
+  "The row counts of the tables of the databases `schemas`, by database and table name."
+  [driver db schemas]
+  (let [named? (<= (count schemas) max-schemas-in-filter)]
+    (sql-jdbc.execute/do-with-connection-with-options
+     driver db nil
+     (fn [^Connection conn]
+       (sql-jdbc.sync/row-count-estimates
+        (juxt :database :name) :total_rows
+        ;; `total_rows` is NULL when ClickHouse cannot tell the count quickly, as for a view; the MergeTree family
+        ;; can. It counts rows that a lightweight `DELETE` marked or that a merge would collapse, which is close
+        ;; enough for an estimate. The query has no time limit: the ClickHouse JDBC driver sends a statement timeout
+        ;; as the setting `max_execution_time`, which a user with `readonly = 1` cannot change. The query reads only
+        ;; metadata. `system.tables` shows a table on which the user has any grant, such as `INSERT`, so such a table
+        ;; gets a count, as it is in the table list, although the user cannot `SELECT` it. A user without access
+        ;; management cannot read `system.grants` to tell those tables apart.
+        (jdbc/query {:connection conn}
+                    (into [(cond-> "SELECT database, name, total_rows FROM system.tables WHERE total_rows > 0"
+                             named? (str " AND database IN (" (str/join ", " (repeat (count schemas) "?")) ")"))]
+                          (when named? schemas))))))))
+
+(defmethod driver/database-supports? [:clickhouse :metadata/table-row-count-estimates]
+  [driver _feature _db]
+  (= driver :clickhouse))
+
 (defmethod driver/describe-database* :clickhouse
   [driver db]
   (let [{:keys [enable-multiple-db]} (driver.conn/effective-details db)
-        tables (if (boolean enable-multiple-db)
-                 (get-all-tables-in-all-dbs driver db)
-                 (get-tables-in-db driver db))]
-    {:tables tables}))
+        tables  (if (boolean enable-multiple-db)
+                  (get-all-tables-in-all-dbs driver db)
+                  (get-tables-in-db driver db))
+        schemas (into [] (comp (keep :schema) (distinct)) tables)]
+    {:tables (set (sql-jdbc.sync/with-row-count-estimates
+                    driver (format "Database %d '%s'" (:id db) (:name db))
+                    #(when (seq schemas) (query-row-count-estimates driver db schemas)) (juxt :schema :name)
+                    tables))}))
 
 (defn- ^:private is-db-required?
   [field]
@@ -249,3 +283,48 @@
       (if (.next rs)
         (primary-key-columns (.getString rs 1))
         []))))
+
+;;; ------------------------------------------- Reading the fields of many Tables -------------------------------------------
+
+(defn- in-clause
+  "` AND <column> IN (?, ...)` for `values`, and its params, or nil when `values` is nil."
+  [column values]
+  (when (some? values)
+    [(format " AND %s IN (%s)" column (str/join ", " (repeat (count values) "?")))
+     (vec values)]))
+
+(defmethod sql-jdbc.sync/describe-fields-sql :clickhouse
+  [driver & {:keys [schema-names table-names]}]
+  ;; One read of `system.columns` for all Tables, where [[driver/describe-table]] makes one JDBC metadata call for each.
+  ;; The same columns are left out as there: `AggregateFunction` columns, and the inner tables of materialized views.
+  ;; A nil schema matches every database, as the JDBC metadata call of [[driver/describe-table]] does with one.
+  (let [any-db? (or (nil? schema-names) (boolean (seq (filter nil? schema-names))))
+        filters (keep identity [(when-not any-db?
+                                  (in-clause "c.database" schema-names))
+                                (in-clause "c.table" table-names)
+                                (when any-db?
+                                  (in-clause "c.database NOT" (sort (sql-jdbc.sync/excluded-schemas driver))))])]
+    (into [(str "SELECT c.database AS `table-schema`, c.table AS `table-name`, c.name AS `name`,"
+                " c.type AS `database-type`, toInt32(c.position) - 1 AS `database-position`,"
+                " nullIf(c.comment, '') AS `field-comment`, nullIf(c.default_expression, '') AS `database-default`,"
+                " t.primary_key AS `primary-key`"
+                " FROM system.columns AS c"
+                " INNER JOIN system.tables AS t ON t.database = c.database AND t.name = c.table"
+                " WHERE NOT startsWith(c.type, 'AggregateFunction(') AND NOT startsWith(c.table, '.inner')"
+                (str/join (map first filters))
+                " ORDER BY c.database, c.table, c.position")]
+          (mapcat second)
+          filters)))
+
+(defmethod sql-jdbc.describe-table/describe-fields-pre-process-xf :clickhouse
+  [_driver _db & _args]
+  ;; What [[driver/describe-table]] adds to the JDBC metadata: the primary key parsed from `system.tables`, and whether
+  ;; a column is required, from its type.
+  (let [pk-columns (memoize (comp set primary-key-columns))]
+    (map (fn [{primary-key :primary-key, column :name, database-type :database-type, :as row}]
+           (cond-> (-> row
+                       (dissoc :primary-key)
+                       (assoc :database-required          (is-db-required? row)
+                              :database-is-nullable       (str/includes? database-type "Nullable(")
+                              :database-is-auto-increment false))
+             (contains? (pk-columns primary-key) column) (assoc :pk? true))))))

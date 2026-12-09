@@ -20,7 +20,7 @@
 
 (def ^:private health-check-example
   "A full `HealthCheck`, with keywords where the API encodes strings."
-  {:id               :read-only-connections
+  {:id               :supported-version
    :severity         :high
    :title            "Database connections are read-only"
    :description      "…"
