@@ -428,9 +428,13 @@
              (testing "GET /api/pulse/:id and GET /api/pulse do not show it either"
                (is (= {readable-id "Readable Toucans" unreadable-id nil}
                       (card-names (mt/user-http-request :rasta :get 200 (str "pulse/" pulse-id)))))
-               (is (= {readable-id "Readable Toucans" unreadable-id nil}
-                      (card-names (m/find-first #(= pulse-id (:id %))
-                                                (mt/user-http-request :rasta :get 200 "pulse" :dashboard_id dashboard-id))))))
+               (let [listed (m/find-first #(= pulse-id (:id %))
+                                          (mt/user-http-request :rasta :get 200 "pulse" :dashboard_id dashboard-id))]
+                 (is (= {readable-id "Readable Toucans" unreadable-id nil}
+                        (card-names listed)))
+                 (testing "and GET /api/pulse gives it the download level of a card that cannot be downloaded"
+                   (is (= {readable-id "full" unreadable-id "none"}
+                          (into {} (map (juxt :id :download_perms)) (:cards listed)))))))
              (testing "while an admin sees it"
                (is (= {readable-id "Readable Toucans" unreadable-id "Hidden Toucans"}
                       (card-names (mt/user-http-request :crowberto :get 200 (str "pulse/" pulse-id))))))))

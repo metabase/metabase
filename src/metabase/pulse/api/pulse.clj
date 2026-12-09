@@ -69,21 +69,24 @@
                      models.pulse/maybe-filter-pulses-recipients)
         pulses  (models.pulse/maybe-strip-pulses-sensitive-metadata pulses)
         pulses  (t2/hydrate pulses :can_write)
-        queries (pulse.db/card-queries (into #{}
-                                             (comp (mapcat :cards) (remove :dataset_query) (map :id))
-                                             pulses))
+        ;; A card the user cannot read gets `:none`: a level computed from its query would describe data they cannot see.
+        hidden  (models.pulse/unreadable-card-ids (into [] (comp (mapcat :cards) (keep :id)) pulses))
+        shown   (into [] (comp (mapcat :cards) (remove (comp hidden :id))) pulses)
+        queries (pulse.db/card-queries (into #{} (comp (remove :dataset_query) (map :id)) shown))
         card-query   (fn [card] (or (:dataset_query card) (get queries (:id card))))
-        card-queries (into [] (comp (mapcat :cards) (map card-query) (distinct)) pulses)
+        card-queries (into [] (comp (map card-query) (distinct)) shown)
         query->level (zipmap card-queries (perms/download-perms-levels card-queries api/*current-user-id*))]
     (mapv
      (fn [pulse]
        (update pulse :cards
                (fn [cards]
-                 (mapv (fn [card] (assoc card :download_perms (case (query->level (card-query card))
-                                                                :no :none
-                                                                :ten-thousand-rows :limited
-                                                                :one-million-rows :full
-                                                                :full :full))) cards))))
+                 (mapv (fn [card] (assoc card :download_perms (if (hidden (:id card))
+                                                                :none
+                                                                (case (query->level (card-query card))
+                                                                  :no :none
+                                                                  :ten-thousand-rows :limited
+                                                                  :one-million-rows :full
+                                                                  :full :full)))) cards))))
      pulses)))
 
 (defn- without-collection-for-dashboard-subscription
