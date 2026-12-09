@@ -2,7 +2,6 @@ import { useDisclosure } from "@mantine/hooks";
 import { useMemo } from "react";
 import { t } from "ttag";
 
-import { useListCollectionItemsQuery } from "metabase/api";
 import { isExamplesCollection } from "metabase/common/collections/utils";
 import ErrorBoundary from "metabase/common/components/ErrorBoundary";
 import CS from "metabase/css/core/index.css";
@@ -19,16 +18,26 @@ import {
 } from "metabase/selectors/onboarding";
 import { Collapse, Group, Icon, UnstyledButton } from "metabase/ui";
 import * as Urls from "metabase/urls";
+import type { CollectionItem } from "metabase-types/api";
 
-import { CollectionTree } from "../CollectionTree";
+import {
+  CollectionTree,
+  type CollectionTreeSelection,
+} from "../CollectionTree";
 import {
   trackAddDataModalOpened,
   trackOnboardingChecklistOpened,
 } from "../analytics";
-import { ROOT_COLLECTIONS_REQUEST } from "../constants";
-import { useCanAddData, useSelectedItems } from "../hooks";
+import type { NavbarSelection } from "../types";
 
-export function GettingStartedSection() {
+type GettingStartedSectionProps = {
+  rootCollections: CollectionItem[];
+  canAddData: boolean;
+  navbarSelection: NavbarSelection;
+  treeSelection: CollectionTreeSelection;
+};
+
+export function GettingStartedSection(props: GettingStartedSectionProps) {
   const isNewInstance = useSelector(getIsNewInstance);
   const canAccessOnboarding = useSelector(getCanAccessOnboardingPage);
 
@@ -39,27 +48,23 @@ export function GettingStartedSection() {
   return (
     <SidebarSection>
       <ErrorBoundary>
-        <GettingStartedContent />
+        <GettingStartedContent {...props} />
       </ErrorBoundary>
     </SidebarSection>
   );
 }
 
-function GettingStartedContent() {
-  const { examplesCollection } = useListCollectionItemsQuery(
-    ROOT_COLLECTIONS_REQUEST,
-    {
-      selectFromResult: ({ data }) => ({
-        examplesCollection: data?.data.find(isExamplesCollection),
-      }),
-    },
-  );
+function GettingStartedContent({
+  rootCollections,
+  canAddData,
+  navbarSelection,
+  treeSelection,
+}: GettingStartedSectionProps) {
+  const examplesCollection = rootCollections.find(isExamplesCollection);
   const examplesCollections = useMemo(
     () => (examplesCollection ? [examplesCollection] : []),
     [examplesCollection],
   );
-  const selectedItems = useSelectedItems();
-  const canAddData = useCanAddData();
   const [isOpened, { toggle }] = useDisclosure(true);
   const [isAddDataModalOpened, addDataModal] = useDisclosure(false);
 
@@ -96,7 +101,7 @@ function GettingStartedContent() {
         <SidebarLink
           icon="learn"
           url={Urls.gettingStarted()}
-          isSelected={selectedItems.nonEntity?.url === Urls.gettingStarted()}
+          isSelected={navbarSelection.nonEntity?.url === Urls.gettingStarted()}
           onClick={() => trackOnboardingChecklistOpened()}
         >
           {/* eslint-disable-next-line metabase/no-literal-metabase-strings -- We only show this to non-whitelabelled instances */}
@@ -104,6 +109,7 @@ function GettingStartedContent() {
         </SidebarLink>
         <CollectionTree
           collections={examplesCollections}
+          treeSelection={treeSelection}
           aria-label="examples-collection-tree"
         />
       </Collapse>

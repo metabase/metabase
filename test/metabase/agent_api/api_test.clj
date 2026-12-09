@@ -1825,7 +1825,7 @@
           (is (= [card-id] (map :card_id (t2/select :model/DashboardCard :dashboard_id dash-id)))))))))
 
 (deftest update-dashboard-dashcards-add-restricted-goal-card-test
-  (testing "Adding a card to a shared dashboard needs read access to the sources of its goals"
+  (testing "Adding a card to a dashboard needs read access to the sources of its goals"
     (mt/with-temporary-setting-values [enable-public-sharing true]
       (mt/with-temp [:model/Collection restricted {}
                      :model/Card {goal-id :id} {:collection_id (:id restricted)
@@ -1850,11 +1850,11 @@
                 (mt/user-http-request :crowberto :put 200 (str "agent/v1/dashboard/" dash-id)
                                       {:dashcards [{:action "add" :card_id card-id}]})
                 (is (= [card-id] (map :card_id (t2/select :model/DashboardCard :dashboard_id dash-id)))))))
-          (testing "private: the same user can add it"
+          (testing "private: the same user can't add it either"
             (mt/with-temp [:model/Dashboard {dash-id :id} {}]
-              (mt/user-http-request :rasta :put 200 (str "agent/v1/dashboard/" dash-id)
+              (mt/user-http-request :rasta :put 403 (str "agent/v1/dashboard/" dash-id)
                                     {:dashcards [{:action "add" :card_id card-id}]})
-              (is (= [card-id] (map :card_id (t2/select :model/DashboardCard :dashboard_id dash-id)))))))))))
+              (is (empty? (t2/select :model/DashboardCard :dashboard_id dash-id))))))))))
 
 (deftest update-dashboard-dashcards-statements-do-not-grow-with-mutations-test
   (testing "adds to a shared dashboard and removals cost the same number of statements for any number of mutations"

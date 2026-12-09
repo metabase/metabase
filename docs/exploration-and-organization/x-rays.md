@@ -13,7 +13,7 @@ X-rays are a way to get automatic insights and explorations of your data.
 
 One great way to explore your data in general in Metabase is to click on points of interest in charts and select **Automatic insights**.
 
-![Automatic insights in the drill-through menu](./images/automatic-insights.png)
+![Automatic insights in the drill-through menu](https://cdn.metabase.com/docs/7c49e430fbe9bcd1532b16a61dc7c2f3ea7efd3878eec901b9013563fbfc4ebf/automatic-insights.png)
 
 Metabase will give you some options:
 
@@ -24,11 +24,11 @@ In both cases, Metabase will take a look at the fields in that table or model, a
 
 Here's an example X-ray:
 
-![Example X-ray of the products table](./images/x-ray-example.png)
+![Example X-ray of the products table](https://cdn.metabase.com/docs/bd75a443be73a597d21924769ae7cbf34fe5e7962463375fd0ba26e17345c839/x-ray-example.png)
 
 ## X-raying models and tables
 
-![Browse data X-ray](./images/browse-data-x-ray.png)
+![Browse data X-ray](https://cdn.metabase.com/docs/52308aa815d57e47ca06fe86b22c7a650791e743dc26d12a2c54982a261b46d2/browse-data-x-ray.png)
 
 Another great way to get to know your data is by X-raying your models and tables.
 
@@ -41,7 +41,7 @@ You can also view an X-ray by browsing to a table and clicking on the lightning 
 
 From the Browse Data page, you can also click on `Learn about our data` to view the Data Reference section. From here you can navigate through databases, tables, columns, metrics, or segments, and you can click on the X-ray link in the left sidebar to see an X-ray of the item you're currently viewing.
 
-![Data Reference X-ray](./images/data-reference.png)
+![Data Reference X-ray](https://cdn.metabase.com/docs/dc5822ce9e3e9127be9af7eaa661b54a7623124fbf6d3167a5907977f203a6de/data-reference.png)
 
 ## Exploring newly added data sources
 
