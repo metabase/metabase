@@ -106,28 +106,14 @@
 (def ^:private recent-view-join :user_recency)
 (def ^:private recent-view-column :viewed_at)
 
-(def joined-recency-timestamp
-  "The latest-view column supplied by [[join-user-recency]]."
-  (u/qualified-key recent-view-join recent-view-column))
-
-(defn user-recency-expr
-  "Expression for the current user's latest view, or yesterday for transforms.
-  Supply [[joined-recency-timestamp]] instead of the correlated lookup when the query uses [[join-user-recency]]."
-  ([{:keys [current-user-id]}]
-   (let [views (t2/table-name :model/RecentViews)]
-     ^:allow-subquery
-     {:select [[(last-viewed-at [:max (u/qualified-key views :timestamp)]) :last_viewed_at]]
-      :from   [views]
-      :where  [:and
-               [:= (u/qualified-key views :user_id) current-user-id]
-               [:= (cast-to-text (u/qualified-key views :model_id)) :search_index.model_id]
-               [:= (u/qualified-key views :model) recent-view-model]]}))
-  ([_search-ctx timestamp-expr]
-   (last-viewed-at timestamp-expr)))
+(def user-recency-expr
+  "Expression for the user's latest view of a candidate, or yesterday for transforms.
+  The query must use [[join-user-recency]], which supplies the views."
+  (last-viewed-at (u/qualified-key recent-view-join recent-view-column)))
 
 (defn join-user-recency
   "Join each candidate to its latest view by `user-id`, across view contexts.
-  Read the timestamp with [[joined-recency-timestamp]]."
+  Read the timestamp with [[user-recency-expr]]."
   [query user-id]
   (sql.helpers/left-join
    query

@@ -11,4 +11,4 @@
   (when-not (search.scoring/no-scoring-required? search-ctx)
     {:bookmarked search.scoring/bookmark-score-expr
      :user-recency (search.scoring/inverse-duration
-                    (search.scoring/user-recency-expr search-ctx) [:now] search.config/stale-time-in-days)}))
+                    search.scoring/user-recency-expr [:now] search.config/stale-time-in-days)}))

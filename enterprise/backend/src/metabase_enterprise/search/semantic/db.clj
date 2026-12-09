@@ -99,7 +99,7 @@
 (mu/defn appdb-scored-rows
   "The `:id`/`:model` rows of `search-results` augmented with the app-DB scorers of `search-ctx` (see
   `metabase-enterprise.search.semantic.appdb-scoring/appdb-scorers`), joining the bookmark tables when `:bookmarked`
-  is among them."
+  is among them and the user's recent views when `:user-recency` is."
   [search-results :- [:sequential [:map {:closed true}
                                    [:id [:or :string ms/PositiveInt]]
                                    [:model :string]]]
@@ -108,9 +108,11 @@
                       [:context         {:optional true} [:maybe :keyword]]
                       [:weights         {:optional true} [:maybe ::search.config/weights]]
                       [:limit-int       {:optional true} [:maybe ms/Int]]]]
-  (let [scorers (appdb-scoring/appdb-scorers search-ctx)]
+  (let [scorers (appdb-scoring/appdb-scorers search-ctx)
+        user-id (:current-user-id search-ctx)]
     (t2/query (cond-> (search.scoring/with-scores search-ctx scorers (search-index-select search-results))
-                (:bookmarked scorers) (search.scoring/join-bookmarks (:current-user-id search-ctx))))))
+                (:bookmarked scorers)   (search.scoring/join-bookmarks user-id)
+                (:user-recency scorers) (search.scoring/join-user-recency user-id)))))
 
 (mu/defn insert-token-tracking!
   "Insert the SemanticSearchTokenTracking `row`."
