@@ -734,7 +734,7 @@
     bs))
 
 (defn- delete-test-rows!
-  "Delete this test's job and triggers with SQL: Quartz's own delete reads job data, which fails for these rows."
+  "Remove this test's job and triggers, including rows Quartz may not be able to read."
   []
   (let [this-test [:like "metabase.task-test.%"]]
     (t2/delete! (capitalize-if-mysql :qrtz_cron_triggers) (capitalize-if-mysql :trigger_name) this-test)
@@ -868,7 +868,7 @@
           (mt/with-log-messages-for-level [messages [metabase.task.impl :error]]
             (#'task.impl/delete-unreadable-jobs!)
             (is (=? {:kept?  false
-                     :logged [#"Deleting Quartz job .*task-test\.job: no node can read its job data"]}
+                     :logged [#"Deleted Quartz job .*task-test\.job: no node can read its job data"]}
                     {:kept?  (t2/exists? (capitalize-if-mysql :qrtz_job_details)
                                          (capitalize-if-mysql :job_name) "metabase.task-test.job")
                      :logged (mapv :message (messages))})))
@@ -901,6 +901,79 @@
         (is (.checkExists scheduler (triggers/key trigger-name)))
         (finally
           (delete-test-rows!))))))
+
+(deftest startup-cleanup-serializes-a-competing-replacement-test
+  (with-jdbc-scheduler!
+    (let [^Scheduler scheduler (#'task/scheduler)
+          job-name             "metabase.task-test.job"
+          trigger-name         "metabase.task-test.race"
+          replacement          (jobs/build (jobs/of-type TestJob)
+                                           (jobs/with-identity (jobs/key job-name))
+                                           (jobs/store-durably))
+          entered              (promise)
+          release              (promise)
+          writer-started       (promise)
+          original-guard       (mt/original-fn #'task.impl/still-unreadable-job?)]
+      (try
+        (.addJob scheduler replacement true)
+        (.scheduleJob scheduler (trigger-with-job-data trigger-name {"n" 1}))
+        (t2/update! (capitalize-if-mysql :qrtz_job_details) (capitalize-if-mysql :job_name) job-name
+                    {(capitalize-if-mysql :job_data) (byte-array [1 2 3 4])})
+        (mt/with-dynamic-fn-redefs [task.impl/still-unreadable-job?
+                                    (fn [& args]
+                                      (let [result (apply original-guard args)]
+                                        (deliver entered true)
+                                        (when-not (deref release 10000 false)
+                                          (throw (ex-info "Timed out waiting to release deletion" {})))
+                                        result))]
+          (let [cleanup (future (#'task.impl/delete-unreadable-jobs!))]
+            (try
+              (is (true? (deref entered 10000 ::timeout)))
+              ;; No trigger may be removed before the guard approves deletion.
+              (is (= "WAITING" (trigger-state trigger-name)))
+              (let [writer (future
+                             (deliver writer-started true)
+                             (.addJob scheduler replacement true)
+                             (.scheduleJob scheduler (trigger-with-job-data trigger-name {"n" 2}))
+                             :done)]
+                (is (true? (deref writer-started 10000 ::timeout)))
+                (is (= ::blocked (deref writer 200 ::blocked)))
+                (deliver release true)
+                (is (not= ::timeout (deref cleanup 10000 ::timeout)))
+                (is (= :done (deref writer 10000 ::timeout)))
+                (is (.checkExists scheduler (jobs/key job-name)))
+                (is (= 2 (-> (.getTrigger scheduler (triggers/key trigger-name)) .getJobDataMap (.get "n")))))
+              (finally
+                (deliver release true)
+                (deref cleanup 10000 ::timeout)))))
+        (finally
+          (delete-test-rows!))))))
+
+(deftest guarded-job-recheck-classifies-read-failures-test
+  (doseq [[label failure allowed?]
+          [["no stored job" nil false]
+           ["missing job class" (ClassNotFoundException. "Job") true]
+           ["missing data class" (java.io.IOException. "data" (ClassNotFoundException. "Data")) false]
+           ["database error" (java.sql.SQLException. "database") false]
+           ["rejected by JVM filter" (java.io.InvalidClassException. "filter") false]
+           ["unreadable data" (java.io.IOException. "data") true]
+           ["stack overflow" (StackOverflowError.) true]
+           ["linkage error" (NoClassDefFoundError. "Data") false]]]
+    (testing label
+      (let [delegate (java.lang.reflect.Proxy/newProxyInstance
+                      (.getClassLoader org.quartz.impl.jdbcjobstore.DriverDelegate)
+                      (into-array Class [org.quartz.impl.jdbcjobstore.DriverDelegate])
+                      (reify java.lang.reflect.InvocationHandler
+                        (invoke [_ _ _ _]
+                          (when failure (throw failure)))))
+            guard    (fn [delegate conn job-key loader]
+                       (#'task.impl/still-unreadable-job? delegate conn job-key loader))]
+        (if allowed?
+          (is (nil? (secure-delegate/with-delete-guard
+                      guard #(secure-delegate/check-delete-guard! delegate nil (JobKey. "job") nil))))
+          (is (thrown? java.sql.SQLException
+                       (secure-delegate/with-delete-guard
+                         guard #(secure-delegate/check-delete-guard! delegate nil (JobKey. "job") nil)))))))))
 
 (deftest startup-keeps-a-job-whose-data-another-node-may-read-test
   (with-jdbc-scheduler!

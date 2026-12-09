@@ -148,23 +148,32 @@
     (catch LinkageError e
       (failed-read e))))
 
+(defn- classify-job-read-failure
+  "Return the cause and a verdict of `:missing-class`, `:unreadable` or `:maybe-readable` for a failed job read."
+  [^Throwable e]
+  ;; Quartz wraps scheduler reads, but delegate reads throw their original exception.
+  (let [cause (if (instance? JobPersistenceException e) (ex-cause e) e)]
+    {:verdict (cond
+                (instance? ClassNotFoundException cause) :missing-class
+                (and cause (fails-on-every-node? cause)) :unreadable
+                :else :maybe-readable)
+     :error   cause}))
+
 (defn- still-unreadable-job?
   "Whether the job still has a missing class or unreadable data."
   [^DriverDelegate delegate ^Connection conn ^JobKey job-key ^ClassLoadHelper loader]
   (try
     (.selectJobDetail delegate conn job-key loader)
     false
-    (catch ClassNotFoundException _
-      true)
     (catch Exception e
-      (fails-on-every-node? e))
-    (catch StackOverflowError _
-      true)
-    (catch LinkageError _
-      false)))
+      (contains? #{:missing-class :unreadable} (:verdict (classify-job-read-failure e))))
+    (catch StackOverflowError e
+      (contains? #{:missing-class :unreadable} (:verdict (classify-job-read-failure e))))
+    (catch LinkageError e
+      (contains? #{:missing-class :unreadable} (:verdict (classify-job-read-failure e))))))
 
 (defn- delete-job-at-startup!
-  "Delete the job `job-key`, or log why it could not be deleted and leave it."
+  "Delete `job-key` and return true, or log why it was left and return false or nil."
   [^Scheduler scheduler job-key]
   (let [leave! #(log/warnf % "Could not delete Quartz job %s at startup; leaving it" job-key)]
     (try
@@ -186,24 +195,21 @@
   [[fails-on-every-node?]] reports unreadable job data.
   Otherwise log why it failed and leave it."
   [^Scheduler scheduler job-key ^Throwable e]
-  ;; Quartz wraps a failed read in a `JobPersistenceException`, and lets an Error through
-  (let [cause (if (instance? JobPersistenceException e) (ex-cause e) e)]
-    (cond
-      (instance? ClassNotFoundException cause)
-      (do
-        (log/warnf "Deleting Quartz job %s due to class not found (%s)" job-key (ex-message cause))
-        (delete-job-at-startup! scheduler job-key))
+  (let [{:keys [verdict error]} (classify-job-read-failure e)]
+    (case verdict
+      :missing-class
+      (when (delete-job-at-startup! scheduler job-key)
+        (log/warnf "Deleted Quartz job %s due to class not found (%s)" job-key (ex-message error)))
 
-      (and cause (fails-on-every-node? cause))
-      (do
-        (log/errorf e "Deleting Quartz job %s: no node can read its job data" job-key)
-        (delete-job-at-startup! scheduler job-key))
+      :unreadable
+      (when (delete-job-at-startup! scheduler job-key)
+        (log/errorf e "Deleted Quartz job %s: no node can read its job data" job-key))
 
-      :else
+      :maybe-readable
       (log/warnf e "Could not load Quartz job %s at startup; leaving it" job-key))))
 
 (defn- delete-unreadable-jobs!
-  "Delete any jobs in the default group whose job class is missing or whose job data no node can read, as [[fails-on-every-node?]] decides.
+  "Delete jobs in the default group whose class is missing or whose data no node can read.
   Log and leave a job whose job data another node may read, such as one naming a class this node cannot link, and one
   whose read may have failed in the database.
   [[init-tasks!]] schedules a deleted Metabase task again, with new job data."

@@ -34,7 +34,9 @@
   (system/mutable-component-handle ::delete-guard (constantly nil)))
 
 (defn with-delete-guard
-  "Call `thunk` with `guard` checked inside Quartz's job deletion transaction."
+  "Call `thunk` with `guard` bound on this thread for Quartz's deletion transaction.
+  Quartz calls `guard` with its delegate, connection, job key and class loader.
+  A false result aborts deletion."
   [guard thunk]
   ;; Quartz invokes the delegate on this thread inside its deletion transaction.
   #_{:clj-kondo/ignore [:discouraged-var]}
@@ -42,11 +44,11 @@
     (thunk)))
 
 (defn check-delete-guard!
-  "Check the current deletion guard before Quartz removes a job's triggers."
+  "Check the thread's deletion guard; throw SQLException to roll back if it does not permit deletion."
   [^DriverDelegate delegate ^Connection conn ^JobKey job-key ^ClassLoadHelper loader]
   (when-let [guard @delete-guard]
     (when-not (guard delegate conn job-key loader)
-      (throw (SQLException. "Quartz job changed before startup cleanup")))))
+      (throw (SQLException. "Quartz job could not be verified for startup cleanup")))))
 
 ;;; ------------------------------------------------ the blob reads ------------------------------------------------
 
@@ -110,16 +112,17 @@
       (catch ClassNotFoundException _ nil))))
 
 (defn guarded-deletion-supported?
-  "Whether the configured Quartz delegate checks the startup deletion guard."
+  "Whether the delegate named by Quartz's system property checks the startup deletion guard.
+  Returns nil when the property is absent or its class cannot be found."
   []
   (try
     (when-let [^Class delegate-class (find-class (System/getProperty driver-delegate-property))]
       (let [method (.getMethod delegate-class "selectTriggerKeysForJob" (into-array Class [Connection JobKey]))
             owner  (.getName (.getDeclaringClass method))]
-        (contains? #{"metabase.task.secure_delegate.SecureStdDelegate"
-                     "metabase.task.secure_delegate.SecurePostgresDelegate"
+        (contains? #{"metabase.mq.QueueAffinityPostgresDelegate"
                      "metabase.mq.QueueAffinityStdDelegate"
-                     "metabase.mq.QueueAffinityPostgresDelegate"}
+                     "metabase.task.secure_delegate.SecurePostgresDelegate"
+                     "metabase.task.secure_delegate.SecureStdDelegate"}
                    owner)))
     (catch Exception _ false)
     (catch LinkageError _ false)))

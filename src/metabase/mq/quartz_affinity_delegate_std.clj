@@ -26,7 +26,7 @@
   [_this rs col-name]
   (secure-delegate/object-from-blob-std rs col-name))
 
-;; `-selectTriggerToAcquire` makes one call that can only be reflective; see the comment inside it.
+;; The generated class's exposed methods require reflection; see `-selectTriggerToAcquire` below.
 (set! *warn-on-reflection* false)
 
 (defn -selectTriggerKeysForJob
