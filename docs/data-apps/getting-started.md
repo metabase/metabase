@@ -5,7 +5,7 @@ summary: A step-by-step guide to using an AI coding agent to build a data app wi
 
 # Getting started with data apps
 
-![Store Explorer, an example data app with totals for revenue, orders, and customers, and charts of revenue by month and by product category](./images/store-explorer-sample-data-app.png)
+![Store Explorer, an example data app with totals for revenue, orders, and customers, and charts of revenue by month and by product category](https://cdn.metabase.com/docs/1a74b95376fd1b87fdf134e8706bbc7811fc2471de0c31f05025fc23cf4ce555/store-explorer-sample-data-app.png)
 
 > **Beta:** Data apps are in beta.
 
@@ -19,7 +19,7 @@ The basic workflow:
 - You can preview the app on your machine.
 - When you're happy with it, your agent saves the app to a Git repository, and your Metabase gets the app from that repository. A Git repository stores your app's code, and keeps each version of it.
 
-![A flow diagram of the single Metabase workflow for a data app. An AI coding agent starts a local app preview, which reads and writes data through your production Metabase. The agent also pushes the app to a Git repository. Your production Metabase, in Read-only mode, pulls the app from the repository. You set permissions on your production Metabase, and people open the app.](./images/data-app-flow-one-metabase.png)
+![A flow diagram of the single Metabase workflow for a data app. An AI coding agent starts a local app preview, which reads and writes data through your production Metabase. The agent also pushes the app to a Git repository. Your production Metabase, in Read-only mode, pulls the app from the repository. You set permissions on your production Metabase, and people open the app.](https://cdn.metabase.com/docs/bf02e01b3e71f4b0373739c7913d9836e679ab7f1b3e951fd2b162e454326bf9/data-app-flow-one-metabase.png)
 
 This guide uses a single Metabase. To review each app before it reaches production, check out the [development to production workflow](./build.md#choose-where-to-build-apps).
 

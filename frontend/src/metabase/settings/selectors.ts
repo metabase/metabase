@@ -53,7 +53,7 @@ export type RemoteSyncOpts = {
 };
 
 export const getIsRemoteSyncEnabled = (state: State): boolean =>
-  getSetting(state, "remote-sync-enabled") === true;
+  getSetting(state, "git-sync-enabled") === true;
 
 export const getTokenFeature = (state: State, feature: TokenFeature) => {
   const tokenFeatures = getSetting(state, "token-features");
