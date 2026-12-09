@@ -366,8 +366,8 @@
   - `vector_selection`: use `floor` to diagnose a semantic search that retains weak hits.
   - `vector_k`: minimum number of vector hits to keep under `floor`, when enough hits are available.
   With `context=metabot`, this endpoint uses Metabot's configured vector settings to diagnose one query and one page.
-  To replay a full Metabot search tool call, pass its arguments to `POST /api/testing/metabot/retrieve` with
-  `debug` set to `true`.
+  On development and test instances with testing routes available, replay a full Metabot search tool call by passing
+  its arguments to `POST /api/testing/metabot/retrieve` with `debug` set to `true`.
 
   - `for_user_id`: diagnose from another user's perspective (defaults to you). Permission and visibility checks run
     as that user, so a `not-permitted` result means *they* can't see the item.
