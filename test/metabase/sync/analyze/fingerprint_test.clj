@@ -594,7 +594,7 @@
   (mt/with-temp-copy-of-db
     (t2/update! :model/Database :id (mt/id) {:engine driver})
     (t2/update! :model/Field :id (mt/id :venues :name) {:fingerprint        {:global {:distinct-count 12345}}
-                                                       :fingerprint_origin nil})
+                                                        :fingerprint_origin nil})
     (when prepare!
       (prepare!))
     (fingerprint-run/do-with-run
@@ -876,7 +876,7 @@
                                     (fingerprint-pass!))))))
     (testing "the refingerprint pass asks a failing catalog once, over all the tables of the database"
       (is (= 1 (failing-calls-in #(sync.fingerprint/refingerprint-fields-for-db! (driver.u/lib-database (mt/id))
-                                                                                (constantly nil))))))
+                                                                                 (constantly nil))))))
     (testing "the re-sync of tables that become visible asks a failing catalog once, over the tables"
       (is (= 1 (failing-calls-in
                 (fn []
