@@ -6,8 +6,8 @@
   (has-version? [repo version]
     "Whether the tree of `version` is known, which it no longer is once a force push dropped it.")
   (file-ids [repo version]
-    "The id of the content of each file of the tree of `version`, by path in tree order, the same id for the same
-    content.")
+    "The id of the content of each file of the tree of `version` under the top-level folders of an export, by path in
+    tree order, the same id for the same content.")
   (read-blobs [repo ids]
     "The content of the file that each of `ids`, ids that [[file-ids]] gives, names, by id.")
   (fetch! [repo]

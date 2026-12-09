@@ -13,7 +13,10 @@
    [metabase-enterprise.remote-sync.protocol :as protocol]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
-   [toucan2.core :as t2]))
+   [metabase.util.i18n :refer [tru]]
+   [toucan2.core :as t2])
+  (:import
+   (org.yaml.snakeyaml.error Mark MarkedYAMLException YAMLException)))
 
 (set! *warn-on-reflection* true)
 
@@ -141,13 +144,28 @@
                         (map (fn [[k doc] path] [k (assoc doc :path path)]) model-docs paths))))
             (remote-sync/exported-models)))))
 
+(defn- parse-entity-yaml
+  "The entity of the YAML file at `path` whose content is `yaml`, throwing an error that names the file, line and column
+  but quotes none of its content when the YAML is invalid."
+  [path yaml]
+  (try
+    (serialization/parse-entity-yaml yaml)
+    (catch YAMLException e
+      (let [^Mark mark (when (instance? MarkedYAMLException e)
+                         (or (.getProblemMark ^MarkedYAMLException e) (.getContextMark ^MarkedYAMLException e)))]
+        (throw (ex-info (if mark
+                          (tru "The file {0} isn''t valid YAML at line {1}, column {2}."
+                               path (str (inc (.getLine mark))) (str (inc (.getColumn mark))))
+                          (tru "The file {0} isn''t valid YAML." path))
+                        {:path path}))))))
+
 (defn- read-documents
   "The loaded `[key document]` of each of the entity YAML files at `paths` of the tree whose file ids are `ids`, read
   from `repo`."
   [repo ids paths]
   (let [yamls    (protocol/read-blobs repo (mapv ids paths))
         parsed   (mapv (fn [path]
-                         (let [entity (serialization/parse-entity-yaml (get yamls (get ids path)))]
+                         (let [entity (parse-entity-yaml path (get yamls (get ids path)))]
                            [path entity (:serdes/resources
                                          (serialization/read-resources entity #(get ids (resource-file-path path %)))
                                          {})]))

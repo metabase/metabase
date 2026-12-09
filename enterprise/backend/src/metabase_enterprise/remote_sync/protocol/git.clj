@@ -7,6 +7,7 @@
    [clojure.string :as str]
    [flatland.ordered.map :as ordered-map]
    [metabase-enterprise.remote-sync.protocol :as protocol]
+   [metabase.serialization.core :as serialization]
    [metabase.settings.core :as setting]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
@@ -22,6 +23,7 @@
    (org.eclipse.jgit.transport PushResult RefSpec RemoteRefUpdate RemoteRefUpdate$Status
                                UsernamePasswordCredentialsProvider)
    (org.eclipse.jgit.treewalk TreeWalk)
+   (org.eclipse.jgit.treewalk.filter PathFilterGroup)
    (org.eclipse.jgit.util FS SystemReader SystemReader$Delegate)))
 
 (set! *warn-on-reflection* true)
@@ -200,6 +202,7 @@
       (with-open [walk      (RevWalk. repo)
                   tree-walk (TreeWalk. repo)]
         (.addTree tree-walk (.getTree (.parseCommit walk (object-id repo version))))
+        (.setFilter tree-walk (PathFilterGroup/createFromStrings ^java.util.Collection serialization/legal-top-level-paths))
         (.setRecursive tree-walk true)
         (loop [ids (ordered-map/ordered-map)]
           (if (.next tree-walk)

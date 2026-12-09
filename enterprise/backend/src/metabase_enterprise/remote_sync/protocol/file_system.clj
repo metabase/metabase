@@ -33,23 +33,33 @@
   [^Path path]
   (boolean (some #(str/starts-with? (str %) ".") path)))
 
+(defn- folder-files
+  "The content, read as UTF-8, of each file under the folder `dir` of the folder `root` but hidden ones and symbolic
+  links, by path relative to `root`."
+  [^Path root ^Path dir]
+  (with-open [paths (Files/walk dir (make-array FileVisitOption 0))]
+    (into []
+          (comp (filter #(Files/isRegularFile % no-follow))
+                (remove #(hidden? (.relativize root %)))
+                (map (fn [^Path path]
+                       [(str/join "/" (.relativize root path))
+                        (String. (Files/readAllBytes path) StandardCharsets/UTF_8)])))
+          (iterator-seq (.iterator paths)))))
+
 (defn- read-tree
-  "The tree of the folder `root`, all of its files but hidden ones and symbolic links: by path relative to `root`, the
-  `:ids` that git gives their content read as UTF-8, that content by id in `:blobs`, and the `:version` that only
+  "The tree of the files under the top-level folders of an export in the folder `root`: by path relative to `root`,
+  the `:ids` that git gives their content read as UTF-8, that content by id in `:blobs`, and the `:version` that only
   `:ids` decides."
   [^Path root]
-  (with-open [paths (Files/walk root (make-array FileVisitOption 0))]
-    (let [files (into (sorted-map)
-                      (comp (filter #(Files/isRegularFile % no-follow))
-                            (remove #(hidden? (.relativize root %)))
-                            (map (fn [^Path path]
-                                   [(str/join "/" (.relativize root path))
-                                    (String. (Files/readAllBytes path) StandardCharsets/UTF_8)])))
-                      (iterator-seq (.iterator paths)))
-          ids   (into (sorted-map) (map (fn [[path content]] [path (serialization/blob-id content)])) files)]
-      {:ids     ids
-       :blobs   (into {} (map (fn [[path content]] [(ids path) content])) files)
-       :version (serialization/blob-id (pr-str ids))})))
+  (let [files (into (sorted-map)
+                    (comp (map #(.resolve root ^String %))
+                          (filter #(Files/isDirectory % no-follow))
+                          (mapcat #(folder-files root %)))
+                    serialization/legal-top-level-paths)
+        ids   (into (sorted-map) (map (fn [[path content]] [path (serialization/blob-id content)])) files)]
+    {:ids     ids
+     :blobs   (into {} (map (fn [[path content]] [(ids path) content])) files)
+     :version (serialization/blob-id (pr-str ids))}))
 
 (defn- tree
   "The tree of the folder of `repo`, as `repo` first read it since its last fetch."

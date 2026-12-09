@@ -28,19 +28,25 @@
   (remote-sync.tu/with-repository [url]
     (with-open [repo (doto (git/repository url nil) protocol/fetch!)]
       (let [parent  (protocol/version repo "main")
-            version (protocol/commit! repo "main" parent {"a/b.yaml" "b: 1\n" "c.yaml" "c: 2\n"} "Add files")]
+            version (protocol/commit! repo "main" parent {"collections/b.yaml"     "b: 1\n"
+                                                          "collections/c.yaml"     "c: 2\n"
+                                                          "collections_old/e.yaml" "e: 3\n"
+                                                          "c.yaml"                 "c: 2\n"}
+                                      "Add files")]
         (testing "a commit adds files on top of its parent and pushes them"
           (is (= version (remote-sync.tu/tip! url "main")))
           (let [ids (protocol/file-ids repo version)]
-            (is (= #{"README.md" "a/b.yaml" "c.yaml"} (set (keys ids))))
-            (is (= {(ids "a/b.yaml") "b: 1\n"} (protocol/read-blobs repo [(ids "a/b.yaml")])))))
+            (testing "and only the files under the top-level folders of an export are listed"
+              (is (= #{"collections/b.yaml" "collections/c.yaml"} (set (keys ids)))))
+            (is (= {(ids "collections/b.yaml") "b: 1\n"} (protocol/read-blobs repo [(ids "collections/b.yaml")])))))
         (testing "files with the same content have the same id"
-          (let [next-version (protocol/commit! repo "main" version {"d.yaml" "b: 1\n"} "Copy a file")
+          (let [next-version (protocol/commit! repo "main" version {"snippets/d.yaml" "b: 1\n"} "Copy a file")
                 ids          (protocol/file-ids repo next-version)]
-            (is (= (ids "a/b.yaml") (ids "d.yaml")))
+            (is (= (ids "collections/b.yaml") (ids "snippets/d.yaml")))
             (testing "and a nil content deletes a file"
-              (let [last-version (protocol/commit! repo "main" next-version {"c.yaml" nil "d.yaml" nil} "Delete files")]
-                (is (= #{"README.md" "a/b.yaml"} (set (keys (protocol/file-ids repo last-version)))))))))
+              (let [last-version (protocol/commit! repo "main" next-version {"collections/c.yaml" nil "snippets/d.yaml" nil}
+                                                   "Delete files")]
+                (is (= #{"collections/b.yaml"} (set (keys (protocol/file-ids repo last-version)))))))))
         (testing "a commit on top of a version that is no longer the tip of the branch is refused"
           (is (thrown? Exception (protocol/commit! repo "main" version {"d.yaml" "d: 3\n"} "Stale commit"))))))))
 

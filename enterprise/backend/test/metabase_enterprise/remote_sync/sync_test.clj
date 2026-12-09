@@ -66,7 +66,7 @@
                                         :dataset_query (lib/query mp (lib.metadata/card mp (:id source)))}]
             (testing "a push fails, naming the dependency, when synced content uses unsynced content"
               (is (=? {:status :error :message #"Synced card uses Card .+, which isn't synced\. Sync it too, or remove the reference\."} (remote-sync.tu/push! url nil)))
-              (is (= #{"README.md"} (remote-sync.tu/files! url "main"))))))))))
+              (is (empty? (remote-sync.tu/files! url "main"))))))))))
 
 (deftest push-transform-with-built-in-tag-test
   (remote-sync.tu/with-repository [url]
