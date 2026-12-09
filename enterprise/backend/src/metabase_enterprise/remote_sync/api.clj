@@ -262,7 +262,8 @@
     (present-task (remote-sync.task/most-recent-task))))
 
 (api.macros/defendpoint :post "/test-connection" :- ::remote-sync.schema/test-connection-response
-  "Check that the saved repository, or the one of `git-sync-url` and `git-sync-token`, can be reached."
+  "Check that the repository at `git-sync-url` can be reached with `git-sync-token`, each the saved one when the body
+  leaves it out."
   [_route-params
    _query-params
    body :- [:map {:closed true}

@@ -4,8 +4,9 @@
    [metabase.settings.core :as setting]
    [metabase.test :as mt]))
 
-(deftest old-env-vars-set-git-settings-test
-  (testing "each git-sync-* setting takes its value from the env var of its old remote-sync-* name"
+(deftest old-env-vars-set-git-sync-settings-test
+  (testing "the git-sync-* settings take their values from the env vars of their old remote-sync-* names, and
+           git-sync-enabled follows the URL"
     (mt/with-premium-features #{:remote-sync}
       (mt/with-temp-env-var-value! [mb-remote-sync-url                 "https://example.com/repo.git"
                                     mb-remote-sync-token               "github_pat_example"

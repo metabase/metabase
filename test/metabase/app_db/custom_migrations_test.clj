@@ -3201,8 +3201,8 @@
                  (remote-sync-and-git-sync-setting-rows))))))))
 
 (deftest rename-remote-sync-settings-to-git-sync-reencrypts-test
-  (testing "tes70v : with an encryption key, value_with_aad is decrypted under the old key and encrypted under the new
-           one, and the legacy value moves as it is: ciphertext for a setting declared encrypted, plaintext otherwise"
+  (testing "tes70v : with an encryption key, value_with_aad is decrypted under the AAD of the old setting key and
+           encrypted under the AAD of the new one, and the legacy value moves unchanged, ciphertext or plaintext"
     (encryption-test/with-secret-key "remote-sync-rename-key-1234"
       (impl/test-migrations "tes70v" [migrate!]
         (let [encrypted-url   (encryption/encrypt "https://example.com/repo.git")
@@ -3254,8 +3254,8 @@
                (remote-sync-and-git-sync-setting-rows)))))))
 
 (deftest rename-remote-sync-settings-to-git-sync-undecryptable-test
-  (testing "tes70v : with an encryption key, a value_with_aad that looks encrypted but does not decrypt under the old key
-           fails the migration and changes nothing"
+  (testing "tes70v : with an encryption key, a value_with_aad that looks encrypted but does not decrypt under the AAD
+           of the old setting key fails the migration and changes nothing"
     (encryption-test/with-secret-key "remote-sync-rename-key-1234"
       (impl/test-migrations "tes70v" [migrate!]
         (let [moved-value-with-aad (encrypt-setting-value "secret" "llm-openai-api-key")]

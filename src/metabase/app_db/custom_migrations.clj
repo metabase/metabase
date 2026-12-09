@@ -2367,7 +2367,8 @@
 (defn- rebind-value-with-aad
   "`value-with-aad`, a `setting.value_with_aad` stored under the key `from-key`, bound to the key `to-key` instead.
   With MB_ENCRYPTION_SECRET_KEY set, a value shaped like ciphertext is decrypted under the AAD of `from-key`, throwing
-  when it does not decrypt, and encrypted under the AAD of `to-key`. Any other value is plaintext and stays plaintext."
+  when it does not decrypt, and encrypted under the AAD of `to-key`. Any other value is returned unchanged, so
+  plaintext stays plaintext."
   [value-with-aad from-key to-key]
   (if (and (encryption/default-encryption-enabled?)
            (encryption/possibly-encrypted-string? value-with-aad))
@@ -2378,8 +2379,8 @@
 
 (defn- rename-setting-rows!
   "Move the setting row of each key of `renames` to the key it maps to, replacing any row stored there. The legacy
-  `value` moves unchanged, ciphertext or plaintext alike, because its ciphertext is not bound to a key;
-  `value_with_aad` is rebound with [[rebind-value-with-aad]]."
+  `value` moves unchanged, ciphertext or plaintext alike, because its ciphertext carries no AAD; `value_with_aad` is
+  rebound with [[rebind-value-with-aad]]."
   [renames]
   (doseq [{:keys [key value_with_aad]} (t2/query {:select [:key :value_with_aad]
                                                   :from   [:setting]

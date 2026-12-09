@@ -2072,7 +2072,7 @@
     (testing "nil when neither is set"
       (is (nil? (setting/env-var-source :test-setting-with-deprecated-name))))))
 
-(deftest user-facing-info-names-deprecated-env-var-actually-set-test
+(deftest user-facing-info-names-env-var-that-sets-value-test
   (let [info #(select-keys (#'setting/user-facing-info (#'setting/resolve-setting :test-setting-with-deprecated-name))
                            [:is_env_setting :env_name :default])]
     (testing "a value from the deprecated env var is reported under the name of that variable"
