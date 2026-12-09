@@ -7,6 +7,7 @@
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu])
   (:import
    (java.io File)
+   (java.net URI)
    (java.nio.file Files)
    (java.nio.file.attribute FileAttribute)))
 
@@ -23,6 +24,13 @@
       (f (str "file://" (.getAbsolutePath dir)))
       (finally
         (run! #(io/delete-file % true) (reverse (file-seq dir)))))))
+
+(defn- write!
+  "Writes `content`, a string or bytes, to the file at `path` of the folder at `url`."
+  [url path content]
+  (let [file (io/file (io/file (URI. url)) path)]
+    (io/make-parents file)
+    (io/copy content file)))
 
 (defn- version!
   "The version of the folder at `url`."
@@ -44,3 +52,32 @@
           (testing "a repository reads the folder saved when it was created, after another folder is saved"
             (remote-sync.tu/with-repository-settings [later-url]
               (is (= (version! created-url) (protocol/version repo nil)))))))))))
+
+(deftest gitignore-test
+  (do-with-folder!
+   "a: 1\n"
+   (fn [url]
+     (write! url ".gitignore" "*.log\n")
+     (write! url "data_apps/app/.gitignore" "node_modules/\n")
+     (write! url "data_apps/app/node_modules/x/index.js" "1")
+     (write! url "data_apps/app/debug.log" "1")
+     (let [before (version! url)]
+       (testing "a change to a file that a .gitignore ignores, or to a file in a folder it ignores, keeps the version"
+         (write! url "data_apps/app/node_modules/x/index.js" "2")
+         (write! url "data_apps/app/debug.log" "2")
+         (is (= before (version! url))))
+       (testing "a change to another file changes the version"
+         (write! url "data_apps/app/src/App.tsx" "app")
+         (is (not= before (version! url))))))))
+
+(deftest git-blob-ids-test
+  (do-with-folder!
+   "a: 1\n"
+   (fn [url]
+     (write! url "custom_viz_plugins/plugin/icon.bin" (byte-array [(unchecked-byte 0xff) 10]))
+     (remote-sync.tu/with-repository-settings [url]
+       (with-open [repo (folder/repository)]
+         (testing "a file that is not UTF-8 has the id that git gives its bytes"
+           (is (= "29e181ebb88626236ef10f2af5bc94781c8061f1"
+                  (get (protocol/file-ids repo (protocol/version repo nil))
+                       "custom_viz_plugins/plugin/icon.bin")))))))))

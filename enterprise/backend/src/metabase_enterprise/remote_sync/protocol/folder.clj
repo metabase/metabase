@@ -1,6 +1,6 @@
 (ns metabase-enterprise.remote-sync.protocol.folder
   "A repository that is the folder on the disk of the server at the file URL in `git-sync-url`, read as it is at each
-  call: the files under the top-level folders of an export, except hidden ones and symbolic links. It has no branches:
+  call: the files under the top-level folders of an export that git would see, except hidden ones. It has no branches:
   the version of any branch is the version of the files of the folder, and nothing is written to it. Like the index of
   git, it keeps the blob id of a file for up to an hour by the file's path and [[stat-attributes]], unless the file
   changed less than [[racy-ms]] ago."
@@ -16,13 +16,21 @@
   (:import
    (java.net URI URISyntaxException)
    (java.nio.charset StandardCharsets)
-   (java.nio.file FileSystems FileVisitOption Files LinkOption Path Paths)
-   (java.nio.file.attribute FileTime)))
+   (java.nio.file FileSystems Files LinkOption OpenOption Path Paths)
+   (java.nio.file.attribute FileTime)
+   (java.util Collection)
+   (org.eclipse.jgit.lib Config FileMode ObjectReader)
+   (org.eclipse.jgit.treewalk FileTreeIterator FileTreeIterator$NoGitlinksStrategy TreeWalk WorkingTreeOptions)
+   (org.eclipse.jgit.treewalk.filter AndTreeFilter NotIgnoredFilter PathFilterGroup TreeFilter)
+   (org.eclipse.jgit.util FS)))
 
 (set! *warn-on-reflection* true)
 
-(def ^:private no-follow
+(def ^:private no-follow-link-option
   ^"[Ljava.nio.file.LinkOption;" (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
+
+(def ^:private no-follow-file-option
+  ^"[Ljava.nio.file.OpenOption;" (into-array OpenOption [LinkOption/NOFOLLOW_LINKS]))
 
 (defn- folder-path
   "The real path of the folder at the `file:///` URL `url`, or nil when `url` is no such URL or the folder doesn't
@@ -36,37 +44,50 @@
       (when (Files/isDirectory path (make-array LinkOption 0))
         (.toRealPath path (make-array LinkOption 0))))))
 
-(defn- hidden-path?
-  "Whether a name in `path`, relative to the folder, starts with a dot."
-  [^Path path]
-  (boolean (some #(str/starts-with? (str %) ".") path)))
-
-(defn- folder-files
-  "Each file under the folder `dir` of the folder `root`, except hidden ones and symbolic links, as `[path file]`,
-  where `path` is relative to `root`."
-  [^Path root ^Path dir]
-  (with-open [paths (Files/walk dir (make-array FileVisitOption 0))]
-    (into []
-          (comp (filter #(Files/isRegularFile % no-follow))
-                (keep (fn [^Path file]
-                        (let [path (.relativize root file)]
-                          (when-not (hidden-path? path)
-                            [(str/join "/" path) file])))))
-          (iterator-seq (.iterator paths)))))
+(def ^:private not-hidden
+  "The tree filter that leaves out each file and folder whose name starts with a dot."
+  (proxy [TreeFilter] []
+    (include [^TreeWalk walk]
+      (not (str/starts-with? (.getNameString walk) ".")))
+    (shouldBeRecursive []
+      false)
+    (clone []
+      this)))
 
 (defn- files
-  "The files under the top-level folders of an export in the folder `root`, by path relative to `root`."
+  "The regular files under the top-level folders of an export in the folder `root`, by path relative to `root`, as git
+  sees them in a working tree: without the files that a `.gitignore` ignores, the folders it ignores, `.git` folders
+  and symbolic links. Unlike git, it also leaves out hidden files, and reads a folder that is a git working tree of its
+  own as a plain folder."
   [^Path root]
-  (into (sorted-map)
-        (comp (map #(.resolve root ^String %))
-              (filter #(Files/isDirectory % no-follow))
-              (mapcat #(folder-files root %)))
-        serialization/legal-top-level-paths))
+  (let [^ObjectReader no-reader nil]
+    (with-open [walk (TreeWalk. no-reader)]
+      (.addTree walk (FileTreeIterator. (.toFile root) FS/DETECTED (.get (Config.) WorkingTreeOptions/KEY)
+                                        FileTreeIterator$NoGitlinksStrategy/INSTANCE))
+      (.setRecursive walk true)
+      (.setFilter walk (AndTreeFilter/create ^"[Lorg.eclipse.jgit.treewalk.filter.TreeFilter;"
+                        (into-array TreeFilter [(PathFilterGroup/createFromStrings
+                                                 ^Collection serialization/legal-top-level-paths)
+                                                not-hidden
+                                                (NotIgnoredFilter. 0)])))
+      (loop [files (sorted-map)]
+        (if (.next walk)
+          (recur (cond-> files
+                   (= FileMode/TYPE_FILE (bit-and (.getRawMode walk 0) FileMode/TYPE_MASK))
+                   (assoc (.getPathString walk) (.resolve root (.getPathString walk)))))
+          files)))))
 
-(defn- read-file
-  "The content of `file`, read as UTF-8."
-  ^String [^Path file]
-  (String. (Files/readAllBytes file) StandardCharsets/UTF_8))
+(defn- read-bytes
+  "The content of `file`, which isn't read through a symbolic link."
+  ^bytes [^Path file]
+  (with-open [in (Files/newInputStream file no-follow-file-option)]
+    (.readAllBytes in)))
+
+(defn- content-id
+  "The blob id of `file` of `size` bytes, read as a stream, and not through a symbolic link."
+  [^Path file size]
+  (with-open [in (Files/newInputStream file no-follow-file-option)]
+    (serialization/blob-id in size)))
 
 (def ^:private ^String stat-attributes
   "The attributes that the blob id of a file is kept by, as the index of git keeps them: its size, its modification and
@@ -83,7 +104,7 @@
 (defn- blob-id-cache
   "A function of a file and its [[stat-attributes]] that returns the file's blob id, kept for up to an hour by the two."
   []
-  (memoize/ttl (fn [^Path file _stat] (serialization/blob-id (read-file file)))
+  (memoize/ttl (fn [^Path file stat] (content-id file (get stat "size")))
                :ttl/threshold (u/hours->ms 1)))
 
 (def ^:private kept-blob-ids
@@ -94,11 +115,11 @@
   "The blob id of `file`: the kept one while its [[stat-attributes]] don't change, unless its modification or change
   time is less than [[racy-ms]] ago."
   [^Path file]
-  (let [stat    (Files/readAttributes file stat-attributes no-follow)
+  (let [stat    (Files/readAttributes file stat-attributes no-follow-link-option)
         changed (max (.toMillis ^FileTime (get stat "lastModifiedTime"))
                      (or (some-> ^FileTime (get stat "ctime") .toMillis) 0))]
     (if (< (u/now-epoch-ms) (+ changed racy-ms))
-      (serialization/blob-id (read-file file))
+      (content-id file (get stat "size"))
       (@kept-blob-ids file stat))))
 
 (defn- current-ids
@@ -166,9 +187,9 @@
               (comp (distinct)
                     (map (fn [id]
                            (let [content (when-let [^String path (get paths id)]
-                                           (read-file (.resolve dir path)))]
+                                           (read-bytes (.resolve dir path)))]
                              (if (and content (= id (serialization/blob-id content)))
-                               [id content]
+                               [id (String. ^bytes content StandardCharsets/UTF_8)]
                                (do (memoize/memo-clear! @kept-blob-ids)
                                    (throw (changed-error))))))))
               ids))))
