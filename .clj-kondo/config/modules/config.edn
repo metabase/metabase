@@ -4547,8 +4547,10 @@
    :api #{metabase-enterprise.http-actions.api metabase-enterprise.http-actions.init metabase-enterprise.http-actions.schema}
    :uses #{actions
            analytics
+           analytics.interface
            api
            api-scope
+           api.eid-translation
            data-apps
            events
            global-system

@@ -96,6 +96,8 @@ export type AnyActionResult =
  * an HTTP action's `upstream-rejected` or `upstream-timeout`, and
  * `error.data.upstreamStatus` is the status the action's upstream answered
  * with, when it answered.
+ * `retryAfter` is how many seconds to wait before calling again, when the
+ * response says, as a `too-many-requests` error does.
  *
  * @category useAction
  */
@@ -108,6 +110,7 @@ export type ActionExecuteError = {
     upstreamStatus?: number;
   };
   isCancelled: boolean;
+  retryAfter?: number;
 };
 
 /**
@@ -452,8 +455,8 @@ export type UseHttpActionResult<TDefinition extends HttpActionTypes> = {
   /**
    * Whether the viewer can run the action in this app: the app lists it, and
    * one of the viewer's groups can read its collection. `false` outside a data
-   * app. It turns `false` for every hook of the action when a call fails with
-   * `errorCode` `"no-access"`.
+   * app. It turns `false` for every hook of the action when a call or a read
+   * fails with `errorCode` `"no-access"`.
    */
   canExecute: boolean;
 };

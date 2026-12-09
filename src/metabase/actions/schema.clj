@@ -161,6 +161,7 @@
    :visualization_settings ::lib.schema.visualization/visualization-settings
    :created_at             (ms/InstanceOfClass java.time.temporal.Temporal)
    :updated_at             (ms/InstanceOfClass java.time.temporal.Temporal)
+   :cache_invalidated_at   (ms/InstanceOfClass java.time.temporal.Temporal)
    :public_uuid            ms/UUIDString
    :public_uuid_prefix     :string
    :made_public_by_id      ::lib.schema.id/user
@@ -194,7 +195,8 @@
    {:required         [:id]
     :optional         [:model_id :collection_id :description :parameters :parameter_mappings :visualization_settings
                        :public_uuid :public_uuid_prefix :made_public_by_id :creator_id :entity_id :database_id
-                       :legacy_query :table_id :creator :collection :model :http_action :status]
+                       :legacy_query :table_id :creator :collection :model :http_action :status
+                       :cache_invalidated_at]
     :optional-not-nil [:name :type :archived :archived_directly :created_at :updated_at :dataset_query :kind
                        :can_write]}))
 

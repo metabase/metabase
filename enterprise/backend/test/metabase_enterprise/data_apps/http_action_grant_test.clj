@@ -472,3 +472,29 @@
           (is (= [] (runnable (bundle-response :rasta 200 app))))
           (perms/grant-collection-read-permissions! group-id folder-id)
           (is (= [entity-id] (runnable (bundle-response :rasta 200 app)))))))))
+
+(deftest read-through-grant-test
+  (http-actions.tu/do-with-http-action!
+   {:name        (str "a" (mt/random-name))
+    :type        "http_action"
+    :http_action {:service    http-actions.tu/crm-service-eid
+                  :parameters [{:slug "deal_id" :type "integer" :required true}]
+                  :request    {:method "GET" :path "/api/v2/deals/{{params.deal_id}}"}
+                  :response   {:result {:name "string"}}}}
+   (constantly (http-actions.tu/json-response 200 {:name "Acme"}))
+   {:service-cache {:ttl_seconds 60}}
+   (fn [action requests]
+     (data-apps.tu/do-with-app-listing!
+      [action]
+      (fn [crm]
+        (data-apps.tu/do-with-app-listing!
+         []
+         (fn [sales]
+           (let [read! (fn [status app]
+                         (mt/user-http-request :rasta :post status (format "action/%d/execute" (:id action))
+                                               (as-app (:slug app)) {:parameters {"deal_id" 5} :read true}))]
+             (testing "a read hook's call runs an action the app lists, as a call does"
+               (is (= {:name "Acme"} (read! 200 crm))))
+             (testing "and is refused for an action the app doesn't list"
+               (is (=? {:error-code "not-allowed"} (read! 403 sales))))
+             (is (= 1 (count @requests)))))))))))

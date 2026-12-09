@@ -121,13 +121,14 @@ describe("toActionExecuteError", () => {
       });
     });
 
-    it("passes errorCode and upstreamStatus", () => {
+    it("passes errorCode, upstreamStatus and retryAfter", () => {
       const result = toActionExecuteError({
         status: 400,
         data: {
           message: "Discount too large",
           "error-code": "upstream-rejected",
           "upstream-status": 422,
+          "retry-after": 540,
         },
         isCancelled: false,
       });
@@ -140,18 +141,25 @@ describe("toActionExecuteError", () => {
           upstreamStatus: 422,
         },
         isCancelled: false,
+        retryAfter: 540,
       });
     });
 
-    it("omits errorCode and upstreamStatus when the body has none, or they are mistyped", () => {
+    it("omits errorCode, upstreamStatus and retryAfter when the body has none, or they are mistyped", () => {
       const result = toActionExecuteError({
         status: 400,
-        data: { message: "x", "error-code": 7, "upstream-status": "422" },
+        data: {
+          message: "x",
+          "error-code": 7,
+          "upstream-status": "422",
+          "retry-after": "540",
+        },
         isCancelled: false,
       });
 
       expect(result.data).not.toHaveProperty("errorCode");
       expect(result.data).not.toHaveProperty("upstreamStatus");
+      expect(result).not.toHaveProperty("retryAfter");
     });
 
     it("omits `errors` when the body has none", () => {

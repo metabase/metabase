@@ -140,12 +140,13 @@ const storesToldOfNoPreviewRun = new WeakSet<SdkStore>();
  */
 export function getHttpActionPreview(
   reduxStore: SdkStore,
+  entityId: string,
 ): HttpActionPreview | undefined {
   if (!isDataAppDev()) {
     return undefined;
   }
   if (getUserIsAdmin(reduxStore.getState())) {
-    return { type: "run" };
+    return { type: "run", loadAction: () => fetchDevHttpAction(entityId) };
   }
   if (!storesToldOfNoPreviewRun.has(reduxStore)) {
     storesToldOfNoPreviewRun.add(reduxStore);
@@ -171,12 +172,12 @@ async function executeHttpAction(
     await currentUser;
     currentUser.unsubscribe();
   }
-  const preview = getHttpActionPreview(reduxStore);
+  const preview = getHttpActionPreview(reduxStore, definition.entityId);
   if (preview?.type === "skip") {
     return {};
   }
   if (preview?.type === "run") {
-    const action = await fetchDevHttpAction(definition.entityId);
+    const action = await preview.loadAction();
 
     return reduxStore
       .dispatch(
