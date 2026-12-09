@@ -242,7 +242,7 @@
         field    (metrics.db/field field-id)]
     (parameters/field->values field)))
 
-(mu/defn dimension-search-values :- [:sequential [:vector :string]]
+(mu/defn dimension-search-values :- ms/FieldValuesList
   "Search for values of a dimension that contain the query string."
   [dimensions         :- [:maybe [:sequential ::lm.schema/dimension]]
    dimension-mappings :- [:maybe [:sequential ::lm.schema/dimension-mapping]]

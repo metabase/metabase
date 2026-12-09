@@ -77,21 +77,26 @@
          (log/errorf "Error searching field values: %s" (ex-message e)))
        []))))
 
+(defn- capped-values
+  "Calls `fetch` with a limit one past `default-max-field-search-limit`. Returns `{:values :has_more_values}`: at most
+  `default-max-field-search-limit` of the values, and whether `fetch` returned more."
+  [fetch]
+  (let [values (fetch (inc default-max-field-search-limit))]
+    {:values          (vec (take default-max-field-search-limit values))
+     :has_more_values (> (count values) default-max-field-search-limit)}))
+
 (mu/defn field->values :- ms/FieldValuesResult
-  "Fetch FieldValues, if they exist, for a `field` and return them in an appropriate format for public/embedded
-  use-cases."
+  "The values of `field` for a filter picker. For a `list` Field remapped to another column: up to
+  `default-max-field-search-limit` `[value label]` pairs, queried from the warehouse, with `:has_more_values` when the
+  target has more. Otherwise: its FieldValues, created if needed."
   [{has-field-values-type :has_field_values, field-id :id, :as field} :- ::warehouse-schema.schema/field]
   ;; TODO: explain why using remapped fields is restricted to `has_field_values=list`
   (if-let [remapped-field-id (when (= has-field-values-type :list)
                                (chain-filter/remapped-field-id field-id))]
-    ;; one row past the limit tells whether the target has more values than are returned
-    (let [values (search-values (api/check-404 field)
-                                (api/check-404 (parameters.db/field remapped-field-id))
-                                nil
-                                (inc default-max-field-search-limit))]
-      {:values          (vec (take default-max-field-search-limit values))
-       :field_id        field-id
-       :has_more_values (> (count values) default-max-field-search-limit)})
+    (let [field        (api/check-404 field)
+          search-field (api/check-404 (parameters.db/field remapped-field-id))]
+      (assoc (capped-values #(search-values field search-field nil %))
+             :field_id field-id))
     (params.field-values/get-or-create-field-values-for-current-user! (api/check-404 field))))
 
 (defn- resolve-search-fields
@@ -111,24 +116,23 @@
 (mu/defn search-values-from-field-id :- ms/FieldValuesResult
   "Search for values of a field given by `field-id` that contain `query`.
 
-  `:has_more_values` is `true` whenever a `query-string` narrowed the search or the values fill the underlying
-  `default-max-field-search-limit` cap. Callers that must not claim more values for a search that returned everything,
-  or that need fetch errors rather than `[]`, should use [[search-values-from-field-id-strict]]."
+  `:has_more_values` is `true` whenever a `query-string` narrowed the search or more values match than the
+  `default-max-field-search-limit` values returned. Callers that must not claim more values for a search that returned
+  everything, or that need fetch errors rather than `[]`, should use [[search-values-from-field-id-strict]]."
   [field-id     :- ::lib.schema.id/field
    query-string :- [:maybe :string]]
-  (let [[field search-field] (resolve-search-fields field-id)
-        values               (search-values field search-field query-string)]
+  (let [[field search-field]             (resolve-search-fields field-id)
+        {:keys [values has_more_values]} (capped-values #(search-values field search-field query-string %))]
     {:values          values
-     :has_more_values (or (not (str/blank? query-string))
-                          (>= (count values) default-max-field-search-limit))
+     :has_more_values (or (not (str/blank? query-string)) has_more_values)
      :field_id        field-id}))
 
 (mu/defn search-values-from-field-id-strict :- ms/FieldValuesResult
   "Like [[search-values-from-field-id]], but different in two ways, for callers (the MCP `get_parameter_values` tool)
   that must not mislead an agent:
 
-    1. `:has_more_values` is `true` exactly when the underlying query filled the `default-max-field-search-limit`
-       cap. Unlike [[search-values-from-field-id]] it does NOT report `true` merely because a
+    1. `:has_more_values` is `true` exactly when more values match than the `default-max-field-search-limit`
+       values returned. Unlike [[search-values-from-field-id]] it does NOT report `true` merely because a
        `query-string` narrowed the search — this fn runs the query itself and can count the rows, and claiming
        more exist when the search returned everything tells an agent to keep narrowing a list it already has
        in full.
@@ -141,13 +145,10 @@
   `custom-values`."
   [field-id     :- ::lib.schema.id/field
    query-string :- [:maybe :string]]
-  (let [[field search-field] (resolve-search-fields field-id)
-        limit                default-max-field-search-limit
-        rows                 (search-values-query/search-values-query
-                              (follow-fks field) (follow-fks search-field) (not-empty query-string) limit)]
-    {:values          rows
-     :has_more_values (>= (count rows) limit)
-     :field_id        field-id}))
+  (let [[field search-field] (resolve-search-fields field-id)]
+    (assoc (capped-values #(search-values-query/search-values-query
+                            (follow-fks field) (follow-fks search-field) (not-empty query-string) %))
+           :field_id field-id)))
 
 (defn parse-query-param-value-for-field
   "Parse a `value` passed as a URL query param in a way appropriate for the `field` it belongs to. E.g. for text Fields

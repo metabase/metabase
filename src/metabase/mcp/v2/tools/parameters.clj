@@ -283,8 +283,8 @@
         ;; `search-values-from-field-id`, which misleads an agent two ways — it reports
         ;; `has_more_values true` for any narrowed search, even one that returned every match, and it
         ;; swallows a fetch error into `[]` (a warehouse/sandbox failure read as "no values"). The strict
-        ;; variant reports `has_more_values true` only when the fetch fills its 1000-row cap and lets the
-        ;; error surface as an isError, matching the dashboard path. Static-list and card sources already
+        ;; variant reports `has_more_values true` only when more values match than its 1000-row cap returns,
+        ;; and lets the error surface as an isError, matching the dashboard path. Static-list and card sources already
         ;; report `has_more_values` truthfully, so they keep the normal path.
         (nil? (:values_source_type param))
         (let [field-id (params/param-target->field-id (:target param) card)]

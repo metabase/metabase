@@ -438,6 +438,19 @@
               ;; Should return matching venue names
               (is (sequential? response)))))))))
 
+(deftest dimension-search-remapped-dimension-test
+  (testing "GET /api/measure/:id/dimension/:dimension-key/search returns [id name] pairs for a dimension remapped to another table's column (#89575)"
+    (mt/with-column-remappings [venues.category_id categories.name]
+      (mt/with-temp [:model/Measure {:keys [id]} {:creator_id (mt/user->id :crowberto)
+                                                  :definition (mbql5-measure-definition (mt/id :venues) (mt/id :venues :price))}]
+        (mt/with-full-data-perms-for-all-users!
+          (let [category-dim (find-dimension-by-name (hydrate-measure id) "CATEGORY_ID")]
+            (is (some? category-dim) "CATEGORY_ID dimension should exist")
+            (is (= [[2 "American"] [47 "Latin American"]]
+                   (mt/user-http-request :rasta :get 200
+                                         (format "measure/%d/dimension/%s/search" id (:id category-dim))
+                                         :query "Americ")))))))))
+
 (deftest dimension-remapping-test
   (testing "GET /api/measure/:id/dimension/:dimension-key/remapping"
     (mt/with-temp [:model/Measure {:keys [id]} {:creator_id (mt/user->id :crowberto)

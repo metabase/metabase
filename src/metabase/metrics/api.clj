@@ -317,7 +317,7 @@
      dimension-key)))
 
 (api.macros/defendpoint :get "/:id/dimension/:dimension-key/search"
-  :- [:sequential [:vector :string]]
+  :- ms/FieldValuesList
   "Search for values of a dimension that contain the query string.
 
    Returns field values matching the search query in the same format as the field values API."

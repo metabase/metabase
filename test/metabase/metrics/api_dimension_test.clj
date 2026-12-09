@@ -103,6 +103,22 @@
                                              :query "Red Med")]
           (is (= [["Red Medicine"]] response)))))))
 
+(deftest dimension-search-remapped-dimension-test
+  (testing "GET /api/metric/:id/dimension/:key/search returns [id name] pairs for a dimension remapped to another table's column (#89575)"
+    (mt/with-column-remappings [venues.category_id categories.name]
+      (mt/with-temp [:model/Card metric {:name          "Test Metric"
+                                         :type          :metric
+                                         :database_id   (mt/id)
+                                         :table_id      (mt/id :venues)
+                                         :dataset_query (metric-query)}]
+        (metrics/sync-dimensions! :metadata/metric [(:id metric)])
+        (let [dim-id (get-dimension-id (t2/select-one :model/Card :id (:id metric)) "CATEGORY_ID")]
+          (is (some? dim-id) "CATEGORY_ID dimension should exist")
+          (is (= [[2 "American"] [47 "Latin American"]]
+                 (mt/user-http-request :rasta :get 200
+                                       (str "metric/" (:id metric) "/dimension/" dim-id "/search")
+                                       :query "Americ"))))))))
+
 (deftest dimension-search-missing-metric-test
   (testing "GET /api/metric/:id/dimension/:key/search returns 404 for non-existent metric"
     (is (= "Not found."

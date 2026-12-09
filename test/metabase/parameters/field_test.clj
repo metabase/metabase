@@ -119,3 +119,22 @@
         (let [{:keys [values has_more_values]} (parameters.field/search-values-from-field-id (mt/id :categories :name) nil)]
           (is (< (count values) 1000))
           (is (false? has_more_values)))))))
+
+(deftest search-values-from-field-id-has-more-values-at-limit-test
+  (mt/test-driver :h2
+    (mt/with-test-user :rasta
+      (let [categories-name (mt/id :categories :name)
+            more?           (fn [search]
+                              (:has_more_values (search categories-name nil)))]
+        (testing "premise: CATEGORIES.NAME has 75 values"
+          (is (= 75 (count (:values (parameters.field/search-values-from-field-id categories-name nil))))))
+        (testing "a field with exactly as many values as the limit has no more values (#89575)"
+          (with-redefs [parameters.field/default-max-field-search-limit 75]
+            (is (false? (more? parameters.field/search-values-from-field-id)))
+            (is (false? (more? parameters.field/search-values-from-field-id-strict)))))
+        (testing "a field with one value more than the limit returns the limit and reports more values"
+          (with-redefs [parameters.field/default-max-field-search-limit 74]
+            (is (=? {:values #(= 74 (count %)), :has_more_values true}
+                    (parameters.field/search-values-from-field-id categories-name nil)))
+            (is (=? {:values #(= 74 (count %)), :has_more_values true}
+                    (parameters.field/search-values-from-field-id-strict categories-name nil)))))))))
