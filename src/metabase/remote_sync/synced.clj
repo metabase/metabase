@@ -17,7 +17,7 @@
 (defn exported-models
   "The synced models whose rows export to files of their own, not nested in the entities of another synced model."
   []
-  (let [children (into #{} (mapcat #(vals (serialization/children %))) (synced-models))]
+  (let [children (into #{} (mapcat #(map :model (vals (serialization/children %)))) (synced-models))]
     (filterv #(not (children %)) (synced-models))))
 
 (defn synced-name
