@@ -5,7 +5,6 @@ import {
 import { waitFor } from "__support__/ui";
 import { isWebkit } from "metabase/utils/browser";
 import { registerVisualizations } from "metabase/visualizations/register";
-import type { VisualizationDisplay } from "metabase-types/api";
 
 import {
   createMetricColumn,
@@ -46,9 +45,9 @@ function multiSeriesLine() {
   });
 }
 
-function singleSeries(display: VisualizationDisplay) {
+function waterfallSeries() {
   return createSeries({
-    display,
+    display: "waterfall",
     cols: [YEAR, VAL],
     rows: [
       ["2023", 11],
@@ -58,67 +57,71 @@ function singleSeries(display: VisualizationDisplay) {
   });
 }
 
-function hasZrenderClipPath(element: Element) {
-  return element.getAttribute("clip-path")?.startsWith("url(#zr") ?? false;
+/** The ids of the clip paths that elements of the chart reference */
+function getClipPathReferences(chartRoot: HTMLElement) {
+  return Array.from(chartRoot.querySelectorAll("svg [clip-path]"))
+    .map((element) => element.getAttribute("clip-path") ?? "")
+    .filter((reference) => reference.startsWith("url(#"))
+    .map((reference) => reference.slice("url(#".length, -1));
 }
 
-/** The groups that ECharts clips with one of its own clip paths */
-function getClippedGroups(chartRoot: HTMLElement) {
-  return Array.from(chartRoot.querySelectorAll("svg g")).filter(
-    hasZrenderClipPath,
+function getClipPath(chartRoot: HTMLElement, id: string) {
+  return Array.from(chartRoot.querySelectorAll("svg clipPath")).find(
+    (clipPath) => clipPath.id === id,
   );
 }
 
-/** The paths of the series lines, which ECharts draws with a width of 2 */
-function getSeriesLines(chartRoot: HTMLElement) {
-  return Array.from(
-    chartRoot.querySelectorAll("svg path[fill='none'][stroke-width='2']"),
-  );
+/**
+ * Each series references a copy of a zrender clip path, with the same shape as
+ * the clip path it copies.
+ */
+function expectSeriesClippedByCopies(chartRoot: HTMLElement) {
+  const references = getClipPathReferences(chartRoot);
+  expect(references).toHaveLength(3);
+  references.forEach((id) => {
+    expect(id).toMatch(/^mb-zr/);
+    const copy = getClipPath(chartRoot, id);
+    const source = getClipPath(chartRoot, id.slice("mb-".length));
+    expect(copy?.innerHTML).toBeTruthy();
+    expect(copy?.innerHTML).toBe(source?.innerHTML);
+  });
 }
 
-function expectLinesClippedThemselves(chartRoot: HTMLElement) {
-  expect(getClippedGroups(chartRoot)).toHaveLength(0);
-  const lines = getSeriesLines(chartRoot);
-  expect(lines).toHaveLength(3);
-  lines.forEach((line) => expect(hasZrenderClipPath(line)).toBe(true));
-}
-
-describe("CartesianChart clip paths in WebKit (metabase#51383, metabase#84165)", () => {
+describe("CartesianChart clip paths (metabase#51383, metabase#84165)", () => {
   afterEach(() => {
     jest.mocked(isWebkit).mockReset();
   });
 
-  it("clips the lines of a multi-series line chart, not their groups, in WebKit, before and after a hover", async () => {
+  it("clips the series of a multi-series line chart with copies of zrender's clip paths in WebKit, before and after a hover", async () => {
     jest.mocked(isWebkit).mockReturnValue(true);
     const chartRoot = await setupChart({ rawSeries: [multiSeriesLine()] });
     await waitForChartIdle(chartRoot);
 
-    await waitFor(() => expectLinesClippedThemselves(chartRoot));
+    await waitFor(() => expectSeriesClippedByCopies(chartRoot));
 
     await hoverChartElement(chartRoot, { seriesIndex: 1, dataIndex: 1 });
     await waitForChartIdle(chartRoot);
 
-    await waitFor(() => expectLinesClippedThemselves(chartRoot));
+    await waitFor(() => expectSeriesClippedByCopies(chartRoot));
   });
 
-  it("clips the series groups in other browsers", async () => {
+  it("clips the series with zrender's own clip paths in other browsers", async () => {
     jest.mocked(isWebkit).mockReturnValue(false);
     const chartRoot = await setupChart({ rawSeries: [multiSeriesLine()] });
     await waitForChartIdle(chartRoot);
 
-    expect(getClippedGroups(chartRoot)).toHaveLength(3);
-    getSeriesLines(chartRoot).forEach((line) =>
-      expect(hasZrenderClipPath(line)).toBe(false),
-    );
+    const references = getClipPathReferences(chartRoot);
+    expect(references).toHaveLength(3);
+    references.forEach((id) => expect(id).toMatch(/^zr/));
   });
 
-  it("keeps the groups of a waterfall chart clipped in WebKit (metabase#82032)", async () => {
+  it("keeps zrender's own clip paths on a waterfall chart in WebKit (metabase#82032)", async () => {
     jest.mocked(isWebkit).mockReturnValue(true);
-    const chartRoot = await setupChart({
-      rawSeries: [singleSeries("waterfall")],
-    });
+    const chartRoot = await setupChart({ rawSeries: [waterfallSeries()] });
     await waitForChartIdle(chartRoot);
 
-    expect(getClippedGroups(chartRoot).length).toBeGreaterThan(0);
+    const references = getClipPathReferences(chartRoot);
+    expect(references.length).toBeGreaterThan(0);
+    references.forEach((id) => expect(id).toMatch(/^zr/));
   });
 });
