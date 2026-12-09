@@ -110,9 +110,12 @@
 
 (mu/defn databases-named
   "The Databases named `db-name`, as the app DB's collation compares names, that are not routing destinations, oldest
-  first, with their `:id` and `:name`."
+  first, with the columns a name lookup and its permission check read."
   [db-name :- :string]
-  (t2/select [:model/Database :id :name] :name db-name :router_database_id nil {:order-by [[:id :asc]]}))
+  (t2/select [:model/Database :id :name :router_database_id]
+             :name db-name
+             :router_database_id nil
+             {:order-by [[:id :asc]]}))
 
 (mu/defn tables-named
   "The Tables named `table-name` of the Databases with `database-ids` whose schema is one of `schemas`, nil for no

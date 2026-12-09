@@ -3,6 +3,7 @@
   (:require
    [clojure.test :refer :all]
    [metabase.analytics.snowplow-test :as snowplow-test]
+   [metabase.audit-app.core :as audit]
    [metabase.config.core :as config]
    [metabase.driver :as driver]
    [metabase.driver.mysql :as mysql]
@@ -1241,6 +1242,24 @@
             ["address " "city"]
             ["address" "city "])
           (is (= #{nil} (t2/select-fn-set :description :model/Field :id [:in [root-id city-id]]))))))))
+
+(deftest field-by-name-unreadable-database-test
+  (testing "a Field of a Database the user cannot read is not found by name, as that Database is not"
+    (mt/with-temp [:model/Database {db-id :id}    {:name "by-name hidden field database" :engine :h2 :details {}}
+                   :model/Table    {table-id :id} {:db_id db-id :schema "S" :name "T"}
+                   :model/Field    {field-id :id} {:table_id table-id :name "F"}]
+      (let [params [:db "by-name hidden field database" :schema "S" :table "T" :field "F"]]
+        (with-redefs [audit/audit-db-id db-id]
+          (testing "the audit Database while the audit app is on"
+            (mt/with-premium-features #{:audit-app}
+              (is (=? {:id field-id}
+                      (apply mt/user-http-request :crowberto :get 200 "field/by-name" params)))))
+          (testing "the audit Database while the audit app is off"
+            (mt/with-premium-features #{}
+              (is (= "Not found."
+                     (apply mt/user-http-request :crowberto :get 404 "field/by-name" params)
+                     (apply mt/user-http-request :crowberto :put 404 "field/by-name" {:description "No"} params)))
+              (is (nil? (t2/select-one-fn :description :model/Field :id field-id))))))))))
 
 (deftest field-by-name-depth-test
   (testing "a Field path of more names than the deepest path has is a bad request"

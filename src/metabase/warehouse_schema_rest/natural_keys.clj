@@ -3,12 +3,14 @@
   `[db-name schema table-name]` and a Field by `[db-name schema table-name & field-names]`, root Field first.
 
   A name resolves among the rows the current user can read, so a row they cannot read is not found, as a row that does
-  not exist is. Routing destinations and defective duplicates have no name. When several rows have the name, as when
+  not exist is. Neither is a row of a Database they cannot read. Routing destinations and defective duplicates have no
+  name. When several rows have the name, as when
   several Databases share one, a read names the row of the oldest Database, then the oldest row; a write refuses the
   name."
   (:require
    [malli.util :as mut]
    [metabase.api.common :as api]
+   [metabase.models.interface :as mi]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli.schema :as ms]
    [metabase.warehouse-schema-rest.db :as warehouse-schema-rest.db]))
@@ -63,9 +65,14 @@
   (filterv #(= row-name (:name %)) rows))
 
 (defn- tables
-  "The Tables that `db`, `schema` and `table` name, those of the oldest Database first."
+  "The Tables that `db`, `schema` and `table` name in the Databases the current user can read, those of the oldest
+  Database first."
   [db schema table]
-  (when-let [database-ids (not-empty (mapv :id (named db (warehouse-schema-rest.db/databases-named db))))]
+  (when-let [database-ids (->> (warehouse-schema-rest.db/databases-named db)
+                               (named db)
+                               mi/readable
+                               (mapv :id)
+                               not-empty)]
     (let [schemas (if (no-schema? schema) #{nil ""} #{schema})]
       (->> (warehouse-schema-rest.db/tables-named database-ids (vec schemas) table)
            (filter #(and (= table (:name %)) (contains? schemas (:schema %))))
