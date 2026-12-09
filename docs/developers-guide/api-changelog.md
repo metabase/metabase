@@ -200,11 +200,11 @@ summary: Breaking changes to the Metabase API, listed by release.
   - A dashcard can't hold an HTTP action: `PUT /api/dashboard/:id` answers a dashcard with the `action_id` of one with
     `400`, and a serialization import refuses it.
   - The new `/api/ee/http-service` endpoints read, for superusers only, the services that HTTP actions call: `GET`
-    lists them and `GET /:id` reads one. Nobody writes a service through the API: a remote-sync import writes them. A
-    service has `name`, `description`, `request` (`url`, and maybe `headers`, `timeout_ms` and `sign_identity`),
-    `response`, and the details of its secrets and variables as `secrets` and `variables`. Responses add `action_count`,
-    `status` (`ok`, or `needs-setup` while a secret or variable that the service or its actions use has no value and
-    no default) and `can_write`, which is always `false`.
+    lists them and `GET /:id` reads one. Nobody writes a service through the API: a remote-sync import writes the
+    custom ones, and Metabase ships the built-in ones. A service has `name`, `description`, `request` (`url`, and maybe
+    `headers`, `timeout_ms` and `sign_identity`), `response`, and the details of its secrets and variables as `secrets`
+    and `variables`. Responses add `action_count`, `status` (`ok`, or `needs-setup` while a secret or variable that the
+    service or its actions use has no value and no default) and `can_write`, which is always `false`.
   - The new `/api/ee/http-service/:id/secret` and `/api/ee/http-service/:id/variable` endpoints manage, for
     superusers only, the secrets and variables of a service: `GET` lists them, `GET /:secret-id` (`/:variable-id`)
     reads one, `POST` creates one, `PUT` changes one and `DELETE` deletes one. Each has the `service_entity_id` of

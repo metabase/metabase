@@ -1,6 +1,7 @@
 (ns metabase-enterprise.http-request.api
-  "`/api/ee/http-service/` endpoints: the services that HTTP actions call, which only an import writes, and the secrets
-  and variables of each, which their requests refer to by name. Superusers only, and outside the data-app scope."
+  "`/api/ee/http-service/` endpoints: the services that HTTP actions call, which only an import or the sync of the
+  built-in services writes, and the secrets and variables of each, which their requests refer to by name. Superusers
+  only, and outside the data-app scope."
   (:require
    [clojure.string :as str]
    [metabase-enterprise.http-request.core :as http-request]
