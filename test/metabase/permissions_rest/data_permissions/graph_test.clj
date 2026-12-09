@@ -603,6 +603,36 @@
                   (when sandbox?
                     (is (= 1 (t2/count :model/Sandbox :group_id group-id)))))))))))))
 
+(deftest put-graph-writes-table-edit-beside-inactive-table-row-test
+  (testing "With a DB-level row and table-level rows of one perm type, and a row of an inactive table, a PUT that
+            blocks one table is written (#68792)"
+    (mt/with-premium-features #{:advanced-permissions :sandboxes}
+      (doseq [inactive-row? [false true]]
+        (testing (if inactive-row? "with the inactive table's row" "control: without the inactive table's row")
+          (mt/with-temp [:model/PermissionsGroup {group-id :id} {}
+                         :model/Database         {db-id :id}    {}
+                         :model/Table            {t0 :id}       {:db_id db-id :schema "public"}
+                         :model/Table            {t1 :id}       {:db_id db-id :schema "public"}
+                         :model/Table            {t2 :id}       {:db_id db-id :schema "public"}
+                         :model/Table            {inactive :id} {:db_id db-id :schema "public" :active false}]
+            (let [enforced #(perms/table-permissions-for-groups #{group-id} :perms/view-data
+                                                                {t0 db-id t1 db-id t2 db-id})]
+              (t2/delete! :model/DataPermissions :group_id group-id :db_id db-id)
+              (doseq [[schema table-id value] (cond-> [[nil nil :unrestricted] ["public" t0 :blocked]]
+                                                inactive-row? (conj ["public" inactive :blocked]))]
+                (t2/insert! :model/DataPermissions {:group_id group-id :db_id db-id :perm_type :perms/view-data
+                                                    :perm_value value :schema_name schema :table_id table-id}))
+              (testing "premise: checks give t0 :unrestricted, and the graph shows the database unrestricted"
+                (is (= {t0 :unrestricted t1 :unrestricted t2 :unrestricted} (enforced)))
+                (is (= {:view-data :unrestricted}
+                       (get-in (data-perms.graph/api-graph :group-id group-id :db-id db-id)
+                               [:groups group-id db-id]))))
+              ;; what the admin UI sends to block t0 when the database is shown unrestricted
+              (data-perms.graph/update-data-perms-graph!
+               {:revision (perms/latest-permissions-revision-id)
+                :groups   {group-id {db-id {:view-data {"public" {t0 :blocked t1 :unrestricted t2 :unrestricted}}}}}})
+              (is (= {t0 :blocked t1 :unrestricted t2 :unrestricted} (enforced))))))))))
+
 (deftest graph-set-blocked-permissions-for-table-test
   (let [view-data (fn view-data [group]
                     (get-in (data-perms.graph/api-graph)
@@ -731,8 +761,10 @@
             whichever comes first, and a table with no row of its own gets the DB-level value (#68792)"
     (let [reduce-into-graph @#'data-perms.graph/reduce-into-graph
           ;; database 10 has tables 100, 101 and 102 in "public" and table 103 with no schema
-          database-tables   {10 [{:id 100 :schema "public"} {:id 101 :schema "public"}
-                                 {:id 102 :schema "public"} {:id 103 :schema nil}]}
+          db-id->tables     {10 [{:id 100 :schema "public"} {:id 101 :schema "public"}
+                                 {:id 102 :schema "public"} {:id 103 :schema nil}]
+                             20 [{:id 200 :schema "public"}]}
+          database-tables   #(select-keys db-id->tables %)
           row               (fn [perm-type schema table-id value]
                               {:group-id 1 :db-id 10 :type perm-type
                                :schema schema :table-id table-id :value value})
@@ -766,7 +798,26 @@
                                                       ""       {103 :ten-thousand-rows}}}}}
                    (both-orders (row :perms/download-results nil nil :ten-thousand-rows)
                                 [(row :perms/download-results "public" 100 :one-million-rows)
-                                 (row :perms/download-results "public" 101 :no)])))))))
+                                 (row :perms/download-results "public" 101 :no)]))))
+      (testing "the tables of every database that needs them are read in one call"
+        (let [calls (atom [])]
+          (is (= {1 {10 {:perms/view-data {"public" {100 :unrestricted 101 :blocked 102 :blocked}
+                                           ""       {103 :blocked}}}
+                     20 {:perms/view-data :blocked}}
+                  2 {10 {:perms/view-data :unrestricted}
+                     20 {:perms/view-data {"public" {200 :unrestricted}}}}}
+                 (reduce-into-graph [(row :perms/view-data nil nil :blocked)
+                                     (row :perms/view-data "public" 100 :unrestricted)
+                                     {:group-id 1 :db-id 20 :type :perms/view-data :value :blocked}
+                                     {:group-id 2 :db-id 10 :type :perms/view-data :value :unrestricted}
+                                     {:group-id 2 :db-id 20 :type :perms/view-data :value :blocked}
+                                     {:group-id 2 :db-id 20 :type :perms/view-data :schema "public" :table-id 200
+                                      :value :unrestricted}]
+                                    identity
+                                    (fn [db-ids]
+                                      (swap! calls conj db-ids)
+                                      (database-tables db-ids)))))
+          (is (= [#{10 20}] @calls)))))))
 
 (deftest transforms-require-query-builder-and-native-test
   (testing "Granting transforms permission requires \"Query builder and native\" (create-queries = :query-builder-and-native)"
