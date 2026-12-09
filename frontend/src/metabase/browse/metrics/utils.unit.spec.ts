@@ -16,31 +16,23 @@ import {
 describe("sortMetrics", () => {
   let id = 0;
   const metricMap: Record<string, MetricResult> = {
-    "model named A, with collection path X / Y / Z": createMockMetricResult({
+    "model named A, in collection Z": createMockMetricResult({
       id: id++,
       name: "A",
       collection: createMockCollection({
         name: "Z",
-        effective_ancestors: [
-          createMockCollection({ name: "X" }),
-          createMockCollection({ name: "Y" }),
-        ],
       }),
     }),
-    "model named C, with collection path Y": createMockMetricResult({
+    "model named C, in collection Y": createMockMetricResult({
       id: id++,
       name: "C",
       collection: createMockCollection({ name: "Y" }),
     }),
-    "model named B, with collection path D / E / F": createMockMetricResult({
+    "model named B, in collection F": createMockMetricResult({
       id: id++,
       name: "B",
       collection: createMockCollection({
         name: "F",
-        effective_ancestors: [
-          createMockCollection({ name: "D" }),
-          createMockCollection({ name: "E" }),
-        ],
       }),
     }),
   };
@@ -64,71 +56,64 @@ describe("sortMetrics", () => {
     expect(sorted?.map((model) => model.name)).toEqual(["C", "B", "A"]);
   });
 
-  it("can sort by collection path in ascending order", () => {
+  it("can sort by collection name in ascending order", () => {
     const sortingOptions = {
       sort_column: "collection",
       sort_direction: "asc",
     } as const;
     const sorted = sortMetrics(mockSearchResults, sortingOptions);
-    expect(sorted?.map((model) => model.name)).toEqual(["B", "A", "C"]);
+    expect(sorted?.map((model) => model.name)).toEqual(["B", "C", "A"]);
   });
 
-  it("can sort by collection path in descending order", () => {
+  it("can sort by collection name in descending order", () => {
     const sortingOptions = {
       sort_column: "collection",
       sort_direction: "desc",
     } as const;
     const sorted = sortMetrics(mockSearchResults, sortingOptions);
-    expect(sorted?.map((model) => model.name)).toEqual(["C", "A", "B"]);
+    expect(sorted?.map((model) => model.name)).toEqual(["A", "C", "B"]);
   });
 
   describe("secondary sort", () => {
-    metricMap["model named C, with collection path Z"] = createMockMetricResult(
-      {
-        name: "C",
-        collection: createMockCollection({ name: "Z" }),
-      },
-    );
-    metricMap["model named Bz, with collection path D / E / F"] =
-      createMockMetricResult({
-        name: "Bz",
-        collection: createMockCollection({
-          name: "F",
-          effective_ancestors: [
-            createMockCollection({ name: "D" }),
-            createMockCollection({ name: "E" }),
-          ],
-        }),
-      });
+    metricMap["model named C, in collection Z"] = createMockMetricResult({
+      name: "C",
+      collection: createMockCollection({ name: "Z" }),
+    });
+    metricMap["model named Bz, in collection F"] = createMockMetricResult({
+      name: "Bz",
+      collection: createMockCollection({
+        name: "F",
+      }),
+    });
     const mockSearchResults = Object.values(metricMap);
 
-    it("can sort by collection path, ascending, and then does a secondary sort by name", () => {
+    it("can sort by collection name, ascending, and then does a secondary sort by name", () => {
       const sortingOptions = {
         sort_column: "collection",
         sort_direction: "asc",
       } as const;
       const sorted = sortMetrics(mockSearchResults, sortingOptions);
       expect(sorted).toEqual([
-        metricMap["model named B, with collection path D / E / F"],
-        metricMap["model named Bz, with collection path D / E / F"],
-        metricMap["model named A, with collection path X / Y / Z"],
-        metricMap["model named C, with collection path Y"],
-        metricMap["model named C, with collection path Z"],
+        metricMap["model named B, in collection F"],
+        metricMap["model named Bz, in collection F"],
+        metricMap["model named C, in collection Y"],
+        metricMap["model named A, in collection Z"],
+        metricMap["model named C, in collection Z"],
       ]);
     });
 
-    it("can sort by collection path, descending, and then does a secondary sort by name", () => {
+    it("can sort by collection name, descending, and then does a secondary sort by name", () => {
       const sortingOptions = {
         sort_column: "collection",
         sort_direction: "desc",
       } as const;
       const sorted = sortMetrics(mockSearchResults, sortingOptions);
       expect(sorted).toEqual([
-        metricMap["model named C, with collection path Z"],
-        metricMap["model named C, with collection path Y"],
-        metricMap["model named A, with collection path X / Y / Z"],
-        metricMap["model named Bz, with collection path D / E / F"],
-        metricMap["model named B, with collection path D / E / F"],
+        metricMap["model named C, in collection Z"],
+        metricMap["model named A, in collection Z"],
+        metricMap["model named C, in collection Y"],
+        metricMap["model named Bz, in collection F"],
+        metricMap["model named B, in collection F"],
       ]);
     });
   });
