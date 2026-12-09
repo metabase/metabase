@@ -42,6 +42,7 @@
     (is (= (str "Tell the user that they need access to the data and the saved questions under it. "
                 "Do not retry with other columns or with another query on it.")
            (some-> (recovery-hints/recovery-hint {:error :card-source-not-runnable}) message/render)))
-    (is (= (str "Tell the user that Metabase cannot run a query on it. "
-                "Do not retry with other columns or with another query on it.")
-           (some-> (recovery-hints/recovery-hint {:error :card-source-preprocessing-failed}) message/render)))))
+    (testing "names no product, as the error line above it names the application of a white-labelled instance"
+      (is (= (str "Tell the user that no query on it can run. "
+                  "Do not retry with other columns or with another query on it.")
+             (some-> (recovery-hints/recovery-hint {:error :card-source-preprocessing-failed}) message/render))))))

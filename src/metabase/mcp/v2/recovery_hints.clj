@@ -135,7 +135,8 @@
                        "Do not retry with other columns or with another query on it.")])
 
     :card-source-preprocessing-failed
-    (message/msg [(str "Tell the user that Metabase cannot run a query on it. "
+    ;; Names no product: the error line above it already names the application, white-labelled or not.
+    (message/msg [(str "Tell the user that no query on it can run. "
                        "Do not retry with other columns or with another query on it.")])
 
     nil))

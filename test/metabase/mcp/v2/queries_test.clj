@@ -271,7 +271,7 @@
                    "Do not retry with other columns or with another query on it.")]
              [:card-source-preprocessing-failed
               "Metabase cannot prepare the query of \"Venues \\\"model\\\"\", so no query on it can run."
-              (str "Tell the user that Metabase cannot run a query on it. "
+              (str "Tell the user that no query on it can run. "
                    "Do not retry with other columns or with another query on it.")]]]
       (testing error
         (is (= (str text "\n" hint)
