@@ -410,7 +410,8 @@
   Throws a 400 when `term-queries` or `semantic-queries` holds more than [[max-queries-per-list]] distinct queries."
   [{:keys [term-queries semantic-queries database-id created-at last-edited-at
            entity-types limit metabot profile-id weights
-           created-by archived collection-id offset filters-only? partial-results? vector-selection debug? telemetry-caller]}]
+           created-by archived collection-id offset filters-only? partial-results? vector-selection debug?
+           telemetry-caller]}]
   (log/infof "[METABOT-SEARCH] Starting search with params: %s"
              {:term-query-count     (count term-queries)
               :semantic-query-count (count semantic-queries)
