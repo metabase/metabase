@@ -6,7 +6,7 @@ import {
   forwardRef,
 } from "react";
 
-import { Box, Flex, UnstyledButton } from "metabase/ui";
+import { Box, UnstyledButton } from "metabase/ui";
 
 import S from "./ParameterValueWidget.module.css";
 
@@ -53,8 +53,8 @@ function ParameterValueWidgetTriggerInner(
 
   if (mimicMantine) {
     return (
-      <Flex
-        align="center"
+      <Box
+        display="flex"
         pos="relative"
         w="100%"
         className={S.TriggerContainer}
@@ -63,7 +63,7 @@ function ParameterValueWidgetTriggerInner(
         {...attributes}
       >
         {children}
-      </Flex>
+      </Box>
     );
   }
 

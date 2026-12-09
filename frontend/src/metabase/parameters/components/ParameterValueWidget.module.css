@@ -104,6 +104,7 @@
 
 /* Looks like the metabase/ui inputs at their default size (md). */
 .TriggerContainer {
+  align-items: center;
   min-height: 2rem;
   padding: 0 var(--mantine-spacing-sm);
   border: 0.5px solid var(--mb-color-border-neutral-strongest);
