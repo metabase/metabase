@@ -4922,8 +4922,7 @@
                      enterprise/search.entity-retrieval
                      enterprise/search.semantic}
    :api  #{}
-   :uses #{premium-features
-           search}}
+   :uses #{api premium-features search}}
 
   enterprise/search.embeddings
   {:team "Metabot"

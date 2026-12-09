@@ -114,7 +114,7 @@
    :prefix              0
    ;; Curation badges act as tie-breakers by default; the :data-picker context boosts them (to 35 each).
    ;; :official-collection gives an item one tier: :library in the Library, :official (1 when unset) in another
-   ;; official collection. Library membership is a curation signal for choosing data sources, so its
+   ;; official or remote-synced collection. Library membership is a curation signal for choosing data sources, so its
    ;; tier is off by default; the :data-picker and :metabot contexts turn it on, at a level an exact match can override.
    :official-collection         1
    :official-collection/library 0
@@ -311,7 +311,7 @@
     :native-query            {:type :native-query, :context-key :search-native-query}
     :verified                {:type :single-value, :supported-value? #{true}, :required-feature :content-verification}
     ;; "Verified or curated content", the browse and search curated filters and Metabot's setting. Backed by the
-    ;; precomputed `curated` index column (an OR over verified + official + library/published,
+    ;; precomputed `curated` index column (an OR over verified + official + remote-synced + library/published,
     ;; computed at ingestion), so the filter is a single indexed boolean. No :required-feature: the column is
     ;; written at ingestion, and its signals stay set after their features are gone.
     :curated                 {:type :single-value, :context-key :curated?, :supported-value? #{true}}
