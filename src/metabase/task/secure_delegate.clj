@@ -20,6 +20,7 @@
    [metabase.util.deserialization-allowlist :as deserialization-allowlist]
    [metabase.util.log :as log])
   (:import
+   (java.io IOException)
    (java.net URL)
    (java.sql Blob ResultSet)))
 
@@ -30,7 +31,18 @@
 (def blob-allowed-prefixes
   "Classes job data serializes to: the EDN value space plus Quartz's own wrappers (`org.quartz.*`,
   e.g. `JobDataMap`)."
+  ;; Widening this list needs care in a cluster. A node that refuses a class fails trigger acquisition on job data
+  ;; holding it, and at startup ([[metabase.task.impl]]) deletes jobs and sets triggers to ERROR over it. Ship the
+  ;; wider reader in one release before anything writes the new class. The same goes for the reader's array-length and
+  ;; depth limits: raise a limit in one release, and write job data past the old limit only in a later one.
   (conj deserialization-allowlist/clojure-data-prefixes "org.quartz."))
+
+(defn- read-job-data [^bytes bs]
+  (try
+    (deserialization-allowlist/read-object-bytes bs blob-allowed-prefixes)
+    (catch ClassNotFoundException e
+      ;; Quartz also throws ClassNotFoundException for a missing job class. Startup removes those jobs.
+      (throw (IOException. "Missing class in Quartz job data" e)))))
 
 (defn object-from-blob-std
   "`getObjectFromBlob` for `StdJDBCDelegate` (H2/MySQL) — reads via `getBlob` like the base class, but
@@ -38,13 +50,14 @@
   [^ResultSet rs ^String col]
   (let [^Blob blob (.getBlob rs col)]
     (when (and blob (pos? (.length blob)))
-      (deserialization-allowlist/read-object (.getBinaryStream blob) blob-allowed-prefixes))))
+      ;; Read the bytes first, so a database failure is a `SQLException` and every `IOException` comes from the bytes.
+      (read-job-data (.getBytes blob 1 (int (.length blob)))))))
 
 (defn object-from-blob-postgres
   "`getObjectFromBlob` for `PostgreSQLDelegate` — reads via `getBytes` like the base class, but through
   the allow-list."
   [^ResultSet rs ^String col]
-  (deserialization-allowlist/read-object-bytes (.getBytes rs col) blob-allowed-prefixes))
+  (read-job-data (.getBytes rs col)))
 
 ;;; ------------------------------------------------ installation ------------------------------------------------
 ;;;
