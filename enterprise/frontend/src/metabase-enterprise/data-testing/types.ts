@@ -38,7 +38,9 @@ export type DataTestTab = "overview" | "runs";
 
 export type DataTestQueryResult<T> = {
   data?: T;
+  currentData?: T;
   isLoading: boolean;
+  isFetching: boolean;
   error?: unknown;
 };
 

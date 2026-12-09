@@ -20,10 +20,11 @@ export function useRouteTableItemTest(kind: TableItemKind) {
   const itemId = Urls.extractEntityId(params[config.itemIdParam]);
   const urls = useTableItemTestUrls(kind);
   const {
-    data: item,
-    isLoading: isLoadingItem,
+    currentData: item,
+    isFetching: isFetchingItem,
     error: itemError,
   } = config.useGetItemQuery(itemId ?? skipToken);
+  const isLoadingItem = isFetchingItem && item === undefined;
   const {
     table,
     isLoading: isLoadingTable,
