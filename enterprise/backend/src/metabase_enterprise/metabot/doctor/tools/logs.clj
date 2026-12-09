@@ -54,7 +54,7 @@
     (fn [{:keys [timestamp]}] (not (t/before? (t/instant timestamp) since)))))
 
 (defn- event-text
-  "The message and the exception lines of an event, the text that the text and database filters search."
+  "The message and the exception lines of an event, the text that the text filter searches."
   [{:keys [msg exception]}]
   (str/join "\n" (cons msg exception)))
 
@@ -63,14 +63,6 @@
   [text]
   ;; a case-insensitive pattern, so the search makes no lower-case copy of each event
   (let [pattern (re-pattern (str "(?iu)" (Pattern/quote text)))]
-    (fn [event] (boolean (re-find pattern (event-text event))))))
-
-(defn- database-pred
-  "A predicate that is true for an event whose message or exception names the database with `database-id` as
-  `Database <id>`. Many connection and query errors do not name their database this way, so they do not match."
-  [database-id]
-  ;; sync logs name a database in this form, through [[metabase.sync.util/name-for-logging]]
-  (let [pattern (re-pattern (str "\\bDatabase " database-id "\\b"))]
     (fn [event] (boolean (re-find pattern (event-text event))))))
 
 (defn- namespace-pred
@@ -85,7 +77,7 @@
 
 (defn- filters
   "A pair of a predicate and its description for each filter of `args` that the call gives."
-  [{:keys [level minutes text], ns-name :namespace, database-id :database_id}]
+  [{:keys [level minutes text], ns-name :namespace}]
   (cond-> []
     level
     (conj [(min-level-pred level) (str "level " (u/upper-case-en level) " and above")])
@@ -97,10 +89,7 @@
     (conj [(namespace-pred ns-name) (str "namespace " ns-name " and the namespaces under it")])
 
     (not (str/blank? text))
-    (conj [(text-pred text) (str "text \"" text "\"")])
-
-    database-id
-    (conj [(database-pred database-id) (str "names Database " database-id)])))
+    (conj [(text-pred text) (str "text \"" text "\"")])))
 
 (defn- coverage-lines
   "What the buffer of this node covers: the node, the time range, and the levels that it records. `events` is the
@@ -195,11 +184,7 @@
                                                         "'metabase.task-history'.")}]]]
                    [:text {:optional true}
                     [:maybe [:string {:description (str "Only events whose message or stack trace holds this text, "
-                                                        "in any case.")}]]]
-                   [:database_id {:optional true}
-                    [:maybe [:int {:min 1, :description (str "Only events that name this database as "
-                                                             "'Database <id>'. Many connection and query errors do "
-                                                             "not name their database, so also read without it.")}]]]]})
+                                                        "in any case.")}]]]]})
   (handle [_ args _ctx]
     (doctor.common/tool-output (logs-text (logger/messages) (logger/buffer-info) args))))
 
