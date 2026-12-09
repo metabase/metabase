@@ -39,14 +39,16 @@ summary: Changes to the Metabase driver interface, listed by release.
 - New multimethod `metabase.driver/table-statistics` and feature flag `:table-statistics`, false by default. A driver
   that supports the flag gives what its database's catalog knows about a table and its fields, at a cost no higher
   than `:max-cost` (`:metadata`, catalog reads only, or `:scan`, which may read the table's data): `{:row-count {:value
-  n :origin o}, :fields {field-id {:fingerprint <partial>, :values {:complete? b :declared? b :values [...]}, :origin
-  o, :parts {part o}}}}`, with only the parts it has. The schemas are `:metabase.driver/table-statistics.options` and
-  `:metabase.driver/table-statistics.result`, closed maps. The default returns `{}`. The statistics depend on the
-  engine's catalog, so declare the flag for the driver itself, as `(= driver :my-driver)`: a child driver that does not
-  declare it is not asked, and one that does may use the method it inherits. Sync calls the method once for each
-  table in the fingerprint step, with a time limit. When it throws, takes longer than the limit, or takes more than a
-  tenth of the limit, sync uses the sample alone for that database for the rest of the run; an Error or an interrupt
-  instead fails the fingerprints of that table, and the next sync tries them again.
+  n :origin o}, :fields {field-id {:fingerprint {:global {:distinct-count n :nil% f}}, :values {:complete? b :declared? b
+  :values [...]}, :origin o, :parts {part o}}}}`, with only the parts it has. Of a fingerprint, only the global distinct
+  count and nil fraction are taken; an answer with another fingerprint part is refused. The schemas are
+  `:metabase.driver/table-statistics.options` and `:metabase.driver/table-statistics.result`, closed maps. The default
+  returns `{}`. The statistics depend on the engine's catalog, so declare the flag for the driver itself, as
+  `(= driver :my-driver)`: a child driver that does not declare it is not asked, and one that does may use the method
+  it inherits. Sync calls the method once for each table in the fingerprint step, with a time limit. When it throws,
+  takes longer than the limit, or takes more than a tenth of the limit, sync uses the sample alone for that database
+  for the rest of the run; an Error or an interrupt instead fails the fingerprints of that table, and the next sync
+  tries them again.
 
 - `metabase.driver.sql-jdbc.sync/sample-json-row-honeysql` `[driver table-identifier json-field-identifiers
   pk-identifiers]` -- new multimethod that returns the query sync uses to sample rows of JSON columns, to find their

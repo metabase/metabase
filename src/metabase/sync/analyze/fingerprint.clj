@@ -129,23 +129,14 @@
               (catalog-answer driver database table fields))))
         {})))
 
-(defn- leaf-paths
-  "The paths of the values of the nested map `nested`, as vectors of keys."
-  [nested]
-  (mapcat (fn [[k v]]
-            (if (map? v)
-              (map #(into [k] %) (leaf-paths v))
-              [[k]]))
-          nested))
+(def ^:private catalog-paths
+  "The paths of the fingerprint parts that a catalog gives, as `::driver/table-statistics.fingerprint` allows."
+  [[:global :distinct-count] [:global :nil%]])
 
 (defn- part-name
   "The name of the fingerprint part at `path`, such as `global.distinct-count`, for the `:parts` of an origin."
   [path]
   (str/join "." (map u/qualified-name path)))
-
-(def ^:private range-keys
-  "The keys of a fingerprint's type part that give a range, which a catalog value widens unless it is exact."
-  {:min min :max max})
 
 (defn- contradicted-nil-fraction?
   "Whether the catalog's nil fraction `from-catalog`, which is not exact, says the opposite of what the sample saw: no
@@ -156,22 +147,20 @@
            (and (== 1 from-catalog) (< sample-value 1)))))
 
 (mr/def ::fingerprint-value
-  "A value of a part of a fingerprint: a number, or a string, as the earliest and latest of a temporal field."
-  [:maybe [:or number? :string]])
+  "A value of a global part of a fingerprint."
+  [:maybe number?])
 
 (mu/defn- catalog-value :- ::fingerprint-value
-  "The value of a fingerprint part at `path` from the sample's `sample-value` and the catalog's `from-catalog` of the
-  kind `kind`, or nil to keep the sample's. The catalog's distinct count and nil fraction replace the sample's, except
-  a distinct count of 0: a catalog gives 0 when it does not know the count, or when it does not count NULL and the
-  column has only NULLs. A distinct count that is not exact is at least the sample's, and a nil fraction that is not
-  exact does not say 0 or 1 where the sample saw the opposite. A range from a catalog that is not exact only widens the
-  sample's. Other parts come from the catalog only when it is exact."
+  "The value of the fingerprint part at `path`, one of [[catalog-paths]], from the sample's `sample-value` and the
+  catalog's `from-catalog` of the kind `kind`, or nil to keep the sample's. The catalog's distinct count and nil
+  fraction replace the sample's, except a distinct count of 0: a catalog gives 0 when it does not know the count, or
+  when it does not count NULL and the column has only NULLs. A distinct count that is not exact is at least the
+  sample's, and a nil fraction that is not exact does not say 0 or 1 where the sample saw the opposite."
   [path         :- [:sequential :keyword]
    sample-value :- ::fingerprint-value
    from-catalog :- ::fingerprint-value
    kind         :- [:maybe ::driver/table-statistics.kind]]
-  (let [k      (peek path)
-        exact? (= kind :exact)]
+  (let [exact? (= kind :exact)]
     (cond
       (nil? from-catalog)                 nil
       (= path [:global :distinct-count])  (when (pos? from-catalog)
@@ -179,34 +168,27 @@
                                               from-catalog
                                               (max from-catalog sample-value)))
       (= path [:global :nil%])            (when (or exact? (not (contradicted-nil-fraction? sample-value from-catalog)))
-                                            from-catalog)
-      exact?                              from-catalog
-      (and (range-keys k) (number? sample-value)
-           (number? from-catalog))        ((range-keys k) sample-value from-catalog)
-      :else                               nil)))
+                                            from-catalog))))
 
 (def ^:private part-origin-keys
   "The keys of a driver's origin that a catalog part keeps."
   [:source :kind :collected-at])
 
 (defn- merge-catalog-fingerprint
-  "`fingerprint` with each part of `catalog-fingerprint` merged in by [[catalog-value]], as `{:fingerprint f :parts
-  p}`, where `p` names each part taken from the catalog with `part-origin`. A type part that the sample does not have is
-  not taken."
+  "`fingerprint` with the parts of `catalog-fingerprint` at [[catalog-paths]] merged in by [[catalog-value]], as
+  `{:fingerprint f :parts p}`, where `p` names each part taken from the catalog with `part-origin`. Other parts of
+  `catalog-fingerprint` are not taken."
   [fingerprint catalog-fingerprint part-origin]
-  (let [sample-type (set (keys (:type fingerprint)))
-        part-origin (select-keys part-origin part-origin-keys)]
+  (let [part-origin (select-keys part-origin part-origin-keys)]
     (reduce (fn [acc path]
-              (let [v (when (or (not= :type (first path)) (sample-type (second path)))
-                        (catalog-value path (get-in fingerprint path) (get-in catalog-fingerprint path)
-                                       (:kind part-origin)))]
-                (if (some? v)
-                  (-> acc
-                      (assoc-in (cons :fingerprint path) v)
-                      (update :parts conj (assoc part-origin :part (part-name path))))
-                  acc)))
+              (if-some [v (catalog-value path (get-in fingerprint path) (get-in catalog-fingerprint path)
+                                         (:kind part-origin))]
+                (-> acc
+                    (assoc-in (cons :fingerprint path) v)
+                    (update :parts conj (assoc part-origin :part (part-name path))))
+                acc))
             {:fingerprint fingerprint :parts []}
-            (leaf-paths catalog-fingerprint))))
+            catalog-paths)))
 
 (mr/def ::sample-fingerprint
   "What the fingerprinter gave for a field: a fingerprint, nil (as for a primary key), or the Throwable it threw."

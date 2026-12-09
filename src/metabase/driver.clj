@@ -1177,9 +1177,10 @@
     ;; Only applies to queries compiled with `:stage-ctes`.
     :stage-ctes/nest-single-row-aggregation
     ;;
-    ;; Does this driver give statistics of a table from its database's catalog with [[table-statistics]]? The
-    ;; statistics depend on the engine's catalog, so a driver declares it for itself only, as `(= driver :my-driver)`,
-    ;; and a child driver does not inherit it.
+    ;; Does this driver give statistics of a table from its database's catalog with [[table-statistics]]: its row
+    ;; count, the values of its fields, and their distinct count and nil fraction? The statistics depend on the
+    ;; engine's catalog, so a driver declares it for itself only, as `(= driver :my-driver)`, and a child driver does
+    ;; not inherit it.
     :table-statistics
     ;;
     ;; Added in 66; this can be removed in 69 when we make this the default and only supported option.
@@ -1880,11 +1881,18 @@
    [:kind [:ref ::table-statistics.kind]]
    [:collected-at {:optional true} [:maybe [:ref ::table-statistics.collected-at]]]])
 
+(mr/def ::table-statistics.fingerprint
+  "The part of a fingerprint that [[table-statistics]] gives: the global distinct count and nil fraction, and nothing
+  else."
+  [:map
+   {:closed true}
+   [:global {:optional true} [:ref :metabase.lib.schema.metadata.fingerprint/fingerprint.global]]])
+
 (mr/def ::table-statistics.field
   "The answer of [[table-statistics]] for one field; see `::table-statistics.result`."
   [:map
    {:closed true}
-   [:fingerprint {:optional true} [:ref :metabase.lib.schema.metadata.fingerprint/fingerprint]]
+   [:fingerprint {:optional true} [:ref ::table-statistics.fingerprint]]
    [:values {:optional true} [:map
                               {:closed true}
                               [:complete? :boolean]
@@ -1897,9 +1905,9 @@
   "An answer of [[table-statistics]], with only what the driver knows, so `{}` when it knows nothing.
   `:row-count` is the table's estimated row count and its origin, like the `:estimated_row_count` of the tables of
   [[describe-database]]. `:fields` is by Field id:
-  - `:fingerprint`, a partial fingerprint: the keys the database has, in the shape of a fingerprint. Its
-    `:distinct-count` counts NULL as a value, as a sample does; a driver whose catalog does not count NULL (such as
-    `pg_stats.n_distinct`) adds 1 when the field has NULLs.
+  - `:fingerprint`, `{:global {:distinct-count n :nil% f}}` with the keys the database has; no other part of a
+    fingerprint is taken. `:distinct-count` counts NULL as a value, as a sample does; a driver whose catalog does not
+    count NULL (such as `pg_stats.n_distinct`) adds 1 when the field has NULLs.
   - `:values`, the field's values in the form that a query of the column gives (an integer for an integer column, not
     a string), at most `:values-limit`. `:complete? true` only when no value of the column is missing; a value can
     have no rows, as a label of an enum type. `:declared? true` when they are the values the column can have, from its
@@ -1919,11 +1927,12 @@
   `::table-statistics.options` and `::table-statistics.result`. `database` is Lib metadata; `table` and `fields` are
   Toucan instances, as for [[table-rows-sample]].
 
-  The driver returns the parts it has and omits the rest, and sync fills the gaps from a sample. Each part states its
-  origin. A driver fills each part from the source that is cheapest for its engine, for example `pg_stats` on Postgres.
-  Declared value lists, such as the labels of an enum type, come as `:values` with `:complete? true`, which must be the
-  truth, and `:declared? true`. When the driver cannot answer, it returns `{}`. When it throws, sync goes on without
-  the answer, unless the throw is an Error or an interrupt.
+  The driver returns the parts it has and omits the rest, and sync fills the gaps from a sample. Of a fingerprint, only
+  the global distinct count and nil fraction are taken. Each part states its origin. A driver fills each part from the
+  source that is cheapest for its engine, for example `pg_stats` on Postgres. Declared value lists, such as the labels
+  of an enum type, come as `:values` with `:complete? true`, which must be the truth, and `:declared? true`. When the
+  driver cannot answer, it returns `{}`. When it throws, sync goes on without the answer, unless the throw is an Error
+  or an interrupt.
 
   The default knows nothing and returns `{}`. Sync calls this only for a driver that supports `:table-statistics`."
   {:arglists '([driver database table fields opts]), :added "0.66.0"}
