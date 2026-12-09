@@ -910,20 +910,26 @@ jobs:
           POSTGRES_DB: mb_test
           POSTGRES_HOST_AUTH_METHOD: trust
     steps:
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
       # The app DB and the test datasets share this server, and each dataset keeps a connection pool open. One
       # partition of the driver tests needs more than the default of 100 connections.
       - name: Raise Postgres max_connections
         env:
           CONTAINER: ${{ job.services.postgres.id }}
         run: |
-          docker exec "$CONTAINER" psql -U mb_test -d mb_test -c "ALTER SYSTEM SET max_connections = 200"
+          # Over TCP, so that the temporary server of the image's first-start initialization does not count.
+          wait_for_postgres() {
+            for _ in $(seq 120); do
+              docker exec "$CONTAINER" pg_isready -h localhost -U mb_test -d mb_test && return 0
+              sleep 1
+            done
+            return 1
+          }
+          wait_for_postgres
+          docker exec "$CONTAINER" psql -h localhost -U mb_test -d mb_test -c "ALTER SYSTEM SET max_connections = 200"
           docker restart "$CONTAINER"
-          for _ in $(seq 60); do
-            docker exec "$CONTAINER" pg_isready -U mb_test -d mb_test && break
-            sleep 1
-          done
-          test "$(docker exec "$CONTAINER" psql -U mb_test -d mb_test -tAc 'SHOW max_connections')" = 200
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+          wait_for_postgres
+          test "$(docker exec "$CONTAINER" psql -h localhost -U mb_test -d mb_test -tAc 'SHOW max_connections')" = 200
       - name: Setup python-runner
         if: ${{ matrix.job.needs-python-runner == true }}
         uses: ./.github/actions/setup-python-runner
