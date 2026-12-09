@@ -113,16 +113,29 @@
                             dashboard-collection-id
                             collection_id))))))
 
+(defn- without-unreadable-dashboard-cards
+  "`cards` without those the current user cannot read when `dashboard-id` is non-nil, else `cards`. Keeps a ref with no
+  `:id`, or with the id of no Card, for the permission checks to judge."
+  [dashboard-id cards]
+  (if-let [ids (and dashboard-id (not-empty (into [] (keep :id) cards)))]
+    (let [unreadable (into #{} (comp (remove mi/can-read?) (map :id)) (t2/hydrate (pulse.db/cards ids) :can_read))]
+      (into [] (remove (comp unreadable :id)) cards))
+    cards))
+
 (defn create-pulse-with-perm-checks!
   "Create a new Pulse with permissions checks.
 
   A dashboard subscription goes in the collection of its dashboard, and it has no pin position. After the permission
   checks, throw a 400 when `requested` has a `:collection_position`, or a non-nil `:collection_id` that is not the
   dashboard's. View access to the dashboard is enough to subscribe to it:
-  https://github.com/metabase/metabase/pull/17722"
+  https://github.com/metabase/metabase/pull/17722
+
+  A dashboard subscription leaves out the `cards` the current user cannot read; any other Pulse with such a card is
+  refused."
   [cards channels requested]
   (perms/check-has-application-permission :subscription false)
-  (let [pulse-data (without-collection-for-dashboard-subscription requested)]
+  (let [pulse-data (without-collection-for-dashboard-subscription requested)
+        cards      (without-unreadable-dashboard-cards (:dashboard_id requested) cards)]
     (api/create-check :model/Pulse (assoc pulse-data :cards cards))
     ;; Check after the permission checks, so the error tells a caller nothing about a dashboard they cannot read.
     ;; Check `requested`, not `pulse-data`: for a dashboard subscription, `pulse-data` has both collection keys set
@@ -288,7 +301,8 @@
 
   A dashboard subscription stays in the collection of its dashboard, and it has no pin position. Throw a 400 when
   `pulse-updates` has a different `:collection_id` or `:collection_position`. Values equal to the stored ones are
-  accepted and ignored."
+  accepted and ignored. Its `:cards` lose those the current user cannot read; any other Pulse given such a card is
+  refused."
   [id {:keys [cards] :as pulse-updates}]
   ;; Validate `:cards` up front so a bad card ref is a clean 400, not a 500. This fn is called
   ;; directly (e.g. from the agent API), not only through the PUT endpoint whose schema already
@@ -307,8 +321,10 @@
     (let [;; Drop the unchanged keys before every check below: the collection check would demand write access to the old
           ;; and the requested collection, and `before-update` throws on any change to `:collection_id`.
           pulse-updates (cond->> pulse-updates
-                          (:dashboard_id pulse-before-update) (drop-unchanged-collection-keys pulse-before-update))]
-      (check-card-read-permissions cards)
+                          (:dashboard_id pulse-before-update) (drop-unchanged-collection-keys pulse-before-update))
+          pulse-updates (m/update-existing pulse-updates :cards
+                                           (partial without-unreadable-dashboard-cards (:dashboard_id pulse-before-update)))]
+      (check-card-read-permissions (:cards pulse-updates))
       (let [pulse-updates (maybe-add-recipients pulse-updates pulse-before-update)]
         (t2/with-transaction [_conn]
           ;; If the collection or position changed with this update, we might need to fixup the old and/or new collection,
@@ -406,7 +422,8 @@
    (remove (fn [{:keys [id display]}]
              (and (nil? id)
                   (or (= "placeholder" display)
-                      (= "iframe" display)))) cards))
+                      (= "iframe" display))))
+           (without-unreadable-dashboard-cards (:dashboard_id body) cards)))
   ;; make sure any email addresses that are specified are allowed before sending the test Pulse.
   (doseq [channel channels]
     (pulse-channel/validate-email-domains channel))

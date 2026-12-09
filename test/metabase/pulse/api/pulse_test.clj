@@ -376,6 +376,82 @@
                 (testing "and is filed in that collection"
                   (is (= coll-id (t2/select-one-fn :collection_id :model/Pulse :id pulse-id))))))))))))
 
+(defn- do-with-dashboard-with-unreadable-card!
+  "Call `f` with the ids of a dashboard in a collection All Users can curate, and refs to its two cards: one in that
+  collection (`:readable-id`), one in a collection All Users cannot see (`:unreadable-id`)."
+  [f]
+  (mt/with-non-admin-groups-no-root-collection-perms
+    (mt/with-temp [:model/Collection    {coll-id :id}         {}
+                   :model/Collection    {hidden-coll-id :id}  {}
+                   :model/Card          {readable-id :id}     {:name          "Readable Toucans"
+                                                               :collection_id coll-id
+                                                               :dataset_query (mt/mbql-query venues {:aggregation [[:count]]})}
+                   :model/Card          {unreadable-id :id}   {:name          "Hidden Toucans"
+                                                               :collection_id hidden-coll-id
+                                                               :dataset_query (mt/mbql-query venues {:aggregation [[:count]]})}
+                   :model/Dashboard     {dash-id :id}         {:name "Toucan KPIs" :collection_id coll-id}
+                   :model/DashboardCard {readable-dc-id :id}  {:dashboard_id dash-id :card_id readable-id}
+                   :model/DashboardCard {unreadable-dc-id :id} {:dashboard_id dash-id :card_id unreadable-id :row 4}]
+      (perms/grant-collection-readwrite-permissions! (perms-group/all-users) coll-id)
+      (mt/with-model-cleanup [:model/Pulse]
+        (f {:dashboard-id dash-id
+            :readable-id  readable-id
+            :unreadable-id unreadable-id
+            :card-refs    [{:id readable-id :include_csv false :include_xls false :dashboard_card_id readable-dc-id}
+                           {:id unreadable-id :include_csv false :include_xls false :dashboard_card_id unreadable-dc-id}]})))))
+
+(defn- pulse-card-ids [pulse-id]
+  (t2/select-fn-set :card_id :model/PulseCard :pulse_id pulse-id))
+
+(deftest dashboard-subscription-leaves-out-cards-the-creator-cannot-read-test
+  (testing "POST /api/pulse: a dashboard subscription is created without the cards its creator cannot read (#18154)"
+    (do-with-dashboard-with-unreadable-card!
+     (fn [{:keys [dashboard-id readable-id unreadable-id card-refs]}]
+       (let [payload {:name "Toucan KPIs" :dashboard_id dashboard-id :cards card-refs :channels [daily-email-channel]}]
+         (testing "a non-admin who cannot read one card"
+           (let [{pulse-id :id :as pulse} (mt/user-http-request :rasta :post 200 "pulse" payload)]
+             (is (= [readable-id] (map :id (:cards pulse))))
+             (is (= #{readable-id} (pulse-card-ids pulse-id)))))
+         (testing "an admin, who can read every card, keeps them all"
+           (let [{pulse-id :id} (mt/user-http-request :crowberto :post 200 "pulse" payload)]
+             (is (= #{readable-id unreadable-id} (pulse-card-ids pulse-id)))))
+         (testing "a pulse that is not a dashboard subscription is still refused"
+           (is (= "You don't have permissions to do that."
+                  (mt/user-http-request :rasta :post 403 "pulse" (dissoc payload :dashboard_id)))))))))
+  (testing "PUT /api/pulse/:id: the creator updates the cards of the subscription without those they cannot read (#18154)"
+    (do-with-dashboard-with-unreadable-card!
+     (fn [{:keys [dashboard-id readable-id card-refs]}]
+       (let [{pulse-id :id} (mt/user-http-request :rasta :post 200 "pulse"
+                                                  {:name         "Toucan KPIs"
+                                                   :dashboard_id dashboard-id
+                                                   :cards        (take 1 card-refs)
+                                                   :channels     [daily-email-channel]})]
+         (is (= [readable-id]
+                (map :id (:cards (mt/user-http-request :rasta :put 200 (str "pulse/" pulse-id)
+                                                       {:name "Renamed" :cards card-refs})))))
+         (is (= #{readable-id} (pulse-card-ids pulse-id))))))))
+
+(deftest dashboard-subscription-test-send-leaves-out-cards-the-creator-cannot-read-test
+  (testing "POST /api/pulse/test: the sender gets the dashboard without the cards the sender cannot read, and so does
+            every recipient, even one who can read them (#18154)"
+    (do-with-dashboard-with-unreadable-card!
+     (fn [{:keys [dashboard-id card-refs]}]
+       (mt/with-fake-inbox
+         (let [messages (pulse.test-util/with-captured-channel-send-messages!
+                          (is (= {:ok true}
+                                 (mt/user-http-request :rasta :post 200 "pulse/test"
+                                                       {:name         "Toucan KPIs"
+                                                        :dashboard_id dashboard-id
+                                                        :cards        card-refs
+                                                        :channels     [(assoc daily-email-channel
+                                                                              :recipients [(mt/fetch-user :rasta)
+                                                                                           (mt/fetch-user :crowberto)])]}))))]
+           (is (=? {:message    [{"Readable Toucans" true "Hidden Toucans" false} some?]
+                    :recipients #{"rasta@metabase.com" "crowberto@metabase.com"}}
+                   (mt/summarize-multipart-single-email (-> messages :channel/email first)
+                                                        #"Readable Toucans"
+                                                        #"Hidden Toucans")))))))))
+
 (deftest create-pulse-in-root-collection-without-root-write-test
   (testing "POST /api/pulse"
     (mt/with-non-admin-groups-no-root-collection-perms
