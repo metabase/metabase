@@ -145,18 +145,24 @@
             (remote-sync/exported-models)))))
 
 (defn- parse-entity-yaml
-  "The entity of the YAML file at `path` whose content is `yaml`. For invalid YAML, throws an error that names the file,
-  and the line and column when the parser gives them, but quotes none of the file's content."
+  "The entity of the YAML file at `path` whose content is `yaml`. When the parse fails, throws an error that names the
+  file, and for invalid YAML the line and column when the parser gives them, but quotes none of the file's content."
   [path yaml]
   (try
     (serialization/parse-entity-yaml yaml)
-    (catch YAMLException e
+    (catch Exception e
       (let [^Mark mark (when (instance? MarkedYAMLException e)
                          (or (.getProblemMark ^MarkedYAMLException e) (.getContextMark ^MarkedYAMLException e)))]
-        (throw (ex-info (if mark
+        (throw (ex-info (cond
+                          mark
                           (tru "The file {0} isn''t valid YAML at line {1}, column {2}."
                                path (str (inc (.getLine mark))) (str (inc (.getColumn mark))))
-                          (tru "The file {0} isn''t valid YAML." path))
+
+                          (instance? YAMLException e)
+                          (tru "The file {0} isn''t valid YAML." path)
+
+                          :else
+                          (tru "The file {0} has a value that Metabase can''t read." path))
                         {:path path}))))))
 
 (defn- read-documents

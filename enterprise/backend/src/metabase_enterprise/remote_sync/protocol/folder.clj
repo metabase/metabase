@@ -1,7 +1,8 @@
 (ns metabase-enterprise.remote-sync.protocol.folder
   "A repository that is a folder on the disk of the server, read as git would commit it: the files under the top-level
-  folders of an export. A fetch takes a snapshot of the folder into a git repository in a temporary directory. The
-  repository has no branches: a read of any branch reads the last snapshot, and a write throws."
+  folders of an export. A fetch takes a snapshot of the folder into a git repository in a temporary directory, which
+  has a random name and is deleted when the server stops. The repository has no branches: a read of any branch reads
+  the last snapshot, and a write throws."
   (:require
    [buddy.core.codecs :as codecs]
    [buddy.core.hash :as buddy-hash]
@@ -9,12 +10,14 @@
    [clojure.string :as str]
    [metabase-enterprise.remote-sync.protocol :as protocol]
    [metabase-enterprise.remote-sync.protocol.util :as protocol.util]
+   [metabase.global-system.system :as system]
    [metabase.serialization.core :as serialization]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log])
   (:import
    (java.net URI URISyntaxException)
    (java.nio.file Files LinkOption Path Paths)
+   (java.nio.file.attribute FileAttribute)
    (java.util Date TimeZone)
    (org.eclipse.jgit.api AddCommand Git RmCommand Status StatusCommand)
    (org.eclipse.jgit.dircache DirCache)
@@ -48,11 +51,25 @@
   "The author and committer of every snapshot, with a fixed date."
   (PersonIdent. "Metabase" "folder@metabase.com" (Date. 0) (TimeZone/getTimeZone "UTC")))
 
+(def ^:private snapshots-dir
+  "The directory of the snapshot repositories of this process."
+  (system/mutable-component-handle ::snapshots-dir (constantly nil)))
+
+(defn- create-snapshots-dir
+  "A new temporary directory with a random name, which only the server's user can read on a POSIX file system."
+  ^Path []
+  (Files/createTempDirectory "metabase-folder-" (make-array FileAttribute 0)))
+
+(defn- delete-snapshots-dir
+  "Deletes the directory `dir` and everything in it."
+  [^Path dir]
+  (run! #(io/delete-file % true) (reverse (file-seq (.toFile dir)))))
+
 (defn- open
-  "The git repository whose work tree is the folder `root`. The repository lives in a temporary directory of its own,
-  and is created when missing."
+  "The git repository whose work tree is the folder `root`. The repository lives in the directory of the snapshot
+  repositories of this process, and is created when missing."
   ^Repository [^Path root]
-  (let [dir  (io/file (System/getProperty "java.io.tmpdir") "metabase-folder-1"
+  (let [dir  (io/file (.toFile ^Path (system/ensure-started! snapshots-dir create-snapshots-dir delete-snapshots-dir))
                       (codecs/bytes->hex (buddy-hash/sha1 (str root))))
         repo (.build (doto (FileRepositoryBuilder.) (.setGitDir dir) (.setWorkTree (.toFile root))))]
     (when-not (.exists (io/file dir "config"))
