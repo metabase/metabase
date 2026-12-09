@@ -56,14 +56,25 @@
       (:error :unknown)   :not_affected
       match_status)))
 
+(defn- effective-match-statuses-xf
+  "Transducer replacing each advisory's `:match_status` with [[effective-match-status]] for the running version."
+  []
+  (let [version (instance-version)]
+    (map #(assoc % :match_status (effective-match-status % version)))))
+
+(defn impacting-advisories-xf
+  "Transducer keeping the advisories whose effective match status for the running version is `:active` or `:error`,
+  with that status."
+  []
+  (comp (effective-match-statuses-xf) (filter (comp #{:active :error} :match_status))))
+
 (defn assoc-effective-match-statuses
   "`advisories` with each `:match_status` replaced by [[effective-match-status]] for the running version."
   [advisories]
-  (let [version (instance-version)]
-    (into [] (map #(assoc % :match_status (effective-match-status % version))) advisories)))
+  (into [] (effective-match-statuses-xf) advisories))
 
 (defn impacting-advisories
   "Those of `advisories` whose effective match status for the running version is `:active` or `:error`, with that
   status."
   [advisories]
-  (into [] (filter (comp #{:active :error} :match_status)) (assoc-effective-match-statuses advisories)))
+  (into [] (impacting-advisories-xf) advisories))

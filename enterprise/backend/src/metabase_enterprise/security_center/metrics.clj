@@ -46,11 +46,11 @@
   "Return a map of [severity acknowledged?] → count for advisories whose
    match_status places them in the vulnerable bucket."
   []
-  (->> (security-center.db/advisories-with-statuses vulnerable-statuses)
-       version/impacting-advisories
-       (reduce (fn [acc {:keys [severity acknowledged_at]}]
-                 (update acc (label-of severity (some? acknowledged_at)) (fnil inc 0)))
-               {})))
+  (transduce (version/impacting-advisories-xf)
+             (completing (fn [acc {:keys [severity acknowledged_at]}]
+                           (update acc (label-of severity (some? acknowledged_at)) (fnil inc 0))))
+             {}
+             (security-center.db/advisories-with-statuses-reducible vulnerable-statuses)))
 
 (defn refresh-metrics!
   "Recompute and set Security Center Prometheus gauges from the appdb."
