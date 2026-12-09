@@ -624,7 +624,7 @@
             :collection_type     "library"}]
           (is (= [1 2] (map second (search-results* "foo" :context :metabot)))))))))
 
-(deftest user-recency-query-shape-test
+(deftest ^:parallel user-recency-query-shape-test
   (let [ctx    {:current-user-id (mt/user->id :crowberto)}
         query  (scoring/with-scores ctx (scoring/scorers ctx {})
                  {:select [:search_index.model_id]
@@ -633,7 +633,7 @@
     (testing "The user's recent views are grouped once, rather than queried for each candidate and score"
       (is (= 1 (count (re-seq #"(?i)FROM [\"`]?recent_views[\"`]?" sql))))
       (is (re-find #"(?i)GROUP BY" sql))))
-  (testing "Queries without user-recency scoring do not read recent views"
+  (testing "Queries that need no scoring do not read recent views"
     (let [ctx {:current-user-id (mt/user->id :crowberto), :limit-int 0}
           sql (first (mdb/compile (scoring/with-scores ctx (scoring/scorers ctx {})
                                     {:from [[:search_index_test :search_index]]})))]
