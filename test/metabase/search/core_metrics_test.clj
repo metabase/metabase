@@ -151,3 +151,12 @@
                                                                         (throw (ex-info "database unavailable" {})))]
           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"database unavailable" (#'search.metrics/collect-freshness!)))
           (is (= {:metabase-search/appdb-freshness-lookup-success {labels 0}} @samples)))))))
+
+(deftest engine-resolution-failure-removes-stale-metric-test
+  (let [labels  {:engine "appdb", :locale "en", :version "old"}
+        samples (atom {:metabase-search/last-successful-reindex-timestamp-seconds {labels 123}
+                       :metabase-search/appdb-freshness-lookup-success {labels 1}})]
+    (mt/with-dynamic-fn-redefs [analytics/clear! (fn [metric] (swap! samples dissoc metric))
+                                search.engine/active-engines (fn [] (throw (ex-info "settings unavailable" {})))]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"settings unavailable" (#'search.metrics/collect-freshness!)))
+      (is (= {} @samples)))))
