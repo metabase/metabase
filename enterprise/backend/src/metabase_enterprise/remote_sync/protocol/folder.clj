@@ -21,7 +21,7 @@
 (def ^:private no-follow
   ^"[Ljava.nio.file.LinkOption;" (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
 
-(defn- folder
+(defn- folder-path
   "The real path of the folder at the `file:///` URL `url`, or nil when `url` is no such URL or the folder doesn't
   exist."
   ^Path [url]
@@ -33,7 +33,7 @@
       (when (Files/isDirectory path (make-array LinkOption 0))
         (.toRealPath path (make-array LinkOption 0))))))
 
-(defn- hidden?
+(defn- hidden-path?
   "Whether a name in `path`, relative to the folder, starts with a dot."
   [^Path path]
   (boolean (some #(str/starts-with? (str %) ".") path)))
@@ -47,7 +47,7 @@
           (comp (filter #(Files/isRegularFile % no-follow))
                 (keep (fn [^Path file]
                         (let [path (.relativize root file)]
-                          (when-not (hidden? path)
+                          (when-not (hidden-path? path)
                             [(str/join "/" path) file])))))
           (iterator-seq (.iterator paths)))))
 
@@ -162,4 +162,4 @@
 (defn repository
   "The repository of the folder at the `file:///` URL `url`. Throws when there is no folder at `url`."
   ^java.io.Closeable [url]
-  (->FolderRepository (or (folder url) (throw (url-error url)))))
+  (->FolderRepository (or (folder-path url) (throw (url-error url)))))
