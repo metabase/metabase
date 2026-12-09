@@ -11,7 +11,7 @@
     "extract": {
       "plugins": [
         [
-          "./bin/i18n/babel-plugin-extract.cjs",
+          "./bin/i18n/babel-plugin-extract.js",
           {
             "extract": {
               "output": "locales/metabase-frontend.pot"
