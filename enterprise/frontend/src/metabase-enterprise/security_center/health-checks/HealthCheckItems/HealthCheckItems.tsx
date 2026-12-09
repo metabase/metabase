@@ -24,6 +24,7 @@ const PassedItems = ({ checkId, items }: PassedItemsProps) => {
     <Accordion
       radius={0}
       transitionDuration={0}
+      keepMounted={false}
       classNames={{ content: S.passedContent }}
     >
       <Accordion.Item value="passed">
