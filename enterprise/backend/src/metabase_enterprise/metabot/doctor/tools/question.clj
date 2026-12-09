@@ -1,8 +1,8 @@
 (ns metabase-enterprise.metabot.doctor.tools.question
   "The doctor tool that reads one saved question: `question_status`.
 
-  Its output holds the name, the kind and the database of the question, the state in Metabase of the table that the
-  question reads, and the newest runs of the question with the error of each failed run. Metabase stores that error
+  Its output holds the name, the kind and the database of the question, the state in Metabase of the source table of
+  the question, and the newest runs of the question with the error of each failed run. Metabase stores that error
   text as the database wrote it, so it can hold table names, column names and values from the query.
   [[metabase-enterprise.metabot.doctor.redact]] tells which data is not redacted, and why."
   (:require
@@ -35,22 +35,24 @@
        (when archived ", in the trash")))
 
 (defn- table-line
-  "The state in Metabase of the table that `card` reads. Only a question that is built in the query builder records its
-  table. A SQL question names its tables in its SQL."
+  "The state in Metabase of the source table of `card`. Only a question that is built in the query builder records a
+  table, and it is the source table of the first stage only: a joined table is not in `table_id`. A SQL question names
+  its tables in its SQL."
   [{:keys [table_id query_type]}]
   (let [table (some-> table_id warehouse-schema/table)]
     (cond
       table
-      (str "Table that it reads: " (some-> (:schema table) (str ".")) (doctor.common/label table)
+      (str "Source table: " (some-> (:schema table) (str ".")) (doctor.common/label table)
            (if (:active table)
              ", active in Metabase: the newest sync found it in the database."
-             ", not active in Metabase: the newest sync did not find it in the database."))
+             ", not active in Metabase: the newest sync did not find it in the database.")
+           " A join can read other tables. Read the question with read_resource to see them.")
 
       (= :native query_type)
-      "Table that it reads: not recorded for a SQL question. Read its SQL with read_resource."
+      "Source table: not recorded for a SQL question. Read its SQL with read_resource."
 
       :else
-      "Table that it reads: not recorded.")))
+      "Source table: not recorded.")))
 
 (defn- newest-sync-line [database-id]
   ;; Only the end of the newest successful sync is used, so the window for failed tasks starts now.
@@ -99,7 +101,7 @@
   tools/Tool
   (declaration [_]
     {:name        "question_status"
-     :description (str "Read one saved question, model or metric: its database, the table it reads and whether "
+     :description (str "Read one saved question, model or metric: its database, its source table and whether "
                        "that table is active in Metabase, when the database last synced, and its newest runs with "
                        "the error of each failed run. Call this when a question fails or shows wrong data, before "
                        "you ask the admin for its error. Use search to find the question's id from its name.")

@@ -41,9 +41,10 @@
           (is (= (str "Question: Stripe invoices (id " card-id "), a saved question, built in the query builder")
                  (first lines)))
           (is (= (str "Database: " (:name (mt/db)) " (id " (mt/id) ")") (second lines))))
-        (testing "the table that it reads is active in Metabase"
-          (is (= (str "Table that it reads: PUBLIC.VENUES (id " (mt/id :venues) "), active in Metabase: the newest "
-                      "sync found it in the database.")
+        (testing "the source table is active in Metabase, and a join can read other tables"
+          (is (= (str "Source table: PUBLIC.VENUES (id " (mt/id :venues) "), active in Metabase: the newest "
+                      "sync found it in the database. A join can read other tables. Read the question with "
+                      "read_resource to see them.")
                  (nth lines 2))))
         (testing "when the newest sync of the database ended"
           (is (re-find #"^Newest successful sync of the database ended: \d{4}-" (nth lines 3))))
@@ -71,13 +72,13 @@
                                                                  (lib/query mp (lib.metadata/table mp table-id)))}]
       (t2/update! :model/Table :id table-id {:active false})
       (is (str/includes? (run-tool card-id)
-                         (str "Table that it reads: stripe_data.invoice (id " table-id "), not active in Metabase: "
+                         (str "Source table: stripe_data.invoice (id " table-id "), not active in Metabase: "
                               "the newest sync did not find it in the database.")))))
   (testing "a SQL question does not record its table"
     (mt/with-temp [:model/Card {card-id :id} {:name "SQL" :dataset_query (mt/native-query {:query "SELECT 1"})}]
       (let [out (run-tool card-id)]
         (is (str/includes? out ", a saved question, written in SQL"))
-        (is (str/includes? out "Table that it reads: not recorded for a SQL question.")))))
+        (is (str/includes? out "Source table: not recorded for a SQL question.")))))
   (testing "a model in the trash"
     (mt/with-temp [:model/Card {card-id :id} {:name "Old model" :type :model :archived true
                                               :dataset_query (venues-query)}]
