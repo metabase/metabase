@@ -79,10 +79,12 @@
 (def ^:private password-fail-message (deferred-tru "Password did not match stored password."))
 (def ^:private password-fail-snippet (deferred-tru "did not match stored password"))
 
-(defn- password-login-disabled-exception
-  "The exception that refuses a login while password login is disabled."
+(defn- password-fail-exception
+  "The 401 for a wrong password, which does not say whether the account exists."
   []
-  (ex-info (tru "Password login is disabled for this instance.") {:status-code 400}))
+  (ex-info (str password-fail-message)
+           {:status-code 401
+            :errors      {:password password-fail-snippet}}))
 
 (defn- password-login-refused-exception
   "The exception that refuses a failed `POST /api/session` login while password login is disabled.
@@ -114,9 +116,7 @@
 
            (= (:error result) :invalid-credentials)
            (throw (if (session.settings/enable-password-login)
-                    (ex-info (str password-fail-message)
-                             {:status-code 401
-                              :errors {:password password-fail-snippet}})
+                    (password-fail-exception)
                     (password-login-refused-exception)))
 
            (:success? result)
@@ -173,10 +173,7 @@
       (email-login username password device-info) ; Then try local authentication
       ;; If nothing succeeded complain about it
       ;; Don't leak whether the account doesn't exist or the password was incorrect
-      (throw
-       (ex-info (str password-fail-message)
-                {:status-code 401
-                 :errors      {:password password-fail-snippet}}))))
+      (throw (password-fail-exception))))
 
 (defn- session-response
   "Ring response that sets the session cookies for a freshly created `session`.
@@ -456,7 +453,7 @@
         ;; `with-fallback` would report the failure as an invalid token. Such a user is sent to
         ;; /auth/login to use their SSO provider.
         _            (when-not (or (:success? grant-result) (session.settings/enable-password-login))
-                       (throw (password-login-disabled-exception)))
+                       (throw (ex-info (tru "Password login is disabled for this instance.") {:status-code 400})))
         skip-session (boolean (when-not (:success? grant-result)
                                 (some-> (auth-identity/parse-token-user-id (:token credentials))
                                         session.db/user-sso-source
