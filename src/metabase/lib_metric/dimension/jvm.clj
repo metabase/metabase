@@ -150,8 +150,8 @@
                    (:table-id column) (assoc :table-id (:table-id column)))})))
 
 (mu/defn- card-table-and-database-id :- [:maybe [:map
-                                                  [:table_id    {:optional true} [:maybe ::lib.schema.id/table]]
-                                                  [:database_id {:optional true} [:maybe ::lib.schema.id/database]]]]
+                                                 [:table_id    {:optional true} [:maybe ::lib.schema.id/table]]
+                                                 [:database_id {:optional true} [:maybe ::lib.schema.id/database]]]]
   "[[lib-metric.db/card-table-and-database-id]] of the Card with `card-id`, read once for each `metadata-provider`."
   [metadata-provider :- ::lib.schema.metadata/metadata-provider
    card-id           :- ::lib.schema.id/card]
