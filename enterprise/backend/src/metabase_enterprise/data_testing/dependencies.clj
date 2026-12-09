@@ -1,19 +1,19 @@
 (ns metabase-enterprise.data-testing.dependencies
-  "The dependencies specs of the saved-test models. A saved test depends on its subject, on the tables its inputs stand
-  in for, on the test fixtures they name, and on what the SQL of its `:sql` inputs reads. Its expectations add nothing: their SQL may read only the
-  inputs and the subject's output."
+  "The dependencies specs of the saved-test models. A saved test depends on its subject, on the tables that its inputs
+  stand in for, on the test fixtures that its inputs name, and on what the SQL of its `:sql` inputs reads."
   (:require
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.fixture :as data-testing.fixture]
+   [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.data-testing.util :as data-testing.util]
    [metabase.dependencies.core :as dependencies]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.util :as u]
    [metabase.util.malli :as mu]))
-
-(set! *warn-on-reflection* true)
 
 (def ^:private test-type->entity-type
   "The entity type of each saved-test model's nodes, by the test type of the model."
@@ -23,70 +23,96 @@
    :measure   :measure-test
    :action    :action-test})
 
-(defn- input-table-ids
+(def ^:private SavedTests
+  [:sequential ::data-testing.schema/saved-test])
+
+(def ^:private Table
+  [:map {:closed true}
+   [:id     ::lib.schema.id/table]
+   [:db_id  ::lib.schema.id/database]
+   [:schema [:maybe :string]]
+   [:name   :string]])
+
+(mu/defn- input-table-ids :- [:set ::lib.schema.id/table]
   "The ids of the tables among `tables`, active Tables of one Database whose default schema is `default-schema`, that
-  the inputs `inputs` stand in for. An input without a schema stands in for a table of the default schema, as the run
-  replaces it."
-  [inputs tables default-schema]
-  (let [table-key (fn [schema table-name] [(data-testing.util/fold-identifier schema)
-                                           (data-testing.util/fold-identifier table-name)])
-        key->ids  (u/group-by #(table-key (:schema %) (:name %)) :id conj #{} tables)]
+  the inputs `inputs` stand in for. An input without a schema stands in for the table of that name in the default
+  schema."
+  [inputs         :- ::data-testing.schema/inputs
+   tables         :- [:sequential Table]
+   default-schema :- [:maybe :string]]
+  (let [key->ids (u/group-by #(data-testing.util/table-key nil %) :id conj #{} tables)]
     (into #{}
-          (mapcat (fn [{{:keys [schema name]} :table}]
-                    (key->ids (table-key (or schema default-schema) name))))
+          (mapcat #(key->ids (data-testing.util/table-key default-schema (:table %))))
           inputs)))
 
-(defn- sql-input-dependencies
+(mu/defn- sql-input-dependencies :- [:maybe :metabase.dependencies.schema/dependencies]
   "The union of the dependencies of the SQL of the `:sql` inputs `inputs`, read through `metadata-provider`."
-  [inputs metadata-provider]
+  [inputs            :- ::data-testing.schema/inputs
+   metadata-provider :- ::lib.schema.metadata/metadata-provider]
   (apply dependencies/merge-dependencies
-         (for [{:keys [format sql]} inputs
-               :when (= :sql format)]
+         (for [{input-format :format, sql :sql} inputs
+               :when (= :sql input-format)]
            (dependencies/native-query-dependencies (lib/native-query metadata-provider sql)))))
 
-(mu/defn- hydrate :- [:sequential :map]
-  "The saved tests `saved-tests` of the model whose saved-test spec is `test-spec` with their dependencies, or the
-  exception that computing them threw, in their metadata, which [[saved-test-dependencies]] reads: their subjects,
-  the Databases of those, and the tables and fixtures their inputs name are each loaded once. A fixture this instance
-  lacks gives no edge."
-  [{:keys [test-type subject-key subjects database-id]} :- :map
-   saved-tests                                          :- [:sequential :map]]
-  (let [id->subject (u/index-by :id (subjects (into [] (comp (keep subject-key) (distinct)) saved-tests)))
+(defn- subjects-by-id
+  [{:keys [subject-key subjects]} saved-tests]
+  (u/index-by :id (subjects (into [] (comp (keep subject-key) (distinct)) saved-tests))))
+
+(defn- metadata-providers-by-database-id
+  [database-ids]
+  (u/index-by identity lib-be/application-database-metadata-provider database-ids))
+
+(defn- tables-by-database-id
+  [database-ids saved-tests]
+  (let [folded-names (into []
+                           (comp (mapcat :inputs)
+                                 (map (comp data-testing.util/fold-identifier :name :table))
+                                 (distinct))
+                           saved-tests)]
+    (if (and (seq database-ids) (seq folded-names))
+      (group-by :db_id (data-testing.db/active-tables-named (vec database-ids) folded-names))
+      {})))
+
+(defn- fixture-ids-by-entity-id
+  [saved-tests]
+  (u/index-by :entity_id :id (data-testing.db/test-fixtures-by-entity-ids
+                              (into [] (comp (mapcat (comp data-testing.fixture/fixture-ids :inputs)) (distinct))
+                                    saved-tests)
+                              [:id :entity_id])))
+
+(defn- test-dependencies
+  [{:keys [test-type subject-key]}
+   {:keys [database-id metadata-provider tables fixture-ids]}
+   {:keys [inputs] :as saved-test}]
+  (dependencies/merge-dependencies
+   (when-let [subject-id (subject-key saved-test)]
+     {test-type #{subject-id}})
+   {:test-fixture (into #{} (keep fixture-ids) (data-testing.fixture/fixture-ids inputs))}
+   (when metadata-provider
+     (dependencies/merge-dependencies
+      {:table (input-table-ids inputs
+                               (get tables database-id [])
+                               (:default-schema (lib.metadata/database metadata-provider)))}
+      (sql-input-dependencies inputs metadata-provider)))))
+
+(mu/defn- hydrate :- SavedTests
+  "The saved tests `saved-tests`, of the model whose saved-test spec is `test-spec`. Each test has in its metadata its
+  dependencies, or the exception that computing them threw; [[saved-test-dependencies]] reads them there. A fixture
+  that this instance lacks gives no edge."
+  [{:keys [subject-key database-id] :as test-spec} :- :map
+   saved-tests                                     :- SavedTests]
+  (let [id->subject (subjects-by-id test-spec saved-tests)
         test-db-id  #(some-> (id->subject (subject-key %)) database-id)
-        db-id->mp   (into {}
-                          (map (juxt identity lib-be/application-database-metadata-provider))
-                          (into #{} (keep test-db-id) saved-tests))
-        folded-names  (into []
-                            (comp (mapcat :inputs)
-                                  (map (comp data-testing.util/fold-identifier :name :table))
-                                  (distinct))
-                            saved-tests)
-        db-id->tables (if (and (seq db-id->mp) (seq folded-names))
-                        (group-by :db_id (data-testing.db/active-tables-named (vec (keys db-id->mp)) folded-names))
-                        {})
-        eid->fixture-id (into {}
-                              (map (juxt :entity_id :id))
-                              (data-testing.db/test-fixtures-by-entity-ids
-                               (into [] (comp (mapcat (comp data-testing.fixture/fixture-ids :inputs)) (distinct))
-                                     saved-tests)
-                               [:id :entity_id]))]
-    (mapv (fn [{:keys [inputs] :as saved-test}]
+        db-id->mp   (metadata-providers-by-database-id (into #{} (keep test-db-id) saved-tests))
+        context     {:tables      (tables-by-database-id (keys db-id->mp) saved-tests)
+                     :fixture-ids (fixture-ids-by-entity-id saved-tests)}]
+    (mapv (fn [saved-test]
             (vary-meta saved-test assoc ::dependencies
                        (try
-                         (let [db-id (test-db-id saved-test)
-                               mp    (db-id->mp db-id)]
-                           (dependencies/merge-dependencies
-                            (when-let [subject-id (subject-key saved-test)]
-                              {test-type #{subject-id}})
-                            {:test-fixture (into #{}
-                                                 (keep eid->fixture-id)
-                                                 (data-testing.fixture/fixture-ids inputs))}
-                            (when mp
-                              {:table (input-table-ids inputs
-                                                       (db-id->tables db-id)
-                                                       (:default-schema (lib.metadata/database mp)))})
-                            (when mp
-                              (sql-input-dependencies inputs mp))))
+                         (let [db-id (test-db-id saved-test)]
+                           (test-dependencies test-spec
+                                              (assoc context :database-id db-id :metadata-provider (db-id->mp db-id))
+                                              saved-test))
                          (catch Exception e
                            e))))
           saved-tests)))
@@ -94,17 +120,17 @@
 (mu/defn- saved-test-dependencies :- :metabase.dependencies.schema/dependencies
   "The dependencies of the saved test `saved-test`, which [[hydrate]] put in its metadata. Throws the exception that
   computing them threw."
-  [saved-test :- :map]
-  (let [deps (::dependencies (meta saved-test))]
+  [saved-test :- ::data-testing.schema/saved-test]
+  (let [dependencies (::dependencies (meta saved-test))]
     (cond
-      (nil? deps)                (throw (ex-info "The dependencies of the saved test were not hydrated"
-                                                 {:id (:id saved-test)}))
-      (instance? Throwable deps) (throw deps)
-      :else                      deps)))
+      (nil? dependencies)                (throw (ex-info "The dependencies of the saved test were not hydrated"
+                                                         {:id (:id saved-test)}))
+      (instance? Throwable dependencies) (throw dependencies)
+      :else                              dependencies)))
 
 (mu/defn- items :- [:maybe :map]
-  "The query of the saved tests of `model`, whose saved-test spec is `test-spec`, that the dependencies lists hold for
-  `opts`: those whose subject they hold."
+  "Returns the query of the saved tests of `model` whose subject the dependencies lists hold for `opts` without its
+  `:card-types`."
   [model                           :- :keyword
    {:keys [test-type subject-key]} :- :map
    opts                            :- :metabase.dependencies.items/items-opts]

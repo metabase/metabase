@@ -256,9 +256,7 @@
                 (let [catalogs (->> references (map :catalog) sort (m/distinct-by data-testing.u/fold-identifier))]
                   (when (next catalogs)
                     [(first (sort (map #(table-label (dissoc % :catalog)) references))) (vec catalogs)]))))
-        (vals (group-by (fn [{:keys [schema name]}]
-                          [(data-testing.u/fold-identifier (or schema default-schema))
-                           (data-testing.u/fold-identifier name)])
+        (vals (group-by #(data-testing.u/table-key default-schema %)
                         (data-testing.compile/referenced-catalogs driver sql)))))
 
 (mu/defn check-catalogs :- :nil
