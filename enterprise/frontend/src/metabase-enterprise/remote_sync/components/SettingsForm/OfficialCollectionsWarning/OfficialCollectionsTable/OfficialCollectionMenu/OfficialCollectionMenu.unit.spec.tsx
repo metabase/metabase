@@ -7,8 +7,9 @@ import {
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
-import { renderWithProviders, screen, waitFor } from "__support__/ui";
-import type { RemoteSyncType } from "metabase-types/api";
+import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
+import { defer } from "metabase/utils/promise";
+import type { Collection, RemoteSyncType } from "metabase-types/api";
 import { createMockCollection } from "metabase-types/api/mocks";
 
 import type { OfficialCollectionsTableRow } from "../types";
@@ -21,18 +22,24 @@ const COLLECTION = createMockCollection({
   authority_level: "official",
 });
 
+const UPDATE_URL = `path:/api/collection/${COLLECTION.id}`;
+
 type SetupOpts = {
   isOfficial?: boolean;
   isRemoteSyncEnabled?: boolean;
   remoteSyncType?: RemoteSyncType;
-  hasUpdateError?: boolean;
+  isBranchReadOnly?: boolean;
+  updateResponse?: Promise<Collection>;
+  updateError?: string;
 };
 
 function setup({
   isOfficial = true,
   isRemoteSyncEnabled = false,
   remoteSyncType = "read-write",
-  hasUpdateError = false,
+  isBranchReadOnly = false,
+  updateResponse,
+  updateError,
 }: SetupOpts = {}) {
   const row: OfficialCollectionsTableRow = {
     id: COLLECTION.id,
@@ -41,10 +48,15 @@ function setup({
     children: [],
   };
 
-  if (hasUpdateError) {
-    setupUpdateCollectionEndpointWithError(COLLECTION.id);
+  if (updateError != null) {
+    setupUpdateCollectionEndpointWithError(COLLECTION.id, {
+      error: updateError,
+      status: 403,
+    });
   } else {
-    setupUpdateCollectionEndpoint(COLLECTION);
+    setupUpdateCollectionEndpoint(COLLECTION, updateResponse, {
+      body: { authority_level: null },
+    });
   }
 
   renderWithProviders(<OfficialCollectionMenu row={row} />, {
@@ -52,6 +64,7 @@ function setup({
       settings: mockSettings({
         "remote-sync-enabled": isRemoteSyncEnabled,
         "remote-sync-type": remoteSyncType,
+        "remote-sync-branch-read-only": isBranchReadOnly,
       }),
     }),
     withUndos: true,
@@ -62,10 +75,8 @@ async function openMenu() {
   await userEvent.click(screen.getByRole("button", { name: "Sales options" }));
 }
 
-function getUpdateRequestBodies(): unknown[] {
-  return fetchMock.callHistory
-    .calls(`update-collection-${COLLECTION.id}`)
-    .map((call) => JSON.parse(String(call.options.body)));
+function getRemoveItem() {
+  return screen.getByRole("menuitem", { name: /Remove Official badge/ });
 }
 
 describe("OfficialCollectionMenu", () => {
@@ -81,24 +92,40 @@ describe("OfficialCollectionMenu", () => {
   it("removes Official badge", async () => {
     setup();
     await openMenu();
-    await userEvent.click(
-      screen.getByRole("menuitem", { name: /Remove Official badge/ }),
-    );
+    await userEvent.click(getRemoveItem());
 
     await waitFor(() =>
-      expect(getUpdateRequestBodies()).toEqual([{ authority_level: null }]),
+      expect(fetchMock.callHistory.called(UPDATE_URL)).toBe(true),
     );
   });
 
-  it("shows error when removing Official badge fails", async () => {
-    setup({ hasUpdateError: true });
+  it("shows loader while removing Official badge", async () => {
+    const response = defer<Collection>();
+    setup({ updateResponse: response.promise });
     await openMenu();
-    await userEvent.click(
-      screen.getByRole("menuitem", { name: /Remove Official badge/ }),
-    );
+    await userEvent.click(getRemoveItem());
 
     expect(
-      await screen.findByText("Failed to remove the Official badge from Sales"),
+      await within(getRemoveItem()).findByTestId("loading-indicator"),
+    ).toBeInTheDocument();
+    expect(getRemoveItem()).toBeDisabled();
+
+    response.resolve(COLLECTION);
+    await waitFor(() =>
+      expect(
+        within(getRemoveItem()).queryByTestId("loading-indicator"),
+      ).not.toBeInTheDocument(),
+    );
+    expect(getRemoveItem()).toBeEnabled();
+  });
+
+  it("shows server error when removing Official badge fails", async () => {
+    setup({ updateError: "You don't have permissions to do that." });
+    await openMenu();
+    await userEvent.click(getRemoveItem());
+
+    expect(
+      await screen.findByText("You don't have permissions to do that."),
     ).toBeInTheDocument();
   });
 
@@ -113,40 +140,46 @@ describe("OfficialCollectionMenu", () => {
   });
 
   it("allows removing Official badge while remote sync is off", async () => {
-    setup({ isRemoteSyncEnabled: false, remoteSyncType: "read-only" });
+    setup({
+      isRemoteSyncEnabled: false,
+      remoteSyncType: "read-only",
+      isBranchReadOnly: true,
+    });
     await openMenu();
 
-    expect(
-      screen.getByRole("menuitem", { name: /Remove Official badge/ }),
-    ).toBeEnabled();
+    expect(getRemoveItem()).toBeEnabled();
   });
 
   it("allows removing Official badge with git-backed version control", async () => {
     setup({ isRemoteSyncEnabled: true, remoteSyncType: "read-write" });
     await openMenu();
 
-    expect(
-      screen.getByRole("menuitem", { name: /Remove Official badge/ }),
-    ).toBeEnabled();
+    expect(getRemoveItem()).toBeEnabled();
   });
 
   it("disables removing Official badge while publishing from Git", async () => {
     setup({ isRemoteSyncEnabled: true, remoteSyncType: "read-only" });
     await openMenu();
-    const removeItem = screen.getByRole("menuitem", {
-      name: /Remove Official badge/,
-    });
 
-    expect(removeItem).toBeDisabled();
-    await userEvent.hover(removeItem);
+    expect(getRemoveItem()).toBeDisabled();
+    await userEvent.hover(getRemoveItem());
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "Official badges can't be removed while publishing from Git",
+      "Official badges can't be removed while synced content is read-only here",
     );
 
-    await userEvent.click(removeItem);
-    expect(
-      screen.getByRole("menuitem", { name: /Remove Official badge/ }),
-    ).toBeInTheDocument();
-    expect(getUpdateRequestBodies()).toEqual([]);
+    await userEvent.click(getRemoveItem());
+    expect(getRemoveItem()).toBeInTheDocument();
+    expect(fetchMock.callHistory.called(UPDATE_URL)).toBe(false);
+  });
+
+  it("disables removing Official badge while main branch is protected", async () => {
+    setup({
+      isRemoteSyncEnabled: true,
+      remoteSyncType: "read-write",
+      isBranchReadOnly: true,
+    });
+    await openMenu();
+
+    expect(getRemoveItem()).toBeDisabled();
   });
 });

@@ -41,7 +41,7 @@ export function OfficialCollectionsTable({
     <Stack gap="sm">
       <Text fw="bold">{title}</Text>
       <Card p={0} shadow="none" withBorder>
-        <TreeTable instance={treeTableInstance} ariaLabel={title} static />
+        <TreeTable instance={treeTableInstance} ariaLabel={title} />
       </Card>
     </Stack>
   );

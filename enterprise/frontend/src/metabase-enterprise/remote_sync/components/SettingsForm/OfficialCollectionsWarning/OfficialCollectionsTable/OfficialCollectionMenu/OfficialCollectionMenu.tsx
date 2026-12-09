@@ -1,18 +1,20 @@
 import { t } from "ttag";
 
 import { useUpdateCollectionMutation } from "metabase/api";
+import { getErrorMessage } from "metabase/api/utils/errors";
 import { REGULAR_COLLECTION } from "metabase/common/collections/constants";
 import { ForwardRefLink } from "metabase/common/components/Link";
 import { MoreMenuButton } from "metabase/common/data-studio/components/MoreMenuButton";
 import { useMetadataToasts } from "metabase/common/hooks";
-import { useSetting } from "metabase/settings";
-import { Icon, Menu, Tooltip } from "metabase/ui";
+import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
+import { useSelector } from "metabase/redux";
+import { Icon, Loader, Menu, PORTAL_CONTAINER_ID, Tooltip } from "metabase/ui";
 import * as Urls from "metabase/urls";
 
 import type { OfficialCollectionsTableRow } from "../types";
 
 type OfficialCollectionMenuProps = {
-  row: OfficialCollectionsTableRow;
+  readonly row: OfficialCollectionsTableRow;
 };
 
 export function OfficialCollectionMenu({ row }: OfficialCollectionMenuProps) {
@@ -37,17 +39,14 @@ export function OfficialCollectionMenu({ row }: OfficialCollectionMenuProps) {
 }
 
 type RemoveOfficialBadgeMenuItemProps = {
-  row: OfficialCollectionsTableRow;
+  readonly row: OfficialCollectionsTableRow;
 };
 
 function RemoveOfficialBadgeMenuItem({
   row,
 }: RemoveOfficialBadgeMenuItemProps) {
-  const isRemoteSyncEnabled = useSetting("remote-sync-enabled");
-  const remoteSyncType = useSetting("remote-sync-type");
-  const isRemoteSyncReadOnly =
-    Boolean(isRemoteSyncEnabled) && remoteSyncType === "read-only";
-  const [updateCollection] = useUpdateCollectionMutation();
+  const isRemoteSyncReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
+  const [updateCollection, { isLoading }] = useUpdateCollectionMutation();
   const { sendErrorToast } = useMetadataToasts();
 
   const handleClick = async () => {
@@ -56,19 +55,22 @@ function RemoveOfficialBadgeMenuItem({
       authority_level: REGULAR_COLLECTION.type,
     });
     if (error) {
-      sendErrorToast(t`Failed to remove the Official badge from ${row.name}`);
+      sendErrorToast(getErrorMessage(error));
     }
   };
 
   return (
     <Tooltip
-      label={t`Official badges can't be removed while publishing from Git`}
+      label={t`Official badges can't be removed while synced content is read-only here`}
       disabled={!isRemoteSyncReadOnly}
       position="right"
+      portalProps={{ target: `#${PORTAL_CONTAINER_ID}` }}
     >
       <Menu.Item
         leftSection={<Icon name="close" />}
-        disabled={isRemoteSyncReadOnly}
+        rightSection={isLoading ? <Loader size="xs" /> : undefined}
+        closeMenuOnClick={false}
+        disabled={isRemoteSyncReadOnly || isLoading}
         onClick={handleClick}
       >
         {t`Remove Official badge`}

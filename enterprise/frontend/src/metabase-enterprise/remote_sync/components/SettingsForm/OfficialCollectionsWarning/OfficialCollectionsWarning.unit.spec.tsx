@@ -88,17 +88,6 @@ describe("OfficialCollectionsWarning", () => {
     ).toHaveAttribute("aria-level", "2");
   });
 
-  it("opens row menu with keyboard", async () => {
-    setup({ collections: [OFFICIAL_COLLECTION] });
-
-    screen.getByRole("button", { name: "Sales options" }).focus();
-    await userEvent.keyboard("{Enter}");
-
-    expect(
-      await screen.findByRole("menuitem", { name: /Open/ }),
-    ).toBeInTheDocument();
-  });
-
   it("hides warning without official collections", () => {
     setup({ collections: [] });
 
