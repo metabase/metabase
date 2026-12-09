@@ -106,6 +106,19 @@ describe("GaugeContainer", () => {
     expect(getSegmentPaths(root)).toEqual(getSegmentPaths(expected));
   });
 
+  it("renders finite positions when the only segment has a missing bound (metabase#86183)", () => {
+    const root = setup({ segments: [{ min: 0, max: null, color: GREEN }] });
+
+    expect(getSegmentFills(root)).toEqual([GREEN]);
+    expect(getNaNAttributes(root)).toEqual([]);
+  });
+
+  it("renders finite positions when the only segment has no width and holds the value (metabase#86183)", () => {
+    const root = setup({ segments: [{ min: 42, max: 42, color: GREEN }] });
+
+    expect(getNaNAttributes(root)).toEqual([]);
+  });
+
   it("spans the range across overlapping segments", () => {
     const outer = { min: 0, max: 100, color: RED };
     const alone = setup({ segments: [outer] });

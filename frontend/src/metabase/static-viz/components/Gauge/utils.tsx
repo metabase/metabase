@@ -47,6 +47,11 @@ export function calculateRelativeValueAngle(
   minValue: number,
   maxValue: number,
 ) {
+  // like the interactive gauge's d3 scale, a range with no width puts every value in the middle
+  if (maxValue === minValue) {
+    return GAUGE_ARC_ANGLE / 2;
+  }
+
   return ((value - minValue) / (maxValue - minValue)) * GAUGE_ARC_ANGLE;
 }
 
