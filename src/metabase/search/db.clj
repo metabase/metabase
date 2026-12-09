@@ -589,6 +589,19 @@
   (t2/query-one conn {:select [[[:clock-timestamp] :now]
                                [[:current-timestamp-plus-ms duration-millis] :expires_at]]}))
 
+(defn postgres-idle-transaction-timeout-ms
+  "Read the PostgreSQL idle transaction timeout on `conn`. Zero means unlimited."
+  [conn]
+  (:timeout_ms (t2/query-one conn ["SELECT setting::bigint AS timeout_ms
+                                  FROM pg_catalog.pg_settings
+                                  WHERE name = 'idle_in_transaction_session_timeout'"])))
+
+(defn set-local-postgres-idle-transaction-timeout!
+  "Set the PostgreSQL idle transaction timeout in the current transaction on `conn`."
+  [conn timeout-ms]
+  ;; Use literal SET LOCAL so transaction pooling proxies can recognize its scope.
+  (t2/query conn (str "SET LOCAL idle_in_transaction_session_timeout = " (long timeout-ms))))
+
 (def ^:private LeaseCoordinate
   [:map {:closed true}
    [:engine :string]
