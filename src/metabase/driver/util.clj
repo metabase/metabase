@@ -495,7 +495,7 @@
 (def ^:private skip-internal-features
   #{;; used intenrally during the sync process, does not really need to be hydrated
     :metadata/table-writable-check
-    ;; sync asks it for the driver itself; it says nothing a client needs
+    ;; only sync checks this, for the driver itself; a client has no use for it
     :table-statistics})
 
 (defn- feature-set
