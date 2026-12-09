@@ -200,14 +200,14 @@
   [_ {:keys [in-place?]}]
   (try
     (search.index/ensure-ready!)
-    ;; A reset in the readiness check orphans the pending table it replaced. Drop it before populating, so a node
-    ;; still writing to it finds it gone.
-    (search.index/delete-obsolete-tables!)
     (let [table (if in-place?
                   (search.index/active-table)
                   (search.index/maybe-create-pending!))]
       (when-not table
         (throw (ex-info "No destination for search rebuild" {})))
+      ;; A reset, or the fresh pending table a leased rebuild always creates, orphans the pending table it replaced.
+      ;; Drop it before populating, so a node still writing to it finds it gone.
+      (search.index/delete-obsolete-tables!)
       (when in-place?
         (search.index/clear-active-table! table))
       (let [rebuild (search.index/rebuild-context table)]
