@@ -47,7 +47,8 @@
    [metabase.util.quoting :as quoting]
    [toucan2.core :as t2])
   (:import
-   (java.sql SQLException)))
+   (java.sql SQLException)
+   (java.util.regex Pattern)))
 
 (set! *warn-on-reflection* true)
 
@@ -1062,11 +1063,29 @@
                   cause)))
 
 (def ^:private permanent-failure-throwers
-  "The functions that throw a bare `Exception` for a failure that a retry does not change, as JVM class names: a table
-  under the card is inactive, the card was deleted after the read, and the driver of its database cannot load."
-  #{"metabase.query_processor.middleware.permissions$throw_inactive_table_error"
-    "metabase.query_permissions.impl$found_card"
-    "metabase.driver.impl$require_driver_ns"})
+  "The functions that throw a bare `Exception` for a failure that a retry does not change: a table under the card is
+  inactive, the card was deleted after the read, and the driver of its database cannot load or does not register."
+  '#{metabase.query-processor.middleware.permissions/throw-inactive-table-error
+     metabase.query-permissions.impl/found-card
+     metabase.driver.impl/require-driver-ns
+     metabase.driver.impl/load-driver-namespace-if-needed!})
+
+(defn- function-class-pattern
+  "A regex that matches the JVM class names of the code in the body of the function `fn-symbol`."
+  [fn-symbol]
+  (let [quoted (fn [s] (Pattern/quote (munge s)))]
+    (re-pattern
+     (str (quoted (namespace fn-symbol)) "\\$"
+          ;; a `defn` compiles to `<ns>$<name>`. A `mu/defn` compiles to the same class in production, but with
+          ;; instrumentation, in dev and test, to `<ns>$fn__<n>$<name>&__<n>`.
+          "(?:" (quoted (name fn-symbol))
+          "|fn__\\d+\\$" (quoted (str (name fn-symbol) "&")) "__\\d+)"
+          ;; a closure in the function body has a class name of its own, `<function class>$fn__<n>`
+          "(?:\\$.*)?"))))
+
+(def ^:private permanent-failure-class-patterns
+  "The class name patterns of [[permanent-failure-throwers]]."
+  (mapv function-class-pattern permanent-failure-throwers))
 
 (defn- permanent-bare-exception?
   "Whether `e` is a bare `Exception` that one of [[permanent-failure-throwers]] threw.
@@ -1078,9 +1097,7 @@
    (when (= Exception (class e))
      (when-let [^StackTraceElement frame (first (.getStackTrace e))]
        (let [class-name (.getClassName frame)]
-         ;; a closure in the function body has a class name of its own, `<function class>$fn__<n>`
-         (some #(or (= class-name %) (str/starts-with? class-name (str % "$")))
-               permanent-failure-throwers))))))
+         (some #(re-matches % class-name) permanent-failure-class-patterns))))))
 
 (defn- card-query
   "The query that uses `card` in `role`, `:source` or `:metric`.
@@ -1108,8 +1125,8 @@
         ;; card is broken: any other failure, such as a full connection pool while a native sandbox card loads its
         ;; metadata, stays an internal error. The permission check after preprocessing refuses an audit card with an
         ;; unwrapped `:invalid-query` or `:disabled-feature` error. Outside preprocessing, a card over an inactive
-        ;; table, a deleted card and a driver that cannot load give a bare `Exception`; any other one stays an internal
-        ;; error.
+        ;; table, a deleted card and a driver that cannot load or does not register give a bare `Exception`; any other
+        ;; one stays an internal error.
         (cond
           (database-error? e)                                                (throw e)
           (some #(= 403 (:status-code (ex-data %))) (u/full-exception-chain e)) false

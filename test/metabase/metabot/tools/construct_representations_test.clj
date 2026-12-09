@@ -4790,12 +4790,54 @@
           (doseq [[label throw!] {"a card that was deleted after the read"
                                   #(#'query-perms.impl/found-card {} Integer/MAX_VALUE)
                                   "a driver that cannot load"
-                                  #(#'driver.impl/require-driver-ns :metabot-test-driver-that-does-not-exist)}]
+                                  #(#'driver.impl/require-driver-ns :metabot-test-driver-that-does-not-exist)
+                                  "a driver that does not register after it loads"
+                                  #(mt/with-dynamic-fn-redefs [driver.impl/require-driver-ns (fn [& _])]
+                                     (driver.impl/load-driver-namespace-if-needed! :metabot-test-driver-that-never-registers))}]
             (testing label
+              (is (thrown? Exception (throw!)) "precondition: the function throws")
               (mt/with-dynamic-fn-redefs [qp.perms/check-query-permissions* (fn [_] (throw!))]
                 (is (=? {:class :recoverable
                          :code  :metabase.metabot.tools.recoverable.pipeline/card-source-preprocessing-failed}
-                        (build-outcome query)))))))))))
+                        (build-outcome query))))))
+          (testing "the driver that does not register throws its own message"
+            (is (thrown-with-msg? Exception #"^Driver not registered after loading: "
+                                  (mt/with-dynamic-fn-redefs [driver.impl/require-driver-ns (fn [& _])]
+                                    (driver.impl/load-driver-namespace-if-needed!
+                                     :metabot-test-driver-that-never-registers))))))))))
+
+(defn- exception-from
+  "A bare `Exception` whose first stack frame is in the JVM class `class-name`."
+  [class-name]
+  (doto (Exception. "Failure")
+    (.setStackTrace (into-array StackTraceElement [(StackTraceElement. class-name "invoke" "impl.clj" 1)]))))
+
+(deftest permanent-bare-exception-class-names-test
+  (testing "a known permanent thrower is matched by the class names its body compiles to"
+    (are [class-name] (true? (#'construct/permanent-bare-exception? (exception-from class-name)))
+      ;; `defn`
+      "metabase.driver.impl$require_driver_ns"
+      ;; a closure in the body
+      "metabase.driver.impl$require_driver_ns$fn__12"
+      ;; `mu/defn` in production
+      "metabase.driver.impl$load_driver_namespace_if_needed_BANG_"
+      "metabase.driver.impl$load_driver_namespace_if_needed_BANG_$fn__12"
+      ;; `mu/defn` with instrumentation, in dev and test
+      "metabase.driver.impl$fn__11$load_driver_namespace_if_needed_BANG__AMPERSAND___12"
+      "metabase.driver.impl$fn__11$load_driver_namespace_if_needed_BANG__AMPERSAND___12$fn__13"))
+  (testing "another function stays an unknown failure"
+    (are [class-name] (false? (#'construct/permanent-bare-exception? (exception-from class-name)))
+      "metabase.driver.impl$register_BANG_"
+      "metabase.driver.impl$require_driver_ns_x"
+      "metabase.driver.impl$fn__11$register_BANG__AMPERSAND___12"
+      "metabase.driver.implx$require_driver_ns"
+      "other.ns$require_driver_ns"))
+  (testing "an `ex-info` from a known permanent thrower stays an unknown failure"
+    (is (false? (#'construct/permanent-bare-exception?
+                 (doto (ex-info "Failure" {})
+                   (.setStackTrace (into-array StackTraceElement
+                                               [(StackTraceElement. "metabase.driver.impl$require_driver_ns"
+                                                                    "invoke" "impl.clj" 1)]))))))))
 
 (deftest card-source-check-permission-failure-is-a-refusal-test
   (testing "a permission failure under a query processor error in the card check is the refusal, not a 500"
