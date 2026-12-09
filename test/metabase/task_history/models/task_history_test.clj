@@ -295,13 +295,14 @@
           (let [answer (boolean (#'task-history/can-access?))]
             (is (= (repeat 6 [answer answer]) (:values (hydrate 6))))))))))
 
-(deftest notification-sends-test
+(deftest matching-rows-test
   (let [now   (t/offset-date-time)
         since (t/minus now (t/days 7))
-        ago   #(t/minus now (t/minutes %))]
-    (mt/with-temp [:model/Card        {card-id :id}  {:name "Revenue"}
+        ago   #(t/minus now (t/minutes %))
+        sends #{"notification-send" "channel-send"}]
+    (mt/with-temp [:model/Card        {card-id :id}  {:name "Toucan sightings"}
                    :model/TaskRun     {run-id :id}   {:run_type :alert :entity_type :card :entity_id card-id
-                                                      :status :success :started_at (ago 5)}
+                                                      :notification_id 42 :status :success :started_at (ago 5)}
                    :model/TaskRun     {gone-run :id} {:run_type :subscription :entity_type :dashboard
                                                       :entity_id Integer/MAX_VALUE :status :success :started_at (ago 5)}
                    :model/TaskHistory {send-id :id}  {:task "notification-send" :status :success :run_id run-id
@@ -318,24 +319,35 @@
                    :model/TaskHistory {old-id :id}   {:task "channel-send" :status :success :run_id run-id
                                                       :started_at (t/minus now (t/days 8))
                                                       :ended_at (t/minus now (t/days 8))}]
-      (let [ours #{send-id failed-id no-run-id gone-id other-id old-id}
-            rows (filter (comp ours :id) (task-history/notification-sends since nil 1000))]
-        (testing "it reads the send rows since `since`, newest first, with their run and its entity name"
+      (let [ours  #{send-id failed-id no-run-id gone-id other-id old-id}
+            ids   (fn [filters] (map :id (filter (comp ours :id) (:rows (task-history/matching-rows filters 1000)))))]
+        (testing "it reads the rows of the tasks since `since`, newest first, with their run and its entity name"
           (is (=? [{:id gone-id :run_id gone-run :run_type "subscription" :entity_type :dashboard :entity_name nil}
                    {:id no-run-id :run_id nil :run_type nil :entity_type nil :entity_id nil :entity_name nil}
                    {:id failed-id :task "channel-send" :status :failed :run_id run-id :run_type "alert"
-                    :entity_type :card :entity_id card-id :entity_name "Revenue"
+                    :entity_type :card :entity_id card-id :notification_id 42 :entity_name "Toucan sightings"
                     :task_details {:message "Slack API error: invalid_auth"}}
-                   {:id send-id :task "notification-send" :entity_name "Revenue"}]
-                  rows)))
+                   {:id send-id :task "notification-send" :entity_name "Toucan sightings"}]
+                  (filter (comp ours :id) (:rows (task-history/matching-rows {:tasks sends :since since} 1000))))))
         (testing "it narrows to a status"
-          (is (= [failed-id]
-                 (map :id (filter (comp ours :id) (task-history/notification-sends since :failed 1000))))))
-        (testing "it reads at most `limit` rows"
-          (is (= 1 (count (task-history/notification-sends since nil 1)))))))))
+          (is (= [failed-id] (ids {:tasks sends :since since :status :failed}))))
+        (testing "it narrows to the start time: `since` included, `until` excluded"
+          (is (= [old-id] (ids {:until since})))
+          (is (= [no-run-id failed-id] (ids {:tasks sends :since (ago 3) :until (ago 1)}))))
+        (testing "it narrows to the run, its type, its entity and its notification"
+          (is (= [failed-id send-id old-id] (ids {:run-id run-id})))
+          (is (= [gone-id] (ids {:run-type :subscription})))
+          (is (= [failed-id send-id old-id] (ids {:entity-type :card :entity-id card-id})))
+          (is (= [failed-id send-id old-id] (ids {:notification-id 42}))))
+        (testing "with no filter it reads the rows of every task"
+          (is (= #{send-id failed-id no-run-id gone-id other-id old-id} (set (ids {})))))
+        (testing "it reads at most `limit` rows, and counts all matches"
+          (let [{:keys [total rows]} (task-history/matching-rows {:run-id run-id} 1)]
+            (is (= 1 (count rows)))
+            (is (= 3 total))))))))
 
-(deftest notification-sends-statements-do-not-grow-with-rows-test
-  (testing "`with-entity-names` and `notification-sends` run the same statements for 2 and 6 rows"
+(deftest matching-rows-statements-do-not-grow-with-rows-test
+  (testing "`with-entity-names` and `matching-rows` run the same statements for 2 and 6 rows"
     (mt/with-model-cleanup [:model/TaskHistory :model/TaskRun :model/Card :model/Dashboard]
       (let [since   (t/minus (t/offset-date-time) (t/days 1))
             entity  (fn [i]
@@ -359,6 +371,6 @@
         (counted #(task-history/with-entity-names (take 1 rows)))
         (is (= (counted #(task-history/with-entity-names (take 2 rows)))
                (counted #(task-history/with-entity-names rows))))
-        (counted #(task-history/notification-sends since nil 1))
-        (is (= (counted #(task-history/notification-sends since nil 2))
-               (counted #(task-history/notification-sends since nil 6))))))))
+        (counted #(:rows (task-history/matching-rows {:since since} 1)))
+        (is (= (counted #(:rows (task-history/matching-rows {:since since} 2)))
+               (counted #(:rows (task-history/matching-rows {:since since} 6)))))))))

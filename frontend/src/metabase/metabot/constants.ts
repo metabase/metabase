@@ -161,7 +161,7 @@ export const TOOL_MESSAGES = {
     active: () => t`Reading the notification setup`,
     done: () => t`Read the notification setup`,
   },
-  notification_sends: {
+  notification_task_history: {
     active: () => t`Reading the notification sends`,
     done: () => t`Read the notification sends`,
   },
@@ -209,6 +209,10 @@ export const TOOL_MESSAGES = {
   search_tables: {
     active: () => t`Searching database tables`,
     done: () => t`Searched database tables`,
+  },
+  task_history: {
+    active: () => t`Reading the task history`,
+    done: () => t`Read the task history`,
   },
   write_transform_python: {
     active: () => t`Writing Python`,

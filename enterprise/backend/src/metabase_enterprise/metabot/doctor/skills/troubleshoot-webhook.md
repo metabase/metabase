@@ -2,18 +2,18 @@
 id: troubleshoot-webhook
 title: Webhook calls of alerts do not arrive
 description: Alerts sent to a webhook do not reach the receiving system, or the webhook test fails.
-tools: [notification_channels, notification_sends, alerts_and_subscriptions]
+tools: [notification_channels, notification_task_history, alerts_and_subscriptions]
 priority: 50
 ---
 Ask one question at a time, and skip any the admin has already answered.
 
-Metabase sends only alerts to webhooks. A dashboard subscription cannot send to a webhook: Admin > Settings > Webhooks is for alerts only, and the subscription form offers no webhook. If the admin means a dashboard subscription, tell them this, and suggest an alert on each question, or an email or Slack subscription. A subscription with a webhook channel, which only the API can add, fails before the send: `notification_sends` gives it a "failed before the send" line.
+Metabase sends only alerts to webhooks. A dashboard subscription cannot send to a webhook: Admin > Settings > Webhooks is for alerts only, and the subscription form offers no webhook. If the admin means a dashboard subscription, tell them this, and suggest an alert on each question, or an email or Slack subscription. A subscription with a webhook channel, which only the API can add, fails before the send: in `notification_task_history`, its webhook entry in `failed-handlers` has no `channel-send` row.
 
 Check first:
 - Call `notification_channels`. It lists the webhook channels with their name, whether they are active, the host they send to and their auth method, and the webhook network policy.
-- Call `notification_sends`. Look at the `webhook` lines of the alert that the admin means. If you cannot tell which one they mean, list the ones it shows with a webhook, and ask.
+- Call `notification_task_history` with status `failed` for the last days, and with the `notification_id` of the alert that the admin means. Look at the rows with channel type `channel/http`. If you cannot tell which one they mean, list the alerts of the failed webhook rows, and ask.
 - A successful webhook send means that the receiver answered with a success status. If the receiver still shows nothing, the problem is on the receiver's side.
-- If the alert is not in `notification_sends`, call `alerts_and_subscriptions` with its name.
+- If the alert has no rows, call `alerts_and_subscriptions` with its name.
 
 Unless they asked for the list, ask these first, in this order, skipping any a check already answered:
 1. Does "Send a test" on the webhook in Admin > Settings > Webhooks work? If it fails, ask them to paste the exact error that it shows. Metabase does not log the result of a test, so `read_logs` cannot give it.

@@ -2,16 +2,16 @@
 id: troubleshoot-slack
 title: Slack messages of alerts and subscriptions do not arrive
 description: Dashboard subscriptions or alerts stopped arriving in Slack, or never arrive in one Slack channel.
-tools: [notification_channels, notification_sends, alerts_and_subscriptions]
+tools: [notification_channels, notification_task_history, alerts_and_subscriptions]
 priority: 50
 ---
 Ask one question at a time, and skip any the admin has already answered.
 
 Check first:
-- Call `notification_channels`. If it says that no Slack app token is set, that is the cause: Metabase sends no Slack message, and no Slack failure shows in `notification_sends`.
+- Call `notification_channels`. If it says that no Slack app token is set, that is the cause: Metabase sends no Slack message, and writes no task history row for it.
 - If it says that Slack refused the token, that is the most likely cause. A failed Slack send with the error type `slack/invalid-token` confirms it.
-- Call `notification_sends`. Look at the `Slack` lines of the alert or subscription that the admin means, and at failed Slack sends of the others. If you cannot tell which one they mean, list the ones it shows with Slack, and ask.
-- If the alert or subscription is not in `notification_sends`, or when you need its Slack channel, call `alerts_and_subscriptions` with its name.
+- Call `notification_task_history` with status `failed` for the last days, and with the `notification_id` of the alert or subscription that the admin means. Look at the rows with channel type `channel/slack`. If you cannot tell which one they mean, list the alerts and subscriptions of the failed Slack rows, and ask.
+- If the alert or subscription has no rows, or when you need its Slack channel, call `alerts_and_subscriptions` with its name.
 
 Unless they asked for the list, ask these first, in this order, skipping any a check already answered:
 1. Do all Slack messages stop, or only those to one Slack channel?
@@ -32,7 +32,7 @@ No Slack app token
 - `notification_channels` says that no Slack app token is set. The admin connects Slack in Admin > Settings > Slack.
 
 Other Slack errors
-- Quote the error of the failed send from `notification_sends` to the admin. Slack's error code is after "Slack API error:".
+- Quote the error of the failed send from `notification_task_history` to the admin. Slack's error code is after "Slack API error:".
 
 Docs pages for this problem:
 - configuring-metabase/slack.md
