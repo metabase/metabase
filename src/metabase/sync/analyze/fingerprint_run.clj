@@ -84,10 +84,10 @@
           ;; at DEBUG only, since a driver's exception data can hold values of the warehouse
           (log/debug outcome description "failed")
           (give-up! kind table (format "%s of %s failed: %s" description table-name
-                                      (or (ex-message outcome) (type outcome)))))
+                                       (or (ex-message outcome) (type outcome)))))
 
       :else
       (do (when (> elapsed-ms (* slow-fraction limit-ms))
             (give-up! kind table (format "%s of %s took %d ms, more than a tenth of the time limit"
-                                        description table-name elapsed-ms)))
+                                         description table-name elapsed-ms)))
           {:result outcome}))))
