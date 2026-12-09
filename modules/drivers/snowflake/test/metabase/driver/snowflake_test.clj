@@ -850,6 +850,11 @@
                         :private-key-value "pk"
                         :additional-options "foo=bar"))))))))
 
+(defn- without-estimates
+  "`tables`, as `describe-database` gives them, without their row count estimates."
+  [tables]
+  (into #{} (map #(dissoc % :estimated_row_count)) tables))
+
 (deftest describe-database-test
   ;; This test calls driver/describe-database which queries Snowflake directly.
   ;; Requires real sync (not fake-sync) so tables actually exist in Snowflake.
@@ -865,47 +870,56 @@
             (testing "should work with normal details"
               (let [tables (:tables (driver/describe-database :snowflake (lib.metadata/database (mt/metadata-provider))))]
                 (is (= expected-tables
-                       (into #{} (map #(dissoc % :estimated_row_count)) tables)))
+                       (without-estimates tables)))
                 (testing "with the row count estimate of each table"
                   (is (every? (comp pos-int? :estimated_row_count) tables)))))
             (testing "should accept either `:db` or `:dbname` in the details, working around a bug with the original impl"
               (is (= expected-tables
-                     (into #{} (map #(dissoc % :estimated_row_count))
-                           (:tables (driver/describe-database :snowflake (driver.u/ensure-lib-database (update (mt/db) :details set/rename-keys {:db :dbname}))))))))
+                     (without-estimates
+                      (:tables (driver/describe-database :snowflake (driver.u/ensure-lib-database (update (mt/db) :details set/rename-keys {:db :dbname}))))))))
             (testing "should throw an Exception if details have neither `:db` nor `:dbname`"
               (is (thrown? Exception
                            (driver/describe-database :snowflake (driver.u/ensure-lib-database (update (mt/db) :details set/rename-keys {:db :xyz}))))))
             (testing "should use the NAME FROM DETAILS instead of the DB DISPLAY NAME to fetch metadata (#8864)"
               (is (= expected-tables
-                     (into #{} (map #(dissoc % :estimated_row_count))
-                           (:tables (driver/describe-database :snowflake (driver.u/ensure-lib-database (assoc (mt/db) :name "ABC"))))))))))))))
-
-(deftest ^:parallel row-count-estimates-test
-  (testing "The estimates of `SHOW TABLES` rows, by schema and name, without the tables that have none or 0"
-    (is (= {["PUBLIC" "a"] 5
-            ["OTHER" "a"]  7}
-           (#'driver.snowflake/row-count-estimates
-            [{:schema_name "PUBLIC", :name "a", :rows 5}
-             {:schema_name "OTHER", :name "a", :rows 7M}
-             {:schema_name "PUBLIC", :name "empty", :rows 0}
-             {:schema_name "PUBLIC", :name "external", :rows nil}])))))
+                     (without-estimates
+                      (:tables (driver/describe-database :snowflake (driver.u/ensure-lib-database (assoc (mt/db) :name "ABC"))))))))))))))
 
 (deftest ^:parallel row-count-estimates-sql-test
   (testing "One SHOW TABLES for the database, with the most rows SHOW can return, so that it does not fail above that"
     (is (= "SHOW TABLES IN DATABASE \"my \"\"db\"\"\" LIMIT 10000"
            (#'driver.snowflake/row-count-estimates-sql "my \"db\"")))))
 
-(deftest with-row-count-estimates-test
-  (testing "Each table gets its estimate by schema and name, and nil when it has none, so that sync clears a stored one"
-    (mt/with-dynamic-fn-redefs [driver.snowflake/query-row-count-estimates (constantly {["PUBLIC" "a"] 5})]
-      (is (= [{:schema "PUBLIC", :name "a", :estimated_row_count 5}
-              {:schema "OTHER", :name "a", :estimated_row_count nil}]
-             (into [] (#'driver.snowflake/with-row-count-estimates nil "db" [{:schema "PUBLIC", :name "a"}
-                                                                             {:schema "OTHER", :name "a"}]))))))
-  (testing "A failure to read the estimates gives the tables without the key, so that sync keeps the stored ones"
-    (mt/with-dynamic-fn-redefs [driver.snowflake/query-row-count-estimates (fn [& _] (throw (ex-info "no" {})))]
-      (is (= [{:schema "PUBLIC", :name "a"}]
-             (into [] (#'driver.snowflake/with-row-count-estimates nil "db" [{:schema "PUBLIC", :name "a"}])))))))
+(defn- query-row-count-estimates-with-rows
+  "Calls `query-row-count-estimates` with `SHOW TABLES` giving `n` rows. Returns the options of the query and whether
+  the limit was logged."
+  [n]
+  (let [options (atom nil)
+        rows    (vec (for [i (range n)] {:schema_name "PUBLIC" :name (str "t" i) :rows 1}))]
+    (log.capture/with-log-messages-for-level [messages [metabase.driver.snowflake :info]]
+      (mt/with-dynamic-fn-redefs [jdbc/query (fn [_db _sql-params & [opts]] (reset! options opts) rows)]
+        (#'driver.snowflake/query-row-count-estimates nil "db"))
+      {:options       @options
+       :limit-logged? (boolean (some #(re-find #"may have more tables than the 10000" (:message %))
+                                     (messages)))})))
+
+(deftest row-count-estimates-show-tables-limit-is-logged-test
+  (testing "Fewer rows than the LIMIT log nothing"
+    (is (false? (:limit-logged? (query-row-count-estimates-with-rows 9999)))))
+  (testing "As many rows as the LIMIT log that later tables get no estimate"
+    (is (true? (:limit-logged? (query-row-count-estimates-with-rows 10000))))))
+
+(deftest row-count-estimates-query-has-a-time-limit-test
+  (testing "The estimate query is sent with a 15 second limit"
+    (is (= 15 (:timeout (:options (query-row-count-estimates-with-rows 1)))))))
+
+(driver/register! ::snowflake-child, :parent :snowflake)
+
+(deftest ^:parallel table-row-count-estimates-feature-test
+  (testing "Snowflake declares row count estimates"
+    (is (true? (driver/database-supports? :snowflake :metadata/table-row-count-estimates nil))))
+  (testing "a child of :snowflake does not inherit them, since its engine may have no such catalog"
+    (is (false? (driver/database-supports? ::snowflake-child :metadata/table-row-count-estimates nil)))))
 
 (deftest describe-database-default-schema-test
   (testing "describe-database should include Tables from all schemas even if the DB has a default schema (#38135)"
@@ -938,8 +952,8 @@
         (mt/with-model-cleanup [:model/Database :model/Secret]
           (let [[database] (database/create-databases! [{:name db-name, :engine :snowflake, :details details}])]
             (is (= #{{:name table-name, :schema schema-name, :description nil}}
-                   (into #{} (map #(dissoc % :estimated_row_count))
-                         (:tables (driver/describe-database :snowflake (driver.u/ensure-lib-database database))))))))))))
+                   (without-estimates
+                    (:tables (driver/describe-database :snowflake (driver.u/ensure-lib-database database))))))))))))
 
 (deftest describe-database-views-test
   (mt/test-driver :snowflake
@@ -2367,8 +2381,8 @@
                        {:name "region",       :schema "PUBLIC", :description nil}
                        {:name "country",      :schema "PUBLIC", :description nil}
                        {:name "airport",      :schema "PUBLIC", :description nil}}
-                     (into #{} (map #(dissoc % :estimated_row_count))
-                           (:tables (driver/describe-database :snowflake (driver.u/ensure-lib-database db))))))))))))))
+                     (without-estimates
+                      (:tables (driver/describe-database :snowflake (driver.u/ensure-lib-database db))))))))))))))
 
 ;;; ------------------------------------------------ Fake Sync Tests ------------------------------------------------
 ;; Tests to validate that fake sync produces correct metadata for Snowflake.

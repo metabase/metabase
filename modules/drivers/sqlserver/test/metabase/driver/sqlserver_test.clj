@@ -2049,7 +2049,7 @@
 
 (deftest table-row-count-estimates-test
   (mt/test-driver :sqlserver
-    (testing "describe-database gives the row count estimate of each table, from sys.partitions"
+    (testing "describe-database gives venues its row count estimate, from sys.partitions"
       (let [tables (into [] (:tables (driver/describe-database :sqlserver (lib.metadata/database (mt/metadata-provider)))))
             venues (m/find-first (comp #{"venues"} :name) tables)]
         (is (= 100 (:estimated_row_count venues)))))
@@ -2059,21 +2059,37 @@
           (is (seq tables))
           (is (not-any? #(contains? % :estimated_row_count) tables)))))))
 
-(deftest with-row-count-estimates-test
-  (testing "A table with no estimate gets nil, so that sync clears a stored one"
-    (mt/with-dynamic-fn-redefs [sqlserver/query-row-count-estimates (constantly {["dbo" "venues"] 100})]
-      (is (= [{:schema "dbo" :name "venues" :estimated_row_count 100}
-              {:schema "dbo" :name "empty" :estimated_row_count nil}]
-             (into [] (#'sqlserver/with-row-count-estimates nil [{:schema "dbo" :name "venues"}
-                                                                 {:schema "dbo" :name "empty"}])))))))
+(deftest row-count-estimates-count-a-nonclustered-index-once-test
+  (mt/test-driver :sqlserver
+    (let [database (lib.metadata/database (mt/metadata-provider))
+          spec     (sql-jdbc.conn/db->pooled-connection-spec database)]
+      (try
+        (jdbc/execute! spec ["CREATE TABLE dbo.row_count_indexed (id INT PRIMARY KEY CLUSTERED, v INT)"])
+        (jdbc/execute! spec ["CREATE NONCLUSTERED INDEX row_count_indexed_v ON dbo.row_count_indexed (v)"])
+        (jdbc/execute! spec ["INSERT INTO dbo.row_count_indexed VALUES (1, 1), (2, 2), (3, 3)"])
+        (let [table (m/find-first (comp #{"row_count_indexed"} :name)
+                                  (into [] (:tables (driver/describe-database :sqlserver database))))]
+          (testing "premise: the table is listed"
+            (is (some? table)))
+          (testing "A table with a nonclustered index gets the rows of its clustered index only"
+            (is (= 3 (:estimated_row_count table)))))
+        (finally
+          (jdbc/execute! spec ["DROP TABLE IF EXISTS dbo.row_count_indexed"]))))))
 
-(deftest ^:parallel row-count-estimates-test
-  (testing "The estimates by schema and name, without the tables that have none or 0, as on Postgres and MySQL"
-    (is (= {["dbo" "venues"] 100
-            ["other" "venues"] 18000}
-           (#'sqlserver/row-count-estimates [{:table_schema "dbo" :table_name "venues" :row_count 100}
-                                             {:table_schema "other" :table_name "venues" :row_count (biginteger 18000)}
-                                             {:table_schema "dbo" :table_name "empty" :row_count 0}])))))
+(deftest row-count-estimates-query-has-a-time-limit-test
+  (testing "The estimate query is sent with a 15 second limit"
+    (let [opts (atom nil)]
+      (mt/with-dynamic-fn-redefs [jdbc/query (fn [_db _sql-params & [options]] (reset! opts options) [])]
+        (#'sqlserver/query-row-count-estimates nil))
+      (is (= 15 (:timeout @opts))))))
+
+(driver/register! ::sqlserver-child, :parent :sqlserver)
+
+(deftest ^:parallel table-row-count-estimates-feature-test
+  (testing "SQL Server declares row count estimates"
+    (is (true? (driver/database-supports? :sqlserver :metadata/table-row-count-estimates nil))))
+  (testing "a child of :sqlserver does not inherit them, since its engine may have no such catalog"
+    (is (false? (driver/database-supports? ::sqlserver-child :metadata/table-row-count-estimates nil)))))
 
 (defn- do-with-revoke-fixture!
   "Calls `f` with a provisioned workspace that has been granted schema `:b`, which holds a table `t` of one row, and with
