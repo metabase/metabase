@@ -16,6 +16,10 @@ export function setupMeasureByEntityIdEndpoint(
   fetchMock.get(`path:/api/measure/${entityId}`, measure);
 }
 
+export function setupUpdateMeasureEndpoint(measure: Measure) {
+  fetchMock.put(`path:/api/measure/${measure.id}`, measure);
+}
+
 export function setupForbiddenMeasureEndpoint(measureId: MeasureId) {
   fetchMock.get(`path:/api/measure/${measureId}`, {
     status: 403,

@@ -4,6 +4,8 @@ import { defer } from "metabase/utils/promise";
 import type { BaseEntityId, Segment, SegmentId } from "metabase-types/api";
 import { createMockSegment } from "metabase-types/api/mocks";
 
+import { PERMISSION_ERROR } from "./constants";
+
 export function setupSegmentRevisionsEndpointError(segmentId: number) {
   fetchMock.get(`path:/api/revision?entity=segment&id=${segmentId}`, {
     status: 500,
@@ -20,6 +22,17 @@ export function setupSegmentByEntityIdEndpoint(
   segment: Segment,
 ) {
   fetchMock.get(`path:/api/segment/${entityId}`, segment);
+}
+
+export function setupUpdateSegmentEndpoint(segment: Segment) {
+  fetchMock.put(`path:/api/segment/${segment.id}`, segment);
+}
+
+export function setupForbiddenSegmentEndpoint(segmentId: SegmentId) {
+  fetchMock.get(`path:/api/segment/${segmentId}`, {
+    status: 403,
+    body: PERMISSION_ERROR,
+  });
 }
 
 export function setupSegmentEndpointError(segmentId: number) {

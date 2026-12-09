@@ -1,4 +1,3 @@
-import { useMemo } from "react";
 import { t } from "ttag";
 
 import { skipToken } from "metabase/api";
@@ -9,11 +8,10 @@ import {
 } from "metabase-enterprise/api";
 import type { SegmentId, SegmentTest } from "metabase-types/api";
 
-import { useSegmentTestUrls } from "../../hooks/use-segment-test-urls";
-import type { DataTestTypeDefinition, DataTestUrls } from "../../types";
+import type { DataTestTypeDefinition } from "../../types";
+import { SegmentLink, useTableItemTestUrlsByTest } from "../table-item";
 import { useCanRunReadOnly } from "../use-can-run-read-only";
 
-import { SegmentLink } from "./SegmentLink";
 import { SegmentTestDefinition } from "./SegmentTestDefinition";
 
 function useListSegmentTestsBySubjectQuery(
@@ -26,24 +24,12 @@ function useListSegmentTestsBySubjectQuery(
   );
 }
 
-const UNROUTED_SEGMENT_TEST_URLS: DataTestUrls<SegmentTest> = {
-  getTestUrl: () => "",
-  getTestRunsUrl: () => "",
-};
+function getSegmentId(test: SegmentTest) {
+  return test.segment_id;
+}
 
-function useSegmentTestUrlsByTest(): DataTestUrls<SegmentTest> {
-  const urls = useSegmentTestUrls();
-
-  return useMemo(() => {
-    if (urls == null) {
-      return UNROUTED_SEGMENT_TEST_URLS;
-    }
-    return {
-      getTestUrl: (test) => urls.getTestUrl(test.segment_id, test.id),
-      getTestRunsUrl: (test, params) =>
-        urls.getTestRunsUrl(test.segment_id, test.id, params),
-    };
-  }, [urls]);
+function useSegmentTestUrlsByTest() {
+  return useTableItemTestUrlsByTest("segment", getSegmentId);
 }
 
 export const segmentTestDefinition: DataTestTypeDefinition<SegmentTest> = {
@@ -51,7 +37,7 @@ export const segmentTestDefinition: DataTestTypeDefinition<SegmentTest> = {
   useListTestsQuery: useListSegmentTestsBySubjectQuery,
   useRunTestMutation: useRunSegmentTestMutation,
   useReadOnly: useCanRunReadOnly,
-  getSubjectId: (test) => test.segment_id,
+  getSubjectId: getSegmentId,
   useTestUrls: useSegmentTestUrlsByTest,
   testType: "segment",
   getListLabel: () => t`Tests`,
