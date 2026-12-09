@@ -248,7 +248,8 @@
 ;;; ------------------------------------------------ database_overview ------------------------------------------------
 
 (def ^:private max-overview-databases
-  "The most databases that `database_overview` lists. It lists the databases with failed tasks first."
+  "The most databases that `database_overview` lists. It lists the databases with failed tasks first. A database that
+  cannot connect has no failed task, so on a large instance it can be past the limit: the `name` filter finds it."
   50)
 
 (defn- failed-count
@@ -273,10 +274,12 @@
          (str ", no failed tasks in the last " failure-days " days"))))
 
 (defn- database-overview
-  "Every database of this instance with its sync state and its failed tasks of the last [[failure-days]] days,
-  the databases with failed tasks first, as text for the model."
-  []
-  (let [dbs       (warehouses/non-audit-databases)
+  "Every database of this instance whose name contains `name-filter` (any database when it is nil, case is ignored),
+  with its sync state and its failed tasks of the last [[failure-days]] days, the databases with failed tasks first,
+  as text for the model."
+  [name-filter]
+  (let [dbs       (cond->> (warehouses/non-audit-databases)
+                    name-filter (filter #(str/includes? (u/lower-case-en (:name %)) (u/lower-case-en name-filter))))
         summaries (task-history/sync-summaries-for-databases
                    (map :id dbs) "sync" (failed-since))
         failing?  #(pos? (failed-count (get summaries (:id %))))
@@ -285,17 +288,25 @@
     (str/join
      "\n"
      (concat
-      [(str "Databases of this instance (" (count dbs) "; destination databases of database routing are not listed),"
+      [(str "Databases of this instance" (when name-filter (str " whose name contains \"" name-filter "\""))
+            " (" (count dbs) "; destination databases of database routing are not listed),"
             " the databases with failed tasks first:")]
       (or (seq (for [db listed] (overview-line db (get summaries (:id db)))))
           ["- none"])
       (when (> (count dbs) max-overview-databases)
-        [(str "(" (- (count dbs) max-overview-databases) " more databases are not listed.)")])
+        [(str "(" (- (count dbs) max-overview-databases) " more databases are not listed. To find one of them, call "
+              "database_overview again with a part of its name as `name`.)")])
       (auto-sync-lines)
       ["The sync schedule is a Quartz cron expression in the time zone of the Metabase server."
        (str "A scheduled sync that cannot connect writes no task. So a newest successful sync that is much older than "
             "the sync schedule can show a failure that has no failed task.")
        "Call database_status for the connection details and the errors of one database."]))))
+
+(def ^:private overview-args
+  [:map {:closed true}
+   [:name {:optional true}
+    [:maybe [:string {:min         1
+                      :description "Only list the databases whose name contains this text. Case is ignored."}]]]])
 
 (defrecord DatabaseOverviewTool []
   tools/Tool
@@ -306,9 +317,9 @@
                        failure-days " days. Call this when you do not know which database the admin "
                        "means, or to find which databases have problems.")
      :scope       doctor.common/agent-doctor-read
-     :args        [:map {:closed true}]})
-  (handle [_ _args _ctx]
-    (doctor.common/tool-output (database-overview))))
+     :args        overview-args})
+  (handle [_ args _ctx]
+    (doctor.common/tool-output (database-overview (:name args)))))
 
 (def database-overview-tool
   "The `database_overview` tool."

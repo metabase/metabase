@@ -179,6 +179,23 @@
       (is (str/includes? (run-tool doctor.warehouse/database-status-tool db-id)
                          (str "Database: Routed (id " db-id ")"))))))
 
+(deftest database-overview-limit-and-name-test
+  (mt/with-temp [:model/Database {db-id :id} {:name "Doctor Unusual Warehouse" :engine :h2 :details {:db "mem:u"}}]
+    (with-redefs-fn {#'doctor.warehouse/max-overview-databases 1}
+      (fn []
+        (testing "past the limit, the overview says how many databases it leaves out and how to find one"
+          (let [out (run-tool doctor.warehouse/database-overview-tool)]
+            (is (re-find #"\(\d+ more databases are not listed\." out))
+            (is (str/includes? out "To find one of them, call database_overview again with a part of its name"))))
+        (testing "the name filter finds a database past the limit, case ignored"
+          (let [out (mt/with-current-user (mt/user->id :crowberto)
+                      (:output (tools.core/handle doctor.warehouse/database-overview-tool
+                                                  {:name "unusual WAREHOUSE"}
+                                                  nil)))]
+            (is (str/includes? out "whose name contains \"unusual WAREHOUSE\" (1;"))
+            (is (str/includes? out (str "- Doctor Unusual Warehouse (id " db-id ")")))
+            (is (not (str/includes? out "more databases are not listed")))))))))
+
 (deftest database-tools-unknown-database-test
   (testing "a missing database is the declared not-found tool error"
     (doseq [tool [doctor.warehouse/database-status-tool doctor.warehouse/check-database-connection-tool]]
