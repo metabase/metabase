@@ -297,3 +297,22 @@
                       (:last_run (suite suite-id))))))
           (testing "each suite has its own last_run"
             (is (= [other other] (map :id (last-runs other-id))))))))))
+
+(deftest list-statement-count-test
+  (mt/with-premium-features #{:transforms-testing}
+    (let [calls (fn []
+                  (t2/with-call-count [call-count]
+                    (mt/user-http-request :crowberto :get 200 "ee/test-suite")
+                    (call-count)))]
+      (mt/with-temp [:model/TestSuite    {suite-1 :id} {}
+                     :model/TestSuiteRun _             {:suite_id suite-1 :status :passed}]
+        (calls)
+        (let [one-suite (calls)]
+          (mt/with-temp [:model/TestSuite    {suite-2 :id} {}
+                         :model/TestSuite    {suite-3 :id} {}
+                         :model/TestSuiteRun _             {:suite_id suite-2 :status :passed}
+                         :model/TestSuiteRun _             {:suite_id suite-3 :status :failed}]
+            (testing "premise: every listed suite has its last run"
+              (is (every? :last_run (mt/user-http-request :crowberto :get 200 "ee/test-suite"))))
+            (testing "listing three suites with runs sends as many statements as listing one"
+              (is (= one-suite (calls))))))))))
