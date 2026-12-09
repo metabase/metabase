@@ -21,10 +21,8 @@
    (java.awt.font TextAttribute)
    (java.awt.image BufferedImage)
    (java.io ByteArrayInputStream ByteArrayOutputStream IOException)
-   (java.lang Character$UnicodeScript)
    (java.net URL)
    (java.nio.charset StandardCharsets)
-   (java.util.function IntPredicate)
    (javax.imageio ImageIO)
    (javax.swing.text StyleContext)
    (org.fit.cssbox.awt GraphicsEngine GraphicsVisualContext)
@@ -117,27 +115,39 @@
     big))
 
 ;;; Java draws a string in a physical font only with that font's glyphs, while the logical `sans-serif` takes each
-;;; character from the first font of the system's fallback list that has it. On a system with Noto Sans Math (the
-;;; official Docker image), that font comes before Noto Sans Arabic and has Arabic letters but no Arabic joining, so
-;;; Arabic drawn in `sans-serif` comes out as separate letters. Text with Arabic letters is therefore drawn in the
-;;; bundled Arabic font, with the rest of the fallback list behind it for the Latin letters, digits and punctuation
-;;; that the Arabic font lacks.
+;;; character from the first font in the system's fallback list that has it. When a font with Arabic letters but no
+;;; Arabic joining (Noto Sans Math, for one) comes before any Arabic font in that list, Arabic drawn in `sans-serif`
+;;; comes out as separate letters. Text with Arabic-script characters is therefore drawn in the bundled Arabic font, as
+;;; a Swing composite font whose JDK fallback fonts supply the Latin letters, digits and punctuation that the Arabic
+;;; font lacks.
 
-;; CSSBox's own `create` refreshes a child context's font metrics with this private method; ours must too.
+;; `visual-context`'s `create` must refresh the new context's font metrics, as CSSBox's own `create` does with this
+;; private method: text boxes read the metrics without updating the context first.
 (def ^:private ^java.lang.reflect.Method update-metrics-method
   (doto (.getDeclaredMethod GraphicsVisualContext "updateMetrics" (into-array Class [Graphics2D]))
     (.setAccessible true)))
 
+;; Mirrors `GraphicsVisualContext.createBaseFont` in CSSBox 5.0.2, so that non-Arabic fonts are created as CSSBox
+;; creates them. (`proxy-super` would avoid the copy, but it can call the protected method only through reflection.)
 (defn- awt-font-style
-  "The `java.awt.Font` style constant for a CSS font weight and style, as CSSBox computes it."
+  "The `java.awt.Font` style for a CSS font weight and style."
   [weight style]
   (cond-> Font/PLAIN
     (FontSpec/representsBold weight)                                  (bit-or Font/BOLD)
     (#{CSSProperty$FontStyle/ITALIC CSSProperty$FontStyle/OBLIQUE} style) (bit-or Font/ITALIC)))
 
+(defn- composite-font
+  "`family` in `style` and `size`, as a Swing composite font with the JDK's fallback fonts behind it."
+  ^Font [^String family style size]
+  (let [sc (StyleContext/getDefaultStyleContext)]
+    ;; `getFont` writes the family, style and size into one shared lookup key before it reads its cache, so
+    ;; concurrent calls on the shared default context can return each other's font.
+    (locking sc
+      (.getFont sc family (int style) (int size)))))
+
 (defn- visual-context
-  "A CSSBox visual context, and the contexts it creates for nested boxes, that draws the [[style/arabic-font-family]]
-  with the system's fallback fonts behind it. Every other family is created as CSSBox creates it."
+  "Returns a CSSBox visual context that creates fonts of [[style/arabic-font-family]] as [[composite-font]]s. The
+  contexts it creates for nested boxes do the same. Fonts of every other family are created as CSSBox creates them."
   ^GraphicsVisualContext [^Graphics2D g parent ^BrowserConfig config ^FontTable font-table]
   (proxy [GraphicsVisualContext] [g parent config font-table]
     (create []
@@ -148,7 +158,7 @@
     (createBaseFont [^String family size weight style]
       (let [awt-style (int (awt-font-style weight style))]
         (if (= family style/arabic-font-family)
-          (.getFont (StyleContext/getDefaultStyleContext) family awt-style (int size))
+          (composite-font family awt-style size)
           (Font. family awt-style (int size)))))))
 
 (defn- render-to-png
@@ -184,6 +194,7 @@
                                                     RenderingHints/VALUE_TEXT_ANTIALIAS_GASP)
                                  (.setRenderingHint RenderingHints/KEY_FRACTIONALMETRICS
                                                     RenderingHints/VALUE_FRACTIONALMETRICS_ON)))
+                             ;; replaces GraphicsEngine's own createVisualContext, which also turns kerning on
                              (createVisualContext [config font-table]
                                (let [ctx (visual-context (.getImageGraphics ^GraphicsEngine this) nil config font-table)]
                                  (when (.isUseKerning ^GraphicsEngine this)
@@ -229,15 +240,13 @@
 
 (defn- arabic?
   "Whether `s` has a character of the Arabic script."
-  [^String s]
-  (.anyMatch (.codePoints s)
-             (reify IntPredicate
-               (test [_ cp] (= Character$UnicodeScript/ARABIC (Character$UnicodeScript/of cp))))))
+  [s]
+  (boolean (re-find #"\p{IsArabic}" s)))
 
 (defn- wrap-non-lato-chars
   "Wrap characters not supported by every installed Lato face in a span so that we can explicitly set the font to sans-serif,
-  or to the bundled Arabic font when the string has Arabic letters. We do this to work around unexpected font-fallback
-  behaviours in CSSBox.
+  or to the bundled Arabic font when the string has a character of the Arabic script. We do this to work around
+  unexpected font-fallback behaviours in CSSBox.
 
   Lato is properly loaded/registered in `metabase.channel.render.style/regiter-fonts!`, which means the
   java.awt GraphicsEnvironment has Lato available as a Physical font. The loaded physical font does not contain

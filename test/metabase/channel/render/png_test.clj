@@ -87,7 +87,7 @@
                 [:td "this is all Lato-compatible, baby!"]
                 [:td "What do you think about різні шрифти в одному документі?"]
                 [:td "This part's English. This part is 英語ではありません"]]])))))
-  (testing "Text with Arabic letters gets the bundled Arabic font, not the system's sans-serif (#89618)"
+  (testing "Text with Arabic letters gets the bundled Arabic font first, ahead of sans-serif (#89618)"
     (mt/with-dynamic-fn-redefs [png/get-lato-faces (constantly (bundled-lato-faces))]
       (is (= [:td [:span {:style "font-family: 'Noto Sans Arabic', sans-serif;"} "X تقرير"]]
              (#'png/wrap-non-lato-chars [:td "X تقرير"]))))))
@@ -133,14 +133,28 @@
   "سسسسسس")
 
 (deftest arabic-letters-are-joined-test
-  (testing "Arabic letters in a rendered card are drawn joined, whatever font the system's sans-serif picks (#89618)"
+  ;; The joined-run assertion fails before #89618 only where the system's sans-serif takes Arabic letters from a font
+  ;; with no Arabic joining, as in the official Docker image.
+  (testing "Arabic letters in a rendered card are drawn joined (#89618)"
     (let [components #(dark-components (render-with-wrapping [:table [:tr [:td {:style "font-size: 24px;"} %]]] 400))]
       (testing "control: the count sees each letter of a spaced-out run"
         (is (= 6 (components "س س س س س س"))))
       (testing "a run of Arabic letters is one stroke"
         (is (= 1 (components seen-run))))
-      (testing "a run of Arabic letters after a Latin letter is one stroke, and the Latin letter is still drawn"
-        (is (= 2 (components (str "X " seen-run))))))))
+      ;; each "i" is a stem and a dot; a missing-glyph box in its place would be one group
+      (testing "Latin letters in the same string are drawn, not replaced by missing-glyph boxes"
+        (is (= 5 (components (str "ii " seen-run))))))))
+
+(deftest arabic-composite-font-concurrency-test
+  (testing "concurrent lookups of the Arabic composite font each get the style and size they asked for (#89618)"
+    (let [family    style/arabic-font-family
+          requests  (vec (for [awt-style [Font/PLAIN Font/BOLD], size (range 10 18)] [awt-style size]))
+          mismatch? (fn [[awt-style size]]
+                      (let [^Font font (#'png/composite-font family awt-style size)]
+                        (not= [awt-style size] [(.getStyle font) (.getSize font)])))
+          results   (doall (for [request requests]
+                             (future (count (filter mismatch? (repeat 20000 request))))))]
+      (is (= 0 (reduce + (map deref results)))))))
 
 (deftest render-html-to-png-scale-test
   (testing "the :channel.render/scale option supersamples the raster without changing layout"
