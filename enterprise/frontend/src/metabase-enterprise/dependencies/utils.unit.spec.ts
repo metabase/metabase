@@ -3,6 +3,7 @@ import { mockSettings } from "__support__/settings";
 import { reinitialize } from "metabase/plugins";
 import { registerVisualizations } from "metabase/visualizations/register";
 import type {
+  ActionDependencyNodeData,
   AnalysisFindingError,
   AnalysisFindingErrorType,
   CardType,
@@ -27,10 +28,10 @@ import {
   createMockDatabase,
   createMockDocumentDependencyNode,
   createMockDocumentDependencyNodeData,
-  createMockHttpRequestEnvDependencyNode,
-  createMockHttpRequestEnvDependencyNodeData,
   createMockHttpRequestSecretDependencyNode,
   createMockHttpRequestSecretDependencyNodeData,
+  createMockHttpRequestVariableDependencyNode,
+  createMockHttpRequestVariableDependencyNodeData,
   createMockHttpServiceDependencyNode,
   createMockMeasureDependencyNode,
   createMockParameter,
@@ -162,10 +163,21 @@ describe("getNodeIcon", () => {
       expectedIcon: "lock",
     },
     {
-      node: createMockHttpRequestEnvDependencyNode(),
+      node: createMockHttpRequestVariableDependencyNode(),
       expectedIcon: "variable",
     },
   ])("should get the $node.type node icon", ({ node, expectedIcon }) => {
+    expect(getNodeIcon(node)).toBe(expectedIcon);
+  });
+
+  it.each<{ type: ActionDependencyNodeData["type"]; expectedIcon: IconName }>([
+    { type: "query", expectedIcon: "bolt" },
+    { type: "implicit", expectedIcon: "bolt" },
+    { type: "http_action", expectedIcon: "network" },
+  ])("should get the icon of a $type action", ({ type, expectedIcon }) => {
+    const node = createMockActionDependencyNode({
+      data: createMockActionDependencyNodeData({ type }),
+    });
     expect(getNodeIcon(node)).toBe(expectedIcon);
   });
 });
@@ -272,9 +284,11 @@ describe("getNodeLink", () => {
       },
     },
     {
-      node: createMockHttpRequestEnvDependencyNode({
+      node: createMockHttpRequestVariableDependencyNode({
         id: 3,
-        data: createMockHttpRequestEnvDependencyNodeData({ service_id: 7 }),
+        data: createMockHttpRequestVariableDependencyNodeData({
+          service_id: 7,
+        }),
       }),
       expectedLink: {
         label: "View this variable",
@@ -296,8 +310,10 @@ describe("getNodeLink", () => {
     createMockHttpRequestSecretDependencyNode({
       data: createMockHttpRequestSecretDependencyNodeData({ service_id: null }),
     }),
-    createMockHttpRequestEnvDependencyNode({
-      data: createMockHttpRequestEnvDependencyNodeData({ service_id: null }),
+    createMockHttpRequestVariableDependencyNode({
+      data: createMockHttpRequestVariableDependencyNodeData({
+        service_id: null,
+      }),
     }),
   ])("should not link the $type node of a deleted service", (node) => {
     expect(getNodeLink(node)).toBeNull();
@@ -466,7 +482,7 @@ describe("getNodeTypeInfo", () => {
       expectedTypeInfo: { label: "Secret", color: "text-secondary" },
     },
     {
-      node: createMockHttpRequestEnvDependencyNode(),
+      node: createMockHttpRequestVariableDependencyNode(),
       expectedTypeInfo: { label: "Variable", color: "text-secondary" },
     },
   ])(
@@ -475,6 +491,20 @@ describe("getNodeTypeInfo", () => {
       expect(getNodeTypeInfo(node)).toEqual(expectedTypeInfo);
     },
   );
+
+  it.each<{ type: ActionDependencyNodeData["type"]; expectedLabel: string }>([
+    { type: "query", expectedLabel: "Data action" },
+    { type: "implicit", expectedLabel: "Data action" },
+    { type: "http_action", expectedLabel: "HTTP action" },
+  ])("should label a $type action", ({ type, expectedLabel }) => {
+    const node = createMockActionDependencyNode({
+      data: createMockActionDependencyNodeData({ type }),
+    });
+    expect(getNodeTypeInfo(node)).toEqual({
+      label: expectedLabel,
+      color: "text-secondary",
+    });
+  });
 });
 
 describe("isSameNode", () => {

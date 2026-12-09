@@ -27,7 +27,7 @@ export type NodeLocationInfo = {
 /** The group types a node's dependents can have: secrets and variables use nothing. */
 export type DependentGroupType = Exclude<
   DependencyGroupType,
-  "http-action-secret" | "http-action-env"
+  "http-action-secret" | "http-action-variable"
 >;
 
 export type DependentGroup = {

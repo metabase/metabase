@@ -33,6 +33,8 @@ import {
   type DataAppLogFilters,
   buildDataAppLogRowsQuery,
   dataAppLogColumnKeys,
+  dataAppLogFieldKeys,
+  getDataAppEntityType,
 } from "metabase-enterprise/monitor/ai-auditing/data-apps-analytics/query-utils";
 import * as Lib from "metabase-lib";
 import type { RowValue, SortingOptions } from "metabase-types/api";
@@ -43,6 +45,8 @@ import { type LogRow, getEffectiveSorting, getLogRows } from "./utils";
 /** Installed data apps' display names, by slug. */
 type DataAppNames = ReadonlyMap<string, string>;
 
+type CellContext = { row: LogRow; dataAppNames: DataAppNames };
+
 type LogColumn = {
   id: string;
   key: DataAppLogColumn;
@@ -51,7 +55,7 @@ type LogColumn = {
   isSortable?: boolean;
   align?: "right";
   grow?: boolean;
-  render?: (value: RowValue, dataAppNames: DataAppNames) => ReactNode;
+  render?: (value: RowValue, context: CellContext) => ReactNode;
 };
 
 const isBlank = (value: RowValue) => value === null || value === "";
@@ -95,8 +99,12 @@ const COLUMN_META: Record<
   action_id: () => ({
     title: t`Entity type`,
     isSortable: false,
-    render: (value) =>
-      getEntityTypeLabel(value === null ? "question" : "action"),
+    render: (_value, { row }) => {
+      const entityType = getDataAppEntityType(row);
+      return entityType === undefined
+        ? EMPTY_CELL_PLACEHOLDER
+        : getEntityTypeLabel(entityType);
+    },
   }),
   card_qualified_id: () => getNamedReferenceMeta(t`Question`),
   database_qualified_id: () => getNamedReferenceMeta(t`Database`),
@@ -116,7 +124,7 @@ const getDataAppNameColumn = (): LogColumn => ({
   title: t`Name`,
   // Sorting would order by the identifier, not the name shown.
   isSortable: false,
-  render: (value, dataAppNames) =>
+  render: (value, { dataAppNames }) =>
     (value === null ? undefined : dataAppNames.get(String(value))) ??
     EMPTY_CELL_PLACEHOLDER,
 });
@@ -132,13 +140,10 @@ function getLogColumns(opts: DataAppLogColumnOpts): LogColumn[] {
 
 const isSortable = (column: LogColumn) => column.isSortable !== false;
 
-function renderCell(
-  column: LogColumn,
-  value: RowValue,
-  dataAppNames: DataAppNames,
-): ReactNode {
+function renderCell(column: LogColumn, context: CellContext): ReactNode {
+  const value = context.row[column.key] ?? null;
   if (column.render) {
-    return column.render(value, dataAppNames);
+    return column.render(value, context);
   }
   return isBlank(value) ? EMPTY_CELL_PLACEHOLDER : String(value);
 }
@@ -253,11 +258,11 @@ function DataAppLogTableInner({
       data?.data
         ? getLogRows(
             data.data,
-            columns.map((column) => column.key),
+            dataAppLogFieldKeys({ hasPii, hasTenants }),
             page,
           )
         : [],
-    [data, columns, page],
+    [data, hasPii, hasTenants, page],
   );
 
   const treeColumns = useMemo<TreeTableColumnDef<LogRow>[]>(
@@ -272,8 +277,7 @@ function DataAppLogTableInner({
         sortDescFirst: column.key === DEFAULT_SORTING.sort_column,
         accessorFn: (row) => row[column.key],
         cell: ({ row }) => {
-          const value = row.original[column.key] ?? null;
-          const node = renderCell(column, value, dataAppNames);
+          const node = renderCell(column, { row: row.original, dataAppNames });
           return column.align === "right" ? (
             <Box ta="right" w="100%">
               {node}

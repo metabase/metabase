@@ -191,7 +191,7 @@
       :model/TableRemapping
       :model/HttpService
       :model/HttpRequestSecret
-      :model/HttpRequestEnv])))
+      :model/HttpRequestVariable])))
 
 (defn- objects->columns+values
   "Given a sequence of objects/rows fetched from the H2 DB, return a the `columns` that should be used in the `INSERT`

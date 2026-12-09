@@ -463,11 +463,7 @@
   those of `touched-ids` that they leave unchanged, whose dashcards or tabs the write changed, so that their records, as
   their Revisions, are made once; `id->stored` holds the Dashboards as read before."
   [id->stored rows touched-ids opts]
-  (let [event   (events/update-event id->stored rows opts)
-        updated (into #{} (map (comp :id :object)) (:changes event))
-        touched (into [] (comp (remove updated) (distinct) (keep id->stored)) touched-ids)]
-    (events/publish-event! :event/dashboard-update
-                           (update event :changes into (:changes (events/touch-event touched))))))
+  (events/publish-event! :event/dashboard-update (events/update-and-touch-event id->stored rows touched-ids opts)))
 
 (defn- publish-cards!
   "Publish the audit event of the dashcards `added` to and of those `removed` from the Dashboards of `dashboards`, a

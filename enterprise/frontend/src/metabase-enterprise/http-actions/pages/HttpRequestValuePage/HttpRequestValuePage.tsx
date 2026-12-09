@@ -66,9 +66,8 @@ type HttpRequestValuePageProps<Values, Stored> = {
 
 /**
  * The page of a secret or a variable of a service, or of a new one: its Definition tab edits it with Save and Cancel in
- * the header,
- * and once it's stored, its menu deletes it and its Dependencies tab shows the actions that use it in the dependency
- * graph. Another `:tab` segment redirects to the Definition tab. The form stays mounted across the tabs, so moving
+ * the header. Once it's stored, set or not, its Dependencies tab shows the actions that use it in the dependency graph,
+ * and once it's set, its menu deletes it. Another `:tab` segment redirects to the Definition tab. The form stays mounted across the tabs, so moving
  * between them keeps a draft, and leaving the page with one asks first.
  */
 export function HttpRequestValuePage<
@@ -148,7 +147,8 @@ export function HttpRequestValuePage<
               title={<PanelHeaderTitle>{title}</PanelHeaderTitle>}
               icon={copy.icon}
               menu={
-                stored !== undefined && (
+                stored !== undefined &&
+                stored.set && (
                   <Menu position="bottom-start">
                     <Menu.Target>
                       <MoreMenuButton aria-label={t`${stored.name} options`} />

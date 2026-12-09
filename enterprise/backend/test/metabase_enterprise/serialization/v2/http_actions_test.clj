@@ -149,7 +149,7 @@
             (is (=? [{:model :model/Action :id "importedactionhttp002"}] (map ex-data (:errors report))))
             (is (not (t2/exists? :model/Action :entity_id "importedactionhttp002"))))
           (testing "and the other runs on the service"
-            (is (=? {:definition {:service service-eid :request {:url "{{env.crm_base_url}}/deals/{{params.deal_id}}"}}}
+            (is (=? {:definition {:service service-eid :request {:url "{{variables.crm_base_url}}/deals/{{params.deal_id}}"}}}
                     (http-actions.resolve/resolve-action
                      (t2/select-one :model/Action :entity_id "importedactionhttp001"))))))))))
 

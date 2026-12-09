@@ -20,11 +20,11 @@
       (is (= #{"linear" "slack" "slack_webhook"} (set (map :builtin services)))))
     (testing "Linear's GraphQL API takes a personal key as it is, at the API root an instance can move, and its reads
               keep a result for 5 minutes"
-      (is (=? {:secrets  [{:name "linear_api_key" :allowed_hosts ["https://api.linear.app"]}]
-               :env      [{:name "linear_api_url" :default "https://api.linear.app"}]
-               :request  {:url     "{{env.linear_api_url}}/graphql"
-                          :headers {:Authorization "{{secrets.linear_api_key}}"}}
-               :response {:cache {:ttl_seconds 300}}}
+      (is (=? {:secrets   [{:name "linear_api_key" :allowed_hosts ["https://api.linear.app"]}]
+               :variables [{:name "linear_api_url" :default "https://api.linear.app"}]
+               :request   {:url     "{{variables.linear_api_url}}/graphql"
+                           :headers {:Authorization "{{secrets.linear_api_key}}"}}
+               :response  {:cache {:ttl_seconds 300}}}
               (first (filter #(= "linear" (:builtin %)) services)))))
     (doseq [{:keys [builtin] :as service} services]
       (testing (str builtin " is a valid service file, whose definition has no problems")
@@ -40,8 +40,8 @@
    :name        "Alpha"
    :description "The Alpha API"
    :secrets     [{:name "alpha_token" :description "A token"}]
-   :env         [{:name "alpha_url" :default "https://alpha.example"}]
-   :request     {:url "{{env.alpha_url}}" :headers {:Authorization "Bearer {{secrets.alpha_token}}"}}
+   :variables   [{:name "alpha_url" :default "https://alpha.example"}]
+   :request     {:url "{{variables.alpha_url}}" :headers {:Authorization "Bearer {{secrets.alpha_token}}"}}
    :response    {:success_status [200]}})
 
 (def ^:private beta
@@ -71,7 +71,7 @@
    (is (=? {"alpha" {:entity_id "alphaservicebuiltin01"
                      :name      "Alpha"
                      :secrets   [{:name "alpha_token" :description "A token"}]
-                     :request   {:url "{{env.alpha_url}}"}}
+                     :request   {:url "{{variables.alpha_url}}"}}
             "beta"  {:entity_id "betaservicebuiltin001" :name "Beta"}}
            (builtin-rows)))))
 

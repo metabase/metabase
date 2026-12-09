@@ -46,6 +46,8 @@
                 [:http_action.service (assoc-in valid [:http_action :service] "missingservice0000001")]
                 [:http_action.parameters (request assoc-in [:query :q] "{{params.undeclared}}")]
                 [:http_action.request.url (request assoc :url "https://api.example.com/x")]
+                ;; `env.*`, the old name of `variables.*`, is no placeholder
+                [:http_action.request.path (request assoc :path "/{{env.crm_base_url}}")]
                 [:http_action.response.error_message
                  (assoc-in valid [:http_action :response :error_message] "errors.0.text")]
                 [:name (assoc valid :name "9x")]
@@ -83,22 +85,22 @@
           (is (= "Falta un valor." (get (errors-of! action) (keyword "http_action.parameters[3]")))))))))
 
 (deftest merge-definition-test
-  (let [service {:secrets  [{:name "token" :description "The token"}]
-                 :env      [{:name "base" :default "https://api.example"}]
-                 :request  {:url           "{{env.base}}/v1"
-                            :headers       {:Authorization "Bearer {{secrets.token}}" :Accept "application/json"}
-                            :timeout_ms    5000
-                            :sign_identity true}
-                 :response {:error_message "error" :success_status [200]}}
+  (let [service {:secrets   [{:name "token" :description "The token"}]
+                 :variables [{:name "base" :default "https://api.example"}]
+                 :request   {:url           "{{variables.base}}/v1"
+                             :headers       {:Authorization "Bearer {{secrets.token}}" :Accept "application/json"}
+                             :timeout_ms    5000
+                             :sign_identity true}
+                 :response  {:error_message "error" :success_status [200]}}
         action  {:service crm-service-eid
                  :request {:method "GET" :path "/items"}}
         merged  #(http-actions.resolve/merge-definition service (update action :request merge %))]
     (testing "the URL is the service's followed by the action's path"
-      (is (= "{{env.base}}/v1/items" (get-in (merged {}) [:request :url])))
-      (is (= "{{env.base}}/v1" (get-in (merged {:path ""}) [:request :url])))
-      (is (= "{{env.base}}/v1" (get-in (http-actions.resolve/merge-definition
-                                        service (update action :request dissoc :path))
-                                       [:request :url]))))
+      (is (= "{{variables.base}}/v1/items" (get-in (merged {}) [:request :url])))
+      (is (= "{{variables.base}}/v1" (get-in (merged {:path ""}) [:request :url])))
+      (is (= "{{variables.base}}/v1" (get-in (http-actions.resolve/merge-definition
+                                              service (update action :request dissoc :path))
+                                             [:request :url]))))
     (testing "the action's headers are added, and one named as a service's header, ignoring case, replaces it"
       (is (= {:authorization "b" :Accept "application/json" :X "c"}
              (get-in (merged {:headers {:authorization "b" :X "c"}}) [:request :headers]))))
@@ -118,8 +120,8 @@
                                      (update service :request dissoc :sign_identity)
                                      (assoc-in action [:request :sign_identity] true)))
                           :sign_identity))))
-    (testing "the secrets and env values are the names the merged request uses"
-      (is (=? {:service crm-service-eid :secrets ["other" "token"] :env ["base"]}
+    (testing "the secrets and variables are the names the merged request uses"
+      (is (=? {:service crm-service-eid :secrets ["other" "token"] :variables ["base"]}
               (merged {:query {:key "{{secrets.other}}"}}))))))
 
 (deftest list-parameter-validation-test
@@ -279,27 +281,33 @@
   (first (http-actions.resolve/statuses [action])))
 
 (deftest needs-setup-status-test
-  (testing "an action whose service's secret and env value have no value needs setup, each named"
+  (testing "an action whose service's secret and variable have no value needs setup, each named"
     (is (=? {:status :needs-setup :reasons [#".*crm_api_token.*" #".*crm_base_url.*"]}
             (status-of (request-discount)))))
+  (mt/with-temp [:model/HttpRequestSecret _ {:service_entity_id crm-service-eid :name "crm_api_token" :allowed_hosts []}
+                 :model/HttpRequestVariable _ {:service_entity_id crm-service-eid :name "crm_base_url"}]
+    (testing "a row without a value isn't set"
+      (is (=? {:status :needs-setup :reasons [#".*crm_api_token.*" #".*crm_base_url.*"]}
+              (status-of (request-discount))))))
   (mt/with-temp [:model/HttpRequestSecret _ {:service_entity_id crm-service-eid :name "crm_api_token" :value "t"
                                              :allowed_hosts     ["https://crm.example"]}]
-    (testing "with the secret set, only the env value is missing"
+    (testing "with the secret set, only the variable is missing"
       (is (=? {:status :needs-setup :reasons [#".*crm_base_url.*"]} (status-of (request-discount)))))
-    (mt/with-temp [:model/HttpRequestEnv _ {:service_entity_id crm-service-eid :name "crm_base_url"
-                                            :value             "https://crm.example"}]
+    (mt/with-temp [:model/HttpRequestVariable _ {:service_entity_id crm-service-eid :name "crm_base_url"
+                                                 :value             "https://crm.example"}]
       (testing "with both set it is ok"
         (is (= {:status :ok :reasons []} (status-of (request-discount)))))
       (testing "a value of the same name on another service doesn't count"
         (mt/with-temp [:model/HttpService {other :entity_id} {:name    "Other CRM"
-                                                              :request {:url "{{env.crm_base_url}}"}}]
+                                                              :request {:url "{{variables.crm_base_url}}"}}]
           (is (=? {:status :needs-setup :reasons [#".*crm_base_url.*"]}
                   (status-of (assoc-in (request-discount) [:http_action :service] other)))))))))
 
-(deftest env-default-counts-as-set-test
-  (mt/with-temp [:model/HttpService {service :entity_id} {:name    "Defaulted"
-                                                          :env     [{:name "api_url" :default "https://api.example"}]
-                                                          :request {:url "{{env.api_url}}"}}]
+(deftest variable-default-counts-as-set-test
+  (mt/with-temp [:model/HttpService {service :entity_id}
+                 {:name      "Defaulted"
+                  :variables [{:name "api_url" :default "https://api.example"}]
+                  :request   {:url "{{variables.api_url}}"}}]
     (is (= {:status :ok :reasons []}
            (status-of {:name        "defaulted"
                        :type        :http_action
@@ -312,13 +320,12 @@
       (testing "an action that sends the identity needs setup while JWT SSO isn't on the plan"
         (is (=? {:status :needs-setup :reasons [#".*JWT SSO.*"]} (status-of action))))
       (mt/with-premium-features #{:data-apps :sso-jwt}
-        (mt/with-temporary-setting-values [jwt-shared-secret (apply str (repeat 64 "a"))]
-          (testing "and while no origin may receive it"
-            (mt/with-temporary-setting-values [http-request-identity-allowed-origins []]
-              (is (=? {:status :needs-setup :reasons [#".*origin.*"]} (status-of action)))))
-          (testing "it is ok once an origin may"
-            (mt/with-temporary-setting-values [http-request-identity-allowed-origins ["https://api.example"]]
-              (is (= {:status :ok :reasons []} (status-of action))))))))))
+        (testing "and while the JWT SSO secret isn't set"
+          (mt/with-temporary-setting-values [jwt-shared-secret nil]
+            (is (=? {:status :needs-setup :reasons [#".*secret.*"]} (status-of action)))))
+        (testing "it is ok once the secret is set"
+          (mt/with-temporary-setting-values [jwt-shared-secret (apply str (repeat 64 "a"))]
+            (is (= {:status :ok :reasons []} (status-of action)))))))))
 
 (deftest statuses-read-once-test
   (testing "the statuses of many actions take as many statements as of one"

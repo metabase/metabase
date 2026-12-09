@@ -295,9 +295,9 @@
 (methodical/defmethod t2/batched-hydrate [:model/Action :can_read]
   "Whether the current user reads each of `actions`, as the content of its Collection, or of the data actions root for
   an Action with neither a model nor a Collection. Only a superuser reads an HTTP action, whose definition names the
-  hosts, secrets and env values it uses. A tenant user reads an Action without a model only in a data app's
-  Collection: a tenant group reads a data actions Collection so that an app runs the HTTP actions in it, and the other
-  Actions there write to tables that the group needn't query."
+  hosts, secrets and variables it uses. A tenant user reads an Action without a model only in a data app's Collection:
+  a tenant group reads a data actions Collection so that an app runs the HTTP actions in it, and the other Actions there
+  write to tables that the group needn't query."
   [_model _k actions]
   (run! #(when %
            (check-can-read-keys %)
@@ -992,10 +992,7 @@
   those of `touched-ids` that they leave unchanged, whose details an import wrote, so that their records are made once,
   and nothing when there is none; `stored` holds the Actions as read before and `objects` as they are after."
   [stored objects rows touched-ids opts]
-  (let [event   (events/update-event stored rows (assoc opts :objects objects))
-        updated (into #{} (map (comp :id :object)) (:changes event))
-        touched (into [] (comp (remove updated) (distinct) (keep stored)) touched-ids)
-        event   (update event :changes into (:changes (events/touch-event touched)))]
+  (let [event (events/update-and-touch-event stored rows touched-ids (assoc opts :objects objects))]
     (when (seq (:changes event))
       (events/publish-event! :event/action-update event))))
 

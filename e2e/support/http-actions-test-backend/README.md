@@ -16,10 +16,10 @@ on `http://127.0.0.1:4600` with the e2e JWT shared secret, and stop it with `sto
 Metabase needs:
 - `MB_HTTP_REQUEST_ALLOWED_NETWORKS=allow-all`, since the default blocks localhost. The e2e runner sets it.
 - The CRM service of `services/crm.yaml`, with its secret `crm_api_token` = `crm-test-token` with allowed origin
-  `http://127.0.0.1:4600`, and its env value `crm_base_url` = `http://127.0.0.1:4600`. Use `127.0.0.1`, not `localhost`,
+  `http://127.0.0.1:4600`, and its variable `crm_base_url` = `http://127.0.0.1:4600`. Use `127.0.0.1`, not `localhost`,
   which can resolve to `::1`.
-- JWT SSO with the same shared secret, and `http://127.0.0.1:4600` in `http-request-identity-allowed-origins`, since
-  the CRM service sends the user's identity (`sign_identity`) with every action's call.
+- JWT SSO with the same shared secret, since the CRM service sends the user's identity (`sign_identity`) with every
+  action's call.
 
 `services/` holds the CRM service, whose reads keep a result for five minutes, which `syncHttpActionsRepository` copies to
 the synced repository's `services/`, and `data_actions/` holds the Deal desk app's HTTP actions, which it copies to the

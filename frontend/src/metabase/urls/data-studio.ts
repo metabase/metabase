@@ -198,10 +198,6 @@ export function newDataStudioServiceVariable(
   return newHttpRequestValue(dataStudioServiceVariables(serviceId), name);
 }
 
-export function dataStudioHttpActionIdentity() {
-  return `${dataStudioActions()}/identity`;
-}
-
 export function dataStudioWorktrees() {
   return `${ROOT_URL}/worktrees`;
 }

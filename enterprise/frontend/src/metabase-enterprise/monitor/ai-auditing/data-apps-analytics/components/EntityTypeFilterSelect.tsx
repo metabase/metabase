@@ -15,6 +15,8 @@ export function getEntityTypeLabel(entityType: DataAppEntityType): string {
       return t`Question`;
     case "action":
       return t`Action`;
+    case "http-action":
+      return t`HTTP action`;
   }
 }
 

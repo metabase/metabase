@@ -9,19 +9,23 @@
    [metabase.test :as mt]
    [metabase.util.encryption :as encryption]
    [metabase.util.encryption-test :as encryption-test]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (clojure.lang MultiFn)))
+
+(set! *warn-on-reflection* true)
 
 (def ^:private service-eid
-  "The entity id of the service the secrets and env values of these tests belong to."
+  "The entity id of the service the secrets and variables of these tests belong to."
   "crmservice00000000001")
 
 (defn- secret-row
   [secret-name]
   {:service_entity_id service-eid :name secret-name :value "token-123" :allowed_hosts ["https://api.example.com"]})
 
-(defn- env-row
-  [env-name value]
-  {:service_entity_id service-eid :name env-name :value value})
+(defn- variable-row
+  [variable-name value]
+  {:service_entity_id service-eid :name variable-name :value value})
 
 (defn- service-row
   [service-name]
@@ -68,16 +72,16 @@
 (deftest exact-names-test
   (mt/with-temp [:model/HttpRequestSecret _ (secret-row "crm_api_token")
                  :model/HttpRequestSecret _ (assoc (secret-row "other_token") :value "token-456")
-                 :model/HttpRequestEnv    _ (env-row "crm_base_url" "https://crm.example.com")
-                 :model/HttpRequestEnv    _ (env-row "other_url" "https://other.example.com")]
+                 :model/HttpRequestVariable    _ (variable-row "crm_base_url" "https://crm.example.com")
+                 :model/HttpRequestVariable    _ (variable-row "other_url" "https://other.example.com")]
     (testing "only the names asked for, exactly"
       (doseq [[f names expected]
               [[http-request/secret-values ["crm_api_token" "CRM_API_TOKEN" "missing_token"]
                 {"crm_api_token" {:value "token-123" :allowed_hosts ["https://api.example.com"]}}]
                [http-request/secret-values [] {}]
-               [http-request/env-values #{"crm_base_url" "CRM_BASE_URL" "missing_url"}
+               [http-request/variable-values #{"crm_base_url" "CRM_BASE_URL" "missing_url"}
                 {"crm_base_url" "https://crm.example.com"}]
-               [http-request/env-values [] {}]]]
+               [http-request/variable-values [] {}]]]
         (testing [f names]
           (is (= expected (f service-eid names))))))))
 
@@ -88,32 +92,36 @@
 (deftest ids-by-name-test
   (mt/with-temp [:model/HttpRequestSecret {secret-id :id} (secret-row "crm_api_token")
                  :model/HttpRequestSecret {other-id :id}  (assoc (secret-row "crm_api_token") :service_entity_id other-eid)
-                 :model/HttpRequestEnv    {env-id :id}    (env-row "crm_base_url" "https://crm.example.com")]
-    (testing "the id of each row named exactly one of the names of its service, by service and name, for each kind"
+                 :model/HttpRequestSecret _               (assoc (secret-row "unset_token") :value nil)
+                 :model/HttpRequestVariable    {variable-id :id}    (variable-row "crm_base_url" "https://crm.example.com")
+                 :model/HttpRequestVariable    _                    (variable-row "unset_url" nil)]
+    (testing "the id of each row that has a value named exactly one of the names of its service, by service and name,
+              for each kind"
       (is (= {:secrets {[service-eid "crm_api_token"] secret-id}}
-             (http-request/ids-by-name {service-eid {:secrets ["crm_api_token" "CRM_API_TOKEN" "missing_token"]}})))
-      (is (= {:secrets {[service-eid "crm_api_token"] secret-id [other-eid "crm_api_token"] other-id}
-              :env     {[service-eid "crm_base_url"] env-id}}
-             (http-request/ids-by-name {service-eid {:secrets #{"crm_api_token"} :env ["crm_base_url"]}
-                                        other-eid   {:secrets ["crm_api_token"] :env ["crm_base_url"]}}))))
+             (http-request/ids-by-name {service-eid {:secrets ["crm_api_token" "CRM_API_TOKEN" "missing_token"
+                                                               "unset_token"]}})))
+      (is (= {:secrets   {[service-eid "crm_api_token"] secret-id [other-eid "crm_api_token"] other-id}
+              :variables {[service-eid "crm_base_url"] variable-id}}
+             (http-request/ids-by-name {service-eid {:secrets #{"crm_api_token"} :variables ["crm_base_url" "unset_url"]}
+                                        other-eid   {:secrets ["crm_api_token"] :variables ["crm_base_url"]}}))))
     (testing "no statement for no names"
-      (is (= {:secrets {} :env {}} (http-request/ids-by-name {service-eid {:secrets [] :env []}})))
-      (is (zero? (events.tu/statement-count! #(http-request/ids-by-name {service-eid {:secrets [] :env []}})))))))
+      (is (= {:secrets {} :variables {}} (http-request/ids-by-name {service-eid {:secrets [] :variables []}})))
+      (is (zero? (events.tu/statement-count! #(http-request/ids-by-name {service-eid {:secrets [] :variables []}})))))))
 
 (deftest same-name-in-two-services-test
   (mt/with-temp [:model/HttpRequestSecret _ (assoc (secret-row "api_token") :value "a")
                  :model/HttpRequestSecret _ (assoc (secret-row "api_token") :value "b" :service_entity_id other-eid)
-                 :model/HttpRequestEnv    _ (env-row "api_url" "https://a.example")
-                 :model/HttpRequestEnv    _ (assoc (env-row "api_url" "https://b.example") :service_entity_id other-eid)]
+                 :model/HttpRequestVariable    _ (variable-row "api_url" "https://a.example")
+                 :model/HttpRequestVariable    _ (assoc (variable-row "api_url" "https://b.example") :service_entity_id other-eid)]
     (testing "each service reads its own value of a name"
       (is (= {"api_token" {:value "a" :allowed_hosts ["https://api.example.com"]}}
              (http-request/secret-values service-eid ["api_token"])))
       (is (= {"api_token" {:value "b" :allowed_hosts ["https://api.example.com"]}}
              (http-request/secret-values other-eid ["api_token"])))
-      (is (= {"api_url" "https://b.example"} (http-request/env-values other-eid ["api_url"]))))))
+      (is (= {"api_url" "https://b.example"} (http-request/variable-values other-eid ["api_url"]))))))
 
 (deftest name-unique-per-service-test
-  (mt/with-model-cleanup [:model/HttpRequestSecret :model/HttpRequestEnv]
+  (mt/with-model-cleanup [:model/HttpRequestSecret :model/HttpRequestVariable]
     (let [[{secret-id :id}] (models/create-http-request-secrets! [(secret-row "api_token")])]
       (testing "a name another secret of the service has, ignoring case, is refused"
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"A secret named API_TOKEN already exists\."
@@ -128,13 +136,13 @@
               (is (thrown-with-msg? clojure.lang.ExceptionInfo #"A secret named Api_Token already exists\."
                                     (models/update-http-request-secrets! [{:id renamed-id :name "Api_Token"}])))
               (is (some? secret-id))))))
-      (testing "env values too"
-        (models/create-http-request-envs! [(env-row "api_url" "https://a.example")])
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"An env value named API_URL already exists\."
-                              (models/create-http-request-envs! [(env-row "API_URL" "https://b.example")])))
+      (testing "variables too"
+        (models/create-http-request-variables! [(variable-row "api_url" "https://a.example")])
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"A variable named API_URL already exists\."
+                              (models/create-http-request-variables! [(variable-row "API_URL" "https://b.example")])))
         (is (=? [{:id pos-int?}]
-                (models/create-http-request-envs! [(assoc (env-row "API_URL" "https://b.example")
-                                                          :service_entity_id other-eid)])))))))
+                (models/create-http-request-variables! [(assoc (variable-row "API_URL" "https://b.example")
+                                                               :service_entity_id other-eid)])))))))
 
 (deftest allowed-hosts-normalized-test
   (testing "the hosts are kept lower-cased, each once, in order, on create and on update"
@@ -150,18 +158,18 @@
         (is (= normalized (stored id)))))))
 
 (deftest names-unique-ignoring-case-test
-  (mt/with-model-cleanup [:model/HttpRequestSecret :model/HttpRequestEnv]
+  (mt/with-model-cleanup [:model/HttpRequestSecret :model/HttpRequestVariable]
     (let [[{secret-id :id}] (models/create-http-request-secrets! [(secret-row "crm_api_token")])
-          [{env-id :id}]    (models/create-http-request-envs! [(env-row "crm_base_url" "https://crm.example.com")])]
+          [{variable-id :id}]    (models/create-http-request-variables! [(variable-row "crm_base_url" "https://crm.example.com")])]
       (testing "two rows of one call with the same name are refused"
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"A secret named other_token already exists\."
                               (models/create-http-request-secrets! [(secret-row "other_token")
                                                                     (secret-row "OTHER_TOKEN")]))))
       (testing "a row keeps its own name in another case"
         (models/update-http-request-secrets! [{:id secret-id :name "CRM_API_TOKEN"}])
-        (models/update-http-request-envs! [{:id env-id :name "CRM_BASE_URL"}])
+        (models/update-http-request-variables! [{:id variable-id :name "CRM_BASE_URL"}])
         (is (= "CRM_API_TOKEN" (t2/select-one-fn :name :model/HttpRequestSecret :id secret-id)))
-        (is (= "CRM_BASE_URL" (t2/select-one-fn :name :model/HttpRequestEnv :id env-id)))))))
+        (is (= "CRM_BASE_URL" (t2/select-one-fn :name :model/HttpRequestVariable :id variable-id)))))))
 
 (deftest create-update-delete-service-test
   (mt/with-model-cleanup [:model/HttpService]
@@ -211,8 +219,8 @@
                  (t2/select-pk->fn :name :model/HttpService :id [:in [id other-id]]))))))))
 
 (deftest delete-service-keeps-shared-values-test
-  (testing "a service's secrets and env values go once no worktree has the service"
-    (mt/with-model-cleanup [:model/HttpService :model/HttpRequestSecret :model/HttpRequestEnv]
+  (testing "a service's secrets and variables go once no worktree has the service"
+    (mt/with-model-cleanup [:model/HttpService :model/HttpRequestSecret :model/HttpRequestVariable]
       (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
         (let [[{:keys [id entity_id]}] (models/create-http-services! [(service-row "Linear")])
               [{other-id :id}]         (mdb/with-worktree-scope worktree-id
@@ -220,11 +228,11 @@
                                                                                :entity_id entity_id)]))
               [{secret-id :id}]        (models/create-http-request-secrets! [(assoc (secret-row "api_key")
                                                                                     :service_entity_id entity_id)])
-              [{env-id :id}]           (models/create-http-request-envs! [(assoc (env-row "api_url" "https://a.example")
-                                                                                 :service_entity_id entity_id)])
+              [{variable-id :id}]           (models/create-http-request-variables! [(assoc (variable-row "api_url" "https://a.example")
+                                                                                           :service_entity_id entity_id)])
               [{kept-id :id}]          (models/create-http-request-secrets! [(secret-row "other_key")])
               values?                  #(and (t2/exists? :model/HttpRequestSecret :id secret-id)
-                                             (t2/exists? :model/HttpRequestEnv :id env-id))]
+                                             (t2/exists? :model/HttpRequestVariable :id variable-id))]
           (mdb/with-worktree-scope worktree-id
             (models/delete-http-services! [other-id]))
           (testing "another worktree still has the service"
@@ -232,19 +240,19 @@
           (models/delete-http-services! [id])
           (testing "no worktree has it"
             (is (not (t2/exists? :model/HttpRequestSecret :id secret-id)))
-            (is (not (t2/exists? :model/HttpRequestEnv :id env-id))))
+            (is (not (t2/exists? :model/HttpRequestVariable :id variable-id))))
           (testing "another service's secret stays"
             (is (t2/exists? :model/HttpRequestSecret :id kept-id))))))))
 
 (deftest write-function-statement-counts-do-not-grow-with-rows-test
-  (mt/with-model-cleanup [:model/HttpRequestSecret :model/HttpRequestEnv :model/HttpService]
+  (mt/with-model-cleanup [:model/HttpRequestSecret :model/HttpRequestVariable :model/HttpService]
     (doseq [[model create! update! delete! row change]
             [[:model/HttpRequestSecret
               models/create-http-request-secrets! models/update-http-request-secrets! models/delete-http-request-secrets!
               #(secret-row (mt/random-name)) {:value "same"}]
-             [:model/HttpRequestEnv
-              models/create-http-request-envs! models/update-http-request-envs! models/delete-http-request-envs!
-              #(env-row (mt/random-name) "https://crm.example.com") {:value "same"}]
+             [:model/HttpRequestVariable
+              models/create-http-request-variables! models/update-http-request-variables! models/delete-http-request-variables!
+              #(variable-row (mt/random-name) "https://crm.example.com") {:value "same"}]
              [:model/HttpService
               models/create-http-services! models/update-http-services! models/delete-http-services!
               #(service-row (mt/random-name)) {:description "same"}]]]
@@ -267,3 +275,100 @@
             (let [measure (fn [n] (let [ids (created n)] (events.tu/statement-count! #(delete! ids))))]
               (measure 1)
               (is (= (measure 2) (measure 6))))))))))
+
+(deftest create-sets-a-row-that-isnt-set-test
+  (mt/with-model-cleanup [:model/HttpRequestSecret :model/HttpRequestVariable]
+    (let [secret-id   (t2/insert-returning-pk! :model/HttpRequestSecret {:service_entity_id service-eid
+                                                                         :name              "crm_api_token"
+                                                                         :allowed_hosts     []})
+          variable-id (t2/insert-returning-pk! :model/HttpRequestVariable {:service_entity_id service-eid
+                                                                           :name              "crm_base_url"})]
+      (testing "creating a name that its service has a row without a value for sets that row, which keeps its id"
+        (is (=? [{:id secret-id :name "crm_api_token" :allowed_hosts ["https://api.example.com"]}
+                 {:name "other_token"}]
+                (models/create-http-request-secrets! [(secret-row "crm_api_token") (secret-row "other_token")])))
+        (is (=? [{:id variable-id :name "crm_base_url" :value "https://crm.example.com"}]
+                (models/create-http-request-variables! [(variable-row "crm_base_url" "https://crm.example.com")])))
+        (is (= {"crm_api_token" {:value "token-123" :allowed_hosts ["https://api.example.com"]}}
+               (http-request/secret-values service-eid ["crm_api_token"]))))
+      (testing "another service's row of that name isn't touched"
+        (is (=? [{:service_entity_id "otherservice000000001"}]
+                (models/create-http-request-variables! [(assoc (variable-row "crm_base_url" "https://b.example")
+                                                               :service_entity_id "otherservice000000001")])))
+        (is (= {"crm_base_url" "https://crm.example.com"} (http-request/variable-values service-eid ["crm_base_url"]))))
+      (testing "a name that differs only in case from a row without a value is still taken"
+        (t2/insert! :model/HttpRequestVariable {:service_entity_id service-eid :name "billing_url"})
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"A variable named BILLING_URL already exists"
+                              (models/create-http-request-variables! [(variable-row "BILLING_URL" "x")])))))))
+
+(deftest rename-takes-the-name-of-a-row-that-isnt-set-test
+  (mt/with-model-cleanup [:model/HttpRequestSecret :model/HttpRequestVariable]
+    (let [unset-id (t2/insert-returning-pk! :model/HttpRequestVariable {:service_entity_id service-eid
+                                                                        :name              "crm_base_url"})
+          other-id (t2/insert-returning-pk! :model/HttpRequestVariable {:service_entity_id "otherservice000000001"
+                                                                        :name              "crm_base_url"})
+          [{:keys [id]}] (models/create-http-request-variables! [(variable-row "old_url" "https://crm.example.com")])]
+      (testing "renaming a variable to the name of one of its service that isn't set takes that name"
+        (models/update-http-request-variables! [{:id id :name "crm_base_url"}])
+        (is (= {"crm_base_url" "https://crm.example.com"} (http-request/variable-values service-eid ["crm_base_url"])))
+        (is (not (t2/exists? :model/HttpRequestVariable :id unset-id))))
+      (testing "and leaves another service's row of that name alone"
+        (is (t2/exists? :model/HttpRequestVariable :id other-id))))))
+
+(defn- rows-of
+  "The name of each row of `model` of the service with `eid`, with its value, nil for a row that isn't set."
+  [model eid]
+  (into {} (map (juxt :name :value)) (t2/select [model :name :value] :service_entity_id eid)))
+
+(defn- do-with-action-usages
+  "Call `thunk` with a consumer of [[http-request/usages]] whose one item uses the names of each service of
+  `service-names`, such as `{eid {:variables [\"crm_region\"]}}`."
+  [service-names thunk]
+  (.addMethod ^MultiFn http-request/usages ::test-consumer
+              (constantly (update-vals service-names
+                                       (fn [kind->names]
+                                         (update-vals kind->names #(zipmap % (repeat [{:id 1 :name "createTicket"}])))))))
+  (try
+    (thunk)
+    (finally
+      (remove-method http-request/usages ::test-consumer))))
+
+(deftest sync-used-names-test
+  (mt/with-model-cleanup [:model/HttpService :model/HttpRequestSecret :model/HttpRequestVariable]
+    (let [service                 (fn [service-name]
+                                    {:name      service-name
+                                     :secrets   [{:name "admin_token"}]
+                                     :variables [{:name "base_url" :default "https://crm.example.com"}]
+                                     :request   {:url     "{{variables.base_url}}/api"
+                                                 :headers {:Authorization "Bearer {{secrets.api_token}}"}}})
+          [{a :entity_id a-id :id}
+           {b :entity_id}]        (models/create-http-services! [(service "A") (service "B")])]
+      (testing "a service's writes keep a row without a value for each name it lists or uses"
+        (testing "a name only its header uses, and one it lists but nothing uses"
+          (is (= {"api_token" nil "admin_token" nil} (rows-of :model/HttpRequestSecret a))))
+        (is (= {"base_url" nil} (rows-of :model/HttpRequestVariable a))))
+      (testing "a name an action of service A uses gets a row of A's"
+        (do-with-action-usages
+         {a {:variables ["region"]}}
+         (fn []
+           (http-request/sync-used-names!)
+           (is (= {"base_url" nil "region" nil} (rows-of :model/HttpRequestVariable a)))
+           (is (= {"base_url" nil} (rows-of :model/HttpRequestVariable b)))))
+        (testing "and the same name used in service B gets a row of B's own"
+          (do-with-action-usages
+           {a {:variables ["region"]} b {:variables ["region"]}}
+           (fn []
+             (http-request/sync-used-names!)
+             (is (= {"base_url" nil "region" nil} (rows-of :model/HttpRequestVariable a)))
+             (is (= {"base_url" nil "region" nil} (rows-of :model/HttpRequestVariable b)))))))
+      (testing "a row without a value that nothing uses any more goes"
+        (http-request/sync-used-names!)
+        (is (= {"base_url" nil} (rows-of :model/HttpRequestVariable a)))
+        (is (= {"base_url" nil} (rows-of :model/HttpRequestVariable b))))
+      (testing "removing an entry from a service's list keeps its row and value"
+        (models/update-http-request-secrets!
+         [{:id            (t2/select-one-pk :model/HttpRequestSecret :service_entity_id a :name "admin_token")
+           :value         "token-123"
+           :allowed_hosts ["https://api.example.com"]}])
+        (models/update-http-services! [{:id a-id :secrets []}])
+        (is (= {"api_token" nil "admin_token" "token-123"} (rows-of :model/HttpRequestSecret a)))))))

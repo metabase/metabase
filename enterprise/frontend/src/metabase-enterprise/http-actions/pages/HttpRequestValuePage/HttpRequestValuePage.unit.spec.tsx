@@ -17,10 +17,14 @@ import {
 } from "__support__/ui";
 import { reinitialize } from "metabase/plugins";
 import { Outlet, Route } from "metabase/router";
-import type { HttpRequestEnv, HttpRequestSecret } from "metabase-types/api";
+import type {
+  HttpRequestSecret,
+  HttpRequestVariable,
+  HttpService,
+} from "metabase-types/api";
 import {
-  createMockHttpRequestEnv,
   createMockHttpRequestSecret,
+  createMockHttpRequestVariable,
   createMockHttpService,
   createMockTokenFeatures,
   createMockUser,
@@ -39,7 +43,7 @@ const CRM_API_TOKEN = createMockHttpRequestSecret({
   actions: [{ id: 3, name: "lookupDeal" }],
 });
 
-const CRM_BASE_URL = createMockHttpRequestEnv({
+const CRM_BASE_URL = createMockHttpRequestVariable({
   id: 1,
   name: "crm_base_url",
   value: "https://crm.acme.com",
@@ -55,8 +59,9 @@ const CRM_SERVICE = createMockHttpService({
 
 type SetupOpts = {
   initialRoute: string;
+  service?: HttpService;
   secrets?: HttpRequestSecret[];
-  envs?: HttpRequestEnv[];
+  variables?: HttpRequestVariable[];
   hasDependencies?: boolean;
   isRemoteSyncReadOnly?: boolean;
 };
@@ -64,8 +69,9 @@ type SetupOpts = {
 /** Renders the services routes at `initialRoute`, under the service with id 1, for an admin. */
 function setup({
   initialRoute,
+  service = CRM_SERVICE,
   secrets = [CRM_API_TOKEN],
-  envs = [CRM_BASE_URL],
+  variables = [CRM_BASE_URL],
   hasDependencies = true,
   isRemoteSyncReadOnly = false,
 }: SetupOpts) {
@@ -75,9 +81,9 @@ function setup({
       dependencies: hasDependencies,
     }),
   });
-  setupHttpServicesEndpoints([CRM_SERVICE]);
+  setupHttpServicesEndpoints([service]);
   setupHttpRequestItemsEndpoints(1, "secret", secrets);
-  setupHttpRequestItemsEndpoints(1, "env", envs);
+  setupHttpRequestItemsEndpoints(1, "variable", variables);
   if (hasDependencies) {
     setupDependencyGraphStub();
   }
@@ -150,20 +156,20 @@ const KINDS = [
     deleteRoute: "http-request-secret-1-delete",
   },
   {
-    kind: "env",
+    kind: "variable",
     listUrl: "/data-studio/services/1/variables",
     stored: CRM_BASE_URL,
     newName: "erp_url",
     fillCreate: () =>
       userEvent.type(screen.getByLabelText("Value"), "https://erp.acme.com"),
-    createRoute: "http-request-env-post",
+    createRoute: "http-request-variable-post",
     createBody: { name: "erp_url", value: "https://erp.acme.com" },
     shown: { label: "Value", value: "https://crm.acme.com" },
     fillEdit: () =>
       replaceText(screen.getByLabelText("Value"), "https://crm.example.com"),
-    editRoute: "http-request-env-1-put",
+    editRoute: "http-request-variable-1-put",
     editBody: { name: "crm_base_url", value: "https://crm.example.com" },
-    deleteRoute: "http-request-env-1-delete",
+    deleteRoute: "http-request-variable-1-delete",
   },
 ] as const;
 
@@ -402,6 +408,38 @@ describe("HttpRequestValuePage", () => {
       expect(await screen.findByRole("alert")).toHaveTextContent(message);
     });
 
+    it("sets a stored secret that isn't set, with the origins its service lists, and has no menu", async () => {
+      setup({
+        initialRoute: "/data-studio/services/1/secrets/2",
+        secrets: [
+          CRM_API_TOKEN,
+          createMockHttpRequestSecret({
+            id: 2,
+            name: "slack_bot_token",
+            allowed_hosts: [],
+            set: false,
+          }),
+        ],
+      });
+
+      expect(await screen.findByLabelText("Name")).toHaveValue(
+        "slack_bot_token",
+      );
+      expect(
+        within(getHeader()).queryByRole("button", {
+          name: "slack_bot_token options",
+        }),
+      ).not.toBeInTheDocument();
+      await userEvent.type(screen.getByLabelText("Value"), "xoxb-1");
+      await save();
+
+      expect(await getLastRequestBody("http-request-secret-2-put")).toEqual({
+        name: "slack_bot_token",
+        value: "xoxb-1",
+        allowed_hosts: ["https://slack.com"],
+      });
+    });
+
     it("keeps a secret editable under a read-only remote sync, since this instance sets it", async () => {
       setup({ initialRoute: SECRET_URL, isRemoteSyncReadOnly: true });
 
@@ -411,6 +449,71 @@ describe("HttpRequestValuePage", () => {
           name: "crm_api_token options",
         }),
       ).toBeEnabled();
+    });
+  });
+
+  describe("variables", () => {
+    const ERP_URL_PAGE = "/data-studio/services/1/variables/2";
+    const UNSET_ERP_URL = createMockHttpRequestVariable({
+      id: 2,
+      name: "erp_url",
+      value: null,
+      set: false,
+    });
+    const SERVICE_WITH_DEFAULT = createMockHttpService({
+      id: 1,
+      variables: [{ name: "crm_base_url", default: "https://crm.default.com" }],
+    });
+
+    it("sets a stored variable that isn't set, and has no menu", async () => {
+      setup({
+        initialRoute: ERP_URL_PAGE,
+        variables: [CRM_BASE_URL, UNSET_ERP_URL],
+      });
+
+      expect(await screen.findByLabelText("Value")).toHaveValue("");
+      expect(
+        within(getHeader()).queryByRole("button", { name: "erp_url options" }),
+      ).not.toBeInTheDocument();
+      await userEvent.type(
+        screen.getByLabelText("Value"),
+        "https://erp.acme.com",
+      );
+      await save();
+
+      expect(await getLastRequestBody("http-request-variable-2-put")).toEqual({
+        name: "erp_url",
+        value: "https://erp.acme.com",
+      });
+    });
+
+    it("unsets a variable whose value is cleared when its service gives a default, which then applies", async () => {
+      setup({
+        initialRoute: "/data-studio/services/1/variables/1",
+        service: SERVICE_WITH_DEFAULT,
+      });
+
+      const input = await screen.findByLabelText("Value");
+      await userEvent.clear(input);
+      expect(input).toHaveAttribute("placeholder", "https://crm.default.com");
+      await save();
+
+      expect(await getLastRequestBody("http-request-variable-1-put")).toEqual({
+        name: "crm_base_url",
+        value: null,
+      });
+    });
+
+    it("needs a value for a variable whose service gives no default", async () => {
+      setup({ initialRoute: "/data-studio/services/1/variables/1" });
+
+      await userEvent.clear(await screen.findByLabelText("Value"));
+
+      await waitFor(() =>
+        expect(
+          within(getHeader()).getByRole("button", { name: "Save" }),
+        ).toBeDisabled(),
+      );
     });
   });
 });

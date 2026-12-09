@@ -1,10 +1,9 @@
 export { HttpActionPage } from "./HttpActionPage";
-export { HttpRequestIdentityPage } from "./HttpRequestIdentityPage";
 export { HttpServiceListPage } from "./HttpServiceListPage";
 export { HttpServicePage } from "./HttpServicePage";
 export {
-  HttpRequestEnvPage,
+  HttpRequestVariablePage,
   HttpRequestSecretPage,
-  NewHttpRequestEnvPage,
+  NewHttpRequestVariablePage,
   NewHttpRequestSecretPage,
 } from "./HttpRequestValuePage";

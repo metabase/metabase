@@ -107,12 +107,12 @@
 
 (mr/def ::effective-definition
   "What an HTTP action runs: its definition merged with its service's, with the whole request and the names of the
-  secrets and env values the request uses."
+  secrets and variables the request uses."
   [:map {:closed true}
    [:service    ms/NanoIdString]
    [:parameters {:optional true} [:sequential ::http-action.parameter]]
    [:secrets    [:sequential ::http-request.schema/name]]
-   [:env        [:sequential ::http-request.schema/name]]
+   [:variables  [:sequential ::http-request.schema/name]]
    [:request    ::http-request.schema/request-template]
    [:response   {:optional true} ::http-request.schema/response]])
 

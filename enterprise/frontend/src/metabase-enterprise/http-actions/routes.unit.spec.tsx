@@ -1,21 +1,15 @@
 import { lazyLoaders } from "__support__/lazy-routes";
 
-import { getDataActionRoutes, getServiceRoutes } from "./routes";
+import { getServiceRoutes } from "./routes";
 
 describe("routes of HTTP actions", () => {
-  it.each([
-    { name: "Data actions", getRoutes: getDataActionRoutes, count: 1 },
-    { name: "services", getRoutes: getServiceRoutes, count: 6 },
-  ])(
-    "resolves every page of the $name routes",
-    async ({ getRoutes, count }) => {
-      const loaders = lazyLoaders(getRoutes(() => null));
+  it("resolves every page of the services routes", async () => {
+    const loaders = lazyLoaders(getServiceRoutes(() => null));
 
-      expect(loaders).toHaveLength(count);
+    expect(loaders).toHaveLength(6);
 
-      for (const load of loaders) {
-        expect((await load()).Component).toBeDefined();
-      }
-    },
-  );
+    for (const load of loaders) {
+      expect((await load()).Component).toBeDefined();
+    }
+  });
 });

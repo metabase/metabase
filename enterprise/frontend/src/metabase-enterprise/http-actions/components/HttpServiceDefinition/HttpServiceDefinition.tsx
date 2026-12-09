@@ -6,8 +6,8 @@ import { MetadataRow } from "metabase/common/data-studio/components/AboutSidebar
 import { Stack } from "metabase/ui";
 import type {
   HttpService,
-  HttpServiceEnvDetail,
   HttpServiceSecretDetail,
+  HttpServiceVariableDetail,
   IconName,
 } from "metabase-types/api";
 
@@ -20,6 +20,7 @@ import {
 import { HttpRequestEntryList, HttpTimeoutRow } from "../HttpRequestEditor";
 import { getHttpRequestValueCopy } from "../HttpRequestValueTable";
 import { HttpResponseEditor } from "../HttpResponseEditor";
+import { IdentitySetupMessage, useIdentitySetup } from "../IdentitySetup";
 import { IdentityTrustAlert } from "../IdentityTrustAlert";
 
 type HttpServiceDefinitionProps = {
@@ -86,11 +87,11 @@ export function HttpServiceDefinition({ service }: HttpServiceDefinitionProps) {
       </FormSection>
       <FormSection
         label={t`Variables`}
-        description={t`Details of the variables the service or its actions use, as {{env.name}}: what each is, and the default the actions use while it isn't set. Their values are set on the Variables tab.`}
+        description={t`Details of the variables the service or its actions use, as {{variables.name}}: what each is, and the default the actions use while it isn't set. Their values are set on the Variables tab.`}
       >
         <DetailList
-          details={service.env ?? []}
-          icon={getHttpRequestValueCopy("env").icon}
+          details={service.variables ?? []}
+          icon={getHttpRequestValueCopy("variable").icon}
           emptyMessage={t`No variable details`}
           renderRows={(variable) => (
             <VariableDefaultRow defaultValue={variable.default} />
@@ -103,7 +104,7 @@ export function HttpServiceDefinition({ service }: HttpServiceDefinitionProps) {
 }
 
 type DetailListProps<
-  Detail extends HttpServiceSecretDetail | HttpServiceEnvDetail,
+  Detail extends HttpServiceSecretDetail | HttpServiceVariableDetail,
 > = {
   details: readonly Detail[];
   icon: IconName;
@@ -114,7 +115,7 @@ type DetailListProps<
 
 /** A card of each secret's or variable's description and the field its kind adds, under its name. */
 function DetailList<
-  Detail extends HttpServiceSecretDetail | HttpServiceEnvDetail,
+  Detail extends HttpServiceSecretDetail | HttpServiceVariableDetail,
 >({ details, icon, emptyMessage, renderRows }: DetailListProps<Detail>) {
   if (details.length === 0) {
     return (
@@ -176,8 +177,12 @@ type IdentitySectionProps = {
   isOn: boolean;
 };
 
-/** Whether every action's request sends the user's identity, and while it does, a warning about where it goes. */
+/**
+ * Whether every action's request sends the user's identity and, while it does, what keeps this instance from signing
+ * it.
+ */
 function IdentitySection({ isOn }: IdentitySectionProps) {
+  const setup = useIdentitySetup();
   return (
     <FormSection
       label={t`Identity`}
@@ -191,6 +196,7 @@ function IdentitySection({ isOn }: IdentitySectionProps) {
             : t`Doesn't send the user's identity`}
         </MetadataRow>
       </MetadataCard>
+      {isOn && setup !== undefined && <IdentitySetupMessage setup={setup} />}
       {isOn && <IdentityTrustAlert />}
     </FormSection>
   );

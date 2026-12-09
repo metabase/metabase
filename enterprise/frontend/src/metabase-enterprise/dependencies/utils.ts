@@ -10,6 +10,7 @@ import {
 import * as Urls from "metabase/urls";
 import type { NamedUser } from "metabase/utils/user";
 import { visualizations } from "metabase/viz-core";
+import { HTTP_ACTION_ICON_NAME } from "metabase-enterprise/http-actions/utils";
 import { getParameterType } from "metabase-lib/v1/parameters/utils/parameter-type";
 import type {
   ActionDependencyNodeData,
@@ -32,6 +33,7 @@ import type {
   Transform,
   VisualizationDisplay,
 } from "metabase-types/api";
+import { isHttpActionType } from "metabase-types/guards";
 
 import type {
   DependencyError,
@@ -75,7 +77,7 @@ export function getNodeDescription(node: DependencyNode): string | null {
     case "document":
     case "sandbox":
     case "http-action-secret":
-    case "http-action-env":
+    case "http-action-variable":
     case "http-action-service":
       return null;
     default:
@@ -84,6 +86,9 @@ export function getNodeDescription(node: DependencyNode): string | null {
 }
 
 export function getNodeIcon(node: DependencyNode): IconName {
+  if (node.type === "action" && isHttpActionType(node.data.type)) {
+    return HTTP_ACTION_ICON_NAME;
+  }
   return getNodeIconWithType(
     node.type,
     node.type === "card" ? node.data.type : undefined,
@@ -137,7 +142,7 @@ export function getNodeIconWithType(
       return "app";
     case "http-action-secret":
       return "lock";
-    case "http-action-env":
+    case "http-action-variable":
       return "variable";
     case "http-action-service":
       return "globe";
@@ -271,7 +276,7 @@ export function getNodeLink(node: DependencyNode): NodeLink | null {
             label: t`View this secret`,
             url: Urls.dataStudioServiceSecret(node.data.service_id, node.id),
           };
-    case "http-action-env":
+    case "http-action-variable":
       return node.data.service_id === null
         ? null
         : {
@@ -420,7 +425,7 @@ export function getNodeLocationInfo(
     case "sandbox":
     case "data-app":
     case "http-action-secret":
-    case "http-action-env":
+    case "http-action-variable":
     case "http-action-service":
       return null;
   }
@@ -491,7 +496,7 @@ export function getNodeCreatedAt(node: DependencyNode): string | null {
     case "transform":
     case "action":
     case "http-action-secret":
-    case "http-action-env":
+    case "http-action-variable":
     case "http-action-service":
       return node.data.created_at;
     case "data-app":
@@ -702,8 +707,8 @@ export function getDependencyGroupType(
       return "data-app";
     case "http-action-secret":
       return "http-action-secret";
-    case "http-action-env":
-      return "http-action-env";
+    case "http-action-variable":
+      return "http-action-variable";
     case "http-action-service":
       return "http-action-service";
   }
@@ -744,7 +749,7 @@ export function getDependencyGroupTypeInfo(
       return { label: t`Data app`, color: "accent4" };
     case "http-action-secret":
       return { label: t`Secret`, color: "text-secondary" };
-    case "http-action-env":
+    case "http-action-variable":
       return { label: t`Variable`, color: "text-secondary" };
     case "http-action-service":
       return { label: t`Service`, color: "text-secondary" };
@@ -766,6 +771,10 @@ export function getNodeTypeInfo(node: DependencyNode): DependencyGroupTypeInfo {
     node.data.query_type === "native"
   ) {
     return { label: t`SQL question`, color: "text-secondary" };
+  }
+
+  if (node.type === "action" && isHttpActionType(node.data.type)) {
+    return { label: t`HTTP action`, color: "text-secondary" };
   }
 
   // For all other cases, use the standard group type info

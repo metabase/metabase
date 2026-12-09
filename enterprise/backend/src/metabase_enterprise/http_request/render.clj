@@ -27,13 +27,13 @@
 
 (def ^:private namespace-names
   "The placeholder namespaces, each with the names it has, or `:any`."
-  {:params  :any
-   :user    #{"id" "email" "first_name" "last_name" "groups"}
-   :env     :any
-   :secrets :any
-   :request #{"id"}
-   :app     #{"slug" "entity_id"}
-   :action  #{"entity_id"}})
+  {:params    :any
+   :user      #{"id" "email" "first_name" "last_name" "groups"}
+   :variables :any
+   :secrets   :any
+   :request   #{"id"}
+   :app       #{"slug" "entity_id"}
+   :action    #{"entity_id"}})
 
 (def ^:private default-content-types
   {:json    "application/json"
@@ -349,9 +349,9 @@
         entries))
 
 (def ^:private raw-url-namespaces
-  "The namespaces whose values go in a URL as they are before its query, so an env value can be a base URL and a secret
+  "The namespaces whose values go in a URL as they are before its query, so a variable can be a base URL and a secret
   a path."
-  #{:env :secrets})
+  #{:variables :secrets})
 
 (defn- host-end
   "The index in `url` where its scheme and authority end: the first `/`, `?` or `#` after `scheme://`, or without
@@ -388,15 +388,15 @@
          (and (string? first-token) (boolean (re-find #"^[/?#]" first-token))))))
 
 (defn- url-template-error
-  "What [[render-request]] refuses in the URL template `url` whatever the values, or nil: a value other than an env
-  value in the scheme and host of its [[sample-url]], or a literal scheme and host that [[check-url]] refuses. The
+  "What [[render-request]] refuses in the URL template `url` whatever the values, or nil: a value other than a
+  variable in the scheme and host of its [[sample-url]], or a literal scheme and host that [[check-url]] refuses. The
   sample leaves out each [[after-host-block?]], since what follows one is in the host when it is left out."
   [url]
   (let [{:keys [s values]} (sample-url (remove after-host-block? (tokens url)))
         end                (host-end s)
         in-host            (filter (fn [[_ _ start]] (< start end)) values)]
     (cond
-      (some (fn [[ns-key]] (not= :env ns-key)) in-host)
+      (some (fn [[ns-key]] (not= :variables ns-key)) in-host)
       (host-message)
 
       ;; the rendered URL starts with this scheme and host, and the rest of it can't change them
@@ -449,7 +449,7 @@
   (let [[ns-key placeholder-name] (placeholder token)
         value                     (get-in ctx [ns-key placeholder-name])]
     ;; never left out like a missing parameter: a request without its credentials or base URL is a misconfiguration
-    (when (and (nil? value) (#{:env :secrets} ns-key))
+    (when (and (nil? value) (#{:variables :secrets} ns-key))
       (throw (send/error 400 "not-configured" (tru "{0} is not set." (str "{{" (:k token) "}}")))))
     value))
 
@@ -503,7 +503,7 @@
                                         :else                               (str before-fragment "?" query))
                                       (subs base fragment-start))
         end                      (host-end base)]
-    ;; again on the rendered URL, since an env value can hold `:` or `/` and so move the end of the host
+    ;; again on the rendered URL, since a variable can hold `:` or `/` and so move the end of the host
     (when (some (fn [[ns-key _ start]] (and (not (raw-url-namespaces ns-key)) (< start end))) values)
       (throw (invalid-parameters (host-message))))
     (check-url url)
@@ -538,7 +538,7 @@
 (mu/defn render-request
   "`request-template`, the `request` map of an HTTP action, filled in from `ctx`, the values by namespace and name, as
   `{:method :url :headers :body-bytes :content-type :secret-names}`. Throws a 400 `invalid-parameters` for
-  what it can't render or send, and a 400 `not-configured` for an env value or secret `ctx` lacks."
+  what it can't render or send, and a 400 `not-configured` for a variable or secret `ctx` lacks."
   [{:keys [method url headers query body] :as request-template} :- ::http-request.schema/request-template
    ctx                                                          :- ::http-request.schema/render-context]
   (let [body-type (body-type-key body)]

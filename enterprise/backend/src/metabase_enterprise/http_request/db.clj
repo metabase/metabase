@@ -11,10 +11,10 @@
    [toucan2.core :as t2]))
 
 (def ^:private Model
-  [:enum :model/HttpRequestSecret :model/HttpRequestEnv])
+  [:enum :model/HttpRequestSecret :model/HttpRequestVariable])
 
 (def ^:private StoredRow
-  [:or ::http-request.schema/secret ::http-request.schema/env])
+  [:or ::http-request.schema/secret ::http-request.schema/variable])
 
 (mu/defn stored-rows :- [:sequential StoredRow]
   "The rows of `model` of the services with `entity-ids`, a secret without its value, in name order within each
@@ -99,21 +99,50 @@
                                              [:id                ms/PositiveInt]
                                              [:name              :string]
                                              [:service_entity_id ms/NanoIdString]]]
-  "Each row of `model` of a service with one of `entity-ids` named one of `names`, as the app DB compares names: on
-  MySQL, ignoring case; with its value, and a secret's allowed hosts, when `values?`."
-  [model      :- Model
-   entity-ids :- [:sequential ms/NanoIdString]
-   names      :- [:sequential :string]
-   values?    :- :boolean]
+  "Each row of `model` of a service with one of `entity-ids` named one of `names` that has a value, as the app DB
+  compares names: on MySQL, ignoring case. With `values?`, with its value and a secret's allowed hosts."
+  [model             :- Model
+   entity-ids        :- [:sequential ms/NanoIdString]
+   names             :- [:sequential :string]
+   {:keys [values?]} :- [:map [:values? {:optional true} :boolean]]]
   (let [columns (cond-> [model :id :name :service_entity_id]
                   values?                                         (conj :value)
                   (and values? (= model :model/HttpRequestSecret)) (conj :allowed_hosts))]
-    (mdb/select-batched #(t2/select columns :service_entity_id [:in entity-ids] :name [:in %]) names)))
+    (mdb/select-batched #(t2/select columns {:where [:and
+                                                     [:in :service_entity_id entity-ids]
+                                                     [:in :name %]
+                                                     [:not= :value nil]]})
+                        names)))
+
+(mu/defn unset-ids :- [:set ms/PositiveInt]
+  "Those of `ids`, rows of `model`, that have no value."
+  [model :- Model
+   ids   :- [:sequential ms/PositiveInt]]
+  (into #{} (mdb/select-batched #(t2/select-pks-vec model :id [:in %] :value nil) ids)))
+
+(mu/defn unset-rows-named :- [:sequential [:map {:closed true}
+                                           [:id                ms/PositiveInt]
+                                           [:name              :string]
+                                           [:service_entity_id ms/NanoIdString]]]
+  "Each row of `model` of a service with one of `entity-ids` named one of `names` that has no value, as the app DB
+  compares names: on MySQL, ignoring case."
+  [model      :- Model
+   entity-ids :- [:sequential ms/NanoIdString]
+   names      :- [:sequential :string]]
+  (mdb/select-batched #(t2/select [model :id :name :service_entity_id]
+                                  :service_entity_id [:in entity-ids] :name [:in %] :value nil)
+                      names))
+
+(mu/defn rows-with-ids :- [:sequential StoredRow]
+  "The rows of `model` with `ids`, a secret without its value."
+  [model :- Model
+   ids   :- [:sequential ms/PositiveInt]]
+  (mdb/select-batched #(t2/select model :id [:in %]) ids))
 
 (mu/defn dependency-items :- [:maybe :map]
   "The query of the rows of `model` the dependencies lists hold for `opts`, as `entity_id`, `name` and `location`: all
   of them for a superuser, none for anyone else."
-  [model                   :- [:enum :model/HttpRequestSecret :model/HttpRequestEnv :model/HttpService]
+  [model                   :- [:enum :model/HttpRequestSecret :model/HttpRequestVariable :model/HttpService]
    {:keys [is-superuser?]} :- :metabase.dependencies.items/items-opts]
   (when is-superuser?
     (let [column #(u/qualified-key (t2/table-name model) %)]
@@ -121,9 +150,9 @@
        :from   [(t2/table-name model)]})))
 
 (mu/defn hydrate-creators :- [:sequential [:map [:creator {:optional true} [:maybe :metabase.users.schema/user]]]]
-  "`rows`, HttpRequestSecrets or HttpRequestEnvs, each with the User who created it as `:creator`, read for all of them
+  "`rows`, HttpRequestSecrets or HttpRequestVariables, each with the User who created it as `:creator`, read for all of them
   at once."
-  [rows :- [:sequential [:or ::http-request.schema/secret ::http-request.schema/env]]]
+  [rows :- [:sequential [:or ::http-request.schema/secret ::http-request.schema/variable]]]
   (t2/hydrate rows :creator))
 
 (mu/defn hydrate-services :- [:sequential [:map [:can_write :boolean]]]

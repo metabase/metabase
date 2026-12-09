@@ -25,18 +25,16 @@
           :request-id "3f2b1d9e-7c55-3b0a-9a43-6f3c5b8e2d10"}
          overrides))
 
-(defn- do-with-identity-setup! [allowed-origins thunk]
-  ;; the allowed origins read as none without the data apps feature
-  (mt/with-additional-premium-features #{:sso-jwt :data-apps}
-    (mt/with-temporary-setting-values [jwt-shared-secret                     secret
-                                       site-url                              "https://metabase.example.com"
-                                       http-request-identity-allowed-origins allowed-origins]
+(defn- do-with-identity-setup! [thunk]
+  (mt/with-additional-premium-features #{:sso-jwt}
+    (mt/with-temporary-setting-values [jwt-shared-secret secret
+                                       site-url          "https://metabase.example.com"]
       (thunk))))
 
 (defmacro ^:private with-identity-setup!
-  "Run `body` with the JWT shared secret set, a site URL, and `allowed-origins` allowed to receive identity."
-  [allowed-origins & body]
-  `(do-with-identity-setup! ~allowed-origins (fn [] ~@body)))
+  "Run `body` with the JWT shared secret set and a site URL."
+  [& body]
+  `(do-with-identity-setup! (fn [] ~@body)))
 
 (defn- claims
   "The claims of the token that [[http-request/sign-identity]] returned as `signed`, its signature checked."
@@ -44,7 +42,7 @@
   (jwt/unsign (:token signed) secret {:alg :hs256}))
 
 (deftest claims-test
-  (with-identity-setup! ["https://crm.acme.com:8443"]
+  (with-identity-setup!
     (let [before (buddy-util/now)
           signed (http-request/sign-identity (identity-request))
           token  (:token signed)
@@ -82,7 +80,7 @@
 
 (deftest htu-test
   (testing "htu is the URL without its query, fragment and userinfo, as RFC 9449 defines it"
-    (with-identity-setup! ["https://crm.acme.com"]
+    (with-identity-setup!
       (doseq [[url htu] [["https://crm.acme.com/deals/7?token=s3cr3t" "https://crm.acme.com/deals/7"]
                          ["https://crm.acme.com/deals/7#section"      "https://crm.acme.com/deals/7"]
                          ["https://u:p@crm.acme.com/x"                "https://crm.acme.com/x"]
@@ -92,7 +90,7 @@
           (is (= htu (:htu (claims (http-request/sign-identity (identity-request :url url)))))))))))
 
 (deftest attribute-names-test
-  (with-identity-setup! ["https://crm.acme.com:8443"]
+  (with-identity-setup!
     (testing "the user's claims are named by the JWT SSO attribute settings"
       (mt/with-temporary-setting-values [jwt-attribute-email     "mail"
                                          jwt-attribute-firstname "given_name"
@@ -109,7 +107,7 @@
                 (claims (http-request/sign-identity (identity-request)))))))))
 
 (deftest tenant-claim-test
-  (with-identity-setup! ["https://crm.acme.com:8443"]
+  (with-identity-setup!
     (mt/with-additional-premium-features #{:tenants}
       (mt/with-temp [:model/Tenant {tenant-id :id} {:name "Acme" :slug "acme"}
                      :model/User   user           {:email "tenant-identity@example.com" :tenant_id tenant-id}]
@@ -131,27 +129,23 @@
 (def ^:private no-jwt-message
   "Sending the user's identity requires JWT SSO, which isn't available on your plan.")
 
-(defn- not-allowed-message [origin]
-  (str "The user's identity can't be sent to " origin ", which isn't among the origins allowed to receive it."))
+(def ^:private not-http-message
+  "The user's identity can only be sent to an http or https URL with a host.")
 
 (deftest identity-refusals-test
-  (testing "what signing refuses for each setup, with a 400 not-configured"
-    (doseq [[description allowed-origins wrap url sign-error]
-            [["an origin allowed, compared parsed" ["HTTPS://CRM.acme.com"] #(%) "https://crm.acme.com:443/x" nil]
-             ["no origin allowed" [] #(%) "https://crm.acme.com/x"
-              (not-allowed-message "https://crm.acme.com")]
-             ["an origin not on the list" ["https://crm.acme.com"] #(%) "https://other.acme.com/x"
-              (not-allowed-message "https://other.acme.com")]
-             ["a host that only ends like an allowed one" ["https://crm.acme.com"] #(%) "https://crm.acme.com.evil.com/x"
-              (not-allowed-message "https://crm.acme.com.evil.com")]
-             ["no shared secret" ["https://crm.acme.com"] #(mt/with-temporary-setting-values [jwt-shared-secret nil] (%))
-              "https://crm.acme.com/x" no-secret-message]
-             ["no sso-jwt feature" ["https://crm.acme.com"] #(mt/with-premium-features #{} (%))
-              "https://crm.acme.com/x" no-jwt-message]]]
+  (testing "what signing refuses for each setup, with a 400 not-configured, and what the setup report says of it"
+    (doseq [[description wrap url sign-error setup-errors]
+            [["any host, with nothing to allow first" #(%) "https://crm.acme.com/x" nil []]
+             ["a URL that isn't http or https" #(%) "ftp://crm.acme.com/x" not-http-message []]
+             ["no shared secret" #(mt/with-temporary-setting-values [jwt-shared-secret nil] (%))
+              "https://crm.acme.com/x" no-secret-message [no-secret-message]]
+             ["no sso-jwt feature" #(mt/with-premium-features #{} (%))
+              "https://crm.acme.com/x" no-jwt-message [no-jwt-message]]]]
       (testing description
-        (with-identity-setup! allowed-origins
+        (with-identity-setup!
           (wrap (fn []
                   (if sign-error
                     (is (= {:status-code 400 :error-code "not-configured" :message sign-error}
                            (thrown #(http-request/sign-identity (identity-request :url url)))))
-                    (is (string? (:token (http-request/sign-identity (identity-request :url url)))))))))))))
+                    (is (string? (:token (http-request/sign-identity (identity-request :url url))))))
+                  (is (= setup-errors (http-request/identity-setup-errors))))))))))

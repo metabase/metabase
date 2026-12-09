@@ -346,7 +346,7 @@
              (mt/user-http-request :crowberto :put 200 path {:dashcards [(dashcard implicit-id)] :tabs []}))))))))
 
 (deftest dependencies-test
-  (testing "an HTTP action depends on its service only, not on the secrets and env values it names"
+  (testing "an HTTP action depends on its service only, not on the secrets and variables it names"
     (actions-rest.tu/do-with-http-action!
      (actions-rest.tu/request-discount) actions-rest.tu/approved
      (fn [action _requests]

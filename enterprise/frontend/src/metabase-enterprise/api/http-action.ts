@@ -29,7 +29,7 @@ export const httpActionApi = EnterpriseApi.injectEndpoints({
         method: "GET",
         url: `/api/action/${id}`,
       }),
-      // a secret or env write changes the status of an action, and invalidates the list
+      // a secret or variable write changes the status of an action, and invalidates the list
       providesTags: (action) => [
         listTag("action"),
         ...(action ? [idTag("action", action.id)] : []),

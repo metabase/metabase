@@ -17,8 +17,8 @@ import { PLUGIN_DEPENDENCIES } from "metabase/plugins";
 import { Outlet, Route } from "metabase/router";
 import { getDataStudioDataAppRoutes } from "metabase-enterprise/data-apps/data-studio/routes";
 import type {
-  HttpRequestEnv,
   HttpRequestSecret,
+  HttpRequestVariable,
   HttpService,
 } from "metabase-types/api";
 import { createMockDataApp, createMockUser } from "metabase-types/api/mocks";
@@ -35,7 +35,7 @@ export type SetupHttpActionPageOpts = {
   /** The services; the secrets and variables are those of the service with id 1. */
   services: HttpService[];
   secrets?: HttpRequestSecret[];
-  envs?: HttpRequestEnv[];
+  variables?: HttpRequestVariable[];
   /** Turns the dependencies plugin on, with the stub of [[setupDependencyGraphStub]] as the graph. */
   hasDependencies?: boolean;
 };
@@ -68,7 +68,7 @@ export function setupHttpActionPage({
   initialRoute,
   services,
   secrets = [],
-  envs = [],
+  variables = [],
   hasDependencies = false,
 }: SetupHttpActionPageOpts) {
   mockGetBoundingClientRect({ width: 1000, height: 1000 });
@@ -77,7 +77,7 @@ export function setupHttpActionPage({
   setupDatabaseListEndpoint([]);
   setupHttpServicesEndpoints(services);
   setupHttpRequestItemsEndpoints(1, "secret", secrets);
-  setupHttpRequestItemsEndpoints(1, "env", envs);
+  setupHttpRequestItemsEndpoints(1, "variable", variables);
   const state = createMockState({
     currentUser: createMockUser({ is_superuser: true }),
   });

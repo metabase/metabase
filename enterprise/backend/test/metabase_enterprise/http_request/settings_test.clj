@@ -28,28 +28,3 @@
       (is (thrown-with-msg? ExceptionInfo
                             #"Invalid MB_HTTP_REQUEST_ALLOWED_NETWORKS"
                             (startup/def-startup-validation! ::http-request.settings/http-request-allowed-networks))))))
-
-(deftest identity-origins-validation-test
-  (mt/with-premium-features #{:data-apps}
-    (mt/with-temporary-setting-values [http-request-identity-allowed-origins []]
-      (testing "defaults to empty"
-        (is (= [] (http-request.settings/http-request-identity-allowed-origins))))
-      (testing "origins with a scheme other than http or https are refused"
-        (doseq [bad ["ftp://x" "crm.acme.com" "https://crm.acme.com/path" "https://"]]
-          (is (thrown? ExceptionInfo (http-request.settings/http-request-identity-allowed-origins! [bad]))
-              bad)))
-      (testing "valid origins are kept"
-        (http-request.settings/http-request-identity-allowed-origins! ["https://crm.acme.com" "http://localhost:3000"])
-        (is (= ["https://crm.acme.com" "http://localhost:3000"]
-               (http-request.settings/http-request-identity-allowed-origins)))))))
-
-(deftest identity-origins-need-data-apps-test
-  (mt/with-premium-features #{:data-apps}
-    (mt/with-temporary-setting-values [http-request-identity-allowed-origins ["https://crm.acme.com"]]
-      (mt/with-premium-features #{}
-        (testing "without the data-apps feature it reads its default"
-          (is (= [] (http-request.settings/http-request-identity-allowed-origins))))
-        (testing "and a write is refused"
-          (is (thrown-with-msg? ExceptionInfo
-                                #"is not enabled because feature"
-                                (http-request.settings/http-request-identity-allowed-origins! ["https://x.test"]))))))))

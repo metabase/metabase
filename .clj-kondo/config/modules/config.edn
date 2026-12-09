@@ -4506,8 +4506,8 @@
                     :model/Field
                     :model/FieldUserSettings
                     :model/FieldValues
-                    :model/HttpRequestEnv
                     :model/HttpRequestSecret
+                    :model/HttpRequestVariable
                     :model/HttpService
                     :model/Table}}
 
@@ -4570,6 +4570,7 @@
            api-scope
            api.eid-translation
            data-apps
+           events
            global-system
            lib.schema
            premium-features
@@ -4604,7 +4605,7 @@
            users.tenants
            util
            enterprise/sso}
-   :model-exports #{:model/HttpRequestEnv :model/HttpRequestSecret :model/HttpService}}
+   :model-exports #{:model/HttpRequestSecret :model/HttpRequestVariable :model/HttpService}}
 
   enterprise/library
   {:team "UX West"

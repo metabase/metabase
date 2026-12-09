@@ -17,9 +17,16 @@ import type {
 
 import { getHttpRequestNameSchema, parseOrigins } from "../../utils";
 
+/** The allowed origins of `secret` when it's set; undefined for a new one or one that isn't set, which has no value. */
+export function getSetAllowedHosts(
+  secret: StoredHttpRequestSecret | undefined,
+): string[] | undefined {
+  return secret?.set ? secret.allowed_hosts : undefined;
+}
+
 /**
- * Whether saving `allowedHostsText` as the origins of a secret that has `storedAllowedHosts`, none for a new one, needs
- * its value. The backend compares origins ignoring case and order. The text is undefined once the field is emptied.
+ * Whether saving `allowedHostsText` as the origins of a secret that has `storedAllowedHosts`, none for one without a
+ * value, needs its value. The backend compares origins ignoring case and order. The text is undefined once the field is emptied.
  */
 function isValueRequired(
   storedAllowedHosts: string[] | undefined,
@@ -68,20 +75,21 @@ const getValues = (
 ): HttpRequestSecretValues => ({
   name: secret?.name ?? initialName,
   value: "",
-  allowed_hosts: (secret?.allowed_hosts ?? initialAllowedHosts).join("\n"),
+  allowed_hosts: (getSetAllowedHosts(secret) ?? initialAllowedHosts).join("\n"),
 });
 
 type HttpRequestSecretFormOpts = {
   serviceId: HttpServiceId;
-  /** The secret to edit. Without one, the form creates a secret of the service. */
+  /** The secret to edit, set or not. Without one, the form creates a secret of the service. */
   secret?: StoredHttpRequestSecret;
   initialName?: string;
+  /** The origins the form starts with for a secret that has no value. */
   initialAllowedHosts?: string[];
 };
 
 /**
  * The form of a secret of a service, starting from a name and allowed origins, such as the service lists for it, or from
- * the secret it edits: its initial values, its validation, `submit`, which creates or updates it and resolves to it as
+ * the set secret it edits: its initial values, its validation, `submit`, which creates or updates it and resolves to it as
  * stored, and `getValues`, which gives what a saved secret shows. The value is write-only: editing never shows it, and
  * an empty value keeps it unless the origins change.
  */
@@ -93,7 +101,7 @@ export function useHttpRequestSecretForm({
 }: HttpRequestSecretFormOpts) {
   const [createSecret] = useCreateHttpRequestSecretMutation();
   const [updateSecret] = useUpdateHttpRequestSecretMutation();
-  const storedAllowedHosts = secret?.allowed_hosts;
+  const storedAllowedHosts = getSetAllowedHosts(secret);
   const validationSchema = useMemo(
     () => getValidationSchema(storedAllowedHosts),
     [storedAllowedHosts],
@@ -131,7 +139,7 @@ export function useHttpRequestSecretForm({
 }
 
 type HttpRequestSecretFieldsProps = {
-  /** The allowed origins of the secret being edited, none for a new one. */
+  /** The allowed origins of the set secret being edited, none for one without a value. */
   storedAllowedHosts: string[] | undefined;
 };
 

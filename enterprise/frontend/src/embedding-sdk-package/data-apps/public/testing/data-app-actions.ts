@@ -47,7 +47,10 @@ export type DataAppActionMockError<TAction extends ActionDefinition> =
  */
 export type DataAppHttpActionMockError = DataAppMockError &
   Pick<ActionExecuteError["data"], "errorCode" | "upstreamStatus"> &
-  Pick<ActionExecuteError, "retryAfter">;
+  Pick<ActionExecuteError, "retryAfter"> & {
+    /** The message of each wrong parameter, which the server sends only for `invalid-parameters`. */
+    errors?: Partial<Record<string, string>>;
+  };
 
 function createActionMock<TAction extends MockedActionDefinition>(
   definition: TAction,
@@ -115,9 +118,7 @@ export function mockDataAppActionError<TAction extends ActionDefinition>(
 ): DataAppActionMock<ActionParametersFromDefinition<TAction>>;
 export function mockDataAppActionError<TAction extends MockedActionDefinition>(
   action: TAction,
-  error: DataAppHttpActionMockError & {
-    errors?: Partial<Record<string, string>>;
-  } = {},
+  error: DataAppHttpActionMockError = {},
 ): DataAppActionMock<MockedActionParameters<TAction>> {
   // The shape the API client rejects with, which `ActionExecuteError` reads.
   return createActionMock(action, () =>
@@ -125,7 +126,8 @@ export function mockDataAppActionError<TAction extends MockedActionDefinition>(
       status: error.status ?? 500,
       data: {
         message: error.message,
-        errors: error.errors ?? {},
+        // A data action's whole-request failure carries an empty map, and an HTTP action's has none.
+        errors: error.errors ?? ("type" in action ? undefined : {}),
         "error-code": error.errorCode,
         "upstream-status": error.upstreamStatus,
         "retry-after": error.retryAfter,

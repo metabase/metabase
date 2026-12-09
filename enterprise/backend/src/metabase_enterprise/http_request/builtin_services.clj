@@ -3,7 +3,7 @@
   `enterprise/backend/src/metabase_enterprise/http_request/services/`, each in the format of a service file in git,
   keyed by its file name, with an entity id of its own that never changes. Every worktree holds each of them as a row.
 
-  A shipped built-in never renames or removes one of its secrets or env values, since the values an instance stores
+  A shipped built-in never renames or removes one of its secrets or variables, since the values an instance stores
   hang on their names: a change that would break the actions of existing instances ships as a new built-in."
   (:require
    [clojure.string :as str]

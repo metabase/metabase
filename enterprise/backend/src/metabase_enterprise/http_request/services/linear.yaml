@@ -11,12 +11,12 @@ secrets:
   - name: linear_api_key
     description: A personal API key with Read permission, from Settings > Account > Security & Access in Linear. Calls see what its user can see
     allowed_hosts: [https://api.linear.app]
-env:
+variables:
   - name: linear_api_url
     description: The API root
     default: https://api.linear.app
 request:
-  url: "{{env.linear_api_url}}/graphql"
+  url: "{{variables.linear_api_url}}/graphql"
   headers:
     Authorization: "{{secrets.linear_api_key}}"
 response:

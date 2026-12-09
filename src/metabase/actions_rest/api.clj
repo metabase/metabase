@@ -58,7 +58,7 @@
 (api.macros/defendpoint :get "/:action-id" :- ::actions.schema/action
   "Fetch an Action, not found when archived unless it is an HTTP action. `action-id` is a numeric id or an entity id.
   An HTTP action comes with its `status`, and only superusers read one, never through a data app, as its definition
-  names the hosts, secrets and env values it uses."
+  names the hosts, secrets and variables it uses."
   {:scope api-scope/data-app}
   [{:keys [action-id]} :- [:map {:closed true}
                            [:action-id ms/IdOrEntityId]]

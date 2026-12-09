@@ -1,6 +1,6 @@
 (ns metabase-enterprise.http-actions.resolve
   "What an HTTP action is: its definition merged with its service's, the check every write of one runs, and the
-  secrets and env values it uses."
+  secrets and variables it uses."
   (:require
    [metabase-enterprise.http-actions.definition :as definition]
    [metabase-enterprise.http-actions.schema :as http-actions.schema]
@@ -59,7 +59,7 @@
   service: the service's URL followed by the action's path, the service's headers with the action's added and
   replacing those of the same name, ignoring case, the action's timeout and response keys over the service's, the
   service's identity, the cache the service keeps, lowered or turned off by the action's, and the names of the secrets
-  and env values the request then uses."
+  and variables the request then uses."
   [{service-request :request service-response :response} :- [:map [:request :map]]
    {:keys [service parameters request response]}         :- [:map [:service :string]]]
   (let [headers         (merge-headers (:headers service-request) (:headers request))
@@ -70,10 +70,10 @@
                           headers (assoc :headers headers))
         names           (http-request/template-names merged-request)
         merged-response (not-empty (merge-response service-response response))]
-    (cond-> {:service service
-             :secrets (vec (sort (:secrets names)))
-             :env     (vec (sort (:env names)))
-             :request merged-request}
+    (cond-> {:service   service
+             :secrets   (vec (sort (:secrets names)))
+             :variables (vec (sort (:variables names)))
+             :request   merged-request}
       parameters      (assoc :parameters parameters)
       merged-response (assoc :response merged-response))))
 
@@ -83,10 +83,10 @@
   (http-request/services-by-entity-id
    (into #{} (comp (map #(get-in % [:http_action :service])) (filter #(mr/validate ms/NanoIdString %))) actions)))
 
-(defn- env-defaults
-  "The default of each env value of `service` that lists one, by name."
+(defn- variable-defaults
+  "The default of each variable of `service` that lists one, by name."
   [service]
-  (into {} (keep (fn [{env-name :name default :default}] (when default [env-name default]))) (:env service)))
+  (into {} (keep (fn [{variable-name :name default :default}] (when default [variable-name default]))) (:variables service)))
 
 (defn- resolved
   "What the HTTP `action` resolves to given `services`, the services by entity id, as [[resolve-action]] answers."
@@ -105,11 +105,11 @@
           merged  (merge-definition service definition)]
       (when-let [errors (not-empty (definition/errors (definition/effective-problems path merged)))]
         (throw (invalid errors)))
-      {:definition (with-response-defaults merged) :env-defaults (env-defaults service)})))
+      {:definition (with-response-defaults merged) :variable-defaults (variable-defaults service)})))
 
 (defn resolve-action
-  "What the HTTP `action` resolves to, `{:definition :env-defaults}`: its definition merged with its service's, and the
-  default of each env value its service lists one for. Throws a 400 `not-configured`, its `:definition-errors` by
+  "What the HTTP `action` resolves to, `{:definition :variable-defaults}`: its definition merged with its service's, and the
+  default of each variable its service lists one for. Throws a 400 `not-configured`, its `:definition-errors` by
   path, for an action without a valid definition, which an import without the data apps feature can store, and for an
   action whose service is missing (`:missing-service`)."
   [action]
@@ -215,11 +215,11 @@
 ;;; --------------------------------------------------- Status -----------------------------------------------------
 
 (defn- service-names
-  "The names each of the effective `definitions` uses, by its service: `{service-eid {:secrets names :env names}}`, as
+  "The names each of the effective `definitions` uses, by its service: `{service-eid {:secrets names :variables names}}`, as
   [[http-request/ids-by-name]] takes them."
   [definitions]
-  (reduce (fn [m {:keys [service secrets env]}]
-            (update m service (partial merge-with into) {:secrets secrets :env env}))
+  (reduce (fn [m {:keys [service secrets variables]}]
+            (update m service (partial merge-with into) {:secrets secrets :variables variables}))
           {}
           definitions))
 
@@ -236,22 +236,23 @@
 
 (defn- resolved-status
   "The status of an HTTP action that [[try-resolve]] answered `resolved`, given `ids`, what
-  [[http-request/ids-by-name]] answers, and a delay of the `identity-errors`."
-  [{:keys [definition env-defaults broken]} ids identity-errors]
+  [[http-request/ids-by-name]] answers for the names that are set, and a delay of the `identity-errors`."
+  [{:keys [definition variable-defaults broken]} ids identity-errors]
   (if broken
     {:status :broken :reasons [broken]}
     (let [{:keys [service]} definition
           reasons           (http-request/setup-reasons
                              {:unset-secrets   (remove #(get-in ids [:secrets [service %]]) (:secrets definition))
-                              :unset-env       (remove #(or (contains? env-defaults %) (get-in ids [:env [service %]]))
-                                                       (:env definition))
+                              :unset-variables (remove #(or (contains? variable-defaults %)
+                                                            (get-in ids [:variables [service %]]))
+                                                       (:variables definition))
                               :identity-errors (if (get-in definition [:request :sign_identity]) @identity-errors [])})]
       {:status (if (seq reasons) :needs-setup :ok) :reasons reasons})))
 
 (mu/defn statuses :- [:sequential ::actions.schema/http-action.status]
   "Whether each of the HTTP `actions` can run on this instance, `{:status :reasons}`, in order: `:broken` when its
-  service is missing or its definition doesn't pass the checks, `:needs-setup` when a secret or env value it uses has
-  no value on its service (an env value with a default has one) or its identity can't be signed, else `:ok`. Reads the
+  service is missing or its definition doesn't pass the checks, `:needs-setup` when a secret or variable it uses has
+  no value on its service (a variable with a default has one) or its identity can't be signed, else `:ok`. Reads the
   services and the set names of all of them at once."
   [actions :- [:sequential :map]]
   (let [services (services-of actions)
@@ -294,7 +295,7 @@
                                   usages
                                   (get definition kind)))
                         usages
-                        [:secrets :env])))
+                        [:secrets :variables])))
             {}
             actions)))
 
@@ -310,7 +311,7 @@
 
 (defenterprise dependencies-by-id
   "The dependencies of each of the HTTP `actions`, by its id, as `{entity-type #{entity-id}}`: its service, which
-  depends on the secrets and env values stored under it, read for all of them at once."
+  depends on the secrets and variables stored under it, read for all of them at once."
   :feature :data-apps
   [actions]
   (let [services (services-of actions)]

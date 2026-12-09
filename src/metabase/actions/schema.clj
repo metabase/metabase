@@ -155,7 +155,7 @@
   [:sequential [:ref ::action.parameter]])
 
 (mr/def ::http-action.status
-  "Whether an HTTP action can run on this instance, and why not: `ok`; `needs-setup` when a secret or env value it uses
+  "Whether an HTTP action can run on this instance, and why not: `ok`; `needs-setup` when a secret or variable it uses
   has no value on its service, or it sends the user's identity and the instance can't sign it; `broken` when its
   service is missing, or its definition was stored unchecked, by an import without the data apps feature, and doesn't
   pass the checks."

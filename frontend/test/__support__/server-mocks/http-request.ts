@@ -1,26 +1,26 @@
 import fetchMock from "fetch-mock";
 
 import type {
-  HttpRequestEnv,
   HttpRequestSecret,
+  HttpRequestVariable,
   HttpService,
   HttpServiceId,
 } from "metabase-types/api";
 import {
-  createMockHttpRequestEnv,
   createMockHttpRequestSecret,
+  createMockHttpRequestVariable,
 } from "metabase-types/api/mocks";
 
 import { parseObjectRequestBody } from "./util";
 
 type HttpRequestItems = {
   secret: HttpRequestSecret;
-  env: HttpRequestEnv;
+  variable: HttpRequestVariable;
 };
 
 const createStoredItem = {
   secret: createMockHttpRequestSecret,
-  env: createMockHttpRequestEnv,
+  variable: createMockHttpRequestVariable,
 };
 
 /** `/api/ee/http-service`: the list answers `services`, and each service answers its `GET` with itself. */
@@ -50,7 +50,7 @@ export function setupHttpRequestItemsEndpoints<
     { name: `http-request-${kind}-post` },
   );
   items.forEach((item) => {
-    if (item.set) {
+    if ("id" in item) {
       fetchMock.get(`${url}/${item.id}`, item);
       fetchMock.put(`${url}/${item.id}`, item, {
         name: `http-request-${kind}-${item.id}-put`,

@@ -10,10 +10,11 @@ import type { Dashboard } from "./dashboard";
 import type { DataApp } from "./data-app";
 import type { Document } from "./document";
 import type {
+  HttpActionType,
   HttpService,
   HttpServiceId,
-  StoredHttpRequestEnv,
   StoredHttpRequestSecret,
+  StoredHttpRequestVariable,
 } from "./http-actions";
 import type { Measure } from "./measure";
 import type { PaginationRequest, PaginationResponse } from "./pagination";
@@ -52,7 +53,7 @@ export const DEPENDENCY_TYPES = [
   "action",
   "data-app",
   "http-action-secret",
-  "http-action-env",
+  "http-action-variable",
   "http-action-service",
 ] as const;
 export type DependencyType = (typeof DEPENDENCY_TYPES)[number];
@@ -72,7 +73,7 @@ export const DEPENDENCY_GROUP_TYPES = [
   "action",
   "data-app",
   "http-action-secret",
-  "http-action-env",
+  "http-action-variable",
   "http-action-service",
 ] as const;
 export type DependencyGroupType = (typeof DEPENDENCY_GROUP_TYPES)[number];
@@ -241,7 +242,7 @@ export type ActionDependencyNodeData = Pick<
   | "creator"
   | "collection_id"
 > & {
-  type: WritebackActionType;
+  type: WritebackActionType | HttpActionType;
   collection?: Collection | null;
 };
 
@@ -273,8 +274,8 @@ export type HttpRequestSecretDependencyNode = BaseDependencyNode<
   HttpRequestSecretDependencyNodeData
 >;
 
-export type HttpRequestEnvDependencyNodeData = Pick<
-  StoredHttpRequestEnv,
+export type HttpRequestVariableDependencyNodeData = Pick<
+  StoredHttpRequestVariable,
   "name" | "created_at"
 > & {
   /** The id of its service, whose page shows it; null when its service is gone. */
@@ -291,9 +292,9 @@ export type HttpServiceDependencyNode = BaseDependencyNode<
   HttpServiceDependencyNodeData
 >;
 
-export type HttpRequestEnvDependencyNode = BaseDependencyNode<
-  "http-action-env",
-  HttpRequestEnvDependencyNodeData
+export type HttpRequestVariableDependencyNode = BaseDependencyNode<
+  "http-action-variable",
+  HttpRequestVariableDependencyNodeData
 >;
 
 export type DependencyNode =
@@ -309,7 +310,7 @@ export type DependencyNode =
   | ActionDependencyNode
   | DataAppDependencyNode
   | HttpRequestSecretDependencyNode
-  | HttpRequestEnvDependencyNode
+  | HttpRequestVariableDependencyNode
   | HttpServiceDependencyNode;
 
 export type AnalysisFindingErrorId = number;

@@ -17,13 +17,13 @@ import {
 import { reinitialize } from "metabase/plugins";
 import { Outlet, Route } from "metabase/router";
 import type {
-  HttpRequestEnv,
   HttpRequestSecret,
+  HttpRequestVariable,
   HttpService,
 } from "metabase-types/api";
 import {
-  createMockHttpRequestEnv,
   createMockHttpRequestSecret,
+  createMockHttpRequestVariable,
   createMockHttpService,
   createMockUser,
 } from "metabase-types/api/mocks";
@@ -46,14 +46,14 @@ const SLACK_BOT_TOKEN: HttpRequestSecret = {
   set: false,
 };
 
-const CRM_BASE_URL = createMockHttpRequestEnv({
+const CRM_BASE_URL = createMockHttpRequestVariable({
   id: 1,
   name: "crm_base_url",
   value: "https://crm.acme.com",
   actions: [{ id: 3, name: "lookupDeal" }],
 });
 
-const ERP_URL: HttpRequestEnv = {
+const ERP_URL: HttpRequestVariable = {
   name: "erp_url",
   set: false,
 };
@@ -64,7 +64,7 @@ type SetupOpts = {
   page?: "secrets" | "variables";
   service?: HttpService;
   secrets?: HttpRequestSecret[];
-  envs?: HttpRequestEnv[];
+  variables?: HttpRequestVariable[];
   isRemoteSyncReadOnly?: boolean;
 };
 
@@ -73,13 +73,13 @@ function setup({
   page = "secrets",
   service = CRM_SERVICE,
   secrets = [CRM_API_TOKEN, SLACK_BOT_TOKEN],
-  envs = [CRM_BASE_URL, ERP_URL],
+  variables = [CRM_BASE_URL, ERP_URL],
   isRemoteSyncReadOnly = false,
 }: SetupOpts = {}) {
   const settings = mockRemoteSyncSettings(isRemoteSyncReadOnly);
   setupHttpServicesEndpoints([service]);
   setupHttpRequestItemsEndpoints(1, "secret", secrets);
-  setupHttpRequestItemsEndpoints(1, "env", envs);
+  setupHttpRequestItemsEndpoints(1, "variable", variables);
   const state = createMockState({
     currentUser: createMockUser({ is_superuser: true }),
     settings,
@@ -103,9 +103,24 @@ async function openRowMenuItem(name: string, item: RegExp) {
   await userEvent.click(screen.getByRole("menuitem", { name: item }));
 }
 
+const UNSET_ADMIN_TOKEN = createMockHttpRequestSecret({
+  id: 2,
+  name: "admin_token",
+  allowed_hosts: [],
+  set: false,
+});
+
+const UNSET_BILLING_URL = createMockHttpRequestVariable({
+  id: 2,
+  name: "billing_url",
+  value: null,
+  set: false,
+});
+
 const PAGES = [
   {
     page: "secrets",
+    storedUnset: UNSET_ADMIN_TOKEN,
     stored: CRM_API_TOKEN,
     usedBy: ["requestDiscount", "lookupDeal"],
     unset: SLACK_BOT_TOKEN,
@@ -113,10 +128,11 @@ const PAGES = [
   },
   {
     page: "variables",
+    storedUnset: UNSET_BILLING_URL,
     stored: CRM_BASE_URL,
     usedBy: ["lookupDeal"],
     unset: ERP_URL,
-    deleteRoute: "http-request-env-1-delete",
+    deleteRoute: "http-request-variable-1-delete",
   },
 ] as const;
 
@@ -163,7 +179,7 @@ describe("HttpRequestValueList", () => {
       await findRow(kind.stored.name);
       expect(
         fetchMock.callHistory.called(
-          `path:/api/ee/http-service/1/${kind.page === "secrets" ? "secret" : "env"}`,
+          `path:/api/ee/http-service/1/${kind.page === "secrets" ? "secret" : "variable"}`,
         ),
       ).toBe(true);
     });
@@ -185,6 +201,30 @@ describe("HttpRequestValueList", () => {
       expect(await screen.findByLabelText("Name")).toHaveValue(kind.unset.name);
     });
 
+    it("opens the page of a stored value that isn't set from its row, which says so and has no menu", async () => {
+      const { router } = setup({
+        page: kind.page,
+        secrets: [CRM_API_TOKEN, UNSET_ADMIN_TOKEN],
+        variables: [CRM_BASE_URL, UNSET_BILLING_URL],
+      });
+
+      const row = await findRow(kind.storedUnset.name);
+      expect(within(row).getByText("Not set")).toBeInTheDocument();
+      expect(
+        within(row).queryByRole("button", {
+          name: `${kind.storedUnset.name} options`,
+        }),
+      ).not.toBeInTheDocument();
+      await userEvent.click(row);
+
+      expect(router?.location.pathname).toBe(
+        `/data-studio/services/1/${kind.page}/2`,
+      );
+      expect(await screen.findByLabelText("Name")).toHaveValue(
+        kind.storedUnset.name,
+      );
+    });
+
     it("opens the page that creates a value from New", async () => {
       const { router } = setup({ page: kind.page });
 
@@ -201,7 +241,7 @@ describe("HttpRequestValueList", () => {
       const { router } = setup({
         page: kind.page,
         secrets: [CRM_API_TOKEN, { name, set: false }],
-        envs: [CRM_BASE_URL, { name, set: false }],
+        variables: [CRM_BASE_URL, { name, set: false }],
       });
 
       const row = await findRow(name);
@@ -251,9 +291,9 @@ describe("HttpRequestValueList", () => {
         page: "variables",
         service: createMockHttpService({
           id: 1,
-          env: [{ name: "erp_url", default: "https://erp.acme.com" }],
+          variables: [{ name: "erp_url", default: "https://erp.acme.com" }],
         }),
-        envs: [CRM_BASE_URL, ERP_URL, { name: "billing_url", set: false }],
+        variables: [CRM_BASE_URL, ERP_URL, { name: "billing_url", set: false }],
       });
 
       expect(

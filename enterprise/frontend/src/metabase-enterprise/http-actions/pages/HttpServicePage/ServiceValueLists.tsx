@@ -3,15 +3,15 @@ import { t } from "ttag";
 
 import { Ellipsified, Text, type TreeTableColumnDef } from "metabase/ui";
 import {
-  useDeleteHttpRequestEnvMutation,
   useDeleteHttpRequestSecretMutation,
-  useListHttpRequestEnvsQuery,
+  useDeleteHttpRequestVariableMutation,
   useListHttpRequestSecretsQuery,
+  useListHttpRequestVariablesQuery,
 } from "metabase-enterprise/api";
 import type {
   HttpService,
-  StoredHttpRequestEnv,
   StoredHttpRequestSecret,
+  StoredHttpRequestVariable,
 } from "metabase-types/api";
 
 import { getStatusColumn } from "../../components/HttpListTable";
@@ -21,13 +21,13 @@ import {
   HttpRequestValueStatusBadge,
   getNameColumn,
 } from "../../components/HttpRequestValueTable";
-import { getUrlWithoutScheme } from "../../utils";
+import { getUrlWithoutScheme, getVariableDefaults } from "../../utils";
 
 type ServiceValueListProps = {
   service: HttpService;
 };
 
-/** The secrets of `service`: the stored ones and the names it or its actions use without them. */
+/** The secrets of `service`, set or not. */
 export function ServiceSecretList({ service }: ServiceValueListProps) {
   const { data, isLoading, error } = useListHttpRequestSecretsQuery(service.id);
   const [deleteSecret] = useDeleteHttpRequestSecretMutation();
@@ -49,21 +49,23 @@ export function ServiceSecretList({ service }: ServiceValueListProps) {
 }
 
 /** The variables of `service`, with the default it lists for each one that isn't set. */
-export function ServiceEnvList({ service }: ServiceValueListProps) {
-  const { data, isLoading, error } = useListHttpRequestEnvsQuery(service.id);
-  const [deleteEnv] = useDeleteHttpRequestEnvMutation();
-  const columns = useMemo(() => getEnvColumns(service), [service]);
+export function ServiceVariableList({ service }: ServiceValueListProps) {
+  const { data, isLoading, error } = useListHttpRequestVariablesQuery(
+    service.id,
+  );
+  const [deleteVariable] = useDeleteHttpRequestVariableMutation();
+  const columns = useMemo(() => getVariableColumns(service), [service]);
 
   return (
     <HttpRequestValueList
-      kind="env"
+      kind="variable"
       serviceId={service.id}
       items={data}
       isLoading={isLoading}
       error={error}
       columns={columns}
-      onDelete={(env) =>
-        deleteEnv({ serviceId: service.id, id: env.id }).unwrap()
+      onDelete={(variable) =>
+        deleteVariable({ serviceId: service.id, id: variable.id }).unwrap()
       }
     />
   );
@@ -86,9 +88,7 @@ function getSecretColumns(): TreeTableColumnDef<
       ),
     },
     getStatusColumn(
-      ({ stored }) => (
-        <HttpRequestValueStatusBadge isSet={stored !== undefined} />
-      ),
+      ({ isSet }) => <HttpRequestValueStatusBadge isSet={isSet} />,
       100,
     ),
     {
@@ -103,17 +103,12 @@ function getSecretColumns(): TreeTableColumnDef<
   ];
 }
 
-function getEnvColumns(
+function getVariableColumns(
   service: HttpService,
-): TreeTableColumnDef<HttpRequestValueRow<StoredHttpRequestEnv>>[] {
-  const defaults = new Map(
-    (service.env ?? []).flatMap(
-      ({ name, default: value }): [string, string][] =>
-        value !== undefined ? [[name, value]] : [],
-    ),
-  );
+): TreeTableColumnDef<HttpRequestValueRow<StoredHttpRequestVariable>>[] {
+  const defaults = getVariableDefaults(service);
   return [
-    getNameColumn("env"),
+    getNameColumn("variable"),
     {
       id: "value",
       accessorFn: (row) => row.stored?.value ?? "",
@@ -121,8 +116,8 @@ function getEnvColumns(
       minWidth: 200,
       cell: ({ row: { original } }) => {
         const defaultValue = defaults.get(original.name);
-        if (original.stored !== undefined) {
-          return <Ellipsified>{original.stored.value}</Ellipsified>;
+        if (original.isSet) {
+          return <Ellipsified>{original.stored?.value}</Ellipsified>;
         }
         return defaultValue === undefined ? null : (
           <Text c="text-secondary">
@@ -132,9 +127,9 @@ function getEnvColumns(
       },
     },
     getStatusColumn(
-      ({ name, stored }) => (
+      ({ name, isSet }) => (
         <HttpRequestValueStatusBadge
-          isSet={stored !== undefined}
+          isSet={isSet}
           defaultLabel={defaults.has(name) ? t`Default in use` : undefined}
         />
       ),

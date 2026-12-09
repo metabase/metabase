@@ -34,7 +34,7 @@
 
 (defn dependencies
   "The dependencies of the hydrated `action`: the model or table of an implicit action, what the query of a query
-  action reads, and the stored secrets and env values an HTTP action uses."
+  action reads, and the stored secrets and variables an HTTP action uses."
   [{action-type :type, model-id :model_id, table-id :table_id, :as action}]
   (case action-type
     :implicit (if model-id

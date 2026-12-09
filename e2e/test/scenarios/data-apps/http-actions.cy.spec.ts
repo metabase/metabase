@@ -32,12 +32,11 @@ describe("scenarios > data apps > HTTP actions", () => {
     H.activateToken("bleeding-edge");
     H.launchHttpActionsTestBackend();
 
-    cy.log("point the actions at the test backend, and let it get identity");
+    cy.log("sign the identity with the JWT SSO secret");
     enableJwtAuth();
-    H.updateSetting("http-request-identity-allowed-origins", [
-      H.HTTP_ACTIONS_TEST_BACKEND_URL,
-    ]);
-    cy.log("import the app, the actions it lists and their service");
+    cy.log(
+      "import the app, its actions and their service, and point the service at the test backend",
+    );
     H.syncHttpActionsRepository({
       message: "Add the Deal desk app and its HTTP actions",
     });
