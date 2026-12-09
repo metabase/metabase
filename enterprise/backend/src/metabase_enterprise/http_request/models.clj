@@ -4,10 +4,12 @@
   [[metabase-enterprise.http-request.core/secret-values]] reads; and the HttpRequestVariable model, a named value of a
   service that HTTP requests can use anywhere, such as its base URL, readable and bound to no host."
   (:require
+   [metabase-enterprise.http-request.builtin-services :as builtin-services]
    [metabase-enterprise.http-request.db :as http-request.db]
    [metabase-enterprise.http-request.problems :as problems]
    [metabase-enterprise.http-request.schema :as http-request.schema]
    [metabase-enterprise.http-request.service :as http-request.service]
+   [metabase.app-db.cluster-lock :as cluster-lock]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as app-db]
    [metabase.dependencies.core :as dependencies]
@@ -202,24 +204,50 @@
     (throw (problems/refusal (tru "The HTTP service {0} is invalid:" (pr-str (:name service)))
                              (problems/problem-errors problems)))))
 
-(mu/defn create-http-services! :- [:sequential ::http-request.schema/service]
-  "Insert the HttpService `services`, publishing their create event, and return them in the order of `services`."
-  [services :- [:sequential ::http-request.schema/service.create]]
+(defn- check-not-builtin
+  "Throw a 400 when one of `services` is a built-in service, or has the entity id of one, which only the sync of the
+  built-in services writes: only an import writes services, and a service file can't take that entity id."
+  [services]
+  (let [builtin-eids (set (map :entity_id (builtin-services/all)))]
+    (when-let [{:keys [entity_id]} (u/seek #(or (:builtin %) (builtin-eids (:entity_id %))) services)]
+      (let [message (tru "A service file can''t use the entity id {0}, which a built-in service has." entity_id)]
+        (throw (ex-info message {:status-code 400 :errors {:entity_id message}}))))))
+
+(defn- create-services!
+  "Insert the HttpService `services` once `check`, a fn of each batch, returns, publishing their create event, and
+  return them in the order of `services`."
+  [services check]
   (app-db/create-batched! :model/HttpService services
-                          {:before-create check-service-definitions
+                          {:before-create (fn [batch]
+                                            (check batch)
+                                            (check-service-definitions batch))
                            :after-create  #(events/publish-event! :event/http-service-create
                                                                   (events/create-event %))}))
 
-(mu/defn update-http-services! :- :nil
-  "Apply `updates`, each the `:id` of an HttpService with the columns to change, publishing their update event."
-  [updates :- [:sequential ::http-request.schema/service.update]]
+(mu/defn create-http-services! :- [:sequential ::http-request.schema/service]
+  "Insert the HttpService `services`, publishing their create event, and return them in the order of `services`.
+  Throws a 400 for a built-in service."
+  [services :- [:sequential ::http-request.schema/service.create]]
+  (create-services! services check-not-builtin))
+
+(defn- update-services!
+  "Apply `updates`, each the `:id` of an HttpService with the columns to change, once `check`, a fn of the stored
+  services, returns, publishing their update event."
+  [updates check]
   (app-db/update-batched! :model/HttpService updates
                           {:before-update (fn [updates id->stored]
+                                            (check (vals id->stored))
                                             (check-service-definitions
                                              (keep #(some-> (id->stored (:id %)) (merge %)) updates)))
                            :after-update  (fn [updates id->stored _id->updated]
                                             (events/publish-event! :event/http-service-update
                                                                    (events/update-event id->stored updates)))}))
+
+(mu/defn update-http-services! :- :nil
+  "Apply `updates`, each the `:id` of an HttpService with the columns to change, publishing their update event.
+  Throws a 400 for a built-in service."
+  [updates :- [:sequential ::http-request.schema/service.update]]
+  (update-services! updates #(check-not-builtin (concat % updates))))
 
 (defn- delete-orphan-values!
   "Delete the secrets and variables of each of `entity-ids` that no service of any worktree has."
@@ -230,13 +258,68 @@
 
 (mu/defn delete-http-services! :- :nil
   "Delete the HttpServices with `ids`, publishing their delete event, then the secrets and variables of each service no
-  worktree has any more. The actions that name one of them read as missing it."
+  worktree has any more. Throws a 400 for a built-in service. The actions that name one of them read as missing it."
   [ids :- [:sequential ms/PositiveInt]]
   (app-db/delete-batched! :model/HttpService ids
                           {:before-delete (fn [services]
+                                            (check-not-builtin services)
                                             (events/publish-event! :event/http-service-delete
                                                                    (events/delete-event services)))
                            :after-delete  #(delete-orphan-values! (vec (distinct (map :entity_id %))))}))
+
+;;; ----------------------------------------------- Built-in services ------------------------------------------------
+
+(def ^:private builtin-columns
+  "The columns of a built-in service that its file sets."
+  [:entity_id :name :description :secrets :variables :request :response])
+
+(defn- builtin-changes
+  "The columns of `stored`, the row of a built-in service, that differ from those of `builtin`, its file, or nil."
+  [stored builtin]
+  (not-empty (into {}
+                   (keep (fn [column]
+                           (when (not= (get builtin column) (get stored column))
+                             [column (get builtin column)])))
+                   builtin-columns)))
+
+(mu/defn sync-builtin-services! :- :nil
+  "Make the built-in services of the worktree this thread works in those of `builtins`, by key: insert the missing ones
+  and change the columns that differ. A built-in that `builtins` lacks keeps its row, so that a downgrade to a release
+  that doesn't ship it keeps the service, its secrets and variables, and its actions. A built-in that matches its row
+  writes nothing."
+  [builtins :- [:sequential [:map [:builtin ::http-request.schema/service.builtin]]]]
+  (let [stored   (into {} (map (juxt :builtin identity)) (http-request.db/builtin-services))
+        inserts  (into [] (comp (remove (comp stored :builtin))
+                                (map #(select-keys % (conj builtin-columns :builtin))))
+                       builtins)
+        updates  (into [] (keep (fn [builtin]
+                                  (when-let [row (stored (:builtin builtin))]
+                                    (some-> (builtin-changes row builtin) (assoc :id (:id row))))))
+                       builtins)]
+    (when (seq inserts) (create-services! inserts (constantly nil)))
+    (when (seq updates) (update-services! updates (constantly nil)))
+    nil))
+
+(defn- ensure-builtin-services!
+  "Sync the built-in services of the worktree this thread works in with the files Metabase ships, retrying once after a
+  concurrent call wrote some."
+  []
+  (app-db/with-conflict-retry
+    (t2/with-transaction [_conn]
+      (sync-builtin-services! (builtin-services/all))))
+  nil)
+
+(mu/defn sync-builtin-services-of-every-worktree! :- :nil
+  "Sync the built-in services of every remote sync worktree with the files Metabase ships, then delete the secrets and
+  variables whose service no worktree has, one node at a time."
+  []
+  (cluster-lock/with-cluster-lock ::sync-builtin-services
+    (doseq [{worktree-id :id} (remote-sync/worktrees)]
+      (app-db/with-worktree-scope worktree-id
+        (sync-builtin-services! (builtin-services/all))))
+    (delete-http-request-secrets! (http-request.db/ids-without-service :model/HttpRequestSecret))
+    (delete-http-request-variables! (http-request.db/ids-without-service :model/HttpRequestVariable)))
+  nil)
 
 ;;; ------------------------------------------------- Serialization --------------------------------------------------
 
@@ -263,6 +346,8 @@
 (defmethod serialization/spec :model/HttpService [_model]
   {:schema        ::http-request.schema/external-service
    :copy          [:entity_id :name :description]
+   :skip          [:builtin]
+   :built-in-refs (into #{} (map :entity_id) (builtin-services/all))
    :transform     {:secrets   (definition-transform [:sequential ::http-request.schema/service.secret])
                    :variables (definition-transform [:sequential ::http-request.schema/service.variable])
                    :request   (definition-transform ::http-request.schema/service.request)
@@ -273,7 +358,10 @@
    :delete!       delete-http-services!})
 
 (defmethod remote-sync/spec :model/HttpService [_model]
-  {:synced-items http-request.db/synced-service-items})
+  {:synced-items           http-request.db/synced-service-items
+   :synced-filter-clause   http-request.db/synced-services-clause
+   :built-in-filter-clause http-request.db/builtin-services-clause
+   :ensure-built-ins       ensure-builtin-services!})
 
 (defmethod app-db-copy/spec :model/HttpRequestSecret [_model]
   {:skip? false})
