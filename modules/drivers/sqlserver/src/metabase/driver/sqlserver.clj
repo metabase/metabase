@@ -1028,7 +1028,8 @@
 
 (defmethod sql.qp/->honeysql [:sqlserver ::sql.qp/cast-to-text]
   [driver [_ _opts expr]]
-  (sql.qp/->honeysql driver [::sql.qp/cast {} expr "varchar(256)"]))
+  ;; not varchar: it converts to the collation's code page, so characters outside it change or become `?` (#79966)
+  (sql.qp/->honeysql driver [::sql.qp/cast {} expr "nvarchar(256)"]))
 ;; This is used to wrap comparison expressions (e.g. [:> field1 field2]) in a case statement as
 ;; SQL server does not have a boolean data type. See #53805 for more details.
 (defmethod sql.qp/->honeysql [:sqlserver ::sql.qp/wrap-in-case]

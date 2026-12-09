@@ -42,6 +42,7 @@
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
    [metabase.util.honey-sql-2 :as h2x]
+   [metabase.warehouse-schema.models.field-values :as field-values]
    [next.jdbc]
    [toucan2.core :as t2]))
 
@@ -197,6 +198,41 @@
              (-> (mt/dataset genetic-data (mt/run-mbql-query genetic-data))
                  mt/rows
                  mt/obj->json->obj)))))) ; convert to JSON + back so the Clob gets stringified
+
+;;; ------------------------------------------- NVARCHAR outside the code page -------------------------------------------
+
+(mt/defdataset ^:private persian-names
+  ;; Persian yeh (U+06CC) is in no single-byte code page: casting it to VARCHAR gives Arabic yeh (U+064A) under an
+  ;; Arabic collation and `?` under a Latin one.
+  [["persian-names"
+    [{:field-name "name", :base-type {:native "NVARCHAR(100)"}, :effective-type :type/Text}]
+    [["Ali"] ["علی"] ["مریم"]]]])
+
+(deftest field-values-sync-keeps-nvarchar-characters-test
+  (mt/test-driver :sqlserver
+    (testing "Field values keep every character of NVARCHAR values after the sync scan updates them (#79966)"
+      (mt/dataset persian-names
+        (let [field-id (mt/id :persian-names :name)
+              values   #(set (t2/select-one-fn :values :model/FieldValues :field_id field-id :type :full))]
+          (t2/delete! :model/FieldValues :field_id field-id)
+          (field-values/get-or-create-full-field-values! (t2/select-one :model/Field :id field-id))
+          (testing "premise: values fetched on demand are the warehouse values"
+            (is (= #{"Ali" "علی" "مریم"} (values))))
+          (sync/update-field-values-for-table! (t2/select-one :model/Table :id (mt/id :persian-names)))
+          (is (= #{"Ali" "علی" "مریم"} (values))))))))
+
+(deftest ^:parallel text-expression-keeps-nvarchar-characters-test
+  (mt/test-driver :sqlserver
+    (testing "The text expression keeps every character of NVARCHAR values (#79966)"
+      (mt/dataset persian-names
+        (let [mp       (mt/metadata-provider)
+              name-col (lib.metadata/field mp (mt/id :persian-names :name))
+              query    (-> (lib/query mp (lib.metadata/table mp (mt/id :persian-names)))
+                           (lib/with-fields [name-col])
+                           (lib/expression "name_text" (lib/text name-col))
+                           (lib/order-by name-col))]
+          (is (= #{["Ali" "Ali"] ["علی" "علی"] ["مریم" "مریم"]}
+                 (set (mt/rows (qp/process-query query))))))))))
 
 (deftest ^:parallel connection-spec-test
   (testing "Test that additional connection string options work (#5296)"
