@@ -1490,16 +1490,17 @@
                                             :vector-results-limit (semantic-settings/semantic-search-results-limit)
                                             :vector-arm-rank (vector-arm-rank db index embedding search-context model id)))
                   cutoff    (distance-cutoff search-context)]
-              (cond
-                (and distance cutoff (> distance cutoff))
-                {:type    (if (keyword-match? db index search-context model id) :candidate :not-matching)
-                 :details (assoc details :max-cosine-distance cutoff)}
+              (if (and distance (> distance (or cutoff max-cosine-distance)))
+                (let [details (cond-> details cutoff (assoc :max-cosine-distance cutoff))]
+                  (cond
+                    (keyword-match? db index search-context model id)
+                    {:type :candidate, :details (assoc details :keyword-match? true)}
 
-                (and (= :floor (:vector-selection search-context)) distance (> distance max-cosine-distance))
-                {:type    :needs-ranked-search
-                 :details (assoc details :vector-k (vector-k search-context))}
+                    cutoff
+                    {:type :not-matching, :details details}
 
-                :else
+                    :else
+                    {:type :needs-ranked-search, :details (assoc details :vector-k (vector-k search-context))}))
                 {:type :candidate, :details details}))))))))
 
 (comment

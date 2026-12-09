@@ -78,7 +78,7 @@
         (let [{id :id, home :collection_id} (t2/select-one [:model/Card :id :collection_id] :name "Dog Training Guide")
               other                 (t2/select-one-pk :model/Collection :name "Cryptozoology")]
           (testing "a keyword hit survives a distant embedding"
-            (is (=? {:type "matched", :details {:distance #(> % 0.7)}}
+            (is (=? {:type "matched", :details {:distance #(> % 0.7), :keyword-match? true}}
                     (debug-card id "training" :vector_selection "cutoff"))))
           (testing "the collection filter includes a hit in its own collection"
             (is (=? {:type "matched"} (debug-card id "puppy" :collection home))))
@@ -106,10 +106,13 @@
                         :embeddable_text "Shared review keyword"
                         :collection_id collection-id
                         :legacy_input {:model "card", :id id, :collection_id collection-id})))
-              (is (=? {:type "matched"}
-                      (debug-card first-id "shared" :vector_selection "cutoff")))
-              (is (=? {:type "ranked-out", :details {:would-be-candidate? true, :distance #(> % 0.7)}}
-                      (debug-card second-id "shared" :vector_selection "cutoff"))))))))))
+              (doseq [rule ["cutoff" "floor"]]
+                (testing rule
+                  (is (=? {:type "matched", :details {:keyword-match? true}}
+                          (debug-card first-id "shared" :vector_selection rule :vector_k 1)))
+                  (is (=? {:type    "ranked-out"
+                           :details {:would-be-candidate? true, :keyword-match? true, :distance #(> % 0.7)}}
+                          (debug-card second-id "shared" :vector_selection rule :vector_k 1))))))))))))
 
 (deftest ^:synchronized semantic-debug-fallback-test
   (mt/with-premium-features #{:semantic-search}

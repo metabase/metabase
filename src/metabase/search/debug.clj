@@ -75,8 +75,11 @@
   - `:filtered`           present in the index but excluded by a structural filter the query chose
                           (archived, collection scope, created-by, models, …) — everything except the match.
   - `:not-matching`       passes the filters but does not match the fulltext/semantic query.
-  - `:matched`            present in the returned page, including matches from a fallback engine.
+  - `:matched`            present in the returned page.
   - `:ranked-out`         absent from the page after candidate selection and ranking.
+
+  When the semantic engine reports `:not-matching` and fallback is eligible, check for a fallback match.
+  A row absent from the semantic index still reports `:missing-from-index`.
 
   Permission checks run from `search-ctx`'s `:current-user-id` perspective, so callers can diagnose on behalf of
   another user (see the `for_user_id` parameter of the API). The engine-owned stages (`:missing-from-index`,
