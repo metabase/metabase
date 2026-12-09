@@ -629,7 +629,6 @@
 
 (deftest a-nested-field-merges-under-the-parent-its-entry-merges-into-test
   (mt/with-temp [:model/Database {db-id :id} {}]
-    ;; the Fields go with the Database, not one by one: the merge adds a child to one of them
     (let [table-id (t2/insert-returning-pk! :model/Table {:db_id db-id :schema "public" :name "events" :active true})
           field!   (fn [field]
                      (t2/insert-returning-pk! :model/Field (merge {:table_id      table-id
@@ -639,12 +638,16 @@
           retired  (field! {:name "Payload" :active false})
           old-kind (field! {:name "kind" :parent_id retired :active false})
           payload  (field! {:name "payload"})]
-      (merge! db-id [{:schema "public" :name "events"
-                      :fields [{:path ["payload"] :base_type "type/Text" :database_type "TEXT"}
-                               {:path ["payload" "kind"] :base_type "type/Text" :database_type "TEXT"}]}])
-      (testing "a nested Field does not merge into one under a retired parent whose name differs by case"
-        (is (= [payload] (t2/select-fn-vec :parent_id :model/Field :table_id table-id :name "kind" :active true)))
-        (is (false? (t2/select-one-fn :active :model/Field :id old-kind)))))))
+      (try
+        (merge! db-id [{:schema "public" :name "events"
+                        :fields [{:path ["payload"] :base_type "type/Text" :database_type "TEXT"}
+                                 {:path ["payload" "kind"] :base_type "type/Text" :database_type "TEXT"}]}])
+        (testing "a nested Field does not merge into one under a retired parent whose name differs by case"
+          (is (= [payload] (t2/select-fn-vec :parent_id :model/Field :table_id table-id :name "kind" :active true)))
+          (is (false? (t2/select-one-fn :active :model/Field :id old-kind))))
+        (finally
+          ;; MySQL does not delete a Database while one of its Fields is the parent of another
+          (t2/delete! :model/Field :table_id table-id :parent_id [:not= nil]))))))
 
 (deftest a-merged-table-counts-as-synced-test
   (mt/with-temp [:model/Database {db-id :id}    {}
