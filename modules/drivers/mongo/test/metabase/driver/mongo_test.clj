@@ -115,7 +115,7 @@
     (is true "Don't try X509 if mongo isn't configured with the necessary certs")))
 
 (deftest can-connect-to-database-without-collections-test
-  (testing "A user can connect to a database that has no collections yet, if it holds a role on it (#49438)"
+  (testing "A user can connect to a database that has no collections yet, if the user holds a role on it (#49438)"
     (mt/test-driver :mongo
       (mt/dataset test-data (mt/db)
         ;; each call opens its own client: a client bound around `can-connect-with-details?` would be reused by it

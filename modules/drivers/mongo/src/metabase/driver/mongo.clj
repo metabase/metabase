@@ -117,7 +117,7 @@
   (mongo.db/validate-db-details! details))
 
 (defn- privileges-name-database?
-  "Whether the user authenticated on `db` holds a privilege on a resource that names `db-name` as its database.
+  "Whether the user that `db`'s client logged in as holds a privilege on a resource in database `db-name`.
   False when the server refuses to report the user's privileges."
   [^MongoDatabase db db-name]
   (try
@@ -140,7 +140,7 @@
          ;; 1. check db.dbStats command completes successfully
          (= (float (:ok db-stats))
             1.0)
-         ;; 2. check the database is actually on the server
+         ;; 2. check the database is on the server, or that the user holds a role on it
          ;; (this is required because (1) is true even if the database doesn't exist)
          (or (boolean (some #(= % db-name) db-names))
              ;; Mongo lists no database without collections, so a new, empty one fails the check above. Accept it
