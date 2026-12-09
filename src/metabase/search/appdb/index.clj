@@ -625,7 +625,7 @@
      (when (and (search.lease/leased?)
                 (not *mocking-tables*)
                 (not= (name table) (search.db/active-index-name conn :appdb (index-version) (i18n/site-locale-string))))
-       (throw (ex-info "Search rebuild destination is no longer active" {:table table})))
+       (throw (ex-info "Search rebuild destination is no longer active" {:table table, :type ::destination-replaced})))
      (search.db/delete-all-rows! conn table))))
 
 (mu/defn index-docs! :- [:maybe [:map-of :string :int]]

@@ -1056,11 +1056,13 @@
 
 (defn- reindex-search-index! []
   ;; Wiping and repopulating the whole index table can deadlock against a concurrent writer — search ingestion from
-  ;; another test's writes, or another test's cleanup doing this same thing. The loser of a deadlock has lost nothing
-  ;; that matters here, so run it again.
+  ;; another test's writes, or another test's cleanup doing this same thing. Another test's rebuild can also replace
+  ;; the active table while this one fills it. Either way this run has lost nothing that matters, so run it again.
   (dh/with-retry {:max-retries 2
                   :retry-if    (fn [_result e]
-                                 (transient-error/transient-error? (mdb/db-type) e))}
+                                 (or (transient-error/transient-error? (mdb/db-type) e)
+                                     (some #(= :metabase.search.appdb.index/destination-replaced (:type (ex-data %)))
+                                           (u/full-exception-chain e))))}
     (search/reindex! {:in-place? true :async? false})))
 
 ;; It is safe to call `search/reindex!` when we are in a `with-temp-index-table` scope.
