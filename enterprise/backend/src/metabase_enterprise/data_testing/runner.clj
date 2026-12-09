@@ -13,8 +13,9 @@
   Flow — compile the subject once, then thread that one result so the guard and the rewrite agree:
 
     subject-plan (app-db)     : the database, the subject's SQL, the names of its output
-      → user (app-db)           : refuse a user whose connection to the database is impersonated
-      → write login (app-db)    : refuse a subject that modifies tables on a database with no writable connection
+      → user (app-db)           : refuse a user whose connection to the database is impersonated or routed
+      → write login (app-db)    : refuse a database with no writable connection
+      → default login (warehouse): refuse a database whose default login may change a table
       → comments (pure)         : refuse SQL with a comment form that the database reads differently
       → referenced tables (pure): the tables the SQL reads or writes
       → statements (pure)       : refuse SQL that holds a statement the parser keeps as text
@@ -25,8 +26,8 @@
       → run (executor)          : one connection — create the temp tables, run the subject into its
                                   output table or, when it modifies tables, run its write statement; check; drop on exit
 
-  Only the app database is read before the connection, and no warehouse I/O happens; a bad test is rejected before any
-  temp table exists."
+  Before the run, the warehouse sees only the query of the default login's table privileges; a bad test is rejected
+  before any temp table exists."
   (:require
    [clojure.string :as str]
    [java-time.api :as t]
@@ -65,8 +66,7 @@
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
-   [metabase.util.malli.schema :as ms]
-   [metabase.workspaces.core :as workspaces]))
+   [metabase.util.malli.schema :as ms]))
 
 (set! *warn-on-reflection* true)
 
@@ -357,7 +357,7 @@
   [[data-testing.subject/routed?]]."
   [db-ids]
   (let [ids (unimpersonated-native-database-ids db-ids)]
-    ;; `routed-user?` reads the routers once, so a user routed nowhere costs no statement per Database.
+    ;; `routed-user?` first, for performance reasons.
     (cond->> ids
       (and (seq ids) (perms/routed-user?)) (into #{} (remove data-testing.subject/routed?)))))
 
@@ -389,36 +389,47 @@
       plan)))
 
 (mu/defn- check-own-write-connection
-  "Refuse a test unless `database` has a writable connection. A workspace instance is never refused.
+  "Refuse a test unless `database` has a writable connection. A [[data-testing.subject/workspace-database?]] is never
+  refused.
 
   A test runs its SQL on the database's default connection. Actions and transforms write through the writable
   connection, and through the default one when none is configured: the login a test runs on is then one that can
   write to the real tables."
   [database :- ::lib.schema.metadata/database]
-  (when-not (workspaces/workspace-mode?)
+  (when-not (data-testing.subject/workspace-database? (:id database))
     (when-not (seq (driver.conn/details-for-exact-type database :write-data))
       (throw (data-testing.errors/ex
               ::data-testing.errors/shared-write-login
-              (tru "Tests on this database need a writable connection. Without one, Metabase writes to the database through the connection that tests run on, so a test could change real tables.")
+              (tru "Data tests on this database require a writable connection.")
               {})))))
 
 (def ^:private writable-tables-named
-  "How many of the tables that the default login may change a refusal names."
+  "The most tables, of those the default login may change, that a refusal names."
   3)
 
 (mu/defn- check-read-only-default-login
   "Refuse a test when `database`'s default login may insert, update or delete on a table, as far as `driver` can list
-  the login's table privileges. A driver without the `:table-privileges` feature cannot list them, and is not refused.
-  A workspace instance is never refused.
+  the login's table privileges. A driver without the `:table-privileges` feature cannot list them, and its tests are not
+  refused. A [[data-testing.subject/workspace-database?]] is never refused.
 
-  The check sees table privileges only: it does not see a superuser's other powers, a role the login may switch to,
+  The check sees some table privileges only: it does not see a superuser's other powers, a role the login may switch to,
   or a function that runs as its owner."
   [driver   :- :keyword
    database :- ::lib.schema.metadata/database]
-  (when (and (not (workspaces/workspace-mode?))
+  (when (and (not (data-testing.subject/workspace-database? (:id database)))
              (driver.u/supports? driver :table-privileges database))
     (when-let [writable (seq (for [{:keys [schema table insert update delete]}
-                                   (driver/current-user-table-privileges driver database)
+                                   (try
+                                     (driver/current-user-table-privileges driver database)
+                                     (catch InterruptedException e
+                                       (throw e))
+                                     (catch Exception e
+                                       (throw (data-testing.errors/ex
+                                               ::data-testing.errors/privilege-check-failed
+                                               (tru "Could not read the table privileges of this database''s default connection: {0}"
+                                                    (ex-message e))
+                                               {:database-id (:id database)}
+                                               e))))
                                    :let  [privileges (cond-> []
                                                        insert (conj "insert")
                                                        update (conj "update")
@@ -500,8 +511,8 @@
      :writes?            writes?}))
 
 (mu/defn validate-test :- :nil
-  "Refuse a test of `subject`, a `subject-type`, with `definition` unless it could run: the same checks a run makes,
-  up to but not including the connection.
+  "Refuse a test of `subject`, a `subject-type`, with `definition` unless it could run: the same checks a run makes
+  before it creates any temp table, including the query of the default login's table privileges.
 
   Returns nil when there is nothing to refuse, and otherwise throws the refusal the run would have thrown, so a test
   is turned away as it is authored rather than only when somebody runs it."
@@ -537,7 +548,15 @@
     {:keys [on-start]}                                       :- [:map {:closed true}
                                                                  [:on-start {:optional true} ifn?]]]
    (let [{:keys [driver database input->table input->query output-table labels expectation->query compiled writes?]}
-         (validated-plan subject-type subject (test-definition saved-test) check-runnable)
+         (try
+           (validated-plan subject-type subject (test-definition saved-test) check-runnable)
+           (catch clojure.lang.ExceptionInfo e
+             ;; The warehouse failed, as it can in a run: record the attempt, as a run that fails later is recorded.
+             (when (= ::data-testing.errors/privilege-check-failed (:error-type (ex-data e)))
+               (let [{run-id :id} (data-testing.run-tracking/start-run! subject-type test-id api/*current-user-id*
+                                                                        (:database-id (ex-data e)))]
+                 (data-testing.run-tracking/finish-run! run-id :error (run-refusal subject-type e))))
+             (throw e)))
          {run-id :id} (data-testing.run-tracking/start-run! subject-type test-id api/*current-user-id* (:id database))
          final-status (atom :error)
          stored       (atom nil)]

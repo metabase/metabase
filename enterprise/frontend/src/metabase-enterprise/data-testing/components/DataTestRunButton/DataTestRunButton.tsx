@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { t } from "ttag";
 
+import { getErrorMessage } from "metabase/api/utils";
 import { useMetadataToasts } from "metabase/common/hooks";
 import { RunButton } from "metabase/transforms/components/RunButton";
 import type { DataTestType } from "metabase-types/api";
@@ -34,7 +35,7 @@ export function DataTestRunButton({
     definition.trackManualRun({ testId: test.id, triggeredFrom });
     const { error } = await runTest(test.id);
     if (error) {
-      sendErrorToast(t`Failed to run the test`);
+      sendErrorToast(getErrorMessage(error, t`Failed to run the test`));
     }
   };
 

@@ -4,6 +4,7 @@
    [clojure.test :refer :all]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase-enterprise.test :as met]
+   [metabase-enterprise.workspaces.test-util :as ws.tu]
    [metabase.driver :as driver]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -218,3 +219,78 @@
                    (finally
                      (t2/delete! :model/DataTestRun :test_type "card" :test_id test-id)
                      (t2/delete! :model/CardTest :id test-id))))))))))))
+
+(defn- do-with-table-privileges!
+  "Calls `thunk` with the read-only test setup, and with the driver reporting the default login's table privileges as
+  `privileges`, or throwing it when it is an exception."
+  [privileges thunk]
+  (data-testing.test-util/with-test-features features
+    ;; `with-redefs`: a multimethod, and the API request happens on a server thread.
+    (with-redefs [driver/current-user-table-privileges (fn [_driver _database]
+                                                         (if (instance? Throwable privileges)
+                                                           (throw privileges)
+                                                           privileges))]
+      (thunk))))
+
+(deftest a-default-login-that-may-only-update-or-delete-is-refused-test
+  (testing "the refusal counts every table the login may change, by any of the three privileges, and names three"
+    (mt/test-driver :postgres
+      (do-with-table-privileges!
+       (into [{:schema "public" :table "only_update" :update true}
+              {:schema "public" :table "only_delete" :delete true}
+              {:schema "public" :table "read_only" :select true}]
+             (for [n (range 3)]
+               {:schema "public" :table (str "only_insert_" n) :insert true}))
+       (fn []
+         (mt/with-temp [:model/Card {card-id :id} (get-in (subjects) ["card" :subject])]
+           (let [{:keys [inputs expectations]} (get (subjects) "card")
+                 {:keys [message]} (mt/user-http-request :crowberto :post 422 "ee/card-test"
+                                                         {:card_id card-id :name "My test"
+                                                          :inputs inputs :expectations expectations})]
+             (is (re-find #"may change 5 tables" message))
+             (is (= 3 (count (re-seq #"public\.\w+ \(" message))))
+             (is (not (re-find #"read_only" message))))))))))
+
+(deftest a-failed-privilege-query-is-a-typed-refusal-and-a-recorded-run-test
+  (testing "when the privilege query fails, a save is refused with a typed 422, and a run is recorded as an error"
+    (mt/test-driver :postgres
+      (mt/with-temp [:model/Card {card-id :id} (get-in (subjects) ["card" :subject])]
+        (let [{:keys [inputs expectations]} (get (subjects) "card")
+              body {:card_id card-id :name "My test" :inputs inputs :expectations expectations}
+              {test-id :id} (data-testing.test-util/with-test-features features
+                              (mt/user-http-request :crowberto :post 200 "ee/card-test" body))]
+          (try
+            (do-with-table-privileges!
+             (java.sql.SQLException. "connection refused")
+             (fn []
+               (is (=? {:error-code "card-test.privilege-check-failed"}
+                       (mt/user-http-request :crowberto :post 422 "ee/card-test" body)))
+               (is (=? {:error-code "card-test.privilege-check-failed"}
+                       (mt/user-http-request :crowberto :post 422 (str "ee/card-test/" test-id "/run"))))
+               (is (= [:error] (t2/select-fn-vec :status :model/DataTestRun :test_type "card" :test_id test-id)))))
+            (finally
+              (t2/delete! :model/DataTestRun :test_type "card" :test_id test-id)
+              (t2/delete! :model/CardTest :id test-id))))))))
+
+(deftest ^:synchronized only-a-database-with-a-workspace-schema-is-exempt-test
+  (testing "on a workspace instance, a database without a workspace schema is refused like any other"
+    (mt/test-driver :postgres
+      (mt/with-premium-features (conj features :writable-connection)
+        (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+          (mt/with-temp [:model/Database {other-db :id} {:engine :postgres :details (:details (mt/db))}
+                         :model/Card     {card-id :id}  (get-in (subjects) ["card" :subject])]
+            (let [{:keys [inputs expectations]} (get (subjects) "card")
+                  body {:card_id card-id :name "My test" :inputs inputs :expectations expectations}]
+              (testing "premise: the test database has no writable connection"
+                (is (nil? (:write_data_details (t2/select-one :model/Database :id (mt/id))))))
+              (ws.tu/with-workspace-db!
+                other-db "ws_other"
+                (fn []
+                  (is (=? {:error-code "card-test.shared-write-login"}
+                          (mt/user-http-request :crowberto :post 422 "ee/card-test" body)))))
+              (testing "control: with a workspace schema of its own, the test database is exempt"
+                (ws.tu/with-workspace-db!
+                  (mt/id) "ws_data_test"
+                  (fn []
+                    (let [{test-id :id} (mt/user-http-request :crowberto :post 200 "ee/card-test" body)]
+                      (t2/delete! :model/CardTest :id test-id))))))))))))

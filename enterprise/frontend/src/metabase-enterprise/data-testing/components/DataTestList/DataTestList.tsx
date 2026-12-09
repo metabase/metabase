@@ -2,6 +2,7 @@ import type { Row } from "@tanstack/react-table";
 import { type MouseEvent, useCallback, useMemo, useState } from "react";
 import { jt, t } from "ttag";
 
+import { getErrorMessage } from "metabase/api/utils";
 import { DateTime } from "metabase/common/components/DateTime";
 import { ForwardRefLink } from "metabase/common/components/Link";
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
@@ -210,7 +211,7 @@ function DataTestMenu<T extends DataTest>({
     });
     const { data, error } = await runTest(test.id);
     if (error || data == null) {
-      sendErrorToast(t`Failed to run the test`);
+      sendErrorToast(getErrorMessage(error, t`Failed to run the test`));
     } else if (data.status === "passed") {
       sendSuccessToast(t`Test passed`);
     } else {

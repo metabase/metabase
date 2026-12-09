@@ -102,9 +102,10 @@
   reports what it found — including one that could not be evaluated, which comes back as that
   expectation's own `:error` rather than discarding the answers of the others.
 
-  A 422 whose `:error-code` ends in `setup-failed`, `query-failed` or `duplicate-output-columns` means the run started
-  and failed: it is recorded in the run history with the status `error`. Any other 4xx status means the run was
-  refused and nothing ran. A refusal of the test itself carries the `:error-code` naming which refusal it was, as
+  A 422 whose `:error-code` ends in `setup-failed`, `privilege-check-failed`, `query-failed` or
+  `duplicate-output-columns` means the run started and failed: it is recorded in the run history with the status
+  `error`. Any other 4xx status means the run was refused and nothing ran. A refusal of the test itself carries the
+  `:error-code` naming which refusal it was, as
   [[refusing]] describes, including the two 403s for a user whose connection to the database is impersonated or routed
   to another database; a missing test (404), missing read or run permission (403) or missing feature (402) carries
   none."

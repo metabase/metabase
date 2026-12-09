@@ -6,6 +6,7 @@
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
+   [metabase-enterprise.workspaces.core :as ee.workspaces]
    [metabase.actions.schema :as actions.schema]
    [metabase.api.common :as api]
    [metabase.driver.connection :as driver.conn]
@@ -25,8 +26,7 @@
    [metabase.transforms.schema :as transforms.schema]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
-   [metabase.util.malli.registry :as mr]
-   [metabase.workspaces.core :as workspaces]))
+   [metabase.util.malli.registry :as mr]))
 
 (set! *warn-on-reflection* true)
 
@@ -139,11 +139,17 @@
                                      (tru "The subject of this test is archived. Restore it to test it."))
                                    {}))))
 
+(mu/defn workspace-database? :- :boolean
+  "Whether the Database with `db-id` has a workspace schema, which keeps its writes away from its real tables. The
+  checks of a test's database do not refuse such a database."
+  [db-id :- ::lib.schema.id/database]
+  (some? (ee.workspaces/db-workspace-namespace db-id)))
+
 (mu/defn routed? :- :boolean
   "Whether database routing sends the current user's connections to the Database with `db-id` to another database, or
-  refuses them. Never on a workspace instance."
+  refuses them. Never for a [[workspace-database?]]."
   [db-id :- ::lib.schema.id/database]
-  (and (not (workspaces/workspace-mode?))
+  (and (not (workspace-database? db-id))
        (let [database (driver.u/lib-database db-id)]
          (try
            (not= db-id (:id (driver.conn/connection-database database)))
@@ -163,8 +169,6 @@
             ::data-testing.errors/impersonated-user
             (tru "A user whose connection to this database is impersonated can''t create or run data tests, or change what they test.")
             {})))
-  ;; A routed user's test would run on the destination's default login, which can have no writable connection beside
-  ;; it, so nothing vouches that the login is read-only.
   (when (and db-id (routed? db-id))
     (throw (data-testing.errors/ex
             ::data-testing.errors/routed-user
