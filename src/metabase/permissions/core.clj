@@ -54,6 +54,7 @@
   select-tables-and-groups-granting-perm]
  [metabase.permissions.data-permissions
   at-least-as-permissive?
+  coalesce
   data-app-collection-ids
   data-app-collection?
   database-permissions-for-user

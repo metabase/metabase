@@ -496,6 +496,32 @@
           (testing ":view-data is elided (the FE infers :blocked from absence) — not surfaced as a granular map"
             (is (not (contains? api-perms :view-data)))))))))
 
+(deftest api-graph-database-and-table-rows-coexist-test
+  (testing "The graph reads a group whose DB-level and table-level rows of one perm type coexist, as releases before
+            the bulk graph writer could leave them (#68792)"
+    (mt/with-premium-features #{:advanced-permissions :sandboxes}
+      (mt/with-temp [:model/PermissionsGroup {group-id :id} {}
+                     :model/Database         {db-id :id}    {}
+                     :model/Table            {t1 :id}       {:db_id db-id :schema "public"}
+                     :model/Table            {t2 :id}       {:db_id db-id :schema "public"}]
+        (t2/delete! :model/DataPermissions :group_id group-id :db_id db-id)
+        (doseq [[schema table-id value] [[nil nil :unrestricted]
+                                         ["public" t1 :unrestricted]
+                                         ["public" t2 :blocked]]]
+          (t2/insert! :model/DataPermissions {:group_id    group-id
+                                              :db_id       db-id
+                                              :perm_type   :perms/view-data
+                                              :perm_value  value
+                                              :schema_name schema
+                                              :table_id    table-id}))
+        (testing "premise: both kinds of row are stored"
+          (is (= #{nil t1 t2}
+                 (t2/select-fn-set :table_id :model/DataPermissions
+                                   :group_id group-id :db_id db-id :perm_type :perms/view-data))))
+        (is (= {:view-data :unrestricted}
+               (get-in (data-perms.graph/api-graph :group-id group-id :db-id db-id)
+                       [:groups group-id db-id])))))))
+
 (deftest graph-set-blocked-permissions-for-table-test
   (let [view-data (fn view-data [group]
                     (get-in (data-perms.graph/api-graph)
@@ -618,6 +644,42 @@
                   {}))))))
     (testing "an empty reducible yields an empty graph"
       (is (= {} (reduce-into-graph [] identity))))))
+
+(deftest reduce-into-graph-database-and-table-rows-coexist-test
+  (testing "A DB-level row and table-level rows of the same perm type combine as permission checks combine them,
+            whichever comes first (#68792)"
+    (let [reduce-into-graph @#'data-perms.graph/reduce-into-graph
+          row               (fn [perm-type schema table-id value]
+                              {:group-id 1 :db-id 10 :type perm-type
+                               :schema schema :table-id table-id :value value})
+          both-orders       (fn [db-row table-rows]
+                              (for [rows [(cons db-row table-rows) (concat table-rows [db-row])]]
+                                (reduce-into-graph rows identity)))]
+      (testing "a DB-level value at least as permissive as every table's value covers the whole database"
+        (is (= [{1 {10 {:perms/view-data :unrestricted}}}
+                {1 {10 {:perms/view-data :unrestricted}}}]
+               (both-orders (row :perms/view-data nil nil :unrestricted)
+                            [(row :perms/view-data "public" 100 :unrestricted)
+                             (row :perms/view-data "public" 101 :blocked)])))
+        (is (= [{1 {10 {:perms/create-queries :query-builder-and-native}}}
+                {1 {10 {:perms/create-queries :query-builder-and-native}}}]
+               (both-orders (row :perms/create-queries nil nil :query-builder-and-native)
+                            [(row :perms/create-queries "public" 100 :no)]))))
+      (testing "a table more permissive than the DB-level value keeps its own value"
+        (is (= [{1 {10 {:perms/view-data {"public" {100 :unrestricted
+                                                    101 :blocked}}}}}
+                {1 {10 {:perms/view-data {"public" {100 :unrestricted
+                                                    101 :blocked}}}}}]
+               (both-orders (row :perms/view-data nil nil :blocked)
+                            [(row :perms/view-data "public" 100 :unrestricted)
+                             (row :perms/view-data "public" 101 :blocked)])))
+        (is (= [{1 {10 {:perms/download-results {"public" {100 :one-million-rows
+                                                           101 :ten-thousand-rows}}}}}
+                {1 {10 {:perms/download-results {"public" {100 :one-million-rows
+                                                           101 :ten-thousand-rows}}}}}]
+               (both-orders (row :perms/download-results nil nil :ten-thousand-rows)
+                            [(row :perms/download-results "public" 100 :one-million-rows)
+                             (row :perms/download-results "public" 101 :no)])))))))
 
 (deftest transforms-require-query-builder-and-native-test
   (testing "Granting transforms permission requires \"Query builder and native\" (create-queries = :query-builder-and-native)"

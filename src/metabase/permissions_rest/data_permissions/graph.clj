@@ -233,13 +233,32 @@
      :excluded-database-id  (when-not audit? audit/audit-db-id)})))
 
 (defn- add-perm
-  "Reducing step that accumulates one `data_permissions` row's value into its (group, db) `perm-map`, at either a
-  db-level `[perm-type]` or table-level `[perm-type schema table-id]` path."
+  "Reducing step that accumulates one `data_permissions` row's value into its (group, db) `perm-map`: a table-level
+  row at `[perm-type schema table-id]`, a db-level row at `[::database-level perm-type]` until
+  [[apply-database-level-values]] places it."
   [perm-map {:keys [schema table-id value] perm-type :type}]
   (let [path (if table-id
                [perm-type (or schema "") table-id]
-               [perm-type])]
+               [::database-level perm-type])]
     (assoc-in perm-map path value)))
+
+(defn- apply-database-level-values
+  "Places the db-level values that [[add-perm]] set aside in `perm-map`. A db-level value of a perm type with no
+  table-level values is the perm type's value. A perm type with both (rows older releases wrote, #68792) gets for
+  each table the value permission checks give it, the [[perms/coalesce]] of both: the db-level value when that holds
+  for every table, else the table map with each value combined."
+  [perm-map]
+  (reduce-kv (fn [perm-map perm-type db-value]
+               (if-let [schema->table->value (get perm-map perm-type)]
+                 (let [combined (update-vals schema->table->value
+                                             (fn [table->value]
+                                               (update-vals table->value #(perms/coalesce perm-type [db-value %]))))]
+                   (assoc perm-map perm-type (if (every? #{db-value} (mapcat vals (vals combined)))
+                                               db-value
+                                               combined)))
+                 (assoc perm-map perm-type db-value)))
+             (dissoc perm-map ::database-level)
+             (::database-level perm-map)))
 
 (defn- reduce-into-graph
   "Builds the nested `group-id -> db-id -> <perm-map>` graph by streaming `reducible`, applying `finalize` (e.g. collapse
@@ -253,7 +272,7 @@
   (let [commit (fn [graph path perm-map]
                  (if (nil? path)
                    graph
-                   (let [perm-map (finalize perm-map)]
+                   (let [perm-map (finalize (apply-database-level-values perm-map))]
                      (cond-> graph (seq perm-map) (assoc-in path perm-map)))))
         [graph last-path perm-map]
         (reduce (fn [[graph last-path perm-map] row]
