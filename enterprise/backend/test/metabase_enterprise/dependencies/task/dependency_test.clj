@@ -446,6 +446,19 @@
           (with-redefs [env/env (assoc env/env :mb-dependency-backfill-batch-size "5")]
             (is (= 1 (scheduled-by task.dependency/trigger-dependency-job!)))))))))
 
+(deftest ^:synchronized compute-pending-http-actions-test
+  (testing "compute-pending-http-actions! runs batches of the job that take HTTP actions only, in the default worktree
+           when the thread works in every one"
+    (let [run-batch! (mt/original-fn #'task.dependency/run-batch!)
+          batches    (atom #{})]
+      (mt/with-dynamic-fn-redefs [task.dependency/run-batch! (fn [opts]
+                                                               (swap! batches conj [(mdb/worktree-scope)
+                                                                                    (:http-actions-only? opts)])
+                                                               (run-batch! opts))]
+        (mdb/with-all-worktrees-scope
+          (task.dependency/compute-pending-http-actions!)))
+      (is (= #{[{:type :worktree :worktree-id 1} true]} @batches)))))
+
 (deftest ^:synchronized backfill-batch-shares-one-metadata-provider-test
   (testing "GHY-4251: every entity in a batch must share one MetadataProvider per database. Reading an entity attaches
            a provider to its query, so without a batch-scoped cache each entity gets a private one; native dep

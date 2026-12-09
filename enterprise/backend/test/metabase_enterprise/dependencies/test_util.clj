@@ -27,11 +27,14 @@
             (thunk mp)))))))
 
 (defn synchronously-run-dependency-job!
-  "Run the dependency job synchronously, processing every changed or outdated entity until there is nothing left to
-  process. Use this in tests after writes and before asserting on dependency data."
-  []
-  (mt/with-premium-features #{:dependencies}
-    (while (#'task.dependency/update-dependencies! {}))))
+  "Run the dependency job synchronously, with the dependencies feature and `features`, processing every changed or
+  outdated entity until there is nothing left to process. Use this in tests after writes and before asserting on
+  dependency data."
+  ([]
+   (synchronously-run-dependency-job! #{}))
+  ([features]
+   (mt/with-premium-features (conj features :dependencies)
+     (while (#'task.dependency/update-dependencies! {})))))
 
 (defn run-analysis-finding-job!
   "Run batches of the analysis finding job until one takes nothing, or up to 20 of them, returning whether the last one

@@ -174,6 +174,9 @@
     :model/ViewLog
     :model/Sandbox
     :model/ConnectionImpersonation
+    ;; Instance configuration that HTTP requests refer to by name; only the names travel, in the requests' templates.
+    :model/HttpRequestSecret
+    :model/HttpRequestVariable
     :model/ImpersonationQueryCache
     :model/SecurityAdvisory
     :model/CloudMigration

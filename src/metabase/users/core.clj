@@ -1,11 +1,15 @@
 (ns metabase.users.core
   (:require
+   [metabase.users.db]
    [metabase.users.util]
    [potemkin :as p]))
 
-(comment metabase.users.util/keep-me)
+(comment metabase.users.db/keep-me
+         metabase.users.util/keep-me)
 
 (p/import-vars
+ [metabase.users.db
+  user-group-names]
  [metabase.users.util
   check-self-or-superuser
   fetch-user

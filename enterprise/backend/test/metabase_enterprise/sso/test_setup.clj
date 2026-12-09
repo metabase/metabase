@@ -3,9 +3,12 @@
 
    For Slack Connect and generic SSO helpers, see [[metabase.sso.test-helpers]]."
   (:require
+   [buddy.sign.jwt :as jwt]
+   [buddy.sign.util :as buddy-util]
    [metabase.premium-features.token-check :as token-check]
    [metabase.sso.test-helpers :as sso.test-helpers]
    [metabase.test :as mt]
+   [metabase.test.http-client :as client]
    [metabase.util.random :as u.random]))
 
 (set! *warn-on-reflection* true)
@@ -102,6 +105,24 @@
                  (call-with-default-jwt-config!
                   (fn []
                     ~@body)))))))))))
+
+(defn jwt-assertion
+  "Return a JWT carrying `claims`, signed with [[default-jwt-secret]].
+
+  Unless `claims` says otherwise, it's issued now and expires in a minute."
+  [claims]
+  (let [now (buddy-util/now)]
+    (jwt/sign (merge {:iat now, :exp (+ now 60)} claims) default-jwt-secret)))
+
+(defn jwt-bearer-grant
+  "POST an OAuth JWT bearer grant request with `params` to the token endpoint and return the response.
+
+  The response must have `status`."
+  [status params]
+  (binding [client/*url-prefix* ""]
+    (client/client-full-response :post status "oauth/token"
+                                 {:request-options {:headers {"content-type" "application/x-www-form-urlencoded"}}}
+                                 (merge {:grant_type "urn:ietf:params:oauth:grant-type:jwt-bearer"} params))))
 
 ;;; -------------------------------------------------- OIDC (Generic) Setup --------------------------------------------------
 

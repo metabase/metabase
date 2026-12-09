@@ -330,6 +330,9 @@
            :model/ContentDiagnosticsFinding
            :model/CustomVizPlugin
            :model/DataTestRun
+           :model/HttpRequestSecret
+           :model/HttpRequestVariable
+           :model/HttpService
            :model/MeasureTest
            :model/MetabotGroupLimit
            :model/MetabotInstanceLimit

@@ -28,14 +28,17 @@
     (thunk)))
 
 (defn- schema-keys
-  "The keys `schema` declares, across every branch of a `:multi`."
+  "The keys `schema` declares, across every branch of a `:multi`, and in the first schema of an `:and`."
   [schema]
-  (let [schema (mc/deref-all (mr/resolve-schema schema))]
-    (set (if (= :multi (mc/type schema))
-           (for [[_ _ branch] (mc/children schema)
-                 [k]          (mc/entries (mc/deref-all branch))]
-             k)
-           (map first (mc/entries schema))))))
+  (let [schema (mc/deref-all (mc/schema schema))]
+    (if (= :and (mc/type schema))
+      (schema-keys (first (mc/children schema)))
+      (let [schema (mc/deref-all (mr/resolve-schema schema))]
+        (set (if (= :multi (mc/type schema))
+               (for [[_ _ branch] (mc/children schema)
+                     [k]          (mc/entries (mc/deref-all branch))]
+                 k)
+               (map first (mc/entries schema))))))))
 
 (defn- model-specs []
   (for [model (keys (dissoc (methods serialization/spec) :default))

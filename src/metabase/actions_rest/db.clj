@@ -13,15 +13,20 @@
 
 (mu/defn action-ids-visible-to-user
   "The ids of the Actions that are `:archived` or not, of the model `:model-id`, or else in Collections the current
-  user can read or in the data actions root without a model, limited to actions of `:type` if given."
-  [{action-type :type, model-id :model-id, :keys [archived]} :- [:map {:closed true}
-                                                                 [:type     {:optional true} [:maybe ::actions.schema/type]]
-                                                                 [:model-id {:optional true} [:maybe ::lib.schema.id/card]]
-                                                                 [:archived :boolean]]]
+  user can read or in the data actions root without a model, limited to actions of `:type` if given, and without HTTP
+  actions with `:exclude-http?`."
+  [{action-type :type, model-id :model-id, :keys [archived exclude-http?]}
+   :- [:map {:closed true}
+       [:type          {:optional true} [:maybe ::actions.schema/type]]
+       [:exclude-http? {:optional true} :boolean]
+       [:model-id      {:optional true} [:maybe ::lib.schema.id/card]]
+       [:archived      :boolean]]]
   (t2/select-pks-vec :model/Action {:where [:and
                                             [:= :archived archived]
                                             (when action-type
                                               [:= :type (name action-type)])
+                                            (when exclude-http?
+                                              [:<> :type "http_action"])
                                             (if model-id
                                               [:= :model_id model-id]
                                               [:or

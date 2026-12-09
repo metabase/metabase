@@ -145,10 +145,12 @@
   - SegmentTest: segment-test-round-trip-test, in metabase-enterprise.serialization.v2.e2e-test;
   - MeasureTest: measure-test-round-trip-test, in metabase-enterprise.serialization.v2.e2e-test;
   - DataApp: metabase-enterprise.data-apps.serialization-test;
+  - HttpService: metabase-enterprise.http-actions.serialization-test and the service tests of
+    metabase-enterprise.serialization.v2.http-actions-test;
   - TestSuite: the push and pull tests of metabase-enterprise.data-testing.suite-remote-sync-test;
   - TestFixture: the round-trip, push and pull tests of metabase-enterprise.data-testing.fixture-serialization-test."
-  #{:model/ActionTest :model/CardTest :model/DataApp :model/MeasureTest :model/OsiAiContext :model/SegmentTest
-    :model/TestFixture :model/TestSuite :model/TransformTest})
+  #{:model/ActionTest :model/CardTest :model/DataApp :model/HttpService :model/MeasureTest :model/OsiAiContext
+    :model/SegmentTest :model/TestFixture :model/TestSuite :model/TransformTest})
 
 (defn add-to-baseline!
   "Use this within v2.extract-test where relevant to add their fixtures to the baseline."

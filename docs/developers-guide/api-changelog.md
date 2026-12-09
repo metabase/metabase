@@ -57,6 +57,89 @@ summary: Breaking changes to the Metabase API, listed by release.
 - Where remote sync keeps synced content read-only, `POST /api/collection` returns `403 Forbidden` for a new
   collection at the root of the `transforms`, `snippets`, `data-actions` or `data-apps` namespace, and the root of
   these namespaces has `can_write` `false` in every response that includes it, such as `GET /api/collection/root`.
+- Actions have a new type, `http_action`, for HTTP actions, which send a request to a third-party service and which
+  data apps run. Running and testing them needs the Data Apps premium feature; without it, those endpoints answer
+  `402 Payment Required`.
+  - Every action that the `/api/action` endpoints return, but for `GET /api/action/public`, has the field
+    `http_action`. It is `null` except on an HTTP action, where it holds its definition: the entity id of the service
+    it calls as `service`, its `parameters`, its `request` (`method`, the `path` after the service's URL, and maybe
+    `headers`, `query`, `body` and `timeout_ms`) and maybe its `response`. The service's URL, headers, timeout,
+    identity and response settings apply to the action; a header of the action replaces the service's of the same
+    name, ignoring case. Only the service decides whether the user's identity is sent: an action's `request` can't
+    have `sign_identity`.
+  - Only a remote-sync import writes HTTP actions, which are files in the synced repository. `POST /api/action`,
+    `PUT /api/action/:id` and `DELETE /api/action/:id` answer `403` for an HTTP action, for every user, and an HTTP
+    action's `can_write` is `false`. An HTTP action's name starts with a letter and holds only letters, digits and
+    underscores. Its `collection_id` is a data app's collection, where, as for the app's other actions, it can't be
+    archived or public; a write that puts it anywhere else answers `400`. An HTTP action has no `model_id`,
+    `parameters`, `parameter_mappings` or `visualization_settings`; its `parameters` in responses are computed from its
+    definition.
+  - `GET /api/action` leaves HTTP actions out, unless `type` is `http_action`, which needs the Data Apps premium
+    feature. Only superusers read HTTP actions, there, with `GET /api/action/:id`, and among the items of
+    `GET /api/collection/:id/items` for its app's collection. A data app never reads them: `GET /api/action/:id`
+    answers `403`.
+  - `POST /api/action/:id/execute` runs an HTTP action only for the data app whose collection holds it, and answers
+    `403` with the `error-code` `not-allowed` otherwise. Success is a `200` whose body holds only the result fields
+    the action declares. An error's body is `{message, error-code, upstream-status?, errors?}`. The codes are
+    `invalid-parameters` (`400`, with `errors` by parameter), `not-configured` and `host-not-allowed` (`400`),
+    `upstream-rejected` (`400`), `upstream-unavailable`, `upstream-response-too-large` and
+    `upstream-invalid-response` (`502`), `upstream-timeout` (`504`), and `too-many-requests` (`429`, with a
+    `Retry-After` of at least 1 second) for a user who runs HTTP actions more than 60 times a minute, counted on each
+    Metabase node on its own.
+  - `POST /api/action/execute` answers an ad-hoc HTTP action with `400` and the `error-code` `invalid-parameters`, and
+    `POST /api/action/:id/public_link` answers an HTTP action with `400`.
+  - The new `POST /api/ee/http-action/test` runs an HTTP action for a superuser, with `parameters`: the saved one with
+    `action_id` or a draft, `action: {type, http_action}`, and answers `400` to a request with both or neither. A
+    draft is checked as a save would check it, but for its name, and is not saved. The answer is a `200` with
+    `request: {method, url, headers, body, content_type}`, the request as sent, `response: {status, headers, body,
+    content_type, truncated}`, the raw response when one arrived, and either `result`, the declared result fields, or
+    `error: {message, error-code}` when the request failed. A whole `body` of a JSON media type (`application/json`,
+    or one ending in `+json`) is its JSON value, with the `content_type` `application/json`. Any other `body` is its
+    text, with its media type as `content_type`: `text/plain` for JSON that was cut or doesn't parse, and null without
+    one. A request without a body has a null `body` and `content_type`. The values of the secrets that the request
+    uses, and of the `X-Metabase-Identity` header, are `***`
+    everywhere in it. What stops the request from being built, such as invalid parameters or a secret that isn't set,
+    is answered as an error of the endpoint. A data app can't call it: it answers `403`.
+  - The new `POST /api/ee/http-action/generate-service` takes, for superusers only, `{contents}`, the text of the YAML
+    file of an HTTP service, and answers `{path, contents}`: the file's path in the synced repository and its text as
+    a remote-sync export writes them once a pull reads the file. It saves nothing. Text that isn't the YAML of a
+    service, a key that a pull would drop, and a definition that a save would refuse are answered `400`.
+  - A dashcard can't hold an HTTP action: `PUT /api/dashboard/:id` answers a dashcard with the `action_id` of one with
+    `400`, and a serialization import refuses it.
+  - The new `/api/ee/http-service` endpoints read, for superusers only, the services that HTTP actions call: `GET`
+    lists them and `GET /:id` reads one. Nobody writes a service through the API: a remote-sync import writes them. A
+    service has `name`, `description`, `request` (`url`, and maybe `headers`, `timeout_ms` and `sign_identity`),
+    `response`, and the details of its secrets and variables as `secrets` and `variables`. Responses add `action_count`,
+    `status` (`ok`, or `needs-setup` while a secret or variable that the service or its actions use has no value and
+    no default) and `can_write`, which is always `false`.
+  - The new `/api/ee/http-service/:id/secret` and `/api/ee/http-service/:id/variable` endpoints manage, for
+    superusers only, the secrets and variables of a service: `GET` lists them, `GET /:secret-id` (`/:variable-id`)
+    reads one, `POST` creates one, `PUT` changes one and `DELETE` deletes one. Each has the `service_entity_id` of
+    its service, and its name is unique within it, ignoring case. A secret's `value` is never returned. Its
+    `allowed_hosts`, origins such as `https://api.example.com`, are where it may be sent, and a `PUT` that changes
+    them needs the `value` again. The instance keeps an item without a value for each name that the service lists or
+    uses, or its actions use, and deletes it once nothing uses it. Each item has `set`, false for one without a value,
+    whose `value` is `null`, and `actions`, the `{id, name}` of each unarchived action that uses its name. A `POST`
+    of the name of an item without a value sets it, keeping its id, a `PUT` of a variable with a `null` `value`
+    unsets it, and deleting an item whose name is used leaves one without a value. A list ends with
+    `{name, set: false}` for each used name that differs only in case from an item's. A read-only remote sync doesn't
+    stop these writes. Services, secrets and variables are nodes of the dependency graph: the `/api/ee/dependencies`
+    endpoints take and return the entity types `http-action-service`, `http-action-secret` and
+    `http-action-variable`, for superusers only. An HTTP action depends on its service only, and a service depends on
+    each secret and variable stored under it, used or not. For a node of one of these types,
+    `GET /api/ee/dependencies/graph` and `GET /api/ee/dependencies/graph/dependents` bring the dependencies of the
+    HTTP actions and services up to date first, so they count a write of a service, secret or variable at once.
+
+- `POST /api/action/:id/execute`, `POST /api/action/execute` and
+  `POST /api/dashboard/:dashboard-id/dashcard/:dashcard-id/execute` answer a parameter value that is an object, or a
+  list that holds a list or an object, with `400`, the `error-code` `invalid-parameters` and `errors` by parameter,
+  for every action type, and don't run the action. `POST /api/public/action/:uuid/execute` and
+  `POST /api/public/dashboard/:uuid/dashcard/:dashcard-id/execute` answer such a value with `400`. Before, these
+  endpoints dropped the value and ran the action without it.
+
+- A `429` from `POST /api/frontend-errors`, `POST /api/analytics-proxy`, `POST /api/metaplow-proxy/send`,
+  `POST /oauth/register` or `POST /oauth/authorize/decision` has a `Retry-After` of at least `1`. It answered `0`
+  in the last half second of a wait.
 
 ## Metabase 0.66.0
 

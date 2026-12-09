@@ -1,0 +1,6 @@
+name: Product Actions
+entity_id: dAtAaCtIoNsFoLdEr0001
+namespace: data-actions
+slug: product_actions
+serdes/meta:
+- model: Collection
