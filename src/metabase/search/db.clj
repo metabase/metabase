@@ -124,8 +124,9 @@
    search-ctx    :- search.config/SearchContext
    search-string :- [:maybe :string]
    scorers       :- [:map-of (into [:enum] search.config/known-rankers) vector?]]
-  ;; Bound textless sorts in SQL on PostgreSQL. A SQL LIMIT can produce a slower join plan for keyword searches.
-  ;; In PostgreSQL simple mode, the JDBC cap limits the rows Metabase sees, but the server can still send all matches.
+  ;; On PostgreSQL, bound textless sorts with a SQL LIMIT, which turns the full sort into a top-N heapsort. The JDBC
+  ;; `:max-rows` cap only limits the rows returned: the server still sorts every match. A SQL LIMIT can produce a
+  ;; slower join plan for keyword searches, so those keep the JDBC cap alone.
   (when (pos? search.config/*db-max-results*)
     (mdb/query (cond-> (search.scoring/with-scores search-ctx scorers
                          (appdb.query/base-filtered-query index-table search-ctx search-string [:legacy_input]))

@@ -5,11 +5,9 @@
    [metabase.search.appdb.index :as index]
    [metabase.search.appdb.query :as query]
    [metabase.search.appdb.scoring :as scoring]
-   [metabase.search.appdb.specialization.api :as specialization]
    [metabase.search.config :as config]
    [metabase.search.db :as db]
    [metabase.search.impl :as impl]
-   [metabase.search.ingestion :as ingestion]
    [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]))
@@ -17,8 +15,7 @@
 (use-fixtures :once (fixtures/initialize :db :test-users))
 
 (defn- insert-entities! [entities]
-  (specialization/batch-upsert! (index/active-table)
-                                (map (comp #'index/document->entry #'ingestion/->document) entities)))
+  (search.tu/index-labelled-documents! (map (juxt identity identity) entities) :id))
 
 (defn- admin-context [models text limit]
   (impl/search-context {:current-user-id       (mt/user->id :crowberto)

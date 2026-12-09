@@ -1,6 +1,5 @@
 (ns metabase.search.appdb.scoring
   (:require
-   [honey.sql.helpers :as sql.helpers]
    [metabase.app-db.core :as mdb]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.search.appdb.specialization.api :as specialization]
@@ -71,4 +70,4 @@
   [{:keys [current-user-id] :as search-ctx} scorers qry]
   (-> (search.scoring/with-scores search-ctx scorers qry)
       (cond-> (:user-recency scorers) (search.scoring/join-user-recency current-user-id))
-      (sql.helpers/order-by [:total_score :desc] [:search_index.model :asc] [:search_index.model_id :asc])))
+      search.scoring/order-by-score))
