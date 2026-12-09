@@ -149,17 +149,25 @@ jobs:
                 'test-args': `:only '"test"' :partition/total 2 :partition/index 1 :exclude-tags '[${commonExcludes} :mb/app-db-migrations-test]'`,
               },
             ];
+            const mysqlExtra = [];
+            if (process.env.DISCOVERY_EXPERIMENT === 'true') {
+              const mysql9 = versions.mysql.find(v => v.latest);
+              for (const part of [2, 3]) {
+                const stock = shards.find(s => s.name === `EE App DB Tests (Part ${part})`);
+                const early = `dev.app-db-discovery/trial :part ${part}`;
+                stock['second-test-args'] = early;
+                mysqlExtra.push({
+                  version: { ...mysql9, 'junit-name': 'mysql-9-early-discovery' },
+                  job: {
+                    ...stock,
+                    name: `EE App DB Tests (Part ${part}, early discovery)`,
+                    'test-args': early,
+                    'second-test-args': stock['test-args'],
+                  },
+                });
+              }
+            }
             core.setOutput('shards', JSON.stringify(shards));
-
-            const mysql9 = versions.mysql.find(v => v.latest);
-            const mysqlExtra = process.env.DISCOVERY_EXPERIMENT === 'true' ? [2, 3].map(part => ({
-              version: { ...mysql9, 'junit-name': 'mysql-9-early-discovery' },
-              job: {
-                name: `EE App DB Tests (Part ${part}, early discovery)`,
-                'build-static-viz': true,
-                'test-args': `dev.app-db-discovery/trial :part ${part}`,
-              },
-            })) : [];
             core.setOutput('mysql-extra', JSON.stringify(mysqlExtra));
 
             // MariaDB 10.6 is the only server that loads the mariadb_legacy_timestamp snapshot, so a PR that runs the
@@ -229,29 +237,55 @@ jobs:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
       - name: Test ${{ matrix.version.name }}
         id: test-driver
+        continue-on-error: ${{ env.MB_DISCOVERY_CROSSOVER == 'true' }}
         uses: ./.github/actions/test-driver
         with:
           build-static-viz: ${{ matrix.job.build-static-viz }}
           junit-name: ${{ matrix.version.junit-name }}
           artifact-suffix: ${{ matrix.job.name }}
           test-args: ${{ matrix.job.test-args }}
-      - name: Upload first-attempt JUnit for the discovery experiment
-        if: >-
-          ${{ !cancelled() && github.run_attempt == '1'
-          && github.event.pull_request.head.repo.full_name == github.repository
-          && github.head_ref == 'experiment/app-db-early-discovery' && matrix.version.name == 'MySQL 9'
-          && (startsWith(matrix.job.name, 'EE App DB Tests (Part 2') || startsWith(matrix.job.name, 'EE App DB Tests (Part 3')) }}
+      - name: Upload first-pass JUnit
+        if: ${{ !cancelled() && env.MB_DISCOVERY_CROSSOVER == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: discovery-${{ matrix.job.name }}-attempt-${{ github.run_attempt }}
+          name: discovery-${{ matrix.job.name }}-pass-1
           path: target/junit/
           if-no-files-found: error
           retention-days: 7
+      - name: Clean checkout for the second pass
+        if: ${{ env.MB_DISCOVERY_CROSSOVER == 'true' }}
+        uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      - name: Reset disposable MySQL for the second pass
+        if: ${{ env.MB_DISCOVERY_CROSSOVER == 'true' }}
+        env:
+          MYSQL_SERVICE_ID: ${{ job.services.mysql.id }}
+        run: bash .github/scripts/reset-discovery-mysql.sh
+      - name: Run the other discovery algorithm on this runner
+        id: second-test
+        if: ${{ env.MB_DISCOVERY_CROSSOVER == 'true' }}
+        uses: ./.github/actions/test-driver
+        with:
+          build-static-viz: ${{ matrix.job.build-static-viz }}
+          junit-name: mysql-9-discovery-crossover
+          artifact-suffix: ${{ matrix.job.name }}-pass-2
+          granular-rerun: "false"
+          test-args: ${{ matrix.job.second-test-args }}
+      - name: Upload second-pass JUnit
+        if: ${{ !cancelled() && steps.second-test.outputs.test-outcome != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: discovery-${{ matrix.job.name }}-pass-2
+          path: target/junit/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Preserve a failed first pass
+        if: ${{ !cancelled() && env.MB_DISCOVERY_CROSSOVER == 'true' && steps.test-driver.outcome == 'failure' }}
+        run: exit 1
 
   be-tests-mysql:
     needs: [app-db-matrix, runners]
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['app-db - be-tests-mysql'] }}
-    timeout-minutes: 60
+    timeout-minutes: ${{ matrix.version.name == 'MySQL 9' && matrix.job.second-test-args != '' && github.run_attempt == '1' && 110 || 60 }}
     strategy:
       fail-fast: false
       matrix:
@@ -272,6 +306,7 @@ jobs:
           MYSQL_DATABASE: mb_test
     env:
       CI: 'true'
+      MB_DISCOVERY_CROSSOVER: ${{ matrix.version.name == 'MySQL 9' && matrix.job.second-test-args != '' && github.run_attempt == '1' }}
       # true only in the migrations shard, and only when an app_db_snapshot path changed
       MB_APP_DB_SNAPSHOT_DRIFT_TEST: ${{ matrix.job.snapshot-drift || 'false' }}
       DRIVERS: mysql

@@ -1,5 +1,6 @@
 (ns metabase.cmd.config-file-gen-test
   (:require
+   [clojure.java.io :as io]
    [clojure.test :refer :all]
    [metabase.cmd.config-file-gen :refer [config-file-settings create-settings-map]]
    [metabase.cmd.env-var-dox :as dox]
@@ -196,6 +197,11 @@
   (testing "Each key in the config file template is a setting name that the config file loader can find"
     (let [settings (dox/get-settings #{"metabase.channel.settings" "metabase.metabot.settings"})
           ks       (keys (create-settings-map (config-file-settings settings)))]
+      (when (= "true" (System/getenv "MB_DISCOVERY_CROSSOVER"))
+        (let [path "target/junit/checked-settings.tsv"]
+          (io/make-parents path)
+          (spit path (apply str (for [k ks]
+                                  (str (name k) "\t" (:namespace (get @setting/registered-settings k)) "\n"))))))
       (testing "including settings whose name ends in `?`"
         (is (some #{:bcc-enabled?} ks))
         (is (some #{:metabot-enabled?} ks)))
