@@ -655,60 +655,62 @@ function NodeCard({ data }: NodeProps<CardNode>) {
         className={S.handle}
         isConnectable={false}
       />
-      <Group gap="sm" px="lg" py="sm" wrap="nowrap">
-        <FixedSizeIcon
-          name={node.kind === "metric" ? "metric" : "ruler"}
-          c={node.kind === "metric" ? "core-brand" : "core-summarize"}
-          size={14}
-        />
-        <Box
-          fz={14}
-          fw={700}
-          c="text-secondary"
-          flex={1}
-          className={T.truncate}
-        >
-          {node.name}
-        </Box>
-        {view.slice && <SliceTag label={view.slice} />}
-      </Group>
-      <Group px="lg" pt="md" pb="sm" gap="md" wrap="nowrap" align="center">
-        {data.isPending ? (
-          <Skeleton h={32} w={140} flex={1} />
-        ) : (
-          <Text fz={32} fw={700} lh={1.1} c="text-primary" flex={1}>
-            {formatValue(node, view.current)}
-          </Text>
-        )}
-        <Box w={96} c="core-brand">
+      <Group p={24} gap="md" wrap="nowrap" align="center">
+        <Stack gap={8} flex={1} miw={0}>
+          <Group gap={6} wrap="nowrap">
+            <Box
+              fz={14}
+              c="text-primary"
+              className={T.truncate}
+              style={{ flex: "0 1 auto" }}
+            >
+              {node.name}
+            </Box>
+            <FixedSizeIcon
+              name={node.kind === "metric" ? "metric" : "ruler"}
+              c={node.kind === "metric" ? "core-brand" : "core-summarize"}
+              size={12}
+            />
+            {view.slice && <SliceTag label={view.slice} />}
+          </Group>
           {data.isPending ? (
-            <Skeleton h={32} w={96} />
+            <Skeleton h={32} w={140} />
+          ) : (
+            <Text fz={32} fw={700} lh={1.1} c="text-primary">
+              {formatValue(node, view.current)}
+            </Text>
+          )}
+        </Stack>
+        <Box w={112} c="core-brand" style={{ flexShrink: 0 }}>
+          {data.isPending ? (
+            <Skeleton h={36} w={112} />
           ) : (
             <LineChart
               values={sparklineOf(seriesOfView(node, view))}
-              width={96}
-              height={32}
+              width={112}
+              height={36}
               showAxes={false}
             />
           )}
         </Box>
       </Group>
-      <Group px="lg" pb="md" gap="sm" wrap="nowrap" justify="space-between">
+      <Group
+        px="lg"
+        py="sm"
+        gap="sm"
+        wrap="nowrap"
+        justify="space-between"
+        style={{ borderTop: "1px solid var(--mb-color-border-neutral)" }}
+      >
         {data.isPending || data.note == null ? (
           <Skeleton h={14} w={180} />
         ) : (
-          <ChangeLine node={node} view={view} note={data.note} />
+          <CardChangeLine node={node} view={view} note={data.note} />
         )}
         {canToggle && (
-          <Group gap={2} wrap="nowrap" c="text-brand" style={{ flexShrink: 0 }}>
-            <Text fz="xs" fw={700} c="inherit">
-              {data.expanded ? "Hide inputs" : `${data.childCount} inputs`}
-            </Text>
-            <FixedSizeIcon
-              name={data.expanded ? "chevronleft" : "chevronright"}
-              size={10}
-            />
-          </Group>
+          <Text fz="sm" c="text-brand" style={{ flexShrink: 0 }}>
+            {data.expanded ? "Hide inputs" : `${data.childCount} inputs`}
+          </Text>
         )}
       </Group>
       <Handle
@@ -718,6 +720,40 @@ function NodeCard({ data }: NodeProps<CardNode>) {
         isConnectable={false}
       />
     </Stack>
+  );
+}
+
+/** The card's footer change: "↓ 5.2% (–$66k) vs. last month". */
+function CardChangeLine({
+  node,
+  view,
+  note,
+}: {
+  node: InvestigationNode;
+  view: View;
+  note: string;
+}) {
+  return (
+    <Group gap={4} wrap="nowrap" miw={0}>
+      <Group
+        gap={4}
+        wrap="nowrap"
+        c={view.delta >= 0 ? "feedback-positive" : "feedback-negative"}
+        style={{ flexShrink: 0 }}
+      >
+        <FixedSizeIcon
+          name={view.delta >= 0 ? "arrow_up" : "arrow_down"}
+          size={12}
+        />
+        <Text fz="sm" c="inherit">
+          {formatPct(view.delta).slice(1)} (
+          {formatEffect(node, view.current - view.previous)})
+        </Text>
+      </Group>
+      <Text fz="sm" c="text-secondary" className={T.truncate}>
+        {note}
+      </Text>
+    </Group>
   );
 }
 
