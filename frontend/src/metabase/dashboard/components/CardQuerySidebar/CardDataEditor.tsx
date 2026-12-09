@@ -8,6 +8,7 @@ import {
   type PrototypeIconName,
   getPrototypeIconName,
 } from "metabase/prototype";
+import warningSmallIcon from "metabase/prototype_img/icons/Icon=warning-small.svg?source";
 import { useDispatch } from "metabase/redux";
 import { Box, Icon, Text, Tooltip, UnstyledButton } from "metabase/ui";
 import { getIconForVisualizationType } from "metabase/viz-core";
@@ -58,6 +59,10 @@ const SMALL_ICON_SIZE = 12;
 // The menu of an "Add" button opens over the button, a little above it
 const ADD_MENU_OFFSET = -40;
 const SELECT_MENU_OFFSET = 4;
+
+// The icon is a mask, not an image, so that it takes a color of the theme. The file is inlined:
+// see PrototypeIcon for why it isn't emitted.
+const WARNING_ICON_MASK = `url("data:image/svg+xml;utf8,${encodeURIComponent(warningSmallIcon)}")`;
 
 const DIMENSION_TYPES: readonly DimensionType[] = [
   "time",
@@ -662,6 +667,7 @@ function ColumnSelect({
       <UnstyledButton
         className={S.Pill}
         data-active={isOpen || undefined}
+        data-error={columnLabel == null || undefined}
         data-testid="column-select"
         aria-label={
           columnLabel == null
@@ -672,7 +678,12 @@ function ColumnSelect({
       >
         {columnLabel == null ? (
           <>
-            <PrototypeIcon name="warning_small" size={SMALL_ICON_SIZE} />
+            <Box
+              component="span"
+              className={S.WarningIcon}
+              style={{ maskImage: WARNING_ICON_MASK }}
+              aria-hidden
+            />
             <Text className={S.PillPlaceholder}>{t`Select column`}</Text>
           </>
         ) : (

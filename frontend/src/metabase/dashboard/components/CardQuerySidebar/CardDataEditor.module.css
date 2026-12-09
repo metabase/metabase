@@ -129,6 +129,11 @@
   background-color: var(--mb-color-background_surface-secondary);
 }
 
+/* A grouping with a thing it has no column for */
+.Dimension:has(.Pill[data-error]) {
+  background-color: var(--mb-color-background_surface-warning);
+}
+
 /* The top of a grouping: its icon, its name and its "x"; `gap` is the space between the icon and the name */
 .DimensionHeader {
   display: flex;
@@ -266,4 +271,26 @@
   width: calc(100% - var(--mantine-spacing-lg));
   margin-left: var(--mantine-spacing-lg);
   color: var(--mb-color-text-secondary);
+}
+
+/*
+ * A column pill with no column yet: what it stands for is off the chart until one is picked.
+ * Figma: "Replace the visualizer", nodes 151:24022 and 151:22941.
+ */
+.Pill[data-error] {
+  border: 0.5px solid var(--mb-color-feedback-warning-strong);
+}
+
+.Pill[data-error] .PillOrigin {
+  color: var(--mb-color-feedback-warning-strong);
+}
+
+.WarningIcon {
+  flex: none;
+  width: 0.75rem;
+  height: 0.75rem;
+  background-color: var(--mb-color-feedback-warning-strong);
+  mask-repeat: no-repeat;
+  mask-position: center;
+  mask-size: contain;
 }
