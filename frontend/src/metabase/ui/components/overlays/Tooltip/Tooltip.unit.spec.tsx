@@ -333,23 +333,18 @@ describe("Tooltip", () => {
     expect(onParentDoubleClick).not.toHaveBeenCalled();
   });
 
-  it("closes straight away when disabled and the pointer leaves the target", async () => {
+  it("doesn't open when disabled", async () => {
     const user = setupUser();
     render(
-      <div>
-        <Tooltip label="Tooltip content" disabled>
-          <button>Target</button>
-        </Tooltip>
-        <span>Elsewhere</span>
-      </div>,
+      <Tooltip label="Tooltip content" disabled>
+        <button>Target</button>
+      </Tooltip>,
     );
     const target = screen.getByRole("button", { name: "Target" });
 
     await user.hover(target);
-    expect(target).toHaveAttribute("aria-describedby");
-
-    await user.hover(screen.getByText("Elsewhere"));
     expect(target).not.toHaveAttribute("aria-describedby");
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
   });
 
   it("doesn't catch the pointer when its owner controls whether it's open", async () => {
