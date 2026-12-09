@@ -72,7 +72,14 @@ export const FieldValuesList = ({
       <FreeTextMessage query={props.query} fallback={t`An error occurred.`} />
     );
   } else if (fieldData && canShowListPicker(fieldData)) {
-    return <ValueList {...props} values={fieldValues} allowSelectAll />;
+    return (
+      <ValueList
+        {...props}
+        values={fieldValues}
+        allowSelectAll
+        isLoading={false}
+      />
+    );
   } else if (canShowSearchPicker(canListValues, canSearchValues, fieldData)) {
     return (
       <SearchValueList
@@ -112,23 +119,17 @@ const SearchValueList = ({
         }
       : skipToken,
   );
-  const hasInitialValues = initialValues.length > 0;
+  const isLoading =
+    searchText !== "" && (isFetching || searchQuery !== searchText);
 
   if (isError) {
     return <FreeTextMessage query={query} fallback={t`An error occurred.`} />;
   } else if (
-    !hasInitialValues &&
+    initialValues.length === 0 &&
     parts.values.length === 0 &&
     searchText === ""
   ) {
     return <PickerMessage>{t`Search by ${parts.column.label}`}</PickerMessage>;
-  } else if (
-    !hasInitialValues &&
-    searchText !== "" &&
-    !data &&
-    (isFetching || searchQuery !== searchText)
-  ) {
-    return <PickerLoader />;
   }
 
   return (
@@ -136,6 +137,7 @@ const SearchValueList = ({
       {...props}
       values={searchText !== "" && data ? data : initialValues}
       allowSelectAll={false}
+      isLoading={isLoading}
     />
   );
 };
@@ -143,11 +145,13 @@ const SearchValueList = ({
 type ValueListProps = ValuePickerProps & {
   values: FieldValue[];
   allowSelectAll: boolean;
+  isLoading: boolean;
 };
 
 const ValueList = ({
   values,
   allowSelectAll,
+  isLoading,
   parts,
   query,
   keys,
@@ -159,7 +163,10 @@ const ValueList = ({
     query={query}
     keys={keys}
     allowSelectAll={allowSelectAll}
-    emptyMessage={<FreeTextMessage query={query} />}
+    topContent={isLoading && <PickerLoader />}
+    emptyMessage={
+      isLoading ? <PickerLoader /> : <FreeTextMessage query={query} />
+    }
     onChange={(newValues) =>
       onChange({ values: newValues, shouldCommit: false })
     }
