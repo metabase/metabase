@@ -432,6 +432,23 @@
 (defn- lease-duration-nanos [claim]
   (.toNanos ^java.time.Duration (:lease-duration claim)))
 
+(defn- handle-heartbeat-error!
+  "Record a failed renewal, and return whether the heartbeat should keep going."
+  [{:keys [claim last-renewal-start-ns] :as context} error]
+  (record-event! claim :heartbeat-error)
+  (if (>= (- (System/nanoTime) @last-renewal-start-ns) (lease-duration-nanos claim))
+    (do
+      ;; Database time remains authoritative. This monotonic deadline only stops local work once we can
+      ;; no longer prove that the last successful database renewal could still be live.
+      (mark-lost! context)
+      (log/errorf "Search reindex lease could not be renewed for a full lease duration: %s" (ex-message error))
+      false)
+    (do
+      (log/warnf "Failed to heartbeat search reindex lease for %s: %s"
+                 (select-keys claim [:engine :version :lang_code])
+                 (ex-message error))
+      true)))
+
 (defn- heartbeat-loop!
   [{:keys [claim last-renewal-start-ns] :as context} stopped heartbeat-interval-ms]
   (loop []
@@ -439,32 +456,28 @@
       (let [attempt-start-ns (System/nanoTime)
             continue?
             (try
-              (if (renew! claim)
+              (cond
+                (renew! claim)
                 (do
                   ;; Record the start, not the response time, so the local fail-safe never extends ownership beyond
                   ;; the database expiry established by this request.
                   (swap! last-renewal-start-ns max attempt-start-ns)
                   true)
+
+                ;; The run ended during this renewal, and its release may have deleted the row first.
+                (realized? stopped)
+                false
+
+                :else
                 (do
                   (mark-lost! context)
                   (log/errorf "Search reindex lease expired or was lost for %s"
                               (select-keys claim [:engine :version :lang_code]))
                   false))
               (catch Throwable e
-                (record-event! claim :heartbeat-error)
-                (if (>= (- (System/nanoTime) @last-renewal-start-ns) (lease-duration-nanos claim))
-                  (do
-                    ;; Database time remains authoritative. This monotonic deadline only stops local work once we can
-                    ;; no longer prove that the last successful database renewal could still be live.
-                    (mark-lost! context)
-                    (log/errorf "Search reindex lease could not be renewed for a full lease duration: %s"
-                                (ex-message e))
-                    false)
-                  (do
-                    (log/warnf "Failed to heartbeat search reindex lease for %s: %s"
-                               (select-keys claim [:engine :version :lang_code])
-                               (ex-message e))
-                    true))))]
+                ;; Stopping cancels the heartbeat, which can interrupt this renewal.
+                (and (not (realized? stopped))
+                     (handle-heartbeat-error! context e))))]
         (when continue?
           (recur))))))
 
