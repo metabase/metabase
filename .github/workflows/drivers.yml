@@ -112,7 +112,8 @@ jobs:
           ./bin/mage -driver-decisions "${MAGE_ARGS[@]}" --github-output-only >> "$GITHUB_OUTPUT"
         env:
           BASE_REF: ${{ needs.gate.outputs.diff-base || github.event.pull_request.base.ref || github.ref_name }}
-          FORCE_RUN: ${{ needs.gate.outputs.force-run == 'true' }}
+          # Test-only branch: a dispatched (profile) run tests every driver.
+          FORCE_RUN: ${{ needs.gate.outputs.force-run == 'true' || github.event_name == 'workflow_dispatch' }}
           ONLY_DRIVER: ${{ github.event.inputs.driver }}
         shell: bash
 
