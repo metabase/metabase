@@ -99,6 +99,26 @@
                               :result         {:request_id {:path "id" :type "string"}
                                                :status     "string"}}}})
 
+(def ^:private graphql-query
+  "A GraphQL query that reads."
+  "query Issues($team: String!, $first: Int) {\n  issues(team: $team, first: $first) {nodes {title}}}")
+
+(defn graphql-action
+  "An HTTP action of the CRM service, with a name no other action has, that sends [[graphql-query]] to the CRM test
+  server and reads its answer with `response`, or has no `response` when it is nil."
+  [response]
+  {:name        (str "a" (mt/random-name))
+   :type        "http_action"
+   :http_action (cond-> {:service    crm-service-eid
+                         :parameters [{:slug "team" :type "string" :required true}
+                                      {:slug "first" :type "integer"}]
+                         :request    {:method "POST"
+                                      :path   "/graphql"
+                                      :body   {:type      "graphql"
+                                               :query     graphql-query
+                                               :variables {:team "{{params.team}}" :first "{{params.first}}"}}}}
+                  response (assoc :response response))})
+
 (def request-discount-yaml
   "The text of the test backend's `request_discount.yaml`, an HTTP action as git holds it, on which
   [[request-discount]] is modelled."
@@ -242,7 +262,7 @@
     (catch ExceptionInfo e
       (assoc (ex-data e) :message (ex-message e)))))
 
-(defn- do-with-crm-values
+(defn do-with-crm-values
   "Call `f` with [[crm-service]] stored as [[with-crm-service]] stores it, or with `commit?` as
   [[with-committed-crm-service]] does, and with its variable `crm_base_url`, `base-url`, and its secret
   `crm_api_token`, `secret-value`, which may be sent to `base-url`, stored the same way."
@@ -261,6 +281,11 @@
         (mt/with-temp [:model/HttpRequestVariable _ variable
                        :model/HttpRequestSecret   _ secret]
           (f))))))
+
+(defmacro with-crm-values
+  "Run `body` with the secret and the variable of [[crm-service]] set."
+  [& body]
+  `(do-with-crm-values "https://crm.example" "t" false (fn [] ~@body)))
 
 (defn do-with-http-setup!
   "Calls `f` with the base URL of a local server answering with `handler` and an atom of the requests it got, the

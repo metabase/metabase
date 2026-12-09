@@ -1,9 +1,12 @@
 import { match } from "ts-pattern";
+import { t } from "ttag";
 import _ from "underscore";
 
 import { getErrorMessage } from "metabase/api/utils";
 import type {
   ActionTestBody,
+  ActionTestResult,
+  HttpActionFailureCondition,
   HttpActionTestParameters,
 } from "metabase-types/api";
 import { isObject } from "metabase-types/guards";
@@ -11,6 +14,7 @@ import { isObject } from "metabase-types/guards";
 import {
   type HttpActionParameterFields,
   type HttpParameterValue,
+  getFailureConditionLabel,
   isValueOfType,
   toIndentedJson,
 } from "../../utils";
@@ -79,6 +83,27 @@ export function getRefusedTestError(error: unknown) {
     message: getErrorMessage(error),
     ..._.pick(data, "error-code", "errors"),
   };
+}
+
+type FailedCondition = NonNullable<
+  NonNullable<ActionTestResult["error"]>["failure-condition"]
+>;
+
+/**
+ * The condition a test failed on, by its position and in words, `conditions` being those the test was sent with; by its
+ * path alone when `conditions` has another condition at its index.
+ */
+export function getFailedConditionMessage(
+  { index, path }: FailedCondition,
+  conditions: readonly HttpActionFailureCondition[],
+): string {
+  const position = index + 1;
+  const condition = conditions[index];
+  const label =
+    condition !== undefined && condition.path === path
+      ? getFailureConditionLabel(condition)
+      : path;
+  return t`Failed: condition ${position}, ${label}`;
 }
 
 /**

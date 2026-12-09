@@ -8,7 +8,11 @@ import { toIndentedJson } from "../../utils";
 import { DefinitionSection } from "../HttpDefinitionParts";
 
 import type { HttpActionTestOutcome } from "./types";
-import { getBodyText, getRefusedTestError } from "./utils";
+import {
+  getBodyText,
+  getFailedConditionMessage,
+  getRefusedTestError,
+} from "./utils";
 
 export function HttpActionTestOutcomeView({
   outcome,
@@ -28,6 +32,7 @@ export function HttpActionTestOutcomeView({
     );
   }
   const { request, response, result, error } = outcome.run;
+  const failedCondition = error?.["failure-condition"];
   return (
     <>
       <DefinitionSection
@@ -64,6 +69,11 @@ export function HttpActionTestOutcomeView({
             : t`The result fields of the response.`
         }
       >
+        {failedCondition !== undefined && (
+          <WarningAlert>
+            {getFailedConditionMessage(failedCondition, outcome.failureWhen)}
+          </WarningAlert>
+        )}
         <BodyCode>{toIndentedJson(error ?? result ?? {})}</BodyCode>
       </DefinitionSection>
     </>

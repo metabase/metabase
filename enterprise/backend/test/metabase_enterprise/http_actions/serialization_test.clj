@@ -72,12 +72,24 @@
                  (dissoc (yaml/parse-string (yaml/generate-string (export :model/Action :id id))) :serdes/meta))))))))
 
 (deftest import-round-trip-test
-  (mt/with-model-cleanup [:model/Action :model/HttpRequestSecret :model/HttpRequestVariable]
-    (let [{:keys [id] :as imported} (import! (http-actions.tu/request-discount-entity))
-          exported                  (export :model/Action :id id)]
-      (testing "importing what an HTTP action exports leaves it as it is"
-        (is (= imported (import! exported)))
-        (is (= exported (export :model/Action :id id)))))))
+  (doseq [[description f]
+          [["the fixture" identity]
+           ["failure conditions"
+            #(assoc-in % [:http_action :response :failure_when]
+                       [{:path "ok" :equals false} {:path "a" :equals {:b 1}} {:path "data" :absent true} {:path "errors"}])]
+           ["a graphql body, its query as written"
+            #(assoc-in % [:http_action :request :body]
+                       {:type      "graphql"
+                        :query     "query Deal($id: ID!) {\n  # don't \\{{ escape\n  deal(id: $id) {note(d: \"{{ x\")}}}"
+                        :variables {:id "{{params.deal_id}}" :opts {:full true}}})]]]
+    (testing (str description ": importing what an HTTP action exports, through its YAML text, leaves it as it is")
+      (mt/with-model-cleanup [:model/Action :model/HttpRequestSecret :model/HttpRequestVariable]
+        (let [entity                    (f (http-actions.tu/request-discount-entity))
+              {:keys [id] :as imported} (import! entity)
+              exported                  (export :model/Action :id id)]
+          (is (= (:http_action entity)
+                 (:http_action (serialization/parse-entity-yaml (serialization/entity-yaml exported)))))
+          (is (= imported (import! exported))))))))
 
 (deftest service-export-test
   (let [exported (export :model/HttpService :entity_id http-actions.tu/crm-service-eid)]

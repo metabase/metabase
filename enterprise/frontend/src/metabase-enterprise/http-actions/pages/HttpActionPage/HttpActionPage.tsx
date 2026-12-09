@@ -18,10 +18,12 @@ import {
   HttpActionTestPanel,
   type HttpActionTestState,
 } from "../../components/HttpActionTestPanel";
+import { getValueInEffect } from "../../components/HttpDefinitionParts";
 import { HttpParametersDefinition } from "../../components/HttpParametersDefinition";
 import { HttpRequestDefinition } from "../../components/HttpRequestDefinition";
 import { HttpResponseDefinition } from "../../components/HttpResponseDefinition";
 import {
+  GRAPHQL_DEFAULT_FAILURE_WHEN,
   HTTP_ACTION_ICON_NAME,
   getParameterItems,
   getTabOfSegment,
@@ -98,6 +100,7 @@ export function HttpActionPage({
     (service) => service.entity_id === definition.service,
   );
   const { request, response } = definition;
+  const bodyType = request.body?.type;
 
   return (
     <PageContainer data-testid="http-action-page" gap="xl">
@@ -146,12 +149,22 @@ export function HttpActionPage({
           <HttpResponseDefinition
             response={response}
             inherited={service?.response}
+            isGraphqlBody={bodyType === "graphql"}
           />
         ))
         .with("test", () => (
           <HttpActionTestPanel
             actionId={action.id}
             parameters={parameters}
+            failureWhen={
+              getValueInEffect(
+                response?.failure_when,
+                service?.response?.failure_when,
+                bodyType === "graphql"
+                  ? GRAPHQL_DEFAULT_FAILURE_WHEN
+                  : undefined,
+              )?.value ?? []
+            }
             state={testState}
             onStateChange={setTestState}
           />
