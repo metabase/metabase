@@ -724,7 +724,7 @@
               (is (= 4 (count (t2/query {:select [:model_id]
                                          :from   [(search.index/active-table)]
                                          :where  [:= :model "card"]})))))
-            (testing "The page contains realized values after the query finishes"
+            (testing "The page is taken from the capped candidates, and the total is the cap"
               (let [response (search.impl/search ctx)]
                 (is (= 3 (:total response)))
                 (is (= [9] (mapv :id (:data response))))))
@@ -732,7 +732,7 @@
               (let [response (search.impl/search (assoc ctx :limit-int 0))]
                 (is (= 3 (:total response)))
                 (is (empty? (:data response)))))
-            (testing "The raw candidate cap can be zero"
+            (testing "A candidate cap of zero returns no rows"
               (binding [search.config/*db-max-results* 0]
                 (is (empty? (search.engine/results ctx)))
                 (is (empty? (search.db/scored-search-rows (search.index/active-table) ctx "ibis cap"
@@ -772,7 +772,7 @@
                                                    :limit                1})]
               (testing "The query caps read-permitted candidates before the archived write check"
                 (is (= [denied-id allowed-id] (mapv :id (search.engine/results ctx)))))
-              (testing "A denied candidate is removed without fetching below the raw cap"
+              (testing "Removing a denied candidate does not fetch the candidates past the cap"
                 (let [response (search.impl/search ctx)]
                   (is (= 1 (:total response)))
                   (is (= [allowed-id] (mapv :id (:data response)))))))))))))
