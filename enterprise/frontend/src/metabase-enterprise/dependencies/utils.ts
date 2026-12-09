@@ -1188,7 +1188,7 @@ export function getErrorTypeLabel(
       return count === 1 ? t`Duplicate column` : t`Duplicate columns`;
     case "syntax-error":
       return count === 1 ? t`Syntax error` : t`Syntax errors`;
-    case "validation-error":
+    case "validation-exception-error":
       return count === 1 ? t`Unknown problem` : t`Unknown problems`;
     case "test-refusal":
       return count === 1 ? t`Test can't run` : t`Tests can't run`;
@@ -1236,7 +1236,7 @@ export function getErrorTypeLabelWithCount(
         `${count} syntax errors`,
         count,
       );
-    case "validation-error":
+    case "validation-exception-error":
       return ngettext(
         msgid`${count} unknown problem`,
         `${count} unknown problems`,
