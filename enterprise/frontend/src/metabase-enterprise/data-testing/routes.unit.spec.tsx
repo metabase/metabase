@@ -49,7 +49,7 @@ const DATA_MODEL_TABLE = { databaseId: 1, schemaName: "PUBLIC", tableId: 42 };
 
 const TABLE_ITEM_TEST_ROUTES = [
   {
-    description: "a segment test of a published table",
+    description: "segment tests of a published table",
     routes: getPublishedTableSegmentTestRoutes(),
     parentPath: "/data-studio/library/tables",
     itemUrl: Urls.dataStudioPublishedTableSegment(42, 3),
@@ -59,7 +59,7 @@ const TABLE_ITEM_TEST_ROUTES = [
     runPage: SegmentTestRunPage,
   },
   {
-    description: "a segment test of a data model table",
+    description: "segment tests of a data model table",
     routes: getDataModelSegmentTestRoutes(),
     parentPath: "/data-studio/data",
     itemUrl: Urls.dataStudioDataModelSegment({
@@ -72,7 +72,7 @@ const TABLE_ITEM_TEST_ROUTES = [
     runPage: SegmentTestRunPage,
   },
   {
-    description: "a measure test of a published table",
+    description: "measure tests of a published table",
     routes: getPublishedTableMeasureTestRoutes(),
     parentPath: "/data-studio/library/tables",
     itemUrl: Urls.dataStudioPublishedTableMeasure(42, 3),
@@ -82,7 +82,7 @@ const TABLE_ITEM_TEST_ROUTES = [
     runPage: MeasureTestRunPage,
   },
   {
-    description: "a measure test of a data model table",
+    description: "measure tests of a data model table",
     routes: getDataModelMeasureTestRoutes(),
     parentPath: "/data-studio/data",
     itemUrl: Urls.dataStudioDataModelMeasure({
@@ -107,11 +107,11 @@ const TABLE_ITEM_TEST_ROUTES = [
   }) => {
     const testUrl = Urls.dataTest(itemUrl, TEST_ID);
     return [
-      { page: "the list", url: Urls.dataTestList(itemUrl), Page: listPage },
-      { page: "the overview", url: testUrl, Page: overviewPage },
-      { page: "the runs", url: Urls.dataTestRuns(testUrl), Page: runsPage },
+      { page: "list", url: Urls.dataTestList(itemUrl), Page: listPage },
+      { page: "overview", url: testUrl, Page: overviewPage },
+      { page: "runs", url: Urls.dataTestRuns(testUrl), Page: runsPage },
       {
-        page: "the run page",
+        page: "run",
         url: Urls.dataTestRun(testUrl, RUN_ID),
         Page: runPage,
       },
@@ -136,7 +136,7 @@ describe("data test routes", () => {
       routePath: ":cardId/tests/:testId/runs/:runId",
     },
     {
-      description: "a segment test of a published table",
+      description: "segment tests of a published table",
       routes: getPublishedTableSegmentTestRoutes(),
       parentPath: "/data-studio/library/tables",
       runUrl: Urls.dataTestRun(
@@ -146,7 +146,7 @@ describe("data test routes", () => {
       routePath: ":tableId/segments/:segmentId/tests/:testId/runs/:runId",
     },
     {
-      description: "a segment test of a data model table",
+      description: "segment tests of a data model table",
       routes: getDataModelSegmentTestRoutes(),
       parentPath: "/data-studio/data",
       runUrl: Urls.dataTestRun(
@@ -165,7 +165,7 @@ describe("data test routes", () => {
         "database/:databaseId/schema/:schemaId/table/:tableId/segments/:segmentId/tests/:testId/runs/:runId",
     },
     {
-      description: "a measure test of a published table",
+      description: "measure tests of a published table",
       routes: getPublishedTableMeasureTestRoutes(),
       parentPath: "/data-studio/library/tables",
       runUrl: Urls.dataTestRun(
@@ -175,7 +175,7 @@ describe("data test routes", () => {
       routePath: ":tableId/measures/:measureId/tests/:testId/runs/:runId",
     },
     {
-      description: "a measure test of a data model table",
+      description: "measure tests of a data model table",
       routes: getDataModelMeasureTestRoutes(),
       parentPath: "/data-studio/data",
       runUrl: Urls.dataTestRun(
@@ -210,7 +210,7 @@ describe("data test routes", () => {
   );
 
   it.each(TABLE_ITEM_TEST_ROUTES)(
-    "loads $page of $description",
+    "loads the $page page for $description",
     async ({ routes, parentPath, url, Page }) => {
       const matchedRoutes = getMatchedRoutes(routes, parentPath, url);
       expect(matchedRoutes).toHaveLength(1);

@@ -182,7 +182,9 @@ describe("MeasureTestOverviewPage", () => {
       await screen.findByRole("link", { name: "Total revenue" }),
     ).toHaveAttribute(
       "href",
-      Urls.dataStudioPublishedTableMeasureTestList(TABLE_ID, MEASURE_ID),
+      Urls.dataTestList(
+        Urls.dataStudioPublishedTableMeasure(TABLE_ID, MEASURE_ID),
+      ),
     );
     expect(screen.getByRole("link", { name: "Orders" })).toHaveAttribute(
       "href",
@@ -197,7 +199,7 @@ describe("MeasureTestOverviewPage", () => {
       await screen.findByRole("link", { name: "Total revenue" }),
     ).toHaveAttribute(
       "href",
-      Urls.dataStudioDataModelMeasureTestList(DATA_MODEL_PARAMS),
+      Urls.dataTestList(Urls.dataStudioDataModelMeasure(DATA_MODEL_PARAMS)),
     );
     expect(screen.getByRole("link", { name: "Warehouse" })).toHaveAttribute(
       "href",
@@ -250,7 +252,7 @@ describe("MeasureTestOverviewPage", () => {
 
   it("says not found when the test id in the URL is not a number", async () => {
     setup({
-      initialRoute: `${Urls.dataStudioPublishedTableMeasureTestList(TABLE_ID, MEASURE_ID)}/nope`,
+      initialRoute: `${Urls.dataTestList(Urls.dataStudioPublishedTableMeasure(TABLE_ID, MEASURE_ID))}/nope`,
     });
 
     expect(await screen.findByText("Not found.")).toBeInTheDocument();
@@ -520,13 +522,13 @@ describe("MeasureTestOverviewPage", () => {
         measure_id: MEASURE_ID,
         expectations: [
           createMockDataTestEqualsExpectation({
-            name: "only paid orders match",
-            columns: [{ name: "total", cast_type: "numeric" }],
-            rows: [{ total: 10 }],
+            name: "the total is 10",
+            columns: [{ name: "result", cast_type: "numeric" }],
+            rows: [{ result: 10 }],
           }),
           createMockDataTestEmptyExpectation({
-            name: "no refunded orders",
-            sql: "SELECT * FROM {{output}} WHERE status = 'refunded'",
+            name: "the total is not negative",
+            sql: "SELECT * FROM {{output}} WHERE result < 0",
           }),
         ],
       }),
@@ -537,15 +539,15 @@ describe("MeasureTestOverviewPage", () => {
       within(output).getByText("Checks on the value the measure computes."),
     ).toBeInTheDocument();
 
-    const equals = within(output).getByLabelText("only paid orders match");
+    const equals = within(output).getByLabelText("the total is 10");
     expect(
       within(equals).getByText("Must hold exactly these rows"),
     ).toBeInTheDocument();
     expect(within(equals).getByText("10")).toBeInTheDocument();
 
-    const empty = within(output).getByLabelText("no refunded orders");
+    const empty = within(output).getByLabelText("the total is not negative");
     expect(
-      await within(empty).findByText(/WHERE status = 'refunded'/),
+      await within(empty).findByText(/WHERE result < 0/),
     ).toBeInTheDocument();
   });
 });

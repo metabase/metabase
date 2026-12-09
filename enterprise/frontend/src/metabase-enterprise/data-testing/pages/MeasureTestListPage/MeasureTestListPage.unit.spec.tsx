@@ -148,8 +148,12 @@ function setup({
       initialRoute:
         initialRoute ??
         (location === "data-model"
-          ? Urls.dataStudioDataModelMeasureTestList(DATA_MODEL_PARAMS)
-          : Urls.dataStudioPublishedTableMeasureTestList(TABLE_ID, MEASURE_ID)),
+          ? Urls.dataTestList(
+              Urls.dataStudioDataModelMeasure(DATA_MODEL_PARAMS),
+            )
+          : Urls.dataTestList(
+              Urls.dataStudioPublishedTableMeasure(TABLE_ID, MEASURE_ID),
+            )),
       storeInitialState,
     },
   );
