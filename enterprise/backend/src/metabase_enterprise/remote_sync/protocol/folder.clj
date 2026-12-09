@@ -2,8 +2,8 @@
   "A repository that is the folder on the disk of the server at the file URL in `git-sync-url`, read as it is at each
   call: the files under the top-level folders of an export, except hidden ones and symbolic links. It has no branches:
   the version of any branch is the version of the files of the folder, and nothing is written to it. Like the index of
-  git, it keeps the blob id of a file for up to an hour by the file's path, size and modification time, unless the file
-  was modified less than [[racy-ms]] ago."
+  git, it keeps the blob id of a file for up to an hour by the file's path and [[stat-attributes]], unless the file
+  changed less than [[racy-ms]] ago."
   (:require
    [clojure.core.memoize :as memoize]
    [clojure.string :as str]
@@ -16,8 +16,8 @@
   (:import
    (java.net URI URISyntaxException)
    (java.nio.charset StandardCharsets)
-   (java.nio.file FileVisitOption Files LinkOption Path Paths)
-   (java.nio.file.attribute BasicFileAttributes)))
+   (java.nio.file FileSystems FileVisitOption Files LinkOption Path Paths)
+   (java.nio.file.attribute FileTime)))
 
 (set! *warn-on-reflection* true)
 
@@ -68,16 +68,22 @@
   ^String [^Path file]
   (String. (Files/readAllBytes file) StandardCharsets/UTF_8))
 
+(def ^:private ^String stat-attributes
+  "The attributes that the blob id of a file is kept by, as the index of git keeps them: its size, its modification and
+  change times, and its file key, which is its device and inode; Windows gives no change time and no file key."
+  (if (contains? (.supportedFileAttributeViews (FileSystems/getDefault)) "unix")
+    "unix:size,lastModifiedTime,ctime,fileKey"
+    "basic:size,lastModifiedTime,fileKey"))
+
 (def ^:private racy-ms
-  "How long a file must stay unmodified before its blob id is kept: within that time of a change, the file can change
-  again and keep its size and modification time."
+  "How long a file must stay unchanged before its blob id is kept: within that time of a change, the file can change
+  again and keep the same [[stat-attributes]]."
   2000)
 
 (defn- blob-id-cache
-  "A function of a file, its size and its modification time that returns the file's blob id, kept for up to an hour by
-  the three."
+  "A function of a file and its [[stat-attributes]] that returns the file's blob id, kept for up to an hour by the two."
   []
-  (memoize/ttl (fn [^Path file _size _mtime] (serialization/blob-id (read-file file)))
+  (memoize/ttl (fn [^Path file _stat] (serialization/blob-id (read-file file)))
                :ttl/threshold (u/hours->ms 1)))
 
 (def ^:private kept-blob-ids
@@ -85,14 +91,15 @@
   (system/mutable-component-handle ::kept-blob-ids blob-id-cache))
 
 (defn- blob-id
-  "The blob id of `file`: the kept one while its size and modification time don't change, unless it was modified less
-  than [[racy-ms]] ago."
+  "The blob id of `file`: the kept one while its [[stat-attributes]] don't change, unless its modification or change
+  time is less than [[racy-ms]] ago."
   [^Path file]
-  (let [attributes (Files/readAttributes file BasicFileAttributes no-follow)
-        mtime      (.toMillis (.lastModifiedTime attributes))]
-    (if (< (u/now-epoch-ms) (+ mtime racy-ms))
+  (let [stat    (Files/readAttributes file stat-attributes no-follow)
+        changed (max (.toMillis ^FileTime (get stat "lastModifiedTime"))
+                     (or (some-> ^FileTime (get stat "ctime") .toMillis) 0))]
+    (if (< (u/now-epoch-ms) (+ changed racy-ms))
       (serialization/blob-id (read-file file))
-      (@kept-blob-ids file (.size attributes) mtime))))
+      (@kept-blob-ids file stat))))
 
 (defn- current-ids
   "The blob id of each file of the folder `root`, by path in path order."
