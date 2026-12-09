@@ -33,6 +33,7 @@ import type {
 } from "metabase-types/api";
 
 import { MetabotPromptSuggestionPane } from "./MetabotAdminSuggestedPrompts";
+import { MetabotVerifiedContentConfigurationPane } from "./MetabotVerifiedContentConfigurationPane";
 
 export function MetabotSettingsPanel({ metabot }: { metabot: MetabotInfo }) {
   const isEmbedMetabot =
@@ -58,9 +59,9 @@ export function MetabotSettingsPanel({ metabot }: { metabot: MetabotInfo }) {
       <MetabotSettingsBody settingKey={enabledSettingKey}>
         {!isEmbedMetabot && <MetabotQueryExecutionToggle />}
 
-        <PLUGIN_CONTENT_VERIFICATION.MetabotVerifiedContentConfigurationPane
-          metabot={metabot}
-        />
+        {PLUGIN_CONTENT_VERIFICATION.isEnabled && (
+          <MetabotVerifiedContentConfigurationPane metabot={metabot} />
+        )}
 
         <MetabotCollectionConfigurationPane
           metabot={metabot}

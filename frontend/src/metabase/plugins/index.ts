@@ -41,7 +41,6 @@ export {
 export {
   PLUGIN_CONTENT_VERIFICATION,
   type EntityModerationIconProps,
-  type MetabotVerifiedContentConfigurationPaneProps,
   type ModerationReviewTextForDashboardProps,
   type ModerationReviewTextForQuestionProps,
   type ModerationStatusIconProps,
