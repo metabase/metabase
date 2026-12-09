@@ -33,7 +33,7 @@
   :doc false)
 
 (defsetting git-sync-mode
-  (deferred-tru "Where git integration keeps the synced content: in a git repository (git), or in folders on the disk of the server (file-system), which this instance only pulls from: the folder at the repository URL, a file URL, when no branch is set, and otherwise the folder at the branch, the file URL of another folder.")
+  (deferred-tru "Where git integration keeps the synced content. With `git`, the default, it syncs with a git repository. With `file-system`, it pulls from folders on the disk of the server and never pushes: from the folder at the file URL in `git-sync-url`, which must exist, or from the folder at the file URL in `git-sync-branch` when that is set. Any other value means `git`.")
   :feature :remote-sync
   :type :keyword
   :visibility :admin
@@ -41,12 +41,13 @@
   :encryption :no
   :default :git
   :setter :none
+  :doc "Only this environment variable sets it: the admin settings and the API can't change it."
   :getter (fn []
             (if (= :file-system (setting/get-value-of-type :keyword :git-sync-mode)) :file-system :git))
   :audit :never)
 
 (defsetting git-sync-branch
-  (deferred-tru "The branch of the repository to sync with, such as `main`.")
+  (deferred-tru "The branch of the repository to sync with, such as `main`. In the `file-system` mode, the file URL of the folder to pull in place of the folder at `git-sync-url`.")
   :feature :remote-sync
   :deprecated-name :remote-sync-branch
   :type :string
@@ -69,7 +70,7 @@
   :can-read-from-env? true)
 
 (defsetting git-sync-url
-  (deferred-tru "The URL of the git repository to sync with, such as `https://github.com/acme-inco/metabase.git`.")
+  (deferred-tru "The URL of the git repository to sync with, such as `https://github.com/acme-inco/metabase.git`. In the `file-system` mode, the file URL of a folder on the server, such as `file:///srv/metabase`.")
   :feature :remote-sync
   :deprecated-name :remote-sync-url
   :type :string
@@ -79,7 +80,7 @@
   :can-read-from-env? true)
 
 (defsetting git-sync-type
-  (deferred-tru "Whether this instance pushes synced content to the repository (read-write) or only pulls it (read-only).")
+  (deferred-tru "Whether this instance pushes synced content to the repository (read-write) or only pulls it (read-only). An instance in the `file-system` mode only pulls, whatever this setting says.")
   :feature :remote-sync
   :deprecated-name :remote-sync-type
   :type :keyword
@@ -210,21 +211,23 @@
                     {}))))
 
 (defn check-repository
-  "Throws unless the repository at the `:git-sync-url` of `settings`, the saved one by default, can be reached with
-  their token, and has their `:git-sync-branch` when they give one, which in the `file-system` mode is the file URL of
-  a folder."
+  "Throws unless the repository at the `:git-sync-url` of `settings`, the saved one by default, can be reached and has
+  their `:git-sync-branch` when they give one. In the `git` mode it is reached with their token; in the `file-system`
+  mode the URL and the branch are file URLs of folders."
   [settings]
   (let [url    (or (:git-sync-url settings) (setting/get :git-sync-url))
         branch (:git-sync-branch settings)]
     (when (str/blank? url)
       (throw (ex-info (tru "Git integration isn''t set up.") {})))
-    (check-url url)
+    (when (= :git (git-sync-mode))
+      (check-url url))
     (with-open [repo (repository-of url (token settings))]
-      (when-not (case (git-sync-mode)
-                  :git         (let [branches (protocol/branches repo)]
-                                 (or (str/blank? branch) (some #{branch} branches)))
-                  :file-system (protocol/version repo branch))
-        (throw (ex-info (tru "The repository has no branch {0}." branch) {:branch branch}))))))
+      (case (git-sync-mode)
+        :git         (when-not (or (str/blank? branch) (some #{branch} (protocol/branches repo)))
+                       (throw (ex-info (tru "The repository has no branch {0}." branch) {:branch branch})))
+        :file-system (when-not (protocol/version repo branch)
+                       (throw (ex-info (tru "The branch {0} is not the file URL of a folder on the server." branch)
+                                       {:branch branch})))))))
 
 (defn default-branch
   "The default branch of the repository that `settings` leave remote sync set up with when they leave it no branch."

@@ -8,6 +8,7 @@
    [metabase-enterprise.remote-sync.dependencies :as remote-sync.dependencies]
    [metabase-enterprise.remote-sync.merge :as remote-sync.merge]
    [metabase-enterprise.remote-sync.protocol :as protocol]
+   [metabase-enterprise.remote-sync.settings :as remote-sync.settings]
    [metabase.serialization.core :as serialization]
    [metabase.util.i18n :refer [tru]]))
 
@@ -18,7 +19,10 @@
   [repo branch]
   (protocol/fetch! repo)
   (or (protocol/version repo branch)
-      (throw (ex-info (tru "The branch {0} doesn''t exist in the repository any more. Switch to another branch." branch)
+      (throw (ex-info (case (remote-sync.settings/git-sync-mode)
+                        :git         (tru "The branch {0} doesn''t exist in the repository any more. Switch to another branch."
+                                          branch)
+                        :file-system (tru "The branch {0} is not the file URL of a folder on the server." branch))
                       {:branch branch}))))
 
 (defn- tip-state

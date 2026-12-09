@@ -60,6 +60,7 @@ import { SettingsForm } from "./SettingsForm";
 
 const REPOSITORY_URL = "https://github.com/acme/metabase.git";
 const FOLDER_URL = "file:///srv/metabase";
+const STAGING_FOLDER_URL = "file:///srv/metabase-staging";
 
 const UNSYNCED_DEPENDENCIES_ERROR =
   createMockRemoteSyncUnsyncedDependenciesErrorData({
@@ -120,6 +121,7 @@ type SetupOpts = {
   isEnabled?: boolean;
   mode?: GitSyncMode;
   url?: string;
+  branch?: string | null;
   syncType?: RemoteSyncType;
   library?: CollectionItem;
   collections?: CollectionItem[];
@@ -149,6 +151,7 @@ function setup({
   isEnabled = false,
   mode = "git",
   url = REPOSITORY_URL,
+  branch = "main",
   syncType = "read-write",
   library = LIBRARY,
   collections = [MARKETING],
@@ -171,7 +174,7 @@ function setup({
     "git-sync-mode": mode,
     "git-sync-url": isEnabled ? url : "",
     "git-sync-type": syncType,
-    "git-sync-branch": isEnabled ? "main" : null,
+    "git-sync-branch": isEnabled ? branch : null,
     "git-sync-auto-import-rate": autoImportRate,
     "git-sync-branch-read-only": branchReadOnly,
     "token-features": createMockTokenFeatures({
@@ -963,6 +966,7 @@ describe("SettingsForm", () => {
       isEnabled: true,
       mode: "file-system",
       url: FOLDER_URL,
+      branch: null,
       syncType: "read-only",
     };
 
@@ -975,6 +979,9 @@ describe("SettingsForm", () => {
       expect(screen.queryByLabelText("Access token")).not.toBeInTheDocument();
       expect(
         screen.queryByRole("radio", { name: /Publish from Git/ }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("radio", { name: /Use git-backed version control/ }),
       ).not.toBeInTheDocument();
     });
 
@@ -1076,6 +1083,16 @@ describe("SettingsForm", () => {
       ).toHaveLength(2);
     });
 
+    it("names the branch folder when a branch is set", async () => {
+      setup({ ...FILE_SYSTEM_OPTS, branch: STAGING_FOLDER_URL });
+
+      expect(
+        await screen.findByText(
+          `Pulls changes from ${STAGING_FOLDER_URL} when you pull them.`,
+        ),
+      ).toBeInTheDocument();
+    });
+
     it("saves only the folder URL and automatic pulls", async () => {
       const { onSaved } = setup(FILE_SYSTEM_OPTS);
 
@@ -1119,7 +1136,7 @@ describe("SettingsForm", () => {
       });
     });
 
-    it("shows only the folder URL and automatic pulls in the modal", async () => {
+    it("shows the folder URL, Test connection and automatic pulls in the modal", async () => {
       setup({ ...FILE_SYSTEM_OPTS, triggeredFrom: "data-studio" });
 
       expect(await screen.findByLabelText("Folder URL")).toHaveValue(

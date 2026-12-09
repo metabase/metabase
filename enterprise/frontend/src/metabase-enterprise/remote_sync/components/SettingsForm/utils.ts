@@ -149,7 +149,12 @@ export function getAdvancedDescription(
     autoImportRate,
   })
     .with(
-      { mode: "file-system", autoImport: true, autoImportRate: P.number },
+      {
+        mode: "file-system",
+        branch: "",
+        autoImport: true,
+        autoImportRate: P.number,
+      },
       ({ autoImportRate }) =>
         ngettext(
           msgid`Checks the folder for changes every ${autoImportRate} minute.`,
@@ -158,11 +163,11 @@ export function getAdvancedDescription(
         ),
     )
     .with(
-      { mode: "file-system", autoImport: true },
+      { mode: "file-system", branch: "", autoImport: true },
       () => t`Checks the folder for changes regularly.`,
     )
     .with(
-      { mode: "file-system" },
+      { mode: "file-system", branch: "" },
       () => t`Pulls changes from the folder when you pull them.`,
     )
     .with(

@@ -1,7 +1,7 @@
 (ns metabase-enterprise.remote-sync.protocol.file-system
-  "The repository of folders on the disk of the server: no branch is the folder of its `file:///` URL, and a branch is
-  the `file:///` URL of any other folder. A folder has only the version it is read as: nothing is kept of earlier ones,
-  and nothing is written to it, so it serves read-only instances, whose pulls take the folder as it is."
+  "A repository of folders on the disk of the server. A branch is the `file:///` URL of a folder; without one, the
+  repository is the folder at its own `file:///` URL. A folder has only the version it is read as, and nothing is
+  written to it."
   (:require
    [clojure.string :as str]
    [metabase-enterprise.remote-sync.protocol :as protocol]
@@ -30,13 +30,14 @@
         (.toRealPath path (make-array LinkOption 0))))))
 
 (defn- hidden?
-  "Whether `path`, relative to the folder, is in or is a file or directory whose name starts with a dot."
+  "Whether a name in `path`, relative to the folder, starts with a dot."
   [^Path path]
   (boolean (some #(str/starts-with? (str %) ".") path)))
 
 (defn- read-tree
-  "The tree of the folder `root`, all of its files but hidden ones and links: their git blob `:ids` by path relative to
-  `root`, their content by id in `:blobs`, and the `:version` that only the ids decide."
+  "The tree of the folder `root`, all of its files but hidden ones and symbolic links: by path relative to `root`, the
+  `:ids` that git gives their content read as UTF-8, that content by id in `:blobs`, and the `:version` that only
+  `:ids` decides."
   [^Path root]
   (with-open [paths (Files/walk root (make-array FileVisitOption 0))]
     (let [files (into (sorted-map)
@@ -52,8 +53,8 @@
        :version (serialization/blob-id (pr-str ids))})))
 
 (defn- branch-tree
-  "The tree of `branch` that `repo` read since its last fetch, reading it now when it did not: the folder at `branch`, a
-  `file:///` URL, or the folder of `repo` when `branch` is blank; nil when there is no such folder."
+  "The tree of the folder at `branch` (a `file:///` URL), or of the folder of `repo` when `branch` is blank, as `repo`
+  first read it since its last fetch; nil when there is no such folder."
   [{:keys [root state]} branch]
   (let [branch (when-not (str/blank? branch) branch)]
     (or (get @state branch)
@@ -68,7 +69,7 @@
 (defn- read-only
   "The error of a write to a folder."
   []
-  (ex-info (tru "Remote sync only pulls from a folder.") {}))
+  (ex-info (tru "Git integration can read a folder but can''t write to it.") {}))
 
 (defrecord FileSystemRepository [^Path root state]
   java.io.Closeable
@@ -105,12 +106,12 @@
     (throw (read-only))))
 
 (defn repository
-  "The repository of the folder at the `file:///` URL `url`, which no branch names, and of the folders at the
-  `file:///` URLs that the branches are."
+  "The repository of the folder at the `file:///` URL `url`, read when no branch is given, and of the folders whose
+  `file:///` URLs are the branches. Throws when there is no folder at `url`."
   ^java.io.Closeable [url]
   (->FileSystemRepository
    (or (folder url)
-       (throw (ex-info (tru "There is no folder at {0}. Use the file URL of a folder on the server, such as file:///srv/metabase."
+       (throw (ex-info (tru "{0} is not the file URL of a folder on the server. Use one such as file:///srv/metabase."
                             url)
                        {})))
    (atom {})))

@@ -54,7 +54,7 @@
   (api/check-400 task (tru "A sync is already running. Try again when it finishes.")))
 
 (defn- read-only?
-  "Whether this instance only pulls, so that its synced content can't change and its pulls take the branch as it is."
+  "Whether this instance only pulls."
   []
   (= :read-only (remote-sync.settings/git-sync-type)))
 
@@ -72,14 +72,14 @@
           (f repo (content/tree-documents repo (when (and base-version (known?)) base-version) ours) ours))))))
 
 (defn- dirty?
-  "Whether the synced content of the app DB changed since the last sync, which it never did on a read-only instance."
+  "Whether the synced content of the app DB changed since the last sync; always false on a read-only instance."
   []
   (and (not (read-only?))
        (boolean (seq (compare-local-documents (fn [_repo base ours] (sync/changed-keys ours base)))))))
 
 (defn- local-changes
-  "The changes to the synced content of the app DB since the last sync, all of it when the repository lacks the version
-  of the last sync, and none on a read-only instance."
+  "The changes to the synced content of the app DB since the last sync: none on a read-only instance, and otherwise all
+  of it when the repository lacks the version of the last sync."
   []
   (if (read-only?)
     []
@@ -151,8 +151,8 @@
 
 (api.macros/defendpoint :post "/import" :- ::remote-sync.schema/import-response
   "Pull the synced content of the branch the request syncs into the worktree the request works in or the main app,
-  keeping its local changes when `merge`, discarding them when `force` or on a read-only instance, and refusing when it
-  has some otherwise."
+  discarding its local changes on a read-only instance; elsewhere keeping them when `merge`, discarding them when
+  `force`, and refusing when it has some otherwise."
   [_route
    _query
    {:keys [force merge]}
@@ -177,13 +177,13 @@
       {:status :success :task_id (:id task)})))
 
 (api.macros/defendpoint :get "/is-dirty" :- ::remote-sync.schema/is-dirty-response
-  "Whether the synced content of this instance changed since the last sync."
+  "Whether the synced content of this instance changed since the last sync; always false on a read-only instance."
   []
   (api/check-superuser)
   {:is_dirty (and (remote-sync.settings/git-sync-enabled) (dirty?))})
 
 (api.macros/defendpoint :get "/dirty" :- ::remote-sync.schema/dirty-response
-  "The synced content of this instance that changed since the last sync."
+  "The synced content of this instance that changed since the last sync; none on a read-only instance."
   []
   (api/check-superuser)
   {:dirty (if (remote-sync.settings/git-sync-enabled)
@@ -280,9 +280,9 @@
            (apply dissoc body (keys deprecated-keys)))))
 
 (api.macros/defendpoint :post "/test-connection" :- ::remote-sync.schema/test-connection-response
-  "Check that the repository at `git-sync-url` can be reached with `git-sync-token`, each the saved one when the body
-  leaves it out. `remote-sync-url` and `remote-sync-token` are accepted for them, and lose to them when both are
-  given."
+  "Check that the repository at `git-sync-url` can be reached, with `git-sync-token` in the `git` mode, each the saved
+  one when the body leaves it out. `remote-sync-url` and `remote-sync-token` are accepted for them, and lose to them
+  when both are given."
   [_route-params
    _query-params
    body :- [:map {:closed true}
