@@ -13,11 +13,8 @@
    [metabase.collections.core :as collections]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.settings.core :as setting :refer [defsetting]]
-   [metabase.util :as u]
    [metabase.util.i18n :refer [deferred-tru tru]]
-   [toucan2.core :as t2])
-  (:import
-   (java.net URI URISyntaxException)))
+   [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
@@ -45,6 +42,14 @@
   :getter (fn []
             (if (= :folder (setting/get-value-of-type :keyword :git-sync-mode)) :folder :git))
   :audit :never)
+
+(defn repository
+  "The repository that [[git-sync-mode]] names, of the saved remote sync settings. It reaches nothing when it is
+  created. The caller must close it."
+  ^java.io.Closeable []
+  (case (git-sync-mode)
+    :git    (git/repository)
+    :folder (folder/repository)))
 
 (defsetting git-sync-branch
   (deferred-tru "The branch of the repository to sync with, such as `main`. The `folder` mode ignores it.")
@@ -89,8 +94,9 @@
   :encryption :no
   :default :read-only
   :getter (fn []
-            (if (and (= :git (git-sync-mode))
-                     (= :read-write (setting/get-value-of-type :keyword :git-sync-type)))
+            (if (and (= :read-write (setting/get-value-of-type :keyword :git-sync-type))
+                     (with-open [repo (repository)]
+                       (protocol/writable? repo)))
               :read-write
               :read-only))
   :setter (fn [new-value]
@@ -179,19 +185,6 @@
     (remote-sync.db/worktree-branch worktree-id)
     (setting/get :git-sync-branch)))
 
-(defn- repository-of
-  "The repository at `url`, as the mode says: a git repository authenticated with `token`, or a folder. The caller must
-  close it."
-  ^java.io.Closeable [url token]
-  (case (git-sync-mode)
-    :git         (git/repository url token)
-    :folder      (folder/repository url)))
-
-(defn repository
-  "The repository of the remote sync settings, which the caller must close."
-  ^java.io.Closeable []
-  (repository-of (setting/get :git-sync-url) (setting/get :git-sync-token)))
-
 (defn- token
   "The token `settings` give, the saved one when they give none or give it obfuscated."
   [settings]
@@ -201,30 +194,17 @@
       saved
       (:git-sync-token settings))))
 
-(defn- check-url
-  "Throws unless `url` is an HTTP or HTTPS URL, a `file://` URL or a local path."
-  [url]
-  (when-not (or (u/url? url)
-                (contains? #{nil "file"} (try (.getScheme (URI. url))
-                                              (catch URISyntaxException _ ::invalid))))
-    (throw (ex-info (tru "Use an HTTP or HTTPS repository URL, such as https://github.com/your-org/your-repo.git.")
-                    {}))))
-
 (defn check-repository
-  "Throws unless the repository at the `:git-sync-url` of `settings`, the saved one by default, can be reached and, in
-  the `git` mode, has their `:git-sync-branch` when they give one. In the `git` mode it is reached with their token; in
-  the `folder` mode the URL is the file URL of a folder."
+  "Throws unless the repository can be reached with `settings`, settings not saved yet, and has their
+  `:git-sync-branch` when they give one; the URL and the token are the saved ones where `settings` leave them out."
   [settings]
   (let [url (or (:git-sync-url settings) (setting/get :git-sync-url))]
     (when (str/blank? url)
       (throw (ex-info (tru "Git integration isn''t set up.") {})))
-    (when (= :git (git-sync-mode))
-      (check-url url))
-    (let [branches (with-open [repo (repository-of url (token settings))]
-                     (protocol/branches repo))
-          branch   (:git-sync-branch settings)]
-      (when (and (= :git (git-sync-mode)) (not (str/blank? branch)) (not (some #{branch} branches)))
-        (throw (ex-info (tru "The repository has no branch {0}." branch) {:branch branch}))))))
+    (with-open [repo (repository)]
+      (protocol/check-connection repo {:git-sync-url    url
+                                       :git-sync-token  (token settings)
+                                       :git-sync-branch (:git-sync-branch settings)}))))
 
 (defn default-branch
   "The default branch of the repository that `settings` leave remote sync set up with when they leave it no branch."
@@ -234,10 +214,8 @@
                  (:git-sync-branch settings)
                  (setting/get :git-sync-branch))]
     (when (and (not (str/blank? url)) (str/blank? branch))
-      (when (= :git (git-sync-mode))
-        (check-url url))
-      (with-open [repo (repository-of url (token settings))]
-        (protocol/default-branch repo)))))
+      (with-open [repo (repository)]
+        (protocol/default-branch repo {:git-sync-url url :git-sync-token (token settings)})))))
 
 (def ^:private setting-keys
   [:git-sync-url :git-sync-token :git-sync-type :git-sync-branch :git-sync-auto-import

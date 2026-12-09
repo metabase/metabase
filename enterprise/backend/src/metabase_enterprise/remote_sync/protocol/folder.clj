@@ -1,15 +1,16 @@
 (ns metabase-enterprise.remote-sync.protocol.folder
-  "A repository that is a folder on the disk of the server, read as it is at each call: the files under the top-level
-  folders of an export, except hidden ones and symbolic links. It has no branches: the version of any branch is the
-  version of the files of the folder, and nothing is written to it. Like the index of git, it keeps the blob id of a
-  file for up to an hour by the file's path, size and modification time, unless the file was modified less than
-  [[racy-ms]] ago."
+  "A repository that is the folder on the disk of the server at the file URL in `git-sync-url`, read as it is at each
+  call: the files under the top-level folders of an export, except hidden ones and symbolic links. It has no branches:
+  the version of any branch is the version of the files of the folder, and nothing is written to it. Like the index of
+  git, it keeps the blob id of a file for up to an hour by the file's path, size and modification time, unless the file
+  was modified less than [[racy-ms]] ago."
   (:require
    [clojure.core.memoize :as memoize]
    [clojure.string :as str]
    [metabase-enterprise.remote-sync.protocol :as protocol]
    [metabase.global-system.system :as system]
    [metabase.serialization.core :as serialization]
+   [metabase.settings.core :as setting]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]])
   (:import
@@ -123,17 +124,31 @@
   []
   (ex-info (tru "Git integration can read a folder but can''t write to it.") {}))
 
-(defrecord FolderRepository [^Path root]
+(defn- saved-settings
+  "The saved settings of the folder: its `:git-sync-url`."
+  []
+  {:git-sync-url (setting/get :git-sync-url)})
+
+(defn- folder-root
+  "The real path of the folder at the saved `git-sync-url`, or at the `:git-sync-url` of `settings`, settings not saved
+  yet. Throws when there is no folder there."
+  (^Path []
+   (folder-root (saved-settings)))
+  (^Path [settings]
+   (let [url (:git-sync-url settings)]
+     (or (folder-path url) (throw (url-error url))))))
+
+(defrecord FolderRepository []
   java.io.Closeable
   (close [_]
     nil)
 
   protocol/Repository
   (has-version? [_ version]
-    (= version (version-of (current-ids root))))
+    (= version (version-of (current-ids (folder-root)))))
 
   (file-ids [_ version]
-    (let [ids (current-ids root)]
+    (let [ids (current-ids (folder-root))]
       (if (= version (version-of ids))
         ids
         (throw (changed-error)))))
@@ -141,7 +156,8 @@
   (read-blobs [_ ids]
     (if (empty? ids)
       {}
-      (let [paths (into {} (map (fn [[path id]] [id path])) (current-ids root))]
+      (let [root  (folder-root)
+            paths (into {} (map (fn [[path id]] [id path])) (current-ids root))]
         (into {}
               (comp (distinct)
                     (map (fn [id]
@@ -157,21 +173,40 @@
     nil)
 
   (branches [_]
+    (folder-root)
     [])
 
-  (default-branch [_]
+  (default-branch [this]
+    (protocol/default-branch this (saved-settings)))
+
+  (default-branch [_ settings]
+    (folder-root settings)
     nil)
 
   (version [_ _branch]
-    (version-of (current-ids root)))
+    (version-of (current-ids (folder-root))))
 
   (commit! [_ _branch _parent _changes _message]
     (throw (read-only-error)))
 
   (create-branch! [_ _branch _version]
-    (throw (read-only-error))))
+    (throw (read-only-error)))
+
+  (check-connection [this]
+    (protocol/check-connection this (saved-settings)))
+
+  (check-connection [_ settings]
+    (folder-root settings)
+    nil)
+
+  (writable? [_]
+    false)
+
+  (keeps-history? [_]
+    false))
 
 (defn repository
-  "The repository of the folder at the `file:///` URL `url`. Throws when there is no folder at `url`."
-  ^java.io.Closeable [url]
-  (->FolderRepository (or (folder-path url) (throw (url-error url)))))
+  "The repository of the folder at the file URL in the saved `git-sync-url`. It finds the folder at each call that reads
+  it, not when it is created, and that call throws when there is no folder. The caller must close it."
+  ^java.io.Closeable []
+  (->FolderRepository))

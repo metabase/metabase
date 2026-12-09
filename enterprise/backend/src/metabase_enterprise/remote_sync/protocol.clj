@@ -14,12 +14,20 @@
     "Fetches the branches of the remote, dropping those it no longer has.")
   (branches [repo]
     "The sorted names of the branches of the remote.")
-  (default-branch [repo]
-    "The name of the default branch of the remote.")
+  (default-branch [repo] [repo settings]
+    "The name of the default branch of the remote of the saved settings, or of `settings`, settings not saved yet.")
   (version [repo branch]
     "The version at the tip of `branch` as last fetched, or nil when there is no such branch.")
   (commit! [repo branch parent changes message]
     "Commits `changes`, a map from path to content, nil to delete the file, on top of `parent`, the version at the tip
     of `branch`, and pushes it, returning the new version; throws when the remote branch moved on.")
   (create-branch! [repo branch version]
-    "Creates `branch` at `version` and pushes it."))
+    "Creates `branch` at `version` and pushes it.")
+  (check-connection [repo] [repo settings]
+    "Throws unless the remote of the saved settings, or of `settings`, settings not saved yet, can be reached and, when
+    their `:git-sync-branch` isn't blank, has that branch to sync.")
+  (writable? [repo]
+    "Whether [[commit!]] and [[create-branch!]] can write to the repository.")
+  (keeps-history? [repo]
+    "Whether the repository keeps the trees of earlier versions, which the changes since the last sync are found
+    against; without them, a pull overwrites the changes of the app DB, and none are reported."))

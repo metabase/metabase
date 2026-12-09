@@ -1,5 +1,6 @@
 (ns metabase-enterprise.remote-sync.protocol.git
-  "The repository of a git remote, cloned bare into a temporary directory, with JGit."
+  "The repository of a git remote, cloned bare into a temporary directory, with JGit, at the `git-sync-url` and with the
+  `git-sync-token` of the remote sync settings."
   (:require
    [buddy.core.codecs :as codecs]
    [buddy.core.hash :as buddy-hash]
@@ -13,7 +14,7 @@
    [metabase.util.log :as log])
   (:import
    (java.io File)
-   (java.net URI)
+   (java.net URI URISyntaxException)
    (org.eclipse.jgit.api Git TransportCommand)
    (org.eclipse.jgit.dircache DirCache DirCacheEditor DirCacheEditor$DeletePath DirCacheEditor$PathEdit DirCacheEntry)
    (org.eclipse.jgit.lib CommitBuilder Constants FileMode ObjectId PersonIdent Ref RefUpdate RefUpdate$Result Repository)
@@ -41,6 +42,22 @@
 
 (SystemReader/setInstance (isolated-system-reader))
 
+(defn- saved-settings
+  "The saved settings of the remote: its `:git-sync-url`, `:git-sync-token` and `:git-sync-branch`."
+  []
+  {:git-sync-url    (setting/get :git-sync-url)
+   :git-sync-token  (setting/get :git-sync-token)
+   :git-sync-branch (setting/get :git-sync-branch)})
+
+(defn- check-url
+  "Throws unless `url` is an HTTP or HTTPS URL, a `file://` URL or a local path."
+  [url]
+  (when-not (or (u/url? url)
+                (contains? #{nil "file"} (try (.getScheme (URI. url))
+                                              (catch URISyntaxException _ ::invalid))))
+    (throw (ex-info (tru "Use an HTTP or HTTPS repository URL, such as https://github.com/your-org/your-repo.git.")
+                    {}))))
+
 (defn- credentials
   "The credentials of `token` for the host of `url`, or nil without a token."
   [^String url ^String token]
@@ -67,12 +84,12 @@
       (tru "Couldn''t connect to the repository. Check the repository URL and access token."))))
 
 (defn- call-remote
-  "Calls `command`, which talks to the remote at `url`, authenticated with `token`, within the git timeout."
-  [^TransportCommand command url token]
+  "Calls `command`, which talks to the remote of `settings`, within the git timeout."
+  [^TransportCommand command settings]
   (try
     (.call (doto command
              (.setTimeout (int (setting/get :git-sync-timeout-seconds)))
-             (.setCredentialsProvider (credentials url token))))
+             (.setCredentialsProvider (credentials (:git-sync-url settings) (:git-sync-token settings)))))
     (catch Exception e
       (log/warnf "Git %s failed: %s" (.getSimpleName (class command)) (ex-message e))
       (throw (ex-info (remote-error-message e) {} e)))))
@@ -108,11 +125,12 @@
     (throw (ex-info message {:branch branch}))))
 
 (defn- clone!
-  "Clones the remote at `url` bare into `dir`."
-  ^Git [^File dir url token]
-  (log/info "Cloning repository" {:url url})
-  (io/make-parents dir)
-  (call-remote (-> (Git/cloneRepository) (.setDirectory dir) (.setURI url) (.setBare true)) url token))
+  "Clones the remote of `settings` bare into `dir`."
+  ^Git [^File dir settings]
+  (let [url (:git-sync-url settings)]
+    (log/info "Cloning repository" {:url url})
+    (io/make-parents dir)
+    (call-remote (-> (Git/cloneRepository) (.setDirectory dir) (.setURI url) (.setBare true)) settings)))
 
 (defn- open-clone
   "The repository cloned into `dir`, or nil when `dir` isn't a clone with an `origin` remote, as when a clone stopped
@@ -128,17 +146,18 @@
       nil)))
 
 (defn- open
-  "The repository of the remote at `url`, cloned into a directory of its own, cloned again when that directory isn't
-  a clone with an `origin` remote."
-  ^Git [url token]
-  (let [dir (io/file (System/getProperty "java.io.tmpdir") "metabase-git-2"
-                     (codecs/bytes->hex (buddy-hash/sha1 (str url ":" token))))]
+  "The repository of the remote of `settings`, cloned into a directory of its own, cloned again when that directory
+  isn't a clone with an `origin` remote."
+  ^Git [settings]
+  (let [url (:git-sync-url settings)
+        dir (io/file (System/getProperty "java.io.tmpdir") "metabase-git-2"
+                     (codecs/bytes->hex (buddy-hash/sha1 (str url ":" (:git-sync-token settings)))))]
     (or (when (.exists dir)
           (or (open-clone dir)
               (do (log/warn "Cloning the repository again, since its clone is damaged" {:url url})
                   (run! io/delete-file (reverse (file-seq dir)))
                   nil)))
-        (clone! dir url token))))
+        (clone! dir settings))))
 
 (defn- object-id
   "The id of the commit `version`, or nil when the repository lacks it."
@@ -158,10 +177,10 @@
       (throw (ex-info (tru "The branch {0} changed while syncing. Try again." branch) {:branch branch :result (str result)})))))
 
 (defn- push!
-  "Pushes `branch` to the remote, throwing when the remote refuses it."
-  [^Git git branch url token]
+  "Pushes `branch` to the remote of `settings`, throwing when the remote refuses it."
+  [^Git git branch settings]
   (let [spec    (str (branch-ref branch) ":" (branch-ref branch))
-        results (call-remote (.setRefSpecs (.push git) ^"[Lorg.eclipse.jgit.transport.RefSpec;" (into-array RefSpec [(RefSpec. spec)])) url token)
+        results (call-remote (.setRefSpecs (.push git) ^"[Lorg.eclipse.jgit.transport.RefSpec;" (into-array RefSpec [(RefSpec. spec)])) settings)
         refused (for [^PushResult result results
                       ^RemoteRefUpdate update (.getRemoteUpdates result)
                       :when (not (#{RemoteRefUpdate$Status/OK RemoteRefUpdate$Status/UP_TO_DATE} (.getStatus update)))]
@@ -186,17 +205,27 @@
                 existing)))
           (.getRefsByPrefix (.getRefDatabase repo) ^String (branch-ref "")))))
 
-(defrecord GitRepository [^Git git url token]
+(defn- remote-branches
+  "The sorted names of the branches of the remote of `settings`, which `git` is a clone of."
+  [^Git git settings]
+  (->> (call-remote (.lsRemote git) settings)
+       (map #(.getName ^Ref %))
+       (filter #(str/starts-with? % "refs/heads/"))
+       (map #(subs % (count "refs/heads/")))
+       sort))
+
+(defrecord GitRepository [git]
   java.io.Closeable
   (close [_]
-    (.close git))
+    (when (realized? git)
+      (some-> ^Git (u/ignore-exceptions @git) .close)))
 
   protocol/Repository
   (has-version? [_ version]
-    (some? (object-id (.getRepository git) version)))
+    (some? (object-id (.getRepository ^Git @git) version)))
 
   (file-ids [_ version]
-    (let [repo (.getRepository git)]
+    (let [repo (.getRepository ^Git @git)]
       (with-open [walk      (RevWalk. repo)
                   tree-walk (TreeWalk. repo)]
         (.addTree tree-walk (.getTree (.parseCommit walk (object-id repo version))))
@@ -207,34 +236,35 @@
             ids)))))
 
   (read-blobs [_ ids]
-    (with-open [reader (.newObjectReader (.getRepository git))]
+    (with-open [reader (.newObjectReader (.getRepository ^Git @git))]
       (into {}
             (map (fn [^String id]
                    [id (String. (.getBytes (.open reader (ObjectId/fromString id))) "UTF-8")]))
             (distinct ids))))
 
   (fetch! [_]
-    (call-remote (-> (.fetch git) (.setRemoveDeletedRefs true) (.setRefSpecs ^"[Lorg.eclipse.jgit.transport.RefSpec;" (into-array RefSpec [(RefSpec. "+refs/heads/*:refs/heads/*")])))
-                 url token)
+    (call-remote (-> (.fetch ^Git @git) (.setRemoveDeletedRefs true) (.setRefSpecs ^"[Lorg.eclipse.jgit.transport.RefSpec;" (into-array RefSpec [(RefSpec. "+refs/heads/*:refs/heads/*")])))
+                 (saved-settings))
     nil)
 
   (branches [_]
-    (->> (call-remote (.lsRemote git) url token)
-         (map #(.getName ^Ref %))
-         (filter #(str/starts-with? % "refs/heads/"))
-         (map #(subs % (count "refs/heads/")))
-         sort))
+    (remote-branches @git (saved-settings)))
 
-  (default-branch [_]
-    (let [head (first (filter #(= "HEAD" (.getName ^Ref %)) (call-remote (.lsRemote git) url token)))]
+  (default-branch [this]
+    (protocol/default-branch this (saved-settings)))
+
+  (default-branch [_ settings]
+    (check-url (:git-sync-url settings))
+    (let [head (with-open [clone (open settings)]
+                 (first (filter #(= "HEAD" (.getName ^Ref %)) (call-remote (.lsRemote clone) settings))))]
       (or (some-> ^Ref head .getTarget .getName (str/replace-first "refs/heads/" ""))
           (throw (ex-info (tru "The repository has no default branch. Set the branch to sync.") {})))))
 
   (version [_ branch]
-    (some-> (object-id (.getRepository git) (branch-ref branch)) .name))
+    (some-> (object-id (.getRepository ^Git @git) (branch-ref branch)) .name))
 
   (commit! [_ branch parent changes message]
-    (let [repo (.getRepository git)]
+    (let [repo (.getRepository ^Git @git)]
       (with-open [inserter (.newObjectInserter repo)
                   reader   (.newObjectReader repo)
                   walk     (RevWalk. repo)]
@@ -263,12 +293,12 @@
                                               parent-id (doto (.setParentId parent-id))))]
             (.flush inserter)
             (update-ref! repo branch (or parent-id (ObjectId/zeroId)) commit-id)
-            (push! git branch url token)
+            (push! @git branch (saved-settings))
             (.name commit-id))))))
 
   (create-branch! [_ branch version]
     (check-branch-name branch)
-    (let [repo (.getRepository git)]
+    (let [repo (.getRepository ^Git @git)]
       (when (.exactRef repo (branch-ref branch))
         (throw (ex-info (tru "The branch {0} already exists. Choose another name." branch) {:branch branch})))
       (when-let [existing (conflicting-branch repo branch)]
@@ -276,10 +306,27 @@
                              branch existing)
                         {:branch branch})))
       (update-ref! repo branch (ObjectId/zeroId) (object-id repo version)))
-    (push! git branch url token)
-    nil))
+    (push! @git branch (saved-settings))
+    nil)
+
+  (check-connection [this]
+    (protocol/check-connection this (saved-settings)))
+
+  (check-connection [_ {url :git-sync-url branch :git-sync-branch :as settings}]
+    (check-url url)
+    (let [branches (with-open [clone (open settings)]
+                     (remote-branches clone settings))]
+      (when (and (not (str/blank? branch)) (not (some #{branch} branches)))
+        (throw (ex-info (tru "The repository has no branch {0}." branch) {:branch branch})))))
+
+  (writable? [_]
+    true)
+
+  (keeps-history? [_]
+    true))
 
 (defn repository
-  "The repository of the remote at `url`, authenticated with `token`, which the caller must close."
-  ^java.io.Closeable [url token]
-  (->GitRepository (open url token) url token))
+  "The repository of the remote at the saved `git-sync-url`, reached with the saved `git-sync-token`. It reaches the
+  remote at the first call that needs it, not when it is created. The caller must close it."
+  ^java.io.Closeable []
+  (->GitRepository (delay (open (saved-settings)))))
