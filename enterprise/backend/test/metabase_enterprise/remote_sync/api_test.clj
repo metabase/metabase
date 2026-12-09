@@ -23,7 +23,7 @@
 
 (use-fixtures :each (fn [thunk]
                       (mt/with-premium-features #{:remote-sync}
-                        (remote-sync.tu/do-with-tasks-on-this-thread thunk))))
+                        (remote-sync.tu/with-tasks-on-this-thread (thunk)))))
 
 (defn- push!
   "Pushes the synced content to `main` through the API, returning the ended task."
