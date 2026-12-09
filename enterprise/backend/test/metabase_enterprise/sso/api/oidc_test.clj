@@ -3,6 +3,7 @@
    [clojure.test :refer :all]
    [metabase-enterprise.sso.settings :as sso-settings]
    [metabase.sso.oidc.check :as oidc.check]
+   [metabase.sso.oidc.test-util :as oidc.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]))
 
@@ -84,6 +85,28 @@
                                        {:client-id     "new-client-id"
                                         :client-secret "new-client-secret"})))
           (is (= [test-provider] (sso-settings/oidc-providers))))))))
+
+(deftest create-provider-with-idp-that-refuses-client-credentials-grant-81559-test
+  (testing "An admin can save a provider whose IdP refuses the client_credentials grant that the connection check uses (#81559)"
+    (mt/with-additional-premium-features #{:sso-oidc}
+      (oidc.tu/do-with-stub-idp
+       (oidc.tu/token-error-response 400 "invalid_grant")
+       (fn [issuer]
+         (mt/with-temporary-setting-values [oidc-providers []]
+           (is (= "test-okta"
+                  (:key (mt/user-http-request :crowberto :post 200 "ee/sso/oidc" (assoc test-provider :issuer-uri issuer)))))
+           (is (= [issuer] (map :issuer-uri (sso-settings/oidc-providers))))))))))
+
+(deftest create-provider-rejected-client-81559-test
+  (testing "Saving still fails with a 400 when the IdP rejects the client credentials (#81559)"
+    (mt/with-additional-premium-features #{:sso-oidc}
+      (oidc.tu/do-with-stub-idp
+       (oidc.tu/token-error-response 401 "invalid_client")
+       (fn [issuer]
+         (mt/with-temporary-setting-values [oidc-providers []]
+           (is (= "Invalid client ID or client secret"
+                  (mt/user-http-request :crowberto :post 400 "ee/sso/oidc" (assoc test-provider :issuer-uri issuer))))
+           (is (= [] (sso-settings/oidc-providers)))))))))
 
 (deftest read-providers-test
   (testing "Reading OIDC providers"

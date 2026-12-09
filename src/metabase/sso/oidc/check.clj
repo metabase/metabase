@@ -62,12 +62,18 @@
     (conj (vec scopes) (str client-id "/.default"))
     scopes))
 
+(def ^:private probe-refused-error-codes
+  "RFC 6749 token error codes with which an IdP refuses the client_credentials request itself. They do not say
+  whether the client ID and secret are right; `invalid_client` does."
+  #{"unsupported_grant_type" "unauthorized_client" "invalid_grant" "invalid_request"})
+
 (defn check-credentials
   "Validate client credentials by POSTing a client_credentials grant to the token endpoint.
 
    Interprets the response:
    - HTTP 200 → credentials confirmed valid
-   - `unsupported_grant_type` / `unauthorized_client` → inconclusive (IdP may not have checked the secret)
+   - `unsupported_grant_type` / `unauthorized_client` / `invalid_grant` / `invalid_request` → inconclusive (the IdP
+     refused the client_credentials request itself, and may not have checked the secret)
    - `invalid_client` → invalid credentials
    - Other errors → reported as-is
 
@@ -89,7 +95,7 @@
         (= 200 status)
         {:step :credentials :success true :verified true}
 
-        (contains? #{"unsupported_grant_type" "unauthorized_client"} error-code)
+        (contains? probe-refused-error-codes error-code)
         {:step :credentials :success true :verified false}
 
         (= "invalid_client" error-code)

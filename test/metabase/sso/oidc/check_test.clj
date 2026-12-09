@@ -3,6 +3,7 @@
    [clojure.test :refer :all]
    [metabase.sso.oidc.check :as check]
    [metabase.sso.oidc.http :as oidc.http]
+   [metabase.sso.oidc.test-util :as oidc.tu]
    [metabase.test :as mt]))
 
 (def ^:private token-endpoint "https://login.microsoftonline.com/tenant-id/oauth2/v2.0/token")
@@ -94,3 +95,59 @@
       (let [result (check/check-credentials token-endpoint "client-id" "wrong-secret" ["openid"])]
         (is (false? (:success result)))
         (is (= "Invalid client ID or client secret" (:error result)))))))
+
+(defn- check-against-stub
+  "Run the full configuration check against a local IdP stub whose token endpoint answers with `token-response`,
+  and return the `:ok` flag and the credentials step without the stub's URLs."
+  [token-response]
+  (oidc.tu/do-with-stub-idp
+   token-response
+   (fn [issuer]
+     (-> (check/check-oidc-configuration issuer "client-id" "client-secret" ["openid" "email" "profile"])
+         (select-keys [:ok :credentials])))))
+
+(deftest check-accepts-idp-that-refuses-client-credentials-grant-81559-test
+  (testing "An IdP that refuses the client_credentials probe without rejecting the client passes the check, unverified (#81559)"
+    (doseq [error-code ["unsupported_grant_type" "unauthorized_client" "invalid_grant" "invalid_request"]]
+      (testing error-code
+        (is (= {:ok          true
+                :credentials {:step :credentials :success true :verified false}}
+               (check-against-stub (oidc.tu/token-error-response 400 error-code))))))))
+
+(deftest check-still-reports-unusable-configuration-81559-test
+  (testing "The check still fails when the IdP rejects the client or answers with something other than an OAuth refusal (#81559)"
+    (testing "HTTP 200 verifies the credentials"
+      (is (= {:ok true :credentials {:step :credentials :success true :verified true}}
+             (check-against-stub {:status  200
+                                  :headers {"Content-Type" "application/json"}
+                                  :body    "{\"access_token\":\"tok\"}"}))))
+    (doseq [status [400 401]]
+      (testing (str "invalid_client with HTTP " status)
+        (is (= {:ok          false
+                :credentials {:step :credentials :success false :verified true :error "Invalid client ID or client secret"}}
+               (check-against-stub (oidc.tu/token-error-response status "invalid_client"))))))
+    (testing "invalid_scope"
+      (is (= {:ok          false
+              :credentials {:step     :credentials
+                            :success  false
+                            :verified true
+                            :error    "Unexpected response from token endpoint (HTTP 400): stub refused: invalid_scope"}}
+             (check-against-stub (oidc.tu/token-error-response 400 "invalid_scope")))))
+    (testing "an error code outside RFC 6749"
+      (is (= {:ok          false
+              :credentials {:step     :credentials
+                            :success  false
+                            :verified true
+                            :error    "Unexpected response from token endpoint (HTTP 400): stub refused: access_denied"}}
+             (check-against-stub (oidc.tu/token-error-response 400 "access_denied")))))
+    (testing "a server error"
+      (is (false? (:ok (check-against-stub (oidc.tu/token-error-response 500 "server_error"))))))
+    (testing "a body that is not JSON"
+      (is (false? (:ok (check-against-stub {:status  400
+                                            :headers {"Content-Type" "text/html"}
+                                            :body    "<html>Bad Request</html>"}))))))
+  (testing "The check fails when the issuer serves no discovery document"
+    (oidc.tu/do-with-stub-idp
+     {:status 200}
+     (fn [issuer]
+       (is (false? (:ok (check/check-oidc-configuration (str issuer "/missing") "client-id" "client-secret" ["openid"]))))))))
