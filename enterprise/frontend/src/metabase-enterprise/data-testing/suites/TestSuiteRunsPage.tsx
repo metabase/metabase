@@ -52,7 +52,7 @@ export function TestSuiteRunsPage() {
         <Group justify="end">
           <RunSuiteButton suite={suite} triggeredFrom="suite_runs" />
         </Group>
-        {data == null || isLoadingRuns || runsError != null ? (
+        {data === undefined || isLoadingRuns || runsError != null ? (
           <LoadingAndErrorWrapper loading={isLoadingRuns} error={runsError} />
         ) : (
           <>

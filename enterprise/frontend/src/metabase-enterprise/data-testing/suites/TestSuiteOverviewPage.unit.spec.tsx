@@ -55,7 +55,7 @@ function setup({ suite, lastRun, measureTests, measures }: SetupOpts) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
   setupSuiteTestCatalog({ measureTests, measures });
   setupGetTestSuiteEndpoint(suite);
-  if (lastRun != null) {
+  if (lastRun !== undefined) {
     setupGetTestSuiteRunEndpoint(lastRun);
   }
   renderWithProviders(
