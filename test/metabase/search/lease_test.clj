@@ -13,10 +13,11 @@
    [metabase.test :as mt]
    [metabase.test.util :as tu]
    [metabase.test.util.dynamic-redefs :as dynamic-redefs]
+   [metabase.util :as u]
    [metabase.util.i18n :as i18n]
    [toucan2.core :as t2])
   (:import
-   (java.sql Connection)
+   (java.sql Connection SQLException)
    (java.util.concurrent CountDownLatch TimeUnit)
    (java.util.concurrent.locks ReentrantReadWriteLock)))
 
@@ -87,45 +88,50 @@
     (with-open [result (.executeQuery statement)]
       (.next result))))
 
-(defn- set-postgres-session-idle-timeout! [^Connection conn timeout-ms]
+(defn- set-postgres-session-timeouts! [^Connection conn {:keys [idle-ms lock-ms]}]
   (with-open [statement (.createStatement conn)]
-    (.execute statement (str "SET idle_in_transaction_session_timeout = " (long timeout-ms)))))
+    (when idle-ms
+      (.execute statement (str "SET idle_in_transaction_session_timeout = " (long idle-ms))))
+    (when lock-ms
+      (.execute statement (str "SET lock_timeout = " (long lock-ms))))))
 
-(deftest postgres-fence-idle-timeout-is-transaction-local-test
+(deftest postgres-fence-timeouts-are-transaction-local-test
   (when (= :postgres (mdb/db-type))
     (let [coordinate (coordinate)
           claim      (lease/try-acquire! coordinate)
           context    {:claim claim, :lost? (atom false)}
-          read-limit search.db/postgres-idle-transaction-timeout-ms]
+          configured {:idle-ms 120000, :lock-ms 180000}
+          capped     {:idle-ms 60000, :lock-ms 60000}
+          timeouts   search.db/postgres-fence-timeouts-ms]
       (try
         (with-open [pool (mdb/single-connection-pool-data-source :postgres (mdb/data-source))]
-          (let [[pid default-limit]
+          (let [[pid defaults]
                 (with-open [conn (.getConnection pool)]
-                  (let [pid           (postgres-backend-pid conn)
-                        default-limit (read-limit conn)]
-                    (set-postgres-session-idle-timeout! conn 120000)
-                    (testing "An unleased transaction leaves the session limit alone"
-                      (is (= 120000 (lease/do-in-fenced-transaction! conn read-limit))))
+                  (let [pid      (postgres-backend-pid conn)
+                        defaults (timeouts conn)]
+                    (set-postgres-session-timeouts! conn configured)
+                    (testing "An unleased transaction leaves the session limits alone"
+                      (is (= configured (lease/do-in-fenced-transaction! conn timeouts))))
                     (binding [lease/*lease-context* context]
-                      (testing "The fence caps the timeout and commit restores the session value"
-                        (is (= 60000 (lease/do-in-fenced-transaction! conn read-limit)))
-                        (is (= 120000 (read-limit conn))))
-                      (testing "Rollback also restores the session value"
+                      (testing "The fence caps both timeouts and commit restores the session values"
+                        (is (= capped (lease/do-in-fenced-transaction! conn timeouts)))
+                        (is (= configured (timeouts conn))))
+                      (testing "Rollback also restores the session values"
                         (is (thrown-with-msg? Exception #"roll back fenced mutation"
                                               (lease/do-in-fenced-transaction!
                                                conn
                                                (fn [conn]
-                                                 (is (= 60000 (read-limit conn)))
+                                                 (is (= capped (timeouts conn)))
                                                  (throw (ex-info "roll back fenced mutation" {}))))))
-                        (is (= 120000 (read-limit conn))))
-                      (testing "The fence preserves a shorter configured timeout"
-                        (set-postgres-session-idle-timeout! conn 5000)
-                        (is (= 5000 (lease/do-in-fenced-transaction! conn read-limit)))))
-                    [pid default-limit]))]
+                        (is (= configured (timeouts conn))))
+                      (testing "A shorter configured lock timeout survives an idle timeout change"
+                        (set-postgres-session-timeouts! conn {:lock-ms 5000})
+                        (is (= {:idle-ms 60000, :lock-ms 5000} (lease/do-in-fenced-transaction! conn timeouts)))))
+                    [pid defaults]))]
             (testing "The pool resets the session before the next checkout"
               (with-open [conn (.getConnection pool)]
                 (is (= pid (postgres-backend-pid conn)))
-                (is (= default-limit (read-limit conn)))))))
+                (is (= defaults (timeouts conn)))))))
         (finally
           (delete-coordinate! coordinate))))))
 
@@ -136,17 +142,17 @@
           context    {:claim claim, :lost? (atom false)}]
       (try
         (with-open [pool (mdb/single-connection-pool-data-source :postgres (mdb/data-source))]
-          (let [[pid default-limit]
+          (let [[pid defaults]
                 (with-open [conn (.getConnection pool)]
-                  [(postgres-backend-pid conn) (search.db/postgres-idle-transaction-timeout-ms conn)])]
+                  [(postgres-backend-pid conn) (search.db/postgres-fence-timeouts-ms conn)])]
             (with-open [conn (.getConnection pool)]
-              (set-postgres-session-idle-timeout! conn 0)
+              (set-postgres-session-timeouts! conn {:idle-ms 0})
               (binding [lease/*lease-context* context]
                 (is (thrown? Exception
                              (lease/do-in-fenced-transaction!
                               conn
                               (fn [conn]
-                                (is (= 5000 (search.db/postgres-idle-transaction-timeout-ms conn)))
+                                (is (= 5000 (:idle-ms (search.db/postgres-fence-timeouts-ms conn))))
                                 (t2/with-connection [observer (mdb/app-db)]
                                   (is (true? (tu/poll-until 15000
                                                             (not (postgres-backend-exists? observer pid))))))
@@ -154,8 +160,46 @@
                                 (postgres-backend-pid conn)))))))
             (with-open [conn (.getConnection pool)]
               (is (not= pid (postgres-backend-pid conn)))
-              (is (= default-limit (search.db/postgres-idle-transaction-timeout-ms conn))))))
+              (is (= defaults (search.db/postgres-fence-timeouts-ms conn))))))
         (finally
+          (delete-coordinate! coordinate))))))
+
+(deftest postgres-fence-lock-timeout-rolls-back-mutation-test
+  (when (= :postgres (mdb/db-type))
+    (let [{:keys [version lang_code] :as coordinate} (coordinate)
+          table      (keyword (str "search_lease_wait_" (random-uuid)))
+          claim      (lease/try-acquire! coordinate {:lease-duration (t/seconds 20)})
+          context    {:claim claim, :lost? (atom false)}]
+      (try
+        (t2/query {:create-table [table], :with-columns [[:id :integer]]})
+        (t2/with-transaction [reader (mdb/app-db)]
+          (is (zero? (t2/count :conn reader table)) "hold a reader lock until the fenced mutation returns")
+          (t2/with-connection [writer (mdb/app-db)]
+            ;; Bound the test even if the fence fails to install its shorter timeout.
+            (set-postgres-session-timeouts! writer {:idle-ms 0, :lock-ms 8000})
+            (let [error (try
+                          (binding [lease/*lease-context* context]
+                            (lease/do-in-fenced-transaction!
+                             writer
+                             (fn [conn]
+                               (is (= {:idle-ms 20000, :lock-ms 5000} (search.db/postgres-fence-timeouts-ms conn)))
+                               (t2/insert! :conn conn :model/SearchIndexMetadata
+                                           {:engine     :appdb
+                                            :version    version
+                                            :lang_code  lang_code
+                                            :status     :pending
+                                            :index_name (name table)})
+                               (search.db/drop-search-index-table! conn table))))
+                          (catch Exception e e))]
+              (is (some #(and (instance? SQLException %) (= "55P03" (.getSQLState ^SQLException %)))
+                        (when (instance? Throwable error) (u/full-exception-chain error))))
+              (is (false? @(:lost? context)))
+              (is (not (t2/exists? :conn writer :model/SearchIndexMetadata :engine :appdb :version version)))
+              (is (= {:idle-ms 0, :lock-ms 8000} (search.db/postgres-fence-timeouts-ms writer)))
+              (is (lease/renew! writer claim) "the owner can still renew after the failed mutation"))))
+        (finally
+          (t2/delete! :model/SearchIndexMetadata :engine :appdb :version version)
+          (search.db/drop-search-index-table-if-exists! table)
           (delete-coordinate! coordinate))))))
 
 (deftest expired-lease-can-be-reclaimed-test
@@ -421,7 +465,7 @@
                        #(do
                           ;; This test holds the fence past expiry to exercise the contender's lock-wait budget.
                           (when (= :postgres (mdb/db-type))
-                            (search.db/set-local-postgres-idle-transaction-timeout! % 0))
+                            (search.db/set-local-postgres-fence-timeouts! % {:idle-ms 0}))
                           (deliver fence-held true)
                           @allow-write
                           (t2/insert! :conn % :model/SearchIndexMetadata

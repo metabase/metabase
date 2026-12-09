@@ -590,21 +590,27 @@
   (t2/query-one conn {:select [[[:clock-timestamp] :now]
                                [[:current-timestamp-plus-ms duration-millis] :expires_at]]}))
 
-(defn postgres-idle-transaction-timeout-ms
-  "Read the PostgreSQL idle transaction timeout on `conn`. Zero means unlimited."
+(defn postgres-fence-timeouts-ms
+  "Read the PostgreSQL idle transaction and lock timeouts on `conn`. Zero means unlimited."
   [^Connection conn]
   (with-open [statement (.createStatement conn)
-              result    (.executeQuery statement "SELECT setting::bigint FROM pg_catalog.pg_settings
-                                                  WHERE name = 'idle_in_transaction_session_timeout'")]
+              result    (.executeQuery statement "SELECT max(setting::bigint) FILTER (WHERE name = 'idle_in_transaction_session_timeout'),
+                                                         max(setting::bigint) FILTER (WHERE name = 'lock_timeout')
+                                                  FROM pg_catalog.pg_settings
+                                                  WHERE name IN ('idle_in_transaction_session_timeout', 'lock_timeout')")]
     (.next result)
-    (.getLong result 1)))
+    {:idle-ms (.getLong result 1), :lock-ms (.getLong result 2)}))
 
-(defn set-local-postgres-idle-transaction-timeout!
-  "Set the PostgreSQL idle transaction timeout in the current transaction on `conn`."
-  [^Connection conn timeout-ms]
+(defn set-local-postgres-fence-timeouts!
+  "Set the supplied PostgreSQL idle transaction and lock timeouts in the current transaction on `conn`."
+  [^Connection conn {:keys [idle-ms lock-ms]}]
   ;; Use literal SET LOCAL so transaction pooling proxies can recognize its scope.
-  (with-open [statement (.createStatement conn)]
-    (.execute statement (str "SET LOCAL idle_in_transaction_session_timeout = " (long timeout-ms)))))
+  (when (or idle-ms lock-ms)
+    (with-open [statement (.createStatement conn)]
+      (when idle-ms
+        (.execute statement (str "SET LOCAL idle_in_transaction_session_timeout = " (long idle-ms))))
+      (when lock-ms
+        (.execute statement (str "SET LOCAL lock_timeout = " (long lock-ms)))))))
 
 (def ^:private LeaseCoordinate
   [:map {:closed true}
