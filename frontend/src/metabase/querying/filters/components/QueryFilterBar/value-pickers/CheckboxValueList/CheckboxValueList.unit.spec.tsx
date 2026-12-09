@@ -4,7 +4,7 @@ import { createRef } from "react";
 import { act, renderWithProviders, screen, within } from "__support__/ui";
 
 import { CheckboxValueList } from "./CheckboxValueList";
-import type { CheckboxValueOption } from "./utils";
+import type { CheckboxValueOption } from "./types";
 
 const OPTIONS: CheckboxValueOption[] = [
   { value: "1", label: "Amazon" },

@@ -1,7 +1,4 @@
-export type CheckboxValueOption = {
-  value: string;
-  label: string;
-};
+import type { CheckboxValueOption } from "./types";
 
 export type CheckboxValueItem = CheckboxValueOption & {
   isChecked: boolean;

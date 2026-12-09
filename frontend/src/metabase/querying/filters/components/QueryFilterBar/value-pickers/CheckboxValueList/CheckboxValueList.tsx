@@ -19,7 +19,8 @@ import {
   useCombobox,
 } from "metabase/ui";
 
-import { type CheckboxValueOption, getListState, toggleValue } from "./utils";
+import type { CheckboxValueOption } from "./types";
+import { getListState, toggleValue } from "./utils";
 
 type CheckboxValueListProps = {
   options: readonly CheckboxValueOption[];
