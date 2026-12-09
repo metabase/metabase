@@ -48,6 +48,7 @@ jobs:
       mysql: ${{ steps.versions.outputs.mysql }}
       postgres: ${{ steps.versions.outputs.postgres }}
       shards: ${{ steps.versions.outputs.shards }}
+      mysql-shards: ${{ steps.versions.outputs.mysql-shards }}
       mariadb-extra: ${{ steps.versions.outputs.mariadb-extra }}
     steps:
       - name: Select versions and shards to test
@@ -149,6 +150,26 @@ jobs:
             ];
             core.setOutput('shards', JSON.stringify(shards));
 
+            // MySQL migration tests run ~2x slower than MariaDB/Postgres (25-43m vs 14-18m), so split Part 1 into two
+            // complementary shards on MySQL only. Part 1a catches every migration test by default and runs snapshot drift.
+            const mysqlShards = shards.flatMap((shard) =>
+              shard['snapshot-drift'] !== undefined
+                ? [
+                    {
+                      ...shard,
+                      name: 'EE App DB Tests (Part 1a)',
+                      'test-args': `:only '"test"' :only-tags '[:mb/app-db-migrations-test]' :exclude-tags '[${commonExcludes} :mb/app-db-schema-migrations-test]'`,
+                    },
+                    {
+                      name: 'EE App DB Tests (Part 1b)',
+                      'build-static-viz': true,
+                      'test-args': `:only '"test"' :only-tags '[:mb/app-db-migrations-test :mb/app-db-schema-migrations-test]' :exclude-tags '[${commonExcludes}]'`,
+                    },
+                  ]
+                : [shard],
+            );
+            core.setOutput('mysql-shards', JSON.stringify(mysqlShards));
+
             // MariaDB 10.6 is the only server that loads the mariadb_legacy_timestamp snapshot, so a PR that runs the
             // drift comparison also runs the migrations shard there.
             const migrationsShard = shards.find((shard) => shard['snapshot-drift'] !== undefined);
@@ -231,7 +252,7 @@ jobs:
       fail-fast: false
       matrix:
         version: ${{ fromJSON(needs.app-db-matrix.outputs.mysql) }}
-        job: ${{ fromJSON(needs.app-db-matrix.outputs.shards) }}
+        job: ${{ fromJSON(needs.app-db-matrix.outputs.mysql-shards) }}
 
     services:
       mysql:
