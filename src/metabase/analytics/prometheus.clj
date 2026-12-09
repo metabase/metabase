@@ -112,7 +112,7 @@
         (let [gauge (GaugeMetricFamily.
                      ^String gauge-label
                      ^String desc
-                     (List/of "database"))]
+                     ^List metrics/c3p0-gauge-labels)]
           (doseq [m measurements]
             (.addMetric gauge (List/of (:label m)) (:value m)))
           (.add arr gauge))

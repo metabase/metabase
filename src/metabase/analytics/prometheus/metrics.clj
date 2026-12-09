@@ -815,9 +815,13 @@
                      {:description "How many tasks are in a given state in the entire quartz cluster"
                       :labels [:state]})])
 
+(def c3p0-gauge-labels
+  "The labels of every c3p0 gauge family: the pool name, so each family has one series per pool."
+  ["database"])
+
 (def c3p0-gauges
   "The gauge family for each c3p0 pool stat, by stat key.
-  Each family has one series per pool, labelled `database`."
+  Each one has the labels in [[c3p0-gauge-labels]]."
   {:maxPoolSize        {:label       "c3p0_max_pool_size"
                         :description "C3P0 Max pool size"}
    :minPoolSize        {:label       "c3p0_min_pool_size"
