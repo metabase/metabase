@@ -1,7 +1,6 @@
 import { t } from "ttag";
 
 import { skipToken, useGetTransformQuery } from "metabase/api";
-import { useTransformPermissions } from "metabase/transforms/hooks/use-transform-permissions";
 import * as Urls from "metabase/urls";
 import {
   useGetTransformTestQuery,
@@ -34,16 +33,14 @@ function useTransformReadOnly({
 }): DataTestReadOnlyResult {
   const {
     data: transform,
-    isLoading: isLoadingTransform,
-    error: transformError,
+    isLoading,
+    error,
   } = useGetTransformQuery(transformId);
-  const { readOnly, isLoadingDatabases, databasesError } =
-    useTransformPermissions({ transform });
 
   return {
-    readOnly: readOnly ?? false,
-    isLoading: isLoadingTransform || isLoadingDatabases,
-    error: transformError ?? databasesError,
+    readOnly: !transform?.can_write,
+    isLoading,
+    error,
   };
 }
 

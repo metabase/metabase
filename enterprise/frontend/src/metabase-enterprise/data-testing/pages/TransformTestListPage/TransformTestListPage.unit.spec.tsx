@@ -67,18 +67,13 @@ function setup({
   canWrite = true,
 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
-  setupDatabasesEndpoints([
-    createMockDatabase({
-      id: 1,
-      transforms_permissions: canWrite ? "write" : "none",
-    }),
-  ]);
+  setupDatabasesEndpoints([createMockDatabase({ id: 1 })]);
   setupCollectionByIdEndpoint({
     collections: [createMockCollection({ id: "root" })],
   });
   setupUserMetabotPermissionsEndpoint();
   setupUsersEndpoints([]);
-  setupGetTransformEndpoint(transform);
+  setupGetTransformEndpoint({ ...transform, can_write: canWrite });
   setupListTransformTestsEndpoint(tests);
 
   const storeInitialState = createMockState({

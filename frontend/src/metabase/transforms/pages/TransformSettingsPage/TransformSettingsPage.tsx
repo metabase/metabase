@@ -1,7 +1,8 @@
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
+import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
+import { useSelector } from "metabase/redux";
 import { useParams } from "metabase/router";
-import { useTransformPermissions } from "metabase/transforms/hooks/use-transform-permissions";
 import { Center } from "metabase/ui";
 import * as Urls from "metabase/urls";
 
@@ -17,20 +18,8 @@ type TransformSettingsPageParams = {
 export const TransformSettingsPage = () => {
   const params = useParams<TransformSettingsPageParams>();
   const transformId = Urls.extractEntityId(params.transformId);
-  const {
-    transform,
-    isLoading: isLoadingTransform,
-    error: transformError,
-  } = useTransformWithPolling(transformId);
-  const {
-    readOnly,
-    permissionsReadOnly,
-    remoteSyncReadOnly,
-    isLoadingDatabases,
-    databasesError,
-  } = useTransformPermissions({ transform });
-  const isLoading = isLoadingTransform || isLoadingDatabases;
-  const error = transformError || databasesError;
+  const { transform, isLoading, error } = useTransformWithPolling(transformId);
+  const remoteSyncReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
 
   if (isLoading || error || transform == null) {
     return (
@@ -42,11 +31,9 @@ export const TransformSettingsPage = () => {
 
   return (
     <PageContainer data-testid="transforms-target-content">
-      <TransformHeader transform={transform} readOnly={readOnly} />
+      <TransformHeader transform={transform} readOnly={!transform.can_write} />
       <TransformSettingsSection
         transform={transform}
-        readOnly={readOnly}
-        permissionsReadOnly={permissionsReadOnly}
         remoteSyncReadOnly={remoteSyncReadOnly}
       />
     </PageContainer>
