@@ -2,6 +2,7 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [mb.hawk.assert-exprs.approximately-equal :as =?]
    [metabase.ai-tracing.core :as ait]
    [metabase.api-scope.core :as api-scope]
    [metabase.api.macros :as api.macros]
@@ -693,6 +694,52 @@
        (testing "Classic Copilot keeps its JSON-text query"
          (is (= "string" (get-in (listed-input-schema auth "mcs" "execute_query" header)
                                  [:properties :query :type]))))))))
+
+(deftest query-json-text-tools-get-both-halves-test
+  (testing "Every tool declared for the JSON-text query mode is listed with JSON-text arguments, and its calls drop the
+            \"null\" placeholders, so a new entry cannot get only one half"
+    (v2.tu/do-with-bearer-token!
+     v2.tu/all-scopes
+     (fn [auth]
+       (let [init     (fn [headers]
+                        (-> (mcp-request auth (jsonrpc-request "initialize" {:clientInfo {:name "opencode"}}) headers)
+                            (get-in [:headers "Mcp-Session-Id"])))
+             schemas  (fn [session-id]
+                        (->> (mcp-request auth (jsonrpc-request "tools/list") {"mcp-session-id" session-id})
+                             :body :result :tools
+                             (into {} (map (juxt :name :inputSchema)))))
+             session  (init {"x-metabase-mcp-input-schema" "query-json-text"})
+             text     (schemas session)
+             default  (schemas (init nil))
+             declared @#'v2.api/query-json-text-tools]
+         (is (seq declared))
+         (doseq [[tool-name placeholder-keys] declared
+                 :let [object-args (:json-string-object-args (get @@#'registry/tools* tool-name))
+                       received    (atom nil)]]
+           (testing tool-name
+             (mt/with-dynamic-fn-redefs [registry/call-tool (fn [_scopes _session-id _tool-name arguments _opts]
+                                                              (reset! received arguments)
+                                                              {:result {}})]
+               (mcp-request auth
+                            (jsonrpc-request "tools/call" {:name      tool-name
+                                                           :arguments (-> (zipmap placeholder-keys (repeat "null"))
+                                                                          (assoc :kept "null"))})
+                            {"mcp-session-id" session}))
+             (is (=? {:object-args      seq
+                      :text-types       (zipmap object-args (repeat "string"))
+                      :default-types    (zipmap object-args (repeat #(not= "string" %)))
+                      :placeholder-keys seq
+                      :undeclared       []
+                      :received         (=?/exactly {:kept "null"})}
+                     {:object-args      object-args
+                      :text-types       (into {} (map (juxt identity #(get-in text [tool-name :properties % :type])))
+                                              object-args)
+                      :default-types    (into {} (map (juxt identity #(get-in default [tool-name :properties % :type])))
+                                              object-args)
+                      :placeholder-keys placeholder-keys
+                      :undeclared       (vec (remove #(contains? (get-in text [tool-name :properties]) %)
+                                                     placeholder-keys))
+                      :received         @received})))))))))
 
 (deftest tools-list-schemas-have-no-root-combinators-test
   (testing "The Anthropic API refuses a tool whose input schema has `oneOf`, `allOf` or `anyOf` at its root, and

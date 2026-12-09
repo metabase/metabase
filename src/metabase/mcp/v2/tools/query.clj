@@ -54,18 +54,9 @@
 
 ;;; ------------------------------------------------ Query inputs --------------------------------------------------
 
-(def ^:private query-input-keys [:query :query_handle :cursor])
-
-(def ^:private null-query-input "null")
-
-(defn without-null-query-inputs
-  "Remove the literal \"null\" string some JSON-text clients send for unused query inputs."
-  [arguments]
-  (reduce (fn [args k]
-            (cond-> args
-              (= null-query-input (get args k)) (dissoc k)))
-          arguments
-          query-input-keys))
+(def query-input-keys
+  "The `execute_query` arguments that each hold a query input, of which a call supplies exactly one."
+  [:query :query_handle :cursor])
 
 (defn- query-input
   "Return the one query input the caller supplied. Every client relies on this check, because no
