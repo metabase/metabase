@@ -467,51 +467,18 @@ function TestPickerModal({
         />
         <ScrollArea.Autosize mah={420}>
           <Stack gap="lg">
-            {TEST_TYPES.map((testType) => {
-              const testsOfType = visibleTests.filter(
-                (catalogTest) => catalogTest.testType === testType,
-              );
-              if (testsOfType.length === 0) {
-                return null;
-              }
-              return (
-                <Stack key={testType} gap="xs">
-                  <Group gap="xs">
-                    <FixedSizeIcon
-                      name={getTestTypeIcon(testType)}
-                      c="text-secondary"
-                    />
-                    <Text fw="bold" c="text-secondary" fz="sm">
-                      {getTestTypePluralLabel(testType)}
-                    </Text>
-                  </Group>
-                  {testsOfType.map((catalogTest) => {
-                    const key = getSuiteTestKey(
-                      catalogTest.testType,
-                      catalogTest.test.entity_id,
-                    );
-                    const isMember = memberKeys.has(key);
-                    return (
-                      <Checkbox
-                        key={key}
-                        disabled={isMember}
-                        checked={isMember || selectedKeys.has(key)}
-                        onChange={() => toggle(key)}
-                        label={
-                          <Group gap="sm" wrap="nowrap">
-                            <Text>{catalogTest.test.name}</Text>
-                            <SuiteTestSubject catalogTest={catalogTest} />
-                          </Group>
-                        }
-                        description={
-                          isMember ? t`Already in this suite` : undefined
-                        }
-                      />
-                    );
-                  })}
-                </Stack>
-              );
-            })}
+            {TEST_TYPES.map((testType) => (
+              <TestTypeOptions
+                key={testType}
+                testType={testType}
+                tests={visibleTests.filter(
+                  (catalogTest) => catalogTest.testType === testType,
+                )}
+                memberKeys={memberKeys}
+                selectedKeys={selectedKeys}
+                onToggle={toggle}
+              />
+            ))}
             {visibleTests.length === 0 && (
               <Text
                 c="text-secondary"
@@ -539,5 +506,55 @@ function TestPickerModal({
         </Group>
       </Stack>
     </Modal>
+  );
+}
+
+function TestTypeOptions({
+  testType,
+  tests,
+  memberKeys,
+  selectedKeys,
+  onToggle,
+}: {
+  testType: string;
+  tests: SuiteCatalogTest[];
+  memberKeys: Set<string>;
+  selectedKeys: Set<string>;
+  onToggle: (key: string) => void;
+}) {
+  if (tests.length === 0) {
+    return null;
+  }
+  return (
+    <Stack gap="xs">
+      <Group gap="xs">
+        <FixedSizeIcon name={getTestTypeIcon(testType)} c="text-secondary" />
+        <Text fw="bold" c="text-secondary" fz="sm">
+          {getTestTypePluralLabel(testType)}
+        </Text>
+      </Group>
+      {tests.map((catalogTest) => {
+        const key = getSuiteTestKey(
+          catalogTest.testType,
+          catalogTest.test.entity_id,
+        );
+        const isMember = memberKeys.has(key);
+        return (
+          <Checkbox
+            key={key}
+            disabled={isMember}
+            checked={isMember || selectedKeys.has(key)}
+            onChange={() => onToggle(key)}
+            label={
+              <Group gap="sm" wrap="nowrap">
+                <Text>{catalogTest.test.name}</Text>
+                <SuiteTestSubject catalogTest={catalogTest} />
+              </Group>
+            }
+            description={isMember ? t`Already in this suite` : undefined}
+          />
+        );
+      })}
+    </Stack>
   );
 }
