@@ -46,7 +46,6 @@
   do-after-commit
   do-after-rollback
   do-with-independent-connection-transaction
-  gated-data-source
   in-transaction?
   mariadb?
   quartz-data-source
