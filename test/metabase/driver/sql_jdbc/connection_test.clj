@@ -451,6 +451,52 @@
                (#'sql-jdbc.conn/jdbc-spec-hash (driver.u/ensure-lib-database db)))
             "Same db produced different hashes due to secrets")))))
 
+(deftest ssh-encryption-pool-hash-test
+  (let [database (driver.u/ensure-lib-database (mt/db))
+        tunnel   (assoc-in database [:details :tunnel-enabled] true)
+        strict   (assoc-in tunnel [:details :tunnel-require-mlkem-aes256] true)
+        off      (assoc-in tunnel [:details :tunnel-require-mlkem-aes256] false)]
+    (is (= (#'sql-jdbc.conn/jdbc-spec (:engine tunnel) (:details tunnel))
+           (#'sql-jdbc.conn/jdbc-spec (:engine strict) (:details strict)))
+        "The SSH setting stays out of the vendor's JDBC properties")
+    (is (= (#'sql-jdbc.conn/jdbc-spec-hash tunnel) (#'sql-jdbc.conn/jdbc-spec-hash off))
+        "Existing connections use the default policy")
+    (is (not= (#'sql-jdbc.conn/jdbc-spec-hash tunnel) (#'sql-jdbc.conn/jdbc-spec-hash strict))
+        "A strict connection must get a new tunnel")))
+
+(deftest ssh-encryption-on-secondary-connections-test
+  (mt/when-ee-evailable
+   (mt/with-premium-features #{:writable-connection :workspaces}
+     (let [database (-> (driver.u/ensure-lib-database (mt/db))
+                        (assoc-in [:details :tunnel-enabled] true))
+           setting  :tunnel-require-mlkem-aes256]
+       (doseq [[with-connection overlay] [[driver.conn/do-with-write-connection     :write-data-details]
+                                          [driver.conn/do-with-transform-connection :write-data-details]
+                                          [driver.conn/do-with-admin-connection     :admin-details]]]
+         (with-connection
+           (fn []
+             (let [unchecked (assoc-in database [overlay setting] false)
+                   primary   (assoc-in unchecked [:details setting] true)
+                   secondary (assoc-in unchecked [overlay setting] true)]
+               (is (not= (#'sql-jdbc.conn/jdbc-spec-hash unchecked) (#'sql-jdbc.conn/jdbc-spec-hash primary))
+                   "Checking the primary setting invalidates a pool opened with the secondary setting unchecked")
+               (doseq [db [primary secondary]]
+                 (is (true? (setting (driver.conn/effective-details db))))
+                 (driver.conn/with-swapped-connection-details (:id db) {setting false}
+                   (is (true? (setting (driver.conn/effective-details db)))
+                       "Workspace credentials cannot turn off a required SSH setting")))))))))))
+
+(deftest ^:synchronized failed-pool-setup-closes-new-ssh-tunnel-test
+  (let [database (driver.u/ensure-lib-database (mt/db))
+        session  (Object.)
+        closed   (atom nil)]
+    (with-redefs [driver/incorporate-ssh-tunnel-details (fn [_ details] (assoc details :tunnel-session session))]
+      (mt/with-dynamic-fn-redefs [driver.u/fetch-and-incorporate-auth-provider-details
+                                  (fn [& _] (throw (ex-info "Authentication provider unavailable" {})))
+                                  ssh/close-tunnel! (fn [details] (reset! closed (:tunnel-session details)))]
+        (is (thrown-with-msg? Exception #"Authentication provider unavailable" (#'sql-jdbc.conn/create-pool! database)))
+        (is (identical? session @closed))))))
+
 ;;; TODO -- this set is hardcoded in dozens of places in the codebase, we should unify them all into one single
 ;;; definition somewhere.
 (def ^:private app-db-types

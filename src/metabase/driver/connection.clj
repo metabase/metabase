@@ -214,6 +214,23 @@
     overlay                        connection-type
     :else                          :default))
 
+(defn- inherit-ssh-requirement [details parent]
+  (cond-> details
+    (:tunnel-require-mlkem-aes256 parent) (assoc :tunnel-require-mlkem-aes256 true)))
+
+(defn merge-connection-details
+  "Apply an overlay to the primary connection. Either connection can require ML-KEM and AES-256-GCM for SSH."
+  [primary overlay]
+  (inherit-ssh-requirement (merge primary overlay) primary))
+
+(defn configured-connection-details
+  "Connection details for testing the selected connection. Returns nil for an unconfigured write or admin connection."
+  [database connection-type]
+  (let [database (driver.u/ensure-lib-database database)
+        overlay  (overlay-details-for-type database connection-type)]
+    (when (or (#{:default :transform} connection-type) overlay)
+      (merge-connection-details (:details database) overlay))))
+
 (mu/defn effective-details
   "Returns the connection details map appropriate for the current context.
 
@@ -234,7 +251,7 @@
   [database :- ::lib.schema.metadata/database]
   (let [database (connection-database database)
         overlay  (perf/not-empty (overlay-details-for-type database *connection-type*))
-        base     (merge (:details database) overlay)
+        base     (merge-connection-details (:details database) overlay)
         eff-type (resolve-effective-type *connection-type* overlay)]
     ;; Track when an overlay is genuinely used (not fallback, not workspace-swapped).
     ;; Default resolutions are not tracked here — see :metabase-db-connection/write-op for
@@ -246,6 +263,7 @@
                            {:connection-type (name *connection-type*)})
            (catch Exception _ nil)))
     (-> (driver.w/maybe-swap-details (:id database) base)
+        (inherit-ssh-requirement base)
         (assoc ::connection-pool-type eff-type)
         (assoc ::database-id (u/id database)))))
 
