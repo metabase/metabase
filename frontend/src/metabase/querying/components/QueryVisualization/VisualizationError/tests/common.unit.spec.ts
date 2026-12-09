@@ -110,6 +110,40 @@ describe("VisualizationError (OSS)", () => {
         screen.queryByText("An error occurred in your query"),
       ).not.toBeInTheDocument();
     });
+
+    it("shows the message from a 500 that carries one even when the query ran longer than the slow threshold", () => {
+      const message = "Cannot cast 'abc' to INT";
+      setup({
+        database,
+        card,
+        error: createServerError({ status: "failed", error: message }),
+        duration: 20_000,
+      });
+
+      expect(
+        screen.getByText("An error occurred in your query"),
+      ).toBeInTheDocument();
+      expect(screen.getByText(message)).toBeInTheDocument();
+      expect(
+        screen.queryByText("Your question took too long"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("shows the timeout card when a slow 500 carries no usable message", () => {
+      setup({
+        database,
+        card,
+        error: createServerError("<html>Internal Server Error</html>"),
+        duration: 20_000,
+      });
+
+      expect(
+        screen.getByText("Your question took too long"),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText("An error occurred in your query"),
+      ).not.toBeInTheDocument();
+    });
   });
 
   describe("NoSQL databases", () => {
