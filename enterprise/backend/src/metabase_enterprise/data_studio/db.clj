@@ -158,7 +158,8 @@
 
 (mu/defn published-table-clause :- [:fn vector?]
   "A clause holding when the Table aliased `table-alias` has published settings that match `settings-clause`.
-  With `use-grant-sets?`, use membership in the set of matching Table IDs."
+  With `use-grant-sets?`, use membership in the set of matching Table IDs.
+  [[metabase.permissions.db/visible-tables-filter-clause]] makes the same set-or-EXISTS choice: change both together."
   [table-alias     :- :keyword
    settings-clause :- [:fn vector?]
    use-grant-sets? :- :boolean]

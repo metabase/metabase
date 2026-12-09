@@ -62,7 +62,9 @@
     :perms/create-queries :query-builder}
    {:active-only?                      true
     :include-published-via-collection? true
-    ;; PostgreSQL can reuse the sets across keyword matches instead of probing grants for each table.
+    ;; The set form has a much lower planner cost estimate, so PostgreSQL doesn't JIT-compile the query; with JIT off
+    ;; the two forms take about the same time. It is used only where it was measured, keyword searches; searches
+    ;; without text keep the EXISTS form until they are measured too.
     :use-grant-sets?                   (and (isa? search.hierarchy/hierarchy search-engine :search.engine/appdb)
                                             (some? search-string)
                                             (= :postgres (mdb/db-type)))}))

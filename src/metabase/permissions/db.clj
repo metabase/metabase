@@ -472,7 +472,8 @@
   "A HoneySQL where-clause holding when `column-or-exp` is a Table on which the user of `user-info` has, for each type
   of `permission-mapping`, the required value or a more permissive one.
   With `:use-grant-sets?`, each Table checks membership in the user's table and database grant sets.
-  See `::permissions.schema/table-filter-options` for `options`."
+  `metabase-enterprise.data-studio.db/published-table-clause` makes the same set-or-EXISTS choice: change both
+  together. See `::permissions.schema/table-filter-options` for `options`."
   [column-or-exp      :- ColumnOrExp
    user-info          :- ::permissions.schema/data-user-info
    permission-mapping :- ::permissions.schema/permission-mapping
