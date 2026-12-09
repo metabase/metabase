@@ -89,9 +89,11 @@ jobs:
               };
             }
 
+            // TEMPORARY (GRO-1240 verification, do not merge): test the
+            // sample repo's Next 16 branch on this non-master PR.
             return {
-              branch_name: '',
-              matrix: [],
+              branch_name: 'upgrade-next-16',
+              matrix: testSuites,
             };
 
   # In order to check compatibility between Sample Apps and Embedding SDK, the job for each sample app:
