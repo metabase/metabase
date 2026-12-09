@@ -11,6 +11,8 @@ import type {
   SchemaName,
   SegmentId,
   TableId,
+  TestSuiteId,
+  TestSuiteRunId,
   WritebackActionId,
 } from "metabase-types/api";
 
@@ -457,4 +459,23 @@ export function dataStudioArchivedActions() {
 
 export function dataStudioSettings() {
   return `${dataStudio()}/settings`;
+}
+
+export function dataStudioTestSuites() {
+  return `${ROOT_URL}/test-suites`;
+}
+
+export function dataStudioTestSuite(suiteId: TestSuiteId) {
+  return `${dataStudioTestSuites()}/${suiteId}`;
+}
+
+export function dataStudioTestSuiteRuns(suiteId: TestSuiteId) {
+  return `${dataStudioTestSuite(suiteId)}/runs`;
+}
+
+export function dataStudioTestSuiteRun(
+  suiteId: TestSuiteId,
+  runId: TestSuiteRunId,
+) {
+  return `${dataStudioTestSuiteRuns(suiteId)}/${runId}`;
 }

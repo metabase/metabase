@@ -1,0 +1,94 @@
+import { t } from "ttag";
+
+import { getErrorStatus, isNetworkError } from "metabase/api/client";
+import { findErrorMessage } from "metabase/api/utils";
+import type {
+  IconName,
+  TestSuiteMemberStatus,
+  TestSuiteRunMemberStatus,
+  TestSuiteRunStoredMember,
+} from "metabase-types/api";
+import { isObject } from "metabase-types/guards/common";
+
+const TEST_TYPE_ICONS: Record<string, IconName> = {
+  transform: "transform",
+  card: "metric",
+  segment: "segment",
+  action: "bolt",
+  measure: "ruler",
+};
+
+export function getTestTypeIcon(testType: string): IconName {
+  return TEST_TYPE_ICONS[testType] ?? "test_tube";
+}
+
+export function getTestTypeLabel(testType: string): string {
+  switch (testType) {
+    case "transform":
+      return t`Transform test`;
+    case "card":
+      return t`Metric test`;
+    case "segment":
+      return t`Segment test`;
+    case "action":
+      return t`Action test`;
+    case "measure":
+      return t`Measure test`;
+    default:
+      return t`Test`;
+  }
+}
+
+export function getUnavailableTestName(status: TestSuiteMemberStatus) {
+  return status === "unreadable" ? t`A test you can't see` : t`Missing test`;
+}
+
+export function formatSuiteMemberResult(status: TestSuiteRunMemberStatus) {
+  switch (status) {
+    case "passed":
+      return t`Passed`;
+    case "failed":
+      return t`Failed`;
+    case "refused":
+      return t`Couldn't run`;
+    case "error":
+      return t`Error`;
+    case "forbidden":
+      return t`No access`;
+    case "missing":
+      return t`Missing`;
+  }
+}
+
+export function isFailedSuiteMemberResult(status: TestSuiteRunMemberStatus) {
+  return status === "failed" || status === "refused" || status === "error";
+}
+
+export function formatPassedCount(
+  members: TestSuiteRunStoredMember[] | null,
+): string | null {
+  if (members == null) {
+    return null;
+  }
+  const passedCount = members.filter(
+    (member) => member.status === "passed",
+  ).length;
+  return t`${passedCount} of ${members.length}`;
+}
+
+export function getSuiteRunErrorMessage(error: unknown) {
+  if (isNetworkError(error)) {
+    return t`The suite didn't run because the server couldn't be reached. Check that it's running, then try again.`;
+  }
+  const serverMessage =
+    isObject(error) && isObject(error.data)
+      ? findErrorMessage(error.data)
+      : undefined;
+  if (serverMessage != null) {
+    return t`The suite didn't run: ${serverMessage}`;
+  }
+  const status = getErrorStatus(error);
+  return status != null
+    ? t`The suite didn't run because the server returned an error (${status}). Try again.`
+    : t`The suite didn't run. Try again.`;
+}

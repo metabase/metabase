@@ -1,7 +1,7 @@
 import { match } from "ts-pattern";
 
 import { trackSimpleEvent } from "metabase/analytics";
-import type { DataTestId, DataTestType } from "metabase-types/api";
+import type { DataTestId, DataTestType, TestSuiteId } from "metabase-types/api";
 
 export type DataTestRunTriggeredFrom =
   | "test_list"
@@ -34,4 +34,20 @@ export function trackDataTestTriggerManualRun({
       }),
     )
     .exhaustive();
+}
+
+export type DataTestSuiteRunTriggeredFrom = "suite_overview" | "suite_runs";
+
+export function trackDataTestSuiteTriggerManualRun({
+  suiteId,
+  triggeredFrom,
+}: {
+  suiteId: TestSuiteId;
+  triggeredFrom: DataTestSuiteRunTriggeredFrom;
+}) {
+  trackSimpleEvent({
+    event: "data_test_suite_trigger_manual_run",
+    target_id: suiteId,
+    triggered_from: triggeredFrom,
+  });
 }

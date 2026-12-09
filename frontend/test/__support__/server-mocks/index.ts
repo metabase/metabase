@@ -77,6 +77,7 @@ export * from "./table-editing";
 export * from "./task";
 export * from "./tenant";
 export * from "./timeline";
+export * from "./test-suite";
 export * from "./transform";
 export * from "./transform-test";
 export * from "./user";

@@ -11,6 +11,7 @@ import {
   getPublishedTableSegmentTestRoutes,
   getTransformTestRoutes,
 } from "./routes";
+import { getTestSuiteRoutes } from "./suites/routes";
 
 export function initializePlugin() {
   if (hasPremiumFeature("transforms-testing")) {
@@ -28,5 +29,6 @@ export function initializePlugin() {
       getPublishedTableMeasureTestRoutes;
     PLUGIN_DATA_TESTING.getDataModelMeasureTestRoutes =
       getDataModelMeasureTestRoutes;
+    PLUGIN_DATA_TESTING.getTestSuiteRoutes = getTestSuiteRoutes;
   }
 }

@@ -32,7 +32,7 @@ export function getTransformRunStatus(
 }
 
 export function getRunStatusInfo(
-  run: DataTestRun | null,
+  run: Pick<DataTestRun, "status" | "end_time"> | null,
 ): Pick<TransformRun, "status" | "end_time" | "message"> | null {
   if (run == null) {
     return null;
