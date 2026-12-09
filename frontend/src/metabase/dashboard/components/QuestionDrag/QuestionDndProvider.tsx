@@ -57,6 +57,15 @@ export function QuestionDndProvider({ children }: { children: ReactNode }) {
 }
 
 function DragPreview({ item }: { item: DraggedItem }) {
+  if (item.kind === "question-part") {
+    return (
+      <Box className={S.dragPreviewItem}>
+        <PrototypeIcon name={item.icon} />
+        <span className={S.dragPreviewLabel}>{item.name}</span>
+        <Icon name="grabber" className={S.grabber} />
+      </Box>
+    );
+  }
   // a measure has only a new icon; a question has the app's, or the new one for it
   const iconName =
     item.kind === "measure"

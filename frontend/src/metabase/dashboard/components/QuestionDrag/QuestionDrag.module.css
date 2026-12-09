@@ -383,3 +383,64 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/*
+ * PROTOTYPE: a question that can be opened. Figma: "Replace the visualizer", nodes 164:15024,
+ * 164:15385, 164:15723 and 164:16139.
+ */
+.itemRow {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--mantine-spacing-sm);
+}
+
+.itemRow .item {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Hovering the button highlights the question too */
+.itemRow:hover .item {
+  background-color: var(--mb-color-background_surface-primary-hover);
+}
+
+/* The button that opens the question: shown while the pointer is on the row */
+.expandButton {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: var(--mantine-radius-xs);
+  background-color: var(--mb-color-background_surface-primary-hover);
+  opacity: 0;
+  transition: opacity 100ms ease-out;
+}
+
+.itemRow:hover .expandButton,
+.expandButton:focus-visible {
+  opacity: 1;
+}
+
+/* The arrow points down to open, up to close */
+.expandIcon {
+  rotate: 90deg;
+}
+
+.expandButton[aria-expanded="true"] .expandIcon {
+  rotate: -90deg;
+}
+
+/* The columns and aggregations of an opened question */
+.isFlat .parts {
+  padding: var(--mantine-spacing-lg) 0 var(--mantine-spacing-lg)
+    var(--mantine-spacing-xl);
+}
+
+.partsNote {
+  padding: var(--mantine-spacing-sm) var(--mantine-spacing-sm)
+    var(--mantine-spacing-sm) var(--mantine-spacing-xl);
+  font-size: var(--mantine-font-size-sm);
+  text-wrap: pretty;
+}

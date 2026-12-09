@@ -5,7 +5,12 @@ import { t } from "ttag";
 
 import { useListMeasuresQuery, useSearchQuery } from "metabase/api";
 import { useDebouncedValue } from "metabase/common/hooks/use-debounced-value";
-import { PrototypeIcon, getPrototypeIconName } from "metabase/prototype";
+import {
+  PrototypeIcon,
+  type PrototypeIconName,
+  getPrototypeIconName,
+} from "metabase/prototype";
+import { useDispatch } from "metabase/redux";
 import {
   Box,
   Card,
@@ -30,8 +35,17 @@ import type {
   TableId,
 } from "metabase-types/api";
 
+import { DIMENSION_ICONS } from "../CardQuerySidebar/CardDataEditor";
+import { addQuestionPartToDashboard } from "../CardQuerySidebar/actions";
+import type { QuestionPart } from "../CardQuerySidebar/question-parts";
+import { useQuestionParts } from "../CardQuerySidebar/use-question-parts";
+
 import S from "./QuestionDrag.module.css";
-import type { DraggedMeasure, DraggedQuestion } from "./types";
+import type {
+  DraggedMeasure,
+  DraggedQuestion,
+  DraggedQuestionPart,
+} from "./types";
 
 const SEARCH_DEBOUNCE_MS = 300;
 
@@ -41,6 +55,8 @@ type QuestionItem = {
   display: CardDisplayType;
   icon: IconName;
   isMetric: boolean;
+  /** A saved question can be opened, to add one of its columns or aggregations */
+  isExpandable: boolean;
 };
 
 type QuestionSection = {
@@ -62,6 +78,7 @@ const toItem = (result: SearchResult): QuestionItem => ({
   display: result.display ?? "table",
   icon: getItemIcon(result),
   isMetric: result.model === "metric",
+  isExpandable: result.model === "card",
 });
 
 function getItemIcon(result: SearchResult): IconName {
@@ -358,18 +375,137 @@ function QuestionListItem({
     id: `question:${item.cardId}`,
     data,
   });
+  const [isExpanded, setIsExpanded] = useState(false);
+
+  return (
+    <li>
+      <Box className={S.itemRow}>
+        <UnstyledButton
+          ref={setNodeRef}
+          className={cx(S.item, { [S.isDragging]: isDragging })}
+          aria-label={item.name}
+          {...listeners}
+          onClick={() => onClick(item.cardId)}
+        >
+          <ItemIcon name={item.icon} />
+          <MatchedLabel label={item.name} searchText={searchText} />
+          <Icon name="grabber" className={S.grabber} aria-hidden />
+        </UnstyledButton>
+        {item.isExpandable && (
+          <UnstyledButton
+            className={S.expandButton}
+            aria-label={
+              isExpanded
+                ? t`Hide the columns and aggregations of ${item.name}`
+                : t`Show the columns and aggregations of ${item.name}`
+            }
+            aria-expanded={isExpanded}
+            onClick={() => setIsExpanded(!isExpanded)}
+          >
+            <PrototypeIcon
+              className={S.expandIcon}
+              name="chevronright_small"
+              size={12}
+            />
+          </UnstyledButton>
+        )}
+      </Box>
+      {isExpanded && <QuestionPartList cardId={item.cardId} />}
+    </li>
+  );
+}
+
+/**
+ * PROTOTYPE: what an opened question is made of: the columns it groups by, then the things it
+ * measures. Each can be dragged onto the dashboard or onto a card on its own, without the rest
+ * of the question. A click adds a new card.
+ */
+function QuestionPartList({ cardId }: { cardId: CardId }) {
+  const { parts, isLoading } = useQuestionParts(cardId);
+
+  if (isLoading) {
+    return (
+      <Center className={S.partsNote}>
+        <Loader size="sm" />
+      </Center>
+    );
+  }
+  const items: QuestionPartItem[] = [
+    ...(parts?.columns ?? []).map(
+      ({ label, type }, index): QuestionPartItem => ({
+        part: { kind: "column", index },
+        name: label,
+        icon: DIMENSION_ICONS[type].menu,
+      }),
+    ),
+    ...(parts?.aggregations ?? []).map(
+      ({ label }, index): QuestionPartItem => ({
+        part: { kind: "aggregation", index },
+        name: label,
+        icon: "aggregation",
+      }),
+    ),
+  ];
+  if (items.length === 0) {
+    return (
+      <Text className={S.partsNote} c="text-secondary">
+        {t`This question has no columns or aggregations to add on their own.`}
+      </Text>
+    );
+  }
+
+  return (
+    <Box component="ul" className={cx(S.items, S.parts)}>
+      {items.map((item) => (
+        <QuestionPartListItem
+          key={`${item.part.kind}:${item.part.index}`}
+          cardId={cardId}
+          item={item}
+        />
+      ))}
+    </Box>
+  );
+}
+
+type QuestionPartItem = {
+  part: QuestionPart;
+  name: string;
+  icon: PrototypeIconName;
+};
+
+function QuestionPartListItem({
+  cardId,
+  item,
+}: {
+  cardId: CardId;
+  item: QuestionPartItem;
+}) {
+  const dispatch = useDispatch();
+  const { part, name, icon } = item;
+  const data: DraggedQuestionPart = {
+    kind: "question-part",
+    part: part.kind,
+    cardId,
+    index: part.index,
+    name,
+    icon,
+  };
+  const { listeners, setNodeRef, isDragging } = useDraggable({
+    id: `question-part:${cardId}:${part.kind}:${part.index}`,
+    data,
+  });
 
   return (
     <li>
       <UnstyledButton
         ref={setNodeRef}
         className={cx(S.item, { [S.isDragging]: isDragging })}
-        aria-label={item.name}
+        aria-label={name}
         {...listeners}
-        onClick={() => onClick(item.cardId)}
+        onClick={() => dispatch(addQuestionPartToDashboard({ cardId, part }))}
       >
-        <ItemIcon name={item.icon} />
-        <MatchedLabel label={item.name} searchText={searchText} />
+        <PrototypeIcon className={S.itemIcon} name={icon} />
+        <Ellipsified>{name}</Ellipsified>
         <Icon name="grabber" className={S.grabber} aria-hidden />
       </UnstyledButton>
     </li>

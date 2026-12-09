@@ -3,21 +3,31 @@ import { useMemo, useState } from "react";
 import { t } from "ttag";
 
 import { useListCardsQuery, useListMeasuresQuery } from "metabase/api";
-import { PrototypeIcon, type PrototypeIconName } from "metabase/prototype";
+import {
+  PrototypeIcon,
+  type PrototypeIconName,
+  getPrototypeIconName,
+} from "metabase/prototype";
 import { useDispatch } from "metabase/redux";
 import { Box, Icon, Text, Tooltip, UnstyledButton } from "metabase/ui";
+import { getIconForVisualizationType } from "metabase/viz-core";
 import type * as Lib from "metabase-lib";
-import type { DashCardId } from "metabase-types/api";
+import type {
+  CardId,
+  DashCardId,
+  VisualizationDisplay,
+} from "metabase-types/api";
 
 import { useDashboardContext } from "../../context";
 
 import S from "./CardDataEditor.module.css";
 import {
+  PickerDetails,
   type PickerItem,
   PickerPopover,
   type PickerSection,
 } from "./PickerMenu";
-import { addCardSeries } from "./actions";
+import { addCardSeries, addQuestionPartToDashboard } from "./actions";
 import { type SourceId, getQuestionVirtualTableId } from "./adhoc-card";
 import {
   type BreakoutDraft,
@@ -39,8 +49,10 @@ import {
   removeSeriesSegment,
   setBreakoutColumn,
 } from "./card-draft";
+import type { QuestionPart } from "./question-parts";
 import { isSummarizedNotebookQuery } from "./summarized-query";
 import { getItemKey } from "./summary/utils";
+import { useQuestionParts } from "./use-question-parts";
 
 const SMALL_ICON_SIZE = 12;
 // The menu of an "Add" button opens over the button, a little above it
@@ -65,7 +77,7 @@ const CATEGORY_ICONS: DimensionIcons = {
 };
 const PIN_ICONS: DimensionIcons = { small: "pin_small", menu: "pin" };
 
-const DIMENSION_ICONS: Record<DimensionType, DimensionIcons> = {
+export const DIMENSION_ICONS: Record<DimensionType, DimensionIcons> = {
   time: { small: "calendar_small", menu: "calendar" },
   country: PIN_ICONS,
   state: PIN_ICONS,
@@ -290,7 +302,12 @@ function DataPill({
 const byLabel = (a: PickerItem, b: PickerItem) =>
   a.label.localeCompare(b.label);
 
-type DataSource = { sourceId: SourceId; measureId?: number };
+type DataSource = {
+  sourceId: SourceId;
+  measureId?: number;
+  /** A saved question: it can be opened, to add one of its columns or aggregations */
+  questionId?: CardId;
+};
 
 /**
  * What "Add" under "Data" offers: the metrics, the measures, then the questions that measure
@@ -317,14 +334,32 @@ function useDataSources(draft: CardDraft) {
     const toSection = (
       key: string,
       icon: PrototypeIconName,
-      entries: { id: number; name: string; source: DataSource }[],
+      entries: {
+        id: number;
+        name: string;
+        source: DataSource;
+        display?: VisualizationDisplay;
+      }[],
     ): PickerSection => ({
       key,
       items: entries
-        .map(({ id, name, source }) => {
+        .map(({ id, name, source, display }) => {
           const itemKey = `${key}-${id}`;
           sources.set(itemKey, source);
-          return { key: itemKey, label: name, icon };
+          // a question shows the icon of its chart, as in the "Add" side panel
+          const chartIcon =
+            display == null ? null : getIconForVisualizationType(display).name;
+          const newChartIcon =
+            chartIcon == null ? null : getPrototypeIconName(chartIcon);
+          return {
+            key: itemKey,
+            label: name,
+            icon: newChartIcon ?? icon,
+            ...(chartIcon != null && newChartIcon == null
+              ? { appIcon: chartIcon }
+              : {}),
+            hasDetails: source.questionId != null,
+          };
         })
         .sort(byLabel),
     });
@@ -344,7 +379,11 @@ function useDataSources(draft: CardDraft) {
         .map((card) => ({
           id: card.id,
           name: card.name,
-          source: { sourceId: getQuestionVirtualTableId(card.id) },
+          source: {
+            sourceId: getQuestionVirtualTableId(card.id),
+            ...(type === "question" ? { questionId: card.id } : {}),
+          },
+          ...(type === "question" ? { display: card.display } : {}),
         }));
     const sections = [
       toSection("metric", "metric", ofType("metric")),
@@ -359,7 +398,7 @@ function useDataSources(draft: CardDraft) {
             source: { sourceId: measure.table_id, measureId: measure.id },
           })),
       ),
-      toSection("question", "aggregation", ofType("question")),
+      toSection("question", "table", ofType("question")),
     ];
     return {
       sections,
@@ -398,8 +437,29 @@ function AddData({
       onPick={(key) => {
         const source = sources.get(key);
         if (source != null) {
-          dispatch(addCardSeries({ dashcardId, draft, ...source }));
+          const { sourceId, measureId } = source;
+          dispatch(addCardSeries({ dashcardId, draft, sourceId, measureId }));
         }
+      }}
+      renderDetails={(item, onBack) => {
+        const questionId = sources.get(item.key)?.questionId;
+        return questionId == null ? null : (
+          <QuestionPartPicker
+            cardId={questionId}
+            title={item.label}
+            onBack={onBack}
+            onPick={(part) => {
+              setIsOpen(false);
+              dispatch(
+                addQuestionPartToDashboard({
+                  cardId: questionId,
+                  part,
+                  dashcardId,
+                }),
+              );
+            }}
+          />
+        );
       }}
     >
       <AddButton
@@ -408,6 +468,53 @@ function AddData({
         onClick={() => setIsOpen((isOpen) => !isOpen)}
       />
     </PickerPopover>
+  );
+}
+
+/**
+ * The second step of "Add" under "Data": the columns a saved question groups by, then the things
+ * it measures. One of them is added to the card without the rest of the question.
+ */
+function QuestionPartPicker({
+  cardId,
+  title,
+  onBack,
+  onPick,
+}: {
+  cardId: CardId;
+  title: string;
+  onBack: () => void;
+  onPick: (part: QuestionPart) => void;
+}) {
+  const { parts, isLoading } = useQuestionParts(cardId);
+  const toChoice = (
+    part: QuestionPart,
+    label: string,
+    icon: PrototypeIconName,
+  ) => ({ key: `${part.kind}:${part.index}`, part, label, icon });
+  const choices = [
+    ...(parts?.columns ?? []).map(({ label, type }, index) =>
+      toChoice({ kind: "column", index }, label, DIMENSION_ICONS[type].menu),
+    ),
+    ...(parts?.aggregations ?? []).map(({ label }, index) =>
+      toChoice({ kind: "aggregation", index }, label, "aggregation"),
+    ),
+  ];
+
+  return (
+    <PickerDetails
+      title={title}
+      items={choices}
+      isLoading={isLoading}
+      emptyMessage={t`This question has no columns or aggregations to add on their own.`}
+      onBack={onBack}
+      onPick={(key) => {
+        const choice = choices.find((choice) => choice.key === key);
+        if (choice != null) {
+          onPick(choice.part);
+        }
+      }}
+    />
   );
 }
 

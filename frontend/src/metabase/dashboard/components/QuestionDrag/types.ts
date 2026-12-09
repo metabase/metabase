@@ -1,3 +1,4 @@
+import type { PrototypeIconName } from "metabase/prototype";
 import {
   type CardDisplayType,
   type CardId,
@@ -69,11 +70,40 @@ export function getDraggedMeasure(data: unknown): DraggedMeasure | null {
     : null;
 }
 
+/**
+ * The data of one part of a saved question that is dragged from the "Add" side panel: the
+ * `index`-th thing the question measures, or the `index`-th of its columns.
+ */
+export type DraggedQuestionPart = {
+  kind: "question-part";
+  part: "aggregation" | "column";
+  cardId: CardId;
+  index: number;
+  name: string;
+  icon: PrototypeIconName;
+};
+
+/** Built by the list item that is dragged: an object with this kind is a whole one. */
+export const getDraggedQuestionPart = (
+  data: unknown,
+): DraggedQuestionPart | null => (isDraggedQuestionPart(data) ? data : null);
+
+const isDraggedQuestionPart = (data: unknown): data is DraggedQuestionPart =>
+  typeof data === "object" &&
+  data != null &&
+  "kind" in data &&
+  data.kind === "question-part";
+
 /** What can be dragged from the "Add" side panel */
-export type DraggedItem = DraggedQuestion | DraggedMeasure;
+export type DraggedItem =
+  | DraggedQuestion
+  | DraggedMeasure
+  | DraggedQuestionPart;
 
 export const getDraggedItem = (data: unknown): DraggedItem | null =>
-  getDraggedQuestion(data) ?? getDraggedMeasure(data);
+  getDraggedQuestion(data) ??
+  getDraggedMeasure(data) ??
+  getDraggedQuestionPart(data);
 
 /** The data of a card's drop target */
 export type DashCardDropData = { kind: "dashcard"; dashcardId: number };

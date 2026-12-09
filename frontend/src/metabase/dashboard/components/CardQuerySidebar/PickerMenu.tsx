@@ -5,11 +5,13 @@ import { PrototypeIcon, type PrototypeIconName } from "metabase/prototype";
 import {
   Box,
   Center,
+  Icon,
   Loader,
   Popover,
   ScrollArea,
   UnstyledButton,
 } from "metabase/ui";
+import type { IconName } from "metabase-types/api";
 
 import S from "./PickerMenu.module.css";
 
@@ -17,6 +19,10 @@ export type PickerItem = {
   key: string;
   label: string;
   icon: PrototypeIconName;
+  /** One of the app's icons, shown in place of `icon` when there is no new icon for the item */
+  appIcon?: IconName;
+  /** The item can be opened, to pick something inside it: see `renderDetails` */
+  hasDetails?: boolean;
 };
 
 /** A run of items; a line separates it from the next one */
@@ -27,9 +33,12 @@ type PickerMenuProps = {
   selectedKey?: string | null;
   isLoading?: boolean;
   onPick: (key: string) => void;
+  /** The second step of the menu: what is inside the item that was opened */
+  renderDetails?: (item: PickerItem, onBack: () => void) => ReactNode;
 };
 
 const ICON_SIZE = 16;
+const SMALL_ICON_SIZE = 12;
 // taller than this, the list scrolls
 const LIST_MAX_HEIGHT = "min(25.5rem, 50vh)";
 
@@ -42,8 +51,18 @@ function PickerMenu({
   selectedKey,
   isLoading = false,
   onPick,
+  renderDetails,
 }: PickerMenuProps) {
   const [searchText, setSearchText] = useState("");
+  const [openedItem, setOpenedItem] = useState<PickerItem | null>(null);
+  if (openedItem != null && renderDetails != null) {
+    return (
+      <Box data-testid="card-picker-menu">
+        {renderDetails(openedItem, () => setOpenedItem(null))}
+      </Box>
+    );
+  }
+
   const needle = searchText.trim().toLowerCase();
   const visibleSections = sections
     .map((section) => ({
@@ -65,7 +84,7 @@ function PickerMenu({
         value={searchText}
         onChange={(event) => setSearchText(event.currentTarget.value)}
       />
-      <ScrollArea.Autosize mah={LIST_MAX_HEIGHT}>
+      <ScrollArea.Autosize mah={LIST_MAX_HEIGHT} scrollbars="y">
         <Box role="listbox">
           {isLoading && (
             <Center p="lg">
@@ -78,24 +97,121 @@ function PickerMenu({
           {visibleSections.map((section) => (
             <Box key={section.key} className={S.Section}>
               {section.items.map((item) => (
-                <UnstyledButton
-                  key={item.key}
-                  className={S.Item}
-                  role="option"
-                  aria-selected={item.key === selectedKey}
-                  onClick={() => onPick(item.key)}
-                >
-                  <PrototypeIcon name={item.icon} size={ICON_SIZE} />
-                  <Box component="span" className={S.ItemLabel}>
-                    {item.label}
-                  </Box>
-                </UnstyledButton>
+                <Box key={item.key} className={S.ItemRow}>
+                  <UnstyledButton
+                    className={S.Item}
+                    role="option"
+                    aria-selected={item.key === selectedKey}
+                    onClick={() => onPick(item.key)}
+                  >
+                    <ItemIcon item={item} />
+                    <Box component="span" className={S.ItemLabel}>
+                      {item.label}
+                    </Box>
+                  </UnstyledButton>
+                  {item.hasDetails && renderDetails != null && (
+                    <UnstyledButton
+                      className={S.OpenButton}
+                      aria-label={t`Show what is in ${item.label}`}
+                      onClick={() => setOpenedItem(item)}
+                    >
+                      <PrototypeIcon
+                        name="chevronright_small"
+                        size={SMALL_ICON_SIZE}
+                      />
+                    </UnstyledButton>
+                  )}
+                </Box>
               ))}
             </Box>
           ))}
         </Box>
       </ScrollArea.Autosize>
     </Box>
+  );
+}
+
+function ItemIcon({ item }: { item: PickerItem }) {
+  return item.appIcon != null ? (
+    <Icon
+      className={S.ItemIcon}
+      name={item.appIcon}
+      size={ICON_SIZE}
+      c="text-secondary"
+      aria-hidden
+    />
+  ) : (
+    <PrototypeIcon className={S.ItemIcon} name={item.icon} size={ICON_SIZE} />
+  );
+}
+
+/**
+ * The second step of a [[PickerMenu]]: the name of the item that was opened, with a way back,
+ * then the things to pick inside it.
+ */
+export function PickerDetails({
+  title,
+  items,
+  isLoading,
+  emptyMessage,
+  onBack,
+  onPick,
+}: {
+  title: string;
+  items: PickerItem[];
+  isLoading: boolean;
+  emptyMessage: string;
+  onBack: () => void;
+  onPick: (key: string) => void;
+}) {
+  return (
+    <>
+      <UnstyledButton
+        className={S.Back}
+        autoFocus
+        aria-label={t`Back`}
+        onClick={onBack}
+      >
+        <PrototypeIcon
+          className={S.BackIcon}
+          name="chevronright_small"
+          size={SMALL_ICON_SIZE}
+        />
+        <Box component="span" className={S.ItemLabel}>
+          {title}
+        </Box>
+      </UnstyledButton>
+      <ScrollArea.Autosize mah={LIST_MAX_HEIGHT} scrollbars="y">
+        <Box role="listbox" aria-label={title}>
+          {isLoading && (
+            <Center p="lg">
+              <Loader size="sm" />
+            </Center>
+          )}
+          {!isLoading && items.length === 0 && (
+            <Box className={S.Empty}>{emptyMessage}</Box>
+          )}
+          {items.length > 0 && (
+            <Box className={S.Section}>
+              {items.map((item) => (
+                <UnstyledButton
+                  key={item.key}
+                  className={S.Item}
+                  role="option"
+                  aria-selected={false}
+                  onClick={() => onPick(item.key)}
+                >
+                  <ItemIcon item={item} />
+                  <Box component="span" className={S.ItemLabel}>
+                    {item.label}
+                  </Box>
+                </UnstyledButton>
+              ))}
+            </Box>
+          )}
+        </Box>
+      </ScrollArea.Autosize>
+    </>
   );
 }
 

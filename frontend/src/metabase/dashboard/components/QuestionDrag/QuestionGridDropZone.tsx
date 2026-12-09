@@ -15,6 +15,7 @@ import type { CardDisplayType } from "metabase-types/api";
 import {
   addDroppedCardSeries,
   addMeasureCard,
+  addQuestionPartToDashboard,
 } from "../CardQuerySidebar/actions";
 
 import { canCombineWithDashCard } from "./DashCardDropTarget";
@@ -80,9 +81,14 @@ const FALLBACK_CARD_SIZE: CardSize = { width: 4, height: 4 };
 const getCardSize = (display: CardDisplayType): CardSize =>
   getRegisteredDefaultSize(display) ?? FALLBACK_CARD_SIZE;
 
-// A measure has no chart of its own: its card starts as a number
-const getDroppedCardSize = (item: DraggedItem) =>
-  getCardSize(item.kind === "measure" ? "scalar" : item.display);
+// A measure has no chart of its own: its card starts as a number. A part of a question starts
+// a chart.
+function getDroppedCardSize(item: DraggedItem) {
+  if (item.kind === "question") {
+    return getCardSize(item.display);
+  }
+  return getCardSize(item.kind === "measure" ? "scalar" : "bar");
+}
 
 type Point = { x: number; y: number };
 
@@ -215,6 +221,16 @@ export function QuestionGridDropZone({
       if (!canCombineWithDashCard(target.dashcardId)) {
         return;
       }
+      if (item.kind === "question-part") {
+        dispatch(
+          addQuestionPartToDashboard({
+            cardId: item.cardId,
+            part: { kind: item.part, index: item.index },
+            dashcardId: target.dashcardId,
+          }),
+        );
+        return;
+      }
       // it becomes a series of the card, in the card's side panel
       dispatch(addDroppedCardSeries({ dashcardId: target.dashcardId, item }));
       return;
@@ -233,6 +249,14 @@ export function QuestionGridDropZone({
         );
       } else if (cell && item.kind === "question") {
         onAddCard(item, cell);
+      } else if (cell && item.kind === "question-part") {
+        dispatch(
+          addQuestionPartToDashboard({
+            cardId: item.cardId,
+            part: { kind: item.part, index: item.index },
+            position: { ...cell, size_x: size.width, size_y: size.height },
+          }),
+        );
       }
     }
   };

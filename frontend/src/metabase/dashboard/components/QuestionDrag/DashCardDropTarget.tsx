@@ -38,11 +38,11 @@ export function useDashCardQuestionDrop({
     disabled: !isEnabled,
   });
   const draggedItem = getDraggedItem(active?.data.current);
-  // a measure isn't a question of the card: it is always something to add
+  // only a whole question can be on the card already: anything else is always something to add
   const canTake =
     isEnabled &&
     draggedItem != null &&
-    (draggedItem.kind === "measure" ||
+    (draggedItem.kind !== "question" ||
       !usedCardIds.includes(draggedItem.cardId));
   const canCombine = isOver && canTake;
 

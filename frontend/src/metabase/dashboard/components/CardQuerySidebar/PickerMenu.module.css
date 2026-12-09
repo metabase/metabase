@@ -69,3 +69,61 @@
   font-size: var(--mantine-font-size-md);
   color: var(--mb-color-text-secondary);
 }
+
+/* An item, with the button that opens it when there is one; `gap` is the space between them */
+.ItemRow {
+  display: flex;
+  gap: var(--mantine-spacing-xxs);
+
+  /* a long name is cut, not what makes the list wider than the menu */
+  contain: inline-size;
+
+  & .Item {
+    flex: 1;
+    min-width: 0;
+  }
+}
+
+/* Opens an item, to pick something inside it */
+.OpenButton {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: var(--mantine-radius-xs);
+
+  &:hover,
+  &:focus-visible {
+    background-color: var(--mb-color-background_surface-selected);
+  }
+}
+
+/* The second step's header: back to the list, and the name of the opened item */
+.Back {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-sm);
+  width: 100%;
+  padding: var(--mantine-spacing-md) var(--mantine-spacing-lg);
+  border-bottom: 0.5px solid var(--mb-color-border-neutral-strong);
+  font-size: var(--mantine-font-size-md);
+  font-weight: 700;
+  line-height: 1.22;
+  color: var(--mb-color-text-primary);
+
+  &:hover {
+    background-color: var(--mb-color-background_surface-primary-hover);
+  }
+}
+
+/* The arrow points back */
+.BackIcon {
+  flex: none;
+  rotate: 180deg;
+}
+
+.ItemIcon {
+  flex: none;
+}

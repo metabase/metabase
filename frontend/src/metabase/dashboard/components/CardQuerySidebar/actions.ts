@@ -1,3 +1,4 @@
+import { t } from "ttag";
 import _ from "underscore";
 
 import { cardApi, selectTableQueryMetadata } from "metabase/api";
@@ -13,6 +14,7 @@ import {
 import { loadMetadataForCard } from "metabase/questions/actions";
 import type { Dispatch, GetState } from "metabase/redux/store";
 import { fetchTableMetadata } from "metabase/redux/tables";
+import { addUndo } from "metabase/redux/undo";
 import { isQuestionDashCard } from "metabase/utils/dashboard";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
@@ -65,6 +67,11 @@ import {
 } from "./card-draft";
 import { getRememberedCardDraft, rememberCardDraft } from "./card-drafts";
 import { getMetricDefaultGrouping } from "./metric-default-grouping";
+import {
+  type QuestionPart,
+  addQuestionPart,
+  readQuestionParts,
+} from "./question-parts";
 import { readQuestionSeries, restoreCardDraft } from "./restore-session";
 import { getSummaryBase } from "./summary/utils";
 
@@ -471,6 +478,75 @@ export const addCardSeries =
     );
   };
 
+/** The draft of a card on the dashboard: the one being edited, or read back from the card. */
+function getDashCardDraft(dashcardId: DashCardId, getState: GetState) {
+  const dashcard = getDashCardById(getState(), dashcardId);
+  if (dashcard == null || !isQuestionDashCard(dashcard)) {
+    return null;
+  }
+  const linkedCardIds =
+    dashcard.visualization_settings?.[LINKED_CARD_IDS_SETTING];
+  return (
+    getRememberedCardDraft(dashcardId) ??
+    restoreCardDraft(
+      [dashcard.card, ...(dashcard.series ?? [])],
+      Array.isArray(linkedCardIds) ? linkedCardIds : [],
+      selectQuestionFromCardBuilder(getState()),
+    )
+  );
+}
+
+/**
+ * Adds one part of a saved question, picked in the "Add" side panel: to the card it was dropped
+ * on, or else to a new card, at `position` when it was dropped on the grid. The saved question
+ * doesn't change, and the "Add" panel stays open so that more can be added.
+ */
+export const addQuestionPartToDashboard =
+  ({
+    cardId,
+    part,
+    dashcardId,
+    position,
+  }: {
+    cardId: CardId;
+    part: QuestionPart;
+    dashcardId?: DashCardId;
+    position?: DroppedCardPosition;
+  }) =>
+  async (dispatch: Dispatch, getState: GetState) => {
+    const source = await resolveSource(
+      getQuestionVirtualTableId(cardId),
+      dispatch,
+      getState,
+    );
+    if (source?.kind !== "question") {
+      return;
+    }
+    const question = selectQuestionFromCardBuilder(getState())(source.card);
+    const parts = readQuestionParts(question, source.card.name);
+    const draft =
+      dashcardId == null ? EMPTY_DRAFT : getDashCardDraft(dashcardId, getState);
+    if (parts == null || draft == null) {
+      return;
+    }
+    const nextDraft = addQuestionPart(draft, parts, part);
+    if (nextDraft == null) {
+      dispatch(
+        addUndo({
+          message: t`This card can’t be grouped by that column, or is already.`,
+          icon: "warning",
+        }),
+      );
+      return;
+    }
+    const targetId =
+      // run directly, to get the new card's id back
+      dashcardId ?? addPlaceholderCard(position)(dispatch, getState);
+    if (targetId != null) {
+      dispatch(applyCardDraft({ dashcardId: targetId, draft: nextDraft }));
+    }
+  };
+
 /**
  * Adds a question, a metric or a measure, dragged from the side panel onto a card, to that card
  * as a series. The "Add" panel stays open and the card isn't selected, so more can be dragged.
@@ -486,19 +562,10 @@ export const addDroppedCardSeries =
       | { kind: "measure"; measureId: number; tableId: TableId };
   }) =>
   async (dispatch: Dispatch, getState: GetState) => {
-    const dashcard = getDashCardById(getState(), dashcardId);
-    if (dashcard == null || !isQuestionDashCard(dashcard)) {
+    const draft = getDashCardDraft(dashcardId, getState);
+    if (draft == null) {
       return;
     }
-    const linkedCardIds =
-      dashcard.visualization_settings?.[LINKED_CARD_IDS_SETTING];
-    const draft =
-      getRememberedCardDraft(dashcardId) ??
-      restoreCardDraft(
-        [dashcard.card, ...(dashcard.series ?? [])],
-        Array.isArray(linkedCardIds) ? linkedCardIds : [],
-        selectQuestionFromCardBuilder(getState()),
-      );
     await dispatch(
       addCardSeries({
         dashcardId,
