@@ -45,7 +45,7 @@
 
 (defn- postprocess-search-result
   "Transform a single search result to match the appropriate entity-specific schema."
-  [{:keys [verified moderated_status collection curated data_layer can_write] :as result}]
+  [{:keys [verified moderated_status collection curated data_layer can_write scores] :as result}]
   (let [model (:model result)
         verified? (or (boolean verified) (= moderated_status "verified"))
         collection-info (select-keys collection [:id :name :authority_level])
@@ -53,13 +53,16 @@
         ;; the precomputed rollup (present on the appdb/semantic engines); `:data_layer` is table-only.
         ;; assoc-some keeps them off results that don't carry them (e.g. the in-place fallback).
         official? (= "official" (:authority_level collection-info))
-        common-fields (cond-> {:id          (:id result)
-                               :type        (metabot.search-models/search-model->entity-type model)
-                               :name        (:name result)
-                               :description (:description result)
-                               :updated_at  (:updated_at result)
-                               :created_at  (:created_at result)}
-                        (:weak_match result) (assoc :weak_match true))]
+        ;; Both indexed engines score Library membership as 0 or 1 before weighting.
+        library-score (:score (u/seek #(= :library (:name %)) scores))
+        common-fields (m/assoc-some {:id          (:id result)
+                                     :type        (metabot.search-models/search-model->entity-type model)
+                                     :name        (:name result)
+                                     :description (:description result)
+                                     :updated_at  (:updated_at result)
+                                     :created_at  (:created_at result)}
+                                    :weak_match (when (:weak_match result) true)
+                                    :in_library (some-> library-score pos?))]
     (case model
       "database"
       common-fields

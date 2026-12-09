@@ -663,6 +663,16 @@
       (is (str/includes? xml "Collection: Finance"))
       (is (str/ends-with? (str/trim xml) "</metric>")))))
 
+(deftest ^:parallel search-result->xml-library-membership-test
+  (let [result {:id 100, :type :metric, :name "Deliveries"}]
+    (testing "Library membership renders true and false"
+      (are [in-library expected]
+           (str/includes? (llm-shape/search-result->xml (assoc result :in_library in-library)) expected)
+        true  "is_in_library=\"true\""
+        false "is_in_library=\"false\""))
+    (testing "Unknown membership omits the attribute"
+      (is (not (str/includes? (llm-shape/search-result->xml result) "is_in_library="))))))
+
 (deftest ^:parallel metric->xml-source-test
   (testing "a metric's source renders as exactly one of base-table / source-card"
     (testing "table-based"
