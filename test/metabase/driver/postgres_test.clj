@@ -16,7 +16,9 @@
    [metabase.actions.models :as action]
    [metabase.config.core :as config]
    [metabase.driver :as driver]
+   [metabase.driver-api.core :as driver-api]
    [metabase.driver.common.table-rows-sample :as table-rows-sample]
+   [metabase.driver.common.table-rows-sample-test :as table-rows-sample-test]
    [metabase.driver.postgres :as postgres]
    [metabase.driver.postgres.actions :as postgres.actions]
    [metabase.driver.settings :as driver.settings]
@@ -3208,6 +3210,84 @@
          (is (thrown-with-msg? Exception #"more parameters than we can handle"
                                (.close ^java.sql.PreparedStatement (sql-jdbc.execute/prepared-statement
                                                                     :postgres conn "SELECT 1 -- ?" [1])))))))))
+
+(deftest table-sample-compile-test
+  (mt/test-driver :postgres
+    (testing "a stage with :table-sample reads the source table with TABLESAMPLE SYSTEM"
+      (let [query (-> (lib/query (mt/metadata-provider) (lib.metadata/table (mt/metadata-provider) (mt/id :venues)))
+                      (lib/limit 10)
+                      (lib/with-table-sample {:percent 2.5}))]
+        (is (re-find #"FROM \"public\".\"venues\" TABLESAMPLE SYSTEM \(2\.5\)"
+                     (:query (qp.compile/compile query))))))
+    (testing "the sample query of sync, with its text expressions, keeps the clause"
+      (let [mp    (mt/metadata-provider)
+            table (lib.metadata/table mp (mt/id :venues))
+            query (#'table-rows-sample/table-rows-sample-query mp table (lib.metadata/fields mp (mt/id :venues))
+                                                               {:truncation-size 50 :table-sample {:percent 2.5}})
+            sql   (:query (qp.compile/compile query))]
+        (is (re-find #"TABLESAMPLE SYSTEM \(2\.5\)" sql))
+        (is (re-find #"(?i)substring" sql))))))
+
+(deftest table-random-sample-test
+  (mt/test-driver :postgres
+    ;; sync reads samples with no user; the namespace fixture binds a user who is not an admin
+    (mt/with-test-user :crowberto
+      (let [table  (t2/select-one :model/Table :id (mt/id :venues))
+            fields [(t2/select-one :model/Field :id (mt/id :venues :name))]
+            sample #(table-rows-sample-test/table-random-sample-with-sqls :postgres table fields %)]
+        (testing "the driver reads a block sample of about the sample size, with a limit it does not usually reach"
+          (is (driver.u/supports? :postgres :table-random-sample (mt/db)))
+          (let [{:keys [method fraction result sqls]} (sample {:rows 100 :row-count 100})]
+            (is (= :block method))
+            (is (= 1.0 fraction))
+            (is (=? [#".*TABLESAMPLE SYSTEM \(100\.0\) LIMIT 200"] sqls))
+            (is (= 100 (count result)))))
+        (testing "the driver declines, so that sync reads the first rows, when there is no row count estimate"
+          (is (= {:method :first-rows :sqls []} (sample {:rows 100 :row-count nil}))))))))
+
+(deftest table-random-sample-truncation-size-test
+  (mt/test-driver :postgres
+    (mt/with-test-user :crowberto
+      (let [table  (t2/select-one :model/Table :id (mt/id :venues))
+            fields [(t2/select-one :model/Field :id (mt/id :venues :name))]
+            sqls   #(:sqls (table-rows-sample-test/table-random-sample-with-sqls :postgres table fields %))]
+        (testing "without :truncation-size the block sample reads text columns in full"
+          (let [[sql :as all] (sqls {:rows 100 :row-count 1000})]
+            (is (= 1 (count all)))
+            (is (re-find #"TABLESAMPLE SYSTEM" sql))
+            (is (not (re-find #"(?i)substring" sql)))))
+        (testing "the block sample truncates text columns to the :truncation-size that sync passes"
+          (let [[sql :as all] (sqls {:rows 100 :row-count 1000 :truncation-size 50})]
+            (is (= 1 (count all)))
+            (is (re-find #"TABLESAMPLE SYSTEM" sql))
+            (is (re-find #"(?i)substring\(.*, 1, 50\)" sql))))))))
+
+(deftest ^:parallel table-sample-split-stage-compile-test
+  (let [mp     (lib.tu/merged-mock-metadata-provider meta/metadata-provider {:database {:engine :postgres}})
+        stages (fn [nest query]
+                 (mapv :table-sample (:stages (nest (qp.preprocess/preprocess query)))))]
+    (driver/with-driver :postgres
+      (qp.store/with-metadata-provider mp
+        (testing "a breakout on an expression splits the stage; the sample stays with the source table"
+          (let [query (as-> (lib/query mp (meta/table-metadata :venues)) $
+                        (lib/expression $ "price2" (lib/+ (meta/field-metadata :venues :price) 1))
+                        (lib/breakout $ (lib/expression-ref $ "price2"))
+                        (lib/aggregate $ (lib/count))
+                        (lib/with-table-sample $ {:percent 2.5}))
+                sql   (:query (qp.compile/compile query))]
+            (is (= [{:percent 2.5} nil] (stages driver-api/nest-expressions query)))
+            (is (re-find #"\(SELECT .* FROM \"PUBLIC\"\.\"VENUES\" TABLESAMPLE SYSTEM \(2\.5\)\)" sql))
+            (is (= 1 (count (re-seq #"TABLESAMPLE" sql))))))
+        (testing "a cumulative aggregation with a breakout splits the stage; the sample stays with the source table"
+          (let [query (-> (lib/query mp (meta/table-metadata :checkins))
+                          (lib/breakout (lib/with-temporal-bucket (meta/field-metadata :checkins :date) :month))
+                          (lib/aggregate (lib/cum-count))
+                          (lib/with-table-sample {:percent 2.5}))
+                sql   (:query (qp.compile/compile query))]
+            (is (= [{:percent 2.5} nil]
+                   (stages driver-api/nest-breakouts-in-stages-with-window-aggregation query)))
+            (is (re-find #"\(SELECT .* FROM \"PUBLIC\"\.\"CHECKINS\" TABLESAMPLE SYSTEM \(2\.5\)\)" sql))
+            (is (= 1 (count (re-seq #"TABLESAMPLE" sql))))))))))
 
 (defn- changes-since-analyze
   "The change counter and the last `ANALYZE` time of the table `table-name`, as the statistics views show them on

@@ -36,6 +36,27 @@ summary: Changes to the Metabase driver interface, listed by release.
   PUBLIC, through a server-level permission of its login, through an object it owns, or through a view or routine in a
   schema it keeps, and a permission that lets the user give itself access, such as ALTER on a role.
 
+- New multimethod `metabase.driver/table-random-sample` and feature flag `:table-random-sample`, false by default. A
+  driver that supports the flag gives sync a better sample of a table's rows for fingerprints than the first rows, and
+  says how it read them: `{:method :block | :row | :first-rows | :unspecified, :fraction f, :runs n, :result r}`. The
+  options, `:metabase.driver/table-random-sample.options`, are `:rows` (the sample size), `:row-count` (the row count
+  estimate) and `:truncation-size`; the options and the result are closed maps. The sample uses the engine's own
+  sampling syntax, so declare the flag for the driver itself, as `(= driver :my-driver)`: sync calls the method only
+  for a driver that supports the flag, so a child driver keeps its own `table-rows-sample` unless it declares the flag
+  too. `table-rows-sample` does not change and stays the fallback: sync uses it when the new method throws an
+  Exception that is not a connection failure, returns the wrong shape, or takes longer than the time limit of the
+  fingerprint step's driver calls, and then for the rest of the run for that database. An Error, an interrupt and a
+  connection failure are rethrown. Sync stores the method with each fingerprint, in
+  `metabase_field.fingerprint_origin`.
+
+- New multimethod `metabase.driver.sql.query-processor/table-sample->honeysql`, for a SQL driver's built-in block
+  sample (such as `TABLESAMPLE SYSTEM`). It returns the `FROM` item for a compiled table identifier and
+  `{:percent p}`. The compiler calls it for a query stage with `:table-sample`. The `:sql` default throws. To use it
+  for sync, also implement `metabase.driver/table-random-sample` as a call to
+  `metabase.driver.common.table-rows-sample/block-sample`, and support `:table-random-sample`. A driver with its own
+  `apply-top-level-clause` for `:source-table` must call the new method itself. The Postgres and SQL Server drivers
+  use it.
+
 - New multimethod `metabase.driver/table-statistics` and feature flag `:table-statistics`, false by default. A driver
   that supports the flag gives what its database's catalog knows about a table and its fields, at a cost no higher
   than `:max-cost` (`:metadata`, catalog reads only, or `:scan`, which may read the table's data): `{:row-count {:value

@@ -14,6 +14,7 @@
    [metabase.driver :as driver]
    [metabase.driver-api.core :as driver-api]
    [metabase.driver.common :as driver.common]
+   [metabase.driver.common.table-rows-sample :as table-rows-sample]
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.postgres.actions :as postgres.actions]
    [metabase.driver.postgres.ddl :as postgres.ddl]
@@ -133,6 +134,7 @@
                  #_:index-info
                  :database-replication
                  :stage-ctes/nest-single-row-aggregation
+                 :table-random-sample
                  :metadata/table-row-count-estimates
                  ;; so that a child driver, such as Redshift, does not read `pg_stats`
                  :table-statistics]]
@@ -180,6 +182,20 @@
         (str (str/capitalize message) \.))
 
       message)))
+
+;;; ------------------------------------------------ Table samples -------------------------------------------------
+
+(defmethod sql.qp/table-sample->honeysql :postgres
+  [_driver table-expr {:keys [percent]}]
+  [:raw [table-expr " TABLESAMPLE SYSTEM (" [:inline percent] ")"]])
+
+;; Only tables, partitioned tables and materialized views can be read with TABLESAMPLE. Sync takes a table's row count
+;; estimate from `pg_stat_user_tables` (see [[describe-syncable-tables]]), which has no rows for views and foreign
+;; tables and a zero count for partitioned parents, so those get no estimate and the block sample declines for them.
+;; Partitions are sampled.
+(defmethod driver/table-random-sample :postgres
+  [_driver table fields rff opts]
+  (table-rows-sample/block-sample table fields rff opts))
 
 ;;; ------------------------------------------------ Table statistics -----------------------------------------------
 

@@ -31,7 +31,7 @@
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
-   [metabase.util.performance :refer [empty? mapv]]
+   [metabase.util.performance :as perf :refer [empty? mapv]]
    [potemkin :as p])
   (:import
    (clojure.core.async.impl.channels ManyToManyChannel)))
@@ -1177,6 +1177,11 @@
     ;; Only applies to queries compiled with `:stage-ctes`.
     :stage-ctes/nest-single-row-aggregation
     ;;
+    ;; Does this driver read a better sample than the first rows with [[table-random-sample]]? The sample uses the
+    ;; engine's own sampling syntax, so a driver declares it for itself only, as `(= driver :my-driver)`, and a child
+    ;; driver keeps its own [[table-rows-sample]] unless it declares the feature too.
+    :table-random-sample
+    ;;
     ;; Does this driver give statistics of a table from its database's catalog with [[table-statistics]]: its row
     ;; count, the values of its fields, and their distinct count and nil fraction? The statistics depend on the
     ;; engine's catalog, so a driver declares it for itself only, as `(= driver :my-driver)`, and a child driver does
@@ -1837,6 +1842,53 @@
   {:arglists '([driver table fields rff opts]), :added "0.46.0"}
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)
+
+(mr/def ::table-random-sample.options
+  "The options of [[table-random-sample]]:
+  - `:rows`: about how many rows to read.
+  - `:row-count`: the row count estimate of the table, or nil.
+  - `:truncation-size`: as for [[table-rows-sample]]."
+  [:map
+   {:closed true}
+   [:rows            {:optional true} pos-int?]
+   [:row-count       {:optional true} [:maybe :int]]
+   [:truncation-size {:optional true} [:maybe pos-int?]]])
+
+(mr/def ::table-random-sample.result
+  "A sample, as [[table-random-sample]] returns it."
+  [:map
+   {:closed true}
+   [:method   :keyword]
+   [:result   :any]
+   [:fraction {:optional true} [:maybe number?]]
+   [:runs     {:optional true} [:maybe :int]]])
+
+(defmulti table-random-sample
+  "Reduce, with `rff`, a sample of the rows of `fields` of `table` that is better than its first rows, and return a map
+  of how the sample was read and what the reduction returned:
+
+    {:method :block | :row | :first-rows | :unspecified, :fraction 0.004, :runs 200, :result <what rff returned>}
+
+  `:method` is an open set: `:block` and `:row` are better samples, `:first-rows` is what a driver reports when it
+  falls back for a table, and `:unspecified` is what [[table-rows-sample]] gives. `:fraction` and `:runs` are optional.
+
+  To decline for a table, for example a view, return `{:method :first-rows}` with no `:result`: sync then reads the
+  first rows with [[table-rows-sample]], outside the time limit of the better sample.
+
+  `opts` is `::table-random-sample.options`: `:rows`, about how many rows to read; `:row-count`, the row count
+  estimate of the table, or nil; and `:truncation-size`, as for [[table-rows-sample]].
+
+  Sync calls this only for a driver that supports `:table-random-sample`. [[table-rows-sample]] stays the fallback: sync uses it for a driver without the feature, and when
+  this method throws an Exception that is not a connection failure, returns a value that is not
+  `::table-random-sample.result`, or takes too long. An Error, an interrupt and a connection failure are rethrown."
+  {:arglists '([driver table fields rff opts]), :added "0.66.0"}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
+
+(defmethod table-random-sample ::driver
+  [driver table fields rff opts]
+  {:method :unspecified
+   :result (table-rows-sample driver table fields rff (perf/select-keys opts [:truncation-size]))})
 
 (mr/def ::table-statistics.options
   "The options of [[table-statistics]].

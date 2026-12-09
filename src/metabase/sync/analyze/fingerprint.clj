@@ -11,6 +11,7 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.sync.analyze.fingerprint-run :as fingerprint-run]
+   [metabase.sync.analyze.sample :as sample]
    [metabase.sync.analyze.table-chunks :as table-chunks]
    [metabase.sync.fetch-metadata :as fetch-metadata]
    [metabase.sync.interface :as sync.interface]
@@ -64,12 +65,14 @@
                                      :fingerprint_origin origin))))
 
 (defn- sample-origin
-  "The origin of the fingerprints from a sample of `table` read with `method`."
-  [table method]
-  {:source       :sample
-   :method       method
-   :row-count    (:estimated_row_count table)
-   :collected-at (str (t/instant))})
+  "The origin of the fingerprints from a sample of `table`, as [[sample/sample]] describes it."
+  [table {:keys [method fraction runs]}]
+  (cond-> {:source       :sample
+           :method       method
+           :row-count    (:estimated_row_count table)
+           :collected-at (str (t/instant))}
+    fraction (assoc :fraction fraction)
+    runs     (assoc :runs runs)))
 
 (defn- give-up-on-catalog!
   "Log that the catalog statistics of `table` are not in the shape of [[driver/table-statistics]], as `answer` shows,
@@ -123,10 +126,11 @@
    table    :- ::warehouse-schema.schema/table
    fields   :- [:sequential ::warehouse-schema.schema/field]]
   (let [driver (driver.u/database->driver (:db_id table))]
-    (or (when-not (fingerprint-run/off? :catalog (:db_id table))
-          (let [database (or database (driver.u/lib-database (:db_id table)))]
-            (when (driver.u/supports? driver :table-statistics database)
-              (catalog-answer driver database table fields))))
+    (or (when (and (not (fingerprint-run/off? :catalog (:db_id table)))
+                   (fingerprint-run/supports? driver :table-statistics (:db_id table) database))
+          (catalog-answer driver
+                          (or database (driver.u/lib-database (:db_id table)))
+                          table fields))
         {})))
 
 (def ^:private catalog-paths
@@ -251,21 +255,34 @@
   issues when syncing."
   1234)
 
+(defn- read-sample
+  "The sample of `table` that [[sample/sample]] reads, or the first rows, with the method `:first-rows`, when a better
+  sample gave no fingerprints. `database` is the Lib metadata of the Database of `table`, or nil."
+  [database table fields rff opts]
+  (let [how      (sample/sample database table fields rff opts)
+        no-data? (fn [fingerprints]
+                   (every? #(= :no-data-fingerprints (fingerprint-outcome %)) fingerprints))]
+    ;; A better sample with no rows, for example of a table whose row count estimate is old, gives no fingerprints; the
+    ;; first rows may have some. A sample that is already the first rows is not read again.
+    (if (and (not (#{:unspecified :first-rows} (:method how)))
+             (no-data? (:result how)))
+      (assoc (sample/first-rows table fields rff opts) :method :first-rows)
+      how)))
+
 (mu/defn- sample-fingerprints
   "The fingerprints of `fields` of `table` from a sample of its rows, with the parts that the database's catalog knows
   (see [[catalog-statistics]], which takes `database`): `:rows`, the update rows that save them, and `:stats`."
   [database :- [:maybe ::lib.schema.metadata/database]
    table    :- ::warehouse-schema.schema/table
-   fields   :- [:sequential ::warehouse-schema.schema/field]]
+   fields   :- [:maybe [:sequential ::warehouse-schema.schema/field]]]
   (let [rff          (fn [_metadata]
                        (analyze/fingerprint-fields fields))
-        driver       (driver.u/database->driver (:db_id table))
-        opts         {:truncation-size *truncation-size*}
-        fingerprints (tracing/with-span :sync "sync.fingerprint.sample" {:sync/table       (:name table)
+        how          (tracing/with-span :sync "sync.fingerprint.sample" {:sync/table       (:name table)
                                                                          :sync/field-count (count fields)}
-                       (driver/table-rows-sample driver table fields rff opts))
-        origin       (sample-origin table :unspecified)
-        catalog      (catalog-statistics database table fields)]
+                       (read-sample database table fields rff {:truncation-size *truncation-size*}))
+        fingerprints (:result how)
+        origin       (sample-origin table how)
+        catalog      (catalog-statistics database table (vec fields))]
     {:rows  (into []
                   (keep (fn [[field fingerprint]]
                           (let [[fingerprint origin] (with-catalog-parts fingerprint origin (get catalog (:id field)))]

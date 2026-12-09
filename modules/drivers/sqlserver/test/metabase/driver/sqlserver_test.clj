@@ -15,6 +15,7 @@
    [metabase.driver :as driver]
    [metabase.driver-api.core :as driver-api]
    [metabase.driver.common :as driver.common]
+   [metabase.driver.common.table-rows-sample-test :as table-rows-sample-test]
    [metabase.driver.sql :as driver.sql]
    [metabase.driver.sql-jdbc :as driver.sql-jdbc]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
@@ -2091,6 +2092,12 @@
   (testing "a child of :sqlserver does not inherit them, since its engine may have no such catalog"
     (is (false? (driver/database-supports? ::sqlserver-child :metadata/table-row-count-estimates nil)))))
 
+(deftest ^:parallel table-random-sample-feature-test
+  (testing "SQL Server declares the better sample"
+    (is (true? (driver/database-supports? :sqlserver :table-random-sample nil))))
+  (testing "a child of :sqlserver does not inherit it, since its engine may have no TABLESAMPLE"
+    (is (false? (driver/database-supports? ::sqlserver-child :table-random-sample nil)))))
+
 (defn- do-with-revoke-fixture!
   "Calls `f` with a provisioned workspace that has been granted schema `:b`, which holds a table `t` of one row, and with
   two database users without a login: `:grantor` and `:harmless`. Each name holds a per-run id. Tears everything down
@@ -2381,3 +2388,36 @@
                (is (= [-1] lock-timeouts)))))
          (testing "without another session's lock, the revoke returns and resets the lock timeout"
            (is (= [nil [-1]] (lock-timeouts-after-each-connection! #(revoke-b! fixture))))))))))
+
+(deftest table-sample-compile-test
+  (mt/test-driver :sqlserver
+    (testing "a stage with :table-sample reads the source table with TABLESAMPLE SYSTEM"
+      (let [mp    (mt/metadata-provider)
+            query (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                      (lib/limit 10)
+                      (lib/with-table-sample {:percent 2.5}))]
+        (is (re-find #"FROM \"dbo\"\.\"venues\" TABLESAMPLE SYSTEM \(2\.5 PERCENT\)"
+                     (:query (qp.compile/compile query))))))
+    (testing "a very small percent is a plain decimal"
+      (let [mp    (mt/metadata-provider)
+            query (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                      (lib/with-table-sample {:percent 5.0E-5}))]
+        (is (re-find #"TABLESAMPLE SYSTEM \(0\.00005 PERCENT\)"
+                     (:query (qp.compile/compile query))))))))
+
+(deftest table-random-sample-test
+  (mt/test-driver :sqlserver
+    ;; sync reads samples with no user; the namespace fixture may bind a user who is not an admin
+    (mt/with-test-user :crowberto
+      (let [table  (t2/select-one :model/Table :id (mt/id :venues))
+            fields [(t2/select-one :model/Field :id (mt/id :venues :name))]
+            sample #(table-rows-sample-test/table-random-sample-with-sqls :sqlserver table fields %)]
+        (testing "the driver reads a block sample of about the sample size, with a limit it does not usually reach"
+          (is (driver.u/supports? :sqlserver :table-random-sample (mt/db)))
+          (let [{:keys [method fraction result sqls]} (sample {:rows 100 :row-count 100})]
+            (is (= :block method))
+            (is (= 1.0 fraction))
+            (is (=? [#"(?s)SELECT TOP\(200\) .*TABLESAMPLE SYSTEM \(100 PERCENT\).*"] sqls))
+            (is (= 100 (count result)))))
+        (testing "the driver declines, so that sync reads the first rows, when there is no row count estimate"
+          (is (= {:method :first-rows :sqls []} (sample {:rows 100 :row-count nil}))))))))

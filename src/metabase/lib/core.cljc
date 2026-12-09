@@ -1582,7 +1582,8 @@
   current-limit
   disable-default-limit
   limit
-  max-rows-limit]
+  max-rows-limit
+  with-table-sample]
  [metabase.lib.metadata
   ->metadata-provider
   general-cached-value]

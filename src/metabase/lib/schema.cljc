@@ -350,6 +350,18 @@
                           ((every-pred :page :limit) stage) (dissoc :limit)))}
    (complement (every-pred :page :limit))])
 
+(mr/def ::stage.table-sample
+  "A built-in block sample of the stage's source table, as a percent of the table. Sync sets it on its sample query,
+  and a query from a client can carry it too. The SQL compiler reads it only on a stage with `:source-table`, and calls
+  [[metabase.driver.sql.query-processor/table-sample->honeysql]] for it, inherited methods included; compiling fails
+  on a SQL driver without that method. A stage without `:source-table` (a `:source-card` stage, the stage that wraps a
+  sandboxed table, a later stage), a driver that is not SQL, and a SQL driver with its own `apply-top-level-clause` for
+  `:source-table` that does not call the method (SparkSQL) ignore the key and read the whole table."
+  [:map
+   {:decode/normalize common/normalize-map
+    :closed           true}
+   [:percent [:and number? [:>= 0] [:<= 100]]]])
+
 (mr/def ::stage.mbql
   [:and
    [:merge
@@ -369,7 +381,8 @@
      [:source-card        {:optional true} [:ref ::id/card]]
      [:page               {:optional true} [:ref ::page]]
      [:limit              {:optional true} nat-int?]
-     [:pivot              {:optional true} [:ref ::pivot]]]]
+     [:pivot              {:optional true} [:ref ::pivot]]
+     [:table-sample       {:optional true} [:ref ::stage.table-sample]]]]
    [:fn
     {:error/message "A query must have exactly one of :source-table or :source-card"}
     (complement (comp #(= (count %) 1) #{:source-table :source-card}))]
