@@ -49,6 +49,7 @@ jobs:
       postgres: ${{ steps.versions.outputs.postgres }}
       shards: ${{ steps.versions.outputs.shards }}
       mariadb-extra: ${{ steps.versions.outputs.mariadb-extra }}
+      mysql-extra: ${{ steps.versions.outputs.mysql-extra }}
     steps:
       - name: Select versions and shards to test
         id: versions
@@ -56,6 +57,7 @@ jobs:
         env:
           RUN_ALL: ${{ needs.gate.outputs.force-run }}
           MATCHED_FILTERS: ${{ needs.gate.outputs.matched }}
+          SHARD_EXPERIMENT: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'experiment/app-db-shard-rebalance' }}
         with:
           script: | # js
             const runAll = process.env.RUN_ALL === 'true';
@@ -149,6 +151,17 @@ jobs:
             ];
             core.setOutput('shards', JSON.stringify(shards));
 
+            const mysql9 = versions.mysql.find(v => v.latest);
+            const mysqlExtra = process.env.SHARD_EXPERIMENT === 'true' ? [0, 1, 2].map(index => ({
+              version: { ...mysql9, 'junit-name': 'mysql-9-strided-3' },
+              job: {
+                name: `EE App DB Tests (Strided ${index + 1} of 3)`,
+                'build-static-viz': true,
+                'test-args': `dev.app-db-sharding/trial :total 3 :index ${index}`,
+              },
+            })) : [];
+            core.setOutput('mysql-extra', JSON.stringify(mysqlExtra));
+
             // MariaDB 10.6 is the only server that loads the mariadb_legacy_timestamp snapshot, so a PR that runs the
             // drift comparison also runs the migrations shard there.
             const migrationsShard = shards.find((shard) => shard['snapshot-drift'] !== undefined);
@@ -214,6 +227,13 @@ jobs:
     # Shared by every app DB job below via `*app-db-test-steps`.
     steps: &app-db-test-steps
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      - name: Log runner CPU and memory
+        if: >-
+          ${{ github.event.pull_request.head.repo.full_name == github.repository
+          && github.head_ref == 'experiment/app-db-shard-rebalance' && matrix.version.name == 'MySQL 9' }}
+        run: |
+          lscpu | grep -E 'Model name|^CPU\(s\):' || true
+          free -h || true
       - name: Test ${{ matrix.version.name }}
         id: test-driver
         uses: ./.github/actions/test-driver
@@ -222,6 +242,20 @@ jobs:
           junit-name: ${{ matrix.version.junit-name }}
           artifact-suffix: ${{ matrix.job.name }}
           test-args: ${{ matrix.job.test-args }}
+      - name: Upload first-attempt JUnit for the sharding experiment
+        if: >-
+          ${{ !cancelled() && github.run_attempt == '1'
+          && github.event.pull_request.head.repo.full_name == github.repository
+          && github.head_ref == 'experiment/app-db-shard-rebalance' && matrix.version.name == 'MySQL 9'
+          && (startsWith(matrix.job.name, 'EE App DB Tests (Part 2')
+              || startsWith(matrix.job.name, 'EE App DB Tests (Part 3')
+              || startsWith(matrix.job.name, 'EE App DB Tests (Strided')) }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: sharding-${{ matrix.job.name }}-attempt-${{ github.run_attempt }}
+          path: target/junit/
+          if-no-files-found: error
+          retention-days: 7
 
   be-tests-mysql:
     needs: [app-db-matrix, runners]
@@ -232,6 +266,7 @@ jobs:
       matrix:
         version: ${{ fromJSON(needs.app-db-matrix.outputs.mysql) }}
         job: ${{ fromJSON(needs.app-db-matrix.outputs.shards) }}
+        include: ${{ fromJSON(needs.app-db-matrix.outputs.mysql-extra) }}
 
     services:
       mysql:
