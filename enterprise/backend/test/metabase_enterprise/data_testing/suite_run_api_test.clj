@@ -1,5 +1,5 @@
 (ns metabase-enterprise.data-testing.suite-run-api-test
-  "`POST /api/ee/test-suite/:id/run` and `GET /api/ee/test-suite/:id/runs`."
+  "`POST /api/ee/test-suite/:id/run`, `GET /api/ee/test-suite/:id/runs` and `GET /api/ee/test-suite/:id/runs/:run-id`."
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
@@ -585,3 +585,40 @@
                   (testing "and the history, whose own check of that member throws too, withholds the error"
                     (is (=? {:status "failed" :members [{:status "passed"} {:status "error"} {:status "passed"}]} stored))
                     (is (not (contains? (second (:members stored)) :error)))))))))))))
+
+(deftest get-one-run-test
+  (mt/with-premium-features data-testing.test-util/data-analyst-features
+    (mt/with-temp [:model/TestSuite    {suite-id :id}   {}
+                   :model/TestSuite    {other-id :id}   {}
+                   :model/TestSuiteRun {run-id :id}     {:suite_id     suite-id
+                                                         :initiated_by (mt/user->id :crowberto)
+                                                         :status       :failed
+                                                         :end_time     (t/instant)
+                                                         :members      [{:test_type      :card
+                                                                         :test_entity_id (u/generate-nano-id)
+                                                                         :position       0
+                                                                         :status         :missing}]}
+                   :model/TestSuiteRun {other-run :id}  {:suite_id other-id :status :passed :end_time (t/instant)}]
+      (let [run-path #(str (runs-path %1) "/" %2)]
+        (testing "the run is shown as GET /:id/runs lists it"
+          (is (= (first (:data (mt/user-http-request :crowberto :get 200 (runs-path suite-id))))
+                 (mt/user-http-request :crowberto :get 200 (run-path suite-id run-id))))
+          (is (=? {:id                run-id
+                   :suite_id          suite-id
+                   :status            "failed"
+                   :initiated_by_user {:id (mt/user->id :crowberto)}
+                   :members           [{:status "missing" :position 0}]}
+                  (mt/user-http-request :crowberto :get 200 (run-path suite-id run-id)))))
+        (testing "a run of another suite is a 404"
+          (mt/user-http-request :crowberto :get 404 (run-path suite-id other-run)))
+        (testing "a run that does not exist is a 404"
+          (let [no-run (inc (t2/select-one-fn :max-id [:model/TestSuiteRun [[:max :id] :max-id]]))]
+            (mt/user-http-request :crowberto :get 404 (run-path suite-id no-run))))
+        (testing "a suite that does not exist is a 404"
+          (let [no-suite (inc (t2/select-one-fn :max-id [:model/TestSuite [[:max :id] :max-id]]))]
+            (mt/user-http-request :crowberto :get 404 (run-path no-suite run-id))))
+        (testing "a user who cannot enter Data Studio cannot read the run"
+          (mt/user-http-request :rasta :get 403 (run-path suite-id run-id)))
+        (testing "a Data Studio user can"
+          (mt/with-data-analyst-role! (mt/user->id :lucky)
+            (is (=? {:id run-id} (mt/user-http-request :lucky :get 200 (run-path suite-id run-id))))))))))

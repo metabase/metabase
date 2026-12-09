@@ -691,12 +691,21 @@
    [:test_id        {:optional true} ms/PositiveInt]
    [:name           {:optional true} :string]])
 
+(mr/def ::test-suite.last-run
+  "The newest run of a test suite, without its members."
+  [:map {:closed true}
+   [:id         ms/PositiveInt]
+   [:status     ::run-status]
+   [:start_time ms/TemporalInstant]
+   [:end_time   [:maybe ms/TemporalInstant]]])
+
 (mr/def ::test-suite.response
-  "A test suite as the API returns it, with its members in order."
+  "A test suite as the API returns it, with its members in order, and its newest run, or nil when it has never run."
   [:merge
    ::test-suite
    [:map {:closed true}
-    [:members [:sequential ::test-suite.member.response]]]])
+    [:members  [:sequential ::test-suite.member.response]]
+    [:last_run [:maybe ::test-suite.last-run]]]])
 
 (mr/def ::status
   "The outcome of a test run, or of one of its expectations.
@@ -820,13 +829,17 @@
    [:status   [:enum :passed :failed :timeout]]
    [:members  [:sequential ::test-suite-run.member]]])
 
+(mr/def ::test-suite-run.response
+  "A run of a suite as the API returns it, with the user who started it."
+  [:merge
+   ::test-suite-run
+   [:map {:closed true}
+    [:initiated_by_user [:maybe ::user]]]])
+
 (mr/def ::test-suite-runs.response
   "A page of the runs of a suite, each with the user who started it."
   [:map {:closed true}
-   [:data   [:sequential [:merge
-                          ::test-suite-run
-                          [:map {:closed true}
-                           [:initiated_by_user [:maybe ::user]]]]]]
+   [:data   [:sequential ::test-suite-run.response]]
    [:limit  pos-int?]
    [:offset :int]
    [:total  :int]])

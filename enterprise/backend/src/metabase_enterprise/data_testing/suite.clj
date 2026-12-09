@@ -1,8 +1,8 @@
 (ns metabase-enterprise.data-testing.suite
   "Test suites as the current user sees them: [[member-ref]] is the `[test-type entity-id]` a member names;
-  [[saved-tests-by]] finds the saved tests that members name; [[with-members]] resolves each member to the saved test
-  it names; [[member-rows]] turns the members a client sends into the rows a suite stores; and [[runs-for-reader]]
-  hides from the run history what the reader may not see."
+  [[saved-tests-by]] finds the saved tests that members name; [[suite-responses]] resolves each member to the saved
+  test it names and adds the suite's newest run; [[member-rows]] turns the members a client sends into the rows a
+  suite stores; and [[runs-for-reader]] hides from the run history what the reader may not see."
   (:require
    [clojure.string :as str]
    [metabase-enterprise.data-testing.db :as data-testing.db]
@@ -81,15 +81,21 @@
       (mi/can-read? saved-test)  (assoc member :status :readable :test_id (:id saved-test) :name (:name saved-test))
       :else                      (assoc member :status :unreadable))))
 
-(mu/defn with-members :- [:sequential ::data-testing.schema/test-suite.response]
-  "`suites`, each with its members in order, as the current user sees them."
+(mu/defn suite-responses :- [:sequential ::data-testing.schema/test-suite.response]
+  "`suites`, each with its members in order, as the current user sees them, and its newest run, or nil."
   [suites :- [:sequential ::data-testing.schema/test-suite]]
-  (let [members  (data-testing.db/suite-members (mapv :id suites))
-        tests    (saved-tests-by :entity_id (mapv member-ref members))
-        by-suite (group-by :suite_id members)]
+  (let [suite-ids (mapv :id suites)
+        members   (data-testing.db/suite-members suite-ids)
+        tests     (saved-tests-by :entity_id (mapv member-ref members))
+        by-suite  (group-by :suite_id members)
+        last-runs (into {}
+                        (map (juxt :suite_id #(dissoc % :suite_id)))
+                        (data-testing.db/latest-suite-runs suite-ids))]
     (mapv (fn [suite]
-            (assoc suite :members (mapv #(member-response % (get tests (member-ref %)))
-                                        (get by-suite (:id suite)))))
+            (assoc suite
+                   :members  (mapv #(member-response % (get tests (member-ref %)))
+                                   (get by-suite (:id suite)))
+                   :last_run (get last-runs (:id suite))))
           suites)))
 
 (defn- refuse-member

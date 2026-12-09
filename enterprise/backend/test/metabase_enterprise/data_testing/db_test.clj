@@ -23,7 +23,10 @@
                    :model/DataTestRun   _            {:test_id test3 :start_time (later 5)}
                    :model/TestSuite     {suite1 :id} {}
                    :model/TestSuite     {suite2 :id} {}
-                   :model/TestSuite     {suite3 :id} {}]
+                   :model/TestSuite     {suite3 :id} {}
+                   :model/TestSuiteRun  _            {:suite_id suite1 :start_time (later 1)}
+                   :model/TestSuiteRun  _            {:suite_id suite1 :start_time (later 2)}
+                   :model/TestSuiteRun  _            {:suite_id suite3 :start_time (later 3)}]
       (let [filters {:test-type :transform :test-ids #{test1 test2 test3}}]
         (testing "a page sorted and limited over partitions"
           (is (= (mapv :id (data-testing.db/test-runs filters 2 1))
@@ -36,6 +39,10 @@
         (testing "the newest run of each test over partitions"
           (is (= (set (map :id (data-testing.db/latest-test-runs :transform #{test1 test2 test3})))
                  (set (map :id (mt/with-partition-size 2 (data-testing.db/latest-test-runs :transform #{test1 test2 test3})))))))
+        (testing "the newest run of each suite over partitions"
+          (is (= 2 (count (data-testing.db/latest-suite-runs [suite1 suite2 suite3]))))
+          (is (= (set (data-testing.db/latest-suite-runs [suite1 suite2 suite3]))
+                 (set (mt/with-partition-size 2 (data-testing.db/latest-suite-runs [suite1 suite2 suite3]))))))
         (testing "rows locked in id order over partitions"
           (is (= (sort [suite1 suite2 suite3])
                  (mapv :id (data-testing.db/test-suites-for-update [suite3 suite1 suite2]))

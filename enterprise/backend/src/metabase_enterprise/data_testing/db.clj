@@ -334,6 +334,40 @@
   [suite-id :- ms/PositiveInt]
   (t2/count :model/TestSuiteRun :suite_id suite-id))
 
+(mu/defn suite-run :- [:maybe ::data-testing.schema/test-suite-run]
+  "The TestSuiteRun `run-id` of the suite `suite-id`, or nil."
+  [suite-id :- ms/PositiveInt
+   run-id   :- ms/PositiveInt]
+  (t2/select-one :model/TestSuiteRun :id run-id :suite_id suite-id))
+
+(defn- newer-suite-run-exists-clause
+  "A suite run is newer if it started later, or if it started at the same time and has a larger id."
+  []
+  (let [suite-run-col #(u/qualified-key (t2/table-name :model/TestSuiteRun) %)]
+    [:exists ^:allow-subquery {:select [1]
+                               :from   [[(t2/table-name :model/TestSuiteRun) :newer]]
+                               :where  [:and
+                                        [:= :newer.suite_id (suite-run-col :suite_id)]
+                                        [:or
+                                         [:> :newer.start_time (suite-run-col :start_time)]
+                                         [:and
+                                          [:= :newer.start_time (suite-run-col :start_time)]
+                                          [:> :newer.id (suite-run-col :id)]]]]}]))
+
+(mu/defn latest-suite-runs :- [:sequential [:merge
+                                            ::data-testing.schema/test-suite.last-run
+                                            [:map {:closed true}
+                                             [:suite_id ms/PositiveInt]]]]
+  "The newest TestSuiteRun, by start time and then id, without its members, of each of the suites with `suite-ids` that
+  has run."
+  [suite-ids :- [:sequential ms/PositiveInt]]
+  (app-db/select-batched
+   #(t2/select [:model/TestSuiteRun :id :suite_id :status :start_time :end_time]
+               {:where [:and
+                        [:in :suite_id %]
+                        [:not (newer-suite-run-exists-clause)]]})
+   suite-ids))
+
 (mu/defn transform-test :- [:maybe ::data-testing.schema/transform-test]
   "The TransformTest with `id`, or nil."
   [id :- ms/PositiveInt]
