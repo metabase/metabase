@@ -27,12 +27,10 @@
   (u/qualified-key (t2/table-name :model/DataTestRun) k))
 
 (defn- suite-run-col
-  "The column `k` qualified with the TestSuiteRun table, for queries that join other tables."
   [k]
   (u/qualified-key (t2/table-name :model/TestSuiteRun) k))
 
 (defn- started-later-clause
-  "The run aliased `:newer` started after the run whose columns `col` qualifies, or at the same time with a larger id."
   [col]
   [:or
    [:> :newer.start_time (col :start_time)]
@@ -355,7 +353,6 @@
   (t2/select-one :model/TestSuiteRun :id run-id :suite_id suite-id))
 
 (defn- newer-suite-run-exists-clause
-  "A suite run is newer if it started later, or if it started at the same time and has a larger id."
   []
   [:exists ^:allow-subquery {:select [1]
                              :from   [[(t2/table-name :model/TestSuiteRun) :newer]]

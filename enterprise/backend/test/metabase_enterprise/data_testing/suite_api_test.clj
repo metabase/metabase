@@ -4,6 +4,7 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [java-time.api :as t]
+   [medley.core :as m]
    [metabase-enterprise.data-testing.models.test-suite :as test-suite]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase.app-db.core :as mdb]
@@ -266,18 +267,23 @@
     (let [now       (t/instant)
           at        #(t/plus now (t/minutes %))
           suite     (fn [suite-id] (mt/user-http-request :crowberto :get 200 (str "ee/test-suite/" suite-id)))
-          listed    (fn [suite-id] (some #(when (= suite-id (:id %)) %)
-                                         (mt/user-http-request :crowberto :get 200 "ee/test-suite")))
+          listed    (fn [suite-id] (m/find-first #(= suite-id (:id %))
+                                                 (mt/user-http-request :crowberto :get 200 "ee/test-suite")))
           last-runs (fn [suite-id] [(:last_run (suite suite-id)) (:last_run (listed suite-id))])]
       (mt/with-temp [:model/TestSuite {suite-id :id} {}
                      :model/TestSuite {other-id :id} {}]
         (testing "a suite that has never run has a nil last_run"
           (is (= [nil nil] (last-runs suite-id))))
-        (mt/with-temp [:model/TestSuiteRun _             {:suite_id suite-id :status :passed :start_time (at 1) :end_time (at 2)}
-                       :model/TestSuiteRun {tied-id :id} {:suite_id suite-id :status :failed :start_time (at 5) :end_time (at 6)}
-                       :model/TestSuiteRun {newest :id}  {:suite_id suite-id :status :started :start_time (at 5) :end_time nil}
-                       :model/TestSuiteRun {late :id}    {:suite_id suite-id :status :error :start_time (at 3) :end_time (at 4)}
-                       :model/TestSuiteRun {other :id}   {:suite_id other-id :status :passed :start_time (at 9) :end_time (at 10)}]
+        (mt/with-temp [:model/TestSuiteRun _             {:suite_id suite-id :status :passed
+                                                          :start_time (at 1) :end_time (at 2)}
+                       :model/TestSuiteRun {tied-id :id} {:suite_id suite-id :status :failed
+                                                          :start_time (at 5) :end_time (at 6)}
+                       :model/TestSuiteRun {newest :id}  {:suite_id suite-id :status :started
+                                                          :start_time (at 5) :end_time nil}
+                       :model/TestSuiteRun {late :id}    {:suite_id suite-id :status :error
+                                                          :start_time (at 3) :end_time (at 4)}
+                       :model/TestSuiteRun {other :id}   {:suite_id other-id :status :passed
+                                                          :start_time (at 9) :end_time (at 10)}]
           (testing "setup: the newest run shares its start time with an older id, and a later id started earlier"
             (is (< tied-id newest late)))
           (testing "last_run is the newest run by start time and then id, the first run GET /:id/runs lists"

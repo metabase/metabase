@@ -638,5 +638,5 @@
       (let [one-run (mt/user-http-request :crowberto :get 200 (str (runs-path suite-id) "/" run-id))]
         (testing "premise: the run and its member are returned"
           (is (=? {:id run-id :members [{:status "error" :position 0}]} one-run)))
-        (testing "the error of a member whose test no longer exists is withheld, even from the admin who started the run"
+        (testing "the error of a member whose test is gone is withheld, even from the admin who started the run"
           (is (not (contains? (first (:members one-run)) :error))))))))
