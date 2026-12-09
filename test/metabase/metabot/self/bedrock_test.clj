@@ -10,6 +10,7 @@
    [metabase.metabot.self.bedrock :as bedrock]
    [metabase.metabot.self.core :as self.core]
    [metabase.metabot.self.debug :as debug]
+   [metabase.metabot.test-util :as metabot.tu]
    [metabase.premium-features.core :as premium-features]
    [metabase.test :as mt]
    [metabase.util :as u]
@@ -295,7 +296,7 @@
                "x-amz-content-sha256" #"^[0-9a-f]{64}$"
                "Authorization"        #"^AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/.*SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date.*"}
               (:headers req))))
-    (testing "body is an Anthropic Messages request without the top-level cache_control mantle rejects"
+    (testing "body is an Anthropic Messages request without the top-level cache_control"
       (is (=? {:model    "anthropic.claude-haiku-4-5"
                :stream   true
                :system   [{:type "text" :text "be brief" :cache_control {:type "ephemeral"}}]
@@ -375,6 +376,46 @@
                           {:type "tool_use" :id "call-1"}]}]
               (:messages body))))))
 
+(defn- cache-marker-count
+  "The number of maps anywhere in `body` that carry a `cache_control` key."
+  [body]
+  (count (filter #(and (map? %) (contains? % :cache_control))
+                 (tree-seq coll? seq body))))
+
+(defn- marked-message-blocks
+  "The content blocks of `body`'s messages that carry a `cache_control` key."
+  [body]
+  (filter :cache_control (mapcat :content (:messages body))))
+
+(deftest message-history-cache-breakpoint-test
+  (doseq [model ["anthropic.claude-haiku-4-5"
+                 "global.anthropic.claude-haiku-4-5-20251001-v1:0"]]
+    (testing model
+      (testing "the history marker moves from the top level to the last block of the last message"
+        (let [body       (captured-body! {:model  model
+                                          :system "be brief"
+                                          :tools  [(metabot.tu/get-time-tool)]
+                                          :input  [{:role :user :content "q1"}
+                                                   {:type :tool-input :id "call-1" :function "get-time"
+                                                    :arguments {:tz "UTC"}}
+                                                   {:type :tool-output :id "call-1"
+                                                    :result {:output "12:00"}}]})
+              last-block (last (:content (last (:messages body))))]
+          (is (=? {:cache_control (symbol "nil #_\"key is not present.\"")} body))
+          (is (= "tool_result" (:type last-block)))
+          (is (= {:type "ephemeral"} (:cache_control last-block)))
+          (testing "no other message block has a marker"
+            (is (= [last-block] (marked-message-blocks body))))
+          (testing "tools, system and history: 3 markers, under Claude's limit of 4"
+            (is (= 3 (cache-marker-count body))))))
+      (testing "structured output gets the history marker too"
+        (let [body (captured-body! {:model  model
+                                    :system "be brief"
+                                    :schema {:type "object"}})]
+          (is (=? {:cache_control (symbol "nil #_\"key is not present.\"")} body))
+          (is (= {:type "ephemeral"} (:cache_control (last (:content (last (:messages body)))))))
+          (is (= 2 (cache-marker-count body))))))))
+
 (deftest reasoning-gate-matches-request-config-test
   (doseq [model (keys @#'bedrock/supported-models)]
     (testing model
@@ -412,7 +453,7 @@
                                :input [{:role :user :content "hi"}]}))))
 
 (deftest ^:parallel mantle-anthropic-body-test
-  (testing "drops only the top-level cache_control, preserving content-block-level markers"
+  (testing "a body without messages loses the top-level cache_control and keeps content-block-level markers"
     (is (= {:model "anthropic.claude-haiku-4-5"
             :system [{:type "text" :text "s" :cache_control {:type "ephemeral"}}]}
            (bedrock/->mantle-anthropic-body
