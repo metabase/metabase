@@ -5,7 +5,6 @@ import {
   NumberInput,
   SegmentedControl,
   Switch,
-  Text,
   TextInputBlurChange,
 } from "metabase/ui";
 import type { Widget } from "metabase/viz-core";
@@ -15,6 +14,7 @@ import {
   type Choice,
   MoreOptions,
   Option,
+  Section,
   SettingRow,
   SmallSelect,
 } from "./DisplayControls";
@@ -77,33 +77,60 @@ function getXAxisScaleChoices(
     .map((value) => ({ value, label: X_AXIS_SCALE_LABELS[value]() }));
 }
 
+const isYAxisScale = (value: unknown): value is YAxisScale =>
+  value === "linear" || value === "pow" || value === "log";
+
 const getYAxisScaleChoices = (): Choice<YAxisScale>[] => [
   { value: "linear", label: t`Linear` },
   { value: "pow", label: t`Power` },
   { value: "log", label: t`Log` },
 ];
 
-export function XAxisSettings({ cardDisplay }: { cardDisplay: CardDisplay }) {
+/**
+ * PROTOTYPE: the "Axes" tab: the settings of the x-axis, then those of the y-axis (Figma node
+ * 162:14347).
+ */
+export function AxesSettings({ cardDisplay }: { cardDisplay: CardDisplay }) {
+  return (
+    <>
+      <XAxisSettings cardDisplay={cardDisplay} />
+      <Box className={S.Divider} />
+      <YAxisSettings cardDisplay={cardDisplay} />
+    </>
+  );
+}
+
+function XAxisSettings({ cardDisplay }: { cardDisplay: CardDisplay }) {
   const { settings, widgets, has, update } = cardDisplay;
   const hasLabel = has("graph.x_axis.labels_enabled");
   const hasLines = has("graph.x_axis.axis_enabled");
   const scaleChoices = getXAxisScaleChoices(widgets.get("graph.x_axis.scale"));
-  if (!hasLabel && !hasLines && scaleChoices.length === 0) {
-    return null;
-  }
+  const scale = scaleChoices.find(
+    (choice) => choice.value === settings["graph.x_axis.scale"],
+  );
 
   const labelMode = getLabelMode(settings["graph.x_axis.labels_enabled"]);
   const lines = settings["graph.x_axis.axis_enabled"] ?? true;
   const tickLayout = lines === true || lines === false ? "auto" : lines;
 
   return (
-    <Box className={S.Group}>
-      <Text className={S.Heading}>{t`X-axis`}</Text>
+    <>
+      <Section className={S.isFirst} heading={t`X-axis`}>
+        <TextInputBlurChange
+          className={S.Field}
+          aria-label={t`X-axis label`}
+          disabled={labelMode === "hide"}
+          value={settings["graph.x_axis.title_text"] ?? ""}
+          onBlurChange={(event) =>
+            update({ "graph.x_axis.title_text": event.target.value })
+          }
+        />
+      </Section>
       {hasLabel && (
         <SettingRow
           aside={
             <SmallSelect
-              label={t`Show the x-axis label`}
+              label={t`X-axis label visibility`}
               value={labelMode}
               choices={getLabelChoices()}
               onChange={(mode) =>
@@ -113,18 +140,22 @@ export function XAxisSettings({ cardDisplay }: { cardDisplay: CardDisplay }) {
               }
             />
           }
-          below={
-            <TextInputBlurChange
-              aria-label={t`X-axis label`}
-              disabled={labelMode === "hide"}
-              value={settings["graph.x_axis.title_text"] ?? ""}
-              onBlurChange={(event) =>
-                update({ "graph.x_axis.title_text": event.target.value })
-              }
+        >
+          {t`Label visibility`}
+        </SettingRow>
+      )}
+      {scale != null && (
+        <SettingRow
+          aside={
+            <SmallSelect
+              label={t`X-axis scale`}
+              value={scale.value}
+              choices={scaleChoices}
+              onChange={(value) => update({ "graph.x_axis.scale": value })}
             />
           }
         >
-          <Text>{t`Label`}</Text>
+          {t`Scale`}
         </SettingRow>
       )}
       {hasLines && (
@@ -159,47 +190,34 @@ export function XAxisSettings({ cardDisplay }: { cardDisplay: CardDisplay }) {
           />
         </SettingRow>
       )}
-      {scaleChoices.length > 0 && (
-        <SettingRow
-          below={
-            <SegmentedControl
-              fullWidth
-              aria-label={t`X-axis scale`}
-              value={settings["graph.x_axis.scale"]}
-              data={scaleChoices}
-              onChange={(scale) => update({ "graph.x_axis.scale": scale })}
-            />
-          }
-        >
-          <Text>{t`Scale`}</Text>
-        </SettingRow>
-      )}
-    </Box>
+    </>
   );
 }
 
-export function YAxisSettings({ cardDisplay }: { cardDisplay: CardDisplay }) {
+function YAxisSettings({ cardDisplay }: { cardDisplay: CardDisplay }) {
   const { settings, has, update } = cardDisplay;
-  const hasLabel = has("graph.y_axis.labels_enabled");
-  const hasLines = has("graph.y_axis.axis_enabled");
-  const hasScale = has("graph.y_axis.scale");
-  const hasSplit = has("graph.y_axis.auto_split");
-  const hasRange = has("graph.y_axis.auto_range");
-  if (!hasLabel && !hasLines && !hasScale && !hasSplit && !hasRange) {
-    return null;
-  }
-
   const labelMode = getLabelMode(settings["graph.y_axis.labels_enabled"]);
   const isAutoRange = settings["graph.y_axis.auto_range"] !== false;
+  const scale = settings["graph.y_axis.scale"];
 
   return (
-    <Box className={S.Group}>
-      <Text className={S.Heading}>{t`Y-axis`}</Text>
-      {hasLabel && (
+    <>
+      <Section className={S.isAfterDivider} heading={t`Y-axis`}>
+        <TextInputBlurChange
+          className={S.Field}
+          aria-label={t`Y-axis label`}
+          disabled={labelMode === "hide"}
+          value={settings["graph.y_axis.title_text"] ?? ""}
+          onBlurChange={(event) =>
+            update({ "graph.y_axis.title_text": event.target.value })
+          }
+        />
+      </Section>
+      {has("graph.y_axis.labels_enabled") && (
         <SettingRow
           aside={
             <SmallSelect
-              label={t`Show the y-axis label`}
+              label={t`Y-axis label visibility`}
               value={labelMode}
               choices={getLabelChoices()}
               onChange={(mode) =>
@@ -209,21 +227,25 @@ export function YAxisSettings({ cardDisplay }: { cardDisplay: CardDisplay }) {
               }
             />
           }
-          below={
-            <TextInputBlurChange
-              aria-label={t`Y-axis label`}
-              disabled={labelMode === "hide"}
-              value={settings["graph.y_axis.title_text"] ?? ""}
-              onBlurChange={(event) =>
-                update({ "graph.y_axis.title_text": event.target.value })
-              }
+        >
+          {t`Label visibility`}
+        </SettingRow>
+      )}
+      {has("graph.y_axis.scale") && (
+        <SettingRow
+          aside={
+            <SmallSelect
+              label={t`Y-axis scale`}
+              value={isYAxisScale(scale) ? scale : "linear"}
+              choices={getYAxisScaleChoices()}
+              onChange={(value) => update({ "graph.y_axis.scale": value })}
             />
           }
         >
-          <Text>{t`Label`}</Text>
+          {t`Scale`}
         </SettingRow>
       )}
-      {hasLines && (
+      {has("graph.y_axis.axis_enabled") && (
         <SettingRow>
           <Switch
             label={t`Lines and ticks`}
@@ -234,39 +256,16 @@ export function YAxisSettings({ cardDisplay }: { cardDisplay: CardDisplay }) {
           />
         </SettingRow>
       )}
-      {hasScale && (
-        <SettingRow
-          below={
-            <SegmentedControl
-              fullWidth
-              aria-label={t`Y-axis scale`}
-              value={settings["graph.y_axis.scale"]}
-              data={getYAxisScaleChoices()}
-              onChange={(scale) => update({ "graph.y_axis.scale": scale })}
-            />
-          }
-        >
-          <Text>{t`Scale`}</Text>
-        </SettingRow>
-      )}
-      {hasSplit && (
-        <SettingRow>
-          <Switch
-            label={t`Split y-axis when necessary`}
-            checked={settings["graph.y_axis.auto_split"] !== false}
-            onChange={(event) =>
-              update({ "graph.y_axis.auto_split": event.target.checked })
-            }
-          />
-        </SettingRow>
-      )}
-      {hasRange && (
+      {has("graph.y_axis.auto_range") && (
         <SettingRow
           below={
             !isAutoRange && (
-              <Box className={S.Pair}>
+              <>
                 <NumberInput
-                  label={t`Min`}
+                  className={S.Field}
+                  aria-label={t`Y-axis minimum`}
+                  placeholder={t`Min`}
+                  hideControls
                   value={settings["graph.y_axis.min"] ?? ""}
                   onChange={(value) =>
                     typeof value === "number" &&
@@ -274,14 +273,17 @@ export function YAxisSettings({ cardDisplay }: { cardDisplay: CardDisplay }) {
                   }
                 />
                 <NumberInput
-                  label={t`Max`}
+                  className={S.Field}
+                  aria-label={t`Y-axis maximum`}
+                  placeholder={t`Max`}
+                  hideControls
                   value={settings["graph.y_axis.max"] ?? ""}
                   onChange={(value) =>
                     typeof value === "number" &&
                     update({ "graph.y_axis.max": value })
                   }
                 />
-              </Box>
+              </>
             )
           }
         >
@@ -294,6 +296,17 @@ export function YAxisSettings({ cardDisplay }: { cardDisplay: CardDisplay }) {
           />
         </SettingRow>
       )}
-    </Box>
+      {has("graph.y_axis.auto_split") && (
+        <SettingRow>
+          <Switch
+            label={t`Split y-axis when necessary`}
+            checked={settings["graph.y_axis.auto_split"] !== false}
+            onChange={(event) =>
+              update({ "graph.y_axis.auto_split": event.target.checked })
+            }
+          />
+        </SettingRow>
+      )}
+    </>
   );
 }

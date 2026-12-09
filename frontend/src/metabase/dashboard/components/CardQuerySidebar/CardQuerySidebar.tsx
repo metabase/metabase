@@ -1,5 +1,5 @@
 import cx from "classnames";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { t } from "ttag";
 
 import { useDispatch, useSelector } from "metabase/redux";
@@ -10,24 +10,31 @@ import {
   Flex,
   Icon,
   ScrollArea,
-  Tabs,
+  SegmentedControl,
   Text,
 } from "metabase/ui";
 import { isQuestionDashCard } from "metabase/utils/dashboard";
 import { isCartesianChart } from "metabase/viz-core";
 import type { DashboardCard, QuestionDashboardCard } from "metabase-types/api";
 
-import { openAddQuestionSidebar } from "../../actions/ui";
+import {
+  closeSidebar as closeSidebarAction,
+  openAddQuestionSidebar,
+} from "../../actions/ui";
 import { useDashboardContext } from "../../context";
 import { getDashCardById } from "../../selectors";
 import { useDashboardMode } from "../DashboardMode";
 
 import { CardDataEditor } from "./CardDataEditor";
 import S from "./CardQuerySidebar.module.css";
-import { DisplayTab, type StyleSection, isStyleSection } from "./DisplayTab";
+import { AxesSettings } from "./DisplayAxes";
+import { SeriesDetail, getSeriesItems } from "./DisplaySeries";
+import { ChartSettings, DisplaySettings, type StyleTab } from "./DisplayTab";
+import DisplayS from "./DisplayTab.module.css";
 import { SeriesQueryEditor } from "./SeriesQueryEditor";
 import { applyCardDraft } from "./actions";
 import type { CardDraft } from "./card-draft";
+import { useCardDisplay } from "./use-card-display";
 import { useCardDraft } from "./use-card-draft";
 
 /**
@@ -43,14 +50,16 @@ export function CardQuerySidebar() {
     dashcardId == null ? undefined : getDashCardById(state, dashcardId),
   );
 
-  // a card that was removed has nothing to show: "Add" takes the panel's place
+  // A card that was removed has nothing to show. In "Build", "Add" takes the panel's place; in
+  // "Style" the panel closes, as there is nothing to add there.
   const dispatch = useDispatch();
+  const isStyling = useDashboardMode() === "style";
   const isGone = dashcard == null || dashcard.isRemoved === true;
   useEffect(() => {
     if (isGone) {
-      dispatch(openAddQuestionSidebar());
+      dispatch(isStyling ? closeSidebarAction() : openAddQuestionSidebar());
     }
-  }, [isGone, dispatch]);
+  }, [isGone, isStyling, dispatch]);
 
   if (dashcard == null || isGone) {
     return null;
@@ -83,10 +92,30 @@ function CardPanel({
   const isStyling = useDashboardMode() === "style";
   const [isWritingQuery, setIsWritingQuery] = useState(startsWithNewQuery);
   const isEditingQuery = isWritingQuery && !isStyling;
-  const isQuestionCard = isQuestionDashCard(dashcard);
 
   const handleChange = (nextDraft: CardDraft) =>
     dispatch(applyCardDraft({ dashcardId: dashcard.id, draft: nextDraft }));
+
+  if (isStyling) {
+    return (
+      <Box
+        component="aside"
+        className={S.Sidebar}
+        data-testid="card-query-sidebar"
+      >
+        {isQuestionDashCard(dashcard) ? (
+          <StylePanel dashcard={dashcard} onClose={onClose} />
+        ) : (
+          <>
+            <PanelHeader title={t`Card`} onClose={onClose} />
+            <Text c="text-secondary" px="lg">
+              {t`Add data to this card in "Build" before styling it.`}
+            </Text>
+          </>
+        )}
+      </Box>
+    );
+  }
 
   return (
     <Box
@@ -94,89 +123,161 @@ function CardPanel({
       className={cx(S.Sidebar, { [S.isWide]: isEditingQuery })}
       data-testid="card-query-sidebar"
     >
-      <Flex className={S.Header}>
-        <Text className={S.Title}>
-          {isEditingQuery ? t`New query` : t`Card`}
-        </Text>
-        <Flex align="center" gap="md">
-          {isEditingQuery && (
-            <Button
-              variant="subtle"
-              size="compact-md"
-              onClick={() => setIsWritingQuery(false)}
-            >{t`Done`}</Button>
-          )}
-          {/* PROTOTYPE: the card's overflow menu comes later; the button does nothing yet */}
-          <ActionIcon
-            className={S.HeaderButton}
+      <PanelHeader
+        title={isEditingQuery ? t`New query` : t`Card`}
+        onClose={onClose}
+      >
+        {isEditingQuery && (
+          <Button
             variant="subtle"
-            aria-label={t`More`}
-          >
-            <Icon name="ellipsis" />
-          </ActionIcon>
-          <ActionIcon
-            className={S.HeaderButton}
-            variant="subtle"
-            aria-label={t`Close`}
-            onClick={onClose}
-          >
-            <Icon name="close" />
-          </ActionIcon>
-        </Flex>
-      </Flex>
-      {isStyling && isQuestionCard && <StylePanel dashcard={dashcard} />}
-      {isStyling && !isQuestionCard && (
-        <Text c="text-secondary" px="lg">
-          {t`Add data to this card in "Build" before styling it.`}
-        </Text>
-      )}
-      {isEditingQuery && (
-        <ScrollArea className={S.TabPanel}>
+            size="compact-md"
+            onClick={() => setIsWritingQuery(false)}
+          >{t`Done`}</Button>
+        )}
+        {/* PROTOTYPE: the card's overflow menu comes later; the button does nothing yet */}
+        <ActionIcon
+          className={S.HeaderButton}
+          variant="subtle"
+          aria-label={t`More`}
+        >
+          <Icon name="ellipsis" />
+        </ActionIcon>
+      </PanelHeader>
+      <ScrollArea className={S.TabPanel}>
+        {isEditingQuery ? (
           <SeriesQueryEditor
             dashcardId={dashcard.id}
             draft={draft}
             seriesId={null}
           />
-        </ScrollArea>
-      )}
-      {!isStyling && !isEditingQuery && (
-        <ScrollArea className={S.TabPanel}>
+        ) : (
           <CardDataEditor
             dashcardId={dashcard.id}
             draft={draft}
             onChange={handleChange}
           />
-        </ScrollArea>
-      )}
+        )}
+      </ScrollArea>
     </Box>
   );
 }
 
-/** The card panel in "Style": the display settings in three tabs. Only a chart with axes has the axis tabs. */
-function StylePanel({ dashcard }: { dashcard: QuestionDashboardCard }) {
-  const [pickedSection, setSection] = useState<StyleSection>("display");
-  const hasAxes = isCartesianChart(dashcard.card.display);
-  const section = hasAxes ? pickedSection : "display";
+/**
+ * The panel's top bar: its title, with a back arrow before it on a page that has one to go back
+ * from, then the panel's buttons, the last of which closes it.
+ */
+function PanelHeader({
+  title,
+  children,
+  onBack,
+  onClose,
+}: {
+  title: string;
+  children?: ReactNode;
+  onBack?: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <Flex className={S.Header}>
+      <Flex align="center" gap="sm">
+        {onBack != null && (
+          <ActionIcon
+            className={S.HeaderButton}
+            variant="subtle"
+            aria-label={t`Back`}
+            onClick={onBack}
+          >
+            <Icon name="chevronleft" />
+          </ActionIcon>
+        )}
+        <Text className={S.Title}>{title}</Text>
+      </Flex>
+      <Flex align="center" gap="md">
+        {children}
+        <ActionIcon
+          className={S.HeaderButton}
+          variant="subtle"
+          aria-label={t`Close`}
+          onClick={onClose}
+        >
+          <Icon name="close" />
+        </ActionIcon>
+      </Flex>
+    </Flex>
+  );
+}
+
+/**
+ * The card panel in "Style": the card's display settings in the "Chart", "Display" and "Axes"
+ * tabs, and a page for each series, opened from "Display". The top bar and the tabs stay in
+ * place while the settings scroll. Only a chart with axes has the "Axes" tab.
+ * Figma: "Replace the visualizer", nodes 156:25362, 162:6689, 162:13780 and 162:14347.
+ */
+function StylePanel({
+  dashcard,
+  onClose,
+}: {
+  dashcard: QuestionDashboardCard;
+  onClose: () => void;
+}) {
+  const cardDisplay = useCardDisplay(dashcard);
+  const [pickedTab, setTab] = useState<StyleTab>("chart");
+  const [openSeriesKey, setOpenSeriesKey] = useState<string | null>(null);
+  const { display } = dashcard.card;
+  const hasAxes = isCartesianChart(display);
+  const tab = hasAxes || pickedTab !== "axes" ? pickedTab : "chart";
+  const seriesItems = getSeriesItems(cardDisplay, display);
+  const openSeries = seriesItems.find((item) => item.key === openSeriesKey);
+
+  if (openSeries != null) {
+    return (
+      <>
+        <PanelHeader
+          title={t`Series`}
+          onBack={() => setOpenSeriesKey(null)}
+          onClose={onClose}
+        />
+        <ScrollArea className={S.TabPanel}>
+          <SeriesDetail
+            item={openSeries}
+            cardDisplay={cardDisplay}
+            chartDisplay={display}
+          />
+        </ScrollArea>
+      </>
+    );
+  }
 
   return (
     <>
-      <Tabs
-        className={S.TabBar}
-        value={section}
-        onChange={(value) => {
-          if (isStyleSection(value)) {
-            setSection(value);
-          }
-        }}
-      >
-        <Tabs.List>
-          <Tabs.Tab value="display">{t`Display`}</Tabs.Tab>
-          {hasAxes && <Tabs.Tab value="x-axis">{t`X-axis`}</Tabs.Tab>}
-          {hasAxes && <Tabs.Tab value="y-axis">{t`Y-axis`}</Tabs.Tab>}
-        </Tabs.List>
-      </Tabs>
+      <PanelHeader title={t`Card`} onClose={onClose} />
+      <Box className={S.TabBar}>
+        <SegmentedControl
+          className={DisplayS.Tabs}
+          fullWidth
+          aria-label={t`Style settings`}
+          value={tab}
+          data={[
+            { value: "chart", label: t`Chart` },
+            { value: "display", label: t`Display` },
+            ...(hasAxes ? [{ value: "axes" as const, label: t`Axes` }] : []),
+          ]}
+          onChange={setTab}
+        />
+      </Box>
       <ScrollArea className={S.TabPanel}>
-        <DisplayTab dashcard={dashcard} section={section} />
+        {tab === "chart" && (
+          <ChartSettings dashcard={dashcard} cardDisplay={cardDisplay} />
+        )}
+        {tab === "display" && (
+          <DisplaySettings
+            cardDisplay={cardDisplay}
+            cardName={dashcard.card.name}
+            seriesItems={seriesItems}
+            onOpenSeries={setOpenSeriesKey}
+          />
+        )}
+        {tab === "axes" && <AxesSettings cardDisplay={cardDisplay} />}
       </ScrollArea>
     </>
   );

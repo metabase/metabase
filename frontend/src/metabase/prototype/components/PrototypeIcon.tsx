@@ -9,6 +9,7 @@ import calendarSmallIcon from "metabase/prototype_img/icons/Icon=calendar-small.
 import calendarIcon from "metabase/prototype_img/icons/Icon=calendar.svg?source";
 import categorySmallIcon from "metabase/prototype_img/icons/Icon=category-small.svg?source";
 import categoryIcon from "metabase/prototype_img/icons/Icon=category.svg?source";
+import chevronrightSmallIcon from "metabase/prototype_img/icons/Icon=chevronright-small.svg?source";
 import copyIcon from "metabase/prototype_img/icons/Icon=copy.svg?source";
 import detailIcon from "metabase/prototype_img/icons/Icon=detail.svg?source";
 import expandSmallIcon from "metabase/prototype_img/icons/Icon=expand-small.svg?source";
@@ -37,6 +38,7 @@ import sankeyIcon from "metabase/prototype_img/icons/Icon=sankey.svg?source";
 import searchSmallIcon from "metabase/prototype_img/icons/Icon=search-small.svg?source";
 import sectionIcon from "metabase/prototype_img/icons/Icon=section.svg?source";
 import settingsSmallIcon from "metabase/prototype_img/icons/Icon=settings-small.svg?source";
+import slidersSmallIcon from "metabase/prototype_img/icons/Icon=sliders-small.svg?source";
 import smartscalarIcon from "metabase/prototype_img/icons/Icon=smartscalar.svg?source";
 import tableIcon from "metabase/prototype_img/icons/Icon=table.svg?source";
 import textIcon from "metabase/prototype_img/icons/Icon=text.svg?source";
@@ -54,6 +56,7 @@ const ICONS = {
   calendar_small: calendarSmallIcon,
   category: categoryIcon,
   category_small: categorySmallIcon,
+  chevronright_small: chevronrightSmallIcon,
   expand_small: expandSmallIcon,
   measure_small: measureSmallIcon,
   metric_small: metricSmallIcon,
@@ -63,6 +66,7 @@ const ICONS = {
   pin_small: pinSmallIcon,
   search_small: searchSmallIcon,
   settings_small: settingsSmallIcon,
+  sliders_small: slidersSmallIcon,
   warning_small: warningSmallIcon,
   area: areaIcon,
   bar: barIcon,

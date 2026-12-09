@@ -1,3 +1,5 @@
+import { useEffect } from "react";
+
 import { SIDEBAR_NAME } from "metabase/dashboard/constants";
 import { useDashboardContext } from "metabase/dashboard/context";
 
@@ -7,13 +9,27 @@ import { CardQuerySidebar } from "./CardQuerySidebar";
 import { ClickBehaviorSidebar } from "./ClickBehaviorSidebar/ClickBehaviorSidebar";
 import { DashboardEventsSidebar } from "./DashboardEventsSidebar";
 import { DashboardInfoSidebar } from "./DashboardInfoSidebar";
+import { useDashboardMode } from "./DashboardMode";
 import { DashboardSettingsSidebar } from "./DashboardSettingsSidebar";
 import DashboardSubscriptionsSidebar from "./DashboardSubscriptionsSidebar";
 import { ParameterSidebar } from "./ParameterSidebar";
 
 export function DashboardSidebars() {
-  const { isFullscreen, sidebar } = useDashboardContext();
-  if (isFullscreen) {
+  const { isFullscreen, isEditing, sidebar, closeSidebar } =
+    useDashboardContext();
+
+  // PROTOTYPE: "Style" has nothing to add, so the "Add" panel is never there: it closes when the
+  // dashboard goes to "Style"
+  const isStyling = useDashboardMode() === "style" && isEditing;
+  const isHiddenAddPanel =
+    isStyling && sidebar.name === SIDEBAR_NAME.addQuestion;
+  useEffect(() => {
+    if (isHiddenAddPanel) {
+      closeSidebar();
+    }
+  }, [isHiddenAddPanel, closeSidebar]);
+
+  if (isFullscreen || isHiddenAddPanel) {
     return null;
   }
 

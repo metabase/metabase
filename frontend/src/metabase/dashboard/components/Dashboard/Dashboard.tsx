@@ -8,7 +8,10 @@ import {
 } from "react";
 
 import DashboardS from "metabase/css/dashboard.module.css";
-import { openAddQuestionSidebar } from "metabase/dashboard/actions";
+import {
+  closeSidebar,
+  openAddQuestionSidebar,
+} from "metabase/dashboard/actions";
 import { DashboardHeader } from "metabase/dashboard/components/DashboardHeader";
 import { SIDEBAR_NAME } from "metabase/dashboard/constants";
 import { useDashboardContext } from "metabase/dashboard/context";
@@ -28,7 +31,11 @@ import {
   ExportAsPdfButton,
   FullscreenToggle,
 } from "../DashboardHeader/buttons";
-import { EDIT_BAR_SLOT_ID, setDashboardMode } from "../DashboardMode";
+import {
+  EDIT_BAR_SLOT_ID,
+  setDashboardMode,
+  useDashboardMode,
+} from "../DashboardMode";
 import { DashboardParameterPanel } from "../DashboardParameterPanel";
 import { DashboardSidebars } from "../DashboardSidebars";
 import { DashboardTabs } from "../DashboardTabs";
@@ -197,6 +204,7 @@ function CanvasScrollArea({
   children: ReactNode;
 }) {
   const dispatch = useDispatch();
+  const mode = useDashboardMode();
   // A drag that starts on a card and ends on the canvas, e.g. a resize, also ends in a click on
   // the canvas. Only a click that starts on the canvas too deselects.
   const didPressCanvasRef = useRef(false);
@@ -213,10 +221,13 @@ function CanvasScrollArea({
       onMouseDown={(event) => {
         didPressCanvasRef.current = isOnCanvas(event);
       }}
-      // a click on the canvas, outside the cards, deselects the card: "Add" replaces its panel
+      // A click on the canvas, outside the cards, deselects the card. In "Build", "Add" replaces
+      // its panel; in "Style" the panel closes, as there is nothing to add there.
       onClick={(event) => {
         if (hasSelectedCard && didPressCanvasRef.current && isOnCanvas(event)) {
-          dispatch(openAddQuestionSidebar());
+          dispatch(
+            mode === "style" ? closeSidebar() : openAddQuestionSidebar(),
+          );
         }
       }}
     >

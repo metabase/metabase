@@ -1,52 +1,127 @@
 /*
- * PROTOTYPE: the Display tab of the card side panel.
- * Figma: "Replace the visualizer", node 64:6448.
+ * PROTOTYPE: the card side panel in "Style": the Chart, Display and Axes tabs, and a series' own page.
+ * Figma: "Replace the visualizer", nodes 156:25362, 162:6689, 162:13780 and 162:14347.
  */
 
-/* A block of settings (chart type, general, X-axis, Y-axis). The padding here plus a row's own
-   padding gives the bigger space at the top and bottom of a block */
-.Group {
-  padding: var(--mantine-spacing-md) 0;
-}
-
-/* The grey band between two blocks */
-.Group + .Group {
-  border-top: 0.5rem solid var(--mb-color-background_page-secondary);
-}
-
-/* The name of a block ("X-axis", "Y-axis") */
-.Heading {
-  padding: var(--mantine-spacing-md) var(--mantine-spacing-lg) 0;
-  font-weight: bold;
-  color: var(--mb-color-text-primary);
-}
-
-/* One setting. `gap` is the space between its main line and anything it shows under it */
+/* One setting: a line as tall as the others, and a thin line under it */
 .Row {
-  display: flex;
-  flex-direction: column;
-  gap: var(--mantine-spacing-md);
-  padding: var(--mantine-spacing-lg);
+  border-bottom: 0.5px solid var(--mb-color-border-neutral);
 }
 
-/* The thin line between two settings */
-.Row + .Row {
-  border-top: 1px solid var(--mb-color-border-neutral);
+/* The last setting before a grey band has no line: the band draws its own */
+.Row:has(+ .Divider) {
+  border-bottom: none;
 }
 
-/* The main line of a setting: the switch or label on the left, an extra control on the right */
+/* The main line of a setting: the switch or name on the left, an extra control on the right */
 .RowLine {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--mantine-spacing-md);
-  min-height: 1.5rem;
+  height: 3.5rem;
+  padding: 0 var(--mantine-spacing-lg);
 }
 
-/* Two fields side by side (the y-axis min and max) */
-.Pair {
+/* The name of a setting that has no switch */
+.RowLabel {
+  font-size: var(--mantine-font-size-md);
+  line-height: 1.25rem;
+  white-space: nowrap;
+  color: var(--mb-color-text-primary);
+}
+
+/* What a setting shows under its line (the y-axis min and max) */
+.RowBelow {
   display: flex;
   gap: var(--mantine-spacing-sm);
+  padding: 0 var(--mantine-spacing-lg) var(--mantine-spacing-lg);
+}
+
+/* A block with a name on top; `gap` is the space between the name and what is under it */
+.Section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-lg);
+  padding: var(--mantine-spacing-xl) var(--mantine-spacing-lg);
+  border-bottom: 0.5px solid var(--mb-color-border-neutral);
+}
+
+/* The first block is closer to the tabs, or to the panel's title, above it */
+.Section.isFirst {
+  padding-top: var(--mantine-spacing-sm);
+}
+
+/* The first block after a grey band has more room above it */
+.Section.isAfterDivider {
+  padding-top: 2.5rem;
+}
+
+/* A block that goes on in the next one, with no line between the two */
+.Section.isJoined {
+  border-bottom: none;
+}
+
+/* The block that such a block goes on in */
+.Section.isContinued {
+  padding-top: 0;
+}
+
+/* The small grey name of a block ("Series") */
+.SectionLabel {
+  font-size: var(--mantine-font-size-sm);
+  line-height: 1.15;
+  color: var(--mb-color-text-secondary);
+}
+
+/* The bold name of a block ("X-axis", "Y-axis") */
+.Heading {
+  font-size: var(--mantine-font-size-md);
+  font-weight: bold;
+  line-height: 1rem;
+  color: var(--mb-color-text-primary);
+}
+
+/* The grey band between the x-axis and the y-axis settings */
+.Divider {
+  height: 0.5rem;
+  border-top: 0.5px solid var(--mb-color-border-neutral);
+  background-color: var(--mb-color-background_page-secondary);
+}
+
+/* Fields one under the other (the card's title and description); `gap` is the space between them */
+.Fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-sm);
+}
+
+/* A text field of the panel: lower than the app's, with a thinner border */
+.Field input,
+.Field textarea {
+  min-height: 2rem;
+  height: 2rem;
+  padding: 0 var(--mantine-spacing-sm);
+  border-width: 0.5px;
+  border-radius: var(--mantine-radius-xs);
+  font-size: var(--mantine-font-size-md);
+  line-height: 1.25rem;
+  color: var(--mb-color-text-primary);
+
+  &:not(:focus) {
+    border-color: var(--mb-color-border-neutral-strongest);
+  }
+
+  &::placeholder {
+    color: var(--mb-color-text-disabled);
+  }
+}
+
+/* The card's description */
+.Field textarea {
+  height: 4.5rem;
+  padding: var(--mantine-spacing-xs) var(--mantine-spacing-sm);
+  resize: none;
 }
 
 /* The small dropdown on the right of a setting ("Auto") */
@@ -55,87 +130,51 @@
   width: 6.5rem;
 }
 
-/* The list of series above the chart types */
-.SeriesList {
-  border-bottom: 1px solid var(--mb-color-border-neutral);
+/* The small field on the right of a setting (the goal's value) */
+.SmallInput {
+  flex: none;
+  width: 6.5rem;
 }
 
-/* One series in the list: its color and name on the left, an arrow on the right */
-.Series {
-  display: flex;
-  align-items: center;
-  gap: var(--mantine-spacing-md);
-  width: 100%;
-  padding: var(--mantine-spacing-md) var(--mantine-spacing-lg);
-  font-weight: bold;
+/* the class is doubled to win over the app's own rules for a field's shadow */
+.SmallSelect.SmallSelect input,
+.SmallInput.SmallInput input {
+  min-height: 1.5rem;
+  height: 1.5rem;
+  padding: 0 var(--mantine-spacing-xs);
+  border-width: 0.5px;
+  border-radius: var(--mantine-radius-xs);
+  box-shadow: var(--mantine-shadow-xs);
+  font-size: var(--mantine-font-size-sm);
+  line-height: 1.15;
   color: var(--mb-color-text-primary);
+
+  &:not(:focus) {
+    border-color: var(--mb-color-border-neutral-strongest);
+  }
+}
+
+/* The dropdown's value leaves room for the chevron, and is cut with "…" when too long */
+.SmallSelect input {
+  padding-right: 1.5rem;
+  text-overflow: ellipsis;
   cursor: pointer;
 }
 
-.Series:hover {
-  background-color: var(--mb-color-background_surface-hover);
+/* The Chart / Display / Axes switch, and a switch of icons on a series' page: bigger names than the app's */
+.Tabs label {
+  font-size: var(--mantine-font-size-md);
+  line-height: 1.22;
 }
 
-/* The thin line between two series */
-.Series + .Series {
-  border-top: 1px solid var(--mb-color-border-neutral);
-}
-
-/* The name of a series takes the free space and is cut with "…" when too long */
-.SeriesName {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* The round color of a series */
-.SeriesColor {
+/* The "sliders" button on the right of a setting */
+.MoreButton {
   flex: none;
   width: 1.5rem;
+  min-width: 1.5rem;
   height: 1.5rem;
-  border-radius: 50%;
-}
-
-/* The arrow of a series, and the "back" arrow on a series' own page */
-.SeriesArrow {
-  flex: none;
-  color: var(--mb-color-text-secondary);
-}
-
-/* The chart types, three in a line; `gap` is the space between the tiles */
-.ChartTypes {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--mantine-spacing-sm);
-}
-
-/* One chart type: its icon above its name */
-.ChartType {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--mantine-spacing-xs);
-  padding: var(--mantine-spacing-md);
-  border: 1px solid var(--mb-color-border-neutral);
-  border-radius: var(--mantine-radius-md);
-  background-color: var(--mb-color-background_surface-primary);
-  box-shadow: var(--mantine-shadow-xs);
-  color: var(--mb-color-text-secondary);
-  cursor: pointer;
-}
-
-.ChartType:hover {
-  background-color: var(--mb-color-background_surface-hover);
-}
-
-/* The chart type in use: a blue ring with a thin white gap around the tile */
-.ChartType.isSelected {
-  box-shadow:
-    0 0 0 2px var(--mb-color-background_surface-primary),
-    0 0 0 3px var(--mb-color-core-brand);
+  min-height: 1.5rem;
+  border-radius: var(--mantine-radius-xxs);
   color: var(--mb-color-text-primary);
 }
 
@@ -152,6 +191,169 @@
 .OptionLabel {
   margin-bottom: var(--mantine-spacing-xs);
   font-size: var(--mantine-font-size-sm);
-  font-weight: bold;
+  line-height: 1.15;
   color: var(--mb-color-text-secondary);
+}
+
+/* The chart types and "Show more" under them; `gap` is the space between the two */
+.ChartTypes {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--mantine-spacing-xl);
+  padding: var(--mantine-spacing-xl) 2rem;
+  border-bottom: 0.5px solid var(--mb-color-border-neutral);
+}
+
+/* The chart types, four in a line, spread over the width; `row-gap` is the space between lines */
+.ChartTypeGrid {
+  display: grid;
+  grid-template-columns: repeat(4, 2.5rem);
+  justify-content: space-between;
+  row-gap: var(--mantine-spacing-xl);
+  width: 100%;
+}
+
+/* One chart type: its round icon above its name; `gap` is the space between them */
+.ChartType {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+  width: 2.5rem;
+  color: var(--mb-color-text-secondary);
+  cursor: pointer;
+}
+
+/* The round icon of a chart type */
+.ChartTypeIcon {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 50%;
+  background-color: var(--mb-color-background_surface-secondary);
+  color: var(--mb-color-text-primary);
+}
+
+.ChartType:hover .ChartTypeIcon {
+  background-color: var(--mb-color-background_surface-secondary-hover);
+}
+
+/* The name of a chart type; one wider than the icon stays centered under it */
+.ChartTypeLabel {
+  font-size: var(--mantine-font-size-sm);
+  font-weight: bold;
+  line-height: 1.15;
+  text-align: center;
+  white-space: nowrap;
+}
+
+/* The chart type in use: blue, with a white icon */
+.ChartType.isSelected {
+  color: var(--mb-color-text-brand-strong);
+}
+
+.ChartType.isSelected .ChartTypeIcon {
+  background-color: var(--mb-color-background_surface-brand-strong);
+  color: var(--mb-color-text-primary-inverse);
+}
+
+/* the new icon files are dark, and the chart type in use needs them white */
+.ChartType.isSelected .ChartTypeIcon img {
+  filter: brightness(0) invert(1);
+}
+
+/* "Show more" under the chart types */
+.ShowMore {
+  height: 1rem;
+  padding: 0;
+  font-size: var(--mantine-font-size-sm);
+  line-height: 1rem;
+}
+
+/* The list of the chart's series; `gap` is the space between two of them */
+.SeriesList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-xs);
+  width: 20rem;
+  max-width: 100%;
+}
+
+/* One series in the list: its color and name on the left, an arrow on the right */
+.Series {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-xl);
+  height: 2rem;
+  padding: 0 0.625rem 0 var(--mantine-spacing-md);
+  border: 0.5px solid var(--mb-color-border-neutral-strong);
+  border-radius: var(--mantine-radius-xs);
+  background-color: var(--mb-color-background_surface-primary);
+  box-shadow: var(--mantine-shadow-xs);
+  color: var(--mb-color-text-primary);
+  cursor: pointer;
+}
+
+.Series:hover {
+  background-color: var(--mb-color-background_surface-primary-hover);
+}
+
+/* The color and the name of a series; `gap` is the space between them */
+.SeriesBody {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--mantine-spacing-md);
+  min-width: 0;
+}
+
+/* The name of a series takes the free space and is cut with "…" when too long */
+.SeriesName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--mantine-font-size-md);
+  line-height: 1.22;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The round color of a series in the list */
+.SeriesColor {
+  flex: none;
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 50%;
+}
+
+/* The arrow of a series */
+.SeriesArrow {
+  flex: none;
+}
+
+/* On a series' own page: its color, then its name; `gap` is the space between them */
+.SeriesTitle {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--mantine-spacing-sm);
+}
+
+.SeriesTitle .Field {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The round color of a series on its own page; a click opens the colors to pick from */
+.ColorButton {
+  flex: none;
+  width: 2rem;
+  height: 2rem;
+  border: 0.5px solid var(--mb-color-border-neutral-strongest);
+  border-radius: 50%;
+  box-shadow: var(--mantine-shadow-xs);
+  cursor: pointer;
 }

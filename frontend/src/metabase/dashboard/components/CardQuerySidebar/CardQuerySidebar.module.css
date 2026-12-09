@@ -63,10 +63,10 @@
   color: var(--mb-color-text-primary);
 }
 
-/* The Display / X-axis / Y-axis tabs under the title, in "Style"; the padding lines them up with the title */
+/* The Chart / Display / Axes switch under the title, in "Style"; it stays in place while the settings scroll */
 .TabBar {
   flex: none;
-  padding: 0 var(--mantine-spacing-lg);
+  padding: 0 var(--mantine-spacing-lg) var(--mantine-spacing-lg);
 }
 
 /* The content of a tab fills the panel below the switch, and scrolls when it's taller */
