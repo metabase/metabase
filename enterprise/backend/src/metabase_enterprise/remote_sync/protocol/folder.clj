@@ -137,25 +137,22 @@
   {:git-sync-url (setting/get :git-sync-url)})
 
 (defn- folder-root
-  "The real path of the folder at the saved `git-sync-url`, or at the `:git-sync-url` of `settings`, settings not saved
-  yet. Throws when there is no folder there."
-  (^Path []
-   (folder-root (saved-settings)))
-  (^Path [settings]
-   (let [url (:git-sync-url settings)]
-     (or (folder-path url) (throw (url-error url))))))
+  "The real path of the folder at the `:git-sync-url` of `settings`. Throws when there is no folder there."
+  ^Path [settings]
+  (let [url (:git-sync-url settings)]
+    (or (folder-path url) (throw (url-error url)))))
 
-(defrecord FolderRepository []
+(defrecord FolderRepository [settings root]
   java.io.Closeable
   (close [_]
     nil)
 
   protocol/Repository
   (has-version? [_ version]
-    (= version (version-of (current-ids (folder-root)))))
+    (= version (version-of (current-ids @root))))
 
   (file-ids [_ version]
-    (let [ids (current-ids (folder-root))]
+    (let [ids (current-ids @root)]
       (if (= version (version-of ids))
         ids
         (throw (changed-error)))))
@@ -163,13 +160,13 @@
   (read-blobs [_ ids]
     (if (empty? ids)
       {}
-      (let [root  (folder-root)
-            paths (into {} (map (fn [[path id]] [id path])) (current-ids root))]
+      (let [^Path dir @root
+            paths     (into {} (map (fn [[path id]] [id path])) (current-ids dir))]
         (into {}
               (comp (distinct)
                     (map (fn [id]
                            (let [content (when-let [^String path (get paths id)]
-                                           (read-file (.resolve root path)))]
+                                           (read-file (.resolve dir path)))]
                              (if (and content (= id (serialization/blob-id content)))
                                [id content]
                                (do (memoize/memo-clear! @kept-blob-ids)
@@ -180,18 +177,18 @@
     nil)
 
   (branches [_]
-    (folder-root)
+    @root
     [])
 
   (default-branch [this]
-    (protocol/default-branch this (saved-settings)))
+    (protocol/default-branch this settings))
 
   (default-branch [_ settings]
     (folder-root settings)
     nil)
 
   (version [_ _branch]
-    (version-of (current-ids (folder-root))))
+    (version-of (current-ids @root)))
 
   (commit! [_ _branch _parent _changes _message]
     (throw (read-only-error)))
@@ -200,7 +197,7 @@
     (throw (read-only-error)))
 
   (check-connection [this]
-    (protocol/check-connection this (saved-settings)))
+    (protocol/check-connection this settings))
 
   (check-connection [_ settings]
     (folder-root settings)
@@ -213,8 +210,9 @@
     false))
 
 (defn repository
-  "The repository of the folder at the file URL in the saved `git-sync-url`. Creating the repository reads nothing;
-  each call that reads the folder finds it then, and throws when there is no folder. The caller must close the
-  repository."
+  "The repository of the folder at the file URL in the `git-sync-url` saved when it is created. Creating the repository
+  reads nothing on the disk; the first call that reads the folder finds it, and every call throws when there is no
+  folder. The caller must close the repository."
   ^java.io.Closeable []
-  (->FolderRepository))
+  (let [settings (saved-settings)]
+    (->FolderRepository settings (delay (folder-root settings)))))

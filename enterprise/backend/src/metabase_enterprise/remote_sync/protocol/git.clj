@@ -214,7 +214,7 @@
        (map #(subs % (count "refs/heads/")))
        sort))
 
-(defrecord GitRepository [git]
+(defrecord GitRepository [settings git]
   java.io.Closeable
   (close [_]
     (when (realized? git)
@@ -244,14 +244,14 @@
 
   (fetch! [_]
     (call-remote (-> (.fetch ^Git @git) (.setRemoveDeletedRefs true) (.setRefSpecs ^"[Lorg.eclipse.jgit.transport.RefSpec;" (into-array RefSpec [(RefSpec. "+refs/heads/*:refs/heads/*")])))
-                 (saved-settings))
+                 settings)
     nil)
 
   (branches [_]
-    (remote-branches @git (saved-settings)))
+    (remote-branches @git settings))
 
   (default-branch [this]
-    (protocol/default-branch this (saved-settings)))
+    (protocol/default-branch this settings))
 
   (default-branch [_ settings]
     (check-url (:git-sync-url settings))
@@ -293,7 +293,7 @@
                                               parent-id (doto (.setParentId parent-id))))]
             (.flush inserter)
             (update-ref! repo branch (or parent-id (ObjectId/zeroId)) commit-id)
-            (push! @git branch (saved-settings))
+            (push! @git branch settings)
             (.name commit-id))))))
 
   (create-branch! [_ branch version]
@@ -306,11 +306,11 @@
                              branch existing)
                         {:branch branch})))
       (update-ref! repo branch (ObjectId/zeroId) (object-id repo version)))
-    (push! @git branch (saved-settings))
+    (push! @git branch settings)
     nil)
 
   (check-connection [this]
-    (protocol/check-connection this (saved-settings)))
+    (protocol/check-connection this settings))
 
   (check-connection [_ {url :git-sync-url branch :git-sync-branch :as settings}]
     (check-url url)
@@ -326,7 +326,9 @@
     true))
 
 (defn repository
-  "The repository of the remote at the saved `git-sync-url`, reached with the saved `git-sync-token`. Creating the
-  repository reaches nothing; the first call that needs the remote reaches it. The caller must close the repository."
+  "The repository of the remote at the `git-sync-url` saved when it is created, reached with the `git-sync-token` saved
+  then. Creating the repository reaches nothing; the first call that needs the remote reaches it. The caller must close
+  the repository."
   ^java.io.Closeable []
-  (->GitRepository (delay (open (saved-settings)))))
+  (let [settings (saved-settings)]
+    (->GitRepository settings (delay (open settings)))))

@@ -56,6 +56,19 @@
             (is (= ["feature" "main"] (protocol/branches repo)))
             (is (= version (remote-sync.tu/tip! url "feature")))))))))
 
+(deftest repository-keeps-creation-settings-test
+  (remote-sync.tu/with-repository [created-url]
+    (remote-sync.tu/with-repository [later-url]
+      (remote-sync.tu/with-repository-settings [later-url]
+        (with-open [repo (doto (git/repository) protocol/fetch!)]
+          (protocol/create-branch! repo "later" (protocol/version repo "main"))))
+      (with-open [repo (remote-sync.tu/with-repository-settings [created-url]
+                         (git/repository))]
+        (testing "a repository reaches the remote saved when it was created, after another remote is saved"
+          (remote-sync.tu/with-repository-settings [later-url]
+            (protocol/fetch! repo)
+            (is (= ["main"] (protocol/branches repo)))))))))
+
 (defn- clone-dir
   "The directory the clone of the repository at `url` lives in."
   ^File [url]

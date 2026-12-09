@@ -17,8 +17,8 @@
   (branches [repo]
     "The sorted names of the branches of the remote.")
   (default-branch [repo] [repo settings]
-    "The name of the default branch of the remote of the saved settings, or of `settings`, settings not saved yet; nil
-    for a repository without branches.")
+    "The name of the default branch of the repository's remote, or of the remote of `settings`, settings not saved
+    yet; nil for a repository without branches.")
   (version [repo branch]
     "The version at the tip of `branch` as last fetched, or nil when there is no such branch.")
   (commit! [repo branch parent changes message]
@@ -27,8 +27,8 @@
   (create-branch! [repo branch version]
     "Creates `branch` at `version` and pushes it.")
   (check-connection [repo] [repo settings]
-    "Throws unless the remote of the saved settings, or of `settings`, settings not saved yet, can be reached and, in a
-    repository that keeps branches, has their `:git-sync-branch` when it isn't blank.")
+    "Throws unless the repository's remote, or the remote of `settings`, settings not saved yet, can be reached and,
+    in a repository that keeps branches, has their `:git-sync-branch` when it isn't blank.")
   (writable? [repo]
     "Whether [[commit!]] and [[create-branch!]] can write to the repository.")
   (keeps-history? [repo]
