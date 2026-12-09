@@ -71,28 +71,67 @@
 ;;;
 ;;; We've had lots of problems with Redshift timing out because of too much CPU load on our single cluster in the past;
 ;;; instead of continuing to increase the size of the cluster (which doesn't seem to help much) we're switching to a
-;;; handful of smaller clusters, and picking one randomly; there is nothing shared between test runs and no reason they
-;;; all need to be done on a single cluster anyway. Other than the `:host` these are all configured identically with the
-;;; same user, password, and database name.
+;;; handful of smaller clusters; there is no reason all the jobs of a CI run need to be done on a single cluster
+;;; anyway. Other than the `:host` these are all configured identically with the same user, password, and database
+;;; name.
+;;;
+;;; `MB_REDSHIFT_TEST_HOST_SLOT`
+;;;
+;;; The jobs of one CI run slow each other down when they land on the same cluster, and a random pick puts three or
+;;; more of the six on one cluster in most runs while another sits idle. So `drivers.yml` gives each job a slot, and
+;;; jobs in different slots get different clusters. The cluster a slot maps to moves on by one with every run and
+;;; every attempt of a run, so that over time each job uses every cluster, and a rerun does not go back to a cluster
+;;; that is having a bad time.
 
 (defonce ^:private hosts
   (delay
     (when-let [hosts (not-empty (tx/db-test-env-var :redshift :hosts))]
       (str/split hosts #","))))
 
-(defn- random-host
-  "Pick a random host to test against from `MB_REDSHIFT_TEST_HOSTS` if it's set; otherwise fall back to the host in
-  `MB_REDSHIFT_TEST_HOST`."
-  []
-  (u/prog1 (if (seq @hosts)
-             (rand-nth @hosts)
-             (tx/db-test-env-var-or-throw :redshift :host))
-    ;; using println on purpose here for purposes of debugging CI, we can remove in the future when we're happy that
-    ;; multiple hosts works as expected
-    #_{:clj-kondo/ignore [:discouraged-var]}
-    (println "Using Redshift host" (pr-str (first (str/split <> #"\."))))))
+(defn- slot-host
+  "The one of `hosts` for the job in `slot` of attempt `run-attempt` of CI run `run-id`."
+  [hosts slot run-id run-attempt]
+  (nth hosts (mod (+ run-id run-attempt slot) (count hosts))))
 
-(defonce ^:private host (delay (random-host)))
+(deftest ^:parallel slot-host-test
+  (mt/test-driver :redshift
+    (let [hosts ["a" "b" "c" "d"]]
+      (testing "the slots of one run get different hosts"
+        (is (= ["c" "d" "a" "b"]
+               (mapv #(slot-host hosts % 48327689328 2) [0 1 2 3]))))
+      (testing "the next run, and the next attempt of a run, move every slot on by one host"
+        (is (= "c"
+               (slot-host hosts 0 48327689328 2)))
+        (is (= "d"
+               (slot-host hosts 0 48327689329 2)
+               (slot-host hosts 0 48327689328 3))))
+      (testing "more slots than hosts wrap around"
+        (is (= (slot-host hosts 1 7 1)
+               (slot-host hosts 5 7 1)))))))
+
+(defn- test-run-host
+  "The host to test against. With `MB_REDSHIFT_TEST_HOSTS`, the one that [[slot-host]] gives this job when CI says
+  which slot, run and attempt this is, and otherwise a random one. Without it, the host in `MB_REDSHIFT_TEST_HOST`."
+  []
+  (let [slot        (some-> (tx/db-test-env-var :redshift :host-slot) parse-long)
+        run-id      (some-> (System/getenv "GITHUB_RUN_ID") parse-long)
+        run-attempt (or (some-> (System/getenv "GITHUB_RUN_ATTEMPT") parse-long)
+                        1)]
+    (u/prog1 (cond
+               (empty? @hosts)
+               (tx/db-test-env-var-or-throw :redshift :host)
+
+               (and slot run-id)
+               (slot-host @hosts slot run-id run-attempt)
+
+               :else
+               (rand-nth @hosts))
+      ;; println on purpose: which cluster a job used is the first thing to check when it is slow, and the job log is
+      ;; where to look
+      #_{:clj-kondo/ignore [:discouraged-var]}
+      (println "Using Redshift host" (pr-str (first (str/split <> #"\.")))))))
+
+(defonce ^:private host (delay (test-run-host)))
 
 (def db-connection-details
   (delay {:host                    @host
@@ -266,7 +305,7 @@
 (defn- gc-hosts
   "Every cluster tests run against, not just the one a run would pick. `MB_REDSHIFT_TEST_HOSTS` is the fleet
   `drivers.yml` uses; `MB_REDSHIFT_TEST_HOST` is the cluster the stress-test workflows use, and nothing sets both.
-  Taking either alone -- as [[random-host]] does, correctly, for a single run -- leaves the other to grow into the
+  Taking either alone -- as [[test-run-host]] does, correctly, for a single run -- leaves the other to grow into the
   max-tables limit this sweep exists to prevent."
   []
   (or (not-empty (distinct (concat @hosts (some-> (tx/db-test-env-var :redshift :host) vector))))
