@@ -24,6 +24,10 @@
   all the hits of [[doctor.docs/search]]."
   5)
 
+(def ^:private query-arg
+  "The schema of one query of `search_docs`, in its single and its batched form."
+  [:string {:min 1, :description "A few keywords for one topic"}])
+
 (defn- hit-ref [{:keys [path anchor]}]
   (str path (when anchor (str "#" anchor))))
 
@@ -37,7 +41,8 @@
        "for it."))
 
 (defn- query-block
-  "The hits of one query. A hit that an earlier query of the call listed shows only its path#anchor."
+  "The hits of one query. A hit whose path#anchor is in `listed`, because an earlier query of the call listed it, shows
+  only its path#anchor."
   [query hits listed]
   (str "Query \"" query "\":\n"
        (if (seq hits)
@@ -47,15 +52,18 @@
                             (hit-text hit))))
          "No section matched. Try fewer or other keywords.")))
 
-(defn- search-docs-output [queries]
-  (let [queries (distinct (map str/trim queries))]
-    (if-not (doctor.docs/available?)
-      no-docs
-      (loop [[query & more] queries, listed #{}, blocks []]
-        (if (nil? query)
-          (str hits-header "\n\n" (str/join "\n\n" blocks))
-          (let [hits (cond->> (doctor.docs/search query) (next queries) (take max-hits-per-query))]
-            (recur more (into listed (map hit-ref) hits) (conj blocks (query-block query hits listed)))))))))
+(defn- queries-text
+  "The output of a `search_docs` call from `entries`, the entries of its queries in order (see
+  [[tools/BatchedTool]]). Each entry holds the hits of its query as `:structured-output`. A call with more than one
+  query shows at most [[max-hits-per-query]] hits for each query."
+  [entries]
+  ;; No entry has `:failed?`: `handle` throws no declared recoverable error, and another error fails the whole call.
+  (let [max-hits (if (next entries) max-hits-per-query Long/MAX_VALUE)]
+    (loop [[{:keys [item structured-output]} & more] entries, listed #{}, blocks []]
+      (if (nil? item)
+        (str hits-header "\n\n" (str/join "\n\n" blocks))
+        (let [hits (take max-hits structured-output)]
+          (recur more (into listed (map hit-ref) hits) (conj blocks (query-block (:query item) hits listed))))))))
 
 (defn- sections-text [sections]
   (str "Sections of this page (read one with path#anchor):\n"
@@ -88,20 +96,40 @@
   tools/Tool
   (declaration [_]
     {:name        "search_docs"
-     :description (str "Search the Metabase docs of this instance's version. Give one query for each topic, a few "
-                       "specific keywords each, for example [\"ldap group sync\", \"saml group mapping\"]. Put all "
-                       "the searches that you need now in one call. Returns the best sections of each query, each as "
-                       "path#anchor with its page title, heading and a matching line. Then read the best section "
-                       "with read_doc.")
+     :description (str "Search the Metabase docs of this instance's version with a few specific keywords. Returns "
+                       "the best sections, each as path#anchor with its page title, heading and a matching line. "
+                       "Then read the best section with read_doc.")
      :scope       doctor.common/agent-doctor-read
-     :args        [:map {:closed true}
-                   [:queries [:sequential {:min 1, :max max-queries}
-                              [:string {:min 1, :description "A few keywords for one topic"}]]]]})
-  (handle [_ {:keys [queries]} _ctx]
-    (doctor.common/tool-output (search-docs-output queries))))
+     :args        [:map {:closed true} [:query query-arg]]})
+
+  (handle [_ {:keys [query]} _ctx]
+    (if (doctor.docs/available?)
+      (let [hits (doctor.docs/search query)]
+        ;; `queries-text` reads the hits of each query, to cut them and to mark the hits that an earlier query listed.
+        (assoc (doctor.common/tool-output (str hits-header "\n\n" (query-block query hits #{})))
+               :structured-output (vec hits)))
+      (doctor.common/tool-output no-docs)))
+
+  tools/BatchedTool
+  (batched-declaration [_ declared]
+    (assoc declared
+           :description (str "Search the Metabase docs of this instance's version. Give one query for each topic, a "
+                             "few specific keywords each, for example [\"ldap group sync\", \"saml group mapping\"]. "
+                             "Put all the searches that you need now in one call. Returns the best sections of each "
+                             "query, each as path#anchor with its page title, heading and a matching line. Then read "
+                             "the best section with read_doc.")
+           :args        [:map {:closed true}
+                         [:queries [:sequential {:min 1, :max max-queries} query-arg]]]))
+
+  (batched-args [_ {:keys [queries]}]
+    (mapv (fn [query] {:query query}) (distinct (map str/trim queries))))
+
+  (compose [_ entries _ctx]
+    ;; The availability is the same for each query, so the call says once that the docs are not available.
+    (doctor.common/tool-output (if (doctor.docs/available?) (queries-text entries) no-docs))))
 
 (def search-docs-tool
-  "The `search_docs` tool."
+  "`search_docs`: one query through [[tools/handle]], several through [[tools/run-batched]]."
   (->SearchDocsTool))
 
 (defrecord ReadDocTool []
