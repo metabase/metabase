@@ -105,7 +105,7 @@
           (driver/describe-table ::metadata-test {:connection conn} {:name "birds_seen" :schema nil})
           (is (= [expected dbname] @called)))))))
 
-(deftest sync-test
+(deftest ^:parallel sync-test
   (testing "sync with nested fields"
     (mt/with-dynamic-fn-redefs [athena/run-query (constantly nested-schema)]
       (is (= #{{:name              "key"
@@ -316,7 +316,7 @@
           (is (= ["2022-11-17T12:21:00Z"]
                  (mt/first-row (qp/process-query query)))))))))
 
-(deftest hard-coded-iam-credential-handling
+(deftest ^:parallel hard-coded-iam-credential-handling
   (testing "When not hosted"
     (mt/with-dynamic-fn-redefs [premium-features/is-hosted? (constantly false)]
       (testing "Specifying access-key will not use credential chain"
@@ -444,7 +444,7 @@
               (testing "sync gives the table its fields"
                 (is (pos? (t2/count :model/Field :table_id (:id table), :active true)))))))))))
 
-(deftest describe-table-falls-back-to-describe-on-duplicate-jdbc-columns-test
+(deftest ^:parallel describe-table-falls-back-to-describe-on-duplicate-jdbc-columns-test
   (testing "`describe-table-fields` uses DESCRIBE if the JDBC driver returns duplicate column names (#58441, GHY-3273)"
     (mt/test-driver :athena
       (mt/dataset airports
@@ -540,7 +540,7 @@
       (is (= [["t1" 3] ["t1" 3] ["t2" 5] ["t2" 5] ["t3" 5]]
              @reads-at-field)))))
 
-(deftest describe-fields-matches-describe-table-test
+(deftest ^:parallel describe-fields-matches-describe-table-test
   (mt/test-driver :athena
     (let [db     (driver.u/ensure-lib-database (mt/db))
           tables (t2/select :model/Table :db_id (mt/id), :active true)]
@@ -578,7 +578,7 @@
                                                      :schema-names [schema]))
                    (into #{} (driver/describe-fields :athena (driver.u/ensure-lib-database db)))))))))))
 
-(deftest describe-fields-table-error-test
+(deftest ^:parallel describe-fields-table-error-test
   (mt/test-driver :athena
     (testing "an error in one table's fields skips only that table"
       (let [columns->fields (mt/original-fn #'athena/columns->fields)]
@@ -593,7 +593,7 @@
             (is (contains? table-names "users"))
             (is (not (contains? table-names "venues")))))))))
 
-(deftest get-columns-ordered-by-table-test
+(deftest ^:parallel get-columns-ordered-by-table-test
   (mt/test-driver :athena
     (testing "one `getColumns` call for a schema returns the columns of each table together"
       (let [db          (driver.u/ensure-lib-database (mt/db))
@@ -615,7 +615,7 @@
         (is (seq table-names))
         (is (= (distinct table-names) (dedupe table-names)))))))
 
-(deftest column-name-with-question-mark-test
+(deftest ^:parallel column-name-with-question-mark-test
   (testing "Column name with a question mark in it should be compiled correctly (#44915)"
     (mt/test-driver :athena
       (let [metadata-provider (lib.tu/merged-mock-metadata-provider meta/metadata-provider {:fields [{:id   (meta/id :venues :name)
@@ -666,7 +666,7 @@
                  (str/join "\n" (:query compiled))))))))
 
 ;;; Athena version of [[metabase.query-processor.date-time-zone-functions-test/datetime-diff-mixed-types-test]]
-(deftest datetime-diff-mixed-types-test
+(deftest ^:parallel datetime-diff-mixed-types-test
   (mt/test-driver :athena
     (testing "datetime-diff can compare `date`, `timestamp`, and `timestamp with time zone` args with Athena"
       (mt/with-temp [:model/Card card (qp.test-util/card-with-source-metadata-for-query
