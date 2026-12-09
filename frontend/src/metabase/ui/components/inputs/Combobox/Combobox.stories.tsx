@@ -33,7 +33,7 @@ const STATE_OPTIONS: ComboboxItem[] = [
   { value: "disabled", label: "Disabled", disabled: true },
 ];
 
-const GROUP_OPTIONS: ComboboxItemGroup<ComboboxItem>[] = [
+const GROUP_OPTIONS: ComboboxItemGroup<ComboboxItem, string>[] = [
   {
     group: "Group label",
     items: [

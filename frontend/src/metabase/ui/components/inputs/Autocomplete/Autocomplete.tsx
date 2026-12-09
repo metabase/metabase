@@ -3,6 +3,8 @@ import {
   InputBase,
   type AutocompleteProps as MantineAutocompleteProps,
   OptionsDropdown,
+  type OptionsFilter,
+  type Primitive,
   useProps,
 } from "@mantine/core";
 
@@ -108,7 +110,8 @@ export const Autocomplete = (props: AutocompleteProps) => {
       <OptionsDropdown
         data={parsedData}
         hidden={readOnly || disabled}
-        filter={filter}
+        // OptionsDropdown takes Primitive values; ours are strings, as in Mantine's own Autocomplete
+        filter={filter as OptionsFilter<Primitive> | undefined}
         search={inputValue}
         limit={limit}
         hiddenWhenEmpty
