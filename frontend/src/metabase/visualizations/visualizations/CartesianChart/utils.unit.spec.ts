@@ -3,6 +3,7 @@ import {
   createMockCartesianChartModel,
   createMockSeriesModel,
 } from "__support__/echarts";
+import { checkNotNull } from "metabase/utils/types";
 import {
   type CartesianChartColumns,
   type Datum,
@@ -20,6 +21,7 @@ import {
   getClosestDatumIndex,
   getDataSeriesEChartsIndices,
   getHoveredFromHighlighted,
+  moveClipPathsToGroupChildren,
 } from "./utils";
 
 const CARD_ID = 101;
@@ -524,5 +526,79 @@ describe("getClosestDatumIndex", () => {
 
   it("returns -1 for an empty dataset", () => {
     expect(getClosestDatumIndex([], "2027-06-01T00:00:00Z")).toBe(-1);
+  });
+});
+
+describe("moveClipPathsToGroupChildren", () => {
+  function createSvg(markup: string) {
+    const container = document.createElement("div");
+    container.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg">${markup}</svg>`;
+    return checkNotNull(container.querySelector("svg"));
+  }
+
+  it("moves a zrender clip path from a group onto each of its children", () => {
+    const svg = createSvg(
+      '<g id="group" clip-path="url(#zr0-c0)"><path id="a" /><path id="b" /></g>',
+    );
+    moveClipPathsToGroupChildren(svg);
+
+    expect(svg.querySelector("#group")?.hasAttribute("clip-path")).toBe(false);
+    expect(svg.querySelector("#a")?.getAttribute("clip-path")).toBe(
+      "url(#zr0-c0)",
+    );
+    expect(svg.querySelector("#b")?.getAttribute("clip-path")).toBe(
+      "url(#zr0-c0)",
+    );
+  });
+
+  it("clips a child that is added to a group after the move", () => {
+    const svg = createSvg('<g id="group" clip-path="url(#zr0-c0)"></g>');
+    moveClipPathsToGroupChildren(svg);
+    const group = checkNotNull(svg.querySelector("#group"));
+    group.innerHTML = '<path id="late" />';
+
+    moveClipPathsToGroupChildren(svg);
+
+    expect(svg.querySelector("#late")?.getAttribute("clip-path")).toBe(
+      "url(#zr0-c0)",
+    );
+  });
+
+  it("gives the children a clip path that zrender set on the group after the move", () => {
+    const svg = createSvg(
+      '<g id="group" clip-path="url(#zr0-c0)"><path id="a" /></g>',
+    );
+    moveClipPathsToGroupChildren(svg);
+    svg.querySelector("#group")?.setAttribute("clip-path", "url(#zr0-c3)");
+
+    moveClipPathsToGroupChildren(svg);
+
+    expect(svg.querySelector("#a")?.getAttribute("clip-path")).toBe(
+      "url(#zr0-c3)",
+    );
+  });
+
+  it("keeps the clip path on a group with a transformed child", () => {
+    const svg = createSvg(
+      '<g id="group" clip-path="url(#zr0-c0)"><path id="a" transform="scale(2)" /></g>',
+    );
+    moveClipPathsToGroupChildren(svg);
+
+    expect(svg.querySelector("#group")?.getAttribute("clip-path")).toBe(
+      "url(#zr0-c0)",
+    );
+    expect(svg.querySelector("#a")?.hasAttribute("clip-path")).toBe(false);
+  });
+
+  it("leaves a clip path that zrender did not make", () => {
+    const svg = createSvg(
+      '<g id="group" clip-path="url(#icon-clip)"><path id="a" /></g>',
+    );
+    moveClipPathsToGroupChildren(svg);
+
+    expect(svg.querySelector("#group")?.getAttribute("clip-path")).toBe(
+      "url(#icon-clip)",
+    );
+    expect(svg.querySelector("#a")?.hasAttribute("clip-path")).toBe(false);
   });
 });

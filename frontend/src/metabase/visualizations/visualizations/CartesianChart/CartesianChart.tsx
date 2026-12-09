@@ -37,7 +37,11 @@ import { TimelineEventsBand } from "./TimelineEventsBand";
 import { useChartDebug } from "./use-chart-debug";
 import { useModelsAndOption } from "./use-models-and-option";
 import { useTimelineEventsHover } from "./use-timeline-events-hover";
-import { getHoveredFromHighlighted, getSizeAdjustedSettings } from "./utils";
+import {
+  getHoveredFromHighlighted,
+  getSizeAdjustedSettings,
+  moveClipPathsToGroupChildren,
+} from "./utils";
 
 function CartesianChartInner(props: VisualizationProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -151,14 +155,14 @@ function CartesianChartInner(props: VisualizationProps) {
       chartRef.current = chart;
       setChartInstance(chart);
 
-      // HACK: clip paths cause glitches in Safari on multiseries line charts on dashboards (metabase#51383)
+      // HACK: Safari stops painting a clipped series group when zrender replaces the shape of its clip path, as it
+      // does on hover (metabase#51383, metabase#84165). Clipping the group's children instead avoids that.
       // Waterfall renders a custom series that relies on clipping, so skip this hack in that case (metabase#82032)
       if (isWebkit() && card.display !== "waterfall") {
         chartRef.current.on("finished", () => {
           const svg = containerRef.current?.querySelector("svg");
           if (svg) {
-            const clipPaths = svg.querySelectorAll('defs > clipPath[id^="zr"]');
-            clipPaths.forEach((cp) => cp.setAttribute("id", ""));
+            moveClipPathsToGroupChildren(svg);
           }
         });
       }

@@ -193,3 +193,31 @@ export const getClosestDatumIndex = (
     { index: -1, diff: Infinity },
   ).index;
 };
+
+const ZRENDER_CLIP_PATH_PREFIX = "url(#zr";
+
+/**
+ * Moves the clip path of each clipped series group in a chart's SVG onto the
+ * group's children, which keeps the series clipped to the plot area. A group
+ * with a transformed child keeps its clip path: a transform would move the
+ * child's clip path with it.
+ */
+export function moveClipPathsToGroupChildren(svg: SVGSVGElement) {
+  svg.querySelectorAll("g").forEach((group) => {
+    // zrender sets the attribute again when the clip path of a group changes
+    const clipPath = group.getAttribute("clip-path") ?? group.dataset.clipPath;
+    if (!clipPath?.startsWith(ZRENDER_CLIP_PATH_PREFIX)) {
+      return;
+    }
+    const children = Array.from(group.children);
+    if (children.some((child) => child.hasAttribute("transform"))) {
+      group.setAttribute("clip-path", clipPath);
+      return;
+    }
+    // zrender can put a new child into a group later, so the group keeps its
+    // clip path to give to that child
+    group.dataset.clipPath = clipPath;
+    group.removeAttribute("clip-path");
+    children.forEach((child) => child.setAttribute("clip-path", clipPath));
+  });
+}
