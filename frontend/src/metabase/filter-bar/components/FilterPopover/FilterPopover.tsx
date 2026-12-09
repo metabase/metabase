@@ -7,7 +7,6 @@ import { Box, Flex, Icon, Kbd, Popover, Text } from "metabase/ui";
 
 import {
   type DraftPick,
-  type DraftState,
   type DraftStep,
   type DraftSuggestion,
   findDraftStartingAt,
@@ -25,51 +24,15 @@ import { getColumnSuggestions } from "./columns";
 import { getOperatorSuggestions } from "./operators";
 import type { ExternalEditorView } from "./types";
 
-type DraftListView<F> = {
-  step: DraftStep;
-  groups: SuggestionGroup<DraftPick<F>>[];
-  exact: DraftPick<F> | null;
-};
-
-const NEW_DRAFT: Pick<DraftState, "step" | "column"> = {
-  step: "column",
-  column: null,
-};
-
-const getDraftListView = <F,>(
-  adapter: FilterBarAdapter<F>,
-  { editor, range, query }: DraftSuggestion<F>,
-): DraftListView<F> | null => {
-  const { doc } = editor.state;
-  const draft = findDraftStartingAt(doc, range.from);
-  const view = match(draft ? readDraft(draft) : NEW_DRAFT)
-    .with(
-      { step: "column" },
-      (): DraftListView<F> =>
-        getColumnSuggestions(
-          adapter.stage(getStageAt(doc, range.from)).columnGroups(),
-          query,
-        ),
-    )
-    .with(
-      { step: "operator", column: P.nonNullable },
-      ({ column: { column, targetStage } }): DraftListView<F> =>
-        getOperatorSuggestions(
-          adapter.stage(targetStage).operators(column),
-          query,
-        ),
-    )
-    .otherwise(() => null);
-  return view && view.groups.length > 0 ? view : null;
-};
-
 type PopoverView<F> =
   | { type: "externalEditor"; pos: number; content: ReactNode }
   | { type: "valuePicker"; content: ReactNode }
   | {
       type: "suggestionList";
       suggestion: DraftSuggestion<F>;
-      listView: DraftListView<F>;
+      step: DraftStep;
+      groups: SuggestionGroup<DraftPick<F>>[];
+      exact: DraftPick<F> | null;
     };
 
 const getPopoverView = <F,>({
@@ -80,15 +43,37 @@ const getPopoverView = <F,>({
 }: FilterPopoverProps<F>): PopoverView<F> | null => {
   if (externalEditor?.content) {
     return { type: "externalEditor", ...externalEditor };
-  }
-  if (valuePicker) {
+  } else if (valuePicker) {
     return { type: "valuePicker", content: valuePicker };
   }
-  const listView = suggestion ? getDraftListView(adapter, suggestion) : null;
-  if (suggestion && listView) {
-    return { type: "suggestionList", suggestion, listView };
+
+  if (!suggestion) {
+    return null;
   }
-  return null;
+
+  const { editor, range, query } = suggestion;
+  const { doc } = editor.state;
+  const draft = findDraftStartingAt(doc, range.from);
+  const list = match(draft ? readDraft(draft) : null)
+    .with(P.union(null, { step: "column" }), () =>
+      getColumnSuggestions(
+        adapter.stage(getStageAt(doc, range.from)).columnGroups(),
+        query,
+      ),
+    )
+    .with(
+      { step: "operator", column: P.nonNullable },
+      ({ column: { column, targetStage } }) =>
+        getOperatorSuggestions<F>(
+          adapter.stage(targetStage).operators(column),
+          query,
+        ),
+    )
+    .otherwise(() => null);
+  if (!list || list.groups.length === 0) {
+    return null;
+  }
+  return { type: "suggestionList", suggestion, ...list };
 };
 
 type FilterPopoverProps<F> = {
@@ -135,17 +120,20 @@ export const FilterPopover = <F,>(props: FilterPopoverProps<F>) => {
           .with({ type: "valuePicker" }, ({ content }) => (
             <Box onMouseDown={(event) => event.preventDefault()}>{content}</Box>
           ))
-          .with({ type: "suggestionList" }, ({ suggestion, listView }) => (
-            <SuggestionList
-              key={listView.step}
-              groups={listView.groups}
-              query={suggestion.query}
-              exact={listView.exact}
-              keys={listKeys}
-              footer={listView.step === "column" && <LogicOperatorsFooter />}
-              onPick={suggestion.pick}
-            />
-          ))
+          .with(
+            { type: "suggestionList" },
+            ({ suggestion, step, groups, exact }) => (
+              <SuggestionList
+                key={step}
+                groups={groups}
+                query={suggestion.query}
+                exact={exact}
+                keys={listKeys}
+                footer={step === "column" && <LogicOperatorsFooter />}
+                onPick={suggestion.pick}
+              />
+            ),
+          )
           .with(null, () => null)
           .exhaustive()}
       </Popover.Dropdown>
