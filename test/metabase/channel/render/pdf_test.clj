@@ -32,6 +32,7 @@
    (org.apache.batik.parser AWTPathProducer)
    (org.apache.pdfbox.pdmodel PDDocument PDPage PDPageContentStream)
    (org.apache.pdfbox.pdmodel.common PDRectangle)
+   (org.apache.pdfbox.pdmodel.font PDFont)
    (org.apache.pdfbox.pdmodel.interactive.action PDActionURI)
    (org.apache.pdfbox.pdmodel.interactive.annotation PDAnnotationLink)))
 
@@ -495,6 +496,76 @@
                      (mk "Metabase" true)
                      (mk "עולם"     true)]))))))
 
+;; --------------------------------------------------------------------------------------------
+;; Mixed-direction lines, as the page shows them
+;; --------------------------------------------------------------------------------------------
+
+(defn- drawn-text!
+  "Draw Markdown `md` on one line of a wide cell and return the text as the page shows it, left to right: each drawn
+  string is the one `draw-line!` hands to `font/font-runs` (shaped and reordered), placed by its x position, with a
+  space wherever a gap separates two drawn strings."
+  [md]
+  (let [draw-line (mt/original-fn #'pdf/draw-line!)
+        font-runs (mt/original-fn #'font/font-runs)
+        drawing   (atom nil)
+        drawn     (atom [])]
+    (with-open [doc (PDDocument.)]
+      (let [page (PDPage. PDRectangle/A4)
+            _    (.addPage doc page)]
+        (with-open [cs (PDPageContentStream. doc page)]
+          (binding [font/*fonts*     (#'font/load-fonts! doc)
+                    pdf/*link-rects* (atom [])]
+            (mt/with-dynamic-fn-redefs [pdf/draw-line! (fn [& [_cs _face pt x :as args]]
+                                                         (reset! drawing {:x x :pt pt})
+                                                         (try (apply draw-line args)
+                                                              (finally (reset! drawing nil))))
+                                        font/font-runs (fn [face s]
+                                                         (let [runs (font-runs face s)]
+                                                           (when-let [{:keys [x pt]} @drawing]
+                                                             (swap! drawn conj
+                                                                    {:x    x
+                                                                     :text s
+                                                                     :w    (* (double pt)
+                                                                              (transduce (map (fn [[phys ^String chunk]]
+                                                                                                (/ (.getStringWidth ^PDFont (:font phys) chunk)
+                                                                                                   1000.0)))
+                                                                                         + 0.0 runs))}))
+                                                           runs))]
+              (#'pdf/draw-markdown-in-cell! doc cs 40.0 800.0 500.0 100.0 nil :top md))))))
+    (let [[fst & more :as sorted] (sort-by :x @drawn)]
+      (apply str (:text fst)
+             (map (fn [prev cur]
+                    (str (when (> (:x cur) (+ (:x prev) (:w prev) 0.5)) " ")
+                         (:text cur)))
+                  sorted more)))))
+
+;; not ^:parallel: exercises the real PDFBox rendering path (font registry + content-stream text)
+(deftest ^:synchronized mixed-direction-line-draws-in-bidi-order-test
+  (let [v #(#'font/visual-order %)] ; one right-to-left word, shaped and reversed
+    (testing "left-to-right text is drawn as written (control)"
+      (is (= "Hello (world 2)." (drawn-text! "Hello (world 2)."))))
+    (testing "English and numbers inside Arabic keep their order; brackets and periods take the Arabic direction (#89620)"
+      ;; logical: alef, b..., 2026., t, th..., (Version 2).  -- read right to left, the period of `2026.` and of
+      ;; `(Version 2).` comes after its run, so it is drawn to the left of it
+      (is (= (str ".(Version 2) " (v "ثثثثثثثث") " " (v "ت") " .2026 " (v "بببببببب") " " (v "أ"))
+             (drawn-text! "أ بببببببب 2026. ت ثثثثثثثث (Version 2)."))))
+    (testing "Hebrew with an English run and a number"
+      (is (= "םלוע .(Version 2) םולש"
+             (drawn-text! "שלום (Version 2). עולם")))
+      (is (= "!םלוע world 3.5 םולש"
+             (drawn-text! "שלום world 3.5 עולם!"))))
+    (testing "Arabic with a number, and with Arabic punctuation"
+      (is (= (str (v "دولار") " 100 " (v "السعر"))
+             (drawn-text! "السعر 100 دولار")))
+      (is (= (str (v "؟") (v "حالك") " " (v "كيف") " " (v "،") (v "مرحبا"))
+             (drawn-text! "مرحبا، كيف حالك؟"))))
+    (testing "Arabic inside a left-to-right paragraph: the Arabic run and its number are reversed as one run"
+      (is (= (str "Metabase 2026 " (v "بكم") " " (v "مرحبا") ".")
+             (drawn-text! "Metabase مرحبا بكم 2026."))))
+    (testing "a right-to-left word whose style changes mid-word draws its pieces right to left"
+      (is (= (str (v "با") (v "مرح"))
+             (drawn-text! "**مرح**با"))))))
+
 (deftest ^:parallel effective-display-test
   (testing "a non-visualizer card uses its own display"
     (is (= :bar (#'pdf/effective-display {:display "bar"} {})))
@@ -529,7 +600,7 @@
   {:font <face-id> :pt :x :y :text} with coordinates rounded to 0.1pt."
   [render!]
   (let [calls (atom [])]
-    (mt/with-dynamic-fn-redefs [pdf/draw-line! (fn [_cs face font-pt x y text]
+    (mt/with-dynamic-fn-redefs [pdf/draw-line! (fn [_cs face font-pt x y text & _level]
                                                  (swap! calls conj {:font (:id face)
                                                                     :pt   (round1 font-pt)
                                                                     :x    (round1 x)

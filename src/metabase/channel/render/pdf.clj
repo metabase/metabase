@@ -130,14 +130,19 @@
 
 (defn- draw-line!
   "Draw a single line of text with `face` at a baseline, switching physical fonts as needed so mixed-script text
-  (e.g. English + Japanese) renders the right glyphs."
-  [^PDPageContentStream cs face font-pt x baseline-y ^String text]
-  (.beginText cs)
-  (.newLineAtOffset cs (float x) (float baseline-y))
-  (doseq [[phys ^String chunk] (font/font-runs face (font/visual-order (font/normalize-ws text)))]
-    (.setFont cs ^PDFont (:font phys) (float font-pt))
-    (.showText cs chunk))
-  (.endText cs))
+  (e.g. English + Japanese) renders the right glyphs. With `level`, `text` is one run of that bidi level (see
+  `font/visual-order`)."
+  ([cs face font-pt x baseline-y text]
+   (draw-line! cs face font-pt x baseline-y text nil))
+  ([^PDPageContentStream cs face font-pt x baseline-y ^String text level]
+   (.beginText cs)
+   (.newLineAtOffset cs (float x) (float baseline-y))
+   (doseq [[phys ^String chunk] (font/font-runs face (if level
+                                                       (font/visual-order (font/normalize-ws text) level)
+                                                       (font/visual-order (font/normalize-ws text))))]
+     (.setFont cs ^PDFont (:font phys) (float font-pt))
+     (.showText cs chunk))
+   (.endText cs)))
 
 ;; --------------------------------------------------------------------------------------------
 ;; Clickable links. PDF link annotations attach to the page, not the content stream, so while a
@@ -186,9 +191,9 @@
 
   Returns the `x` coordinate after this item."
   [^PDPageContentStream cs x baseline item]
-  (reduce (fn [px {:keys [^Color color font href pt text ww]}]
+  (reduce (fn [px {:keys [^Color color font href level pt text ww]}]
             (.setNonStrokingColor cs color)
-            (draw-line! cs font pt px baseline text)
+            (draw-line! cs font pt px baseline text level)
             (when href
               (record-link! px baseline ww pt href))
             (+ px ww))

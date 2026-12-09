@@ -437,43 +437,87 @@
   (boolean (some #(font/contains-rtl? (item-text %))
                  items)))
 
-(defn reorder-bidi-items
-  "Reorder a wrapped markdown line's word items from logical to visual order, so a right-to-left paragraph reads
-  right-to-left at the word level. Each item's own glyphs are shaped/reversed separately by `draw-line!`
-  (via `font/visual-order`); this handles the *order of the words*.
+(defn- level-runs
+  "Split `s`, which starts at offset `start` of the text `bidi` was built on, into `[level ^String run]` pairs: maximal
+  runs of codepoints that share one resolved bidi level."
+  [^Bidi bidi start ^String s]
+  (let [n        (.length s)
+        level-at #(.getLevelAt bidi (int (+ (long start) (long %))))
+        cp-idxs  (loop [i 0, acc []]
+                   (if (< i n)
+                     (recur (+ i (Character/charCount (.codePointAt s (int i)))) (conj acc i))
+                     acc))
+        froms    (map first (partition-by level-at cp-idxs))]
+    (map (fn [from to] [(level-at from) (subs s from to)])
+         froms
+         (concat (rest froms) [n]))))
 
-  We resolve bidi levels with ICU over the line's logical text (one representative offset per item), apply rule L2
-  via `Bidi/reorderVisual`, then recompute each item's `:space-before?` for its new neighbour so inter-word spacing
-  follows the visual order. Lines with no RTL text (the common case) are returned untouched."
+(defn- piece-segments
+  "The visual units of one piece of a word: one single-piece word per level run of its text, each tagged with its
+  `:level`. A run that is the whole piece keeps the piece's measured width."
+  [^Bidi bidi start {:keys [font pt ww] ^String text :text :as piece} sp]
+  (for [[level ^String run] (level-runs bidi start text)
+        :let [w (if (= (.length run) (.length text))
+                  ww
+                  (font/text-width font pt run))]]
+    {:level  level
+     :item   {:space-before? false
+              :sp            sp
+              :ww            w
+              :pieces        [(assoc piece :text run :ww w :level level)]}}))
+
+(defn reorder-bidi-items
+  "Reorder a wrapped line's items from logical to visual order by the Unicode bidi algorithm (ICU), so a
+  right-to-left paragraph reads right-to-left and embedded left-to-right text keeps its own order. Lines with no RTL
+  text are returned untouched.
+
+  The unit of reordering is a run of one bidi level, not a word: a word such as `(Version` in Arabic text holds a
+  right-to-left `(` and a left-to-right `Version`. Each word is split into such runs; every piece of the result carries
+  its `:level`, to be drawn with `font/visual-order` at that level. The spaces between words are ordered as units too,
+  and each comes back as `:space-before?` on the item drawn visually after it. Ruby items stay whole."
   [items]
   (if (or (empty? items)
           (not (any-rtl? items)))
     items
     (let [sb     (StringBuilder.)
-          starts (mapv (fn [it]
-                         (when (and (:space-before? it)
-                                    (pos? (.length sb)))
-                           (.append sb \space))
-                         (let [start (.length sb)]
-                           (.append sb (item-text it))
-                           start))
+          ;; logical units, each `[kind offset item piece]`; offsets index the line text built here
+          parts  (into []
+                       (mapcat (fn [it]
+                                 (let [space (when (and (:space-before? it) (pos? (.length sb)))
+                                               (let [at (.length sb)]
+                                                 (.append sb \space)
+                                                 [[:space at it]]))
+                                       body  (if (:pieces it)
+                                               (mapv (fn [p]
+                                                       (let [at (.length sb)]
+                                                         (.append sb (str (:text p)))
+                                                         [:piece at it p]))
+                                                     (:pieces it))
+                                               (let [at (.length sb)]
+                                                 (.append sb (item-text it))
+                                                 [[:whole at it]]))]
+                                   (concat space body))))
                        items)
           bidi   (Bidi. (.toString sb) (int Bidi/LEVEL_DEFAULT_LTR))
-          levels (byte-array (map (fn [start] (.getLevelAt bidi (int start)))
-                                  starts))
-          order  (Bidi/reorderVisual levels)]
-      (into [] (map-indexed
-                (fn [vp lp]
-                  ;; visually adjacent items are logically adjacent; the gap between two words is
-                  ;; recorded on the one with the higher logical index, so reuse that flag.
-                  (let [sep? (and (pos? vp)
-                                  (->> (max (aget order (dec vp))
-                                            (int lp))
-                                       (nth items)
-                                       :space-before?
-                                       boolean))]
-                    (assoc (nth items lp) :space-before? sep?)))
-                order)))))
+          units  (into []
+                       (mapcat (fn [[kind at it p]]
+                                 (case kind
+                                   :space [{:level (.getLevelAt bidi (int at)) :space {:sp (:sp it)}}]
+                                   :whole [{:level (.getLevelAt bidi (int at))
+                                            :item  (assoc it :space-before? false)}]
+                                   :piece (piece-segments bidi at p (:sp it)))))
+                       parts)
+          order  (Bidi/reorderVisual (byte-array (map :level units)))]
+      (loop [[i & more] (seq order)
+             space      nil
+             out        []]
+        (if (nil? i)
+          out
+          (let [{sp :space item :item} (nth units i)]
+            (if item
+              (recur more nil (conj out (cond-> item
+                                          space (assoc :space-before? true :sp (:sp space)))))
+              (recur more sp out))))))))
 
 (defn md-line-width
   "Drawn width of a (reordered) markdown line: each item's advance plus the space before it."
