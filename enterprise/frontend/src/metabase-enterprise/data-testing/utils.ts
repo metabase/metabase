@@ -9,9 +9,9 @@ import type {
   DataTestRun,
   DataTestRunStatus,
   DataTestTable,
+  DataTestType,
   TransformRun,
   TransformRunStatus,
-  DataTestType,
 } from "metabase-types/api";
 import { isObject } from "metabase-types/guards";
 
