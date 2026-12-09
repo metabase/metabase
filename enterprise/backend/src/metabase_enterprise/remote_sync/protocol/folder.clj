@@ -175,7 +175,7 @@
   (let [stat    (Files/readAttributes file stat-attributes no-follow-link-option)
         changed (max (.toMillis ^FileTime (get stat "lastModifiedTime"))
                      (or (some-> ^FileTime (get stat "ctime") .toMillis) 0))]
-    (if (< (u/now-epoch-ms) (+ changed racy-ms))
+    (if (< (System/currentTimeMillis) (+ changed racy-ms))
       (content-id entry (get stat "size"))
       (@kept-content-ids entry stat))))
 
