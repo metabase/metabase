@@ -33,7 +33,7 @@
   :doc false)
 
 (defsetting git-sync-mode
-  (deferred-tru "Where git integration keeps the synced content. With `git`, the default, it syncs with a git repository. With `file-system`, it pulls from folders on the disk of the server and never pushes: from the folder at the file URL in `git-sync-url`, which must exist, or from the folder at the file URL in `git-sync-branch` when that is set. Any other value means `git`.")
+  (deferred-tru "Where git integration keeps the synced content. With `git`, the default, it syncs with a git repository. With `file-system`, it never pushes, and pulls from the folder at the file URL in `git-sync-url`, which must exist, or from the folder at the file URL in `git-sync-branch` when that is set. Any other value means `git`.")
   :feature :remote-sync
   :type :keyword
   :visibility :admin
@@ -226,8 +226,7 @@
         :git         (when-not (or (str/blank? branch) (some #{branch} (protocol/branches repo)))
                        (throw (ex-info (tru "The repository has no branch {0}." branch) {:branch branch})))
         :file-system (when-not (protocol/version repo branch)
-                       (throw (ex-info (tru "The branch {0} is not the file URL of a folder on the server." branch)
-                                       {:branch branch})))))))
+                       (throw (file-system/branch-error branch)))))))
 
 (defn default-branch
   "The default branch of the repository that `settings` leave remote sync set up with when they leave it no branch."
@@ -237,7 +236,8 @@
                  (:git-sync-branch settings)
                  (setting/get :git-sync-branch))]
     (when (and (not (str/blank? url)) (str/blank? branch))
-      (check-url url)
+      (when (= :git (git-sync-mode))
+        (check-url url))
       (with-open [repo (repository-of url (token settings))]
         (protocol/default-branch repo)))))
 

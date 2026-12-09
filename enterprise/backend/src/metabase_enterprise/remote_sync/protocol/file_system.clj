@@ -1,5 +1,5 @@
 (ns metabase-enterprise.remote-sync.protocol.file-system
-  "A repository of folders on the disk of the server. A branch is the `file:///` URL of a folder; without one, the
+  "A repository of folders on the disk of the server. A branch is the `file:///` URL of a folder; without a branch, the
   repository is the folder at its own `file:///` URL. A folder has only the version it is read as, and nothing is
   written to it."
   (:require
@@ -105,13 +105,28 @@
   (create-branch! [_ _branch _version]
     (throw (read-only))))
 
+(defn branch-error
+  "The error for the branch `branch` when no folder on the server is at it."
+  [branch]
+  (ex-info
+   (if (str/starts-with? (str branch) "file:///")
+     (tru "There is no folder on the server at the branch {0}." branch)
+     (tru "The branch {0} doesn''t start with file:///. Use the file URL of a folder, such as file:///srv/metabase."
+          branch))
+   {:branch branch}))
+
+(defn- url-error
+  "The error for the URL `url` when no folder on the server is at it."
+  [url]
+  (ex-info (cond
+             (str/blank? url)                  (tru "Git integration isn''t set up.")
+             (str/starts-with? url "file:///") (tru "There is no folder on the server at {0}." url)
+             :else (tru "{0} doesn''t start with file:///. Use the file URL of a folder, such as file:///srv/metabase."
+                        url))
+           {:url url}))
+
 (defn repository
-  "The repository of the folder at the `file:///` URL `url`, read when no branch is given, and of the folders whose
-  `file:///` URLs are the branches. Throws when there is no folder at `url`."
+  "The repository of the folder at the `file:///` URL `url`. Reading a branch reads the folder at that `file:///` URL
+  instead. Throws when there is no folder at `url`."
   ^java.io.Closeable [url]
-  (->FileSystemRepository
-   (or (folder url)
-       (throw (ex-info (tru "{0} is not the file URL of a folder on the server. Use one such as file:///srv/metabase."
-                            url)
-                       {})))
-   (atom {})))
+  (->FileSystemRepository (or (folder url) (throw (url-error url))) (atom {})))

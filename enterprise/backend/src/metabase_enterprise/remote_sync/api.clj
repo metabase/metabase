@@ -78,8 +78,7 @@
        (boolean (seq (compare-local-documents (fn [_repo base ours] (sync/changed-keys ours base)))))))
 
 (defn- local-changes
-  "The changes to the synced content of the app DB since the last sync: none on a read-only instance, and otherwise all
-  of it when the repository lacks the version of the last sync."
+  "The changes to the synced content of the app DB since the last sync, none on a read-only instance."
   []
   (if (read-only?)
     []
@@ -280,9 +279,9 @@
            (apply dissoc body (keys deprecated-keys)))))
 
 (api.macros/defendpoint :post "/test-connection" :- ::remote-sync.schema/test-connection-response
-  "Check that the repository at `git-sync-url` can be reached, with `git-sync-token` in the `git` mode, each the saved
-  one when the body leaves it out. `remote-sync-url` and `remote-sync-token` are accepted for them, and lose to them
-  when both are given."
+  "Check that the repository at `git-sync-url` can be reached, in the `git` mode with `git-sync-token`. Each of the two
+  is the saved one when the body leaves it out. `remote-sync-url` and `remote-sync-token` are accepted for them, and
+  lose to them when both are given."
   [_route-params
    _query-params
    body :- [:map {:closed true}
