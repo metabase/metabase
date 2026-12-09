@@ -20,7 +20,7 @@
    [metabase.permissions.models.collection.graph :as graph]
    [metabase.permissions.models.collection.graph-test :as graph.test]
    [metabase.permissions.models.permissions-group :as perms-group]
-   [metabase.queries-rest.api.card-drivers-test :as api.card-drivers-test]
+   [metabase.queries-rest.api.card-test :as api.card-test]
    [metabase.queries.models.card :as card]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.request.core :as request]
@@ -918,13 +918,14 @@
 (deftest ^:mb/driver-tests collection-items-based-on-upload-test
   (testing "GET /api/collection/:id/items"
     (testing "check that based_on_upload is returned for cards correctly"
-      (api.card-drivers-test/run-based-on-upload-test!
-       (fn [card]
-         (->> (mt/user-http-request :crowberto :get 200 (str "collection/" (:collection_id card) "/items?models=card&models=dataset"))
-              :data
-              (filter (fn [item]
-                        (= (:id item) (:id card))))
-              first))))))
+      (mt/test-drivers (mt/normal-drivers-with-feature :uploads)
+        (api.card-test/run-based-on-upload-test!
+         (fn [card]
+           (->> (mt/user-http-request :crowberto :get 200 (str "collection/" (:collection_id card) "/items?models=card&models=dataset"))
+                :data
+                (filter (fn [item]
+                          (= (:id item) (:id card))))
+                first)))))))
 
 (deftest collection-items-returns-collections-with-correct-collection-id-test
   (testing "GET /api/collection/:id/items?model=collection"
