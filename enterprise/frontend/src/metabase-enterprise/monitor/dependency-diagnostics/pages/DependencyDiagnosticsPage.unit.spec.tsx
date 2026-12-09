@@ -217,7 +217,17 @@ describe("DependencyDiagnosticsPage", () => {
       const { router } = setup({
         mode: "broken",
         nodes: CARD_NODES,
-        urlParams: { groupTypes: ["table", "question"] },
+        urlParams: {
+          groupTypes: [
+            "table",
+            "question",
+            "metric",
+            "transform",
+            "segment",
+            "measure",
+            "action",
+          ],
+        },
       });
 
       await waitForListToLoad();
@@ -795,8 +805,8 @@ describe("DependencyDiagnosticsPage (list flows)", () => {
     };
 
     const DEFAULT_REQUEST = {
-      types: ["card", "table"],
-      "card-types": ["model", "question"],
+      types: ["action", "card", "measure", "segment", "table", "transform"],
+      "card-types": ["metric", "model", "question"],
       "include-personal-collections": "true",
     };
 
@@ -965,8 +975,7 @@ describe("DependencyDiagnosticsPage (list flows)", () => {
       });
       expect(getLastListRequestParams("broken")).toEqual({
         ...DEFAULT_REQUEST,
-        types: ["table"],
-        "card-types": [],
+        "card-types": ["metric"],
       });
 
       await toggleFilter(popover, "Table");
@@ -977,8 +986,8 @@ describe("DependencyDiagnosticsPage (list flows)", () => {
       });
       expect(getLastListRequestParams("broken")).toEqual({
         ...DEFAULT_REQUEST,
-        types: ["card"],
-        "card-types": ["question"],
+        types: ["action", "card", "measure", "segment", "transform"],
+        "card-types": ["metric", "question"],
       });
 
       await toggleFilter(popover, "Question");
@@ -989,8 +998,8 @@ describe("DependencyDiagnosticsPage (list flows)", () => {
       });
       expect(getLastListRequestParams("broken")).toEqual({
         ...DEFAULT_REQUEST,
-        types: ["card"],
-        "card-types": ["model"],
+        types: ["action", "card", "measure", "segment", "transform"],
+        "card-types": ["metric", "model"],
       });
 
       await toggleFilter(popover, "Table");
@@ -1214,7 +1223,7 @@ describe("DependencyDiagnosticsPage (list flows)", () => {
     };
 
     const DEFAULT_REQUEST = {
-      types: ["card", "measure", "segment", "snippet", "table"],
+      types: ["card", "measure", "segment", "snippet", "table", "test-fixture"],
       "card-types": ["metric", "model", "question"],
       "include-personal-collections": "true",
     };
@@ -1339,7 +1348,7 @@ describe("DependencyDiagnosticsPage (list flows)", () => {
       expect(getLastListRequestParams("unreferenced")).toEqual({
         ...DEFAULT_REQUEST,
         query: "tag",
-        types: ["card", "measure", "segment", "table"],
+        types: ["card", "measure", "segment", "table", "test-fixture"],
       });
       expect(getLastSavedListParams("unreferenced")).toEqual({
         group_types: [
@@ -1349,6 +1358,7 @@ describe("DependencyDiagnosticsPage (list flows)", () => {
           "metric",
           "segment",
           "measure",
+          "test-fixture",
         ],
       });
 
@@ -1362,7 +1372,7 @@ describe("DependencyDiagnosticsPage (list flows)", () => {
       expect(getLastListRequestParams("unreferenced")).toEqual({
         ...DEFAULT_REQUEST,
         query: "for",
-        types: ["card", "measure", "segment", "table"],
+        types: ["card", "measure", "segment", "table", "test-fixture"],
       });
 
       popover = await openFilterPopover();
@@ -1405,7 +1415,7 @@ describe("DependencyDiagnosticsPage (list flows)", () => {
       expect(getLastListRequestParams("unreferenced")).toEqual({
         ...DEFAULT_REQUEST,
         query: "for",
-        types: ["card", "measure", "snippet", "table"],
+        types: ["card", "measure", "snippet", "table", "test-fixture"],
         "card-types": ["question"],
       });
 
@@ -1428,7 +1438,7 @@ describe("DependencyDiagnosticsPage (list flows)", () => {
       expect(getLastListRequestParams("unreferenced")).toEqual({
         ...DEFAULT_REQUEST,
         query: "for",
-        types: ["card", "measure", "snippet", "table"],
+        types: ["card", "measure", "snippet", "table", "test-fixture"],
         "card-types": ["model", "question"],
         "include-personal-collections": "false",
       });
@@ -1438,7 +1448,14 @@ describe("DependencyDiagnosticsPage (list flows)", () => {
         visible: [MODEL_MODEL_SOURCE, MODEL_METRIC_SOURCE, SNIPPET_CARD_TAG],
       });
       expect(getLastSavedListParams("unreferenced")).toEqual({
-        group_types: ["table", "question", "model", "measure", "snippet"],
+        group_types: [
+          "table",
+          "question",
+          "model",
+          "measure",
+          "snippet",
+          "test-fixture",
+        ],
       });
 
       unmountSecond();
@@ -1457,7 +1474,7 @@ describe("DependencyDiagnosticsPage (list flows)", () => {
       expect(getLastListRequestParams("unreferenced")).toEqual({
         ...DEFAULT_REQUEST,
         query: "for",
-        types: ["card", "measure", "snippet", "table"],
+        types: ["card", "measure", "snippet", "table", "test-fixture"],
         "card-types": ["model", "question"],
       });
     });

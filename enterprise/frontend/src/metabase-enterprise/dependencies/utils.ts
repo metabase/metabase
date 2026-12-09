@@ -7,6 +7,7 @@ import {
   isLibraryRootOrSubCollection,
   isRootCollection,
 } from "metabase/common/collections/utils";
+import type { CollectionTypeInfo } from "metabase/plugins/oss/library";
 import * as Urls from "metabase/urls";
 import type { NamedUser } from "metabase/utils/user";
 import { visualizations } from "metabase/viz-core";
@@ -74,6 +75,7 @@ export function getNodeDescription(node: DependencyNode): string | null {
   switch (node.type) {
     case "document":
     case "sandbox":
+    case "test-fixture":
       return null;
     default:
       return node.data.description ?? "";
@@ -132,6 +134,14 @@ export function getNodeIconWithType(
       return "bolt";
     case "data-app":
       return "app";
+    case "transform-test":
+    case "card-test":
+    case "segment-test":
+    case "measure-test":
+    case "action-test":
+      return "test_tube";
+    case "test-fixture":
+      return "table2";
   }
 }
 
@@ -146,7 +156,9 @@ function getCardLinkLabel(cardType: CardType): string {
   }
 }
 
-function isInDataAppCollection(collection: Collection | null | undefined) {
+function isInDataAppCollection(
+  collection: Pick<Collection, "namespace"> | null | undefined,
+) {
   return (
     collection !== null &&
     collection !== undefined &&
@@ -156,7 +168,13 @@ function isInDataAppCollection(collection: Collection | null | undefined) {
 
 function getCardLinkUrl(
   id: CardId,
-  { name, type, collection }: CardDependencyNodeData,
+  {
+    name,
+    type,
+    collection,
+  }: Pick<CardDependencyNodeData, "name" | "type"> & {
+    collection?: CollectionTypeInfo | null;
+  },
 ): string {
   const isLibraryMetric =
     type === "metric" &&
@@ -254,6 +272,63 @@ export function getNodeLink(node: DependencyNode): NodeLink | null {
         label: t`View this data app`,
         url: Urls.dataApp(node.data.slug),
       };
+    case "transform-test":
+      return {
+        label: t`View this test`,
+        url: Urls.transformTest(node.data.transform_id, node.id),
+      };
+    case "card-test":
+      return node.data.card?.type === "metric"
+        ? {
+            label: t`View this test`,
+            url: Urls.dataStudioMetricTest(node.data.card_id, node.id),
+          }
+        : null;
+    case "segment-test": {
+      const table = node.data.segment?.table;
+      return table != null
+        ? {
+            label: t`View this test`,
+            url: Urls.dataTest(
+              Urls.dataStudioDataModelSegment({
+                databaseId: table.db_id,
+                schemaName: table.schema,
+                tableId: table.id,
+                segmentId: node.data.segment_id,
+              }),
+              node.id,
+            ),
+          }
+        : null;
+    }
+    case "action-test":
+      return node.data.action != null &&
+        node.data.action.model_id == null &&
+        !isInDataAppCollection(node.data.action.collection)
+        ? {
+            label: t`View this test`,
+            url: Urls.dataStudioActionTest(node.data.action_id, node.id),
+          }
+        : null;
+    case "measure-test": {
+      const table = node.data.measure?.table;
+      return table != null
+        ? {
+            label: t`View this test`,
+            url: Urls.dataTest(
+              Urls.dataStudioDataModelMeasure({
+                databaseId: table.db_id,
+                schemaName: table.schema,
+                tableId: table.id,
+                measureId: node.data.measure_id,
+              }),
+              node.id,
+            ),
+          }
+        : null;
+    }
+    case "test-fixture":
+      return null;
   }
 }
 
@@ -387,9 +462,83 @@ export function getNodeLocationInfo(
       return isDataStudioAction(node.data)
         ? getDataActionLocationInfo(node.data.collection)
         : null;
+    case "transform-test":
+      return node.data.transform != null
+        ? {
+            icon: "transform",
+            links: [
+              {
+                label: node.data.transform.name,
+                url: Urls.transform(node.data.transform.id),
+              },
+            ],
+          }
+        : null;
+    case "card-test": {
+      const card = node.data.card;
+      return card != null && !isInDataAppCollection(card.collection)
+        ? {
+            icon: getNodeIconWithType("card", card.type),
+            links: [{ label: card.name, url: getCardLinkUrl(card.id, card) }],
+          }
+        : null;
+    }
+    case "segment-test": {
+      const segment = node.data.segment;
+      return segment?.table != null
+        ? {
+            icon: "segment",
+            links: [
+              {
+                label: segment.name,
+                url: Urls.dataStudioDataModelSegment({
+                  databaseId: segment.table.db_id,
+                  schemaName: segment.table.schema,
+                  tableId: segment.table.id,
+                  segmentId: segment.id,
+                }),
+              },
+            ],
+          }
+        : null;
+    }
+    case "action-test":
+      return node.data.action != null &&
+        node.data.action.model_id == null &&
+        !isInDataAppCollection(node.data.action.collection)
+        ? {
+            icon: "bolt",
+            links: [
+              {
+                label: node.data.action.name,
+                url: Urls.dataStudioAction(node.data.action.id),
+              },
+            ],
+          }
+        : null;
+    case "measure-test": {
+      const measure = node.data.measure;
+      return measure?.table != null
+        ? {
+            icon: "ruler",
+            links: [
+              {
+                label: measure.name,
+                url: Urls.dataStudioDataModelMeasure({
+                  databaseId: measure.table.db_id,
+                  schemaName: measure.table.schema,
+                  tableId: measure.table.id,
+                  measureId: measure.id,
+                }),
+              },
+            ],
+          }
+        : null;
+    }
     case "transform":
     case "sandbox":
     case "data-app":
+    case "test-fixture":
       return null;
   }
 }
@@ -458,6 +607,12 @@ export function getNodeCreatedAt(node: DependencyNode): string | null {
     case "snippet":
     case "transform":
     case "action":
+    case "transform-test":
+    case "card-test":
+    case "segment-test":
+    case "measure-test":
+    case "action-test":
+    case "test-fixture":
       return node.data.created_at;
     case "data-app":
       return node.data.created_at ?? null;
@@ -476,6 +631,12 @@ export function getNodeCreatedBy(node: DependencyNode): NamedUser | null {
     case "snippet":
     case "transform":
     case "action":
+    case "transform-test":
+    case "card-test":
+    case "segment-test":
+    case "measure-test":
+    case "action-test":
+    case "test-fixture":
       return node.data.creator ?? null;
     default:
       return null;
@@ -621,6 +782,12 @@ export function getCardType(groupType: DependencyGroupType): CardType | null {
     case "model":
     case "metric":
       return groupType;
+    case "question-test":
+      return "question";
+    case "model-test":
+      return "model";
+    case "metric-test":
+      return "metric";
     default:
       return null;
   }
@@ -634,6 +801,10 @@ export function getDependencyType(
     case "model":
     case "metric":
       return "card";
+    case "question-test":
+    case "model-test":
+    case "metric-test":
+      return "card-test";
     default:
       return groupType;
   }
@@ -665,6 +836,27 @@ export function getDependencyGroupType(
       return "action";
     case "data-app":
       return "data-app";
+    case "card-test":
+      return getCardTestGroupType(node.data.card?.type);
+    case "transform-test":
+    case "segment-test":
+    case "measure-test":
+    case "action-test":
+    case "test-fixture":
+      return node.type;
+  }
+}
+
+function getCardTestGroupType(
+  cardType: CardType | undefined,
+): DependencyGroupType {
+  switch (cardType) {
+    case "model":
+      return "model-test";
+    case "metric":
+      return "metric-test";
+    default:
+      return "question-test";
   }
 }
 
@@ -701,6 +893,22 @@ export function getDependencyGroupTypeInfo(
       return { label: t`Data action`, color: "text-secondary" };
     case "data-app":
       return { label: t`Data app`, color: "accent4" };
+    case "transform-test":
+      return { label: t`Transform test`, color: "text-secondary" };
+    case "question-test":
+      return { label: t`Question test`, color: "text-secondary" };
+    case "model-test":
+      return { label: t`Model test`, color: "text-secondary" };
+    case "metric-test":
+      return { label: t`Metric test`, color: "text-secondary" };
+    case "segment-test":
+      return { label: t`Segment test`, color: "text-secondary" };
+    case "measure-test":
+      return { label: t`Measure test`, color: "text-secondary" };
+    case "action-test":
+      return { label: t`Data action test`, color: "text-secondary" };
+    case "test-fixture":
+      return { label: t`Test fixture`, color: "text-secondary" };
   }
 }
 
@@ -732,11 +940,27 @@ export function getDependencyTypes(
   return Array.from(new Set(types));
 }
 
-export function getCardTypes(groupTypes: DependencyGroupType[]): CardType[] {
+function getCardTypesOf(
+  groupTypes: DependencyGroupType[],
+  type: "card" | "card-test",
+): CardType[] {
   const cardTypes = groupTypes
+    .filter((groupType) => getDependencyType(groupType) === type)
     .map(getCardType)
     .filter((cardType) => cardType !== null);
   return Array.from(new Set(cardTypes));
+}
+
+/** The types of the cards among `groupTypes`. */
+export function getCardTypes(groupTypes: DependencyGroupType[]): CardType[] {
+  return getCardTypesOf(groupTypes, "card");
+}
+
+/** The types of the cards of the card tests among `groupTypes`. */
+export function getCardTestTypes(
+  groupTypes: DependencyGroupType[],
+): CardType[] {
+  return getCardTypesOf(groupTypes, "card-test");
 }
 
 export function getDependentGroups(node: DependencyNode): DependentGroup[] {
@@ -754,6 +978,14 @@ export function getDependentGroups(node: DependencyNode): DependentGroup[] {
     measure = 0,
     action = 0,
     "data-app": dataApp = 0,
+    "transform-test": transformTest = 0,
+    "question-test": questionTest = 0,
+    "model-test": modelTest = 0,
+    "metric-test": metricTest = 0,
+    "segment-test": segmentTest = 0,
+    "measure-test": measureTest = 0,
+    "action-test": actionTest = 0,
+    "test-fixture": testFixture = 0,
   } = node.dependents_count ?? {};
 
   const groups: DependentGroup[] = [
@@ -770,6 +1002,14 @@ export function getDependentGroups(node: DependencyNode): DependentGroup[] {
     { type: "measure", count: measure },
     { type: "action", count: action },
     { type: "data-app", count: dataApp },
+    { type: "transform-test", count: transformTest },
+    { type: "question-test", count: questionTest },
+    { type: "model-test", count: modelTest },
+    { type: "metric-test", count: metricTest },
+    { type: "segment-test", count: segmentTest },
+    { type: "measure-test", count: measureTest },
+    { type: "action-test", count: actionTest },
+    { type: "test-fixture", count: testFixture },
   ];
 
   return groups.filter(({ count }) => count !== 0);
@@ -856,6 +1096,54 @@ export function getDependentGroupLabel({
         `${count} data apps`,
         count,
       );
+    case "transform-test":
+      return c("{0} is the number of tests").ngettext(
+        msgid`${count} transform test`,
+        `${count} transform tests`,
+        count,
+      );
+    case "question-test":
+      return c("{0} is the number of tests").ngettext(
+        msgid`${count} question test`,
+        `${count} question tests`,
+        count,
+      );
+    case "model-test":
+      return c("{0} is the number of tests").ngettext(
+        msgid`${count} model test`,
+        `${count} model tests`,
+        count,
+      );
+    case "metric-test":
+      return c("{0} is the number of tests").ngettext(
+        msgid`${count} metric test`,
+        `${count} metric tests`,
+        count,
+      );
+    case "segment-test":
+      return c("{0} is the number of tests").ngettext(
+        msgid`${count} segment test`,
+        `${count} segment tests`,
+        count,
+      );
+    case "measure-test":
+      return c("{0} is the number of tests").ngettext(
+        msgid`${count} measure test`,
+        `${count} measure tests`,
+        count,
+      );
+    case "action-test":
+      return c("{0} is the number of tests").ngettext(
+        msgid`${count} data action test`,
+        `${count} data action tests`,
+        count,
+      );
+    case "test-fixture":
+      return c("{0} is the number of test fixtures").ngettext(
+        msgid`${count} test fixture`,
+        `${count} test fixtures`,
+        count,
+      );
     default:
       return ngettext(msgid`${count} entity`, `${count} entities`, count);
   }
@@ -902,6 +1190,8 @@ export function getErrorTypeLabel(
       return count === 1 ? t`Syntax error` : t`Syntax errors`;
     case "validation-error":
       return count === 1 ? t`Unknown problem` : t`Unknown problems`;
+    case "test-refusal":
+      return count === 1 ? t`Test can't run` : t`Tests can't run`;
   }
 }
 
@@ -950,6 +1240,12 @@ export function getErrorTypeLabelWithCount(
       return ngettext(
         msgid`${count} unknown problem`,
         `${count} unknown problems`,
+        count,
+      );
+    case "test-refusal":
+      return ngettext(
+        msgid`${count} reason a test can't run`,
+        `${count} reasons tests can't run`,
         count,
       );
   }
