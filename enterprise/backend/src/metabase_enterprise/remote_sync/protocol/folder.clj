@@ -1,8 +1,9 @@
 (ns metabase-enterprise.remote-sync.protocol.folder
   "A repository that is a folder on the disk of the server, read as it is at each call: the files under the top-level
-  folders of an export, but hidden ones and symbolic links. It has no branches: the version of any branch is the
-  version of the files of the folder, and nothing is written to it. Like the index of git, a read of a file's blob id is
-  kept for an hour by its path, size and modification time, so that a file is read again only when either changed."
+  folders of an export, except hidden ones and symbolic links. It has no branches: the version of any branch is the
+  version of the files of the folder, and nothing is written to it. Like the index of git, it keeps the blob id of a
+  file for up to an hour by the file's path, size and modification time, unless the file was modified less than
+  [[racy-ms]] ago."
   (:require
    [clojure.core.memoize :as memoize]
    [clojure.string :as str]
@@ -39,8 +40,8 @@
   (boolean (some #(str/starts-with? (str %) ".") path)))
 
 (defn- folder-files
-  "Each file under the folder `dir` of the folder `root` but hidden ones and symbolic links, as `[path file]`, where
-  `path` is relative to `root`."
+  "Each file under the folder `dir` of the folder `root`, except hidden ones and symbolic links, as `[path file]`,
+  where `path` is relative to `root`."
   [^Path root ^Path dir]
   (with-open [paths (Files/walk dir (make-array FileVisitOption 0))]
     (into []
@@ -71,7 +72,7 @@
   2000)
 
 (def ^:private kept-blob-id
-  "The blob id of `file`, kept for an hour by the path, `size` and `mtime` of `file`."
+  "The blob id of `file`, kept for up to an hour by the path, `size` and `mtime` of `file`."
   (memoize/ttl (fn [^Path file _size _mtime] (serialization/blob-id (read-file file)))
                :ttl/threshold (u/hours->ms 1)))
 
@@ -138,7 +139,8 @@
                                    (read-file (.resolve root path)))]
                      (if (and content (= id (serialization/blob-id content)))
                        [id content]
-                       (throw (changed-error))))))
+                       (do (memoize/memo-clear! kept-blob-id)
+                           (throw (changed-error)))))))
             (distinct ids))))
 
   (fetch! [_]

@@ -1044,7 +1044,7 @@ describe("SettingsForm", () => {
       ).not.toBeInTheDocument();
     });
 
-    it("sets up git integration of a folder", async () => {
+    it("calls onSaved when folder setup is submitted", async () => {
       const { onSaved } = setup({ ...FOLDER_OPTS, isEnabled: false });
 
       await userEvent.type(
@@ -1078,7 +1078,7 @@ describe("SettingsForm", () => {
       ).toHaveLength(2);
     });
 
-    it("describes folder when branch is saved", async () => {
+    it("ignores saved branch in pull description", async () => {
       setup({ ...FOLDER_OPTS, branch: "main" });
 
       expect(
@@ -1088,7 +1088,7 @@ describe("SettingsForm", () => {
       ).toBeInTheDocument();
     });
 
-    it("saves a change to automatic pulls", async () => {
+    it("calls onSaved when change to automatic pulls is submitted", async () => {
       const { onSaved } = setup(FOLDER_OPTS);
 
       await userEvent.click(
