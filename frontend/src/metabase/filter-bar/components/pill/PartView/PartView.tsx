@@ -27,8 +27,8 @@ export const PartView = ({ part, isEditing = false }: PartViewProps) => {
     .with({ type: "operator" }, ({ operator }) => (
       <OperatorPart operator={operator} />
     ))
-    .with({ type: "values" }, ({ parts, targetStage }) => {
-      const format = (values: FilterParts) => formatValues(targetStage, values);
+    .with({ type: "values" }, ({ parts, targetTree }) => {
+      const format = (values: FilterParts) => formatValues(targetTree, values);
       return match(parts.operator.valueKind)
         .with("none", () => null)
         .with("range", () => <RangeParts parts={parts} formatValues={format} />)

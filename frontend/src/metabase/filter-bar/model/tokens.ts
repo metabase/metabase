@@ -18,8 +18,8 @@ export type Token<F> =
 
 export type TokenType = Token<unknown>["type"];
 
-// The tokens of each stage of the query, by stage index.
-export type TokenStages<F> = Token<F>[][];
+// The tokens of each tree, by tree index.
+export type TokensByTree<F> = Token<F>[][];
 
 export type BoolOpToken = AndToken | OrToken;
 export type ParenToken = OpenToken | CloseToken;
@@ -72,21 +72,26 @@ const isSameToken = <F>(token: Token<F>, other: Token<F>) =>
     ? isPillToken(other) && token.filter === other.filter
     : token.type === other.type;
 
-const dropTrailingEmptyStages = <F>(stages: TokenStages<F>) =>
-  stages.slice(0, stages.findLastIndex((tokens) => tokens.length > 0) + 1);
+const dropTrailingEmptyTrees = <F>(tokensByTree: TokensByTree<F>) =>
+  tokensByTree.slice(
+    0,
+    tokensByTree.findLastIndex((tokens) => tokens.length > 0) + 1,
+  );
 
-export const isSameStages = <F>(
-  stages: TokenStages<F>,
-  other: TokenStages<F>,
+export const isSameTokensByTree = <F>(
+  tokensByTree: TokensByTree<F>,
+  other: TokensByTree<F>,
 ) => {
-  const left = dropTrailingEmptyStages(stages);
-  const right = dropTrailingEmptyStages(other);
+  const left = dropTrailingEmptyTrees(tokensByTree);
+  const right = dropTrailingEmptyTrees(other);
   return (
     left.length === right.length &&
     left.every(
-      (tokens, stage) =>
-        tokens.length === right[stage].length &&
-        tokens.every((token, index) => isSameToken(token, right[stage][index])),
+      (tokens, treeIndex) =>
+        tokens.length === right[treeIndex].length &&
+        tokens.every((token, index) =>
+          isSameToken(token, right[treeIndex][index]),
+        ),
     )
   );
 };
@@ -117,10 +122,12 @@ const writeOutAnds = <F>(tokens: readonly Token<F>[]): Token<F>[] =>
   );
 
 // Product doc: pills side by side are AND-ed, and the AND stays hidden until
-// there is an OR; then all ANDs show. Stages can't share an OR, so each stage
+// there is an OR; then all ANDs show. Trees can't share an OR, so each tree
 // decides on its own.
-export const applyImplicitAnds = <F>(stages: TokenStages<F>): TokenStages<F> =>
-  stages.map((tokens) =>
+export const applyImplicitAnds = <F>(
+  tokensByTree: TokensByTree<F>,
+): TokensByTree<F> =>
+  tokensByTree.map((tokens) =>
     hasOr(tokens)
       ? writeOutAnds(tokens)
       : tokens.filter((token) => !isAndToken(token)),

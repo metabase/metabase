@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import type { FilterBarHandle, FilterStages } from "metabase/filter-bar";
+import type { FilterBarHandle, FilterTrees } from "metabase/filter-bar";
 import * as Lib from "metabase-lib";
 
 import { createQueryAdapter } from "./adapter";
-import { queryToStages } from "./query-to-stages";
-import { stagesToQuery } from "./stages-to-query";
+import { queryToTrees } from "./query-to-trees";
+import { treesToQuery } from "./trees-to-query";
 
 type UseQueryFilterBarProps = {
   query: Lib.Query;
@@ -18,7 +18,7 @@ export const useQueryFilterBar = ({
 }: UseQueryFilterBarProps) => {
   const ref = useRef<FilterBarHandle<Lib.FilterClause>>(null);
   const syncedQueryRef = useRef(query);
-  const [defaultValue] = useState(() => queryToStages(query));
+  const [defaultValue] = useState(() => queryToTrees(query));
   const adapter = useMemo(() => createQueryAdapter(query), [query]);
 
   useEffect(() => {
@@ -28,12 +28,12 @@ export const useQueryFilterBar = ({
       Lib.areQueriesEqual(Lib.toJsQuery(query), Lib.toJsQuery(syncedQuery));
     if (!isSameQuery) {
       syncedQueryRef.current = query;
-      ref.current?.setValue(queryToStages(query));
+      ref.current?.setValue(queryToTrees(query));
     }
   }, [query]);
 
-  const handleChange = (stages: FilterStages<Lib.FilterClause>) => {
-    const nextQuery = stagesToQuery(query, stages);
+  const handleChange = (trees: FilterTrees<Lib.FilterClause>) => {
+    const nextQuery = treesToQuery(query, trees);
     syncedQueryRef.current = nextQuery;
     onChange(nextQuery);
   };

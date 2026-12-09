@@ -8,7 +8,7 @@ import { P, match } from "ts-pattern";
 import { FixedSizeIcon, Flex } from "metabase/ui";
 
 import {
-  getNodeViewStage,
+  getNodeViewTreeIndex,
   getPillToken,
   hasErrorDecoration,
   isDraftNode,
@@ -69,16 +69,16 @@ export const PillNodeView = (props: NodeViewProps) => {
               <PillPart variant="expression">{expression}</PillPart>
             ))
             .with(P.when(isPartsPillContent), ({ parts }) => {
-              const targetStage = getNodeViewStage(props);
+              const targetTree = getNodeViewTreeIndex(props);
               return (
                 <>
                   <PartView
-                    part={{ type: "column", column: parts.column, targetStage }}
+                    part={{ type: "column", column: parts.column, targetTree }}
                   />
                   <PartView
                     part={{ type: "operator", operator: parts.operator }}
                   />
-                  <PartView part={{ type: "values", parts, targetStage }} />
+                  <PartView part={{ type: "values", parts, targetTree }} />
                 </>
               );
             })

@@ -18,13 +18,13 @@ import {
 import type {
   ColumnGroup,
   FilterBarAdapter,
-  FilterBarStageAdapter,
+  FilterBarTreeAdapter,
   FilterColumn,
   FilterOperator,
   FilterOperatorGroup,
   FilterParts,
-  FilterStages,
   FilterTree,
+  FilterTrees,
   PillContent,
 } from "./types";
 
@@ -34,7 +34,7 @@ export const createTestPill = (name: string): PillContent => ({
   icon: "filter",
 });
 
-const TEST_STAGE_ADAPTER: FilterBarStageAdapter<string> = {
+const TEST_TREE_ADAPTER: FilterBarTreeAdapter<string> = {
   columnGroups: () => [],
   operators: () => [],
   toFilter: () => null,
@@ -43,7 +43,7 @@ const TEST_STAGE_ADAPTER: FilterBarStageAdapter<string> = {
 };
 
 export const TEST_ADAPTER: FilterBarAdapter<string> = {
-  stage: () => TEST_STAGE_ADAPTER,
+  tree: () => TEST_TREE_ADAPTER,
 };
 
 export const createTestContext = <F = string>(
@@ -138,39 +138,39 @@ const TEXT_OPERATORS: FilterOperatorGroup[] = [
 type MockColumn = {
   column: FilterColumn;
   operators: FilterOperatorGroup[];
-  stage: number;
+  treeIndex: number;
 };
 
 const MOCK_COLUMNS: MockColumn[] = [
   {
     column: { value: "id", label: "ID", icon: "int" },
     operators: NUMBER_OPERATORS,
-    stage: 0,
+    treeIndex: 0,
   },
   {
     column: { value: "subtotal", label: "Subtotal", icon: "int" },
     operators: NUMBER_OPERATORS,
-    stage: 0,
+    treeIndex: 0,
   },
   {
     column: { value: "status", label: "Status", icon: "string" },
     operators: TEXT_OPERATORS,
-    stage: 0,
+    treeIndex: 0,
   },
   {
     column: { value: "state", label: "State", icon: "string" },
     operators: TEXT_OPERATORS,
-    stage: 0,
+    treeIndex: 0,
   },
   {
     column: { value: "created-at", label: "Created At", icon: "calendar" },
     operators: [],
-    stage: 0,
+    treeIndex: 0,
   },
   {
     column: { value: "count", label: "Count", icon: "sum" },
     operators: NUMBER_OPERATORS,
-    stage: 1,
+    treeIndex: 1,
   },
 ];
 
@@ -206,13 +206,13 @@ const toMockPill = (filter: MockFilter): PillContent => {
 const formatMockValues = ({ values }: FilterParts): string =>
   values.map(String).join(", ");
 
-const getMockColumnGroups = (stage: number): ColumnGroup<MockFilter>[] => [
+const getMockColumnGroups = (treeIndex: number): ColumnGroup<MockFilter>[] => [
   {
     header: { label: "Orders", icon: "table" },
     sections: [
       {
         items:
-          stage === 0
+          treeIndex === 0
             ? MOCK_SEGMENTS.map((name) => ({
                 type: "filter",
                 filter: { type: "segment", name },
@@ -223,7 +223,7 @@ const getMockColumnGroups = (stage: number): ColumnGroup<MockFilter>[] => [
       },
       {
         items: MOCK_COLUMNS.filter(
-          (mockColumn) => mockColumn.stage === stage,
+          (mockColumn) => mockColumn.treeIndex === treeIndex,
         ).map(({ column }) => ({ type: "column", column })),
       },
     ],
@@ -233,11 +233,11 @@ const getMockColumnGroups = (stage: number): ColumnGroup<MockFilter>[] => [
     sections: [
       {
         items: MOCK_COLUMNS.filter(
-          (mockColumn) => mockColumn.stage === stage + 1,
+          (mockColumn) => mockColumn.treeIndex === treeIndex + 1,
         ).map(({ column }) => ({
           type: "column",
           column,
-          targetStage: stage + 1,
+          targetTree: treeIndex + 1,
         })),
       },
     ],
@@ -245,8 +245,8 @@ const getMockColumnGroups = (stage: number): ColumnGroup<MockFilter>[] => [
 ];
 
 export const MOCK_ADAPTER: FilterBarAdapter<MockFilter> = {
-  stage: (stage) => ({
-    columnGroups: () => getMockColumnGroups(stage),
+  tree: (treeIndex) => ({
+    columnGroups: () => getMockColumnGroups(treeIndex),
     operators: (column) => findColumn(column.value)?.operators ?? [],
     toFilter: ({ column, operator, values }) => ({
       type: "column",
@@ -275,7 +275,7 @@ export const mockExpression = (expression: string): MockFilter => ({
   expression,
 });
 
-export const MOCK_STAGES: FilterStages<MockFilter> = [
+export const MOCK_TREES: FilterTrees<MockFilter> = [
   and(
     leaf(mockFilter("id", ">=", "10")),
     or(
@@ -301,7 +301,7 @@ export type KeyModifiers = Pick<
   "shiftKey" | "metaKey" | "ctrlKey" | "altKey"
 >;
 
-export const getStages = <F = string>(editor: Editor) =>
+export const getTokensByTree = <F = string>(editor: Editor) =>
   documentToTokens<F>(editor.state.doc);
 
 export const press = (
@@ -351,14 +351,14 @@ export const editPillAt = <F>(
   editor: Editor,
   pos: number,
   token: PillToken<F>,
-  stage = 0,
+  treeIndex = 0,
 ) =>
   insertPillDraft(
     editor,
     { from: pos, to: pos + 1 },
     token,
     {
-      column: { type: "column", column: EDIT_COLUMN, targetStage: stage },
+      column: { type: "column", column: EDIT_COLUMN, targetTree: treeIndex },
       operator: { type: "operator", operator: EDIT_OPERATOR },
       values: [],
     },

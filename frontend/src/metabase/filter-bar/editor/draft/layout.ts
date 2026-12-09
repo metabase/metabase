@@ -4,7 +4,7 @@ import { TextSelection } from "@tiptap/pm/state";
 import { match } from "ts-pattern";
 
 import type { PillToken } from "../../model";
-import { getStageAt, insertAtStage } from "../document";
+import { getTreeIndexAt, insertAtTree } from "../document";
 import {
   columnContent,
   draftNode,
@@ -34,7 +34,7 @@ const buildValuesPart = ({
     ? {
         type: "values",
         parts: { column: column.column, operator: operator.operator, values },
-        targetStage: column.targetStage,
+        targetTree: column.targetTree,
       }
     : null;
 
@@ -92,11 +92,11 @@ const insertDraft = (
   editor: Editor,
   range: Range,
   draftContent: JSONContent[],
-  targetStage: number,
+  targetTree: number,
 ): void => {
   const node = draftNode(editor.state.schema, draftContent);
   const transaction = editor.state.tr;
-  const pos = insertAtStage(transaction, range, node, targetStage);
+  const pos = insertAtTree(transaction, range, node, targetTree);
   const inputs = getInputs({ node, pos });
   const caret = inputs.at(-1)?.to ?? pos + 1;
   editor.view.dispatch(
@@ -113,7 +113,7 @@ export const insertDraftWithColumn = (
     editor,
     range,
     [columnContent(column), inputContent()],
-    column.targetStage,
+    column.targetTree,
   );
 
 export const insertDraftWithText = (
@@ -125,7 +125,7 @@ export const insertDraftWithText = (
     editor,
     range,
     [inputContent(null, text)],
-    getStageAt(editor.state.doc, range.from),
+    getTreeIndexAt(editor.state.doc, range.from),
   );
 
 export const placeDraftInput = (

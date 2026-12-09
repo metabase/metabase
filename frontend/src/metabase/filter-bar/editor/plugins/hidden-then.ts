@@ -22,8 +22,8 @@ const createHiddenThenDecorations = ({ doc }: EditorState) => {
   const decorations = thens
     .filter(({ pillsBefore }, index) => {
       const pillsBeforeNextThen = thens[index + 1]?.pillsBefore ?? pillCount;
-      const hasPillInStage = pillsBeforeNextThen > pillsBefore;
-      return pillsBefore === 0 || !hasPillInStage;
+      const hasPillInTree = pillsBeforeNextThen > pillsBefore;
+      return pillsBefore === 0 || !hasPillInTree;
     })
     .map(({ from, to }) =>
       Decoration.node(from, to, { "data-hidden": "true" }),
@@ -32,8 +32,8 @@ const createHiddenThenDecorations = ({ doc }: EditorState) => {
 };
 
 /**
- * Every stage but the first starts with a `then` node, even an empty one, so
- * the caret can get into it: before the `then` is the previous stage, after it
+ * Every tree but the first starts with a `then` node, even an empty one, so
+ * the caret can get into it: before the `then` is the previous tree, after it
  * is its own.
  *
  * The word "then" is only drawn when there are filters on both sides of it;

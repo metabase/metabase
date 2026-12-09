@@ -4,7 +4,7 @@ import {
   type BoolOpToken,
   type OpenToken,
   type Token,
-  type TokenStages,
+  type TokensByTree,
   applyImplicitAnds,
   boolOpToken,
   closeToken,
@@ -18,8 +18,8 @@ import {
 } from "./tokens";
 import {
   type BoolOp,
-  type FilterStages,
   type FilterTree,
+  type FilterTrees,
   PRECEDENCE,
   emptyTree,
 } from "./tree";
@@ -33,21 +33,19 @@ export type ParseErrorCode =
 export type ParseError = {
   type: "error";
   code: ParseErrorCode;
-  stageIndex: number;
+  treeIndex: number;
   indexes: readonly number[];
 };
 
-export type ParseResult<F> =
-  | { type: "ok"; stages: FilterStages<F> }
-  | ParseError;
+export type ParseResult<F> = { type: "ok"; trees: FilterTrees<F> } | ParseError;
 
 type StackItem = (OpenToken | BoolOpToken) & { index: number };
 
-type StageError = Omit<ParseError, "stageIndex">;
+type TreeError = Omit<ParseError, "treeIndex">;
 
-type StageResult<F> = { type: "ok"; tree: FilterTree<F> } | StageError;
+type TreeResult<F> = { type: "ok"; tree: FilterTree<F> } | TreeError;
 
-const failure = (code: ParseErrorCode, ...indexes: number[]): StageError => ({
+const failure = (code: ParseErrorCode, ...indexes: number[]): TreeError => ({
   type: "error",
   code,
   indexes,
@@ -67,7 +65,7 @@ const join = <F>(
 // Shunting-yard that builds the tree right away instead of reverse Polish
 // notation, and stops at the first token out of place. Operands side by side
 // get an implicit `and`, like implicit multiplication in `2x`.
-const parseStage = <F>(tokens: readonly Token<F>[]): StageResult<F> => {
+const parseTree = <F>(tokens: readonly Token<F>[]): TreeResult<F> => {
   const output: FilterTree<F>[] = [];
   const stack: StackItem[] = [];
   let expectsOperand = true;
@@ -152,17 +150,17 @@ const parseStage = <F>(tokens: readonly Token<F>[]): StageResult<F> => {
   return { type: "ok", tree: output[0] ?? emptyTree() };
 };
 
-export const tokensToTrees = <F>(tokens: TokenStages<F>): ParseResult<F> => {
-  const results = tokens.map(parseStage);
-  const [error] = results.flatMap((result, stage) =>
-    result.type === "error" ? [{ ...result, stageIndex: stage }] : [],
+export const tokensToTrees = <F>(tokens: TokensByTree<F>): ParseResult<F> => {
+  const results = tokens.map(parseTree);
+  const [error] = results.flatMap((result, treeIndex) =>
+    result.type === "error" ? [{ ...result, treeIndex }] : [],
   );
   if (error) {
     return error;
   }
   return {
     type: "ok",
-    stages: results.flatMap((result) =>
+    trees: results.flatMap((result) =>
       result.type === "ok" ? [result.tree] : [],
     ),
   };
@@ -217,19 +215,19 @@ const fixError = <F>(
     .with("unexpected-closing-parenthesis", () => null)
     .exhaustive();
 
-export const normalizeTokens = <F>(input: TokenStages<F>): TokenStages<F> => {
-  const stages = applyImplicitAnds(input);
-  const result = tokensToTrees(stages);
+export const normalizeTokens = <F>(input: TokensByTree<F>): TokensByTree<F> => {
+  const tokensByTree = applyImplicitAnds(input);
+  const result = tokensToTrees(tokensByTree);
   if (result.type === "ok") {
-    return stages;
+    return tokensByTree;
   }
-  const fixed = fixError(stages[result.stageIndex], result);
+  const fixed = fixError(tokensByTree[result.treeIndex], result);
   if (!fixed) {
-    return stages;
+    return tokensByTree;
   }
   return normalizeTokens(
-    stages.map((tokens, stage) =>
-      stage === result.stageIndex ? fixed : tokens,
+    tokensByTree.map((tokens, treeIndex) =>
+      treeIndex === result.treeIndex ? fixed : tokens,
     ),
   );
 };

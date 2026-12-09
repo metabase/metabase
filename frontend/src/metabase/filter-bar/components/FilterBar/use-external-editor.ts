@@ -28,13 +28,13 @@ export const useExternalEditor = <F>(adapter: FilterBarAdapter<F>) => {
 
   const render = (editor: Editor | null) =>
     request &&
-    adapter.stage(request.targetStage).renderExternalEditor?.({
+    adapter.tree(request.targetTree).renderExternalEditor?.({
       ...request,
       onChange: (filter) => {
         if (editor) {
-          const { pos, targetStage } = request;
-          const content = adapter.stage(targetStage).toPill(filter);
-          placePillAt(editor, pos, pillToken(filter, content), targetStage);
+          const { pos, targetTree } = request;
+          const content = adapter.tree(targetTree).toPill(filter);
+          placePillAt(editor, pos, pillToken(filter, content), targetTree);
         }
         close(editor);
       },

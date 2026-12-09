@@ -1,7 +1,7 @@
 export {
   getPillRectAt,
-  getNodeViewStage,
-  getStageAt,
+  getNodeViewTreeIndex,
+  getTreeIndexAt,
   normalizeDocument,
   placePillAt,
   readTokens,

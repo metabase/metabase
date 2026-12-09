@@ -57,7 +57,7 @@ export const highlightErrors = (editor: Editor): ParseError | null => {
   const error = result.type === "error" ? result : null;
   const positions =
     error?.indexes.flatMap((index) => {
-      const item = items[error.stageIndex]?.[index];
+      const item = items[error.treeIndex]?.[index];
       return item ? [item.pos] : [];
     }) ?? [];
   highlightNodesAt(editor, positions);

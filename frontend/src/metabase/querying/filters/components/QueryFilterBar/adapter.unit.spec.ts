@@ -10,8 +10,8 @@ import {
 } from "../FilterPicker/test-utils";
 
 import { createQueryAdapter } from "./adapter";
-import { queryToStages, toFilterClause } from "./query-to-stages";
-import { stagesToQuery } from "./stages-to-query";
+import { queryToTrees, toFilterClause } from "./query-to-trees";
+import { treesToQuery } from "./trees-to-query";
 
 const createQueryWithOrFilter = () => {
   const { query } = createQueryWithNumberFilter({
@@ -31,9 +31,9 @@ const createQueryWithOrFilter = () => {
 
 describe("QueryFilterBar adapter", () => {
   it("reads stage filters as an implicit AND and opens an OR clause into a group", () => {
-    const [stage] = queryToStages(createQueryWithOrFilter());
+    const [tree] = queryToTrees(createQueryWithOrFilter());
 
-    expect(stage).toMatchObject({
+    expect(tree).toMatchObject({
       type: "and",
       children: [{ type: "leaf" }, { type: "or" }],
     });
@@ -42,7 +42,7 @@ describe("QueryFilterBar adapter", () => {
   it("writes an unedited query back unchanged", () => {
     const query = createQueryWithOrFilter();
 
-    const nextQuery = stagesToQuery(query, queryToStages(query));
+    const nextQuery = treesToQuery(query, queryToTrees(query));
 
     expect(
       Lib.areQueriesEqual(Lib.toJsQuery(nextQuery), Lib.toJsQuery(query)),
@@ -61,7 +61,7 @@ describe("QueryFilterBar adapter", () => {
         options: { caseSensitive },
       });
 
-      expect(createQueryAdapter(query).stage(0).toPill(filter).type).toBe(type);
+      expect(createQueryAdapter(query).tree(0).toPill(filter).type).toBe(type);
     },
   );
 
@@ -77,7 +77,7 @@ describe("QueryFilterBar adapter", () => {
       ]),
     );
 
-    expect(createQueryAdapter(query).stage(0).toPill(filter)).toEqual({
+    expect(createQueryAdapter(query).tree(0).toPill(filter)).toEqual({
       type: "opaque",
       displayName: "Total is greater than Discount",
       icon: "function",
@@ -98,13 +98,13 @@ describe("QueryFilterBar adapter", () => {
       Lib.numberFilterClause({ operator: ">", column, values: [5] }),
     );
 
-    const filteredQuery = stagesToQuery(query, [
+    const filteredQuery = treesToQuery(query, [
       { type: "and", children: [] },
       { type: "and", children: [{ type: "leaf", filter }] },
     ]);
 
     expect(Lib.stageCount(filteredQuery)).toBe(2);
     expect(Lib.filters(filteredQuery, 1)).toHaveLength(1);
-    expect(Lib.stageCount(stagesToQuery(filteredQuery, []))).toBe(1);
+    expect(Lib.stageCount(treesToQuery(filteredQuery, []))).toBe(1);
   });
 });

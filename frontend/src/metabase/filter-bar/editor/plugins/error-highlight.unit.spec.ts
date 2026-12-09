@@ -23,13 +23,13 @@ const A = pill("A");
 const B = pill("B");
 
 type SetupOpts = {
-  stages: Token<string>[][];
+  tokensByTree: Token<string>[][];
 };
 
-const setup = ({ stages }: SetupOpts) => {
+const setup = ({ tokensByTree }: SetupOpts) => {
   const editor = new Editor({
     extensions: createTestExtensions(),
-    content: tokensToContent(stages),
+    content: tokensToContent(tokensByTree),
   });
   return { editor };
 };
@@ -47,31 +47,34 @@ const getErrorPositions = (editor: Editor) =>
 
 describe("error highlight", () => {
   it("clears the highlight", () => {
-    const { editor } = setup({ stages: [[A, AND]] });
+    const { editor } = setup({ tokensByTree: [[A, AND]] });
     highlightErrors(editor);
     clearErrors(editor);
     expect(getErrorPositions(editor)).toEqual([]);
   });
 
   it.each([
-    { stages: [[A, AND]], stage: 0, positions: [1] },
-    { stages: [[A], [B, OR]], stage: 1, positions: [3] },
-    { stages: [[A], [OPEN, CLOSE]], stage: 1, positions: [2, 3] },
-  ])("highlights $positions in $stages", ({ stages, stage, positions }) => {
-    const { editor } = setup({ stages });
-    expect(highlightErrors(editor)).toMatchObject({ stageIndex: stage });
-    expect(getErrorPositions(editor)).toEqual(positions);
-  });
+    { tokensByTree: [[A, AND]], treeIndex: 0, positions: [1] },
+    { tokensByTree: [[A], [B, OR]], treeIndex: 1, positions: [3] },
+    { tokensByTree: [[A], [OPEN, CLOSE]], treeIndex: 1, positions: [2, 3] },
+  ])(
+    "highlights $positions in $tokensByTree",
+    ({ tokensByTree, treeIndex, positions }) => {
+      const { editor } = setup({ tokensByTree });
+      expect(highlightErrors(editor)).toMatchObject({ treeIndex });
+      expect(getErrorPositions(editor)).toEqual(positions);
+    },
+  );
 
   it("moves the highlight with the document edits", () => {
-    const { editor } = setup({ stages: [[A, AND]] });
+    const { editor } = setup({ tokensByTree: [[A, AND]] });
     highlightErrors(editor);
     editor.commands.insertContentAt(0, pillContent(B));
     expect(getErrorPositions(editor)).toEqual([2]);
   });
 
   it("tells an error decoration from the others", () => {
-    const { editor } = setup({ stages: [[A, AND]] });
+    const { editor } = setup({ tokensByTree: [[A, AND]] });
     expect(getDecorations(editor)).not.toHaveLength(0);
     expect(hasErrorDecoration(getDecorations(editor))).toBe(false);
     highlightErrors(editor);

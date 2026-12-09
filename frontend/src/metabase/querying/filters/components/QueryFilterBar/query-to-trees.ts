@@ -1,4 +1,4 @@
-import type { FilterStages, FilterTree } from "metabase/filter-bar";
+import type { FilterTree, FilterTrees } from "metabase/filter-bar";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 
@@ -42,9 +42,7 @@ const filterToTree = (
     : { type: "leaf", filter };
 };
 
-export const queryToStages = (
-  query: Lib.Query,
-): FilterStages<Lib.FilterClause> =>
+export const queryToTrees = (query: Lib.Query): FilterTrees<Lib.FilterClause> =>
   Lib.stageIndexes(query).map((stageIndex) => ({
     type: "and",
     children: Lib.filters(query, stageIndex).map((filter) =>

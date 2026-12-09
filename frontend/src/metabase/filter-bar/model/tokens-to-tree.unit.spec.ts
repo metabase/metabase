@@ -9,9 +9,9 @@ import {
   or,
   pill,
 } from "../test-utils";
-import type { FilterStages } from "../types";
+import type { FilterTrees } from "../types";
 
-import type { TokenStages } from "./tokens";
+import type { TokensByTree } from "./tokens";
 import {
   type ParseErrorCode,
   normalizeTokens,
@@ -25,7 +25,7 @@ const C = pill("C");
 const D = pill("D");
 
 describe("tokensToTrees", () => {
-  it.each<[string, TokenStages<string>, FilterStages<string>]>([
+  it.each<[string, TokensByTree<string>, FilterTrees<string>]>([
     ["nothing", [], []],
     ["one pill", [[A]], [leaf("A")]],
     ["and", [[A, AND, B]], [and(leaf("A"), leaf("B"))]],
@@ -81,7 +81,7 @@ describe("tokensToTrees", () => {
       [and(leaf("A"), leaf("B"), leaf("C"))],
     ],
     [
-      "each stage on its own",
+      "each tree on its own",
       [
         [A, OR, B],
         [C, D],
@@ -89,11 +89,14 @@ describe("tokensToTrees", () => {
       [or(leaf("A"), leaf("B")), and(leaf("C"), leaf("D"))],
     ],
     ["no row filters", [[], [C]], [and(), leaf("C")]],
-  ])("parses %s", (_, stages, expected) => {
-    expect(tokensToTrees(stages)).toEqual({ type: "ok", stages: expected });
+  ])("parses %s", (_, tokensByTree, expected) => {
+    expect(tokensToTrees(tokensByTree)).toEqual({
+      type: "ok",
+      trees: expected,
+    });
   });
 
-  it.each<[string, TokenStages<string>, ParseErrorCode, number, number[]]>([
+  it.each<[string, TokensByTree<string>, ParseErrorCode, number, number[]]>([
     ["and at the end", [[A, AND]], "missing-operand", 0, [1]],
     ["an open parenthesis at the end", [[A, OPEN]], "missing-operand", 0, [1]],
     ["or at the start", [[OR, A]], "missing-operand", 0, [0]],
@@ -135,7 +138,7 @@ describe("tokensToTrees", () => {
       [0],
     ],
     [
-      "a group that crosses stages",
+      "a group that crosses trees",
       [
         [OPEN, A],
         [B, CLOSE],
@@ -144,9 +147,9 @@ describe("tokensToTrees", () => {
       0,
       [0],
     ],
-    ["an error in a later stage", [[A], [B, AND]], "missing-operand", 1, [1]],
+    ["an error in a later tree", [[A], [B, AND]], "missing-operand", 1, [1]],
     [
-      "only the first error of two stages",
+      "only the first error of two trees",
       [
         [A, OR],
         [B, AND],
@@ -155,28 +158,28 @@ describe("tokensToTrees", () => {
       0,
       [1],
     ],
-  ])("reports %s", (_, stages, code, stageIndex, indexes) => {
-    expect(tokensToTrees(stages)).toEqual({
+  ])("reports %s", (_, tokensByTree, code, treeIndex, indexes) => {
+    expect(tokensToTrees(tokensByTree)).toEqual({
       type: "error",
       code,
-      stageIndex,
+      treeIndex,
       indexes,
     });
   });
 
-  it.each<[string, FilterStages<string>]>([
-    ["two stages", [and(leaf("A"), or(leaf("B"), leaf("C"))), leaf("D")]],
+  it.each<[string, FilterTrees<string>]>([
+    ["two trees", [and(leaf("A"), or(leaf("B"), leaf("C"))), leaf("D")]],
     ["hidden ands", [and(leaf("A"), leaf("B"), leaf("C"))]],
-  ])("reads back the tokens of stages: %s", (_, stages) => {
-    expect(tokensToTrees(treesToTokens(stages, TEST_ADAPTER))).toEqual({
+  ])("reads back the tokens of trees: %s", (_, trees) => {
+    expect(tokensToTrees(treesToTokens(trees, TEST_ADAPTER))).toEqual({
       type: "ok",
-      stages,
+      trees,
     });
   });
 });
 
 describe("normalizeTokens", () => {
-  it.each<[string, TokenStages<string>, TokenStages<string>]>([
+  it.each<[string, TokensByTree<string>, TokensByTree<string>]>([
     ["nothing", [], []],
     [
       "a valid expression stays as it is",
@@ -197,11 +200,11 @@ describe("normalizeTokens", () => {
     ],
     ["drops nested empty parentheses", [[OPEN, OPEN, CLOSE, CLOSE]], [[]]],
     ["drops an open parenthesis at the end", [[A, AND, OPEN]], [[A]]],
-    ["drops a bool op at the end of a stage", [[A, OR], [B]], [[A], [B]]],
-    ["drops a bool op in a later stage", [[A], [B, OR]], [[A], [B]]],
-    ["keeps empty stages", [[A], [], []], [[A], [], []]],
+    ["drops a bool op at the end of a tree", [[A, OR], [B]], [[A], [B]]],
+    ["drops a bool op in a later tree", [[A], [B, OR]], [[A], [B]]],
+    ["keeps empty trees", [[A], [], []], [[A], [], []]],
     [
-      "fixes one error after another, in every stage",
+      "fixes one error after another, in every tree",
       [
         [A, AND, OPEN],
         [B, OR],
@@ -213,8 +216,8 @@ describe("normalizeTokens", () => {
       [[A, AND, B, OR]],
       [[A, B]],
     ],
-  ])("%s", (_, stages, expected) => {
-    expect(normalizeTokens(stages)).toEqual(expected);
+  ])("%s", (_, tokensByTree, expected) => {
+    expect(normalizeTokens(tokensByTree)).toEqual(expected);
   });
 
   it("stops at a stray close parenthesis and leaves the rest as it is", () => {
@@ -222,7 +225,7 @@ describe("normalizeTokens", () => {
   });
 
   describe("missing close parenthesis", () => {
-    it.each<[string, TokenStages<string>, TokenStages<string>]>([
+    it.each<[string, TokensByTree<string>, TokensByTree<string>]>([
       [
         "only and inside",
         [[A, AND, OPEN, B, AND, C]],
@@ -250,15 +253,18 @@ describe("normalizeTokens", () => {
         [[OPEN, A, AND, OPEN, B, OR, C, CLOSE, CLOSE]],
       ],
       [
-        "a group at the end of a stage",
+        "a group at the end of a tree",
         [[OPEN, A], [B]],
         [[OPEN, A, CLOSE], [B]],
       ],
-    ])("is added when there is one reading: %s", (_, stages, expected) => {
-      expect(normalizeTokens(stages)).toEqual(expected);
-    });
+    ])(
+      "is added when there is one reading: %s",
+      (_, tokensByTree, expected) => {
+        expect(normalizeTokens(tokensByTree)).toEqual(expected);
+      },
+    );
 
-    it.each<[string, TokenStages<string>]>([
+    it.each<[string, TokensByTree<string>]>([
       [
         "or inside after and: A and (B or C), (A and B) or C",
         [[A, AND, OPEN, B, OR, C]],
@@ -271,9 +277,9 @@ describe("normalizeTokens", () => {
         "an inner group with or inside after and",
         [[OPEN, A, AND, OPEN, B, OR, C]],
       ],
-    ])("is not added when there are two readings: %s", (_, stages) => {
-      expect(normalizeTokens(stages)).toEqual(stages);
-      expect(tokensToTrees(stages)).toMatchObject({
+    ])("is not added when there are two readings: %s", (_, tokensByTree) => {
+      expect(normalizeTokens(tokensByTree)).toEqual(tokensByTree);
+      expect(tokensToTrees(tokensByTree)).toMatchObject({
         code: "missing-closing-parenthesis",
       });
     });

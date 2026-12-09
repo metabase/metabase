@@ -4,14 +4,14 @@ export {
   tokensToTrees,
   type ParseError,
 } from "./tokens-to-tree";
-export { type FilterTree, type FilterStages, isEmptyTree } from "./tree";
+export { type FilterTree, type FilterTrees, isEmptyTree } from "./tree";
 export {
   type BoolOpToken,
   type ConnectorToken,
   type ParenToken,
   type PillToken,
   type Token,
-  type TokenStages,
+  type TokensByTree,
   type TokenType,
   isBoolOpToken,
   isConnectorToken,
@@ -23,7 +23,7 @@ export {
   PAREN_TEXT,
   boolOpToken,
   closeToken,
-  isSameStages,
+  isSameTokensByTree,
   openToken,
   pillToken,
 } from "./tokens";
