@@ -790,6 +790,10 @@
       (let [score (bookmark-score #{"card"})]
         (is (= [[(t2/table-name :model/CardBookmark)]]
                (into [] (keep :from) (tree-seq coll? seq score))))))
+    (testing "A collection search reads only the collection bookmark table"
+      (let [score (bookmark-score #{"collection"})]
+        (is (= [[(t2/table-name :model/CollectionBookmark)]]
+               (into [] (keep :from) (tree-seq coll? seq score))))))
     (testing "Tables have no bookmark score or bookmark lookup"
       (is (= [:inline 0] (bookmark-score #{"table"}))))))
 
