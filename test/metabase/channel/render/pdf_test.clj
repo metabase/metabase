@@ -10,6 +10,7 @@
    [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [hiccup.core :as hiccup]
    [metabase.api.common :as api]
    [metabase.channel.render.body :as body]
    [metabase.channel.render.card :as render.card]
@@ -17,6 +18,7 @@
    [metabase.channel.render.pdf :as pdf]
    [metabase.channel.render.pdf.font :as font]
    [metabase.channel.render.pdf.typeset :as typeset]
+   [metabase.channel.render.png :as png]
    [metabase.channel.shared :as channel.shared]
    [metabase.notification.payload.temp-storage :as temp-storage]
    [metabase.notification.settings :as notification.settings]
@@ -914,6 +916,38 @@
     (testing "a :table card with the toggle off keeps its row-count footer"
       (is (= :table (#'pdf/body-chart-type :table {:cols cols :rows rows :viz-settings (assoc vs :table.pivot false)})))
       (is (some? (:footer (#'pdf/card-footer :table nil 20)))))))
+
+(defn- table-body-html
+  "The HTML that [[pdf/table-body-png]] hands to the rasterizer for a one-column `:table` card of `n-rows` rows, as
+  `{:clipped <html of the height-clipped body>, :footer <html of the pinned footer>}`."
+  [n-rows]
+  (let [content (atom nil)
+        part    {:card     {}
+                 :dashcard nil
+                 :result   {:data {:cols [{:name "n" :display_name "N" :base_type :type/Integer}]
+                                   :rows (mapv vector (range n-rows))}}}]
+    (mt/with-dynamic-fn-redefs [png/render-html-to-png (fn [info & _]
+                                                         (reset! content (:content info))
+                                                         (byte-array 0))]
+      (#'pdf/table-body-png nil part :table 400 300))
+    (let [[_div clipped footer] @content]
+      {:clipped (hiccup/html clipped)
+       :footer  (hiccup/html footer)})))
+
+(defn- html-text [html-str]
+  (str/replace html-str #"<[^>]*>" ""))
+
+(deftest ^:synchronized table-footer-describes-the-drawn-rows-test
+  (testing "a table card's pinned footer describes the rows drawn, not only the rows returned (#82070)"
+    (testing "when every row is drawn, the footer gives the row count"
+      (is (= "10 rows" (html-text (:footer (table-body-html 10))))))
+    (testing "when rows are cut at the attachment row limit, the footer says how many of how many are shown"
+      (is (= "Showing 20 of 4,812 rows" (html-text (:footer (table-body-html 4812))))))
+    (testing "the footer uses the same 100-row cap as the table body"
+      (mt/with-temporary-setting-values [attachment-table-row-limit 500]
+        (is (= "Showing 100 of 4,812 rows" (html-text (:footer (table-body-html 4812)))))))
+    (testing "the notice is not repeated inside the height-clipped body, where a short card would cut it off"
+      (is (not (str/includes? (:clipped (table-body-html 4812)) "Showing"))))))
 
 (deftest ^:parallel table-like-chart-types-test
   (testing "native table, pivot, and object-detail cards all classify into the framed table path"

@@ -917,13 +917,18 @@
 
 (defn- card-footer
   "The pinned footer for a table-like card body, as `{:footer <hiccup-or-nil>, :footer-h <reserved-px>}`: the
-  native `:table` shows its row count and object-detail its \"Showing 1 of N\" `note` text (both inheriting the
-  shared footer style from their box); a pivot has neither."
+  native `:table` shows its row count, or \"Showing N of M rows\" when it draws only the first
+  [[body/table-row-limit]] of its `n-rows`, and object-detail its \"Showing 1 of N\" `note` text (both inheriting
+  the shared footer style from their box); a pivot has neither."
   [chart-type note n-rows]
   (cond
     (= :table chart-type)
-    {:footer   [:div {:style table-footer-css} (trun "{0} row" "{0} rows" n-rows)]
-     :footer-h table-footer-px}
+    (let [row-limit (body/table-row-limit)]
+      {:footer   [:div {:style table-footer-css}
+                  (if (> n-rows row-limit)
+                    (tru "Showing {0} of {1} rows" row-limit n-rows)
+                    (trun "{0} row" "{0} rows" n-rows))]
+       :footer-h table-footer-px})
 
     note
     {:footer   [:div {:style object-detail-footer-css} note]
@@ -959,8 +964,9 @@
                    (body/render chart-type :inline timezone card dashcard (:data result)))
         body-type (body-chart-type chart-type (:data result))
         note     (when (= :object chart-type) (object-detail-note (:content info)))
-        ;; the note is body/render's trailing element, so drop it from the clipped body (it's pinned below)
-        body     (cond-> (:content info) note pop)
+        ;; the object-detail note, and a flat table's "Showing N of M rows" notice, are body/render's trailing
+        ;; element; drop it from the clipped body, where a short card would cut it off (the footer says it instead)
+        body     (cond-> (:content info) (or note (= :table body-type)) pop)
         {:keys [footer footer-h]} (card-footer body-type note (count (get-in result [:data :rows])))
         max-h    (max 0 (- (long px-h) footer-h 2))
         clip-css (format "width:%dpx;max-height:%dpx;overflow:hidden" (long px-w) max-h)
