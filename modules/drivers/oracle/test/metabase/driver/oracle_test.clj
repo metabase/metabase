@@ -983,6 +983,48 @@
                (mt/formatted-rows [int str] result)
                (mt/formatted-rows [int str] (qp/process-query native-query))))))))
 
+(deftest table-row-count-estimates-test
+  (mt/test-driver :oracle
+    (let [database (lib.metadata/database (mt/metadata-provider))
+          venues   (t2/select-one :model/Table :id (mt/id :venues))
+          describe #(into [] (:tables (driver/describe-database :oracle database)))
+          find     (fn [tables] (m/find-first (comp #{(:name venues)} :name) tables))]
+      (testing "describe-database gives venues its row count estimate, from the statistics in ALL_TABLES"
+        (jdbc/execute! (sql-jdbc.conn/db->pooled-connection-spec database)
+                       ;; quoted, since DBMS_STATS makes an unquoted name upper case
+                       ["BEGIN DBMS_STATS.GATHER_TABLE_STATS(?, ?); END;"
+                        (str \" (:schema venues) \") (str \" (:name venues) \")])
+        (is (= 100 (:estimated_row_count (find (describe))))))
+      (testing "when the estimates cannot be read, the tables come without them"
+        (mt/with-dynamic-fn-redefs [oracle/query-row-count-estimates (fn [_driver _conn] (throw (ex-info "no estimates" {})))]
+          (let [tables (describe)]
+            (is (seq tables))
+            (is (not-any? #(contains? % :estimated_row_count) tables))))))))
+
+(deftest row-count-estimates-query-test
+  (let [captured (atom nil)]
+    (mt/with-dynamic-fn-redefs [jdbc/query (fn [_db sql-params & [options]]
+                                             (reset! captured {:sql-params sql-params :options options})
+                                             [])]
+      (#'oracle/query-row-count-estimates :oracle nil))
+    (let [{[sql & params] :sql-params options :options} @captured]
+      (testing "Temporary tables are left out"
+        (is (str/includes? sql "temporary = 'N'")))
+      (testing "The excluded schemas are left out, one parameter each"
+        (is (str/includes? sql "owner NOT IN ("))
+        (is (= (vec (sql-jdbc.sync/excluded-schemas :oracle)) (vec params)))
+        (is (contains? (set params) "SYS")))
+      (testing "The query is sent with a 15 second limit"
+        (is (= 15 (:timeout options)))))))
+
+(driver/register! ::oracle-child, :parent :oracle)
+
+(deftest ^:parallel table-row-count-estimates-feature-test
+  (testing "Oracle declares row count estimates"
+    (is (true? (driver/database-supports? :oracle :metadata/table-row-count-estimates nil))))
+  (testing "a child of :oracle does not inherit them, since its engine may have no such catalog"
+    (is (false? (driver/database-supports? ::oracle-child :metadata/table-row-count-estimates nil)))))
+
 (defn- keystore-data-uri [^String type ^String password]
   (let [store (doto (KeyStore/getInstance type)
                 (.load nil nil))

@@ -234,6 +234,11 @@
      "FROM duckdb_views()"
      "WHERE database_name = current_database() AND internal = false"])])
 
+;; the query above gives each table its estimate; the method of the parent, Postgres, answers false for its children
+(defmethod driver/database-supports? [:motherduck :metadata/table-row-count-estimates]
+  [driver _feature _db]
+  (= driver :motherduck))
+
 (defmethod driver/describe-database* :motherduck
   [_driver database]
   (let [[inclusion-patterns exclusion-patterns] (driver.s/db-details->schema-filter-patterns database)]

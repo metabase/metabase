@@ -1054,6 +1054,31 @@
   [_]
   #{"sys" "INFORMATION_SCHEMA"})
 
+(defn- query-row-count-estimates
+  "The row count estimates of the tables of the database of `conn`, by schema and table name."
+  [^Connection conn]
+  (sql-jdbc.sync/row-count-estimates
+   (juxt :table_schema :table_name) :row_count
+   ;; `rows` of `sys.partitions` is approximate. Index 0 is the heap and 1 the clustered index; a nonclustered index
+   ;; holds the same rows again. `sys.tables` has no views, and shows only the tables the user has a permission on.
+   (jdbc/query {:connection conn}
+               [(str "SELECT s.name AS table_schema, t.name AS table_name, SUM(p.rows) AS row_count"
+                     " FROM sys.tables t"
+                     " JOIN sys.schemas s ON s.schema_id = t.schema_id"
+                     " JOIN sys.partitions p ON p.object_id = t.object_id AND p.index_id IN (0, 1)"
+                     " GROUP BY s.name, t.name")]
+               {:timeout sql-jdbc.sync/row-count-estimates-timeout-seconds})))
+
+(defmethod driver/database-supports? [:sqlserver :metadata/table-row-count-estimates]
+  [driver _feature _db]
+  (= driver :sqlserver))
+
+(defmethod sql-jdbc.sync/active-tables :sqlserver
+  [driver ^Connection conn & args]
+  (sql-jdbc.sync/with-row-count-estimates driver (str "database " (.getCatalog conn))
+    #(query-row-count-estimates conn) (juxt :schema :name)
+    (apply (get-method sql-jdbc.sync/active-tables :sql-jdbc) driver conn args)))
+
 ;; From the dox:
 ;;
 ;; The ORDER BY clause is invalid in views, inline functions, derived tables, subqueries, and common table

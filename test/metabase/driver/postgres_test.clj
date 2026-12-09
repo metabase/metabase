@@ -472,6 +472,10 @@
           (is (=? [(default-table-result "empty_table" {:estimated_row_count nil})]
                   (describe-database->tables :postgres (driver.u/lib-database (:id database))))))))))
 
+(deftest ^:parallel table-row-count-estimates-feature-test
+  (testing "Postgres declares row count estimates"
+    (is (true? (driver/database-supports? :postgres :metadata/table-row-count-estimates nil)))))
+
 (deftest recreated-views-test
   (mt/test-driver :postgres
     (testing (str "make sure that if a view is dropped and recreated that the original Table object is marked active "
