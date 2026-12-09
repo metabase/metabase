@@ -8,9 +8,10 @@ summary: Breaking changes to the Metabase API, listed by release.
 ## Metabase 0.67.0
 
 - Users with Settings access who are not admins can no longer read or write the following settings through the
-  settings API. `PUT /api/setting/:key`, `PUT /api/setting` and `GET /api/setting/:key` return `403 Forbidden` for
+  settings API. `PUT /api/setting/:key`, `PUT /api/setting`, and `GET /api/setting/:key` return `403 Forbidden` for
   these settings, and `GET /api/setting` no longer lists them. Only admins can write them. Clients that manage these
-  settings must use an admin's credentials.
+  settings must use an admin's credentials. This change is backported to 0.58, 0.64, 0.65, and 0.66; see the
+  per-version entries below.
   - `enable-password-login`
   - `google-auth-client-id`
   - `google-auth-enabled`
@@ -23,6 +24,11 @@ summary: Breaking changes to the Metabase API, listed by release.
 - `GET /api/session/properties` no longer returns `mfa-enforcement` or `mfa-requirement-deadline` without a session,
   and no longer returns `session-cookie-samesite` to users with Settings access who are not admins. Clients that read
   the MFA settings must send a session; clients that read `session-cookie-samesite` must use an admin's credentials.
+  This change is backported to 0.58, 0.64, 0.65, and 0.66; see the per-version entries below.
+
+- With password login disabled, `POST /api/session` answers every password login, with a right or a wrong password,
+  with `401 Unauthorized` and `errors.password` "did not match, or password login is disabled". This change is
+  backported to 0.58, 0.64, 0.65, and 0.66; see the per-version entries below.
 
 - The git integration settings are renamed from `remote-sync-*` to `git-sync-*`, for example `remote-sync-url` to
   `git-sync-url`; `remote-sync-git-timeout-seconds` becomes `git-sync-timeout-seconds`. `GET /api/setting`,
@@ -49,11 +55,14 @@ summary: Breaking changes to the Metabase API, listed by release.
   and never with it. `PUT /api/search/weights` returns `400 Bad Request` for `library`, and a stored `library` override
   no longer applies.
 
-- `PUT /api/setting/:key`, `PUT /api/setting`, `GET /api/setting` and `GET /api/setting/:key`: users with Settings
-  access who are not admins can no longer read or write eight authentication settings. See the 0.67.0 entry.
+- `PUT /api/setting/:key`, `PUT /api/setting`, `GET /api/setting`, and `GET /api/setting/:key`: users with Settings
+  access who are not admins can no longer read or write the authentication settings listed in the 0.67.0 entry.
 
-- `GET /api/session/properties` returns `mfa-enforcement`, `mfa-requirement-deadline` and `session-cookie-samesite`
-  to fewer callers. See the 0.67.0 entry.
+- `GET /api/session/properties` no longer returns the MFA settings without a session, or `session-cookie-samesite` to
+  non-admins. See the 0.67.0 entry.
+
+- `POST /api/session`: with password login disabled, every password login gets `401 Unauthorized` with
+  `errors.password` "did not match, or password login is disabled". See the 0.67.0 entry.
 
 - Transform jobs have `can_execute` in place of `can_query` in the responses of `GET /api/transform-job`,
   `GET /api/transform-job/:job-id`, `POST /api/transform-job` and `PUT /api/transform-job/:job-id`. It is `true` when
@@ -292,11 +301,14 @@ summary: Breaking changes to the Metabase API, listed by release.
 
 ## Metabase 0.65.10
 
-- `PUT /api/setting/:key`, `PUT /api/setting`, `GET /api/setting` and `GET /api/setting/:key`: users with Settings
-  access who are not admins can no longer read or write eight authentication settings. See the 0.67.0 entry.
+- `PUT /api/setting/:key`, `PUT /api/setting`, `GET /api/setting`, and `GET /api/setting/:key`: users with Settings
+  access who are not admins can no longer read or write the authentication settings listed in the 0.67.0 entry.
 
-- `GET /api/session/properties` returns `mfa-enforcement`, `mfa-requirement-deadline` and `session-cookie-samesite`
-  to fewer callers. See the 0.67.0 entry.
+- `GET /api/session/properties` no longer returns the MFA settings without a session, or `session-cookie-samesite` to
+  non-admins. See the 0.67.0 entry.
+
+- `POST /api/session`: with password login disabled, every password login gets `401 Unauthorized` with
+  `errors.password` "did not match, or password login is disabled". See the 0.67.0 entry.
 
 ## Metabase 0.65.0
 
@@ -306,11 +318,14 @@ summary: Breaking changes to the Metabase API, listed by release.
 
 ## Metabase 0.64.12
 
-- `PUT /api/setting/:key`, `PUT /api/setting`, `GET /api/setting` and `GET /api/setting/:key`: users with Settings
-  access who are not admins can no longer read or write eight authentication settings. See the 0.67.0 entry.
+- `PUT /api/setting/:key`, `PUT /api/setting`, `GET /api/setting`, and `GET /api/setting/:key`: users with Settings
+  access who are not admins can no longer read or write the authentication settings listed in the 0.67.0 entry.
 
-- `GET /api/session/properties` returns `mfa-enforcement`, `mfa-requirement-deadline` and `session-cookie-samesite`
-  to fewer callers. See the 0.67.0 entry.
+- `GET /api/session/properties` no longer returns the MFA settings without a session, or `session-cookie-samesite` to
+  non-admins. See the 0.67.0 entry.
+
+- `POST /api/session`: with password login disabled, every password login gets `401 Unauthorized` with
+  `errors.password` "did not match, or password login is disabled". See the 0.67.0 entry.
 
 ## Metabase 0.64.0
 
@@ -408,11 +423,14 @@ summary: Breaking changes to the Metabase API, listed by release.
 
 ## Metabase 0.58.46
 
-- `PUT /api/setting/:key`, `PUT /api/setting`, `GET /api/setting` and `GET /api/setting/:key`: users with Settings
-  access who are not admins can no longer read or write eight authentication settings. See the 0.67.0 entry.
+- `PUT /api/setting/:key`, `PUT /api/setting`, `GET /api/setting`, and `GET /api/setting/:key`: users with Settings
+  access who are not admins can no longer read or write the authentication settings listed in the 0.67.0 entry,
+  except `mfa-enforcement` and `mfa-requirement-deadline`, which 0.58 does not have.
 
-- `GET /api/session/properties` returns `mfa-enforcement`, `mfa-requirement-deadline` and `session-cookie-samesite`
-  to fewer callers. See the 0.67.0 entry.
+- `GET /api/session/properties` no longer returns `session-cookie-samesite` to non-admins. See the 0.67.0 entry.
+
+- `POST /api/session`: with password login disabled, every password login gets `401 Unauthorized` with
+  `errors.password` "did not match, or password login is disabled". See the 0.67.0 entry.
 
 ## Metabase 0.58.32
 
