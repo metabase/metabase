@@ -126,6 +126,24 @@
               (finally
                 (search.lease/release! owner)))))))))
 
+(deftest leased-reindex-drops-the-replaced-pending-table-before-population-test
+  (when (search/supports-index?)
+    (testing "A leased reindex replaces the pending table, and drops the old one before a stale writer can fill it"
+      (with-temp-index-version "leased-pending-sweep-test"
+        (mc/with-bindings {(search.index/indexes-handle) nil}
+          (search.index/reset-index!)
+          (let [old-pending   (search.index/maybe-create-pending!)
+                at-population (promise)
+                documents     (mt/original-fn #'search.ingestion/searchable-documents)]
+            (mt/with-dynamic-fn-redefs [search.ingestion/searchable-documents
+                                        (fn []
+                                          (deliver at-population (#'search.index/exists? old-pending))
+                                          (documents))]
+              (is (:acquired? (search.lease/do-with-lease
+                               (search.lease/coordinates :search.engine/appdb)
+                               #(search.engine/reindex! :search.engine/appdb {})))))
+            (is (false? (deref at-population 0 ::not-populated)))))))))
+
 (deftest staged-activation-refuses-caller-transaction-test
   (t2/with-transaction [_conn]
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"inside a caller transaction"
