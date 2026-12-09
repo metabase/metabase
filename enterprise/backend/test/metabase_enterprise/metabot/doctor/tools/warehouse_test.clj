@@ -116,7 +116,15 @@
                                         :error         1
                                         :error-details [{:persisted-info-id 1
                                                          :error             "permission denied for schema cache"}]}}))
+          (t2/insert! :model/TaskHistory {:db_id        db-id
+                                          :task         "sync-tables"
+                                          :status       :failed
+                                          :started_at   (t/minus now (t/days 30))
+                                          :ended_at     (t/minus now (t/days 30))
+                                          :task_details {:message "an old failure"}})
           (let [out (run-tool doctor.warehouse/database-status-tool db-id)]
+            (is (str/includes? out "Failed tasks of this database in the last 7 days"))
+            (is (not (str/includes? out "an old failure")))
             (is (re-find #"(?m)^- sync-fields: failed, .*: ERROR: permission denied for table orders$" out))
             (is (= 5 (count (re-seq #"(?m)^- persist-refresh: failed, .*permission denied for schema cache" out))))
             (is (not (str/includes? out "\"success\"")))))))))
@@ -140,7 +148,7 @@
   (mt/with-temp [:model/Database {db-id :id} {:engine :h2 :details {:db "mem:doctor-none"}}]
     (let [out (run-tool doctor.warehouse/database-status-tool db-id)]
       (is (str/includes? out "- db: mem:doctor-none"))
-      (is (re-find #"failed tasks of this database[^\n]*\n- none" out))
+      (is (re-find #"Failed tasks of this database[^\n]*\n- none" out))
       (is (str/includes? out "no failed rows does not show that sync works")))))
 
 (deftest database-status-h2-credentials-test

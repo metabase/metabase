@@ -81,10 +81,17 @@
                        {:db_id db-id :task "persist-refresh" :status :failed
                         :started_at (t/plus t0 (t/hours (+ 10 hours))) :ended_at (t/plus t0 (t/hours (+ 10 hours)))})
                      [{:db_id db-id :task "sync-fields" :status :failed :started_at t0 :ended_at t0}
+                      {:db_id      db-id
+                       :task       "analyze"
+                       :status     :failed
+                       :started_at (t/minus t0 (t/days 1))
+                       :ended_at   (t/minus t0 (t/days 1))}
                       {:db_id db-id :task "sync-fields" :status :success
                        :started_at (t/plus t0 (t/hours 1)) :ended_at (t/plus t0 (t/hours 1))}
                       {:db_id other-id :task "sync-fields" :status :failed :started_at t0 :ended_at t0}]))
-        (let [rows (task-history.db/database-failed-task-histories db-id 5)]
+        (let [rows (task-history.db/database-failed-task-histories db-id 5 t0)]
+          (testing "only rows that started at the given time or later"
+            (is (not-any? #(= "analyze" (:task %)) rows)))
           (testing "up to the limit for each task, so a task that fails often does not push the others out"
             (is (= {"persist-refresh" 5 "sync-fields" 1} (frequencies (map :task rows)))))
           (testing "only failed rows of that database, newest first"

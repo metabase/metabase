@@ -51,6 +51,17 @@
   each task, not for all rows, keeps a task that fails often from pushing the failures of the other tasks out."
   5)
 
+(def ^:private failure-days
+  "How many days back the doctor tools read failed tasks. Task history can keep failures for months, and an old one
+  reads like the cause of a problem now. A successful `sync` since then is not a cut-off, because a sync step or
+  another job can still fail."
+  7)
+
+(defn- failed-since
+  "The start of the window of [[failure-days]] days that ends now."
+  []
+  (t/minus (t/offset-date-time) (t/days failure-days)))
+
 (def ^:private database-id-arg
   [:map {:closed true}
    [:database_id [:int {:min         1
@@ -126,9 +137,9 @@
     [(str "Initial sync: " (or initial_sync_status "unknown"))]
     (task-lines (str "Newest sync and scan operations of this database, newest first (up to " recent-task-count "):")
                 (task-history/for-database id sync-operation-tasks recent-task-count))
-    (task-lines (str "Newest failed tasks of this database, of every job and sync step, newest first (up to "
-                     failed-task-count " of each task):")
-                (task-history/failed-for-database id failed-task-count))
+    (task-lines (str "Failed tasks of this database in the last " failure-days " days, of every job and sync step, "
+                     "newest first (up to " failed-task-count " of each task):")
+                (task-history/failed-for-database id failed-task-count (failed-since)))
     ["Each sync step has its own row. A `sync` row can say success while one of its steps failed."
      "A scheduled sync that cannot connect writes no row at all. So no failed rows does not show that sync works."])))
 
@@ -225,16 +236,12 @@
 
 ;;; ------------------------------------------------ database_overview ------------------------------------------------
 
-(def ^:private overview-failure-days
-  "How many days back `database_overview` counts the failed tasks of each database."
-  7)
-
 (def ^:private max-overview-databases
   "The most databases that `database_overview` lists. It lists the databases with failed tasks first."
   50)
 
 (defn- failed-count
-  "How many tasks of the database with `summary` failed in the last [[overview-failure-days]] days."
+  "How many tasks of the database with `summary` failed in the last [[failure-days]] days."
   [summary]
   (:failed_count summary 0))
 
@@ -250,17 +257,17 @@
        ", sync schedule `" (or metadata_sync_schedule "unknown") "`"
        ", newest successful sync ended " (doctor.common/format-time last_sync_ended_at)
        (if (pos? (failed-count summary))
-         (str ", " (failed-count summary) " failed tasks in the last " overview-failure-days " days, newest started "
+         (str ", " (failed-count summary) " failed tasks in the last " failure-days " days, newest started "
               (doctor.common/format-time newest_failed_at))
-         (str ", no failed tasks in the last " overview-failure-days " days"))))
+         (str ", no failed tasks in the last " failure-days " days"))))
 
 (defn- database-overview
-  "Every database of this instance with its sync state and its failed tasks of the last [[overview-failure-days]] days,
+  "Every database of this instance with its sync state and its failed tasks of the last [[failure-days]] days,
   the databases with failed tasks first, as text for the model."
   []
   (let [dbs       (warehouses/non-audit-databases)
         summaries (task-history/sync-summaries-for-databases
-                   (map :id dbs) "sync" (t/minus (t/offset-date-time) (t/days overview-failure-days)))
+                   (map :id dbs) "sync" (failed-since))
         failing?  #(pos? (failed-count (get summaries (:id %))))
         ;; `sort-by` is stable, so each group keeps the order by name.
         listed    (take max-overview-databases (sort-by (complement failing?) dbs))]
@@ -284,7 +291,7 @@
     {:name        "database_overview"
      :description (str "List every database of this instance with its engine, initial sync status, sync schedule, "
                        "when its newest successful sync ended and how many of its tasks failed in the last "
-                       overview-failure-days " days. Call this when you do not know which database the admin "
+                       failure-days " days. Call this when you do not know which database the admin "
                        "means, or to find which databases have problems.")
      :scope       doctor.common/agent-doctor-read
      :args        [:map {:closed true}]})

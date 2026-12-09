@@ -101,11 +101,13 @@
   (task-history.db/database-task-histories db-id tasks limit))
 
 (mu/defn failed-for-database
-  "The newest `per-task` failed TaskHistory entries of each task name of the Database with `db-id`, newest first. It
-  does not check the current user: the caller makes sure that the user may read task history."
-  [db-id    :- ms/PositiveInt
-   per-task :- ms/PositiveInt]
-  (task-history.db/database-failed-task-histories db-id per-task))
+  "The newest `per-task` failed TaskHistory entries of each task name of the Database with `db-id` that started at
+  `failed-since` or later, newest first. It does not check the current user: the caller makes sure that the user may
+  read task history."
+  [db-id        :- ms/PositiveInt
+   per-task     :- ms/PositiveInt
+   failed-since :- ms/TemporalInstant]
+  (task-history.db/database-failed-task-histories db-id per-task failed-since))
 
 (mu/defn sync-summaries-for-databases :- [:map-of ms/PositiveInt ::task-history.schema/database-sync-summary]
   "The sync state of each of the Databases with `db-ids`, by Database id: when its newest successful TaskHistory row

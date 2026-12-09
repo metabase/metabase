@@ -205,10 +205,11 @@
               :limit    limit}))
 
 (mu/defn database-failed-task-histories
-  "The newest `per-task` failed TaskHistory rows of each task name of the Database with `db-id`, newest first. One task
-  that fails often does not push the failures of the other tasks out."
-  [db-id    :- ms/PositiveInt
-   per-task :- ms/PositiveInt]
+  "The newest `per-task` failed TaskHistory rows of each task name of the Database with `db-id` that started at
+  `failed-since` or later, newest first. One task that fails often does not push the failures of the other tasks out."
+  [db-id        :- ms/PositiveInt
+   per-task     :- ms/PositiveInt
+   failed-since :- ms/TemporalInstant]
   ;; The window ranks only the ids, so only the rows that it keeps read their `task_details`.
   (t2/select (into [:model/TaskHistory] database-task-columns)
              {:where    [:in :id ^:allow-subquery
@@ -221,7 +222,10 @@
                                                         :order-by     [[:started_at :desc] [:id :desc]]}]]
                                                :rn]]
                                      :from   [(t2/table-name :model/TaskHistory)]
-                                     :where  [:and [:= :db_id db-id] [:= :status [:literal "failed"]]]}
+                                     :where  [:and
+                                              [:= :db_id db-id]
+                                              [:= :status [:literal "failed"]]
+                                              [:>= :started_at failed-since]]}
                                     :ranked]]
                           :where  [:<= :rn per-task]}]
               :order-by [[:started_at :desc] [:id :desc]]}))
