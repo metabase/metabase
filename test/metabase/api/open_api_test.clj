@@ -200,8 +200,8 @@
     (is (root-open-api-spec))))
 
 (defn- undeclared-empty-schemas
-  "The malli forms that make generating the OpenAPI spec of `routes` fail for compiling to a JSON Schema that accepts
-  anything without saying so."
+  "The malli forms that make generating the OpenAPI spec of the root routes fail for compiling to a JSON Schema that
+  accepts anything without saying so."
   []
   (when-let [e (:error @root-open-api-result)]
     (or (some (comp :forms ex-data) (take-while some? (iterate ex-cause e)))
