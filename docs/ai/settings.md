@@ -116,7 +116,7 @@ If your default model supports it, you can turn on **Fast mode** to get faster r
 
 ### Mini model
 
-Quick, high-volume tasks run on the **Mini model**, which should be a cheaper, faster model than your default.
+Quick, high-volume tasks run on the **Mini model**, which should be a cheaper, faster model than your default. For example, [formula generation in the summarize sidebar](./metabot.md#generate-formulas-in-the-summarize-sidebar) runs on the mini model.
 
 You don't have to pick a mini model. By default, Metabase uses the fastest model from the same connection as your default model. Some providers don't offer a smaller model; in those cases, the mini model falls back to your default model.
 

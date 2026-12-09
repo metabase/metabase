@@ -22,7 +22,7 @@ _Admin > AI > Usage controls > AI feature access_
 The AI feature access table lets you toggle Metabot on or off per group, and pick what Metabot can do for each group. Rows are your [internal groups](../people-and-groups/managing.md) and [tenant groups](../embedding/tenants.md); columns are Metabot capabilities.
 
 - **AI features** — the master toggle for the group. When off, people in that group won't see the Metabot icon, keyboard shortcuts, or any inline AI affordances.
-- **Chat and NLQ** — access to the Metabot [chat sidebar](./metabot.md#the-metabot-chat-sidebar) and [natural language querying](./metabot.md#how-metabot-uses-the-query-builder).
+- **Chat and NLQ** — access to the Metabot [chat sidebar](./metabot.md#the-metabot-chat-sidebar), [natural language querying](./metabot.md#how-metabot-uses-the-query-builder), and [formula generation in the summarize sidebar](./metabot.md#generate-formulas-in-the-summarize-sidebar).
 - **SQL generation** — permission to have Metabot write or edit SQL ([from the sidebar](./metabot.md#metabot-in-the-native-editor) or [inline](./metabot.md#inline-sql-editing)).
 - **Other tools** — other AI tools like error-fixing and chart analysis.
 
@@ -113,7 +113,7 @@ If you limit AI usage by message count, only prompts from these features count t
 - The [Metabot chat](./metabot.md#the-metabot-chat-sidebar)
 - [Metabot in Slack](./metabot.md#metabot-in-slack)
 - Metabot in [documents](../documents/introduction.md)
-- Generating a formula with AI in the query builder's **Summarize** step
+- [Generating a formula with AI](./metabot.md#generate-formulas-in-the-summarize-sidebar) in the query builder's **Summarize** step
 
 Other AI features don't add to the message count. Once usage reaches a limit, they stop working until the limit resets.
 

@@ -48,6 +48,8 @@ You can also add metrics and groupings on the results page in a sidebar: the top
 
 If your admins have created any named [metrics](../../data-modeling/semantic-layer/metrics.md) or [measures](../../data-modeling/semantic-layer/measures.md) that are specific to your company or organization, they will be in this dropdown under the **Metrics** or **Measures** section. These might be things like your company’s official way of calculating revenue.
 
+If you have access to Metabot, you can also describe a summary or grouping in the sidebar, and [Metabot will write the formula](../../ai/metabot.md#generate-formulas-in-the-summarize-sidebar).
+
 By default, Metabase will limit the number of aggregated rows displayed to 10,000 rows. You can change this limit with the environment variable [`MB_AGGREGATED_QUERY_ROW_LIMIT`](../../configuring-metabase/environment-variables.md#mb_aggregated_query_row_limit).
 
 ## Grouping your metrics
