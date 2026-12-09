@@ -52,7 +52,11 @@ export function calculateRelativeValueAngle(
     return GAUGE_ARC_ANGLE / 2;
   }
 
-  return ((value - minValue) / (maxValue - minValue)) * GAUGE_ARC_ANGLE;
+  // halving each operand keeps the width finite for every pair of finite bounds
+  return (
+    ((value / 2 - minValue / 2) / (maxValue / 2 - minValue / 2)) *
+    GAUGE_ARC_ANGLE
+  );
 }
 
 export function getCirclePositionInSvgCoordinate(
