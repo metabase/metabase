@@ -3645,6 +3645,17 @@
         (is (= 1 (count (:notebook-warnings later))))
         (is (some #(str/includes? % "stages[1].fields") (:notebook-warnings later)))))))
 
+(deftest unknown-notebook-restriction-still-warns-test
+  (with-mp-and-stubs!
+    (fn []
+      (mt/with-dynamic-fn-redefs [lib/hidden-clauses (constantly [{:path [:stages 0 :limit], :reason ::unknown}])]
+        (is (= ["The notebook has no control for stages[0].limit."]
+               (-> (construct/execute-representations-query
+                    {:lib/type "mbql/query"
+                     :database "Sample"
+                     :stages   [{:lib/type "mbql.stage/mbql", :source-table ["Sample" "PUBLIC" "ORDERS"], :limit 1}]})
+                   (get-in [:structured-output :notebook-warnings]))))))))
+
 (deftest hidden-join-clauses-in-model-output-test
   (with-mp-and-stubs!
     (fn []
