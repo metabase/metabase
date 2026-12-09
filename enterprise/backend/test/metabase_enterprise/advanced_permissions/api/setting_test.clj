@@ -321,6 +321,17 @@
           (mt/user-http-request user :put 204 "setting/site-name" {:value "NewName"})
           (is (= "NewName" (mt/user-http-request :crowberto :get 200 "setting/site-name"))))))))
 
+(def ^:private authentication-setting->new-value
+  "The authentication settings only admins can read and write, each with a value it does not have in these tests."
+  {:enable-password-login    false
+   :session-cookies          true
+   :mfa-enforcement          "off"
+   :mfa-requirement-deadline "2030-01-01T00:00:00Z"
+   :google-auth-client-id    "other-client-id.apps.googleusercontent.com"
+   :google-auth-enabled      false
+   :ldap-enabled             false
+   :session-cookie-samesite  "none"})
+
 (deftest settings-manager-cannot-write-authentication-settings-test
   (testing "PUT /api/setting -- the :setting permission does not let a non-admin write authentication settings"
     (mt/with-user-in-groups
@@ -340,14 +351,7 @@
             (testing "control: the user can write a settings-manager setting"
               (mt/user-http-request user :put 204 "setting/site-name" {:value "Settings manager"})
               (is (= "Settings manager" (setting/get :site-name))))
-            (doseq [[k v] [[:enable-password-login    false]
-                           [:session-cookies          true]
-                           [:mfa-enforcement          "off"]
-                           [:mfa-requirement-deadline "2030-01-01T00:00:00Z"]
-                           [:google-auth-client-id    "other-client-id.apps.googleusercontent.com"]
-                           [:google-auth-enabled      false]
-                           [:ldap-enabled             false]
-                           [:session-cookie-samesite  "none"]]]
+            (doseq [[k v] authentication-setting->new-value]
               (testing k
                 (let [before (setting/get k)]
                   (mt/user-http-request user :put 403 (str "setting/" (name k)) {:value v})
@@ -358,7 +362,7 @@
                     (is (not= before (setting/get k)))))))))))))
 
 (deftest settings-manager-cannot-read-authentication-settings-test
-  (testing "GET /api/setting -- the :setting permission does not let a non-admin read authentication settings"
+  (testing "GET /api/setting and GET /api/setting/:key -- a non-admin with :setting cannot read authentication settings"
     (mt/with-user-in-groups
       [group {:name "New Group"}
        user  [group]]
@@ -370,8 +374,7 @@
             (is (contains? listed "site-name"))
             (is (contains? #{200 204}
                            (:status (mt/user-http-request-full-response user :get "setting/site-name")))))
-          (doseq [k ["enable-password-login" "session-cookies" "mfa-enforcement" "mfa-requirement-deadline"
-                     "google-auth-client-id" "google-auth-enabled" "ldap-enabled" "session-cookie-samesite"]]
+          (doseq [k (map name (keys authentication-setting->new-value))]
             (testing k
               (mt/user-http-request user :get 403 (str "setting/" k))
               (is (not (contains? listed k)))

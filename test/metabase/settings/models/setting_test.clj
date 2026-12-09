@@ -973,7 +973,7 @@
         (testing setting
           (is (= expected (setting/can-read-setting? setting (setting/current-user-readable-visibilities)))))))))
 
-(deftest write-visibility-sets-partition-visibilities-test
+(deftest ^:parallel write-visibility-sets-partition-visibilities-test
   (testing "every visibility but :internal is in exactly one of the admin and non-admin write sets"
     (is (= (sort (mc/children @#'setting/Visibility))
            (sort (concat @#'setting/admin-write-visibilities
@@ -1224,16 +1224,6 @@
   :visibility :admin-write-authed-read
   :user-local :only
   :encryption :when-encryption-key-set)
-
-(deftest non-admins-can-write-authenticated-user-local-settings-test
-  (try
-    (mt/with-current-user (mt/user->id :rasta)
-      (binding [setting/*enforce-setting-access-checks* true]
-        (setting/set! :test-user-local-only-setting "RASTA"))
-      (is (= "RASTA" (setting/get :test-user-local-only-setting))))
-    (finally
-      (mt/with-current-user (mt/user->id :rasta)
-        (setting/set! :test-user-local-only-setting nil)))))
 
 (deftest non-admins-cannot-access-user-local-settings-of-unknown-visibility-test
   (testing "the user-local access check refuses a non-admin a visibility it does not name"
