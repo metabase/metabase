@@ -1,4 +1,4 @@
-import { match } from "ts-pattern";
+import { P, match } from "ts-pattern";
 import { c, msgid, ngettext, t } from "ttag";
 
 import { dayjs } from "metabase/dayjs";
@@ -13,32 +13,54 @@ import type { DateFormattingSettings } from "metabase-types/api";
 
 export type { DateFilterDisplayOpts } from "metabase/querying/common/types";
 
+const MAX_LISTED_EXCLUDED_VALUES = 2;
+
 export function getDateFilterDisplayName(
   value: DateFilterValue,
   { withPrefix, formattingSettings }: DateFilterDisplayOpts = {},
 ) {
+  const label = getDateFilterValueLabel(value, { formattingSettings });
+  return match(value)
+    .with({ type: "specific", operator: "=" }, () => {
+      return withPrefix
+        ? c("On a date. Example: On Jan 20.").t`On ${label}`
+        : label;
+    })
+    .with({ type: "specific", operator: "<" }, () => {
+      return c("Before a date. Example: Before Jan 20.").t`Before ${label}`;
+    })
+    .with({ type: "specific", operator: ">" }, () => {
+      return c("After a date. Example: After Jan 20.").t`After ${label}`;
+    })
+    .with({ type: "exclude", operator: "!=" }, ({ values, unit }) => {
+      if (values.length <= MAX_LISTED_EXCLUDED_VALUES && unit != null) {
+        return t`Exclude ${label}`;
+      } else {
+        const count = values.length;
+        return ngettext(
+          msgid`Exclude ${count} selection`,
+          `Exclude ${count} selections`,
+          count,
+        );
+      }
+    })
+    .otherwise(() => {
+      return label;
+    });
+}
+
+/** Like getDateFilterDisplayName, without the operator: "January 20" rather than "Before January 20" */
+export function getDateFilterValueLabel(
+  value: DateFilterValue,
+  {
+    formattingSettings,
+  }: Pick<DateFilterDisplayOpts, "formattingSettings"> = {},
+) {
   return match(value)
     .with(
-      { type: "specific", operator: "=" },
+      { type: "specific", operator: P.union("=", "<", ">") },
       ({ values: [date], hasTime }) => {
-        const dateText = formatDate(date, hasTime, formattingSettings);
-        return withPrefix
-          ? c("On a date. Example: On Jan 20.").t`On ${dateText}`
-          : dateText;
-      },
-    )
-    .with(
-      { type: "specific", operator: "<" },
-      ({ values: [date], hasTime }) => {
-        return c("Before a date. Example: Before Jan 20.")
-          .t`Before ${formatDate(date, hasTime, formattingSettings)}`;
-      },
-    )
-    .with(
-      { type: "specific", operator: ">" },
-      ({ values: [date], hasTime }) => {
-        return c("After a date. Example: After Jan 20.")
-          .t`After ${formatDate(date, hasTime, formattingSettings)}`;
+        return formatDate(date, hasTime, formattingSettings);
       },
     )
     .with(
@@ -62,14 +84,14 @@ export function getDateFilterDisplayName(
       },
     )
     .with({ type: "exclude", operator: "!=" }, ({ values, unit }) => {
-      if (values.length <= 2 && unit != null) {
+      if (values.length <= MAX_LISTED_EXCLUDED_VALUES && unit != null) {
         const parts = values.map((value) => formatExcludeUnit(value, unit));
-        return t`Exclude ${parts.join(", ")}`;
+        return parts.join(", ");
       } else {
         const count = values.length;
         return ngettext(
-          msgid`Exclude ${count} selection`,
-          `Exclude ${count} selections`,
+          msgid`${count} selection`,
+          `${count} selections`,
           count,
         );
       }

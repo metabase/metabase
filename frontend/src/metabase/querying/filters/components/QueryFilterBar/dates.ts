@@ -1,3 +1,4 @@
+import { match } from "ts-pattern";
 import { c, t } from "ttag";
 
 import type { FilterOperator } from "metabase/filter-bar";
@@ -16,22 +17,35 @@ import type {
   DatePickerValueType,
   RelativeDatePickerValue,
   ShortcutOption,
+  SpecificDatePickerOperator,
 } from "metabase/querying/common/types";
 import {
   getDateFilterClause,
   getDatePickerValue,
+  isDatePickerValue,
 } from "metabase/querying/filters/utils/dates";
-import type * as Lib from "metabase-lib";
+import * as Lib from "metabase-lib";
 
-const DATE_PICKER_TYPES: readonly string[] = [
-  "specific",
-  "relative",
-  "exclude",
-];
+const SPECIFIC_OPERATOR_KEYS: Record<SpecificDatePickerOperator, string> = {
+  "<": "before",
+  ">": "after",
+  "=": "on",
+  between: "between",
+};
 
-/** Whether a date operator key is one of the listed "…" options that open a date picker */
-export const isDatePickerType = (key: string): key is DatePickerValueType =>
-  DATE_PICKER_TYPES.includes(key);
+const PICKER_TYPES: Record<string, DatePickerValueType> = {
+  specific: "specific",
+  before: "specific",
+  after: "specific",
+  on: "specific",
+  between: "specific",
+  relative: "relative",
+  exclude: "exclude",
+};
+
+export const getDatePickerType = (
+  key: string,
+): DatePickerValueType | undefined => PICKER_TYPES[key];
 
 const getShortcutGroups = () =>
   getShortcutOptionGroups(
@@ -101,10 +115,10 @@ export const getDateOperatorGroups = (): FilterOperator[][] => [
 
 // These are not listed on the operator stage (mirroring standard date picker), but pills can show them
 const getUnlistedOperators = (): FilterOperator[] => [
-  { operator: "before", displayName: t`before`, valueKind: "single" },
-  { operator: "after", displayName: t`after`, valueKind: "single" },
-  { operator: "on", displayName: t`on`, valueKind: "single" },
-  { operator: "between", displayName: t`between`, valueKind: "range" },
+  { operator: "before", displayName: t`before`, valueKind: "picker" },
+  { operator: "after", displayName: t`after`, valueKind: "picker" },
+  { operator: "on", displayName: t`on`, valueKind: "picker" },
+  { operator: "between", displayName: t`between`, valueKind: "picker" },
   { operator: "is-null", displayName: t`is empty`, valueKind: "none" },
   { operator: "not-null", displayName: t`not empty`, valueKind: "none" },
 ];
@@ -124,34 +138,53 @@ const isShortcutValue = (
   value.offsetValue == null &&
   !value.options?.includeCurrent;
 
-const isEmptyOperator = (key: string) =>
+const isEmptyOperator = (key: string): key is "is-null" | "not-null" =>
   key === "is-null" || key === "not-null";
 
-const getOperatorKey = (value: DatePickerValue | undefined) => {
-  if (value?.type === "relative") {
-    return findShortcut((option) => isShortcutValue(value, option.value))
-      ?.shortcut;
-  }
-  if (value?.type === "exclude" && isEmptyOperator(value.operator)) {
-    return value.operator;
-  }
-  return undefined;
-};
+const getDateParts = (
+  value: DatePickerValue,
+): { key: string; values: DatePickerValue[] } =>
+  match(value)
+    .with({ type: "specific" }, (value) => ({
+      key: SPECIFIC_OPERATOR_KEYS[value.operator],
+      values: [value],
+    }))
+    .with({ type: "relative" }, (value) => {
+      const shortcut = findShortcut((option) =>
+        isShortcutValue(value, option.value),
+      );
+      return shortcut
+        ? { key: shortcut.shortcut, values: [] }
+        : { key: "relative", values: [value] };
+    })
+    .with({ type: "exclude" }, (value) =>
+      isEmptyOperator(value.operator)
+        ? { key: value.operator, values: [] }
+        : { key: "exclude", values: [value] },
+    )
+    .exhaustive();
 
-/** The (pill-displayable) operator for a date filter */
-export const readDateOperator = (
+/** Pill-displayable parts for a date filter */
+export const readDateParts = (
   query: Lib.Query,
   stageIndex: number,
   filter: Lib.FilterClause,
 ) => {
-  const key = getOperatorKey(getDatePickerValue(query, stageIndex, filter));
-  return key ? findDateOperator(key) : undefined;
+  const value = getDatePickerValue(query, stageIndex, filter);
+  const column = Lib.filterParts(query, stageIndex, filter)?.column;
+  if (!value || !column) {
+    return undefined;
+  }
+  const { key, values } = getDateParts(value);
+  const operator = findDateOperator(key);
+  return operator ? { column, operator, values } : undefined;
 };
 
-/** The filter for a date operator that takes no value */
+/** null when the values don't fit the operator */
 export const buildDateFilterClause = (
   column: Lib.ColumnMetadata,
   key: string,
+  values: readonly unknown[],
 ) => {
   if (isEmptyOperator(key)) {
     return getDateFilterClause(column, {
@@ -161,5 +194,11 @@ export const buildDateFilterClause = (
     });
   }
   const shortcut = findShortcut((option) => option.shortcut === key);
-  return shortcut ? getDateFilterClause(column, shortcut.value) : null;
+  if (shortcut) {
+    return getDateFilterClause(column, shortcut.value);
+  }
+  const [value] = values;
+  const fitsOperator =
+    isDatePickerValue(value) && getDatePickerType(key) === value.type;
+  return fitsOperator ? getDateFilterClause(column, value) : null;
 };

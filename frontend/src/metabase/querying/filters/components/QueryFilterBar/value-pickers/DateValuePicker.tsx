@@ -8,8 +8,14 @@ import {
   DATE_PICKER_DIRECTIONS,
   DATE_PICKER_OPERATORS,
 } from "metabase/querying/common/constants";
-import type { DatePickerValueType } from "metabase/querying/common/types";
-import { getDatePickerUnits } from "metabase/querying/filters/utils/dates";
+import type {
+  DatePickerValue,
+  DatePickerValueType,
+} from "metabase/querying/common/types";
+import {
+  getDatePickerUnits,
+  isDatePickerValue,
+} from "metabase/querying/filters/utils/dates";
 import type * as Lib from "metabase-lib";
 
 type DateValuePickerProps = {
@@ -17,10 +23,12 @@ type DateValuePickerProps = {
   stageIndex: number;
   column: Lib.ColumnMetadata;
   type: DatePickerValueType;
+  /** possibly incompatible value (kept after operator change) */
+  value: unknown;
+  onChange: (value: DatePickerValue) => void;
 };
 
-// TODO: picking a value doesn't change the draft yet, and the back button doesn't return to the operator list
-const handleChange = () => {};
+// TODO: the back button doesn't return to the operator list yet
 const handleBack = () => {};
 
 export const DateValuePicker = ({
@@ -28,35 +36,40 @@ export const DateValuePicker = ({
   stageIndex,
   column,
   type,
+  value: anyValue,
+  onChange,
 }: DateValuePickerProps) => {
   const availableUnits = useMemo(
     () => getDatePickerUnits(query, stageIndex, column),
     [query, stageIndex, column],
   );
+  const value = isDatePickerValue(anyValue) ? anyValue : undefined;
 
   return match(type)
     .with("specific", () => (
       <SpecificDatePicker
+        value={value?.type === "specific" ? value : undefined}
         availableOperators={DATE_PICKER_OPERATORS}
         availableUnits={availableUnits}
-        onChange={handleChange}
+        onChange={onChange}
         onBack={handleBack}
       />
     ))
     .with("relative", () => (
       <RelativeDatePicker
-        value={undefined}
+        value={value?.type === "relative" ? value : undefined}
         availableUnits={availableUnits}
         availableDirections={DATE_PICKER_DIRECTIONS}
-        onChange={handleChange}
+        onChange={onChange}
         onBack={handleBack}
       />
     ))
     .with("exclude", () => (
       <ExcludeDatePicker
+        value={value?.type === "exclude" ? value : undefined}
         availableOperators={DATE_PICKER_OPERATORS}
         availableUnits={availableUnits}
-        onChange={handleChange}
+        onChange={onChange}
         onBack={handleBack}
       />
     ))

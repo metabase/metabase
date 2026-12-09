@@ -10,7 +10,7 @@ import {
   canListFieldValues,
   canSearchFieldValues,
 } from "../../FilterPicker/FilterValuePicker/utils";
-import { isDatePickerType } from "../dates";
+import { getDatePickerType } from "../dates";
 
 import { DateValuePicker } from "./DateValuePicker";
 import { FieldValuesList } from "./FieldValuesList";
@@ -43,9 +43,8 @@ const getValuePickerType = (
     return null;
   }
   if (Lib.isDateOrDateTime(column)) {
-    return isDatePickerType(operator.operator)
-      ? { type: "date", column, pickerType: operator.operator }
-      : null;
+    const pickerType = getDatePickerType(operator.operator);
+    return pickerType ? { type: "date", column, pickerType } : null;
   }
   if (
     Lib.isBoolean(column) ||
@@ -99,6 +98,10 @@ export const renderValuePicker = (
         stageIndex={stageIndex}
         column={column}
         type={pickerType}
+        value={props.parts.values[0]}
+        onChange={(value) =>
+          props.onChange({ values: [value], shouldCommit: true })
+        }
       />
     ))
     .with(null, () => null)

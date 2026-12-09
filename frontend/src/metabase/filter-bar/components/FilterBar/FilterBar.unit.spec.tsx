@@ -792,6 +792,17 @@ describe("FilterBar", () => {
       expect(onChange).not.toHaveBeenCalled();
     });
 
+    it("ignores text typed into the draft, as its value is edited in the picker", async () => {
+      await setup();
+      await openPicker();
+      const editor = checkNotNull(getTiptapEditor());
+      const docBefore = editor.getJSON();
+
+      await typeText("abc");
+
+      expect(editor.getJSON()).toEqual(docBefore);
+    });
+
     it("shows … for the value in the draft", async () => {
       await setup();
       await openPicker();

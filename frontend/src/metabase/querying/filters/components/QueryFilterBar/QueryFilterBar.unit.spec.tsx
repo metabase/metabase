@@ -36,6 +36,7 @@ import {
 import {
   createQuery,
   createQueryWithNumberFilter,
+  createQueryWithSpecificDateFilter,
   createSummarizedQuery,
   findStringColumn,
   storeInitialState,
@@ -255,6 +256,53 @@ describe("QueryFilterBar", () => {
         "Relative date range…",
         "Exclude…",
       ]);
+    });
+
+    it("adds a filter picked in the fixed date range picker", async () => {
+      const { getNewQuery } = await setup();
+      await pickCreatedAt();
+
+      await userEvent.click(
+        screen.getByRole("option", { name: "Fixed date range…" }),
+      );
+      await userEvent.click(await screen.findByRole("tab", { name: "Before" }));
+      await userEvent.click(screen.getByRole("button", { name: "Apply" }));
+
+      expect(getFilterNames(getNewQuery(), 0)).toEqual([
+        expect.stringMatching(/^Created At is before /),
+      ]);
+      expect(getPillTexts()).toEqual([
+        expect.stringMatching(/^Created Atbefore[A-Z]/),
+      ]);
+    });
+
+    it("shows a picked relative range that equals a shortcut as the shortcut", async () => {
+      await setup();
+      await pickCreatedAt();
+
+      await userEvent.click(
+        screen.getByRole("option", { name: "Relative date range…" }),
+      );
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Apply" }),
+      );
+
+      expect(getPillTexts()).toEqual(["Created Atin previous 30 days"]);
+    });
+
+    it("opens the picker of a date pill with its value", async () => {
+      const { query } = createQueryWithSpecificDateFilter({
+        operator: "<",
+        values: [new Date(2020, 1, 15)],
+      });
+      await setup({ query });
+      expect(getPillTexts()).toEqual(["Created AtbeforeFebruary 15, 2020"]);
+
+      await editPill(0);
+
+      expect(
+        await screen.findByRole("tab", { name: "Before" }),
+      ).toHaveAttribute("aria-selected", "true");
     });
 
     it("adds a shortcut filter at once and shows it as the operator", async () => {

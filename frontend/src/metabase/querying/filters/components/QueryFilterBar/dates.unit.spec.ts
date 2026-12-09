@@ -1,5 +1,7 @@
+import type { FilterBarTreeAdapter, FilterParts } from "metabase/filter-bar";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
+import type { DateFormattingSettings } from "metabase-types/api";
 
 import {
   createQuery,
@@ -23,6 +25,27 @@ const getMenuLabels = (column: Lib.ColumnMetadata) =>
   getOperatorGroups(column).map((group) =>
     group.map(({ menuLabel, displayName }) => menuLabel ?? displayName),
   );
+
+const DATE = new Date(2020, 1, 15);
+const END_DATE = new Date(2020, 2, 1);
+
+const readPill = (
+  query: Lib.Query,
+  filter: Lib.FilterClause,
+  dateFormatting?: DateFormattingSettings,
+) => {
+  const adapter = createQueryAdapter(query, dateFormatting).tree(0);
+  const pill = adapter.toPill(filter);
+  return {
+    adapter,
+    parts: checkNotNull(pill.type === "parts" ? pill.parts : null),
+  };
+};
+
+const rebuild = (
+  adapter: FilterBarTreeAdapter<Lib.FilterClause>,
+  parts: FilterParts,
+) => checkNotNull(adapter.toFilter(parts));
 
 describe("QueryFilterBar date operators", () => {
   it.each([
@@ -90,16 +113,24 @@ describe("QueryFilterBar date operators", () => {
       "has an offset",
       { value: -30, offsetValue: -1, offsetUnit: "month" as const },
     ],
-  ])("shows a relative filter that %s as opaque", (_case, opts) => {
-    const { query, filter } = createQueryWithRelativeDateFilter({
-      unit: "day",
-      ...opts,
-    });
+  ])(
+    "shows a relative filter that %s with the relative operator and writes it back",
+    (_case, opts) => {
+      const { query, filter } = createQueryWithRelativeDateFilter({
+        unit: "day",
+        ...opts,
+      });
+      const { adapter, parts } = readPill(query, filter);
 
-    expect(createQueryAdapter(query).tree(0).toPill(filter).type).toBe(
-      "opaque",
-    );
-  });
+      expect(parts.operator).toMatchObject({ operator: "relative" });
+      expect(parts.values).toEqual([
+        expect.objectContaining({ type: "relative", unit: "day", ...opts }),
+      ]);
+      expect(
+        Lib.relativeDateFilterParts(query, 0, rebuild(adapter, parts)),
+      ).toMatchObject({ unit: "day", ...opts });
+    },
+  );
 
   it.each([
     ["is-null", "is empty"],
@@ -129,31 +160,141 @@ describe("QueryFilterBar date operators", () => {
     },
   );
 
-  it("keeps specific and exclude date filters opaque until they have value pickers", () => {
-    const specific = createQueryWithSpecificDateFilter({ operator: "<" });
-    const exclude = createQueryWithExcludeDateFilter();
+  it.each([
+    ["<", "before", [DATE]],
+    [">", "after", [DATE]],
+    ["=", "on", [DATE]],
+    ["between", "between", [DATE, END_DATE]],
+  ] as const)(
+    "shows a specific %s filter with the unlisted %s operator and writes it back",
+    (operator, key, dates) => {
+      const { query, filter } = createQueryWithSpecificDateFilter({
+        operator,
+        values: [...dates],
+      });
+      const { adapter, parts } = readPill(query, filter);
 
+      expect(parts.operator).toMatchObject({
+        operator: key,
+        valueKind: "picker",
+      });
+      expect(parts.values).toEqual([
+        { type: "specific", operator, values: dates, hasTime: false },
+      ]);
+      expect(
+        Lib.specificDateFilterParts(query, 0, rebuild(adapter, parts)),
+      ).toMatchObject({ operator, values: dates, hasTime: false });
+    },
+  );
+
+  it("shows an exclude filter with the exclude operator and writes it back", () => {
+    const { query, filter } = createQueryWithExcludeDateFilter({
+      values: [1, 2],
+      unit: "day-of-week",
+    });
+    const { adapter, parts } = readPill(query, filter);
+
+    expect(parts.operator).toMatchObject({ operator: "exclude" });
     expect(
-      createQueryAdapter(specific.query).tree(0).toPill(specific.filter).type,
-    ).toBe("opaque");
-    expect(
-      createQueryAdapter(exclude.query).tree(0).toPill(exclude.filter).type,
-    ).toBe("opaque");
+      Lib.excludeDateFilterParts(query, 0, rebuild(adapter, parts)),
+    ).toMatchObject({ operator: "!=", values: [1, 2], unit: "day-of-week" });
   });
 
-  it("can't build a filter from an operator that needs a picker value yet", () => {
-    const query = createQuery();
-    const column = findDateTimeColumn(query);
-    const [, , [specific]] = getOperatorGroups(column);
+  it("writes the filter of a value the picker switched to another operator", () => {
+    const { query, filter } = createQueryWithSpecificDateFilter({
+      operator: "<",
+      values: [DATE],
+    });
+    const { adapter, parts } = readPill(query, filter);
+    const after = {
+      type: "specific",
+      operator: ">",
+      values: [DATE],
+      hasTime: false,
+    };
 
-    expect(
-      createQueryAdapter(query)
-        .tree(0)
-        .toFilter({
-          column: toFilterColumn(column, ""),
-          operator: specific,
-          values: ["2026-01-05"],
+    const nextFilter = rebuild(adapter, { ...parts, values: [after] });
+
+    expect(Lib.specificDateFilterParts(query, 0, nextFilter)).toMatchObject({
+      operator: ">",
+    });
+    expect(adapter.toPill(nextFilter)).toMatchObject({
+      parts: { operator: { operator: "after" } },
+    });
+  });
+
+  it.each([
+    [
+      "a value of another picker",
+      [{ type: "relative", value: -45, unit: "day" }],
+    ],
+    ["no value", []],
+    ["a value that isn't a date picker value", ["2026-01-05"]],
+  ])("can't build a filter of a picker operator with %s", (_case, values) => {
+    const { query, filter } = createQueryWithSpecificDateFilter({
+      operator: "<",
+      values: [DATE],
+    });
+    const { adapter, parts } = readPill(query, filter);
+
+    expect(adapter.toFilter({ ...parts, values })).toBeNull();
+  });
+
+  it.each([
+    [
+      "a specific date",
+      () =>
+        createQueryWithSpecificDateFilter({ operator: "<", values: [DATE] }),
+      "February 15, 2020",
+    ],
+    [
+      "a date range",
+      () =>
+        createQueryWithSpecificDateFilter({
+          operator: "between",
+          values: [DATE, END_DATE],
         }),
-    ).toBeNull();
+      "February 15, 2020 - March 1, 2020",
+    ],
+    [
+      "a relative range",
+      () => createQueryWithRelativeDateFilter({ value: -45, unit: "day" }),
+      "Previous 45 days",
+    ],
+    [
+      "a few excluded days",
+      () =>
+        createQueryWithExcludeDateFilter({
+          values: [1, 2],
+          unit: "day-of-week",
+        }),
+      "Monday, Tuesday",
+    ],
+    [
+      "many excluded days",
+      () =>
+        createQueryWithExcludeDateFilter({
+          values: [1, 2, 3],
+          unit: "day-of-week",
+        }),
+      "3 selections",
+    ],
+  ])("labels the value of %s without its operator", (_case, create, label) => {
+    const { query, filter } = create();
+    const { adapter, parts } = readPill(query, filter);
+
+    expect(adapter.formatValues(parts)).toBe(label);
+  });
+
+  it("labels a date in the instance's date style", () => {
+    const { query, filter } = createQueryWithSpecificDateFilter({
+      operator: "<",
+      values: [DATE],
+    });
+    const { adapter, parts } = readPill(query, filter, {
+      date_style: "M/D/YYYY",
+    });
+
+    expect(adapter.formatValues(parts)).toBe("2/15/2020");
   });
 });

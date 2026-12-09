@@ -60,6 +60,8 @@ export const createDraftValuePicker = <F>(context: ExtensionContext<F>) =>
               !event.isComposing &&
               readValuePickerInfo(editor) !== null &&
               context.onPopoverKeyDown(event),
+            // the value is edited in the picker; the input only holds the caret
+            handleTextInput: () => hasFocusedValuePicker(editor),
           },
         }),
       ];

@@ -7,7 +7,12 @@ import type {
   PillContent,
   ValueKind,
 } from "metabase/filter-bar";
+import {
+  getDateFilterValueLabel,
+  isDatePickerValue,
+} from "metabase/querying/filters/utils/dates";
 import * as Lib from "metabase-lib";
+import type { DateFormattingSettings } from "metabase-types/api";
 
 import {
   ExpressionWidget,
@@ -21,7 +26,7 @@ import {
   getColumnGroups,
   toFilterColumn,
 } from "./columns";
-import { readDateOperator } from "./dates";
+import { buildDateFilterClause, readDateParts } from "./dates";
 import { buildFilterClause, findOperator, getOperators } from "./operators";
 import { toFilterClause } from "./query-to-trees";
 import { renderValuePicker } from "./value-pickers/value-pickers";
@@ -31,10 +36,23 @@ const toFilter = (
   stageIndex: number,
   { column: { value: column }, operator, values }: FilterParts,
 ) => {
-  const clause =
-    Lib.isColumnMetadata(column) &&
-    buildFilterClause(column, operator.operator, values.map(String));
+  if (!Lib.isColumnMetadata(column)) {
+    return null;
+  }
+  const clause = Lib.isDateOrDateTime(column)
+    ? buildDateFilterClause(column, operator.operator, values)
+    : buildFilterClause(column, operator.operator, values.map(String));
   return clause ? toFilterClause(query, stageIndex, clause) : null;
+};
+
+const formatValues = (
+  { values }: FilterParts,
+  dateFormatting: DateFormattingSettings | undefined,
+) => {
+  const [value] = values;
+  return isDatePickerValue(value)
+    ? getDateFilterValueLabel(value, { formattingSettings: dateFormatting })
+    : values.map(String).join(", ");
 };
 
 const hasValueCount = (valueKind: ValueKind, valueCount: number) =>
@@ -45,11 +63,29 @@ const hasValueCount = (valueKind: ValueKind, valueCount: number) =>
     .with("multi", () => valueCount > 0)
     .exhaustive();
 
+const toPillColumn = (
+  query: Lib.Query,
+  stageIndex: number,
+  columnArg: Lib.ColumnMetadata,
+) => {
+  const columns = Lib.filterableColumns(query, stageIndex);
+  const column =
+    Lib.findMatchingColumn(query, stageIndex, columnArg, columns) ?? columnArg;
+  const { longDisplayName } = Lib.displayInfo(query, stageIndex, column);
+  return { column, filterColumn: toFilterColumn(column, longDisplayName) };
+};
+
 const toParts = (
   query: Lib.Query,
   stageIndex: number,
   filter: Lib.FilterClause,
 ): FilterParts | null => {
+  const dateParts = readDateParts(query, stageIndex, filter);
+  if (dateParts) {
+    const { column, operator, values } = dateParts;
+    const { filterColumn } = toPillColumn(query, stageIndex, column);
+    return { column: filterColumn, operator, values };
+  }
   const { operator, args, options } = Lib.expressionParts(
     query,
     stageIndex,
@@ -59,20 +95,7 @@ const toParts = (
   if (!Lib.isColumnMetadata(columnArg) || options["case-sensitive"]) {
     return null;
   }
-  const columns = Lib.filterableColumns(query, stageIndex);
-  const column =
-    Lib.findMatchingColumn(query, stageIndex, columnArg, columns) ?? columnArg;
-  const { longDisplayName } = Lib.displayInfo(query, stageIndex, column);
-  if (Lib.isDateOrDateTime(column)) {
-    const operator = readDateOperator(query, stageIndex, filter);
-    return operator
-      ? {
-          column: toFilterColumn(column, longDisplayName),
-          operator,
-          values: [],
-        }
-      : null;
-  }
+  const { column, filterColumn } = toPillColumn(query, stageIndex, columnArg);
   const columnOperator = findOperator(column, operator);
   const values = valueArgs.filter((arg) => typeof arg !== "object");
   const isSimple =
@@ -83,7 +106,7 @@ const toParts = (
     return null;
   }
   return {
-    column: toFilterColumn(column, longDisplayName),
+    column: filterColumn,
     operator: columnOperator,
     values: values.map(String),
   };
@@ -155,6 +178,7 @@ const renderExternalEditor = (
 
 export const createQueryAdapter = (
   sourceQuery: Lib.Query,
+  dateFormatting?: DateFormattingSettings,
 ): FilterBarAdapter<Lib.FilterClause> => {
   const query = Lib.ensureFilterStage(sourceQuery);
   return {
@@ -164,7 +188,7 @@ export const createQueryAdapter = (
         Lib.isColumnMetadata(column) ? getOperators(column) : [],
       toFilter: (parts) => toFilter(query, stageIndex, parts),
       toPill: (filter) => toPill(query, stageIndex, filter),
-      formatValues: ({ values }) => values.map(String).join(", "),
+      formatValues: (parts) => formatValues(parts, dateFormatting),
       renderExternalEditor: (props) =>
         renderExternalEditor(query, stageIndex, props),
       renderValuePicker: (props) => renderValuePicker(query, stageIndex, props),
