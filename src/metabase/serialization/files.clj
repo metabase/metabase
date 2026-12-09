@@ -187,8 +187,9 @@
 
 (def ^:private shared-top-level-paths
   "The [[legal-top-level-paths]] whose directories also hold files serialization does not own, such as a data app's
-  source code, to the name of the entity files in them."
-  {"data_apps" "data_app.yaml"})
+  or a custom viz plugin's source code, to the name of the entity files in them."
+  {"data_apps"          "data_app.yaml"
+   "custom_viz_plugins" "custom_viz_plugin.yaml"})
 
 (defn entity-file-path?
   "Whether the `/`-separated relative `path` names an entity YAML file: a `.yaml` file that isn't a dotfile under one

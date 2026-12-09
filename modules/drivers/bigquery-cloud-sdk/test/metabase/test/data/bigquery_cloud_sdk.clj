@@ -371,7 +371,7 @@
       (destroy-dataset! name))
     {:server server :name name :status :deleted}
     (catch Exception e
-      {:server server :name name :status :error :error (ex-message e)})))
+      {:server server :name name :status :failed :error (ex-message e)})))
 
 (defn- gc-tracked-datasets!
   "Datasets created by CI runs from older versions still use the tracking table. Until
@@ -388,12 +388,18 @@
                            and creation_time < TIMESTAMP_ADD(CURRENT_TIMESTAMP(), INTERVAL -%d hour))")
                   (project-id) hours hours)))
 
+;; [[execute-params!]] returns each row as a vector, so the name is its first value.
+(defn- old-temp-dataset-names
+  "Dataset names from the `schema_name` rows of [[tx/gc-orphans!]] that are more than `hours` old."
+  [hours rows]
+  (into [] (comp (map first) (filter (partial sql.tu.unique-prefix/old-temp-dataset? hours))) rows))
+
 (defmethod tx/gc-orphans! :bigquery-cloud-sdk
   [_driver {:keys [hours tracked? dry-run?]}]
   (->> (execute-params!
         (format "select schema_name from `%s`.%s where schema_name like 'temp_%%'"
                 (project-id) "INFORMATION_SCHEMA.SCHEMATA") [])
-       (filter (partial sql.tu.unique-prefix/old-temp-dataset? hours))
+       (old-temp-dataset-names hours)
        (mapv (partial drop-orphan! (project-id) dry-run?))
        (concat (and tracked? (gc-tracked-datasets! hours dry-run?)))))
 

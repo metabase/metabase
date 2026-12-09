@@ -7,11 +7,7 @@ import {
   within,
 } from "__support__/ui";
 import { openInBlankWindow } from "metabase/utils/dom";
-import type {
-  Collection,
-  RegularCollectionId,
-  RemoteSyncType,
-} from "metabase-types/api";
+import type { Collection } from "metabase-types/api";
 import { createMockCollection } from "metabase-types/api/mocks";
 
 import { OfficialCollectionsWarning } from "./OfficialCollectionsWarning";
@@ -39,12 +35,6 @@ const OFFICIAL_CHILD_COLLECTION = createMockCollection({
   authority_level: "official",
   effective_ancestors: [REGULAR_COLLECTION],
 });
-const SYNCED_OFFICIAL_COLLECTION = createMockCollection({
-  id: 7,
-  name: "Finance",
-  authority_level: "official",
-  is_remote_synced: true,
-});
 const TENANT_ROOT_COLLECTION = createMockCollection({
   id: 8,
   name: "Customer dashboards",
@@ -60,26 +50,14 @@ const OFFICIAL_TENANT_COLLECTION = createMockCollection({
 });
 
 type SetupOpts = {
-  syncType?: RemoteSyncType;
-  protectMainBranch?: boolean;
-  collectionIds?: Record<RegularCollectionId, boolean>;
   collections?: Collection[];
   tenantCollections?: Collection[];
 };
 
-function setup({
-  syncType = "read-write",
-  protectMainBranch = false,
-  collectionIds = {},
-  collections = [],
-  tenantCollections = [],
-}: SetupOpts) {
+function setup({ collections = [], tenantCollections = [] }: SetupOpts) {
   mockGetBoundingClientRect();
   renderWithProviders(
     <OfficialCollectionsWarning
-      syncType={syncType}
-      protectMainBranch={protectMainBranch}
-      collectionIds={collectionIds}
       collections={collections}
       tenantCollections={tenantCollections}
     />,
@@ -97,7 +75,7 @@ describe("OfficialCollectionsWarning", () => {
     expect(screen.getByText(TITLE)).toBeInTheDocument();
   });
 
-  it("shows official collections under their ancestors", () => {
+  it("shows top-level collections collapsed", () => {
     setup({ collections: [OFFICIAL_CHILD_COLLECTION] });
 
     const table = screen.getByRole("treegrid", { name: "Collections" });
@@ -105,8 +83,20 @@ describe("OfficialCollectionsWarning", () => {
       within(table).getByRole("row", { name: /Marketing/ }),
     ).toHaveAttribute("aria-level", "1");
     expect(
+      within(table).queryByRole("row", { name: /Campaigns/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows official collections under their ancestors when expanded", async () => {
+    setup({ collections: [OFFICIAL_CHILD_COLLECTION] });
+
+    await userEvent.click(screen.getByRole("button", { name: "Expand" }));
+
+    const table = screen.getByRole("treegrid", { name: "Collections" });
+    expect(
       within(table).getByRole("row", { name: /Campaigns/ }),
     ).toHaveAttribute("aria-level", "2");
+    expect(openInBlankWindow).not.toHaveBeenCalled();
   });
 
   it("opens official collections in new tab", async () => {
@@ -118,98 +108,16 @@ describe("OfficialCollectionsWarning", () => {
     expect(openInBlankWindow).toHaveBeenCalledWith("/collection/1-sales");
   });
 
-  it("collapses collections without opening them", async () => {
-    setup({ collections: [OFFICIAL_CHILD_COLLECTION] });
-
-    await userEvent.click(screen.getByRole("button", { name: "Collapse" }));
-
-    expect(screen.queryByText("Campaigns")).not.toBeInTheDocument();
-    expect(openInBlankWindow).not.toHaveBeenCalled();
-  });
-
   it("hides warning without official collections", () => {
     setup({ collections: [] });
 
     expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
   });
 
-  it("leaves out official collections whose top-level collection is turned on", () => {
-    setup({
-      collections: [OFFICIAL_COLLECTION, OFFICIAL_CHILD_COLLECTION],
-      collectionIds: {
-        [OFFICIAL_COLLECTION.id]: true,
-        [REGULAR_COLLECTION.id]: false,
-      },
-    });
-
-    const table = screen.getByRole("treegrid", { name: "Collections" });
-    expect(
-      within(table).getByRole("row", { name: /Campaigns/ }),
-    ).toBeInTheDocument();
-    expect(
-      within(table).queryByRole("row", { name: /Sales/ }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("shows synced official collections whose top-level collection is turned off", () => {
-    setup({
-      collections: [SYNCED_OFFICIAL_COLLECTION],
-      collectionIds: { [SYNCED_OFFICIAL_COLLECTION.id]: false },
-    });
-
-    expect(
-      within(screen.getByRole("treegrid", { name: "Collections" })).getByRole(
-        "row",
-        { name: /Finance/ },
-      ),
-    ).toBeInTheDocument();
-  });
-
-  it("hides warning when every top-level collection is turned on", () => {
-    setup({
-      collections: [OFFICIAL_COLLECTION],
-      tenantCollections: [OFFICIAL_TENANT_COLLECTION],
-      collectionIds: {
-        [OFFICIAL_COLLECTION.id]: true,
-        [TENANT_ROOT_COLLECTION.id]: true,
-      },
-    });
-
-    expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
-  });
-
-  it.each([
-    { name: "read-only sync", syncType: "read-only", protectMainBranch: false },
-    {
-      name: "protected main branch",
-      syncType: "read-write",
-      protectMainBranch: true,
-    },
-  ] as const)(
-    "uses saved sync state with $name",
-    ({ syncType, protectMainBranch }) => {
-      setup({
-        collections: [OFFICIAL_COLLECTION, SYNCED_OFFICIAL_COLLECTION],
-        syncType,
-        protectMainBranch,
-        collectionIds: {
-          [OFFICIAL_COLLECTION.id]: true,
-          [SYNCED_OFFICIAL_COLLECTION.id]: false,
-        },
-      });
-
-      const table = screen.getByRole("treegrid", { name: "Collections" });
-      expect(
-        within(table).getByRole("row", { name: /Sales/ }),
-      ).toBeInTheDocument();
-      expect(
-        within(table).queryByRole("row", { name: /Finance/ }),
-      ).not.toBeInTheDocument();
-    },
-  );
-
-  it("shows shared tenant collections in their own table", () => {
+  it("shows shared tenant collections in their own table", async () => {
     setup({ tenantCollections: [OFFICIAL_TENANT_COLLECTION] });
+
+    await userEvent.click(screen.getByRole("button", { name: "Expand" }));
 
     const table = screen.getByRole("treegrid", {
       name: "Shared tenant collections",

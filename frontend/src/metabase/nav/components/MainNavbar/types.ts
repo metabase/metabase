@@ -6,10 +6,10 @@ export type SelectedItem = {
   url?: string;
 };
 
-export type SelectedItems = {
+export type NavbarSelection = {
   card?: SelectedItem;
-  collection?: SelectedItem;
   dashboard?: SelectedItem;
+  collection?: SelectedItem;
   nonEntity?: SelectedItem;
 };
 

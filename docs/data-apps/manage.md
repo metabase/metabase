@@ -26,11 +26,11 @@ To embed a live app in your own site, click the **three dots** and select **Embe
 
 ## See what an app reads and writes
 
-Before you let more people open an app, check which data the app reads and writes. In the list of data apps, click the app. The app's **Overview** tab has a preview of the app. The **Questions** and **Actions** tabs list the questions and actions in the app's collection, and the **Permissions** tab lists the groups that can open the app.
+Before you let more people open an app, check which data the app reads and writes. In the list of data apps, click the app. The app's **Overview** tab has a preview of the app. Beside the preview, the **External hosts** section lists the [sites in `allowed_hosts`](./build.md#let-an-app-fetch-data-from-other-sites) in the app's manifest in your repository, `data_apps/<slug>/data_app.yaml`. The app can get data from, and send data to, these sites. The **Questions** and **Actions** tabs list the questions and actions in the app's collection, and the **Permissions** tab lists the groups that can open the app.
 
 ![Data app Overview tab](./images/data-apps-overview-tab.png)
 
-These tabs don't show everything that the app can read. The app can also query any table that the person who opens it can access, and the metrics in your semantic layer. The app can also get data from, and send data to, the [sites in `allowed_hosts`](./build.md#let-an-app-fetch-data-from-other-sites) in its manifest in your repository, `data_apps/<slug>/data_app.yaml`. See [what a data app can read and write](./build.md#what-a-data-app-can-read-and-write).
+These tabs don't show everything that the app can read. The app can also query any table that the person who opens it can access, and the metrics in your semantic layer. See [what a data app can read and write](./build.md#what-a-data-app-can-read-and-write).
 
 To see what a question or action depends on, open the question or action, and go to its **Dependencies** tab. To see the whole app, look up the app in the [dependency graph](../data-modeling/tools/graph.md).
 
@@ -63,6 +63,8 @@ If you've [enabled tenants](../embedding/tenants.md#enable-multi-tenant-strategy
 ### Check that groups can see the app's data
 
 Adding a group to an app lets people in that group open the app, and gives the group read access to the app's collection. Adding a group doesn't change their [data permissions](../permissions/data.md).
+
+Data permissions don't apply to data that the app gets from its external hosts, the [sites in `allowed_hosts`](./build.md#let-an-app-fetch-data-from-other-sites). Anyone who can open the app can see that data. If the app has external hosts, the **Permissions** tab shows a note about them.
 
 If the **Data access** column shows **Missing N tables**, that group lacks [Can view](../permissions/data.md#can-view-data-permission) access to some tables used by the app's questions and actions. Some notes on the permission check:
 
