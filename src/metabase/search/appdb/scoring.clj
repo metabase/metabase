@@ -53,7 +53,7 @@
                                                     (scored-at search-ctx)
                                                     search.config/stale-time-in-days)
      :user-recency (search.scoring/inverse-duration
-                    (search.scoring/user-recency-expr search-ctx search.scoring/joined-recency-timestamp)
+                    search.scoring/user-recency-expr
                     (scored-at search-ctx) search.config/stale-time-in-days)
      :dashboard    (search.scoring/size :dashboardcard_count search.config/dashboard-count-ceiling)
      :model        (search.scoring/model-rank-expr search-ctx)
