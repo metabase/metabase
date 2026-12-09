@@ -291,7 +291,9 @@
                                   :shown-anyway? (str/includes? (:output result)
                                                                 instructions/client-query-shown-instruction)
                                   :variant?      (str/includes? (:output result)
-                                                                instructions/client-query-variant-instruction)})))
+                                                                instructions/client-query-variant-instruction)
+                                  :reveal?       (str/includes? (:output result)
+                                                                (str "call `create_chart` with `query_id` `" shown-id "`"))})))
                   readable #{"create_sql_query" "edit_sql_query" "replace_sql_query" "run_query"}
                   editor   {:user_is_viewing [{:type    "code_editor"
                                                :buffers [{:id     "buf-1"
@@ -300,8 +302,12 @@
               (doseq [tool-name ["create_sql_query" "edit_sql_query" "replace_sql_query"]]
                 (testing tool-name
                   (testing "with run_query offered, show_chart false shows the user nothing and points at run_query"
-                    (is (=? {:parts [], :run-it? true, :link? true, :unsaved? true, :shown-anyway? false}
+                    (is (=? {:parts [], :run-it? true, :link? true, :unsaved? true, :shown-anyway? false
+                             :reveal? false}
                             (run tool-name readable {} {:show_chart false}))))
+                  (testing "with create_chart offered too, a hidden query says how to show it without building it again"
+                    (is (=? {:parts [], :reveal? true}
+                            (run tool-name (conj readable "create_chart") {} {:show_chart false}))))
                   (testing "with run_query offered and the argument left out, the chart is shown"
                     (is (=? {:parts ["generated_entity"], :run-it? false}
                             (run tool-name readable {} {}))))
