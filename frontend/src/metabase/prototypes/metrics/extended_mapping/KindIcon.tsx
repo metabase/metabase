@@ -13,7 +13,7 @@ export const KIND_ICONS: Record<Kind, IconName> = {
   number: "int",
   boolean: "io",
   date: "calendar",
-  country: "globe",
+  country: "location",
   state: "location",
 };
 
