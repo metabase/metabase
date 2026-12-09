@@ -368,11 +368,9 @@
   ([[metabase.metabot.agent.messages/dialect-preload]]) also gates on the active tools.
 
   Invariant: the emitted pair references the `load_skill` tool, which
-  [[metabase.metabot.agent.profiles/get-tools-for-profile]] registers whenever the skill manifest is
-  non-empty — i.e. the profile has any catalog or always-on skill.
-  Any profile that can reach SQL-editor/dialect context also exposes query skills (e.g. the SQL
-  profile inlines the `read-resource` skill via its `:always-on-skills`), so the manifest is non-empty
-  and `load_skill` is always registered when this returns a non-empty preload.
+  [[metabase.metabot.agent.profiles/profile->tools]] registers for every tool set with a SQL-writing tool,
+  the same gate that [[metabase.metabot.agent.messages/dialect-preload]] applies. A profile with `:skills? false`
+  never gets `load_skill`, so registration rejects such a profile when it has a SQL-writing tool.
   The invariant covers only the turn that sends the pair. Later turns replay the stored pair, and their tools
   can lack `load_skill`, as they can for a `load_skill` call that the model made itself."
   [engine]

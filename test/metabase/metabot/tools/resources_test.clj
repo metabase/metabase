@@ -265,6 +265,27 @@
       (is (str/starts-with? (:description batched) (:description single)))
       (is (str/includes? (:description batched) "Up to 5 URIs")))))
 
+(deftest ^:parallel description-holds-the-reading-tips-test
+  (let [agent-loop (:description (tools/declaration read-resource/read-resource-tool))
+        agent-api  read-resource/agent-api-description
+        tips       ["Read a URI that you already have"
+                    "read its `/tables` instead"
+                    "questions, models and metrics"
+                    "A `query` transform is never in `/derived`"
+                    "`dashcard_id`, position and size"
+                    "no page comes after this one"]]
+    (testing "both descriptions carry the facts of the read-resource skill"
+      (doseq [text tips]
+        (is (str/includes? agent-loop text) text)
+        (is (str/includes? agent-api text) text)))
+    (testing (str "only the agent loop says that collections are not search results, "
+                  "since the Agent API's search returns them")
+      (is (str/includes? agent-loop "Collections never appear in search results"))
+      (is (not (str/includes? agent-api "Collections never appear"))))
+    (testing "neither description mentions SQL"
+      (is (not (re-find #"(?i)\bsql\b" agent-loop)))
+      (is (not (re-find #"(?i)\bsql\b" agent-api))))))
+
 (deftest ^:parallel an-undeclared-failure-is-not-a-partial-result-test
   (testing "a bug inside one read fails the whole call rather than being reported as that item's
            text — five results and one Java message is a worse thing to hand a model than nothing"

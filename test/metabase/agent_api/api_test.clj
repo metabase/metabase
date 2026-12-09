@@ -2376,7 +2376,8 @@
                           (api.macros/ns-routes 'metabase.agent-api.api))
         description (:description (tools-manifest/endpoint->tool-definition "/api/agent" endpoint))]
     (is (str/includes? description "metabase://collection/root/items"))
-    (doseq [text ["metabase://chart/" "metabase://query/" "conversation" "save_entity"]]
+    (is (str/includes? description "no page comes after this one"))
+    (doseq [text ["metabase://chart/" "metabase://query/" "conversation" "save_entity" "Collections never appear"]]
       (is (not (str/includes? description text)) text))))
 
 (deftest read-resource-test

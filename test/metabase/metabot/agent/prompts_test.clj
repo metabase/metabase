@@ -216,15 +216,36 @@
           "unresolved {% include %} tags mean rendering failed and the raw template was returned"))))
 
 (deftest ^:parallel build-system-message-content-document-skills-test
-  (testing "the document prompt lists the notebook query skills its model chart tool needs, and the read_resource skill"
+  (testing "the document prompt lists the notebook query skills its model chart tool needs"
     (binding [scope/*current-user-scope* api-scope/unrestricted]
       (let [profile (profiles/get-profile :document-generate-content)
             content (prompts/build-system-message-content profile {} (profiles/profile->tools profile []) [])]
         (doseq [skill-id [:construct-notebook-query-core
                           :construct-notebook-query-advanced
-                          :construct-notebook-query-operators
-                          :read-resource]]
+                          :construct-notebook-query-operators]]
           (is (str/includes? content (:description (skills/get-skill skill-id)))))))))
+
+(deftest read-resource-skill-only-in-sql-profile-test
+  (testing "only the SQL editor gets the read-resource skill; elsewhere the read_resource description is enough"
+    (binding [scope/*current-user-scope* api-scope/unrestricted]
+      (let [capabilities ["permission:write_sql_queries" "permission:save_questions"]]
+        (doseq [profile-id (keys @@#'profiles/*profiles)]
+          (testing profile-id
+            (let [profile  (profiles/get-profile profile-id)
+                  tools    (profiles/profile->tools profile capabilities)
+                  manifest (skills/build-skill-manifest profile (keys tools) capabilities)]
+              (is (= (= :sql profile-id)
+                     (contains? (set (map :id (:always-on manifest))) :read-resource))
+                  "always-on")
+              (is (not (some #{"read-resource"} (map :id (:catalog manifest))))
+                  "catalog"))))
+        (testing "the rendered system prompt does not offer the skill"
+          (doseq [profile-id [:internal :document-generate-content]]
+            (testing profile-id
+              (let [profile (profiles/get-profile profile-id)
+                    tools   (profiles/profile->tools profile capabilities)
+                    content (prompts/build-system-message-content profile {} tools capabilities)]
+                (is (not (str/includes? content (:description (skills/get-skill :read-resource)))))))))))))
 
 ;;; Embedded profile (BOT-1891)
 ;;;
@@ -298,7 +319,7 @@
             tools   (profiles/profile->tools profile [])
             {:keys [catalog always-on]} (skills/build-skill-manifest profile (keys tools) [])
             ids     (concat (map (comp keyword :id) catalog) (map :id always-on))]
-        (is (some #{:read-resource} ids) "premise: read-resource is loadable here")
+        (is (some #{:construct-notebook-query-core} ids) "premise: construct-notebook-query-core is loadable here")
         (doseq [id ids]
           (testing id
             (is (not (re-find #"(?i)before writing SQL|recommending raw-table SQL"
