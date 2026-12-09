@@ -12,7 +12,8 @@
 
   Everything a tool returns goes to the AI provider and into the saved conversation. So an output never holds setting
   values, and each area names the data that its outputs hold. [[tool-output]] puts the whole text through
-  [[redact/redact]], which does not change the text yet."
+  [[redact/redact]], which does not change the text yet. [[error-text]] also redacts each error before it shortens it,
+  so a redaction rule sees the whole error."
   (:require
    [clojure.string :as str]
    [java-time.api :as t]
@@ -32,15 +33,20 @@
   [text :- :string]
   {:output (redact/redact text)})
 
-(def ^:private max-error-length
+(def max-error-length
   "The longest error text that a doctor tool shows for one task, connection test or query run."
   500)
 
 (mu/defn error-text :- :string
-  "`error` as one line of at most [[max-error-length]] characters. It joins the lines of a multi-line driver error, so
-  the error stays on its line of the output, and it ends a shortened error with `...`. It does not remove secrets."
-  [error :- [:maybe :string]]
-  (u.str/elide (str/trim (str/replace (str error) #"\s+" " ")) max-error-length))
+  "`error` as one line of at most `max-length` characters, by default [[max-error-length]]. It first puts the whole
+  error through [[redact/redact]], so that a secret is not split by a line break or by the cut. Then it joins the lines
+  of a multi-line driver error, so the error stays on its line of the output, and it ends a shortened error with
+  `...`."
+  ([error :- [:maybe :string]]
+   (error-text error max-error-length))
+  ([error      :- [:maybe :string]
+    max-length :- pos-int?]
+   (u.str/elide (str/trim (str/replace (redact/redact error) #"\s+" " ")) max-length)))
 
 (mu/defn label :- :string
   "The name and the id of a database, a table or a question, as a tool shows it."

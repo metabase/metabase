@@ -166,13 +166,29 @@
        (remove str/blank?)
        distinct))
 
+(def ^:private max-root-cause-length
+  "The most characters of the innermost exception that the error of a failed connection test keeps."
+  150)
+
+(defn- connection-error-text
+  "The message of the driver and the exception `chain` (outermost first) of a failed connection test, as one line of
+  at most [[doctor.common/max-error-length]] characters. The innermost exception is usually the cause, so the line
+  keeps it, up to [[max-root-cause-length]] characters, and shortens the message and the outer exceptions instead."
+  [message chain]
+  (if-let [root (some-> (last chain) (doctor.common/error-text max-root-cause-length))]
+    (let [outer (butlast chain)
+          head  (str message " Exceptions, outermost first:" (when (seq outer) (str " " (str/join " <- " outer) " <-")))]
+      (str (doctor.common/error-text head (- doctor.common/max-error-length 1 (count root))) " " root))
+    (doctor.common/error-text message)))
+
 (defn- connection-error
   "The error text of a connection test of `db` with its stored details, or nil when Metabase connects. It is the test
   that a scheduled sync runs. With `:throw-exceptions`, the test returns true or throws. A failure can have no message,
   for example when the driver throws an exception with no message.
 
-  The text is the message of the driver, then the exception chain. The message of a driver is for a person who edits
-  the connection form, and it can hide the cause: the chain has it, for example an `UnknownHostException`."
+  The text is the message of the driver, then the exception chain, as [[connection-error-text]] makes it. The message
+  of a driver is for a person who edits the connection form, and it can hide the cause: the chain has it, for example
+  an `UnknownHostException`."
   [{:keys [engine details is_stub]}]
   (if is_stub
     "it has placeholder connection details. Replace them with real connection details."
@@ -183,10 +199,9 @@
         (driver.u/can-connect-with-details? (keyword engine) details :throw-exceptions)
         nil
         (catch Throwable e
-          (let [message (or (:message (ex-data e)) (ex-message e))
-                chain   (exception-chain e #{message})]
-            (cond-> (or message "the driver gave no error message.")
-              (seq chain) (str " Exceptions, outermost first: " (str/join " <- " chain)))))))))
+          (let [message (or (:message (ex-data e)) (ex-message e))]
+            (connection-error-text (or message "the driver gave no error message.")
+                                   (exception-chain e #{message}))))))))
 
 (defrecord CheckDatabaseConnectionTool []
   tools/Tool
@@ -201,7 +216,7 @@
     (let [db (database database_id)]
       (doctor.common/tool-output
        (if-let [error (connection-error db)]
-         (str "Metabase cannot connect to " (doctor.common/label db) ": " (doctor.common/error-text error))
+         (str "Metabase cannot connect to " (doctor.common/label db) ": " error)
          (str "Metabase connects to " (doctor.common/label db) "."))))))
 
 (def check-database-connection-tool

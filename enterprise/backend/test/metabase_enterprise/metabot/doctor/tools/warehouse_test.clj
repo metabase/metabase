@@ -234,6 +234,23 @@
             (is (= (str "Metabase cannot connect to Remote (id " db-id "): " message
                         " Exceptions, outermost first: " expected)
                    (run-tool doctor.warehouse/check-database-connection-tool db-id))))))))
+  (testing "a long error keeps its innermost exception, which is usually the cause, and shortens the rest"
+    (mt/with-temp [:model/Database {db-id :id} {:name "Remote" :engine :h2 :details {:db "mem:remote"}}]
+      (let [pkix    (str "PKIX path building failed: " (apply str (repeat 200 "x")))
+            message "SSL error."
+            cause   (javax.net.ssl.SSLHandshakeException.
+                     pkix
+                     (java.security.cert.CertificateException.
+                      (str "nested " pkix)
+                      (java.security.cert.CertPathValidatorException. "unable to find valid certification path")))]
+        (mt/with-dynamic-fn-redefs [driver.u/can-connect-with-details? (fn [& _]
+                                                                         (throw (ex-info message {:message message}
+                                                                                         cause)))]
+          (let [out (run-tool doctor.warehouse/check-database-connection-tool db-id)]
+            (is (str/starts-with? out (str "Metabase cannot connect to Remote (id " db-id "): SSL error.")))
+            (is (str/includes? out "..."))
+            (is (str/ends-with? out " CertPathValidatorException: unable to find valid certification path"))
+            (is (>= 500 (count (str/replace out (str "Metabase cannot connect to Remote (id " db-id "): ") "")))))))))
   (testing "a stub database is not tested"
     (mt/with-temp [:model/Database {db-id :id} {:name "Stub" :engine :h2 :details {:db "mem:stub"} :is_stub true}]
       (is (str/includes? (run-tool doctor.warehouse/check-database-connection-tool db-id) "placeholder connection details")))))
