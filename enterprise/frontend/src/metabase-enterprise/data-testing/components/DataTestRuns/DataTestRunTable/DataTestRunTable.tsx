@@ -26,27 +26,36 @@ import {
   isFailedDataTestRunStatus,
 } from "../../../utils";
 
-type DataTestRunTableProps = {
-  runs: DataTestRunWithUser[];
+type DataTestRunRow = Pick<
+  DataTestRunWithUser,
+  "id" | "start_time" | "end_time" | "status" | "initiated_by_user"
+>;
+
+type DataTestRunTableProps<R extends DataTestRunRow> = {
+  runs: R[];
   hasFilters: boolean;
   getRunUrl: (runId: DataTestRunId) => string;
+  extraColumns?: TreeTableColumnDef<R>[];
+  ariaLabel?: string;
 };
 
-export function DataTestRunTable({
+export function DataTestRunTable<R extends DataTestRunRow>({
   runs,
   hasFilters,
   getRunUrl,
-}: DataTestRunTableProps) {
+  extraColumns = [],
+  ariaLabel = t`Test runs`,
+}: DataTestRunTableProps<R>) {
   const systemTimezone = useSetting("system-timezone");
   const navigate = useNavigate();
 
-  const renderRowLink: RenderRowLink<DataTestRunWithUser> = (row, props) => (
+  const renderRowLink: RenderRowLink<R> = (row, props) => (
     <Link to={getRunUrl(row.original.id)} {...props} />
   );
 
   const instance = useTreeTableInstance({
     data: runs,
-    columns: getColumns(systemTimezone),
+    columns: getColumns<R>(systemTimezone, extraColumns),
     getNodeId: (run) => String(run.id),
     onRowActivate: (row) => navigate(getRunUrl(row.original.id)),
   });
@@ -60,16 +69,17 @@ export function DataTestRunTable({
             label={hasFilters ? t`No runs found` : t`No runs yet`}
           />
         }
-        ariaLabel={t`Test runs`}
+        ariaLabel={ariaLabel}
         renderRowLink={renderRowLink}
       />
     </Card>
   );
 }
 
-function getColumns(
+function getColumns<R extends DataTestRunRow>(
   systemTimezone: string | undefined,
-): TreeTableColumnDef<DataTestRunWithUser>[] {
+  extraColumns: TreeTableColumnDef<R>[],
+): TreeTableColumnDef<R>[] {
   const formatTime = (time: string | null) =>
     time != null
       ? formatDataTestRunTime(time, systemTimezone)
@@ -119,6 +129,7 @@ function getColumns(
         </Box>
       ),
     },
+    ...extraColumns,
     {
       id: "run-by",
       header: t`Run by`,

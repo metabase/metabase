@@ -56,7 +56,7 @@ export * from "./table";
 export * from "./task";
 export * from "./tenant";
 export * from "./timeline";
-export * from "./test-fixture";
+export * from "./test-suite";
 export * from "./transform";
 export * from "./user";
 export * from "./util";

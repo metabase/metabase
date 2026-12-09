@@ -42,9 +42,10 @@ function WritableConnectionLink({ databaseId }: { databaseId: DatabaseId }) {
 }
 
 type DataTestRunSectionProps = {
-  lastRun: DataTestRun | null;
-  databaseRefusal: DataTestDatabaseRefusal | null;
+  lastRun: Pick<DataTestRun, "status" | "end_time"> | null;
+  label?: string;
   description: string;
+  neverRunMessage?: string;
   runsUrl: string;
   runButton: ReactNode;
   testType: DataTestType;
@@ -52,8 +53,9 @@ type DataTestRunSectionProps = {
 
 export function DataTestRunSection({
   lastRun,
-  databaseRefusal,
+  label = t`Run this test`,
   description,
+  neverRunMessage = t`This test hasn't been run before.`,
   runsUrl,
   runButton,
   testType,
@@ -67,30 +69,11 @@ export function DataTestRunSection({
     isWritableConnectionRefusal(testType, databaseRefusal);
 
   return (
-    <TitleSection label={t`Run this test`} description={description}>
-      {databaseRefusal !== null && (
-        <Alert
-          m="xl"
-          mb={0}
-          color="warning"
-          icon={<Icon name="warning" />}
-          data-testid="data-test-database-refusal"
-        >
-          {databaseRefusal.message}
-          {canSetUpWritableConnection && (
-            <>
-              {" "}
-              <WritableConnectionLink
-                databaseId={databaseRefusal.database_id}
-              />
-            </>
-          )}
-        </Alert>
-      )}
+    <TitleSection label={label} description={description}>
       <Group p="xl" justify="space-between">
         <RunStatus
           run={getRunStatusInfo(lastRun)}
-          neverRunMessage={t`This test hasn't been run before.`}
+          neverRunMessage={neverRunMessage}
           runInfo={
             <Anchor component={Link} to={runsUrl} lh="inherit">
               {t`See all runs`}

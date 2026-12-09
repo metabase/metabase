@@ -14,7 +14,8 @@ type TabName =
   | "glossary"
   | "git-sync"
   | "worktrees"
-  | "settings";
+  | "settings"
+  | "test-suites";
 
 export const getCurrentTab = (pathname: string): TabName => {
   switch (true) {
@@ -46,6 +47,8 @@ export const getCurrentTab = (pathname: string): TabName => {
       return "data";
     case pathname.startsWith(Urls.dataStudioSettings()):
       return "settings";
+    case pathname.startsWith(Urls.dataStudioTestSuites()):
+      return "test-suites";
     default:
       return "guide";
   }

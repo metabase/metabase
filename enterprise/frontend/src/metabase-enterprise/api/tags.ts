@@ -37,9 +37,7 @@ import {
   type SourceReplacementRun,
   type SupportAccessGrant,
   type TableDependencyNode,
-  type TestFixture,
-  type TestFixtureDependencyNode,
-  type TestFixtureId,
+  type TestSuite,
   type TransformDependencyNode,
   type TransformTest,
   type TransformTestDependencyNode,
@@ -75,6 +73,8 @@ export const ENTERPRISE_TAG_TYPES = [
   "measure-test",
   "test-fixture",
   "data-test-run",
+  "test-suite",
+  "test-suite-run",
 ] as const;
 
 export type EnterpriseTagType = TagType | (typeof ENTERPRISE_TAG_TYPES)[number];
@@ -452,27 +452,14 @@ export function provideDataTestRunListTags(
   return [listTag("data-test-run"), ...runs.flatMap(provideDataTestRunTags)];
 }
 
-export function provideTestFixtureTags(
-  fixture: TestFixture,
+export function provideTestSuiteTags(
+  suite: TestSuite,
 ): TagDescription<EnterpriseTagType>[] {
-  return [idTag("test-fixture", fixture.id)];
+  return [idTag("test-suite", suite.id)];
 }
 
-export function provideTestFixtureListTags(
-  fixtures: TestFixture[],
+export function provideTestSuiteListTags(
+  suites: TestSuite[],
 ): TagDescription<EnterpriseTagType>[] {
-  return [listTag("test-fixture"), ...fixtures.flatMap(provideTestFixtureTags)];
-}
-
-export function provideTestFixtureTestsTags(
-  fixtureId: TestFixtureId,
-): TagDescription<EnterpriseTagType>[] {
-  return [
-    idTag("test-fixture", fixtureId),
-    listTag("transform-test"),
-    listTag("card-test"),
-    listTag("segment-test"),
-    listTag("action-test"),
-    listTag("measure-test"),
-  ];
+  return [listTag("test-suite"), ...suites.flatMap(provideTestSuiteTags)];
 }
