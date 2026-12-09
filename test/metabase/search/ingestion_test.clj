@@ -168,9 +168,13 @@
       (mt/with-dynamic-fn-redefs [mi/json-out-without-keywordization
                                   (fn [_]
                                     (throw (ex-info "Read interrupted" {} (InterruptedException. "cancelled"))))]
-        (is (thrown-with-msg? InterruptedException #"cancelled"
-                              (into [] (#'search.ingestion/query->documents
-                                        (#'search.ingestion/spec-index-reducible "card" [:= :this.id card-id])))))))))
+        (try
+          (is (thrown-with-msg? InterruptedException #"cancelled"
+                                (into [] (#'search.ingestion/query->documents
+                                          (#'search.ingestion/spec-index-reducible "card" [:= :this.id card-id])))))
+          (finally
+            ;; The document builder restores the interrupt; clear it so it does not reach the fixture cleanup.
+            (Thread/interrupted)))))))
 
 (deftest execute-all-function-attrs-metric-reference-cycle-test
   (testing "a card whose metric references form a cycle yields a document without temporal keys, instead of throwing (#74954)"
