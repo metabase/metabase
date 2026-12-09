@@ -16,7 +16,7 @@
   "Runs `body` with no RemoteSyncTask, restoring the remote sync branch setting afterwards."
   [& body]
   `(mt/with-model-cleanup [:model/RemoteSyncTask]
-     (mt/with-temporary-setting-values [~'remote-sync-branch "main"]
+     (mt/with-temporary-setting-values [~'git-sync-branch "main"]
        (t2/delete! :model/RemoteSyncTask)
        ~@body)))
 
@@ -27,7 +27,7 @@
       (testing "a successful task records the version it synced, and keeps the synced branch"
         (is (remote-sync.task/successful? (t2/select-one :model/RemoteSyncTask :id (:id task))))
         (is (= "abc123" (tasks/base-version)))
-        (is (= "main" (setting/get :remote-sync-branch)))
+        (is (= "main" (setting/get :git-sync-branch)))
         (is (= {:kind "pulled" :count 2 :branch "feature"}
                (t2/select-one-fn :outcome :model/RemoteSyncTask :id (:id task))))))))
 

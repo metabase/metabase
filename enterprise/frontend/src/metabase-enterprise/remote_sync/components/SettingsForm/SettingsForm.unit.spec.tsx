@@ -159,12 +159,12 @@ function setup({
 }: SetupOpts = {}) {
   const settings = createMockSettings({
     "use-tenants": tenantCollections != null,
-    "remote-sync-enabled": isEnabled,
-    "remote-sync-url": isEnabled ? REPOSITORY_URL : "",
-    "remote-sync-type": syncType,
-    "remote-sync-branch": isEnabled ? "main" : null,
-    "remote-sync-auto-import-rate": autoImportRate,
-    "remote-sync-branch-read-only": branchReadOnly,
+    "git-sync-enabled": isEnabled,
+    "git-sync-url": isEnabled ? REPOSITORY_URL : "",
+    "git-sync-type": syncType,
+    "git-sync-branch": isEnabled ? "main" : null,
+    "git-sync-auto-import-rate": autoImportRate,
+    "git-sync-branch-read-only": branchReadOnly,
     "token-features": createMockTokenFeatures({
       official_collections: hasOfficialCollectionsFeature,
     }),
@@ -180,12 +180,12 @@ function setup({
   setupSettingsEndpoints(
     (
       [
-        "remote-sync-url",
-        "remote-sync-token",
-        "remote-sync-type",
-        "remote-sync-branch",
-        "remote-sync-auto-import",
-        "remote-sync-branch-read-only",
+        "git-sync-url",
+        "git-sync-token",
+        "git-sync-type",
+        "git-sync-branch",
+        "git-sync-auto-import",
+        "git-sync-branch-read-only",
       ] as const
     ).map((key) => createMockSettingDefinition({ key, value: settings[key] })),
   );
@@ -223,7 +223,7 @@ function setup({
     setupRemoteSyncSettingsEndpointError(UNSYNCED_DEPENDENCIES_ERROR);
   } else {
     setupRemoteSyncSettingsEndpoint(() => {
-      serverSettings = { ...serverSettings, "remote-sync-enabled": true };
+      serverSettings = { ...serverSettings, "git-sync-enabled": true };
       return createMockUpdateRemoteSyncSettingsResponse(
         settingsTaskId != null ? { task_id: settingsTaskId } : {},
       );
@@ -292,11 +292,11 @@ describe("SettingsForm", () => {
       await screen.findByRole("button", { name: "Save changes" }),
     ).toBeInTheDocument();
     expect(await getSettingsRequestBody()).toEqual({
-      "remote-sync-url": REPOSITORY_URL,
-      "remote-sync-type": "read-write",
-      "remote-sync-branch": null,
-      "remote-sync-auto-import": true,
-      "remote-sync-branch-read-only": false,
+      "git-sync-url": REPOSITORY_URL,
+      "git-sync-type": "read-write",
+      "git-sync-branch": null,
+      "git-sync-auto-import": true,
+      "git-sync-branch-read-only": false,
       collections: { [LIBRARY.id]: true, [MARKETING.id]: true },
     });
   });
@@ -324,11 +324,11 @@ describe("SettingsForm", () => {
 
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
     expect(await getSettingsRequestBody()).toEqual({
-      "remote-sync-url": REPOSITORY_URL,
-      "remote-sync-type": "read-write",
-      "remote-sync-branch": null,
-      "remote-sync-auto-import": true,
-      "remote-sync-branch-read-only": true,
+      "git-sync-url": REPOSITORY_URL,
+      "git-sync-type": "read-write",
+      "git-sync-branch": null,
+      "git-sync-auto-import": true,
+      "git-sync-branch-read-only": true,
       collections: null,
     });
   });
@@ -359,19 +359,69 @@ describe("SettingsForm", () => {
     ).toBeChecked();
   });
 
-  it("allows publishing from git and protecting main branch while changes aren't pushed", async () => {
+  it("warns about unpushed changes without blocking protecting main branch", async () => {
     setup({
       isEnabled: true,
       dirty: [createMockRemoteSyncDirtyItem({ model: "card" })],
     });
 
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Advanced" }),
+    );
     expect(
-      await screen.findByRole("radio", { name: /Publish from Git/ }),
-    ).toBeEnabled();
-    await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
-    expect(
+      screen.queryByText("You have changes that aren't pushed yet"),
+    ).not.toBeInTheDocument();
+    await userEvent.click(
       await screen.findByRole("switch", { name: /Protect the main branch/ }),
-    ).toBeEnabled();
+    );
+
+    expect(
+      screen.getByText("You have changes that aren't pushed yet"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /Once the main branch is protected, they can't be pushed/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
+  });
+
+  it("warns about unpushed changes without blocking publishing from git", async () => {
+    setup({
+      isEnabled: true,
+      dirty: [createMockRemoteSyncDirtyItem({ model: "card" })],
+    });
+
+    await userEvent.click(
+      await screen.findByRole("radio", { name: /Publish from Git/ }),
+    );
+
+    expect(
+      screen.getByText("You have changes that aren't pushed yet"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Publishing from git discards them when you save/),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
+  });
+
+  it("does not warn about unpushed changes when every change is pushed", async () => {
+    setup({ isEnabled: true });
+
+    await userEvent.click(
+      await screen.findByRole("radio", { name: /Publish from Git/ }),
+    );
+    await userEvent.click(
+      screen.getByRole("radio", { name: /Use git-backed version control/ }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
+    await userEvent.click(
+      await screen.findByRole("switch", { name: /Protect the main branch/ }),
+    );
+
+    expect(
+      screen.queryByText("You have changes that aren't pushed yet"),
+    ).not.toBeInTheDocument();
   });
 
   it("sets up read-write sync by default while sync is off, whatever type is saved", async () => {
@@ -398,8 +448,8 @@ describe("SettingsForm", () => {
 
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
     expect(await getSettingsRequestBody()).toMatchObject({
-      "remote-sync-type": "read-only",
-      "remote-sync-branch": "develop",
+      "git-sync-type": "read-only",
+      "git-sync-branch": "develop",
       collections: null,
     });
   });
@@ -428,8 +478,8 @@ describe("SettingsForm", () => {
 
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
     expect(await getSettingsRequestBody()).toMatchObject({
-      "remote-sync-type": "read-write",
-      "remote-sync-branch-read-only": false,
+      "git-sync-type": "read-write",
+      "git-sync-branch-read-only": false,
     });
   });
 
@@ -468,7 +518,7 @@ describe("SettingsForm", () => {
       "Couldn't reach the repository",
     );
     expect(await getSettingsRequestBody()).toMatchObject({
-      "remote-sync-url": "file:///tmp/no-such-repository/.git",
+      "git-sync-url": "file:///tmp/no-such-repository/.git",
     });
     expect(
       screen.queryByText("Git integration settings saved"),
@@ -502,8 +552,8 @@ describe("SettingsForm", () => {
     expect(await screen.findByText("Pulling changes")).toBeInTheDocument();
     expect(onSaved).not.toHaveBeenCalled();
     expect(await getSettingsRequestBody()).toMatchObject({
-      "remote-sync-type": "read-only",
-      "remote-sync-auto-import": true,
+      "git-sync-type": "read-only",
+      "git-sync-auto-import": true,
       collections: null,
     });
   });
@@ -697,7 +747,7 @@ describe("SettingsForm", () => {
       "path:/api/ee/remote-sync/test-connection",
     );
     expect(await call?.request?.json()).toEqual({
-      "remote-sync-url": REPOSITORY_URL,
+      "git-sync-url": REPOSITORY_URL,
     });
   });
 
@@ -806,7 +856,7 @@ describe("SettingsForm", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("hides official collections when their top-level collection is turned on", async () => {
+  it("keeps listing official collections when their top-level collection is turned on", async () => {
     mockGetBoundingClientRect();
     setup({
       hasOfficialCollectionsFeature: true,
@@ -822,61 +872,19 @@ describe("SettingsForm", () => {
       ],
     });
 
-    expect(await screen.findByText("Official reports")).toBeInTheDocument();
+    await screen.findByRole("treegrid", { name: "Collections" });
     await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
     await userEvent.click(
       await screen.findByRole("switch", { name: "Marketing" }),
     );
 
     expect(
-      screen.queryByText("Move your old Official collections to git"),
-    ).not.toBeInTheDocument();
+      within(screen.getByRole("treegrid", { name: "Collections" })).getByRole(
+        "row",
+        { name: /Marketing/ },
+      ),
+    ).toBeInTheDocument();
   });
-
-  it.each([
-    {
-      name: "read-only sync",
-      changeSyncSettings: () =>
-        userEvent.click(
-          screen.getByRole("radio", { name: /Publish from Git/ }),
-        ),
-    },
-    {
-      name: "protected main branch",
-      changeSyncSettings: () =>
-        userEvent.click(
-          screen.getByRole("switch", { name: /Protect the main branch/ }),
-        ),
-    },
-  ])(
-    "lists official collections again after switching to $name",
-    async ({ changeSyncSettings }) => {
-      mockGetBoundingClientRect();
-      setup({
-        hasOfficialCollectionsFeature: true,
-        officialCollections: [
-          createMockCollection({
-            id: 60,
-            name: "Official reports",
-            authority_level: "official",
-            effective_ancestors: [
-              createMockCollection({ id: MARKETING.id, name: MARKETING.name }),
-            ],
-          }),
-        ],
-      });
-
-      expect(await screen.findByText("Official reports")).toBeInTheDocument();
-      await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
-      await userEvent.click(
-        await screen.findByRole("switch", { name: "Marketing" }),
-      );
-      expect(screen.queryByText("Official reports")).not.toBeInTheDocument();
-      await changeSyncSettings();
-
-      expect(screen.getByText("Official reports")).toBeInTheDocument();
-    },
-  );
 
   it("skips official collections request without official collections feature", async () => {
     setup({

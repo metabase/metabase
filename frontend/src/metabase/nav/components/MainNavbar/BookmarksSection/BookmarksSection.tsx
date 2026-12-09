@@ -14,7 +14,6 @@ import {
   type MouseEvent,
   useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
 } from "react";
@@ -22,7 +21,6 @@ import { t } from "ttag";
 
 import {
   useDeleteBookmarkMutation,
-  useListBookmarksQuery,
   useReorderBookmarksMutation,
 } from "metabase/api";
 import { CollapseSection } from "metabase/common/components/CollapseSection";
@@ -46,8 +44,7 @@ import * as Urls from "metabase/urls";
 import { isFocusVisible } from "metabase/utils/dom";
 import type { Bookmark } from "metabase-types/api";
 
-import { useSelectedItems } from "../hooks";
-import type { SelectedItem } from "../types";
+import type { NavbarSelection, SelectedItem } from "../types";
 
 import S from "./BookmarksSection.module.css";
 
@@ -145,10 +142,15 @@ const BookmarkItem = ({
   );
 };
 
-export function BookmarksSection() {
-  const { data } = useListBookmarksQuery();
-  const bookmarks = useMemo(() => data ?? [], [data]);
+type BookmarksSectionProps = {
+  bookmarks: Bookmark[];
+  navbarSelection: NavbarSelection;
+};
 
+export function BookmarksSection({
+  bookmarks,
+  navbarSelection,
+}: BookmarksSectionProps) {
   if (bookmarks.length === 0) {
     return null;
   }
@@ -156,7 +158,7 @@ export function BookmarksSection() {
   return (
     <SidebarSection>
       <ErrorBoundary>
-        <BookmarkList bookmarks={bookmarks} />
+        <BookmarkList bookmarks={bookmarks} navbarSelection={navbarSelection} />
       </ErrorBoundary>
     </SidebarSection>
   );
@@ -164,16 +166,18 @@ export function BookmarksSection() {
 
 type BookmarkListProps = {
   bookmarks: Bookmark[];
+  navbarSelection: NavbarSelection;
 };
 
-function BookmarkList({ bookmarks }: BookmarkListProps) {
+function BookmarkList({ bookmarks, navbarSelection }: BookmarkListProps) {
   const [isExpanded = true, setIsExpanded] = useUserSetting(
     "expand-bookmarks-in-nav",
   );
-  const selectedItems = useSelectedItems();
   const handleItemSelect = useCloseNavbarOnSmallScreen();
   const selectedItem =
-    selectedItems.card ?? selectedItems.dashboard ?? selectedItems.collection;
+    navbarSelection.card ??
+    navbarSelection.dashboard ??
+    navbarSelection.collection;
   const dispatch = useDispatch();
   const [deleteBookmark] = useDeleteBookmarkMutation();
   const [reorderBookmarks] = useReorderBookmarksMutation();
