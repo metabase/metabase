@@ -259,6 +259,21 @@ const ICONS = {
     `<path fill="${iconFill}" ${stroke(icon)} d="M32 16l14 5v10c0 9-6 15-14 18-8-3-14-9-14-18V21z"/>` +
     linePath("M26 32l4 4 8-8", icon),
 
+  // A padlock, for signing in.
+  lock: ({ icon, iconFill }) =>
+    `<rect x="19" y="29" width="26" height="19" rx="3" fill="${iconFill}" ${stroke(icon)}/>` +
+    linePath("M24 29v-5a8 8 0 0 1 16 0v5M32 36v5", icon),
+
+  // A key, for a session.
+  key: ({ icon, iconFill }) =>
+    `<circle cx="24" cy="32" r="7" fill="${iconFill}" ${stroke(icon)}/>` +
+    linePath("M31 32h16M42 32v6M47 32v5", icon),
+
+  // A globe, for networks.
+  globe: ({ icon, iconFill }) =>
+    `<circle cx="32" cy="32" r="15" fill="${iconFill}" ${stroke(icon)}/>` +
+    linePath("M17 32h30M32 17c-8 8-8 22 0 30M32 17c8 8 8 22 0 30", icon),
+
   person: ({ icon, iconFill }) =>
     `<path transform="translate(-414.52 -267)" fill="${iconFill}" ${stroke(icon)} d="M455.188 288.333a8.667 8.667 0 1 1-17.334 0 8.667 8.667 0 0 1 17.334 0M432.78 318.333h27.48c3.046 0 5.391-2.618 3.969-5.311-2.092-3.961-6.861-8.689-17.709-8.689s-15.616 4.728-17.708 8.689c-1.422 2.693.923 5.311 3.968 5.311"/>`,
 } satisfies Record<string, (colors: TileColors) => string>;
