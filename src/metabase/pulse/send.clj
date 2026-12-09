@@ -156,18 +156,22 @@
   "Extract task run info from a pulse for use with [[metabase.task-history.core/with-task-run]].
    - Dashboard subscriptions: entity_type :dashboard
    - Legacy pulses (no dashboard): entity_type :card (first card)
-   - Returns nil if neither dashboard_id nor cards are present."
-  [{:keys [dashboard_id cards]}]
+   - Returns nil if neither dashboard_id nor cards are present.
+   The pulse id is the notification_id of the run, as in the run that [[metabase.notification.core/send-notification!]]
+   opens for a test send, so that a reader can find the runs of one subscription."
+  [{:keys [id dashboard_id cards]}]
   (cond
     dashboard_id
-    {:run_type    :subscription
-     :entity_type :dashboard
-     :entity_id   dashboard_id}
+    {:run_type        :subscription
+     :entity_type     :dashboard
+     :entity_id       dashboard_id
+     :notification_id id}
 
     (seq cards)
-    {:run_type    :subscription
-     :entity_type :card
-     :entity_id   (:id (first cards))}
+    {:run_type        :subscription
+     :entity_type     :card
+     :entity_id       (:id (first cards))
+     :notification_id id}
 
     :else nil))
 
