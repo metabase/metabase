@@ -159,5 +159,5 @@ export function SuiteTestSubject({
     action.data?.name ??
     measure.data?.name;
 
-  return name != null ? <Ellipsified>{name}</Ellipsified> : null;
+  return name !== undefined ? <Ellipsified>{name}</Ellipsified> : null;
 }

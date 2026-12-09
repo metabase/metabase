@@ -84,11 +84,11 @@ export function getSuiteRunErrorMessage(error: unknown) {
     isObject(error) && isObject(error.data)
       ? findErrorMessage(error.data)
       : undefined;
-  if (serverMessage != null) {
+  if (serverMessage !== undefined) {
     return t`The suite run failed: ${serverMessage}`;
   }
   const status = getErrorStatus(error);
-  return status != null
+  return status !== undefined
     ? t`The suite run failed with a server error (${status}). Check the suite's runs before you try again.`
     : t`The suite run failed. Check the suite's runs before you try again.`;
 }

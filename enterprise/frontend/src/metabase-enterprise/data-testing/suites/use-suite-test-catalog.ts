@@ -61,7 +61,7 @@ function getTableItemTestUrl(
   item: { id: TableItemId; table_id: TableId } | undefined,
   testId: DataTestId,
 ): string {
-  return item == null
+  return item === undefined
     ? ""
     : Urls.dataTest(
         TABLE_ITEMS[kind].getPublishedItemUrl(item.table_id, item.id),
