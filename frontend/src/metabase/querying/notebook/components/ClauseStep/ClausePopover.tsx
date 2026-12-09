@@ -4,7 +4,7 @@ import { type JSX, useCallback, useLayoutEffect, useState } from "react";
 import { Box, Popover, useStablePopoverPosition } from "metabase/ui";
 import { PreventPopoverExitProvider } from "metabase/ui/components/utils/PreventPopoverExit";
 
-import S from "./ClausePopover.module.css";
+import S from "../NestedPopoverDropdown.module.css";
 
 interface ClausePopoverProps {
   isInitiallyOpen?: boolean;

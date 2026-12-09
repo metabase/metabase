@@ -1,8 +1,10 @@
 import { useEffect } from "react";
 
 import { prefetchExpressionWidget } from "metabase/querying/components/expressions/ExpressionWidget";
-import { Popover } from "metabase/ui";
+import { Box, Popover } from "metabase/ui";
 import type * as Lib from "metabase-lib";
+
+import S from "../../NestedPopoverDropdown.module.css";
 
 import { JoinColumnButton } from "./JoinColumnButton";
 import { JoinColumnDropdown } from "./JoinColumnDropdown";
@@ -47,7 +49,12 @@ export function JoinConditionColumnPicker({
   }, []);
 
   return (
-    <Popover opened={isOpened} position="bottom-start" onChange={onOpenChange}>
+    <Popover
+      opened={isOpened}
+      position="bottom-start"
+      onChange={onOpenChange}
+      classNames={{ dropdown: S.dropdown }}
+    >
       <Popover.Target>
         <JoinColumnButton
           query={query}
@@ -62,17 +69,19 @@ export function JoinConditionColumnPicker({
         />
       </Popover.Target>
       <Popover.Dropdown>
-        <JoinColumnDropdown
-          query={query}
-          stageIndex={stageIndex}
-          joinable={joinable}
-          strategy={strategy}
-          lhsExpression={lhsExpression}
-          rhsExpression={rhsExpression}
-          isLhsPicker={isLhsPicker}
-          onChange={onChange}
-          onClose={() => onOpenChange(false)}
-        />
+        <Box className={S.dropdownContent} data-testid="popover-content">
+          <JoinColumnDropdown
+            query={query}
+            stageIndex={stageIndex}
+            joinable={joinable}
+            strategy={strategy}
+            lhsExpression={lhsExpression}
+            rhsExpression={rhsExpression}
+            isLhsPicker={isLhsPicker}
+            onChange={onChange}
+            onClose={() => onOpenChange(false)}
+          />
+        </Box>
       </Popover.Dropdown>
     </Popover>
   );
