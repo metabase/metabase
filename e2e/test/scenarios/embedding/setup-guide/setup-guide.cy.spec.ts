@@ -1,4 +1,8 @@
-import { SAMPLE_DB_TABLES, WRITABLE_DB_ID } from "e2e/support/cypress_data";
+import {
+  SAMPLE_DB_ID,
+  SAMPLE_DB_TABLES,
+  WRITABLE_DB_ID,
+} from "e2e/support/cypress_data";
 import { ALL_EXTERNAL_USERS_GROUP_ID } from "e2e/support/cypress_sample_instance_data";
 
 const { H } = cy;
@@ -12,6 +16,23 @@ describe("scenarios - setup guide", () => {
       H.restore("setup");
       cy.signInAsAdmin();
       H.activateToken("pro-cloud");
+    });
+
+    afterEach(() => {
+      cy.log("Drop tables uploaded to the shared sample database");
+      cy.request<{ id: number; db_id: number }[]>(
+        "GET",
+        "/api/ee/upload-management/tables",
+      ).then(({ body }) => {
+        body
+          .filter((table) => table.db_id === SAMPLE_DB_ID)
+          .forEach((table) => {
+            cy.request(
+              "DELETE",
+              `/api/ee/upload-management/tables/${table.id}`,
+            );
+          });
+      });
     });
 
     it('"Create a dashboard" card should save the x-ray and show a success toast without leaving the guide', () => {
