@@ -915,7 +915,7 @@
              (testing list-name
                (is (= (get small list-name) (get large list-name)))))))))))
 
-(deftest collection-items-based-on-upload-test
+(deftest ^:mb/driver-tests collection-items-based-on-upload-test
   (testing "GET /api/collection/:id/items"
     (testing "check that based_on_upload is returned for cards correctly"
       (api.card-drivers-test/run-based-on-upload-test!
