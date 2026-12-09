@@ -374,6 +374,32 @@ describe("SegmentTestOverviewPage", () => {
     ).toBeDisabled();
   });
 
+  it("shows the time the segment reads as the current time", async () => {
+    setup({
+      test: createMockSegmentTest({
+        id: TEST_ID,
+        segment_id: SEGMENT_ID,
+        now: "2026-10-13T00:00:00Z",
+      }),
+    });
+
+    const region = await screen.findByRole("region", { name: "Current time" });
+    expect(
+      within(region).getByText("Oct 13, 2026 12:00 AM"),
+    ).toBeInTheDocument();
+  });
+
+  it("shows no current time when the test uses the real one", async () => {
+    setup();
+
+    expect(
+      await screen.findByRole("region", { name: "Inputs" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("region", { name: "Current time" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("shows the rows that stand in for the input tables", async () => {
     setup({
       test: createMockSegmentTest({

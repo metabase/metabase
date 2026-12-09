@@ -388,9 +388,10 @@ describe("CardTestOverviewPage", () => {
       }),
     });
 
+    const region = await screen.findByRole("region", { name: "Current time" });
     expect(
-      await screen.findByRole("region", { name: "Current time" }),
-    ).toHaveTextContent("Oct 13, 2026 12:00 AM (UTC)");
+      within(region).getByText("Oct 13, 2026 12:00 AM"),
+    ).toBeInTheDocument();
   });
 
   it("shows no current time when the test uses the real one", async () => {

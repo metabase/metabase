@@ -3,7 +3,6 @@ import { t } from "ttag";
 
 import { getErrorMessage } from "metabase/api/utils/errors";
 import { parseTimestampWithTimezone } from "metabase/transforms/utils";
-import { parseTimestamp } from "metabase/utils/time-dayjs";
 import type {
   DataTestId,
   DataTestRowValue,
@@ -68,14 +67,8 @@ export function formatDataTestRunTime(
   time: string,
   systemTimezone: string | undefined,
 ) {
-  return parseTimestampWithTimezone(time, systemTimezone).format("lll");
-}
-
-export function formatDataTestNow(now: string) {
-  const date = parseTimestamp(now);
-  const offset = date.format("Z");
-  const zone = offset === "+00:00" ? "UTC" : `UTC${offset}`;
-  return `${date.format("lll")} (${zone})`;
+  const date = parseTimestampWithTimezone(time, systemTimezone);
+  return date.isValid() ? date.format("lll") : time;
 }
 
 export function isFailedDataTestRunStatus(status: DataTestRunStatus) {
