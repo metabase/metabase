@@ -814,7 +814,11 @@
 
 (mr/def ::test-suite.last-run
   "The newest run of a test suite, without its members."
-  [:select-keys ::test-suite-run [:id :status :start_time :end_time]])
+  [:map {:closed true}
+   [:id         ms/PositiveInt]
+   [:status     ::run-status]
+   [:start_time ms/TemporalInstant]
+   [:end_time   [:maybe ms/TemporalInstant]]])
 
 (mr/def ::test-suite-run.result
   "The outcome of a suite run as the run endpoint returns it. `:status` is `:timeout` when the cluster reaper timed the
