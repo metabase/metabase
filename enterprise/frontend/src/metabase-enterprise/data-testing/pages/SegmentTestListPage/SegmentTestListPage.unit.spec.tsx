@@ -344,7 +344,10 @@ describe("SegmentTestListPage", () => {
     await userEvent.click(await screen.findByText("Refunds"));
 
     expect(router?.location.pathname).toBe(
-      Urls.dataStudioPublishedTableSegmentTest(TABLE_ID, SEGMENT_ID, 5),
+      Urls.dataTest(
+        Urls.dataStudioPublishedTableSegment(TABLE_ID, SEGMENT_ID),
+        5,
+      ),
     );
   });
 
@@ -366,7 +369,12 @@ describe("SegmentTestListPage", () => {
       await screen.findByRole("menuitem", { name: /View runs/ }),
     ).toHaveAttribute(
       "href",
-      Urls.dataStudioPublishedTableSegmentTestRuns(TABLE_ID, SEGMENT_ID, 5),
+      Urls.dataTestRuns(
+        Urls.dataTest(
+          Urls.dataStudioPublishedTableSegment(TABLE_ID, SEGMENT_ID),
+          5,
+        ),
+      ),
     );
   });
 
@@ -389,7 +397,7 @@ describe("SegmentTestListPage", () => {
     await userEvent.click(await screen.findByText("Refunds"));
 
     expect(router?.location.pathname).toBe(
-      Urls.dataStudioDataModelSegmentTest(DATA_MODEL_PARAMS, 5),
+      Urls.dataTest(Urls.dataStudioDataModelSegment(DATA_MODEL_PARAMS), 5),
     );
   });
 

@@ -1,21 +1,20 @@
 import { skipToken } from "metabase/api";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
-import type { DataTestId } from "metabase-types/api";
+import type { DataTestId, DataTestType } from "metabase-types/api";
 
 import { useDataTestWithPolling } from "../../hooks/use-data-test-with-polling";
 import { getDataTestTypeDefinition } from "../../test-types";
-import type { RoutedDataTestType } from "../../types";
 import { DataTestRunButton } from "../DataTestRunButton";
 
 import { DataTestRunSection } from "./DataTestRunSection";
 
-type DataTestOverviewProps<K extends RoutedDataTestType> = {
+type DataTestOverviewProps<K extends DataTestType> = {
   testType: K;
   testId: DataTestId;
 };
 
 /** The last run of one test, a button to run it, and what the test checks. */
-export function DataTestOverview<K extends RoutedDataTestType>({
+export function DataTestOverview<K extends DataTestType>({
   testType,
   testId,
 }: DataTestOverviewProps<K>) {

@@ -2,13 +2,14 @@ import { useMemo } from "react";
 
 import { useMetadataToasts } from "metabase/common/hooks";
 import { RunButton } from "metabase/transforms/components/RunButton";
+import type { DataTestType } from "metabase-types/api";
 
 import {
   type DataTestRunTriggeredFrom,
   trackDataTestTriggerManualRun,
 } from "../../analytics";
 import { getDataTestTypeDefinition } from "../../test-types";
-import type { DataTest, RoutedDataTestType } from "../../types";
+import type { DataTest } from "../../types";
 import {
   getRunDataTestCacheKey,
   getRunErrorMessage,
@@ -17,7 +18,7 @@ import {
 } from "../../utils";
 
 type DataTestRunButtonProps = {
-  readonly testType: RoutedDataTestType;
+  readonly testType: DataTestType;
   readonly test: DataTest;
   readonly readOnly: boolean;
   readonly triggeredFrom: DataTestRunTriggeredFrom;

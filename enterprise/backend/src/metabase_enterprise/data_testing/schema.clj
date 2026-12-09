@@ -598,11 +598,13 @@
     [:can_run  :boolean]]])
 
 (mr/def ::measure-test.response
-  "A measure test as the read endpoints return it, with its newest run."
+  "A measure test as the read endpoints return it, with its newest run and `can_run`. `can_run` means for a measure
+  what `::segment-test.response` says it means for a segment."
   [:merge
    ::measure-test
    [:map {:closed true}
-    [:last_run [:maybe ::data-test-run]]]])
+    [:last_run [:maybe ::data-test-run]]
+    [:can_run  :boolean]]])
 
 (mr/def ::test-suite.member.request
   "A test in a suite, as a client names it: by its type and either its id or its entity id."

@@ -3,15 +3,16 @@ import { t } from "ttag";
 import { skipToken } from "metabase/api";
 import { useParams } from "metabase/router";
 import * as Urls from "metabase/urls";
+import type { DataTestType } from "metabase-types/api";
 
 import { getDataTestTypeDefinition } from "../../test-types";
-import type { DataTestSubjectId, RoutedDataTestType } from "../../types";
+import type { DataTestSubjectId } from "../../types";
 
 type DataTestRouteParams = {
   testId: string;
 };
 
-export function useRouteDataTest<K extends RoutedDataTestType>(
+export function useRouteDataTest<K extends DataTestType>(
   testType: K,
   subjectId: DataTestSubjectId | undefined,
 ) {

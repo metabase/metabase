@@ -7,6 +7,8 @@ import type {
   CardTest,
   DataTestId,
   DataTestRun,
+  DataTestType,
+  MeasureTest,
   RunTransformTestResponse,
   SegmentTest,
   TransformTest,
@@ -29,9 +31,8 @@ export type DataTestByType = {
   card: CardTest;
   segment: SegmentTest;
   action: ActionTest;
+  measure: MeasureTest;
 };
-
-export type RoutedDataTestType = keyof DataTestByType;
 
 export type DataTestTab = "overview" | "runs";
 
@@ -86,7 +87,7 @@ export type DataTestTypeDefinition<T extends DataTest> = {
   }) => DataTestReadOnlyResult;
   getSubjectId: (test: T) => DataTestSubjectId;
   useTestUrls: () => DataTestUrls<T>;
-  testType: RoutedDataTestType;
+  testType: DataTestType;
   getListLabel: () => string;
   getRunDescription: () => string;
   SubjectLink: ComponentType<{ test: T }>;
@@ -94,5 +95,5 @@ export type DataTestTypeDefinition<T extends DataTest> = {
 };
 
 export type DataTestTypeDefinitions = {
-  [K in RoutedDataTestType]: DataTestTypeDefinition<DataTestByType[K]>;
+  [K in DataTestType]: DataTestTypeDefinition<DataTestByType[K]>;
 };

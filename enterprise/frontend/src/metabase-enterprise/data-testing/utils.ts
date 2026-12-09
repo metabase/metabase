@@ -11,11 +11,11 @@ import type {
   DataTestTable,
   TransformRun,
   TransformRunStatus,
+  DataTestType,
 } from "metabase-types/api";
 import { isObject } from "metabase-types/guards";
 
 import { STORED_TEXT_ELLIPSIS, STORED_TEXT_MAX_LENGTH } from "./constants";
-import type { RoutedDataTestType } from "./types";
 
 const TRANSFORM_RUN_STATUSES: Record<DataTestRunStatus, TransformRunStatus> = {
   started: "started",
@@ -82,15 +82,15 @@ export function getRunErrorMessage(error: unknown) {
   return isTypedError ? getErrorMessage(error, fallback) : fallback;
 }
 
-export function isMeteredDataTestType(testType: RoutedDataTestType) {
+export function isMeteredDataTestType(testType: DataTestType) {
   return match(testType)
     .with("transform", () => true)
-    .with("card", "segment", "action", () => false)
+    .with("card", "segment", "action", "measure", () => false)
     .exhaustive();
 }
 
 export function getRunDataTestCacheKey(
-  testType: RoutedDataTestType,
+  testType: DataTestType,
   testId: DataTestId,
 ) {
   return `run-${testType}-test-${testId}`;

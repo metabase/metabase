@@ -21,7 +21,7 @@ import {
   TreeTable,
   useTreeTableInstance,
 } from "metabase/ui";
-import type { DataTestRun } from "metabase-types/api";
+import type { DataTestRun, DataTestType } from "metabase-types/api";
 
 import { trackDataTestTriggerManualRun } from "../../analytics";
 import { MB_CLI_NAME } from "../../constants";
@@ -30,17 +30,16 @@ import type {
   DataTest,
   DataTestSubjectId,
   DataTestTypeDefinition,
-  RoutedDataTestType,
 } from "../../types";
 import { getRunErrorMessage, isFailedDataTestRunStatus } from "../../utils";
 
-type DataTestListProps<K extends RoutedDataTestType> = {
+type DataTestListProps<K extends DataTestType> = {
   testType: K;
   subjectId: DataTestSubjectId;
 };
 
 /** The tests of one entity, such as a transform, with search and a menu for each. */
-export function DataTestList<K extends RoutedDataTestType>({
+export function DataTestList<K extends DataTestType>({
   testType,
   subjectId,
 }: DataTestListProps<K>) {

@@ -7,8 +7,8 @@ export type DataTestType =
   | "transform"
   | "card"
   | "segment"
-  | "measure"
-  | "action";
+  | "action"
+  | "measure";
 export type DataTestId = number;
 export type DataTestRunId = number;
 

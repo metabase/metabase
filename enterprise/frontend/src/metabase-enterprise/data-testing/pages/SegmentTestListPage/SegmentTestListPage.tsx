@@ -18,7 +18,7 @@ import { Center } from "metabase/ui";
 import type { Segment } from "metabase-types/api";
 
 import { DataTestList } from "../../components/DataTestList";
-import { useSegmentTestUrls } from "../../hooks/use-segment-test-urls";
+import { useTableItemTestUrls } from "../../hooks/use-table-item-test-urls";
 
 type PublishedTableSegmentTestListPageParams = {
   tableId: string;
@@ -64,7 +64,7 @@ export function DataModelSegmentTestListPage() {
   const params = useParams<DataModelSegmentTestListPageParams>();
   const { isLoading, error, segment, table, tabUrls, onRemove } =
     useDataModelSegmentPage(params);
-  const urls = useSegmentTestUrls();
+  const urls = useTableItemTestUrls("segment");
 
   if (isLoading || error || !segment || !table || !tabUrls || !urls) {
     return (

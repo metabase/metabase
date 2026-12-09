@@ -399,7 +399,8 @@
   [test-type]
   (case test-type
     :card    ["ee/card-test" :card-id]
-    :segment ["ee/segment-test" :segment-id]))
+    :segment ["ee/segment-test" :segment-id]
+    :measure ["ee/measure-test" :measure-id]))
 
 (defn can-run-flags
   "The `can_run` that `user` gets for the test with `test-id`, a `test-type` test of the subject with `subject-id`:

@@ -9,16 +9,14 @@ import {
   dataTestRunApi,
   useGetDataTestRunQuery,
 } from "metabase-enterprise/api";
-import type { DataTestId, DataTestRun } from "metabase-types/api";
-
-import type { RoutedDataTestType } from "../../types";
+import type { DataTestId, DataTestRun, DataTestType } from "metabase-types/api";
 
 type DataTestRunRouteParams = {
   runId: string;
 };
 
 export function useRouteDataTestRun(
-  testType: RoutedDataTestType,
+  testType: DataTestType,
   testId: DataTestId | undefined,
 ) {
   const params = useParams<DataTestRunRouteParams>();
@@ -58,7 +56,7 @@ function isClientError(error: unknown) {
 
 function isRunOfAnotherTest(
   run: DataTestRun | undefined,
-  testType: RoutedDataTestType,
+  testType: DataTestType,
   testId: DataTestId | undefined,
 ) {
   return (

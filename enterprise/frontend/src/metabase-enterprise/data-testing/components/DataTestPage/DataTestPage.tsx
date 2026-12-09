@@ -3,14 +3,14 @@ import type { ReactNode } from "react";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import { Center } from "metabase/ui";
-import type { DataTestRunDetail } from "metabase-types/api";
+import type { DataTestRunDetail, DataTestType } from "metabase-types/api";
 
-import type { DataTestByType, RoutedDataTestType } from "../../types";
+import type { DataTestByType } from "../../types";
 import { DataTestOverview } from "../DataTestOverview";
 import { DataTestRun } from "../DataTestRun";
 import { DataTestRuns } from "../DataTestRuns";
 
-type DataTestPageProps<K extends RoutedDataTestType, S> = {
+type DataTestPageProps<K extends DataTestType, S> = {
   readonly testType: K;
   readonly view: "overview" | "runs" | "run";
   readonly subject: S | undefined;
@@ -21,7 +21,7 @@ type DataTestPageProps<K extends RoutedDataTestType, S> = {
   readonly renderHeader: (subject: S, test: DataTestByType[K]) => ReactNode;
 };
 
-export function DataTestPage<K extends RoutedDataTestType, S>({
+export function DataTestPage<K extends DataTestType, S>({
   testType,
   view,
   subject,
