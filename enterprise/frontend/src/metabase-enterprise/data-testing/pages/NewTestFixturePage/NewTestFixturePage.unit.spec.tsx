@@ -160,6 +160,28 @@ describe("NewTestFixturePage", () => {
     expect(await screen.findByText("Fixture page")).toBeInTheDocument();
   });
 
+  it("lists every suggested type until a different one is typed", async () => {
+    setup();
+
+    await editColumn("id", {});
+    await userEvent.click(screen.getByLabelText("Type"));
+    expect(
+      await screen.findByRole("option", { name: "timestamp" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "text" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("option", { name: "timestamp" }));
+    expect(screen.getByLabelText("Type")).toHaveValue("timestamp");
+
+    await userEvent.clear(screen.getByLabelText("Type"));
+    await userEvent.type(screen.getByLabelText("Type"), "big");
+    expect(
+      await screen.findByRole("option", { name: "bigint" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("option", { name: "text" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("does not let two columns share a name", async () => {
     setup();
 

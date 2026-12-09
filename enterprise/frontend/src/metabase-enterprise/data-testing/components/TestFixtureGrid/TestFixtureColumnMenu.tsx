@@ -7,6 +7,7 @@ import {
   Button,
   Group,
   Icon,
+  type OptionsFilter,
   Popover,
   Stack,
   TextInput,
@@ -73,7 +74,7 @@ export function TestFixtureColumnMenu({
           <TestFixtureColumnLabel column={column} />
         </UnstyledButton>
       </Popover.Target>
-      <Popover.Dropdown p="md" w={280}>
+      <Popover.Dropdown className={S.columnMenu} p="md" w={280}>
         <form onSubmit={handleSubmit}>
           <Stack gap="md">
             <TextInput
@@ -88,8 +89,9 @@ export function TestFixtureColumnMenu({
               description={t`Pick a type or write one your database understands.`}
               value={castType}
               data={CAST_TYPE_SUGGESTIONS}
-              error={castTypeError}
+              filter={filterCastTypes}
               comboboxProps={{ withinPortal: false }}
+              error={castTypeError}
               classNames={{ input: S.castTypeInput }}
               onChange={setCastType}
             />
@@ -122,3 +124,13 @@ function getColumnNameError(name: string, otherNames: string[]) {
   }
   return undefined;
 }
+
+const filterCastTypes: OptionsFilter = ({ options, search }) => {
+  const query = search.trim().toLowerCase();
+  if (CAST_TYPE_SUGGESTIONS.includes(query)) {
+    return options;
+  }
+  return options.filter(
+    (option) => "value" in option && option.value.includes(query),
+  );
+};
