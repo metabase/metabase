@@ -99,34 +99,33 @@
           read-limit search.db/postgres-idle-transaction-timeout-ms]
       (try
         (with-open [pool (mdb/single-connection-pool-data-source :postgres (mdb/data-source))]
-          (let [pid (with-open [conn (.getConnection pool)]
-                      (set-postgres-session-idle-timeout! conn 120000)
-                      (postgres-backend-pid conn))]
-            (testing "An unleased transaction leaves the session limit alone"
+          (let [[pid default-limit]
+                (with-open [conn (.getConnection pool)]
+                  (let [pid           (postgres-backend-pid conn)
+                        default-limit (read-limit conn)]
+                    (set-postgres-session-idle-timeout! conn 120000)
+                    (testing "An unleased transaction leaves the session limit alone"
+                      (is (= 120000 (lease/do-in-fenced-transaction! conn read-limit))))
+                    (binding [lease/*lease-context* context]
+                      (testing "The fence caps the timeout and commit restores the session value"
+                        (is (= 60000 (lease/do-in-fenced-transaction! conn read-limit)))
+                        (is (= 120000 (read-limit conn))))
+                      (testing "Rollback also restores the session value"
+                        (is (thrown-with-msg? Exception #"roll back fenced mutation"
+                                              (lease/do-in-fenced-transaction!
+                                               conn
+                                               (fn [conn]
+                                                 (is (= 60000 (read-limit conn)))
+                                                 (throw (ex-info "roll back fenced mutation" {}))))))
+                        (is (= 120000 (read-limit conn))))
+                      (testing "The fence preserves a shorter configured timeout"
+                        (set-postgres-session-idle-timeout! conn 5000)
+                        (is (= 5000 (lease/do-in-fenced-transaction! conn read-limit)))))
+                    [pid default-limit]))]
+            (testing "The pool resets the session before the next checkout"
               (with-open [conn (.getConnection pool)]
-                (is (= 120000 (lease/do-in-fenced-transaction! conn read-limit)))))
-            (binding [lease/*lease-context* context]
-              (testing "The fence caps the timeout and commit restores the session value"
-                (with-open [conn (.getConnection pool)]
-                  (is (= 60000 (lease/do-in-fenced-transaction! conn read-limit))))
-                (with-open [conn (.getConnection pool)]
-                  (is (= pid (postgres-backend-pid conn)))
-                  (is (= 120000 (read-limit conn)))))
-              (testing "Rollback also restores the session value"
-                (with-open [conn (.getConnection pool)]
-                  (is (thrown-with-msg? Exception #"roll back fenced mutation"
-                                        (lease/do-in-fenced-transaction!
-                                         conn
-                                         (fn [conn]
-                                           (is (= 60000 (read-limit conn)))
-                                           (throw (ex-info "roll back fenced mutation" {})))))))
-                (with-open [conn (.getConnection pool)]
-                  (is (= pid (postgres-backend-pid conn)))
-                  (is (= 120000 (read-limit conn)))))
-              (testing "The fence preserves a shorter configured timeout"
-                (with-open [conn (.getConnection pool)]
-                  (set-postgres-session-idle-timeout! conn 5000)
-                  (is (= 5000 (lease/do-in-fenced-transaction! conn read-limit))))))))
+                (is (= pid (postgres-backend-pid conn)))
+                (is (= default-limit (read-limit conn)))))))
         (finally
           (delete-coordinate! coordinate))))))
 
