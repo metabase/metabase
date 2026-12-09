@@ -178,7 +178,9 @@
                        :model/PermissionsGroupMembership _              {:group_id group-id :user_id (mt/user->id :rasta)}
                        :model/Collection                 {coll-id :id}  {}]
           (perms/grant-collection-readwrite-permissions! (perms/all-users-group) coll-id)
-          (mt/with-model-cleanup [:model/Database :model/Card :model/Dashboard :model/Pulse]
+          ;; The cleanup deletes in this order. A Database deleted first would cascade through its Tables, Fields,
+          ;; Cards, Dashboards and Pulses in one statement, more tables than MySQL 9 lets one cascade reach.
+          (mt/with-model-cleanup [:model/Pulse :model/Dashboard :model/Card :model/Database]
             (let [counts (fn [n]
                            (let [card-ids     (cards-on-own-tables! n group-id coll-id)
                                  dashboard-id (first (t2/insert-returning-pks! :model/Dashboard

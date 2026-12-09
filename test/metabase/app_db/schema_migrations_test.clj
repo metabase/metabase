@@ -4864,7 +4864,7 @@
           (is (= {orders 1 people 1} (t2/select-pk->fn :worktree_id :table_remapping))))
         (let [worktree-id (t2/insert-returning-pk! :remote_sync_worktree {:branch "remapping-branch"})
               copy-id     (t2/insert-returning-pk! :table_remapping (assoc (row "orders" "public__orders")
-                                                                         :worktree_id worktree-id))]
+                                                                           :worktree_id worktree-id))]
           (testing "another worktree remaps the same source table to the same target"
             (is (pos-int? copy-id)))
           (testing "one worktree remaps a source table once, and maps one target once"
