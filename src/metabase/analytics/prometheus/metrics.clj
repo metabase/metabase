@@ -241,7 +241,7 @@
                        {:description "Number of errors when responding to search requests."})
    (prometheus/histogram :metabase-search/response-results
                          {:description (str "Distribution of the total number of results matched by an API search "
-                                            "request, before pagination.")
+                                            "request, before pagination and capped at 1000.")
                           ;; `:total` is capped at *db-max-results* (1000).
                           :buckets [0 1 2 5 10 25 50 100 250 500 1000]})
    (prometheus/gauge :metabase-search/engine-default
