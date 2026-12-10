@@ -87,7 +87,7 @@
               (doseq [ids [[] [question-id] [metric-id] [question-id metric-id]]]
                 (is (= (queries queries.db/recent-view-cards ids)
                        (queries recent-views/load-cards ids)))))
-            (testing "the curation of Models adds the same statements for one Model or several"
+            (testing "a question and a metric add no statements to the curation of a Model"
               (is (= (queries recent-views/load-cards [model-id])
                      (queries recent-views/load-cards [model-id question-id metric-id]))))))))))
 
