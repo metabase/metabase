@@ -42,7 +42,7 @@
 
 (set! *warn-on-reflection* true)
 
-(deftest default-schema-test
+(deftest ^:parallel default-schema-test
   (mt/test-driver :redshift
     (testing "default"
       (is (= "public"
@@ -197,7 +197,7 @@
                                                   :filter   [:= [:field (mt/id :extsales :buyerid) nil] 11498]}))
                              [:data :cols]))))))))
 
-(deftest parameters-test
+(deftest ^:parallel parameters-test
   (mt/test-driver :redshift
     (testing "Native query parameters should work with filters. (#12984)"
       (is (= [[693 "2015-12-29T00:00:00Z" 10 90]]
@@ -392,7 +392,7 @@
     [{:field-name "timestamp", :base-type {:native "numeric"}, :effective-type :type/Decimal}]
     [[1642704550656]]]])
 
-(deftest unix-timestamp-test
+(deftest ^:parallel unix-timestamp-test
   (mt/test-driver :redshift
     (testing "NUMERIC columns should work with UNIX timestamp conversion (#7487)"
       (mt/dataset unix-timestamps
@@ -416,7 +416,7 @@
                                         (qp.store/with-metadata-provider mp
                                           (qp/process-query query))))))))))))
 
-(deftest interval-test
+(deftest ^:parallel interval-test
   (mt/test-drivers #{:postgres :redshift}
     (testing "Redshift Interval values should behave the same as postgres (#19501)"
       (is (= ["0 years 0 mons 5 days 0 hours 0 mins 0.0 secs"]
@@ -554,7 +554,7 @@
                   mt/rows
                   count))))))
 
-(deftest database-type->base-type-external-table-types-test
+(deftest ^:parallel database-type->base-type-external-table-types-test
   (doseq [[database-type exp-base-type] [["tinyint" :type/Integer]
                                          ["smallint" :type/Integer]
                                          ["mediumint" :type/Integer]
@@ -886,7 +886,7 @@
       (is (str/includes? sql "as selectable"))
       (is (not-any? #(re-find #"has_(table|any_column)_privilege" %) predicate-lines)))))
 
-(deftest describe-database-tables-drops-unselectable-test
+(deftest ^:parallel describe-database-tables-drops-unselectable-test
   (testing "the query no longer filters on privilege, so the caller must, and only a boolean true passes"
     ;; The other half of the guard above: moving the privilege calls into the select list means an unreadable
     ;; relation now reaches Clojure, and this is the one place that drops it.
@@ -1531,7 +1531,7 @@
                               (run-with-fake-jdbc answer init!))]
         (is (nil? error))))))
 
-(deftest workspace-public-create-error-test
+(deftest ^:parallel workspace-public-create-error-test
   (testing "no finding, no error"
     (is (nil? (#'redshift/public-create-error [] [] []))))
   (testing "every finding is named, with the statement that fixes it"

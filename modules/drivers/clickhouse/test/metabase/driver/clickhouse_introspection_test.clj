@@ -445,7 +445,7 @@
    :json-unfolding             false
    :database-required          true})
 
-(deftest clickhouse-filtered-aggregate-functions-test-table-metadata
+(deftest ^:parallel clickhouse-filtered-aggregate-functions-test-table-metadata
   (mt/test-driver :clickhouse
     (mt/dataset introspection_db
       (is (=? {:name   "aggregate_functions_filter_test"
@@ -473,7 +473,7 @@
               (-> (driver/describe-table :clickhouse (lib.metadata/database (mt/metadata-provider)) {:name "aggregate_functions_filter_test"})
                   (update :fields (partial sort-by :database-position))))))))
 
-(deftest clickhouse-filtered-aggregate-functions-test-result-set
+(deftest ^:parallel clickhouse-filtered-aggregate-functions-test-result-set
   (mt/test-driver :clickhouse
     (mt/dataset introspection_db
       (is (= [[1 42 144 255255]]
@@ -679,7 +679,7 @@
     (is (= (describe-table-fields-by-table db)
            (describe-fields-by-table db)))))
 
-(deftest describe-fields-matches-describe-table-test
+(deftest ^:parallel describe-fields-matches-describe-table-test
   (mt/test-driver :clickhouse
     (testing "the bulk read of all fields gives each Table the fields that reading it alone gives"
       (testing "introspection_db"

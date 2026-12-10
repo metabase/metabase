@@ -5,7 +5,7 @@
    [metabase.driver.mongo.util :as mongo.util]
    [metabase.test :as mt]))
 
-(deftest do-find-returns-lazy-seq-test
+(deftest ^:parallel do-find-returns-lazy-seq-test
   (mt/test-driver :mongo
     (testing "do-find returns a lazy seq #42133"
       (mongo.connection/with-mongo-database [db (mt/id)]
