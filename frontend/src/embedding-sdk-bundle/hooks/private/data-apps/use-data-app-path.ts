@@ -8,8 +8,12 @@ type Options = {
 /**
  * Returns the path `DataApp` shows. That is `path` when set, otherwise the first `initialPath`.
  * When `path` is removed, the app stays on the last `path`. Warns when both are set.
+ * Returns `undefined` when neither has been set.
  */
-export const useDataAppPath = ({ initialPath, path }: Options): string => {
+export const useDataAppPath = ({
+  initialPath,
+  path,
+}: Options): string | undefined => {
   const hasConflictingPaths = initialPath !== undefined && path !== undefined;
 
   useEffect(() => {
@@ -27,5 +31,5 @@ export const useDataAppPath = ({ initialPath, path }: Options): string => {
     setLastShownPath(shownPath);
   }
 
-  return shownPath ?? "";
+  return shownPath;
 };

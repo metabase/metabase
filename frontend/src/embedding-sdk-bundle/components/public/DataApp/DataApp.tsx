@@ -15,29 +15,40 @@ import { getErrorMessage } from "metabase/api/utils/errors";
 
 import { DataAppFrame } from "./DataAppFrame";
 
-/** @category DataApp */
-export interface DataAppProps {
-  /**
-   * The page the app opens first. It is the app slug with an optional route and query, such as `my-store/orders?active=true`.
-   *
-   * `DataApp` ignores later changes, including a new app slug. To show another app, change the component's `key`.
-   *
-   * To navigate the app from the host, use {@link DataAppProps.path | path} instead.
-   **/
-  initialPath?: string;
+/**
+ * @interface
+ * @category DataApp
+ */
+export type DataAppProps = (
+  | {
+      /**
+       * The page the app opens first. It is the app slug with an optional route and query, such as `my-store/orders?active=true`.
+       *
+       * `DataApp` ignores later changes, including a new app slug. To show another app, change the component's `key`.
+       *
+       * Pass exactly one of `initialPath` and `path`.
+       * To navigate the app from the host, use {@link DataAppProps.path | path} instead.
+       **/
+      initialPath: string;
+      path?: never;
+    }
+  | {
+      initialPath?: never;
 
-  /**
-   * The page the host shows in the app. It is the app slug with an optional route and query, such as `my-store/orders?active=true`.
-   *
-   * Changing only the route or query navigates within the app.
-   * Changing the app slug remounts the iframe.
-   * The user can still navigate inside the app, for example with a `DataAppLink`.
-   *
-   * Pair it with {@link DataAppProps.onPathChange | onPathChange} so `path` follows that navigation.
-   * Otherwise, setting `path` back to an earlier page does nothing, because the prop does not change.
-   **/
-  path?: string;
-
+      /**
+       * The page the host shows in the app. It is the app slug with an optional route and query, such as `my-store/orders?active=true`.
+       *
+       * Changing only the route or query navigates within the app.
+       * Changing the app slug remounts the iframe.
+       * The user can still navigate inside the app, for example with a `DataAppLink`.
+       *
+       * Pass exactly one of `initialPath` and `path`.
+       * Pair it with {@link DataAppProps.onPathChange | onPathChange} so `path` follows that navigation.
+       * Otherwise, setting `path` back to an earlier page does nothing, because the prop does not change.
+       **/
+      path: string;
+    }
+) & {
   /**
    * Called with the new path whenever the app's page changes, for example
    * when the user clicks a `DataAppLink`.
@@ -67,7 +78,7 @@ export interface DataAppProps {
 
   width?: CSSProperties["width"];
   height?: CSSProperties["height"];
-}
+};
 
 /** Embed an existing data app by iframe. */
 export const DataApp = (props: DataAppProps) => (
@@ -96,6 +107,10 @@ function DataAppInner({
   const route = useMemo(() => {
     if (!instanceUrl) {
       return null;
+    }
+
+    if (path === undefined) {
+      return { error: "Pass either initialPath or path to DataApp." };
     }
 
     try {

@@ -357,6 +357,7 @@ describe("DataApp", () => {
 
     message(iframe, "metabase.embed.iframeReady");
 
+    // @ts-expect-error -- a JS host can pass both, and removing path must still keep its page
     rerender(<DataApp initialPath="boba-hq" path="boba-hq/orders/42" />);
     expect(postMessage).toHaveBeenLastCalledWith(
       navigateMessage("boba-hq/orders/42"),
@@ -374,6 +375,7 @@ describe("DataApp", () => {
 
   it("uses path and warns when initialPath is also set", () => {
     const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+    // @ts-expect-error -- a JS host can still pass both, so check the warning
     const { iframe } = setup({ initialPath: "milk-tea-hq", path: "boba-hq" });
 
     expect(new URL(iframe.src).pathname).toBe(
@@ -693,6 +695,24 @@ describe("DataApp", () => {
 
     expect(screen.getByTestId("custom-error")).toHaveTextContent(
       "A valid data app path must be provided.",
+    );
+
+    expect(screen.queryByTestId("data-app-frame")).not.toBeInTheDocument();
+    expect(requestSession).not.toHaveBeenCalled();
+  });
+
+  it("asks for a path without loading the iframe when neither path prop is set", () => {
+    store.dispatch(
+      setErrorComponent(({ message }) => (
+        <span data-testid="custom-error">{message}</span>
+      )),
+    );
+
+    // @ts-expect-error -- a JS host can still omit both props
+    render(<DataApp />);
+
+    expect(screen.getByTestId("custom-error")).toHaveTextContent(
+      "Pass either initialPath or path to DataApp.",
     );
 
     expect(screen.queryByTestId("data-app-frame")).not.toBeInTheDocument();
