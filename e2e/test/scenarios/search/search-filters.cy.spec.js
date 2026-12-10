@@ -217,9 +217,7 @@ describe("scenarios > search", () => {
       });
 
       it("should scroll only the user list when the popover has less room than 50vh", () => {
-        cy.viewport(1280, SHORT_WINDOW_HEIGHT);
-        // Results that render after the scroll below move the button off center. Unlike `@search`, this skips the
-        // command palette's own search.
+        // Unlike `@search`, this skips the command palette's own search
         cy.intercept({
           method: "GET",
           pathname: "/api/search",
@@ -230,18 +228,17 @@ describe("scenarios > search", () => {
         H.commandPaletteSearch("reviews");
         cy.wait("@searchApp");
 
-        // Centered (22px is half its height), the button leaves less than 50vh on either side, so the popover
-        // caps the dropdown below 50vh
-        cy.findByTestId("created_by-search-filter")
-          .scrollIntoView({
-            offset: { top: -(SHORT_WINDOW_HEIGHT / 2 - 22), left: 0 },
-          })
-          .should(($button) => {
-            const { top, height } = $button[0].getBoundingClientRect();
-            expect(top + height / 2).to.be.closeTo(SHORT_WINDOW_HEIGHT / 2, 5);
-          })
-          // The default click scrolls the button to the top of the window
-          .click({ scrollBehavior: false });
+        // A window twice as tall as the button's center leaves less than 50vh on either side of it, so the popover
+        // caps the dropdown below 50vh whichever side it opens on. The page is too short to scroll the button to
+        // the center of a fixed window.
+        cy.findByTestId("created_by-search-filter").then(($button) => {
+          const { top, bottom } = $button[0].getBoundingClientRect();
+          cy.viewport(1280, Math.round(top + bottom));
+        });
+        // The default click scrolls the button to the top of the window
+        cy.findByTestId("created_by-search-filter").click({
+          scrollBehavior: false,
+        });
         H.popover()
           .should(($dropdown) => {
             const dropdown = $dropdown[0];
