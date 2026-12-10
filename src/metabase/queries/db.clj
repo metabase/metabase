@@ -253,11 +253,12 @@
 
 (mu/defn card-newest-runs
   "The `limit` newest QueryExecutions of the Card with `card-id`, newest first: when each started, its context, the
-  `:database_id` that it ran on, and its `:error`, which is nil for a run that succeeded. With database routing, the
-  `:database_id` of a run is the destination database, not the database of the Card."
+  `:database_id` that it ran on, whether database routing chose that database (`:is_db_routed`), and its `:error`,
+  which is nil for a run that succeeded. The `:database_id` is not the database of the Card when the run was routed to
+  a destination database, or when the Card moved to another database after the run."
   [card-id :- ::lib.schema.id/card
    limit   :- ms/PositiveInt]
-  (t2/select [:model/QueryExecution :started_at :context :database_id :error]
+  (t2/select [:model/QueryExecution :started_at :context :database_id :is_db_routed :error]
              :card_id card-id
              {:order-by [[:started_at :desc]]
               :limit    limit}))

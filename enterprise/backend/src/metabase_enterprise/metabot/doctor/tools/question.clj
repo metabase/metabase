@@ -61,20 +61,35 @@
     (str "Newest successful sync of the database ended: "
          (doctor.common/format-time (:last_sync_ended_at summary)))))
 
-(defn- other-database?
-  "Whether the run ran on a database other than `database-id`, the database of the question. With database routing, a
-  run stores the destination database that it ran on."
-  [database-id run]
-  (some-> (:database_id run) (not= database-id)))
+(defn- other-database-kind
+  "How the run came to run on a database other than `question-database-id`, the database of the question: `:routed` when
+  database routing sent it to a destination database, else `:other`, for example when the question moved to another
+  database after the run. Nil when it ran on the database of the question."
+  [question-database-id {:keys [database_id is_db_routed]}]
+  (when (and database_id (not= database_id question-database-id))
+    (if is_db_routed :routed :other)))
 
-(defn- run-line [database-id {:keys [started_at context error] :as run}]
+(defn- run-line [question-database-id {:keys [started_at context database_id error] :as run}]
   (str "- " (doctor.common/format-time started_at)
        (when context (str ", context " (name context)))
-       (when (other-database? database-id run)
-         (str ", on database id " (:database_id run)))
+       (case (other-database-kind question-database-id run)
+         :routed (str ", routed to database id " database_id)
+         :other  (str ", on database id " database_id)
+         nil     nil)
        (if error
          (str ": failed: " (doctor.common/error-text error))
          ": succeeded")))
+
+(defn- other-database-notes
+  "What the databases of `runs` mean, for the runs that did not run on `question-database-id`."
+  [question-database-id runs]
+  (let [kinds (into #{} (keep (partial other-database-kind question-database-id)) runs)]
+    (cond-> []
+      (:routed kinds) (conj "A run \"routed to database id\" ran on a destination database of database routing.")
+      (:other kinds)  (conj (str "A run \"on database id\" ran on a database that is not the question's database now, "
+                                 "for example because the question was moved to another database after that run."))
+      (seq kinds)     (conj (str "The sync above is the sync of the question's database. Call database_status with the "
+                                 "id of the other database for its connection and sync.")))))
 
 (defn- question-status
   "The question with `id`, the state of its table in Metabase and its newest runs, as text for the model."
@@ -95,10 +110,7 @@
             (if-let [started-at (queries/card-newest-success-started-at id)]
               (doctor.common/format-time started-at)
               "none stored"))]
-      (when (some (partial other-database? database_id) runs)
-        [(str "A run \"on database id\" ran on a destination database of database routing. The sync above is the "
-              "sync of the question's database. Call database_status with the id of the destination database for its "
-              "connection and sync.")])
+      (other-database-notes database_id runs)
       [(str "The runs are those of this saved question, from its page, dashboards and subscriptions, for as long as "
             "the instance keeps query history. An edited, unsaved version of the question writes no run here.")
        (str "A table stays active in Metabase until a sync does not find it. A table that was renamed or dropped "

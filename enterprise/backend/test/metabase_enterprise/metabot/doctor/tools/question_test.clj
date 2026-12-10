@@ -57,22 +57,39 @@
         (testing "when the newest successful run started"
           (is (some #(re-find #"^Newest successful run started: \d{4}-" %) lines)))))))
 
-(deftest question-status-routed-run-test
-  (testing "a run on a destination database of database routing names that database"
-    (mt/with-temp [:model/Database       {dest-id :id} {:engine :h2 :details {:db "mem:doctor-destination"}}
-                   :model/Card           {card-id :id} {:name "Routed" :dataset_query (venues-query)}
-                   :model/QueryExecution _ (assoc (run card-id (t/offset-date-time) "relation does not exist")
-                                                  :database_id dest-id)
-                   :model/QueryExecution _ (assoc (run card-id (t/minus (t/offset-date-time) (t/hours 1)) nil)
-                                                  :database_id (mt/id))]
-      (let [out (run-tool card-id)]
-        (is (str/includes? out (str ", on database id " dest-id ": failed: relation does not exist")))
-        (is (re-find #"(?m)^- [^\n]*, context question: succeeded$" out))
-        (is (str/includes? out "ran on a destination database of database routing")))))
-  (testing "with no routed run, there is no note about routing"
-    (mt/with-temp [:model/Card           {card-id :id} {:name "Plain" :dataset_query (venues-query)}
-                   :model/QueryExecution _ (assoc (run card-id (t/offset-date-time) nil) :database_id (mt/id))]
-      (is (not (str/includes? (run-tool card-id) "database routing"))))))
+(deftest question-status-run-on-another-database-test
+  (mt/with-temp [:model/Database {other-id :id} {:engine :h2 :details {:db "mem:doctor-other"}}]
+    (let [status-of   (fn [other-run]
+                        (mt/with-temp [:model/Card           {card-id :id} {:name "Question" :dataset_query (venues-query)}
+                                       :model/QueryExecution _ (merge (run card-id (t/offset-date-time) "no relation")
+                                                                      other-run)
+                                       :model/QueryExecution _ (assoc (run card-id
+                                                                           (t/minus (t/offset-date-time) (t/hours 1))
+                                                                           nil)
+                                                                      :database_id (mt/id))]
+                          (run-tool card-id)))
+          routed-note "ran on a destination database of database routing"
+          other-note  "for example because the question was moved to another database"
+          sync-note   "Call database_status with the id of the other database"]
+      (testing "a run that database routing sent to a destination database says so"
+        (let [out (status-of {:database_id other-id :is_db_routed true})]
+          (is (str/includes? out (str ", routed to database id " other-id ": failed: no relation")))
+          (is (str/includes? out routed-note))
+          (is (str/includes? out sync-note))
+          (is (not (str/includes? out other-note)))
+          (testing "and a run on the question's database names no database"
+            (is (re-find #"(?m)^- [^\n]*, context question: succeeded$" out)))))
+      (testing "a run on another database that was not routed names the database, with no word of routing"
+        (doseq [routed? [false nil]]
+          (let [out (status-of {:database_id other-id :is_db_routed routed?})]
+            (is (str/includes? out (str ", on database id " other-id ": failed: no relation")))
+            (is (str/includes? out other-note))
+            (is (str/includes? out sync-note))
+            (is (not (str/includes? out "rout"))))))
+      (testing "with every run on the question's database, there is no note"
+        (let [out (status-of {:database_id (mt/id)})]
+          (doseq [note [routed-note other-note sync-note]]
+            (is (not (str/includes? out note)))))))))
 
 (deftest question-status-no-runs-test
   (mt/with-temp [:model/Card {card-id :id} {:name "Never run" :dataset_query (venues-query)}]
