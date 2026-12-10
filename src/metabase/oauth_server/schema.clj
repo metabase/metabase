@@ -94,6 +94,8 @@
    :application_type               [:or :keyword :string]
    :registration_access_token_hash :string
    :last_used_at                   ms/TemporalInstant
+   :revoked_at                     ms/TemporalInstant
+   :revoked_by_user_id             ::lib.schema.id/user
    :created_at                     ms/TemporalInstant
    :updated_at                     ms/TemporalInstant})
 
@@ -104,8 +106,8 @@
    {:required [:id]
     :optional [:client_id :client_secret_hash :redirect_uris :grant_types :response_types :scopes
                :token_endpoint_auth_method :client_name :client_uri :logo_uri :contacts :registration_type
-               :client_type :application_type :registration_access_token_hash :last_used_at :created_at
-               :updated_at]}))
+               :client_type :application_type :registration_access_token_hash :last_used_at :revoked_at
+               :revoked_by_user_id :created_at :updated_at]}))
 
 (mr/def ::oauth-client.update
   "What an update of an OAuthClient takes: its `:id` and every other column of `:oauth_client`, all optional."
@@ -120,6 +122,17 @@
     :optional [:client_secret_hash :redirect_uris :grant_types :response_types :scopes :token_endpoint_auth_method
                :client_name :client_uri :logo_uri :contacts :client_type :application_type
                :registration_access_token_hash]}))
+(mr/def ::client-revocation
+  [:map {:closed true}
+   [:revoked        ms/IntGreaterThanOrEqualToZero]
+   [:tokens-revoked ms/IntGreaterThanOrEqualToZero]
+   [:user-ids       [:sequential ::lib.schema.id/user]]
+   [:clients        [:sequential [:map {:closed true}
+                                  [:id             ms/PositiveInt]
+                                  [:client-id      :string]
+                                  [:client-name    [:maybe :string]]
+                                  [:tokens-revoked ms/IntGreaterThanOrEqualToZero]
+                                  [:user-ids       [:sequential ::lib.schema.id/user]]]]]])
 
 (mr/def ::oauth-client-event
   "A OAuthClientEvent as selected from the app DB: every column of `:oauth_client_event`."

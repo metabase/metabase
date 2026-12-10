@@ -1001,10 +1001,10 @@
 (deftest token-ip-refusals-throttled-test
   (mt/with-temporary-setting-values [site-url "http://localhost:3000"]
     (dotimes [_ 50]
-      (is (= "invalid_request" (:error (token-request! {:grant_type "authorization_code"
-                                                        :client_id  (str (random-uuid))
-                                                        :code       "bogus-code"}
-                                                       :expected-status 400)))))
+      (is (= "invalid_client" (:error (token-request! {:grant_type "authorization_code"
+                                                       :client_id  (str (random-uuid))
+                                                       :code       "bogus-code"}
+                                                      :expected-status 401)))))
     (is (= "too_many_requests"
            (:error (token-request! {:grant_type "authorization_code"
                                     :client_id  (str (random-uuid))
@@ -1014,11 +1014,11 @@
 (deftest token-rotating-unknown-client-ids-get-only-the-ip-limit-test
   (mt/with-temporary-setting-values [site-url "http://localhost:3000"]
     (dotimes [i 100]
-      (is (= (if (< i 50) "invalid_request" "too_many_requests")
+      (is (= (if (< i 50) "invalid_client" "too_many_requests")
              (:error (token-request! {:grant_type "authorization_code"
                                       :client_id  (str (random-uuid))
                                       :code       "bogus-code"}
-                                     :expected-status (if (< i 50) 400 429))))))
+                                     :expected-status (if (< i 50) 401 429))))))
     (is (empty? @(:attempts @#'api.oauth/token-client-throttler)))))
 
 (deftest token-ip-throttles-do-not-extend-client-lockout-test
@@ -1070,20 +1070,22 @@
       (let [{client-id :client_id, client-secret :client_secret} (create-test-client!)
             ip-address "198.51.100.1"
             long-name  (apply str (repeat 256 "a"))]
-        (doseq [[description params authorization]
-                [["no client ID"               {}                            nil]
-                 ["an empty client ID"         {:client_id ""}               nil]
-                 ["an unknown client ID"       {:client_id "no-such-client"} nil]
+        (doseq [[description params authorization error status]
+                [["no client ID"               {}                            nil "invalid_request" 400]
+                 ["an empty client ID"         {:client_id ""}               nil "invalid_client" 401]
+                 ["an unknown client ID"       {:client_id "no-such-client"} nil "invalid_client" 401]
                  ;; A Basic username, even an empty one, names the client ahead of the body's `client_id`
-                 ["an empty Basic username"    {:client_id client-id}        (oauth-server.tu/basic-auth "" "secret")]
-                 ["an overlong Basic username" {:client_id client-id}        (oauth-server.tu/basic-auth long-name "secret")]]]
+                 ["an empty Basic username"    {:client_id client-id}        (oauth-server.tu/basic-auth "" "secret")
+                  "invalid_client" 401]
+                 ["an overlong Basic username" {:client_id client-id}        (oauth-server.tu/basic-auth long-name "secret")
+                  "invalid_client" 401]]]
           (testing description
             (oauth-server.tu/reset-token-throttlers!)
             (dotimes [_ 11]
-              (is (= "invalid_request"
+              (is (= error
                      (:error (token-request! (merge {:grant_type "authorization_code" :code "bogus-code"} params)
                                              :authorization authorization :ip-address ip-address
-                                             :expected-status 400)))))
+                                             :expected-status status)))))
             (is (empty? @(:attempts @#'api.oauth/token-client-throttler)))
             (is (= 11 (count @(:attempts @#'api.oauth/token-ip-throttler))))
             (is (string? (:access_token
@@ -1121,11 +1123,11 @@
       (let [spellings ["MIXED-CASE-CLIENT" "míxed-case-client" "mixed-case-client "
                        (str "mixed-case-client" (apply str (repeat 250 " ")))]]
         (dotimes [i 10]
-          (is (= "invalid_request"
+          (is (= "invalid_client"
                  (:error (token-request! {:grant_type "refresh_token" :refresh_token "bogus-token"}
                                          :authorization (oauth-server.tu/basic-auth (nth spellings (mod i (count spellings)))
                                                                                     "wrong-secret")
-                                         :ip-address (str "198.51.100." (+ 20 i)) :expected-status 400)))))
+                                         :ip-address (str "198.51.100." (+ 20 i)) :expected-status 401)))))
         (is (= (if (= :mysql (mdb/db-type)) {"mixed-case-client" 10} {})
                (frequencies (map first @(:attempts @#'api.oauth/token-client-throttler)))))))))
 
@@ -1138,8 +1140,8 @@
                                   :client_id  (str (random-uuid))
                                   :code       "bogus-code"})]
         (dotimes [_ 10]
-          (is (= "invalid_request"
-                 (:error (token-request! (params) :authorization authorization :expected-status 400)))))
+          (is (= "invalid_client"
+                 (:error (token-request! (params) :authorization authorization :expected-status 401)))))
         (is (= "too_many_requests"
                (:error (token-request! (params) :authorization authorization :expected-status 429))))))))
 
@@ -1305,7 +1307,7 @@
           (is (= ["authorization_code"] (:grant_types response))))))))
 
 (deftest token-wrong-client-secret-test
-  (testing "Token request with wrong client secret returns 400"
+  (testing "Token request with wrong client secret returns 401 `invalid_client`"
     (mt/with-temporary-setting-values [site-url "http://localhost:3000"]
       (t2/with-transaction [_conn nil {:rollback-only true}]
         (let [test-client (create-test-client!)
@@ -1314,9 +1316,9 @@
                            {:grant_type    "authorization_code"
                             :code          "some-code"
                             :redirect_uri  "https://example.com/callback"}
-                           :expected-status 400
+                           :expected-status 401
                            :authorization (oauth-server.tu/basic-auth client-id "wrong-secret"))]
-          (is (=? {:error string?} response)))))))
+          (is (=? {:error "invalid_client"} response)))))))
 
 (deftest token-missing-grant-type-test
   (testing "Missing grant_type -- a malformed request stays invalid_request"
@@ -3242,36 +3244,36 @@
               issue!   (fn []
                          (let [client (register-app-client! "MCP Client" redirect)]
                            [client (authorize-at! client redirect all-v2-scopes (vec v2-scope-set))]))
-              refresh  (fn [client tokens scope]
+              refresh  (fn [client tokens scope status]
                          (token-request! (cond-> {:grant_type    "refresh_token"
                                                   :refresh_token (:refresh_token tokens)}
                                            scope (assoc :scope scope))
-                                         :expected-status 400
+                                         :expected-status status
                                          :authorization (oauth-server.tu/basic-auth (:client_id client) (:client_secret client))))]
-          (doseq [[label error setup]
+          (doseq [[label error status setup]
                   [["an unknown refresh token"
-                    "invalid_grant"
+                    "invalid_grant" 400
                     (fn [] (let [[client] (issue!)] [client {:refresh_token "not-a-refresh-token"}]))]
                    ["an expired refresh token still stored"
-                    "invalid_grant"
+                    "invalid_grant" 400
                     (fn [] (let [[client tokens] (issue!)]
                              (t2/update! :model/OAuthRefreshToken {:client_id (:client_id client) :revoked_at nil}
                                          {:expiry 1})
                              [client tokens]))]
                    ["another client's refresh token"
-                    "invalid_grant"
+                    "invalid_grant" 400
                     (fn [] (let [[_ tokens] (issue!)
                                  [other]    (issue!)]
                              [other tokens]))]
                    ["a wrong client secret"
-                    "invalid_request"
+                    "invalid_client" 401
                     (fn [] (let [[client tokens] (issue!)]
                              [(assoc client :client_secret "wrong-secret") tokens]))]]]
             (testing label
               (let [[client tokens] (setup)
-                    response        (refresh client tokens "offline_access *")]
+                    response        (refresh client tokens "offline_access *" status)]
                 (is (= error (:error response)))
-                (is (= (refresh client tokens nil) response)
+                (is (= (refresh client tokens nil status) response)
                     "the same answer as the refresh without `scope`")))))))))
 
 ;;; ------------------------------------ Clients that omit the resource indicator ------------------------------------
