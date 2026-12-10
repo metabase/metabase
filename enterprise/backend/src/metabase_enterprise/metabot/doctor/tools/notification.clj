@@ -120,7 +120,8 @@
              "be turned back on there. Metabase adds DEACTIVATED_<id> to its name. The admin adds the webhook again, "
              "and sets each alert that sent to the old one to send to the new one.")])
      [(str "Webhook network policy: " (name (channel.settings/http-channel-allowed-networks))
-           ". `external-only` refuses hosts on a private network or on the Metabase server. The environment "
+           ". `external-only` refuses hosts on a private network and on the Metabase server (localhost). "
+           "`allow-private` refuses only hosts on the Metabase server. `allow-all` refuses no host. The environment "
            "variable MB_HTTP_CHANNEL_ALLOWED_NETWORKS sets it.")])))
 
 (defn- notification-channels

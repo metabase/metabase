@@ -112,7 +112,8 @@
                                     "http://receiver.example.com, auth method none")))
         (is (str/includes? out "An inactive webhook was deleted in Admin > Settings > Webhooks")))
       (testing "it gives the webhook network policy"
-        (is (str/includes? out "Webhook network policy: external-only"))))))
+        (is (str/includes? out "Webhook network policy: external-only"))
+        (is (str/includes? out "`allow-private` refuses only hosts on the Metabase server"))))))
 
 (deftest ^:parallel url-origin-test
   (are [url expected] (= expected (#'doctor.notification/url-origin url))
