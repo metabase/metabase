@@ -1750,3 +1750,62 @@
       (is (some #{"CREATE SCHEMA \"mb__isolation_ws_1\""} (executed log)))
       (is (= commit-error error))
       (is (not (contains? (ex-data error) :workspace/cleanup?))))))
+
+;; TEMPORARY: timing experiment for the describe-fields query. Do not merge.
+(deftest describe-fields-timing-experiment-test
+  (mt/test-driver :redshift
+    (let [schema  (redshift.tx/unique-session-schema)
+          table   (t2/select-one-fn :name :model/Table :id (mt/id :venues))
+          spec    (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))
+          c-where (fn [table?]
+                    (str "c.table_schema !~ '^information_schema|catalog_history|pg_' AND c.table_schema IN ('" schema "')"
+                         (when table? (str " AND c.table_name IN ('" table "')"))))
+          cols    "c.column_name AS name, c.data_type, c.ordinal_position - 1 AS pos, c.table_schema, c.table_name"
+          is-pk   (fn [table-filter?]
+                    (str "SELECT tc.table_schema, tc.table_name, kc.column_name"
+                         " FROM information_schema.table_constraints tc"
+                         " JOIN information_schema.key_column_usage kc"
+                         " ON tc.constraint_name = kc.constraint_name AND tc.table_schema = kc.table_schema AND tc.table_name = kc.table_name"
+                         " WHERE tc.constraint_type = 'PRIMARY KEY'"
+                         (case table-filter?
+                           :none   ""
+                           :schema (str " AND tc.table_schema IN ('" schema "')")
+                           :table  (str " AND tc.table_schema IN ('" schema "') AND tc.table_name IN ('" table "')"))))
+          pg-pk   (fn [table-filter?]
+                    (str "SELECT n.nspname AS table_schema, cl.relname AS table_name, a.attname AS column_name"
+                         " FROM pg_catalog.pg_constraint co"
+                         " JOIN pg_catalog.pg_class cl ON cl.oid = co.conrelid"
+                         " JOIN pg_catalog.pg_namespace n ON n.oid = cl.relnamespace"
+                         " JOIN pg_catalog.pg_attribute a ON a.attrelid = cl.oid AND a.attnum = ANY(co.conkey)"
+                         " WHERE co.contype = 'p' AND n.nspname IN ('" schema "')"
+                         (when (= table-filter? :table) (str " AND cl.relname IN ('" table "')"))))
+          full    (fn [pk-sql table?]
+                    (str "SELECT " cols ", pk.column_name IS NOT NULL AS is_pk FROM svv_columns c LEFT JOIN (" pk-sql ") pk"
+                         " ON c.table_schema = pk.table_schema AND c.table_name = pk.table_name AND c.column_name = pk.column_name"
+                         " WHERE " (c-where table?) " ORDER BY 4, 5, 3"))
+          variants [["current, one table"                 (sql-jdbc.sync/describe-fields-sql :redshift :schema-names [schema] :table-names [table])]
+                    ["current, one schema"                (sql-jdbc.sync/describe-fields-sql :redshift :schema-names [schema])]
+                    ["svv_columns only, one table"        [(str "SELECT " cols " FROM svv_columns c WHERE " (c-where true))]]
+                    ["svv_columns only, one schema"       [(str "SELECT " cols " FROM svv_columns c WHERE " (c-where false))]]
+                    ["svv_redshift_columns only, one table" [(str "SELECT column_name FROM svv_redshift_columns WHERE schema_name = '" schema "' AND table_name = '" table "'")]]
+                    ["information_schema.columns only, one table" [(str "SELECT column_name FROM information_schema.columns WHERE table_schema = '" schema "' AND table_name = '" table "'")]]
+                    ["info schema pk only, no filter"     [(is-pk :none)]]
+                    ["info schema pk only, schema filter" [(is-pk :schema)]]
+                    ["info schema pk only, table filter"  [(is-pk :table)]]
+                    ["pg_catalog pk only, schema filter"  [(pg-pk :schema)]]
+                    ["pg_catalog pk only, table filter"   [(pg-pk :table)]]
+                    ["full, info schema pk with table filter, one table"   [(full (is-pk :table) true)]]
+                    ["full, info schema pk with schema filter, one schema" [(full (is-pk :schema) false)]]
+                    ["full, pg_catalog pk with table filter, one table"    [(full (pg-pk :table) true)]]
+                    ["full, pg_catalog pk with schema filter, one schema"  [(full (pg-pk :schema) false)]]]]
+      (dotimes [round 3]
+        (doseq [[label sql] variants]
+          (let [start  (System/nanoTime)
+                result (try
+                         (str (count (jdbc/query spec sql)) " rows")
+                         (catch Throwable e
+                           (str "ERROR " (ex-message e))))]
+            #_{:clj-kondo/ignore [:discouraged-var]}
+            (println (format "DESCRIBE-TIMING round=%d ms=%d %s | %s"
+                             round (quot (- (System/nanoTime) start) 1000000) result label)))))
+      (is true))))
