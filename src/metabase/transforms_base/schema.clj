@@ -172,7 +172,8 @@
    [:owner                 {:optional true} [:maybe [:ref :metabase.transforms.schema/transform.owner]]]
    [:can_read              {:optional true} :boolean]
    [:can_write             {:optional true} :boolean]
-   [:can_execute           {:optional true} :boolean]])
+   [:can_query             {:optional true} :boolean]
+   [:can_run               {:optional true} :boolean]])
 
 ;;; ----------------------------------------- Source Range Params -----------------------------------------------
 
@@ -207,7 +208,8 @@
    [:owner                 {:optional true} [:maybe [:ref :metabase.transforms.schema/transform.owner]]]
    [:can_read              {:optional true} :boolean]
    [:can_write             {:optional true} :boolean]
-   [:can_execute           {:optional true} :boolean]
+   [:can_query             {:optional true} :boolean]
+   [:can_run               {:optional true} :boolean]
    [:deleted {:optional true} :boolean]])
 
 (defn- run-schema
@@ -276,6 +278,7 @@
    [:publish-events? {:optional true} :boolean]
    [:message-log {:optional true} [:maybe ::atom]]
    [:cancel-chan {:optional true} [:maybe ::chan]]
+   [:on-python-logs {:optional true} [:maybe ifn?]]
    [:source-range-params {:optional true} [:maybe ::source-range-params]]])
 
 ;;; ------------------------------------------------- Result -------------------------------------------------

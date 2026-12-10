@@ -3,15 +3,20 @@
   (:require
    [clojure.test :refer :all]
    [metabase.analytics.snowplow-test :as snowplow-test]
+   [metabase.audit-app.core :as audit]
+   [metabase.config.core :as config]
    [metabase.driver :as driver]
    [metabase.driver.mysql :as mysql]
    [metabase.driver.util :as driver.u]
    [metabase.permissions.data-permissions :as data-perms]
+   [metabase.permissions.models.permissions-group :as perms-group]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.sync.core :as sync]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
    [metabase.util.quick-task :as quick-task]
+   [metabase.warehouse-schema-rest.db :as warehouse-schema-rest.db]
    [metabase.warehouse-schema.models.field-values :as field-values]
    [toucan2.core :as t2]))
 
@@ -42,7 +47,7 @@
                                                 :id (mt/id :users))
                                  {:description             nil
                                   :entity_type             "entity/UserTable"
-                                  :visibility_type         nil
+                                  :data_layer              "internal"
                                   :db                      (db-details)
                                   :schema                  "PUBLIC"
                                   :name                    "USERS"
@@ -132,7 +137,7 @@
 (deftest update-field-test
   (testing "PUT /api/field/:id"
     (testing "test that we can do basic field update work, including unsetting some fields such as semantic-type"
-      (mt/with-temp [:model/Field {field-id :id} {:name "Field Test"}]
+      (mt/with-temp [:model/Field {field-id :id} {:name "Field Test" :display_name "Field Test"}]
         (let [original-field (simple-field-details (field-row field-id))]
           (testing "orignal value"
             (is (= {:name               "Field Test"
@@ -347,7 +352,9 @@
     (testing "target should be hydrated"
       (mt/with-temp [:model/Field fk-field-1 {}
                      :model/Field fk-field-2 {}
-                     :model/Field field {:semantic_type :type/FK :fk_target_field_id (:id fk-field-1)}]
+                     :model/Field field {:display_name       "Test Field"
+                                         :semantic_type      :type/FK
+                                         :fk_target_field_id (:id fk-field-1)}]
         (is (= (:id fk-field-2)
                (:id (:target (mt/user-http-request :crowberto :put 200 (format "field/%d" (:id field)) (-> field
                                                                                                            (dissoc :has_field_values)
@@ -436,6 +443,37 @@
                                     [2 "American"]
                                     [3 "Artisan"]]}
                         (mt/user-http-request :crowberto :get 200 (format "field/%d/values" (mt/id :venues :category_id))))))))))
+
+(deftest field-values-requests-share-in-flight-scan-test
+  (testing "GET /api/field/:id/values requests made while the values of the Field are being fetched wait on that fetch instead of each scanning the warehouse again (#66342)"
+    (mt/test-driver :h2
+      (mt/with-temp-copy-of-db
+        (let [field-id             (mt/id :categories :name)
+              scans                (atom 0)
+              started              (promise)
+              release              (promise)
+              real-distinct-values (mt/original-fn #'field-values/distinct-values)
+              request              #(mt/user-http-request :crowberto :get 200 (format "field/%d/values" field-id))]
+          (mt/user-http-request :crowberto :post 200 (format "field/%d/discard_values" field-id))
+          (mt/with-dynamic-fn-redefs [field-values/distinct-values (fn [field]
+                                                                     (swap! scans inc)
+                                                                     (deliver started true)
+                                                                     @release
+                                                                     (real-distinct-values field))]
+            (try
+              (let [first-request (future (request))]
+                (is (true? (deref started 30000 ::timed-out)))
+                (let [later-requests (doall (repeatedly 3 #(future (request))))]
+                  (testing "no request returns while the scan is running"
+                    (is (every? #{::waiting} (map #(deref % 1000 ::waiting) later-requests))))
+                  (deliver release true)
+                  (is (=? (repeat 4 {:field_id field-id, :values seq})
+                          (map #(deref % 30000 ::timed-out) (cons first-request later-requests))))
+                  (is (= 1 @scans))
+                  (testing "the fetched values are saved"
+                    (is (seq (:values (t2/select-one :model/FieldValues :field_id field-id :type :full)))))))
+              (finally
+                (deliver release true)))))))))
 
 (def ^:private list-field {:name "Field Test", :base_type :type/Integer, :has_field_values "list"})
 
@@ -531,9 +569,9 @@
   (testing "POST /api/field/:id/values"
     (testing "attempting to updated values should throw when human readable values are present but not for every value"
       (mt/with-temp [:model/Field {field-id :id} {:name "Field Test", :base_type :type/Integer, :has_field_values "list"}]
-        (is (= "If remapped values are specified, they must be specified for all field values"
-               (mt/user-http-request :crowberto :post 400 (format "field/%d/values" field-id)
-                                     {:values [[1 "$"] [2 "$$"] [3] [4]]})))))))
+        (is (=? {:specific-errors {:values [#".*must be specified for all field values.*"]}}
+                (mt/user-http-request :crowberto :post 400 (format "field/%d/values" field-id)
+                                      {:values [[1 "$"] [2 "$$"] [3] [4]]})))))))
 
 (defn- dimension-for-field [field-id]
   (-> (t2/select-one :model/Field :id field-id)
@@ -640,7 +678,7 @@
       (mt/with-temp [:model/Field {field-id :id} {:name "Field Test 1"}]
         (is (= "You don't have permissions to do that."
                (mt/user-http-request :rasta :post 403 (format "field/%d/dimension" field-id)
-                                     {:name "some dimension name", :type "external"})))))))
+                                     {:name "some dimension name", :type "internal"})))))))
 
 (deftest fk-target-field-cross-database-test
   (testing "PUT /api/field/:id rejects fk_target_field_id from a different database"
@@ -666,6 +704,17 @@
       (is (= "Target field must belong to the same database"
              (-> (create-dimension-via-API! (:id field1)
                                             {:name "test dim" :type "external" :human_readable_field_id (:id field2)}
+                                            :expected-status-code 400)
+                 :errors vals first))))))
+
+(deftest dimension-human-readable-field-missing-test
+  (testing "POST /api/field/:id/dimension rejects human_readable_field_id of a Field that does not exist"
+    (mt/with-temp [:model/Database db1    {:name "db1" :engine :h2}
+                   :model/Table    table1 {:schema "PUBLIC" :name "t1" :db_id (:id db1)}
+                   :model/Field    field1 {:name "Field 1" :table_id (:id table1) :base_type :type/Integer}]
+      (is (= "Invalid target field"
+             (-> (create-dimension-via-API! (:id field1)
+                                            {:name "test dim" :type "external" :human_readable_field_id Integer/MAX_VALUE}
                                             :expected-status-code 400)
                  :errors vals first))))))
 
@@ -1078,3 +1127,227 @@
         (is (= {:status "success"}
                (mt/user-http-request :crowberto :post 200 (format "field/%d/discard_values" fid))))
         (is (not (t2/exists? :model/FieldValues :id fv)))))))
+
+(deftest field-by-name-test
+  (testing "GET /api/field/by-name returns the same Field as GET /api/field/:id"
+    (let [{table-schema :schema table-name :name} (t2/select-one :model/Table :id (mt/id :venues))
+          field-name                              (t2/select-one-fn :name :model/Field :id (mt/id :venues :price))
+          params                                  [:db (:name (mt/db)) :schema table-schema :table table-name]]
+      (is (= (mt/user-http-request :crowberto :get 200 (str "field/" (mt/id :venues :price)))
+             (apply mt/user-http-request :crowberto :get 200 "field/by-name" :field field-name params)))
+      (testing "takes the query params of GET /api/field/:id"
+        (is (= (mt/user-http-request :crowberto :get 200 (str "field/" (mt/id :venues :price))
+                                     :include_editable_data_model true)
+               (apply mt/user-http-request :crowberto :get 200 "field/by-name" :field field-name
+                      :include_editable_data_model true params)))
+        (testing "for a user who may read the Field but not edit its metadata"
+          (is (= (mt/user-http-request :rasta :get 403 (str "field/" (mt/id :venues :price))
+                                       :include_editable_data_model true)
+                 (apply mt/user-http-request :rasta :get 403 "field/by-name" :field field-name
+                        :include_editable_data_model true params)))))
+      (testing "an unknown name is a 404"
+        (is (= "Not found."
+               (apply mt/user-http-request :crowberto :get 404 "field/by-name" :field "NO_SUCH_FIELD" params))))
+      (testing "a field is required"
+        (apply mt/user-http-request :crowberto :get 400 "field/by-name" params))))
+  (mt/with-temp [:model/Database {db-id :id}     {:name "by-name fields" :engine :h2 :details {}}
+                 :model/Table    {table-id :id}  {:db_id db-id :schema "S" :name "T"}
+                 :model/Field    {parent-id :id} {:table_id table-id :name "address"}
+                 :model/Field    {nested-id :id} {:table_id table-id :name "city" :parent_id parent-id}]
+    (testing "a repeated field param names a nested Field, root first"
+      (is (=? {:id nested-id}
+              (mt/user-http-request :crowberto :get 200 "field/by-name"
+                                    :db "by-name fields" :schema "S" :table "T" :field ["address" "city"])))
+      (is (=? {:id parent-id}
+              (mt/user-http-request :crowberto :get 200 "field/by-name"
+                                    :db "by-name fields" :schema "S" :table "T" :field "address"))))
+    (testing "PUT /api/field/by-name updates like PUT /api/field/:id"
+      (is (=? {:id nested-id :description "Updated by name"}
+              (mt/user-http-request :crowberto :put 200 "field/by-name" {:description "Updated by name"}
+                                    :db "by-name fields" :schema "S" :table "T" :field ["address" "city"])))
+      (testing "and checks permissions"
+        (mt/user-http-request :rasta :put 403 "field/by-name" {:description "No"}
+                              :db "by-name fields" :schema "S" :table "T" :field "address")))))
+
+(deftest field-by-name-twins-test
+  (mt/with-temp [:model/Database {older-db :id}   {:name "by-name twin fields" :engine :h2 :details {}}
+                 :model/Database {newer-db :id}   {:name "by-name twin fields" :engine :h2 :details {}}
+                 ;; the Table and Field of the newer Database are the older rows, so the age of a row alone names the
+                 ;; wrong one
+                 :model/Table    {newer-t :id}    {:db_id newer-db :schema "S" :name "T"}
+                 :model/Table    {older-t :id}    {:db_id older-db :schema "S" :name "T"}
+                 :model/Field    {only-newer :id} {:table_id newer-t :name "ONLY_NEWER"}
+                 :model/Field    {newer-f :id}    {:table_id newer-t :name "F"}
+                 :model/Field    {older-f :id}    {:table_id older-t :name "F"}]
+    (let [params [:db "by-name twin fields" :schema "S" :table "T"]]
+      (testing "a Field name is looked up in every Database with the name, not only the oldest"
+        (is (=? {:id only-newer}
+                (apply mt/user-http-request :crowberto :get 200 "field/by-name" :field "ONLY_NEWER" params))))
+      (testing "GET names the Field of the oldest Database when several Databases with the name have it"
+        (is (=? {:id older-f}
+                (apply mt/user-http-request :crowberto :get 200 "field/by-name" :field "F" params))))
+      (testing "PUT refuses a name that several Fields the user can read share, and changes none of them"
+        (is (= "More than one Field has this name."
+               (apply mt/user-http-request :crowberto :put 409 "field/by-name" {:description "Ambiguous"}
+                      :field "F" params)))
+        (is (= #{nil} (t2/select-fn-set :description :model/Field :id [:in [older-f newer-f]]))))
+      (testing "a Field the user cannot read does not take the name from one they can"
+        (mt/with-no-data-perms-for-all-users!
+          (data-perms/set-database-permission! (perms-group/all-users) newer-db :perms/view-data :unrestricted)
+          (data-perms/set-database-permission! (perms-group/all-users) newer-db :perms/create-queries :query-builder)
+          (is (=? {:id newer-f}
+                  (apply mt/user-http-request :rasta :get 200 "field/by-name" :field "F" params))))))))
+
+(deftest field-by-name-exact-name-test
+  (testing "a name names only the Field with exactly that Database name and name, where the app DB's collation ignores
+           case and trailing spaces"
+    (mt/with-temp [:model/Database {upper-db :id} {:name "By-Name Exact Fields" :engine :h2 :details {}}
+                   :model/Database {lower-db :id} {:name "by-name exact fields" :engine :h2 :details {}}
+                   :model/Table    {upper-t :id}  {:db_id upper-db :schema "S" :name "T"}
+                   :model/Table    {lower-t :id}  {:db_id lower-db :schema "S" :name "T"}
+                   :model/Field    {upper-f :id}  {:table_id upper-t :name "address"}
+                   :model/Field    {lower-f :id}  {:table_id lower-t :name "address"}
+                   :model/Field    _              {:table_id lower-t :name "city" :parent_id lower-f}]
+      (let [params [:db "by-name exact fields" :schema "S" :table "T"]]
+        (is (=? {:id lower-f}
+                (apply mt/user-http-request :crowberto :get 200 "field/by-name" :field "address" params)))
+        (testing "so a PUT changes that Field, and the one of the other Database does not make its name ambiguous"
+          (is (=? {:id lower-f}
+                  (apply mt/user-http-request :crowberto :put 200 "field/by-name" {:description "Exact"}
+                         :field "address" params)))
+          (is (= {upper-f nil, lower-f "Exact"}
+                 (t2/select-pk->fn :description :model/Field :id [:in [upper-f lower-f]]))))
+        (are [field] (= "Not found."
+                        (apply mt/user-http-request :crowberto :get 404 "field/by-name" :field field params))
+          "address "
+          ["address" "city "])))))
+
+(deftest field-by-name-inexact-match-test
+  (testing "a Field is not found by a name that is not exactly its own, also when the app DB's collation matches the
+           two"
+    (mt/with-temp [:model/Database {db-id :id}             {:name "by-name field collation" :engine :h2 :details {}}
+                   :model/Table    {table-id :id}          {:db_id db-id :schema "S" :name "T"}
+                   :model/Field    {root-id :id :as root}  {:table_id table-id :name "address"}
+                   :model/Field    {city-id :id :as city}  {:table_id table-id :name "city" :parent_id root-id}]
+      (let [params [:db "by-name field collation" :schema "S" :table "T"]]
+        (mt/with-dynamic-fn-redefs [warehouse-schema-rest.db/top-level-fields-named (constantly [root])
+                                    warehouse-schema-rest.db/child-fields-named     (constantly [city])]
+          (is (=? {:id city-id}
+                  (apply mt/user-http-request :crowberto :get 200 "field/by-name" :field ["address" "city"] params)))
+          (are [field] (= "Not found."
+                          (apply mt/user-http-request :crowberto :get 404 "field/by-name" :field field params)
+                          (apply mt/user-http-request :crowberto :put 404 "field/by-name" {:description "No"}
+                                 :field field params))
+            "address "
+            ["address " "city"]
+            ["address" "city "])
+          (is (= #{nil} (t2/select-fn-set :description :model/Field :id [:in [root-id city-id]]))))))))
+
+(deftest field-by-name-unreadable-database-test
+  (testing "a Field of a Database the user cannot read is not found by name, as that Database is not"
+    (mt/with-temp [:model/Database {db-id :id}    {:name "by-name hidden field database" :engine :h2 :details {}}
+                   :model/Table    {table-id :id} {:db_id db-id :schema "S" :name "T"}
+                   :model/Field    {field-id :id} {:table_id table-id :name "F"}]
+      (let [params [:db "by-name hidden field database" :schema "S" :table "T" :field "F"]]
+        (mt/with-premium-features #{}
+          (testing "the Field is found while the user can read the Database"
+            (is (=? {:id field-id}
+                    (apply mt/user-http-request :crowberto :get 200 "field/by-name" params))))
+          (testing "and not while it is the audit Database and the audit app is off"
+            (with-redefs [audit/audit-db-id db-id]
+              (is (= "Not found."
+                     (apply mt/user-http-request :crowberto :get 404 "field/by-name" params)
+                     (apply mt/user-http-request :crowberto :put 404 "field/by-name" {:description "No"} params)))
+              (is (nil? (t2/select-one-fn :description :model/Field :id field-id))))))))))
+
+(deftest field-by-name-depth-test
+  (testing "a Field path of more names than the deepest path has is a bad request"
+    (mt/with-temp [:model/Database {db-id :id} {:name "by-name field depth" :engine :h2 :details {}}
+                   :model/Table    _           {:db_id db-id :schema "S" :name "T"}]
+      (let [params [:db "by-name field depth" :schema "S" :table "T"]]
+        (is (= "Not found."
+               (apply mt/user-http-request :crowberto :get 404 "field/by-name" :field (vec (repeat 50 "NO")) params)))
+        (is (=? {:errors {:field some?}}
+                (apply mt/user-http-request :crowberto :get 400 "field/by-name" :field (vec (repeat 51 "NO")) params)))
+        (is (=? {:errors {:field some?}}
+                (apply mt/user-http-request :crowberto :put 400 "field/by-name" {:description "No"}
+                       :field (vec (repeat 51 "NO")) params)))))))
+
+(deftest field-by-name-defective-duplicate-test
+  (testing "a Field name never names a defective duplicate, which the live Field with the name replaced"
+    (mt/with-temp [:model/Database {db-id :id}    {:name "by-name defective fields" :engine :h2 :details {}}
+                   :model/Table    {table-id :id} {:db_id db-id :schema "S" :name "T"}
+                   :model/Field    _              {:table_id table-id :name "F" :active false
+                                                   :is_defective_duplicate true}
+                   :model/Field    {live-id :id}  {:table_id table-id :name "F"}]
+      (is (=? {:id live-id}
+              (mt/user-http-request :crowberto :get 200 "field/by-name"
+                                    :db "by-name defective fields" :schema "S" :table "T" :field "F"))))))
+
+(deftest field-by-name-unreadable-test
+  (let [{table-schema :schema table-name :name} (t2/select-one :model/Table :id (mt/id :venues))
+        field-name                              (t2/select-one-fn :name :model/Field :id (mt/id :venues :price))
+        params                                  [:db (:name (mt/db)) :schema table-schema :table table-name
+                                                 :field field-name]]
+    (testing "a Field the user cannot read is a 404 by name, as an unknown one is, so a name reveals nothing"
+      (mt/with-no-data-perms-for-all-users!
+        (is (= "Not found." (apply mt/user-http-request :rasta :get 404 "field/by-name" params)))
+        (is (= "Not found." (apply mt/user-http-request :rasta :put 404 "field/by-name" {:description "No"} params)))))
+    (testing "a Field the user can read but not edit is a 403, as by id"
+      (apply mt/user-http-request :rasta :put 403 "field/by-name" {:description "No"} params))))
+
+(deftest update-unrelated-property-keeps-custom-mapping-test
+  (testing "PUT /api/field/:id keeps the internal dimension and human-readable values of a field"
+    (mt/with-temp
+      [:model/Database    db    {:name "field-db" :engine :h2}
+       :model/Table       table {:schema "PUBLIC" :name "reviews" :db_id (:id db)}
+       :model/Field       field {:name "RATING" :display_name "Rating" :table_id (:id table)
+                                 :base_type :type/Integer :semantic_type :type/Score}
+       :model/FieldValues _fv   {:field_id (:id field) :values [1 2] :human_readable_values ["Bad" "Good"]}
+       :model/Dimension   _dim  {:field_id (:id field) :name "Rating" :type :internal}]
+      (let [update-field! #(mt/user-http-request :crowberto :put 200 (format "field/%d" (:id field)) %)]
+        (testing "description update response"
+          (is (=? {:dimensions [{:type "internal"}]}
+                  (update-field! {:description "The rating a user left"}))))
+        (testing "display name update response"
+          (is (=? {:dimensions [{:type "internal"}]}
+                  (update-field! {:display_name "Stars"}))))
+        (testing "persisted after the updates"
+          (is (=? {:type :internal}
+                  (dimension-for-field (:id field))))
+          (is (= ["Bad" "Good"]
+                 (t2/select-one-fn :human_readable_values :model/FieldValues :field_id (:id field)))))))))
+
+(deftest update-field-in-worktree-test
+  (when config/ee-available?
+    (mt/test-driver :h2
+      (worktree.tu/with-worktree [worktree-id]
+        (mt/with-temp [:model/Database {db-id :id}    {}
+                       :model/Table    {table-id :id} {:db_id db-id}
+                       :model/Field    {field-id :id} {:table_id table-id :display_name "Main name" :semantic_type :type/Category}]
+          (let [opts (worktree.tu/worktree-request-options worktree-id)
+                path (str "field/" field-id)]
+            (testing "worktree edit is what worktree reads"
+              (is (=? {:display_name "Worktree name" :semantic_type "type/Name"}
+                      (mt/user-http-request :crowberto :put 200 path opts
+                                            {:display_name "Worktree name" :semantic_type "type/Name"})))
+              (is (=? {:display_name "Worktree name" :semantic_type "type/Name"}
+                      (mt/user-http-request :crowberto :get 200 path opts))))
+            (testing "main app keeps its Field as it was"
+              (is (=? {:display_name "Main name" :semantic_type "type/Category"}
+                      (mt/user-http-request :crowberto :get 200 path)))
+              (is (= "Main name" (t2/select-one-fn :display_name :model/Field :id field-id))))))))))
+
+(deftest display-values-in-worktree-test
+  (when config/ee-available?
+    (mt/test-driver :h2
+      (worktree.tu/with-worktree [worktree-id]
+        (mt/with-temp [:model/Database {db-id :id}    {}
+                       :model/Table    {table-id :id} {:db_id db-id}
+                       :model/Field    {field-id :id} {:table_id table-id :base_type :type/Integer :has_field_values :list}]
+          (let [opts (worktree.tu/worktree-request-options worktree-id)]
+            (testing "display values are refused in worktree"
+              (is (= "Display values can only be changed in the default worktree."
+                     (mt/user-http-request :crowberto :post 400 (format "field/%d/values" field-id) opts
+                                           {:values [[1 "one"] [2 "two"]]})))
+              (is (not (t2/exists? :model/FieldValues :field_id field-id :type :full))))))))))

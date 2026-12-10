@@ -23,13 +23,13 @@
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
-   [metabase.metabot.db :as metabot.db]
+   [metabase.metabot.models.metabot-used-table :as metabot-used-table]
    [metabase.metabot.query-analyzer :as nqa]
    [metabase.metabot.tools :as metabot.tools]
    [metabase.util :as u]
    [metabase.util.log :as log])
   (:import
-   (java.util.concurrent ArrayBlockingQueue Callable ExecutionException ExecutorService Future RejectedExecutionException ThreadFactory ThreadPoolExecutor TimeoutException TimeUnit)))
+   (java.util.concurrent ArrayBlockingQueue Callable ExecutionException ExecutorService Future RejectedExecutionException ThreadPoolExecutor TimeoutException TimeUnit)))
 
 (set! *warn-on-reflection* true)
 
@@ -251,11 +251,7 @@
          (int pool-size)
          (long idle-timeout-ms) TimeUnit/MILLISECONDS
          (ArrayBlockingQueue. (int executor-queue-capacity))
-         (reify ThreadFactory
-           (newThread [_ r]
-             (doto (Thread. r)
-               (.setName thread-name)
-               (.setDaemon true)))))
+         (u/thread-factory thread-name))
     (.allowCoreThreadTimeOut true)))
 
 (defonce ^:private waiter-executor
@@ -325,7 +321,7 @@
     (try
       (let [rows (extract-used-tables-with-timing! message-id parts)]
         (when (seq rows)
-          (metabot.db/insert-used-tables! rows)))
+          (metabot-used-table/create-metabot-used-tables! rows)))
       (catch Exception e
         (log/warn "Failed to record metabot used tables for message" message-id (ex-message e))))))
 

@@ -9,6 +9,7 @@
    [metabase.analytics.core :as analytics.core]
    [metabase.analytics.snowplow-test :as snowplow-test]
    [metabase.llm.provider :as llm.provider]
+   [metabase.llm.settings :as llm.settings]
    [metabase.llm.test-util :as llm.tu]
    [metabase.metabot.persistence :as persistence]
    [metabase.metabot.schema.v2 :as schema.v2]
@@ -33,6 +34,7 @@
    [metabase.metabot.tools.create-alert :as tools.create-alert]
    [metabase.metabot.tools.error :as tools.error]
    [metabase.metabot.tools.runtime :as tools.runtime]
+   [metabase.metabot.tools.shared :as tools.shared]
    [metabase.metabot.usage :as usage]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -686,6 +688,24 @@
                  :toolName   "get-time"
                  :result     string?}
                 tool-result))))))
+
+(deftest ^:parallel tool-executor-xf-binds-the-tool-call-id-test
+  (testing "a tool runs with the id of its own call bound, so a query it runs can name the call (BOT-2381)"
+    (let [seen   (atom {})
+          tools  {"note" {:tool-name "note"
+                          :doc       "Note the id of the running call."
+                          :schema    [:=> [:cat [:map {:closed true} [:n :int]]] :any]
+                          :fn        (fn [{:keys [n]}]
+                                       (swap! seen assoc n tools.shared/*tool-call-id*)
+                                       "ok")}}
+          chunks (test-util/parts->aisdk-chunks
+                  [{:type :start :id "msg-1"}
+                   {:type :tool-input :id "call-1" :function "note" :arguments {:n 1}}
+                   {:type :tool-input :id "call-2" :function "note" :arguments {:n 2}}])]
+      (is (= 2 (count (filter #(= :tool-output-available (:type %))
+                              (into [] (self.core/tool-executor-xf tools) chunks)))))
+      (is (= {1 "call-1", 2 "call-2"} @seen))
+      (is (nil? tools.shared/*tool-call-id*)))))
 
 (deftest ^:parallel tool-executor-xf-test-3
   (testing "tool-executor-xf handles multiple concurrent tool calls"
@@ -1597,6 +1617,35 @@
     (is (= "data-mystery"
            (-> (sse-events [{:type :mystery :id "x"}]) first :type)))))
 
+(deftest parts->aisdk-sse-xf-elapsed-ms-test
+  (testing "the finish event carries the server's elapsed time, read once at completion"
+    (let [calls  (atom 0)
+          events (sse-events {:elapsed-ms #(do (swap! calls inc) 1234)}
+                             [{:type :start :id "m"} {:type :text :id "t" :text "hi"} (usage-part "stop" "stop")])]
+      (is (=? {:type "finish" :messageMetadata {:elapsedMs 1234 :usage {:totalTokens 3}}}
+              (last events)))
+      (is (= 1 @calls))))
+  (testing "a turn that observed no usage still carries it"
+    (is (=? {:type "finish" :finishReason "error" :messageMetadata {:elapsedMs 50}}
+            (last (sse-events {:elapsed-ms (constantly 50)} [{:type :error :error {:message "boom"}}])))))
+  (testing "no :elapsed-ms, or one that returns nil, leaves it out"
+    (is (not (contains? (:messageMetadata (last (sse-events [(usage-part "stop" "stop")]))) :elapsedMs)))
+    (is (not (contains? (last (sse-events {:elapsed-ms (constantly nil)} [{:type :text :id "t" :text "hi"}]))
+                        :messageMetadata)))))
+
+(deftest format-error-frames-elapsed-ms-test
+  (let [finish-event (fn [frames]
+                       (some #(when (str/includes? % "\"finish\"") (json/decode+kw (subs % 6)))
+                             (str/split-lines frames)))
+        error-part   {:error {:message "boom"}}]
+    (testing "the closing finish of a failed stream carries the server's elapsed time"
+      (is (= {:type "finish" :finishReason "error" :messageMetadata {:elapsedMs 900}}
+             (finish-event (self.core/format-error-frames error-part 900)))))
+    (testing "without one it has no metadata"
+      (is (= {:type "finish" :finishReason "error"}
+             (finish-event (self.core/format-error-frames error-part))
+             (finish-event (self.core/format-error-frames error-part nil)))))))
+
 (deftest parts->aisdk-sse-xf-error-test
   (testing "an error before any :start synthesizes start + start-step, and flips finish_reason"
     (let [events (sse-events [{:type :error :error {:message "Something went wrong"}}])]
@@ -1616,6 +1665,18 @@
                {:type "finish" :finishReason "error"
                 :messageMetadata {:errorCode "ai_usage_limit_reached"}}]
               events))))
+  (testing "a provider failure's kind rides finish.messageMetadata, beside the error code"
+    (is (=? {:type            "finish"
+             :finishReason    "error"
+             :messageMetadata {:errorCode "ai_provider_rate_limit" :providerFailure "rate_limit"}}
+            (last (sse-events [{:type             :error
+                                :error            {:message "Too many requests." :error-code "ai_provider_rate_limit"}
+                                :provider-failure :rate-limit}]))))
+    (is (=? {:messageMetadata {:providerFailure "request_failed"}}
+            (last (sse-events [{:type :error :error {:message "boom"} :provider-failure :request-failed}])))))
+  (testing "an error that is not a provider failure has no providerFailure"
+    (is (not (contains? (:messageMetadata (last (sse-events [{:type :error :error {:message "boom"}}])))
+                        :providerFailure))))
   (testing "accumulated usage and a typed error code share one finish.messageMetadata"
     (let [parts  [{:type :start :id "m"}
                   {:type :usage :model "claude-sonnet-4-6" :usage {:promptTokens 10 :completionTokens 5}}
@@ -1772,14 +1833,14 @@
       (let [calls (atom 0)]
         (is (= :ok (#'self/with-retries
                     {:model "test-model" :tag "agent"}
-                    (fn [] (swap! calls inc) :ok))))
+                    (fn [_call] (swap! calls inc) :ok))))
         (is (= 1 @calls))))
     (testing "retries on retryable error and succeeds"
       (let [calls (atom 0)]
         (is (= :ok (mt/with-log-level [metabase.metabot.self :fatal]
                      (#'self/with-retries
                       {:model "test-model" :tag "agent"}
-                      (fn []
+                      (fn [_call]
                         (when (< (swap! calls inc) 3)
                           (throw (ex-info "rate limited" {:status 429})))
                         :ok)))))
@@ -1790,7 +1851,7 @@
              clojure.lang.ExceptionInfo #"unauthorized"
              (#'self/with-retries
               {:model "test-model" :tag "agent"}
-              (fn []
+              (fn [_call]
                 (swap! calls inc)
                 (throw (ex-info "unauthorized" {:status 401}))))))
         (is (= 1 @calls))))
@@ -1801,7 +1862,7 @@
              (mt/with-log-level [metabase.metabot.self :fatal]
                (#'self/with-retries
                 {:model "test-model" :tag "agent"}
-                (fn []
+                (fn [_call]
                   (swap! calls inc)
                   (throw (ex-info "overloaded" {:status 529})))))))
         (is (= 3 @calls))))
@@ -1810,7 +1871,7 @@
         (is (= :ok (mt/with-log-level [metabase.metabot.self :fatal]
                      (#'self/with-retries
                       {:model "test-model" :tag "agent"}
-                      (fn []
+                      (fn [_call]
                         (when (< (swap! calls inc) 2)
                           (throw (java.net.ConnectException. "refused")))
                         :ok)))))
@@ -1926,6 +1987,23 @@
             (is (re-find #"content policy violation" (ex-message e))
                 "the provider error message is surfaced, not hidden behind 'no tool call'")
             (is (= "llm-stream-error" (:error-code (ex-data e))))))))))
+
+(deftest call-llm-structured-provider-error-keeps-only-the-message-test
+  (testing "a streamed provider error is thrown with its message, not its `details`, which can name a GCP project"
+    (llm.tu/with-default-connections
+      (mt/with-dynamic-fn-redefs [self/retry-delay-ms   (constantly 0)
+                                  openrouter/openrouter (constantly
+                                                         (test-util/mock-llm-response
+                                                          [{:type      :error
+                                                            :errorText "Permission denied."
+                                                            :error     {:code    403
+                                                                        :message "Permission denied."
+                                                                        :details [{:metadata {:resource "projects/my-project"}}]}}]))]
+        (mt/with-log-level [metabase.metabot.self :fatal]
+          (let [e (structured-call-error)]
+            (is (= "Permission denied." (ex-message e)))
+            (is (= {:message "Permission denied."} (:error (ex-data e))))
+            (is (not (re-find #"my-project" (pr-str (ex-data e)))))))))))
 
 (deftest call-llm-structured-text-reply-test
   (llm.tu/with-default-connections
@@ -3054,7 +3132,38 @@
                :exception-class "java.net.SocketTimeoutException"}
               (ex-data ex)))
       (is (identical? boom (ex-cause ex))
-          "the raw socket exception is preserved as the cause"))))
+          "the raw socket exception is preserved as the cause")))
+  (testing "an exception that the consumer's rf throws comes out as it is, without the provider tag"
+    (let [boom     (NullPointerException. "Metabot bug")
+          messages (atom [])
+          ;; a wrapper between the provider stream and this one, such as `debug/capture-stream`
+          inner    (reify clojure.lang.IReduceInit
+                     (reduce [_ rf init]
+                       (try
+                         (reduce rf init [1 2])
+                         (catch Exception e
+                           (swap! messages conj (ex-message e))
+                           (throw e)))))
+          ex       (caught #(reduce (fn [_ _] (throw boom))
+                                    nil
+                                    (self.core/reducible-with-api-errors inner "anthropic" (constantly "unused"))))]
+      (is (identical? boom ex))
+      (is (nil? (self/call-failure ex))
+          "it is not a provider failure")
+      (is (= ["Metabot bug"] @messages)
+          "a wrapper inside sees the real error's message")))
+  (testing "also when a wrapper inside translates the exception, as the IO guard of an adapter does"
+    (let [boom  (java.io.IOException. "Metabot bug")
+          inner (reify clojure.lang.IReduceInit
+                  (reduce [_ rf init]
+                    (try
+                      (reduce rf init [1 2])
+                      (catch java.io.IOException e
+                        (throw (ex-info "The server is unreachable" {:api-error true} e))))))]
+      (is (identical? boom (caught #(reduce (fn [_ _] (throw boom))
+                                            nil
+                                            (self.core/reducible-with-api-errors
+                                             inner "ollama" (constantly "unused")))))))))
 
 (deftest rethrow-api-error!-input-stream-test
   (testing "InputStream JSON bodies are decoded and structured-extracted"
@@ -3255,6 +3364,99 @@
                     (self/provider-error (provider-api-error! "anthropic" 400 anthropic-credit-balance-body)))))
         (is (=? {:error-code "ai_provider_unavailable" :message #"The AI provider is having problems.*"}
                 (mt/as-admin (self/provider-error (provider-api-error! "anthropic" 529 {})))))))))
+
+(deftest whitelabeled-provider-errors-name-application-test
+  (mt/with-premium-features #{:whitelabel}
+    (mt/with-temporary-setting-values [llm-providers        llm.tu/default-connections
+                                       llm-metabot-provider "anthropic/claude-sonnet-4-6"
+                                       application-name     "Betamase"]
+      (let [auth-error (provider-api-error! "anthropic" 401 {:error {:type    "authentication_error"
+                                                                     :message "invalid x-api-key"}})]
+        (testing "an admin"
+          (is (= "Anthropic rejected the API key or credentials that Betamase sent. Check them in the AI settings."
+                 (:message (mt/as-admin (self/provider-error auth-error)))))
+          (is (= (str "Anthropic is rate limiting requests from Betamase. Try again in a moment, and if it keeps "
+                      "happening, check the rate limits for your account.")
+                 (:message (mt/as-admin (self/provider-error (provider-api-error! "anthropic" 429
+                                                                                  {:error {:type    "rate_limit_error"
+                                                                                           :message "Too many requests."}})))))))
+        (testing "everyone else"
+          (is (= "The AI provider rejected the credentials that Betamase sent. Please contact your administrator."
+                 (:message (mt/with-current-user (mt/user->id :rasta)
+                             (self/provider-error auth-error))))))))))
+
+(deftest call-failure-openrouter-403-test
+  (testing "an OpenRouter 403 for the content of the exchange has no kind, and one for a permission is `:auth`"
+    (are [kind error]
+         (= kind (self/call-failure (provider-api-error! "openrouter" 403 {:error (assoc error :code 403)})))
+      ;; https://openrouter.ai/docs/api_reference/errors-and-debugging#moderation-errors
+      nil   {:message  "anthropic/claude-haiku-4.5 requires moderation"
+             :metadata {:reasons       ["harassment"]
+                        :flagged_input "..."
+                        :provider_name "Anthropic"
+                        :model_slug    "anthropic/claude-haiku-4.5"}}
+      ;; https://openrouter.ai/docs/api_reference/errors-and-debugging ("Typed error codes")
+      nil   {:message "The model refused the request" :metadata {:error_type "refusal"}}
+      nil   {:message "The content was flagged" :metadata {:error_type "content_policy_violation"}}
+      ;; the key lacks a permission, or a guardrail blocked the request
+      :auth {:message "Permission denied" :metadata {:error_type "permission_denied"}})))
+
+(deftest call-failure-test
+  (testing "classifies a provider's HTTP error by the kind of provider failure"
+    (are [kind provider status body]
+         (= kind (self/call-failure (provider-api-error! provider status body)))
+      :billing     "anthropic"  400 anthropic-credit-balance-body
+      :billing     "openrouter" 402 {:error {:code 402 :message "Insufficient credits"}}
+      :rate-limit  "openrouter" 429 {:error {:code 429 :message "Rate limit exceeded"}}
+      :auth        "anthropic"  401 {:error {:type "authentication_error" :message "invalid x-api-key"}}
+      :auth        "google"     403 {:error {:code 403 :message "Permission denied" :status "PERMISSION_DENIED"}}
+      :not-found   "openai"     404 {:error {:code "model_not_found" :message "The model `gpt-9` does not exist"}}
+      :not-found   "google"     404 {:error {:code 404 :message "Publisher Model was not found" :status "NOT_FOUND"}}
+      ;; https://docs.mistral.ai/resources/error-glossary
+      :not-found   "mistral"    400 {:object "error" :type "invalid_model" :code "1500" :message "Invalid model: m"}
+      ;; https://docs.z.ai/api-reference/api-code
+      :not-found   "zai"        400 {:error {:code "1211" :message "Unknown Model, please check the model code."}}
+      :not-found   "zai"        400 {:error {:code 1211 :message "Unknown Model, please check the model code."}}
+      ;; OpenRouter sends no code for a wrong model ID, only this text (probed 2026-11-24)
+      :not-found   "openrouter" 400 {:error {:code 400 :message "does-not-exist-123 is not a valid model ID"}
+                                     :user_id "org_1"}
+      :unavailable "anthropic"  529 {:error {:type "overloaded_error" :message "Overloaded"}}
+      :unavailable "openai"     503 {:error {:message "The server is overloaded or not ready yet."}}
+      nil          "anthropic"  400 {:error {:type    "invalid_request_error"
+                                             :message "max_tokens: Input should be greater than 0"}}
+      nil          "mistral"    400 {:object "error" :message "Prompt 1000015 > 262144 maximum context length"}))
+  (testing "is the same on the managed provider, where the user is told no provider error"
+    (mt/with-temporary-setting-values [llm-providers        llm.tu/default-connections
+                                       llm-metabot-provider "metabase/anthropic/claude-sonnet-4-6"]
+      (let [e (provider-api-error! "anthropic" 429 {:error {:type "rate_limit_error" :message "Too many requests."}})]
+        (is (nil? (mt/as-admin (self/provider-error e))))
+        (is (= :rate-limit (self/call-failure e))))))
+  (testing "a request that got no response from the provider"
+    (is (= :request-failed
+           (self/call-failure (mt/with-log-level [metabase.metabot.self.core :fatal]
+                                (caught #(self.core/rethrow-api-error! "anthropic"
+                                                                       (constantly "API error")
+                                                                       (java.net.SocketTimeoutException.
+                                                                        "Read timed out"))))))))
+  (testing "a transport failure that an adapter reports with its own error code"
+    (is (= :request-failed
+           (self/call-failure (ex-info "Ollama did not answer" {:api-error true :error-code :ollama-timeout})))))
+  (testing "an exception that Metabot throws before it sends a request"
+    (are [data] (= :not-configured (self/call-failure (ex-info "boom" (assoc data :api-error true))))
+      {:error-code :invalid-region :status-code 400}
+      {:error-code :credentials-unavailable :status-code 403}
+      ;; `metabase.llm.provider.settings/url-not-allowed-ex` has `:status`, but no provider answered
+      {:error-code :llm-host-not-allowed :status-code 400 :status 400 :llm-host "10.0.0.1"}))
+  (testing "a provider connection with an absent setting"
+    (is (= :not-configured (self/call-failure (self.core/missing-api-key-ex "Anthropic"))))
+    (mt/with-dynamic-fn-redefs [llm.settings/llm-proxy-base-url (constantly nil)]
+      (is (= :not-configured
+             (self/call-failure (caught #(self.core/resolve-auth "anthropic" "Anthropic" nil true))))))
+    (is (= :not-configured
+           (self/call-failure (caught #(#'self/parse-provider-model "nonexistent/some-model"))))))
+  (testing "a failure that is not a provider API error"
+    (is (nil? (self/call-failure (ex-info "boom" {:status 429}))))
+    (is (nil? (self/call-failure (Exception. "boom"))))))
 
 (defn- openrouter-relayed-error-body
   "OpenRouter's 400 body when every upstream refused the request with the JSON string `raw`.
@@ -3464,16 +3666,12 @@
                     "so does the text written for the reader"))))
           (testing (str "persistence stores it as a failed step, keeping the MODEL's text: "
                         "`tool-part->llm-messages` replays `:errorText` to the model, so a generic "
-                        "sentence here would lose the authored failure on every replay. Only an exception "
-                        "nothing classified is stored as one neutral sentence, because its live text tells "
-                        "the model not to retry in a turn that will have ended")
+                        "sentence here would lose the authored failure on every replay")
             (let [stored   (#'persistence/internal-parts->storable
                             [{:type :tool-input :id "c1" :function "failer" :arguments {}}
                              part])
                   entry    (first (filter #(= "tool-failer" (:type %)) stored))
-                  replayed (if (= "internal" expected-code)
-                             "This call failed with an unexpected error."
-                             (:output outcome))]
+                  replayed (:output outcome)]
               (is (= "output-error" (:state entry)) (pr-str entry))
               (is (= replayed (:errorText entry)))
               (is (nil? (:output entry))

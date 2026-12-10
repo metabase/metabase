@@ -48,7 +48,7 @@
 
 (mr/def ::mbql-node
   "Any node reached while walking an MBQL form, which may or may not be an MBQL clause."
-  [:schema {::mr/deliberately-open true, :description "an MBQL form node"} :any])
+  :metabase.util.malli/value)
 
 (mu/defn mbql-clause-tag :- [:maybe [:enum :field :field-id :dimension :metric :segment :measure]]
   "The tag of `form` when it is an MBQL entity reference clause, else nil."
@@ -338,10 +338,9 @@
              (not (mr/validate ::lib.schema/query query)))
     (throw (ex-info (str "Refusing to import a query that does not match this Metabase's query schema. It was "
                          "either exported by a newer Metabase whose query shape this version cannot represent, "
-                         "or stored by an instance that never validated it. Pass continue_on_error to skip just "
-                         "this entity, or set MB_SERIALIZATION_SKIP_SCHEMA_VALIDATION=true to skip this check "
-                         "for the whole import.")
-                    {:schema-errors (mu.humanize/humanize (mr/explain ::lib.schema/query query))})))
+                         "or stored by an instance that never validated it.")
+                    {:type          :serialization/query-schema-error
+                     :schema-errors (mu.humanize/humanize (mr/explain ::lib.schema/query query))})))
   query)
 
 (defn- normalize-imported
@@ -398,6 +397,8 @@
   (resolve/import-in-bulk store xs opts walk-import))
 
 (def mbql-transform
-  "A spec transform of forms that may hold MBQL, by [[export-mbql]] and [[import-mbql]]."
-  {:export (fn [store _ xs _] (export-mbql store xs))
+  "A spec transform of forms that may hold MBQL, by [[export-mbql]] and [[import-mbql]], whose import validates a query
+  against this instance's query schema, so an import need not check the column against the schema of the spec."
+  {:validates-query? true
+   :export (fn [store _ xs _] (export-mbql store xs))
    :import (fn [store _ xs opts] (import-mbql store xs opts))})

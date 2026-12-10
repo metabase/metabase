@@ -4,8 +4,8 @@
    [metabase.api-scope.data-app :as api-scope]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
-   [metabase.events.core :as events]
    [metabase.lib.schema.common :as lib.schema.common]
+   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.schema.visualization :as lib.schema.visualization]
    [metabase.models.interface :as mi]
@@ -15,21 +15,23 @@
    [metabase.types.core :as types]
    [metabase.util :as u]
    [metabase.util.i18n :as i18n]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [metabase.util.quick-task :as quick-task]
    [metabase.warehouse-schema-rest.db :as warehouse-schema-rest.db]
+   [metabase.warehouse-schema-rest.natural-keys :as natural-keys]
    [metabase.warehouse-schema.field :as schema.field]
    [metabase.warehouse-schema.metadata-from-qp :as metadata-from-qp]
+   [metabase.warehouse-schema.models.dimension :as dimension]
    [metabase.warehouse-schema.models.field :as field]
    [metabase.warehouse-schema.models.field-user-settings :as schema.field-user-settings]
    [metabase.warehouse-schema.models.field-values :as field-values]
+   [metabase.warehouse-schema.schema :as warehouse-schema.schema]
    [metabase.warehouse-schema.table :as schema.table]
    [metabase.xrays.core :as xrays]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
-
-(events/derive! :event/field-update :metabase/event)
 
 (comment
   ;; idk why condo complains on this not being used when it is, in a keyword down there
@@ -48,21 +50,44 @@
 (def ^:private max-field-ids-for-table-id-lookup
   1000)
 
+(def ^:private GetFieldQuery
+  "The query params of `GET /api/field/:id`, which `GET /api/field/by-name` takes too."
+  [:map {:closed true}
+   [:include_editable_data_model {:default false} ms/BooleanValue]])
+
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
 ;; of the REST API
 ;;
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
 ;;
-#_{:clj-kondo/ignore [:metabase/validate-defendpoint-query-params-use-kebab-case
-                      :metabase/validate-defendpoint-has-response-schema]}
+#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
+(api.macros/defendpoint :get "/by-name"
+  "Get the Field named by `db`, its Database's name, `schema`, its Table's schema, left out or empty for none,
+  `table`, its Table's name, and `field`, its name, repeated for a nested Field to name each of its ancestors, root
+  first; as `GET /api/field/:id` does, taking its query params too. These are the names serialization and remote sync
+  name a Field by. A name names only a Field the user can read; when several share it, the one of the oldest Database
+  with the name."
+  {:scope api-scope/data-app}
+  [_route-params
+   {include-editable-data-model? :include_editable_data_model
+    :as                          query-params} :- (into GetFieldQuery natural-keys/field-entries)]
+  (schema.field/get-field (natural-keys/field-id query-params false)
+                          {:include-editable-data-model? include-editable-data-model?}))
+
+;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
+;; of the REST API
+;;
+;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
+;; use our API + we will need it when we make auto-TypeScript-signature generation happen
+;;
+#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :get "/:id"
   "Get `Field` with ID."
   {:scope api-scope/data-app}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
-   {include-editable-data-model? :include_editable_data_model} :- [:map {:closed true}
-                                                                   [:include_editable_data_model {:default false} ms/BooleanValue]]]
+   {include-editable-data-model? :include_editable_data_model} :- GetFieldQuery]
   (schema.field/get-field id {:include-editable-data-model? include-editable-data-model?}))
 
 (api.macros/defendpoint :post "/table-ids" :- [:map
@@ -76,73 +101,85 @@
                  (format "field_ids may contain at most %d IDs." max-field-ids-for-table-id-lookup))
   {:table_ids (schema.field/field-ids->table-ids field_ids)})
 
-(defn- check-field-in-same-database!
-  "Check that `target-field-id` is a valid field in the same database as `source-field-id`. Throws a 400 if
-   the target field does not exist or belongs to a different database. Uses a single query."
-  [source-field-id target-field-id param-name]
-  (let [result (first (warehouse-schema-rest.db/field-and-target-database-ids source-field-id target-field-id))]
-    (api/checkp result param-name "Invalid target field")
-    (api/checkp (= (:source_db_id result) (:target_db_id result))
-                param-name "Target field must belong to the same database")))
+(defn- check-can-point-at-field
+  "Throws a 403 unless the current user manages the metadata of the Table of the Field with `target-field-id`, a new
+  target for a foreign key or a remapping."
+  [target-field-id current-target-field-id]
+  (when (and target-field-id (not= target-field-id current-target-field-id))
+    (some-> (warehouse-schema-rest.db/field target-field-id)
+            :table_id
+            warehouse-schema-rest.db/table
+            schema.table/check-data-model-perms)))
 
-(defn- check-can-point-at-field!
-  [source-field-id target-field-id current-target-field-id param-name]
-  (when target-field-id
-    (check-field-in-same-database! source-field-id target-field-id param-name)
-    (when (not= target-field-id current-target-field-id)
-      (-> (warehouse-schema-rest.db/field target-field-id)
-          :table_id
-          warehouse-schema-rest.db/table
-          schema.table/check-data-model-perms))))
+(defn- sync-table-when-unfolding-finds-no-fields!
+  "Syncs the Table of `field`, whose JSON unfolding was just enabled, when it has no nested Fields yet: it was never
+  synced with unfolding on."
+  [field]
+  (when-not (warehouse-schema-rest.db/nested-fields-exist? (:table_id field) (field/nested-fields-pattern (:name field)))
+    (let [table (field/table field)]
+      (quick-task/submit-task! (fn [] (sync/sync-table! table))))))
 
-(defn- clear-dimension-on-fk-change! [{:keys [dimensions], :as _field}]
-  (doseq [{dimension-id :id, dimension-type :type} dimensions]
-    (when (and dimension-id (= :external dimension-type))
-      (warehouse-schema-rest.db/delete-dimension! dimension-id))))
+(def ^:private UpdateFieldBody
+  "The body of `PUT /api/field/:id` and `PUT /api/field/by-name`."
+  [:map {:closed true}
+   [:caveats            {:optional true} [:maybe ms/NonBlankString]]
+   [:description        {:optional true} [:maybe ms/NonBlankString]]
+   [:display_name       {:optional true} ms/NonBlankString]
+   [:fk_target_field_id {:optional true} [:maybe ms/PositiveInt]]
+   [:points_of_interest {:optional true} [:maybe ms/NonBlankString]]
+   [:semantic_type      {:optional true} [:maybe ::lib.schema.common/semantic-or-relation-type]]
+   [:coercion_strategy  {:optional true} [:maybe ::lib.schema.common/coercion-strategy]]
+   [:visibility_type    {:optional true} FieldVisibilityType]
+   [:data_sensitivity   {:optional true} [:maybe FieldDataSensitivity]]
+   [:has_field_values   {:optional true} ::lib.schema.metadata/column.has-field-values]
+   [:settings           {:optional true} [:maybe ::lib.schema.visualization/visualization-settings]]
+   [:json_unfolding     {:optional true} :boolean]])
 
-(defn- removed-fk-semantic-type? [old-semantic-type new-semantic-type]
-  (and (not= old-semantic-type new-semantic-type)
-       (isa? old-semantic-type :type/FK)
-       (or (nil? new-semantic-type)
-           (not (isa? new-semantic-type :type/FK)))))
+(mu/defn- update-field!
+  "Update the Field with `id` from `body`, returning what `PUT /api/field/:id` returns."
+  [id :- ::lib.schema.id/field
+   {coercion-strategy :coercion_strategy
+    json-unfolding    :json_unfolding
+    :as body} :- UpdateFieldBody]
+  (let [field          (api/write-check (warehouse-schema-rest.db/field id))
+        effective-type (cond
+                         (not (contains? body :coercion_strategy)) ((some-fn :effective_type :base_type) field)
+                         (nil? coercion-strategy)                  (:base_type field)
+                         :else                                     (types/effective-type-for-coercion
+                                                                    (keyword coercion-strategy)))
+        removed-fk?    (and (contains? body :semantic_type)
+                            (isa? (:semantic_type field) :type/FK)
+                            (not (isa? (some-> (:semantic_type body) keyword) :type/FK)))]
+    (when (and (contains? body :coercion_strategy)
+               coercion-strategy
+               (not (types/is-coercible? (keyword coercion-strategy) (:base_type field) effective-type)))
+      (throw (ex-info (i18n/tru "Incompatible coercion strategy.")
+                      {:status-code       400
+                       :base-type         (:base_type field)
+                       :coercion-strategy (keyword coercion-strategy)
+                       :effective-type    effective-type
+                       :response/keys     #{:base-type :coercion-strategy :effective-type}})))
+    (check-can-point-at-field (:fk_target_field_id body) (:fk_target_field_id field))
+    (schema.field-user-settings/upsert-field-user-settings!
+     field
+     (cond-> body
+       removed-fk?
+       (assoc :fk_target_field_id nil)
 
-(defn- internal-remapping-allowed? [base-type semantic-type]
-  (and (isa? base-type :type/Integer)
-       (or
-        (nil? semantic-type)
-        (isa? semantic-type :type/Category)
-        (isa? semantic-type :type/Enum))))
-
-(defn- clear-dimension-on-type-change!
-  "Removes a related dimension if the field is moving to a type that
-  does not support remapping"
-  [{:keys [dimensions], :as _old-field} base-type new-semantic-type]
-  (doseq [{old-dim-id :id, old-dim-type :type} dimensions]
-    (when (and old-dim-id
-               (= :internal old-dim-type)
-               (not (internal-remapping-allowed? base-type new-semantic-type)))
-      (warehouse-schema-rest.db/delete-dimension! old-dim-id))))
-
-(defn- update-nested-fields-on-json-unfolding-change!
-  "If JSON unfolding was enabled for a JSON field, it activates previously synced nested fields from the JSON field.
-   If JSON unfolding was disabled for that field, it inactivates the nested fields from the JSON field.
-   Returns nil."
-  [old-field new-json-unfolding]
-  (when (not= new-json-unfolding (:json_unfolding old-field))
-    (if new-json-unfolding
-      (let [update-result (warehouse-schema-rest.db/set-nested-fields-active! (:table_id old-field)
-                                                                              (str "[\"" (:name old-field) "\",%]")
-                                                                              true)]
-        (when (zero? update-result)
-          ;; Sync the table if no nested fields exist. This means the table hasn't previously
-          ;; been synced when JSON unfolding was enabled. This assumes the JSON field is already updated to have
-          ;; JSON unfolding enabled.
-          (let [table (field/table old-field)]
-            (quick-task/submit-task! (fn [] (sync/sync-table! table))))))
-      (warehouse-schema-rest.db/set-nested-fields-active! (:table_id old-field)
-                                                          (str "[\"" (:name old-field) "\",%]")
-                                                          false)))
-  nil)
+       (contains? body :coercion_strategy)
+       (assoc :effective_type effective-type :coercion_strategy (some-> coercion-strategy keyword))))
+    (when (and json-unfolding (not (:json_unfolding field)))
+      (sync-table-when-unfolding-finds-no-fields! field))
+    ;; return updated field. note the fingerprint on this might be out of date if the task below would replace them
+    ;; but that shouldn't matter for the datamodel page
+    (let [updated (warehouse-schema-rest.db/field id)]
+      (u/prog1 (-> updated
+                   (t2/hydrate :dimensions :has_field_values)
+                   (schema.field/hydrate-target-with-data-model-perms))
+        (when (not= effective-type (:effective_type field))
+          (analytics/track-event! :snowplow/simple_event {:event "field_effective_type_change" :target_id id})
+          ;; Run with admin perms to match behavior during normal sync.
+          (quick-task/submit-task! (fn [] (request/as-admin (sync/refingerprint-field! updated)))))))))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
@@ -153,77 +190,20 @@
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    _query-params
-   {display-name      :display_name
-    coercion-strategy :coercion_strategy
-    json-unfolding    :json_unfolding
-    :as body} :- [:map {:closed true}
-                  [:caveats            {:optional true} [:maybe ms/NonBlankString]]
-                  [:description        {:optional true} [:maybe ms/NonBlankString]]
-                  [:display_name       {:optional true} ms/NonBlankString]
-                  [:fk_target_field_id {:optional true} [:maybe ms/PositiveInt]]
-                  [:points_of_interest {:optional true} [:maybe ms/NonBlankString]]
-                  [:semantic_type      {:optional true} [:maybe ::lib.schema.common/semantic-or-relation-type]]
-                  [:coercion_strategy  {:optional true} [:maybe ::lib.schema.common/coercion-strategy]]
-                  [:visibility_type    {:optional true} FieldVisibilityType]
-                  [:data_sensitivity   {:optional true} [:maybe FieldDataSensitivity]]
-                  [:has_field_values   {:optional true} ::lib.schema.metadata/column.has-field-values]
-                  [:settings           {:optional true} [:maybe ::lib.schema.visualization/visualization-settings]]
-                  [:json_unfolding     {:optional true} :boolean]]]
-  (let [field             (-> (warehouse-schema-rest.db/field id)
-                              api/write-check
-                              (t2/hydrate :dimensions))
-        new-semantic-type (keyword (get body :semantic_type (:semantic_type field)))
-        [effective-type coercion-strategy]
-        (cond (not (contains? body :coercion_strategy))
-              [((some-fn :effective_type :base_type) field) (:coercion_strategy field)]
+   body :- UpdateFieldBody]
+  (update-field! id body))
 
-              (nil? coercion-strategy)
-              [(:base_type field) nil]
-
-              :else
-              (when-let [coercion-strategy (some-> coercion-strategy keyword)]
-                (let [effective (types/effective-type-for-coercion coercion-strategy)]
-                  (if (types/is-coercible? coercion-strategy (:base_type field) effective)
-                    [effective coercion-strategy]
-                    (throw (ex-info (i18n/tru "Incompatible coercion strategy.")
-                                    {:status-code 400
-                                     :base-type (:base_type field)
-                                     :coercion-strategy coercion-strategy
-                                     :effective-type effective
-                                     :response/keys #{:base-type :coercion-strategy :effective-type}}))))))
-        removed-fk?        (removed-fk-semantic-type? (:semantic_type field) new-semantic-type)
-        fk-target-field-id (get body :fk_target_field_id (:fk_target_field_id field))]
-    ;; validate that fk_target_field_id is a valid Field in the same database
-    (check-can-point-at-field! id fk-target-field-id (:fk_target_field_id field) :fk_target_field_id)
-    (when (and display-name
-               (not removed-fk?)
-               (not= (:display_name field) display-name))
-      (warehouse-schema-rest.db/rename-dimension-for-field! id display-name))
-    (t2/with-transaction [_conn]
-      (when removed-fk?
-        (clear-dimension-on-fk-change! field))
-      (clear-dimension-on-type-change! field (:base_type field) new-semantic-type)
-      (schema.field-user-settings/upsert-field-user-settings!
-       field
-       (cond-> body
-         (or removed-fk? (contains? body :fk_target_field_id))
-         (assoc :fk_target_field_id (when-not removed-fk? fk-target-field-id))
-
-         (contains? body :coercion_strategy)
-         (assoc :effective_type effective-type :coercion_strategy coercion-strategy))))
-    (when (some? json-unfolding)
-      (update-nested-fields-on-json-unfolding-change! field json-unfolding))
-    ;; return updated field. note the fingerprint on this might be out of date if the task below would replace them
-    ;; but that shouldn't matter for the datamodel page
-    (let [updated (warehouse-schema-rest.db/field id)]
-      (u/prog1 (-> updated
-                   (t2/hydrate :dimensions :has_field_values)
-                   (schema.field/hydrate-target-with-data-model-perms))
-        (events/publish-event! :event/field-update {:object <> :user-id api/*current-user-id*})
-        (when (not= effective-type (:effective_type field))
-          (analytics/track-event! :snowplow/simple_event {:event "field_effective_type_change" :target_id id})
-          ;; Run with admin perms to match behavior during normal sync.
-          (quick-task/submit-task! (fn [] (request/as-admin (sync/refingerprint-field! updated)))))))))
+;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
+;; use our API + we will need it when we make auto-TypeScript-signature generation happen
+;;
+#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
+(api.macros/defendpoint :put "/by-name"
+  "Update the Field named by `db`, `schema`, `table` and `field`, as `PUT /api/field/:id` does. See
+  `GET /api/field/by-name`. A 409 refuses a name that several Fields the user can read share."
+  [_route-params
+   query-params :- natural-keys/FieldQuery
+   body :- UpdateFieldBody]
+  (update-field! (natural-keys/field-id query-params true) body))
 
 ;;; ------------------------------------------------- Field Metadata -------------------------------------------------
 
@@ -252,31 +232,23 @@
                     [:id ms/PositiveInt]]
    _query-params
    {dimension-type :type, dimension-name :name, human-readable-field-id :human_readable_field_id}
-   :- [:map {:closed true}
-       [:type                    [:enum {:decode/normalize lib.schema.common/normalize-keyword} :internal :external]]
-       [:name                    ms/NonBlankString]
-       [:human_readable_field_id {:optional true} [:maybe ms/PositiveInt]]]]
+   :- [:merge
+       [:select-keys ::warehouse-schema.schema/dimension.update [:human_readable_field_id]]
+       [:map {:closed true}
+        [:type ::warehouse-schema.schema/dimension.type]
+        [:name ms/NonBlankString]]]]
   (api/write-check :model/Field id)
-  (api/check (or (= dimension-type :internal)
-                 (and (= dimension-type :external)
-                      human-readable-field-id))
-             [400 "Foreign key based remappings require a human readable field id"])
   (let [existing-dimension (warehouse-schema-rest.db/dimension-for-field id)]
-    (check-can-point-at-field! id human-readable-field-id
-                               (:human_readable_field_id existing-dimension)
-                               :human_readable_field_id)
+    (check-can-point-at-field human-readable-field-id (:human_readable_field_id existing-dimension))
     (if-let [dimension existing-dimension]
-      (warehouse-schema-rest.db/update-dimension! (u/the-id dimension)
-                                                  {:type                    dimension-type
-                                                   :name                    dimension-name
-                                                   :human_readable_field_id human-readable-field-id})
-      (warehouse-schema-rest.db/insert-dimension!
-       {:field_id                id
-        :type                    dimension-type
-        :name                    dimension-name
-        :human_readable_field_id human-readable-field-id})))
-  (events/publish-event! :event/field-update {:object  (warehouse-schema-rest.db/field id)
-                                              :user-id api/*current-user-id*})
+      (dimension/update-dimensions! [{:id                      (u/the-id dimension)
+                                      :type                    dimension-type
+                                      :name                    dimension-name
+                                      :human_readable_field_id human-readable-field-id}])
+      (first (dimension/create-dimensions! [{:field_id                id
+                                             :type                    dimension-type
+                                             :name                    dimension-name
+                                             :human_readable_field_id human-readable-field-id}]))))
   (warehouse-schema-rest.db/dimension-for-field id))
 
 (api.macros/defendpoint :delete "/:id/dimension" :- ::api/generic-204-no-content
@@ -284,9 +256,8 @@
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (api/write-check :model/Field id)
-  (warehouse-schema-rest.db/delete-dimensions-for-field! id)
-  (events/publish-event! :event/field-update {:object  (warehouse-schema-rest.db/field id)
-                                              :user-id api/*current-user-id*})
+  (when-let [dimension (warehouse-schema-rest.db/dimension-for-field id)]
+    (dimension/delete-dimensions! [(:id dimension)]))
   api/generic-204-no-content)
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
@@ -303,17 +274,6 @@
   (let [field (api/query-check (warehouse-schema-rest.db/field id))]
     (parameters.field/field->values field)))
 
-(defn- validate-human-readable-pairs
-  "Human readable values are optional, but if present they must be present for each field value. Throws if invalid,
-  returns a boolean indicating whether human readable values were found."
-  [value-pairs]
-  (let [human-readable-missing? #(= ::not-found (get % 1 ::not-found))
-        has-human-readable-values? (not-any? human-readable-missing? value-pairs)]
-    (api/check (or has-human-readable-values?
-                   (every? human-readable-missing? value-pairs))
-               [400 "If remapped values are specified, they must be specified for all field values"])
-    has-human-readable-values?))
-
 (api.macros/defendpoint :post "/:id/values" :- [:map {:closed true} [:status [:= :success]]]
   "Update the fields values and human-readable values for a `Field` whose semantic type is
   `category`/`city`/`state`/`country` or whose base type is `type/Boolean`. The human-readable values are optional."
@@ -321,17 +281,15 @@
                     [:id ms/PositiveInt]]
    _query-params
    {value-pairs :values} :- [:map {:closed true}
-                             [:values ms/FieldValuesList]]]
+                             [:values ::warehouse-schema.schema/field-values.value-pairs]]]
   (let [field (api/write-check (warehouse-schema-rest.db/field id))]
     (api/check (field-values/field-should-have-field-values? field)
                [400 (str "You can only update the human readable values of a mapped values of a Field whose value of "
                          "`has_field_values` is `list` or whose 'base_type' is 'type/Boolean'.")])
-    (let [human-readable-values? (validate-human-readable-pairs value-pairs)
-          values                 (map first value-pairs)
-          human-readable-values  (when human-readable-values?
-                                   (map second value-pairs))
-          updated-pk             (warehouse-schema-rest.db/update-or-insert-full-field-values!
-                                  (u/the-id field) values human-readable-values)]
+    (let [values                (map first value-pairs)
+          human-readable-values (not-empty (into [] (comp (filter #(= 2 (count %))) (map second)) value-pairs))
+          updated-pk            (field-values/update-or-create-full-field-values!
+                                 (u/the-id field) values human-readable-values)]
       (api/check-500 (pos? updated-pk))))
   {:status :success})
 
@@ -364,7 +322,7 @@
    Database is set up to automatically sync FieldValues, they will be recreated during the next cycle."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
-  (field-values/clear-field-values-for-field! (api/write-check (warehouse-schema-rest.db/field id)))
+  (field-values/delete-field-values! (field-values/ids-of-fields [(u/the-id (api/write-check (warehouse-schema-rest.db/field id)))]))
   {:status :success})
 
 ;;; --------------------------------------------------- Searching ----------------------------------------------------

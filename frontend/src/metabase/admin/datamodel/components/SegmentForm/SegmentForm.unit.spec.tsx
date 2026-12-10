@@ -9,6 +9,7 @@ import { createMockState } from "__support__/state";
 import { act, renderWithProviders, screen } from "__support__/ui";
 import type { EnterpriseSettings } from "metabase-types/api";
 import {
+  createMockCollection,
   createMockDatabase,
   createMockSegment,
   createMockTable,
@@ -19,13 +20,13 @@ import { SegmentForm } from "./SegmentForm";
 
 type SetupOpts = {
   isTablePublished?: boolean;
-  remoteSyncType?: EnterpriseSettings["remote-sync-type"];
+  remoteSyncType?: EnterpriseSettings["git-sync-type"];
 };
 
 const setup = ({ remoteSyncType, isTablePublished }: SetupOpts) => {
   const db = createMockDatabase();
   const table = createMockTable({
-    is_published: isTablePublished,
+    collection: isTablePublished ? createMockCollection() : null,
   });
   const segment = createMockSegment({
     name: "My wonderful segment",
@@ -41,8 +42,8 @@ const setup = ({ remoteSyncType, isTablePublished }: SetupOpts) => {
       "token-features": createMockTokenFeatures({
         remote_sync: true,
       }),
-      "remote-sync-type": remoteSyncType,
-      "remote-sync-enabled": !!remoteSyncType,
+      "git-sync-type": remoteSyncType,
+      "git-sync-enabled": !!remoteSyncType,
     }),
   });
 

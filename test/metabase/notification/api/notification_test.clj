@@ -1,6 +1,7 @@
 (ns metabase.notification.api.notification-test
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.notification.api.notification-test]}}}}}}
   (:require
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [java-time.api :as t]
    [medley.core :as m]
@@ -8,6 +9,8 @@
    [metabase.channel.email.messages :as messages]
    [metabase.collections.models.collection :as collection]
    [metabase.collections.test-utils :refer [personal-collection-id]]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.notification.core :as notification]
    [metabase.notification.models :as models.notification]
    [metabase.notification.send :as notification.send]
@@ -193,7 +196,12 @@
                                                   :type "notification-subscription/cron"
                                                   :event_name nil
                                                   :cron_schedule "0 0 0 * * ?"}]
-                                 :handlers [{:recipients [{:id (mt/malli=? int?)
+                                 :handlers [{:id            (mt/malli=? int?)
+                                             :channel_type  "channel/email"
+                                             :channel_id    nil
+                                             :template_id   nil
+                                             :active        true
+                                             :recipients [{:id (mt/malli=? int?)
                                                            :type "notification-recipient/user"
                                                            :user_id (mt/user->id :rasta)
                                                            :permissions_group_id nil
@@ -215,6 +223,16 @@
               slack-details (-> created :handlers first :recipients first :details)]
           (is (=? {:value "#work" :channel_id "C001"}
                   slack-details)))))))
+
+(deftest create-notification-invalid-cron-test
+  (mt/with-model-cleanup [:model/Notification]
+    (mt/with-temp [:model/Card {card-id :id}]
+      (testing "an invalid cron schedule is a 400"
+        (mt/user-http-request :crowberto :post 400 "notification"
+                              {:payload       {:card_id card-id}
+                               :payload_type  "notification/card"
+                               :subscriptions [{:type          "notification-subscription/cron"
+                                                :cron_schedule "not a cron"}]})))))
 
 (deftest create-notification-error-test
   (testing "require auth"
@@ -658,6 +676,31 @@
             (is (t2/exists? :model/NotificationCard :id existing-payload-id))
             (is (= 1 (t2/count :model/NotificationSubscription :notification_id existing-id)))))))))
 
+(deftest send-unsaved-card-notification-omits-management-links-test
+  (testing "POST /api/notification/send emails from unsaved alert have no manage or unsubscribe link"
+    (let [mp (mt/metadata-provider)]
+      (mt/with-temp [:model/Card {card-id :id} {:dataset_query (lib/query mp (lib.metadata/table mp (mt/id :venues)))}]
+        (notification.tu/with-channel-fixtures [:channel/email]
+          (let [emails (:channel/email
+                        (notification.tu/with-captured-channel-send!
+                          (mt/user-http-request :crowberto :post 200 "notification/send"
+                                                {:payload_type :notification/card
+                                                 :payload      {:card_id        card-id
+                                                                :send_condition :has_result
+                                                                :send_once      false}
+                                                 :handlers     [{:channel_type :channel/email
+                                                                 :recipients   [{:type    :notification-recipient/user
+                                                                                 :user_id (mt/user->id :crowberto)}
+                                                                                {:type    :notification-recipient/raw-value
+                                                                                 :details {:value "user@example.com"}}]}]})))]
+            (is (= 2 (count emails)))
+            (doseq [email emails
+                    :let [content (-> email :message first :content)]]
+              (testing (str/join ", " (:recipients email))
+                (is (str/includes? content "Sent from"))
+                (is (not (str/includes? content "Manage your subscriptions")))
+                (is (not (str/includes? content "Unsubscribe")))))))))))
+
 (deftest get-notification-permissions-test
   (mt/with-temp
     [:model/User {third-user-id :id} {:is_superuser false}]
@@ -774,10 +817,10 @@
               change-notification-creator (fn [user-id]
                                             ;; :model/Notification prevents updating creator_id, so we need to use table
                                             ;; name
-                                            (t2/update! :notification :id (:id notification) {:creator_id user-id}))
+                                            (t2/update! (t2/table-name :model/Notification) :id (:id notification) {:creator_id user-id}))
               move-card-collection        (fn [user-id]
                                             (t2/update! :model/Card :id (-> notification :payload :card_id)
-                                                        {:collection_id (t2/select-one-pk :model/Collection :personal_owner_id user-id)}))]
+                                                        {:collection_id (personal-collection-id user-id)}))]
           (mt/with-premium-features #{}
             (testing "admin can update"
               (update! :crowberto 200))
@@ -1386,6 +1429,47 @@
                                                  (assoc-in notification [:payload :send_condition] "goal_above"))]
                 (is (empty? emails))))))))))
 
+(deftest archive-notification-reads-deactivated-recipients-once-test
+  (mt/with-model-cleanup [:model/Notification]
+    (notification.tu/with-channel-fixtures [:channel/email]
+      (mt/with-temp [:model/User u1 {:is_active false}
+                     :model/User u2 {:is_active false}
+                     :model/User u3 {:is_active false}
+                     :model/User u4 {:is_active false}
+                     :model/User u5 {:is_active false}
+                     :model/User u6 {:is_active false}]
+        (let [users    [u1 u2 u3 u4 u5 u6]
+              archive! (fn [n]
+                         (notification.tu/with-card-notification
+                           [{noti-id :id :as notification}
+                            {:notification {:creator_id (mt/user->id :crowberto)}
+                             :card         {:name "Test Card"}
+                             :handlers     [{:channel_type "channel/email"
+                                             :recipients   (into [{:type    :notification-recipient/raw-value
+                                                                   :details {:value "user@example.com"}}
+                                                                  {:type    :notification-recipient/user
+                                                                   :user_id (mt/user->id :rasta)}]
+                                                                 (map (fn [user]
+                                                                        {:type    :notification-recipient/user
+                                                                         :user_id (:id user)}))
+                                                                 (take n users))}]}]
+                           (let [calls  (atom nil)
+                                 emails (notification.tu/with-mock-inbox-email!
+                                          (with-send-messages-sync!
+                                            (t2/with-call-count [call-count]
+                                              (mt/user-http-request :crowberto :put 200 (format "notification/%d" noti-id)
+                                                                    (assoc notification :active false))
+                                              (reset! calls (call-count)))))]
+                             {:calls @calls
+                              :bcc   (set (mapcat :bcc emails))})))]
+          (archive! 2)
+          (let [two (archive! 2)
+                six (archive! 6)]
+            (is (= (:calls two) (:calls six)))
+            (testing "every deactivated recipient is notified"
+              (is (= (into #{"user@example.com" "rasta@metabase.com"} (map :email) users)
+                     (:bcc six))))))))))
+
 (deftest validate-email-domains-test
   (mt/when-ee-evailable
    (mt/with-premium-features #{:email-allow-list}
@@ -1490,3 +1574,35 @@
                 (is (=? {:status "skipped" :skip_reason "No results"}
                         (mt/user-http-request :crowberto :post 200 "notification/send"
                                               (make-req card-id))))))))))))
+
+(deftest send-unsaved-notification-external-unsubscribe-link-test
+  (let [email "external@example.com"
+        mp (mt/metadata-provider)]
+    (notification.tu/with-card-notification
+      [saved-alert {:handlers [{:channel_type :channel/email
+                                :recipients   [{:type    :notification-recipient/raw-value
+                                                :details {:value email}}]}]}]
+      (mt/with-temp [:model/Card {card-id :id} {:dataset_query (lib/query mp (lib.metadata/table mp (mt/id :products)))}]
+        (let [handler-id (-> saved-alert :handlers first :id)]
+          (notification.tu/with-channel-fixtures [:channel/email]
+            (testing "A draft cannot sign an unsubscribe link for another user's alert"
+              (let [messages (notification.tu/with-captured-channel-send!
+                               (mt/user-http-request :rasta :post 200 "notification/send"
+                                                     {:payload_type :notification/card
+                                                      :payload      {:card_id card-id :send_condition :has_result}
+                                                      :handlers     [{:id           handler-id
+                                                                      :channel_type :channel/email
+                                                                      :recipients   [{:type    :notification-recipient/raw-value
+                                                                                      :details {:value email}
+                                                                                      :notification_handler_id handler-id}]}]}))
+                    [message] (:channel/email messages)]
+                (is (= [email] (:recipients message)))
+                (is (not (str/includes? (-> message :message first :content) "Unsubscribe")))))
+            (testing "Sending the saved alert still includes its unsubscribe link"
+              (let [messages (notification.tu/with-captured-channel-send!
+                               (mt/user-http-request :crowberto :post 200
+                                                     (format "notification/%d/send" (:id saved-alert))))
+                    [message] (:channel/email messages)]
+                (is (= [email] (:recipients message)))
+                (is (str/includes? (-> message :message first :content)
+                                   (str "notification-handler-id=" handler-id)))))))))))

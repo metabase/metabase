@@ -48,14 +48,20 @@
   "Search-model strings backed by `report_card`, moderated as \"card\"."
   #{"card" "dataset" "metric"})
 
+(def curation-features
+  "The premium feature of each curation signal of [[feature-gates]], any one of which lets a Metabot be limited to
+  curated content."
+  {:verified?      :content-verification
+   :official?      :official-collections
+   :remote-synced? :remote-sync
+   :library?       :library})
+
 (defn- feature-gates
   "Which curation signals the licence currently grants. The signals are read live from the source tables, where a
-  review, an official collection, or a Library stays after a downgrade, so each one counts only while its feature
-  is active, as in [[metabot.db/metabot-metrics-and-models]] and the in-place search filter."
+  review, an official or remote-synced collection, or a Library stays after a downgrade, so each one counts only
+  while its feature is active, as in [[metabot.db/metabot-metrics-and-models]] and the in-place search filter."
   []
-  {:verified? (premium-features/has-feature? :content-verification)
-   :official? (premium-features/has-feature? :official-collections)
-   :library?  (premium-features/has-feature? :library)})
+  (update-vals curation-features premium-features/has-feature?))
 
 (defn- verified-item-ids
   "Subset of `ids` whose most-recent moderation review for `item-type` is \"verified\"."
@@ -65,29 +71,48 @@
     (metabot.db/verified-item-ids ids item-type)))
 
 (defn- collection-info
-  "`collection-id → {:authority_level :location :type}` for the given ids."
+  "`collection-id → {:authority_level :is_remote_synced :location :type}` for the given ids."
   [coll-ids]
   (when (seq coll-ids)
     (update-vals (metabot.db/collection-curation-info-by-id coll-ids)
-                 #(select-keys % [:authority_level :location :type]))))
+                 #(select-keys % [:authority_level :is_remote_synced :location :type]))))
+
+(defn- root-id-of
+  "The id of the top-level ancestor in `location`, or nil for a top-level Collection."
+  [location]
+  (when (and location (not= "/" location))
+    (first (collection/location-path->ids location))))
+
+(defn- root-collection-types
+  "The type of the top-level ancestors of the Collections of `coll-id->info`, by ancestor id, read together."
+  [coll-id->info]
+  (let [root-ids (into #{} (keep (comp root-id-of :location)) (vals coll-id->info))]
+    (if (seq root-ids)
+      (into {}
+            (keep (fn [[id {:keys [location type]}]] (when (= "/" location) [id type])))
+            (metabot.db/collection-curation-info-by-id root-ids))
+      {})))
 
 (defn- root-collection-type-of
-  [coll-id->info coll-id]
-  (let [{:keys [location type]} (get coll-id->info coll-id)]
-    (collection/root-collection-type {:collection_id       coll-id
-                                      :collection_location location
-                                      :collection_type     type})))
+  "The `:type` of the top-level ancestor of the Collection with `coll-id`, which is its own type when it is top-level."
+  [coll-id->info root-id->type coll-id]
+  (when coll-id
+    (let [{:keys [location type]} (get coll-id->info coll-id)]
+      (if-let [root-id (root-id-of location)]
+        (get root-id->type root-id)
+        type))))
 
 (defn- moderatable-curation-signals
   "`[id signal-map]` pairs for collection-housed, moderatable models (report_card-backed and dashboards). An archived
   item, or a Card owned by a document, gets no pair: search never returns either, so neither is curated."
   [search-model t2-model item-type ids]
-  (let [{:keys [verified? official? library?]} (feature-gates)
+  (let [{:keys [verified? official? remote-synced? library?]} (feature-gates)
         rows     (->> (case t2-model
                         :model/Card      (metabot.db/card-curation-rows ids)
                         :model/Dashboard (metabot.db/dashboard-curation-rows ids))
                       (remove #(or (:archived %) (:document_id %))))
         coll     (collection-info (into #{} (keep :collection_id) rows))
+        roots    (if library? (root-collection-types coll) {})
         verified (if verified? (verified-item-ids (mapv :id rows) item-type) #{})]
     (for [{:keys [id collection_id]} rows]
       [id {:model                search-model
@@ -95,30 +120,31 @@
            ;; authority_level is keyword-transformed on read (collection :type is not — it stays a string,
            ;; which is what curated? and library-root-collection-types expect)
            :official_collection  (and official? (= :official (:authority_level (get coll collection_id))))
-           :root_collection_type (when library? (root-collection-type-of coll collection_id))}])))
+           :is_remote_synced     (and remote-synced? (:is_remote_synced (get coll collection_id)))
+           :root_collection_type (when library? (root-collection-type-of coll roots collection_id))}])))
 
 (defn- table-curation-signals
-  "`[id signal-map]` pairs for tables, whose curation comes from is_published, data_layer, and data_authority. An
-  inactive or hidden table, or one on a routing destination or the audit database, gets no pair: search never
-  returns it, so it isn't curated.
-  root_collection_type is intentionally omitted: the table search spec joins the collection only for
+  "The `[id signal-map]` pairs for tables, whose curation comes from is_published and data_layer.
+  An inactive or hidden table, or one on a routing destination or the audit database, gets no pair: search
+  never returns it, so it isn't curated.
+  The pairs intentionally omit root_collection_type: the table search spec joins the collection only for
   published tables, and for a published table is_published already decides curation, so the root type never
-  changes a table's verdict. Omitting it avoids re-deriving from a possibly-stale collection_id, and lets
-  curated? coerce is_published consistently (only true/1 count)."
+  changes a table's verdict.
+  Omitting it avoids re-deriving from a possibly-stale collection_id.
+  The is_published signal is coerced to a boolean here, so a Table without settings counts as unpublished."
   [ids]
   (let [{:keys [library?]} (feature-gates)
         rows          (metabot.db/table-curation-rows ids)
         destinations  (let [db-ids (into #{} (keep :db_id) rows)]
                         (if (seq db-ids) (metabot.db/destination-database-ids db-ids) #{}))]
-    (for [{:keys [id db_id active visibility_type is_published data_layer data_authority]} rows
+    (for [{:keys [id db_id active is_published data_layer]} rows
           :when (and active
-                     (nil? visibility_type)
+                     (not= :hidden (some-> data_layer keyword))
                      (not (contains? destinations db_id))
                      (not= db_id audit-app/audit-db-id))]
-      [id {:model          "table"
-           :is_published   (and library? is_published)
-           :data_layer     data_layer
-           :data_authority data_authority}])))
+      [id {:model        "table"
+           :is_published (boolean (and library? is_published))
+           :data_layer   data_layer}])))
 
 (defn- curation-signals
   "`[id signal-map]` pairs for the given search-model string and ids, read from source-of-truth tables."
@@ -528,9 +554,7 @@
   "[[check-curated-subject!]] in order for each of `metric-ids` naming a Card the current user can read, so a missing
   or unreadable id gets the handler's own answer and an unreadable Card doesn't reveal whether it's curated."
   [metric-ids]
-  (let [readable (into #{}
-                       (comp (filter mi/can-read?) (map :id))
-                       (t2/hydrate (metabot.db/cards-with-ids (into [] (distinct) metric-ids)) :can_read))]
+  (let [readable (into #{} (map :id) (mi/readable (metabot.db/cards-with-ids (into [] (distinct) metric-ids))))]
     (doseq [id metric-ids
             :when (contains? readable id)]
       (check-curated-subject! (str "metric " id) ["metric" id]))))
@@ -544,6 +568,14 @@
                           (when (= :mbql.stage/native (:lib/type stage))
                             (dissoc stage :template-tags)))))
 
+(defn curated-query?
+  "Whether everything `query` reads is curated or covered, as [[check-curated-query!]] judges it."
+  [query]
+  (let [query (cond-> query
+                (not (:lib/metadata query))
+                (->> (lib/query (lib-be/application-database-metadata-provider (:database query)))))]
+    (empty? (uncurated-query-sources (without-native-refs query)))))
+
 (defn check-curated-query!
   "Reject `query` — a query the conversation holds, as a lib query or a query map with `:database` — unless everything
   it reads is curated or covered (see [[uncurated-query-sources]]), naming it by `label`. A native stage is left to
@@ -556,8 +588,5 @@
   tells a user who already holds the query whether its entities are curated. Accepted: that user put the query in
   the conversation, and the alternative is a second permission walk ahead of the processor's own."
   [label query]
-  (let [query (cond-> query
-                (not (:lib/metadata query))
-                (->> (lib/query (lib-be/application-database-metadata-provider (:database query)))))]
-    (when (seq (uncurated-query-sources (without-native-refs query)))
-      (recoverable.common/not-curated! {:label label}))))
+  (when-not (curated-query? query)
+    (recoverable.common/not-curated! {:label label})))

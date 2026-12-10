@@ -92,6 +92,7 @@ Most viewed dashboards, questions, and tables in your Metabase.
 Cards:
 
 - Most viewed dashboards
+- Most viewed documents
 - Most viewed models
 - Most viewed questions
 - Most viewed tables
@@ -553,12 +554,14 @@ Some columns in the models above hold one of a fixed set of values.
 
 The Topic column on the [Activity log](#activity-log) model takes one of:
 
+- action-test-create
+- action-test-delete
+- action-test-run-start
+- action-test-run-timeout
+- action-test-update
 - action-v2-execute
-- alert-create
-- alert-delete
 - alert-send
 - alert-unsubscribe
-- alert-update
 - api-key-create
 - api-key-delete
 - api-key-regenerate
@@ -606,12 +609,16 @@ The Topic column on the [Activity log](#activity-log) model takes one of:
 - group-delete
 - group-membership-create
 - group-membership-delete
-- group-membership-update
 - group-update
 - install
 - mcp-jwt-token-issued
 - measure-create
 - measure-delete
+- measure-test-create
+- measure-test-delete
+- measure-test-run-start
+- measure-test-run-timeout
+- measure-test-update
 - measure-update
 - mfa-disabled
 - mfa-enrolled
@@ -623,8 +630,10 @@ The Topic column on the [Activity log](#activity-log) model takes one of:
 - notification-unsubscribe-undo-ex
 - notification-update
 - password-changed
+- password-reset-forced
 - password-reset-initiated
 - password-reset-successful
+- permission-preview-start
 - remote-sync-create-branch
 - remote-sync-export
 - remote-sync-import
@@ -634,12 +643,16 @@ The Topic column on the [Activity log](#activity-log) model takes one of:
 - security-advisory-match
 - segment-create
 - segment-delete
+- segment-test-create
+- segment-test-delete
+- segment-test-run-start
+- segment-test-run-timeout
+- segment-test-update
 - segment-update
 - session-revoked
 - sessions-revoked
 - setting-update
 - subscription-create
-- subscription-delete
 - subscription-send
 - subscription-unsubscribe
 - subscription-unsubscribe-undo
@@ -651,6 +664,14 @@ The Topic column on the [Activity log](#activity-log) model takes one of:
 - table-unpublish
 - tenant-create
 - tenant-update
+- test-fixture-create
+- test-fixture-delete
+- test-fixture-update
+- test-suite-create
+- test-suite-delete
+- test-suite-run-start
+- test-suite-run-timeout
+- test-suite-update
 - transform-create
 - transform-delete
 - transform-inspect-discover
@@ -687,6 +708,7 @@ The Query Source column on the [Query log](#query-log) model takes one of:
 - csv-download
 - dashboard
 - dashboard-subscription
+- dynamic-goal
 - embedded-csv-download
 - embedded-dashboard
 - embedded-json-download

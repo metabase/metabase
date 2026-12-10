@@ -274,13 +274,42 @@
     (assoc details :open_tab tab)
     details))
 
+(defn- with-current-filter-values
+  "The dashboard `details` with each filter's value on the user's screen as `:current_value`, from `filter-values`,
+  the `{:id :value}` maps the frontend sent.
+  A filter the frontend sent no value for, or sent without a `:value`, keeps no `:current_value`, so its value is
+  unknown.
+  A value for a filter the dashboard doesn't have is dropped."
+  [details filter-values]
+  (let [id->value (into {}
+                        (comp (filter #(contains? % :value))
+                              (map (juxt :id :value)))
+                        filter-values)]
+    (update details :parameters (fn [parameters]
+                                  (for [{:keys [id] :as parameter} parameters]
+                                    (cond-> parameter
+                                      (contains? id->value id) (assoc :current_value (get id->value id))))))))
+
+(defn- dashboard-preamble
+  "The line above a viewed dashboard, saying what its filters' values mean when the frontend sent them."
+  [{filter-values :parameters}]
+  (te/lines "The user is currently looking at the details of a dashboard:"
+            (if (some? filter-values)
+              (str "Each filter's `current_value` is the value applied to the cards on the user's screen, and a filter"
+                   " marked `cleared` has no value applied. A filter with neither has an unknown value on screen."
+                   " A value is the one the filter runs with, which can be an ID where the filter shows the user a"
+                   " name.")
+              "The filter values on the user's screen are unknown.")))
+
 (defmethod format-entity "dashboard"
   [entity]
   (fetch-and-format entity
-                    "The user is currently looking at the details of a dashboard:"
+                    (dashboard-preamble entity)
                     #(update (entity-details/get-dashboard-details {:dashboard-id (:id entity)})
                              :structured-output
-                             (fn [details] (some-> details (with-open-tab (:tab_id entity)))))
+                             (fn [details] (some-> details
+                                                   (with-open-tab (:tab_id entity))
+                                                   (with-current-filter-values (:parameters entity)))))
                     llm-shape/dashboard->xml))
 
 ;;; Viewing Context Formatting
@@ -603,12 +632,22 @@
 
 ;;; Context Enrichment
 
+(defn time-context
+  "The template variables for the date lines of the message-injection template: `:current_time` and
+  `:first_day_of_week`.
+
+  `:current_time` comes from `context`. `:first_day_of_week` comes from the `start-of-week` setting, so that it
+  matches how queries group weeks. A `:first_day_of_week` in `context` has no effect."
+  [context]
+  {:current_time      (format-current-time context)
+   :first_day_of_week (-> (lib-be/start-of-week) (or :sunday) name u/capitalize-en)})
+
 (defn enrich-context-for-template
   "Enrich context with all necessary variables for rendering the message-injection template.
 
   Takes raw context from API and returns map suitable for template rendering:
   - :current_time - Formatted user time string
-  - :first_day_of_week - Calendar week start (default 'Sunday')
+  - :first_day_of_week - Calendar week start, from the `start-of-week` setting
   - :current_user_info - Formatted current user info and glossary
   - :viewing_context - Formatted viewing context
   - :recent_views - Formatted recent views
@@ -617,8 +656,7 @@
   content is contributed separately, via a profile's `:system-prompt-context` hook (see
   `metabase.metabot.agent.messages/build-system-message`)."
   [context]
-  {:current_time (format-current-time context)
-   :first_day_of_week (get context :first_day_of_week "Sunday")
-   :current_user_info (format-current-user-info context)
-   :viewing_context (format-viewing-context context)
-   :recent_views (format-recent-views context)})
+  (merge (time-context context)
+         {:current_user_info (format-current-user-info context)
+          :viewing_context (format-viewing-context context)
+          :recent_views (format-recent-views context)}))

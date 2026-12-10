@@ -132,8 +132,7 @@
 (deftest ^:parallel build-system-message-content-test
   (testing "builds complete system message"
     (let [profile {:prompt-template "embedding-next.selmer"}
-          context {:current_time "2024-01-15 14:30:00"
-                   :sql-dialect "postgresql"}
+          context {:current_time "2024-01-15 14:30:00"}
           tools {}
           content (prompts/build-system-message-content profile context tools [])]
       (is (some? content))
@@ -142,18 +141,6 @@
       (is (re-find #"Metabot" content))
       (is (not (str/includes? content "2024-01-15 14:30:00"))
           "current time is not in system message (moved to message injection)"))))
-
-(deftest ^:parallel build-system-message-content-test-2
-  (testing "includes dialect instructions when dialect specified"
-    (let [profile {:prompt-template "embedding-next.selmer"}
-          context {:current_time "2024-01-15 14:30:00"
-                   :sql-dialect "postgresql"}
-          tools {}
-          content (prompts/build-system-message-content profile context tools [])]
-      (is (some? content))
-      ;; Note: The embedding template might not reference dialect instructions,
-      ;; but they should be available in the template context
-      (is (string? content)))))
 
 (deftest ^:parallel build-system-message-content-test-3
   (testing "falls back to default message if template not found"
@@ -196,30 +183,27 @@
       (is (not (str/includes? content "dashboard 42")))
       (is (not (str/includes? content "recently viewed"))))))
 
-(deftest ^:parallel inject-context-test
-  (testing "prepends the rendered context block to the message"
-    (let [injected (prompts/inject-context {:current_time      "2024-01-15 14:30:00"
-                                            :first_day_of_week "Monday"}
-                                           "Show me revenue")]
-      (is (str/starts-with? injected "<context>"))
-      (is (str/ends-with? injected "Show me revenue"))
-      (is (str/includes? injected "2024-01-15 14:30:00"))
-      (is (str/includes? injected "Monday")))))
+(deftest ^:parallel context-injection-test
+  (testing "renders the context block"
+    (let [block (prompts/context-injection {:current_time      "2024-01-15 14:30:00"
+                                            :first_day_of_week "Monday"})]
+      (is (str/starts-with? block "<context>"))
+      (is (str/includes? block "2024-01-15 14:30:00"))
+      (is (str/includes? block "Monday")))))
 
-(deftest ^:parallel inject-context-recent-views-test
-  (testing "recent views are injected into the message"
-    (let [recent   "Here are some items the user has recently viewed: card 7"
-          injected (prompts/inject-context {:recent_views recent} "Show me revenue")]
-      (is (str/starts-with? injected "<context>"))
-      (is (str/includes? injected recent)))))
+(deftest ^:parallel context-injection-recent-views-test
+  (testing "the block holds the recent views"
+    (let [recent "Here are some items the user has recently viewed: card 7"
+          block  (prompts/context-injection {:recent_views recent})]
+      (is (str/starts-with? block "<context>"))
+      (is (str/includes? block recent)))))
 
-(deftest ^:parallel inject-context-no-context-test
-  (testing "message is returned unchanged when there is nothing to inject"
-    (is (= "Hi" (prompts/inject-context {} "Hi")))
-    (is (= "Hi" (prompts/inject-context {:viewing_context ""
-                                         :current_time    ""
-                                         :recent_views    ""}
-                                        "Hi")))))
+(deftest ^:parallel context-injection-no-context-test
+  (testing "returns nil when there is nothing to show"
+    (is (nil? (prompts/context-injection {})))
+    (is (nil? (prompts/context-injection {:viewing_context ""
+                                          :current_time    ""
+                                          :recent_views    ""})))))
 
 (deftest ^:parallel build-system-message-content-test-8
   (testing "builds exploration system message"
@@ -293,8 +277,7 @@
 (deftest ^:parallel build-system-message-content-test-9
   (testing "renders sql querying template with literal model syntax"
     (let [profile {:prompt-template "sql-querying-only.selmer"}
-          context {:current_time "2024-01-15 14:30:00"
-                   :sql-dialect "postgresql"}
+          context {:current_time "2024-01-15 14:30:00"}
           tools {}
           content (prompts/build-system-message-content profile context tools [])]
       (is (some? content))
@@ -353,6 +336,13 @@
           (is (not (str/includes? with-tool "direct the user to the dashboard builder")))
           (is (not (str/includes? without-tool "write_dashboard")))
           (is (str/includes? without-tool "direct the user to the dashboard builder"))))
+      (testing "internal Metabot is told to build charts for a dashboard only when it can build queries"
+        (let [with-queries    (render "internal.selmer" {"write_dashboard" nil, "construct_notebook_query" nil})
+              without-queries (render "internal.selmer" {"write_dashboard" nil})]
+          (is (str/includes? with-queries "For a dashboard about a topic, build its charts"))
+          (is (not (str/includes? without-queries "build its charts")))
+          (is (str/includes? without-queries (str "For a dashboard about a topic, search for existing questions about"
+                                                  " it and add them all in one call with `card_id`")))))
       (doseq [template ["natural-language-querying-only.selmer" "natural-language-querying-fallback.selmer"]]
         (testing template
           (is (str/includes? (render template {"write_dashboard" nil})

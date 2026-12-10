@@ -23,13 +23,20 @@ import {
 import { loadMetadataForCard } from "metabase/questions/actions";
 import { setErrorPage } from "metabase/redux/app";
 import type { DispatchFn } from "metabase/redux/hooks";
-import { INITIALIZE_QB } from "metabase/redux/query-builder";
+import {
+  INITIALIZE_QB,
+  addMetabotCardBaseline,
+  setPendingMetabotCard,
+} from "metabase/redux/query-builder";
 import type {
   Dispatch,
   GetState,
   QueryBuilderUIControls,
 } from "metabase/redux/store";
-import { fetchTableMetadataAndForeignKeys } from "metabase/redux/tables";
+import {
+  fetchTableMetadata,
+  fetchTableMetadataAndForeignKeys,
+} from "metabase/redux/tables";
 import type { Location } from "metabase/router";
 import { navigate } from "metabase/router";
 import * as Urls from "metabase/urls";
@@ -50,6 +57,8 @@ import { resetQB } from "../../store/actions";
 import {
   getIsEditingInDashboard,
   getNotebookNativePreviewSidebarWidth,
+  getPendingMetabotCard,
+  toMetabotCardBaseline,
 } from "../../store/selectors";
 import type { QueryBuilderStoreState } from "../../store/state";
 import { getQueryBuilderModeFromLocation } from "../../typed-utils";
@@ -86,26 +95,26 @@ const NOT_FOUND_ERROR = {
   context: "query-builder",
 };
 
-function getCardForBlankQuestion(
-  state: QueryBuilderStoreState,
+async function getCardForBlankQuestion(
   options: BlankQueryOptions,
+  dispatch: Dispatch,
+  getState: GetState,
 ) {
   const databaseId = options.db ? parseInt(options.db) : undefined;
   const tableId = options.table ? parseInt(options.table) : undefined;
   const segmentId = options.segment ? parseInt(options.segment) : undefined;
-
-  let question = selectQuestionFromOpts(state, {
+  const questionOpts = {
     DEPRECATED_RAW_MBQL_databaseId: databaseId,
     DEPRECATED_RAW_MBQL_tableId: tableId,
-  });
+  };
 
-  if (databaseId && tableId) {
-    if (typeof segmentId === "number") {
-      question = filterBySegmentId(question, segmentId);
-    }
+  if (!databaseId || !tableId || typeof segmentId !== "number") {
+    return selectQuestionFromOpts(getState(), questionOpts).card();
   }
 
-  return question.card();
+  await dispatch(fetchTableMetadata({ id: tableId }));
+  const question = selectQuestionFromOpts(getState(), questionOpts);
+  return filterBySegmentId(question, segmentId).card();
 }
 
 function getCardForBlankNativeQuestion(
@@ -214,12 +223,10 @@ export async function resolveCards({
   questionType?: "native" | "gui";
 }): Promise<ResolveCardsResult> {
   if (!cardId && !deserializedCard) {
-    const state = getState();
-
     const card =
       questionType === "native"
-        ? getCardForBlankNativeQuestion(state, options)
-        : getCardForBlankQuestion(state, options);
+        ? getCardForBlankNativeQuestion(getState(), options)
+        : await getCardForBlankQuestion(options, dispatch, getState);
 
     return { card };
   }
@@ -291,6 +298,13 @@ async function handleQBInit(
     isStale: () => boolean;
   },
 ) {
+  // Read and cleared before any await, so an init already in flight never takes
+  // the card meant for this one, and an early return never leaves it set
+  const pendingMetabotCard = getPendingMetabotCard(getState());
+  if (pendingMetabotCard) {
+    dispatch(setPendingMetabotCard(null));
+  }
+
   dispatch(resetQB());
   dispatch(cancelQuery());
 
@@ -476,6 +490,13 @@ async function handleQBInit(
 
   if (isStale()) {
     return;
+  }
+
+  const isMetabotCard =
+    pendingMetabotCard?.url === `${location.pathname}${location.hash}`;
+  if (isNative && isMetabotCard) {
+    // after the tag renames above, so it matches the question as loaded
+    dispatch(addMetabotCardBaseline(toMetabotCardBaseline(question)));
   }
 
   dispatch({

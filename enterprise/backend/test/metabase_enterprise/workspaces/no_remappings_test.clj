@@ -75,6 +75,7 @@
                     #(do
                        (oss.table-remapping/table-remappings-exist? db-id)
                        (oss.table-remapping/workspace-remap-schema+name db-id spec)
+                       ((oss.table-remapping/workspace-table-remapper db-id) spec)
                        (oss.table-remapping/canonical-schema+name db-id spec)
                        (oss.table-remapping/filter-workspace-side-tables #{spec} db-id)
                        (oss.table-remapping/inject-workspace-canonical-tuples #{spec} db-id)
@@ -90,6 +91,7 @@
           (sync!)
           (is (= (call-count #(mt/with-dynamic-fn-redefs [oss.table-remapping/table-remappings-exist?             (constantly false)
                                                           oss.table-remapping/workspace-remap-schema+name        (constantly nil)
+                                                          oss.table-remapping/workspace-table-remapper           (constantly (constantly nil))
                                                           oss.table-remapping/filter-workspace-side-tables       (fn [tuples _] tuples)
                                                           oss.table-remapping/inject-workspace-canonical-tuples  (fn [tuples _] tuples)]
                                 (sync!)))
@@ -136,7 +138,7 @@
             (try
               (is (false? (ws.remapping/enabled-for-db? (mt/id))))
               ;; a plain HoneySQL insert skips the model hooks, so this process's cache isn't invalidated
-              (t2/query-one {:insert-into :table_remapping
+              (t2/query-one {:insert-into (t2/table-name :model/TableRemapping)
                              :values      [{:database_id     (mt/id)
                                             :from_db         ""
                                             :from_schema     "PUBLIC"
@@ -144,7 +146,7 @@
                                             :to_db           ""
                                             :to_schema       "ws_other"
                                             :to_table_name   "VENUES"
-                                            :created_at      :%now}]})
+                                            :created_at      [:now]}]})
               (is (true? (ws.remapping/enabled-for-db? (mt/id))))
               (finally
                 (ws.table-remapping/clear-mappings-for-db! (mt/id))))))))))
@@ -263,7 +265,7 @@
             db-id "ws_kept"
             (fn []
               ;; a plain HoneySQL insert skips the model hooks, as another node's insert does
-              (t2/query-one {:insert-into :table_remapping
+              (t2/query-one {:insert-into (t2/table-name :model/TableRemapping)
                              :values      [{:database_id     db-id
                                             :from_db         ""
                                             :from_schema     "PUBLIC"
@@ -271,7 +273,7 @@
                                             :to_db           ""
                                             :to_schema       "ws_kept"
                                             :to_table_name   "PUBLIC__VENUES"
-                                            :created_at      :%now}]})
+                                            :created_at      [:now]}]})
               (testing "control: in workspace mode the row remaps reads"
                 (is (true? (ws.remapping/enabled-for-db? db-id)))
                 (is (re-find #"(?i)ws_kept" (rewritten))))
@@ -297,7 +299,7 @@
         (is (not (ws/workspace-mode?)) "premise: outside workspace mode")
         (is (false? (ws.remapping/enabled-for-db? db-id)) "premise: this node fills its cache")
         ;; a plain HoneySQL insert skips the model hooks, as another node's insert does
-        (t2/query-one {:insert-into :table_remapping
+        (t2/query-one {:insert-into (t2/table-name :model/TableRemapping)
                        :values      [{:database_id     db-id
                                       :from_db         ""
                                       :from_schema     "PUBLIC"
@@ -305,7 +307,7 @@
                                       :to_db           ""
                                       :to_schema       "ws_expire"
                                       :to_table_name   "VENUES"
-                                      :created_at      :%now}]})
+                                      :created_at      [:now]}]})
         (is (false? (ws.remapping/enabled-for-db? db-id)) "premise: a fresh cache misses the row")
         (swap! @#'table-remapping/database-ids-cache update :read-at - (* 61 1000 1000 1000))
         (is (true? (ws.remapping/enabled-for-db? db-id)))
@@ -315,7 +317,7 @@
 (defn- insert-remapping-row!
   "Insert a remap row of the test database as a plain HoneySQL statement, so no model hook runs."
   [table to-schema]
-  (t2/query-one {:insert-into :table_remapping
+  (t2/query-one {:insert-into (t2/table-name :model/TableRemapping)
                  :values      [{:database_id     (mt/id)
                                 :from_db         ""
                                 :from_schema     "PUBLIC"
@@ -323,7 +325,7 @@
                                 :to_db           ""
                                 :to_schema       to-schema
                                 :to_table_name   (str "PUBLIC__" table)
-                                :created_at      :%now}]}))
+                                :created_at      [:now]}]}))
 
 (deftest lagging-node-pickup-of-turn-off-deletes-no-remapping-test
   (testing "a node that picks up workspaces-enabled=false from its settings cache, maybe inside another request's

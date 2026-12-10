@@ -8,8 +8,10 @@ import {
   setupCollectionsEndpoints,
   setupDashboardQuestionCandidatesEndpoint,
   setupDatabasesEndpoints,
+  setupDeleteTrashedCardEndpoints,
   setupNullGetUserKeyValueEndpoints,
   setupRecentViewsAndSelectionsEndpoints,
+  setupRestoreTrashedCardEndpoints,
   setupRootCollectionItemsEndpoint,
   setupSearchEndpoints,
   setupUserMetabotPermissionsEndpoint,
@@ -58,12 +60,14 @@ interface SetupOpts {
   collection?: Collection;
   collectionItems?: CollectionItem[];
   archivedItems?: CollectionItem[];
+  withUndos?: boolean;
 }
 
 async function setup({
   collection = TRASH_COLLECTION,
   collectionItems = [],
   archivedItems,
+  withUndos = false,
 }: SetupOpts = {}) {
   setupCollectionsEndpoints({
     collections: [FIRST_COLLECTION],
@@ -91,7 +95,7 @@ async function setup({
       path="/"
       element={<CollectionContent collectionId={collection.id} />}
     />,
-    { withRouter: true, withDND: true },
+    { withRouter: true, withDND: true, withUndos },
   );
 
   await waitForLoaderToBeRemoved();
@@ -239,19 +243,10 @@ describe("CollectionContent > trash", () => {
         ordersCountQuestion,
         ordersModel,
       ];
-      const removeItem = (id: number) => () => {
-        const index = collectionItems.findIndex((item) => item.id === id);
-        collectionItems.splice(index, 1);
-        return { status: 204 };
-      };
-      fetchMock.delete(
-        `path:/api/card/${ordersQuestion.id}`,
-        removeItem(ordersQuestion.id),
-      );
-      fetchMock.delete(
-        `path:/api/card/${ordersModel.id}`,
-        removeItem(ordersModel.id),
-      );
+      setupDeleteTrashedCardEndpoints(collectionItems, [
+        ordersQuestion.id,
+        ordersModel.id,
+      ]);
       return setup({ collectionItems });
     }
 
@@ -413,5 +408,77 @@ describe("CollectionContent > trash", () => {
         });
       },
     );
+  });
+
+  describe("trashed metrics", () => {
+    const countMetric = createTrashedItem({
+      id: 21,
+      model: "metric",
+      name: "Count of orders",
+    });
+    const timeseriesMetric = createTrashedItem({
+      id: 22,
+      model: "metric",
+      name: "Count of orders over time",
+    });
+
+    // Stands in for PUT and DELETE /api/card/:id: the item leaves the trash
+    // only when the request for its own id arrives.
+    function setupTrashedMetrics() {
+      const collectionItems = [countMetric, timeseriesMetric];
+      const cardIds = collectionItems.map(({ id }) => id);
+      setupRestoreTrashedCardEndpoints(collectionItems, cardIds);
+      setupDeleteTrashedCardEndpoints(collectionItems, cardIds);
+      return setup({ collectionItems, withUndos: true });
+    }
+
+    it("should restore a trashed metric and permanently delete another one", async () => {
+      await setupTrashedMetrics();
+
+      await openRowMenu(timeseriesMetric.name);
+      await userEvent.click(
+        await screen.findByRole("menuitem", { name: /Restore/ }),
+      );
+      await waitFor(() => {
+        expect(
+          screen.queryByText(timeseriesMetric.name),
+        ).not.toBeInTheDocument();
+      });
+      expect(
+        await screen.findByText(`${timeseriesMetric.name} has been restored.`),
+      ).toBeInTheDocument();
+      const restoreBodies = fetchMock.callHistory
+        .calls(`path:/api/card/${timeseriesMetric.id}`, { method: "PUT" })
+        .map((call): unknown => JSON.parse(String(call.options.body)));
+      expect(restoreBodies).toEqual([{ archived: false }]);
+      expect(getRow(countMetric.name)).toBeInTheDocument();
+
+      await openRowMenu(countMetric.name);
+      await userEvent.click(
+        await screen.findByRole("menuitem", { name: /Delete permanently/ }),
+      );
+      await userEvent.click(
+        within(await screen.findByRole("dialog")).getByRole("button", {
+          name: "Delete permanently",
+        }),
+      );
+      await waitFor(() => {
+        expect(screen.queryByText(countMetric.name)).not.toBeInTheDocument();
+      });
+      expect(
+        await screen.findByText("This item has been permanently deleted."),
+      ).toBeInTheDocument();
+      expect(
+        fetchMock.callHistory.calls(`path:/api/card/${countMetric.id}`, {
+          method: "DELETE",
+        }),
+      ).toHaveLength(1);
+      expect(
+        fetchMock.callHistory.calls(`path:/api/card/${timeseriesMetric.id}`, {
+          method: "DELETE",
+        }),
+      ).toHaveLength(0);
+      expect(screen.queryByTestId("collection-table")).not.toBeInTheDocument();
+    });
   });
 });

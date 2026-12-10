@@ -1,14 +1,13 @@
 (ns metabase-enterprise.workspaces.models.workspace
   (:require
    [metabase-enterprise.workspaces.db :as ws.db]
-   [metabase-enterprise.workspaces.models.workspace-database]
+   [metabase-enterprise.workspaces.models.workspace-database :as workspace-database]
    [metabase.api.common :as api]
+   [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.models.interface :as mi]
    [metabase.util :as u]
    [methodical.core :as methodical]
    [toucan2.core :as t2]))
-
-(comment metabase-enterprise.workspaces.models.workspace-database/keep-me)
 
 (methodical/defmethod t2/table-name :model/Workspace [_model] :workspace)
 
@@ -73,9 +72,13 @@
   (when-let [workspace (ws.db/workspace-by-name workspace-name)]
     (t2/hydrate workspace :creator :databases)))
 
+;;; ---------------------------------------------------- Writes ------------------------------------------------------
+
 (defn- with-workspace-database-defaults
   "Fill server-managed columns that are NOT NULL in the DB with their defaults when callers omit them. `updated_at` is
-  this instance's current time, the clock the busy window of a delete uses."
+  this instance's current time, not the app DB's, which the `:hook/timestamped?` insert hook would set: the busy
+  checks of [[metabase-enterprise.workspaces.core/in-flight-stale-after]] compare it with a cutoff from this
+  instance's clock."
   [wsd workspace-id]
   (merge {:database_details {}
           :output_namespace ""
@@ -93,15 +96,23 @@
   (t2/with-transaction [_conn]
     (let [workspace-id (ws.db/insert-workspace! name creator_id idempotency_key)]
       (when (seq databases)
-        (ws.db/insert-workspace-databases!
+        (workspace-database/create-workspace-databases!
          (mapv #(with-workspace-database-defaults % workspace-id) databases)))
       (get-workspace workspace-id))))
+
+(defn create-workspace-database!
+  "Insert the WorkspaceDatabase `wsd` into the Workspace `workspace-id`, filling the columns it omits as
+  [[create-workspace!]] does, see [[with-workspace-database-defaults]]."
+  [workspace-id wsd]
+  (workspace-database/create-workspace-databases! [(with-workspace-database-defaults wsd workspace-id)]))
 
 (defn- reject-active-modification!
   "Throw a 409 if any row in `existing-active` (everything other than `:unprovisioned`)
   is missing from the incoming `:databases` list or would have its `:input_schemas` changed.
-  Only `:unprovisioned` rows are freely mutable; `:provisioning`, `:provisioned`,
-  `:deprovisioning`, `:teardown_failed` and `:never_started` rows must be preserved verbatim."
+  Through [[update-workspace!]], only `:unprovisioned` rows are freely mutable; `:provisioning`,
+  `:provisioned`, `:deprovisioning`, `:teardown_failed` and `:never_started` rows must be preserved
+  verbatim. A `:provisioned` row's `:input_schemas` change only through
+  [[metabase-enterprise.workspaces.core/change-workspace-schemas!]], which changes the grants with them."
   [existing-active incoming-by-db-id]
   (doseq [{:keys [database_id input_schemas]} existing-active]
     (let [incoming (get incoming-by-db-id database_id)]
@@ -144,8 +155,13 @@
             preserved-db-ids  (set (map :database_id active))]
         (reject-active-modification! active incoming-by-db-id)
         (when-let [to-delete-ids (seq (map :id unprovisioned))]
-          (ws.db/delete-workspace-databases! to-delete-ids))
+          (workspace-database/delete-workspace-databases! to-delete-ids))
         (when-let [to-insert (seq (remove #(contains? preserved-db-ids (:database_id %)) databases))]
-          (ws.db/insert-workspace-databases!
+          (workspace-database/create-workspace-databases!
            (mapv #(with-workspace-database-defaults % id) to-insert)))))
     (get-workspace id)))
+
+;;; ----------------------------------------------- Specs -----------------------------------------------
+
+(defmethod app-db-copy/spec :model/Workspace [_model]
+  {:skip? false})

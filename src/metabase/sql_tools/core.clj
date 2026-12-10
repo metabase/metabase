@@ -2,10 +2,7 @@
   "Public API for sql-tools SQL parsing functionality.
 
    This namespace provides parser-agnostic functions that delegate to the
-   configured backend (Macaw or SQLGlot) via multimethods.
-
-   Note: Implementation namespaces (macaw.core, sqlglot.core) are loaded via
-   metabase.sql-tools.init to avoid circular dependencies."
+   configured backend (Macaw or SQLGlot) via multimethods."
   (:require
    [metabase.sql-parsing.core :as sql-parsing]
    [metabase.sql-tools.common :as common]
@@ -161,7 +158,7 @@
 
 (mu/defn referenced-tables-raw :- [:sequential ::table-spec]
   "Given a driver and SQL string, return table references. With `:fail-on-parse-error?`, propagate
-  SQLGlot parse errors instead of treating them as an empty set of references."
+  parse errors instead of treating them as an empty set of references."
   ([driver :- :keyword
     sql-str :- [:maybe :string]]
    (referenced-tables-raw driver sql-str {}))
@@ -236,6 +233,12 @@
   [driver mp col-spec]
   (common/resolve-field driver mp col-spec))
 
+(defn field-candidates
+  "Every candidate column for `col-spec`, a `:single-column` field reference; [[resolve-field]] picks the first.
+  See [[metabase.sql-tools.common/field-candidates]] for details."
+  [driver mp col-spec]
+  (common/field-candidates driver mp col-spec))
+
 (def ^:private TranspilationResult
   [:map
    [:status [:enum :success :error :skipped]]
@@ -248,8 +251,20 @@
   [sql :- :string
    from-dialect :- [:maybe :string]
    to-dialect :- [:maybe :string]]
-  (interface/transpile-sql-impl (sql-tools.settings/sql-tools-parser-backend)
+  (interface/transpile-sql-impl (sql-tools.settings/current-parser-backend)
                                 sql from-dialect to-dialect))
+
+(defn sqlglot-backend
+  "The current backend when it is one of [[metabase.sql-parsing.core/backends]], else `:sqlglot`. Statement checks
+  always parse with sqlglot, so with Macaw selected they use the default sqlglot backend."
+  []
+  (let [backend (sql-tools.settings/current-parser-backend)]
+    (if (sql-parsing/backends backend) backend :sqlglot)))
+
+(defn sqlglot-parser
+  "The sqlglot parser for [[sqlglot-backend]]."
+  []
+  (sql-parsing/parser (sqlglot-backend)))
 
 (defn validate-executable-stmt
   "Whether `sql` is a single statement of `stmt-type` for `driver`'s dialect, for a caller that will
@@ -258,21 +273,57 @@
   tree (see [[read-only-select?]]).
 
   The `:sql` is reconstructed from the parsed AST, and only ever from `sql` itself — SQL that cannot be
-  parsed as it stands (`driver` has no known dialect, or a literal list is large enough to risk a GraalPy
-  OOM) comes back `:verdict :unknown` rather than parsed in a collapsed form and vouched for in its
+  parsed as it stands (`driver` has no known dialect, or a literal list is large enough to risk the parser
+  running out of memory) comes back `:verdict :unknown` rather than parsed in a collapsed form and vouched for in its
   original one. Only `:verdict :allowed` is permission to proceed.
 
-  See [[metabase.sql-parsing.core/validate-executable-stmt]] for the verdict shape, and [[classify-stmt]]
-  for the same question asked by a caller that only needs a verdict."
+  See [[metabase.sql-parsing.core/validate-executable-stmt]] for the verdict shape and the checks the `:sql` itself
+  must pass, and [[classify-stmt]] for the same question asked by a caller that only needs a verdict."
   [driver sql stmt-type]
-  (sql-parsing/validate-executable-stmt (sqlglot/driver->dialect driver) sql stmt-type))
+  (sql-parsing/validate-executable-stmt (sqlglot-parser) (sqlglot/driver->dialect driver) sql stmt-type))
+
+(mu/defn swap-tables :- [:or
+                         [:map {:closed true} [:sql :string]]
+                         [:map {:closed true} [:reason :string] [:detail [:maybe :string]]]]
+  "`sql` with each table reference that [[replace-names]] would replace under the `:tables` map `tables` written as
+  its replacement, and every other character as given, as `{:sql swapped}`; or `{:reason reason :detail detail}` when
+  a reference cannot be replaced in the text. See [[metabase.sql-parsing.core/swap-tables]] for what changes and the
+  reasons."
+  [driver :- :keyword
+   sql    :- :string
+   tables :- [:map-of ::table-spec ::table-replacement-value]]
+  (sql-parsing/swap-tables (sqlglot-parser) (sqlglot/driver->dialect driver) sql {:tables (vec tables)}))
+
+(mu/defn ambiguous-comment :- [:maybe [:enum :lone-carriage-return :executable-comment :bare-dash-comment :nested-comment]]
+  "The comment form in `sql` that the SQL parser and some database read differently, or nil when `sql` holds none.
+  See [[metabase.sql-parsing.core/ambiguous-comment]] for the forms, and for which of them `driver`'s dialect has."
+  [driver :- :keyword
+   sql    :- :string]
+  (sql-parsing/ambiguous-comment (sqlglot-parser) (sqlglot/driver->dialect driver) sql))
+
+(mu/defn unparsed-commands :- [:sequential :string]
+  "The command word of each statement, or part of one, in `sql` that the SQL parser keeps as text and lists no table
+  for, in order; empty when `sql` holds none. See [[metabase.sql-parsing.core/unparsed-commands]]."
+  [driver :- :keyword
+   sql    :- :string]
+  (sql-parsing/unparsed-commands (sqlglot-parser) (sqlglot/driver->dialect driver) sql))
+
+(mu/defn referenced-tables-raw-with-catalog :- [:sequential ::table-spec]
+  "The table references in `sql-str`, each with the catalog written before its schema under `:db`, nil when none is
+  written. Names are as written, as [[referenced-tables-raw]] gives them. Parses with sqlglot whatever the parser
+  backend, and throws when `sql-str` does not parse."
+  [driver  :- :keyword
+   sql-str :- :string]
+  (mapv (fn [[catalog schema table]]
+          {:db catalog :schema schema :table table})
+        (sql-parsing/referenced-tables (sqlglot-parser) (sqlglot/driver->dialect driver) sql-str)))
 
 (defn classify-stmt
   "Whether `sql` is a single statement of `stmt-type` for `driver`'s dialect, for a caller that only reads
   the verdict and never executes its `:sql`. Cheaper and more permissive about the dialect than
   [[validate-executable-stmt]]; do not execute the `:sql` it returns."
   [driver sql stmt-type]
-  (sql-parsing/classify-stmt (sqlglot/driver->dialect driver) sql stmt-type))
+  (sql-parsing/classify-stmt (sqlglot-parser) (sqlglot/driver->dialect driver) sql stmt-type))
 
 (mu/defn read-only-select? :- :boolean
   "Whether `sql` is exactly one plain query, a SELECT or a set operation of SELECTs, holding nothing known to write,

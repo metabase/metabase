@@ -5,9 +5,7 @@ summary: Set up webhooks to send alerts to your app, a third-party service, or w
 
 # Webhooks
 
-Admins and people with [settings access](../permissions/application.md#settings-access) can set up webhooks to send [alerts](../questions/alerts.md) to a particular URL. This means you can set up an alert to send the results of a question to an endpoint of your choice: to your app, a third-party service, or wherever.
-
-Only admins and people with settings access can send alerts to webhooks.
+Only admins and people with [settings access](../permissions/application.md#settings-access) can set up webhooks and send [alerts](../questions/alerts.md) to them.
 
 For now, webhooks are only available for [alerts](../questions/alerts.md); you can't select a webhook as the recipient of a [dashboard subscription](../dashboards/subscriptions.md).
 
@@ -39,11 +37,11 @@ Metabase will send the results of an alert in JSON. The JSON will include some m
 
 Metabase will send the "attached" visualization as a base64-encoded PNG in the `data` key, under `visualization`.
 
-![The encoded PNG chart](./images/payload-chart.png)
+![The encoded PNG chart](https://cdn.metabase.com/docs/d3b8d0619bbdcd6e0810be1d85d348042bc7df38cce800d62b3b4e69d47269b3/payload-chart.png)
 
 And the data as seen in the table view, which Metabase will send as `raw_data`.
 
-![Results as table view](./images/table-view.png)
+![Results as table view](https://cdn.metabase.com/docs/b012290348ea6f3385db54d2e336efb79b66c24c40de0cf5f959c45796fb82c5/table-view.png)
 
 Here's an example payload for an alert (we truncated the PNG encoding because it's boring):
 

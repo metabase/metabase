@@ -8,6 +8,7 @@
    [metabase.agent-lib.representations.repair :as repr.repair]
    [metabase.agent-lib.representations.resolve :as repr.resolve]
    [metabase.api.common :as api]
+   [metabase.appearance.core :as appearance]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -113,7 +114,6 @@
   "An MBQL 5 external query as the LLM wrote it, before [[execute-representations-query]] repairs and validates it: its
   keys are the LLM's until then."
   [:map {:closed                false
-         ::mr/deliberately-open true
          :description           "An LLM-authored MBQL 5 query, structurally unvalidated here; real validation happens at the entry-point boundaries."}])
 
 (def LLMQueryArgument
@@ -434,7 +434,7 @@
                      (lib.metadata.protocols/table metadata-provider table-id)
                      (catch Exception _ nil))]
     (when (and (not (false? (:active table)))
-               (not (contains? #{:hidden :technical :cruft} (:visibility-type table))))
+               (not (contains? #{:hidden "hidden"} (:data-layer table))))
       table)))
 
 (def ^:private hidden-field-visibility-types
@@ -681,7 +681,7 @@
         by-id     (if repr.resolve/*numeric-ids-allowed?*
                     (metabot.db/cards-with-ids (into [] (comp (filter pos-int?) (distinct)) refs))
                     [])
-        readable  (into #{} (comp (filter mi/can-read?) (map :id)) (t2/hydrate (into by-eid by-id) :can_read))
+        readable  (into #{} (map :id) (mi/readable (into by-eid by-id)))
         eid->card (into {} (comp (filter (comp readable :id)) (map (juxt :entity_id identity))) by-eid)
         id->card  (into {} (comp (filter (comp readable :id)) (map (juxt :id identity))) by-id)]
     (fn [ref]
@@ -1417,8 +1417,8 @@
              "source table and columns.")
 
         "Failed to replace metric"
-        (str "Metabase could not expand a metric reference. Check that it is in an aggregation and applies "
-             "to this stage's source.")
+        (str (appearance/application-name) " could not expand a metric reference. Check that it is in an "
+             "aggregation and applies to this stage's source.")
 
         nil))))
 
@@ -1435,7 +1435,7 @@
                  (not-any? #(or (= 403 (:status-code (ex-data %)))
                                 (instance? java.sql.SQLException %)
                                 (contains? (ex-data %) :toucan2/context-trace)) chain))
-          (throw (ex-info (str "Metabase could not prepare this query to run: "
+          (throw (ex-info (str (appearance/application-name) " could not prepare this query to run: "
                                message)
                           {:agent-error? true
                            :error        :query-preprocessing-failed
@@ -1487,15 +1487,13 @@
 
   See repr-plan.md step 18."
   [{:keys [query-id query query-json result-columns]}]
-  (let [legacy-query (when (and (map? query) (:lib/type query))
-                       #_{:clj-kondo/ignore [:discouraged-var]}
-                       (lib/->legacy-MBQL query))]
-    {:query-type    "notebook"
-     :query-id      query-id
-     :database_id   (:database legacy-query)
-     :query-content (query-json->llm-content query-json)
-     :result        (when (seq result-columns)
-                      {:result_columns result-columns})}))
+  {:query-type    "notebook"
+   :query-id      query-id
+   :database_id   (when (and (map? query) (:lib/type query))
+                    (:database query))
+   :query-content (query-json->llm-content query-json)
+   :result        (when (seq result-columns)
+                    {:result_columns result-columns})})
 
 (defn- structured->chart-xml
   "Render the full chart XML for the construct_notebook_query tool result."

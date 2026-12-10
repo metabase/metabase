@@ -7,13 +7,17 @@
    [clojurewerkz.quartzite.scheduler :as qs]
    [medley.core :as m]
    [metabase.analytics.snowplow-test :as snowplow-test]
+   [metabase.api.macros :as api.macros]
+   [metabase.api.open-api :as open-api]
    [metabase.app-db.core :as mdb]
-   [metabase.audit-app.core :as audit]
+   [metabase.collections.models.collection :as collection]
    [metabase.config.core :as config]
+   [metabase.documents.test-util :as documents.test-util]
    [metabase.driver :as driver]
    [metabase.driver.settings :as driver.settings]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.util :as driver.u]
+   [metabase.events.core :as events]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -21,6 +25,7 @@
    [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.premium-features.core :as premium-features]
+   [metabase.request.core :as request]
    [metabase.secrets.core :as secret]
    [metabase.settings.core :as setting :refer [defsetting]]
    [metabase.sync.analyze :as analyze]
@@ -45,9 +50,15 @@
    [metabase.util.match :as match]
    [metabase.util.quick-task :as quick-task]
    [metabase.util.random :as u.random]
+   [metabase.warehouse-schema-rest.api.field]
+   [metabase.warehouse-schema-rest.api.table]
    [metabase.warehouse-schema.models.field-user-settings :as field-user-settings]
+   [metabase.warehouse-schema.models.field-values :as field-values]
+   [metabase.warehouse-schema.table :as schema.table]
    [metabase.warehouses-rest.api :as api.database]
+   [metabase.warehouses-rest.db :as warehouses-rest.db]
    [metabase.warehouses.core :as warehouses]
+   [metabase.warehouses.models.database :as database]
    [metabase.warehouses.util :as warehouses.util]
    [ring.util.codec :as codec]
    [toucan2.core :as t2]
@@ -94,25 +105,25 @@
     (mt/object-defaults :model/Database)
     (select-keys db [:created_at :id :details :updated_at :timezone :name :dbms_version :default_schema
                      :metadata_sync_schedule :cache_field_values_schedule :uploads_enabled :uploads_schema_name])
-    {:engine                (u/qualified-name (:engine db))
-     :settings              {}
-     :features              (map u/qualified-name (driver.u/features driver db))
-     :initial_sync_status   "complete"
-     :router_user_attribute nil})))
+    {:engine                          (u/qualified-name (:engine db))
+     :settings                        {}
+     :features                        (map u/qualified-name (driver.u/features driver db))
+     :initial_sync_status             "complete"
+     :router_user_attribute           nil
+     :router_anonymous_access_granted nil})))
 
 (defn- table-details [table]
   (-> (merge (mt/obj->json->obj (mt/object-defaults :model/Table))
              (select-keys table [:active :created_at :db_id :description :display_name :entity_type
-                                 :id :name :rows :schema :updated_at :visibility_type :initial_sync_status
+                                 :id :name :rows :schema :updated_at :initial_sync_status
                                  :is_writable]))
       (update :entity_type #(when % (str "entity/" (name %))))
-      (update :visibility_type #(when % (name %)))
       (update :schema str)))
 
 (defn- expected-tables [db-or-id]
   (map table-details (t2/select :model/Table
-                                :db_id (u/the-id db-or-id), :active true, :visibility_type nil
-                                {:order-by [[:%lower.schema :asc] [:%lower.display_name :asc]]})))
+                                :db_id (u/the-id db-or-id), :active true, :data_layer [:not= :hidden]
+                                {:order-by [[[:lower :schema] :asc] [[:lower :display_name] :asc]]})))
 
 (defn- field-details [field]
   (mt/derecordize
@@ -151,7 +162,7 @@
     (mt/with-temp [:model/Database db  {:name "My DB" :engine ::test-driver}
                    :model/Table    t1  {:name "Table 1" :db_id (:id db)}
                    :model/Table    t2  {:name "Table 2" :db_id (:id db)}
-                   :model/Table    _t3 {:name "Table 3" :db_id (:id db) :visibility_type "hidden"}
+                   :model/Table    _t3 {:name "Table 3" :db_id (:id db) :data_layer :hidden}
                    :model/Field    f1  {:name "Field 1.1" :table_id (:id t1)}
                    :model/Field    f2  {:name "Field 2.1" :table_id (:id t2)}
                    :model/Field    f3  {:name "Field 2.2" :table_id (:id t2)}]
@@ -265,7 +276,9 @@
      :model/Card     _                {:database_id db-id
                                        :table_id    table-id-2
                                        :type        :metric}
-     :model/Segment  _                {:table_id table-id-2}
+     :model/Segment  _                {:definition (let [mp (lib-be/application-database-metadata-provider db-id)]
+                                                     (-> (lib/query mp (lib.metadata/table mp table-id-2))
+                                                         (lib/filter (lib/= 1 1))))}
      :model/Transform _                {:name   "Source DB transform"
                                         :source {:type  :query
                                                  :query (lib/native-query (lib-be/application-database-metadata-provider db-id) "select 1")}
@@ -327,6 +340,195 @@
               :segment   0
               :transform 0}
              (mt/user-http-request :crowberto :get 200 (format "database/%d/usage_info" db-id)))))))
+
+(defn- anonymous-reach [db-id]
+  (mt/user-http-request :crowberto :get 200 (format "database/%d/anonymous-reach" db-id)))
+
+(deftest get-database-anonymous-reach-requires-superuser-test
+  (mt/with-temp [:model/Database {db-id :id} {}]
+    (is (= "You don't have permissions to do that."
+           (mt/user-http-request :rasta :get 403 (format "database/%d/anonymous-reach" db-id))))))
+
+(deftest get-database-anonymous-reach-404-test
+  (let [non-existing-db-id (inc (t2/select-one-pk :model/Database {:order-by [[:id :desc]]}))]
+    (is (= "Not found."
+           (mt/user-http-request :crowberto :get 404
+                                 (format "database/%d/anonymous-reach" non-existing-db-id))))))
+
+(deftest get-database-anonymous-reach-nothing-published-test
+  (mt/with-temp
+    [:model/Database {db-id :id}    {}
+     :model/Table    {table-id :id} {:db_id db-id}
+     :model/Card     _              {:database_id db-id, :table_id table-id, :type :question}]
+    (testing "a database whose questions are neither shared nor published is reached by nothing"
+      (is (= {:total 0, :data []}
+             (anonymous-reach db-id))))))
+
+(deftest get-database-anonymous-reach-lists-published-entities-test
+  (mt/with-temporary-setting-values [enable-embedding-modular true]
+    (mt/with-temp
+      [:model/Database      {db-id :id}        {}
+       :model/Table         {table-id :id}     {:db_id db-id}
+       :model/Card          {question-id :id}  {:database_id      db-id
+                                                :table_id         table-id
+                                                :type             :question
+                                                :name             "A question"
+                                                :public_uuid      (str (random-uuid))
+                                                :enable_embedding true}
+       :model/Card          {on-dashboard :id} {:database_id db-id, :table_id table-id, :type :question}
+       :model/Dashboard     {dashboard-id :id} {:name "B dashboard", :enable_embedding true}
+       :model/DashboardCard _                  {:dashboard_id dashboard-id, :card_id on-dashboard}
+       :model/Document      {document-id :id}  {:name "C document", :public_uuid (str (random-uuid))}
+       :model/Card          {in-document :id}  {:database_id db-id
+                                                :table_id    table-id
+                                                :type        :question
+                                                :document_id document-id}]
+      (t2/update! :model/Document :id document-id
+                  {:document (documents.test-util/cards->prose-mirror-ast [in-document])})
+      (testing "each published entity reaching the database is one row, by name, saying which surfaces open it"
+        (is (= {:total 3
+                :data  [{:id                 question-id
+                         :model              "card"
+                         :name               "A question"
+                         :surfaces           ["guest-embed" "public-link"]
+                         :reaches_indirectly false}
+                        {:id                 dashboard-id
+                         :model              "dashboard"
+                         :name               "B dashboard"
+                         :surfaces           ["guest-embed"]
+                         :reaches_indirectly false}
+                        {:id                 document-id
+                         :model              "document"
+                         :name               "C document"
+                         :surfaces           ["public-link"]
+                         :reaches_indirectly false}]}
+               (anonymous-reach db-id))))
+      (testing "and the question on the dashboard is not itself a row -- nothing published opens it"
+        (is (not-any? #(= on-dashboard (:id %)) (:data (anonymous-reach db-id))))))))
+
+(deftest get-database-anonymous-reach-model-names-test
+  (mt/with-temp
+    [:model/Database {db-id :id}    {}
+     :model/Table    {table-id :id} {:db_id db-id}
+     :model/Card     _              {:database_id db-id, :table_id table-id, :type :model
+                                     :name "A model", :public_uuid (str (random-uuid))}
+     :model/Card     _              {:database_id db-id, :table_id table-id, :type :metric
+                                     :name "B metric", :public_uuid (str (random-uuid))}]
+    (testing "a published question's row says which kind of question it is, so a client can link to it"
+      (is (= [["A model" "dataset"] ["B metric" "metric"]]
+             (map (juxt :name :model) (:data (anonymous-reach db-id))))))))
+
+(defn- card-value-source-parameter
+  "A dashboard or question filter drawing its value list from the Card with `card-id`."
+  [card-id]
+  {:id                   "_FILTER_"
+   :name                 "Filter"
+   :slug                 "filter"
+   :type                 "string/="
+   :values_source_type   "card"
+   :values_source_config {:card_id card-id, :value_field ["field" 1 nil]}})
+
+(deftest get-database-anonymous-reach-indirect-test
+  (mt/with-temp
+    [:model/Database      {db-id :id}       {}
+     :model/Table         {table-id :id}    {:db_id db-id}
+     :model/Card          {source-id :id}   {:database_id db-id, :table_id table-id, :type :question}
+     :model/Database      {other-db :id}    {}
+     :model/Table         {other-table :id} {:db_id other-db}
+     :model/Card          {elsewhere :id}   {:database_id other-db, :table_id other-table, :type :question}
+     :model/Dashboard     {only-filter :id} {:name        "A filter only"
+                                             :public_uuid (str (random-uuid))
+                                             :parameters  [(card-value-source-parameter source-id)]}
+     :model/DashboardCard _                 {:dashboard_id only-filter, :card_id elsewhere}
+     :model/Dashboard     {shows-it :id}    {:name        "B shows it too"
+                                             :public_uuid (str (random-uuid))
+                                             :parameters  [(card-value-source-parameter source-id)]}
+     :model/DashboardCard _                 {:dashboard_id shows-it, :card_id source-id}]
+    (testing "a dashboard reaching the database only through a filter's value list says so, and one that also shows a
+             question on the database does not -- its connection needs no explaining"
+      (is (= [{:id                 only-filter
+               :model              "dashboard"
+               :name               "A filter only"
+               :surfaces           ["public-link"]
+               :reaches_indirectly true}
+              {:id                 shows-it
+               :model              "dashboard"
+               :name               "B shows it too"
+               :surfaces           ["public-link"]
+               :reaches_indirectly false}]
+             (:data (anonymous-reach db-id)))))))
+
+(deftest get-database-anonymous-reach-caps-rows-test
+  (mt/with-temp
+    [:model/Database {db-id :id}    {}
+     :model/Table    {table-id :id} {:db_id db-id}]
+    (mt/with-model-cleanup [:model/Card]
+      (t2/insert! :model/Card
+                  (for [i (range 101)]
+                    (assoc (mt/with-temp-defaults :model/Card)
+                           :name        (format "Question %03d" i)
+                           :database_id db-id
+                           :table_id    table-id
+                           :type        :question
+                           :public_uuid (str (random-uuid)))))
+      (testing "the rows stop at the server's cap while the total stays exact, so a client can say how many of them
+               it is not showing"
+        (let [{:keys [total data]} (anonymous-reach db-id)]
+          (is (= 101 total))
+          (is (= 100 (count data)))
+          (is (= ["Question 000" "Question 099"]
+                 [(:name (first data)) (:name (last data))])
+              "and they are the first hundred by name, so an admin sees the same hundred each time"))))))
+
+(deftest get-database-anonymous-reach-question-reaches-indirectly-test
+  (mt/with-temp
+    [:model/Database {db-id :id}       {}
+     :model/Table    {table-id :id}    {:db_id db-id}
+     :model/Card     {source-id :id}   {:database_id db-id, :table_id table-id, :type :question}
+     :model/Database {other-db :id}    {}
+     :model/Table    {other-table :id} {:db_id other-db}
+     :model/Card     {question-id :id} {:database_id other-db
+                                        :table_id    other-table
+                                        :type        :question
+                                        :name        "Elsewhere"
+                                        :public_uuid (str (random-uuid))
+                                        :parameters  [(card-value-source-parameter source-id)]}]
+    (testing "a published question whose own query runs elsewhere, and which reaches this database only through its
+             filter's value list, says its reach is indirect too"
+      (is (= [{:id                 question-id
+               :model              "card"
+               :name               "Elsewhere"
+               :surfaces           ["public-link"]
+               :reaches_indirectly true}]
+             (:data (anonymous-reach db-id)))))))
+
+(deftest get-database-anonymous-reach-surfaces-are-the-ones-that-reach-test
+  (mt/with-temporary-setting-values [enable-embedding-modular true]
+    (mt/with-temp
+      [:model/Database      {db-id :id}        {}
+       :model/Table         {table-id :id}     {:db_id db-id}
+       :model/Card          {source-id :id}    {:database_id db-id, :table_id table-id, :type :question}
+       :model/Database      {other-db :id}     {}
+       :model/Table         {other-table :id}  {:db_id other-db}
+       :model/Card          {elsewhere :id}    {:database_id other-db, :table_id other-table, :type :question}
+       :model/Dashboard     {dashboard-id :id} {:name             "Both ways"
+                                                :public_uuid      (str (random-uuid))
+                                                :enable_embedding true
+                                                :embedding_params {}
+                                                :parameters       [(card-value-source-parameter source-id)]}
+       :model/DashboardCard _                  {:dashboard_id dashboard-id, :card_id elsewhere}]
+      (testing "a dashboard published both ways, reaching this database only through a filter its guest embed leaves
+               disabled, names only the public link -- the surface that would actually stop returning data"
+        (is (= [{:id                 dashboard-id
+                 :model              "dashboard"
+                 :name               "Both ways"
+                 :surfaces           ["public-link"]
+                 :reaches_indirectly true}]
+               (:data (anonymous-reach db-id)))))
+      (testing "and names both once the guest embed enables that filter"
+        (t2/update! :model/Dashboard :id dashboard-id {:embedding_params {:filter "enabled"}})
+        (is (= [["guest-embed" "public-link"]]
+               (map :surfaces (:data (anonymous-reach db-id)))))))))
 
 (defn- create-db-via-api! [& [m]]
   (let [db-name (mt/random-name)]
@@ -403,15 +605,9 @@
 
 (deftest create-db-provider-name-test
   (testing "POST /api/database"
-    (testing "can we set `provider_name` when creating a Database?"
-      (is (= {:provider_name "AWS RDS"}
-             (select-keys (create-db-via-api! {:provider_name "AWS RDS"}) [:provider_name]))))
-    (testing "provider_name is optional and can be nil"
+    (testing "`provider_name` is derived from the engine and the host, not taken from the request"
       (is (= {:provider_name nil}
-             (select-keys (create-db-via-api! {}) [:provider_name]))))
-    (testing "can explicitly set provider_name to nil"
-      (is (= {:provider_name nil}
-             (select-keys (create-db-via-api! {:provider_name nil}) [:provider_name]))))))
+             (select-keys (create-db-via-api! {:provider_name "AWS RDS"}) [:provider_name]))))))
 
 (deftest create-db-ignore-schedules-if-no-manual-sync-test
   (testing "POST /api/database"
@@ -528,7 +724,7 @@
         (mt/with-premium-features #{:audit-app}
           (mt/with-temp [:model/Database db]
             (mt/user-http-request :crowberto :delete 204 (format "database/%d" (:id db)))
-            (is (= (audit/model-details db :model/Database)
+            (is (= (select-keys db [:id :name :engine])
                    (->> (mt/latest-audit-log-entry "database-delete")
                         :details
                         normalize)))))))))
@@ -677,14 +873,178 @@
                               {:details {:db "new"}}))
       (is (true? (t2/select-one-fn :is_stub :model/Database :id db-id))))))
 
+(def ^:private stub-healthcheck-message
+  "This database has placeholder connection details. Replace that with actual connection details to make this connection Active.")
+
+(defn- stub-database! [user expected-status-code db-id]
+  (mt/user-http-request user :post expected-status-code (format "database/%d/stub" db-id)))
+
+(deftest stub-database-test
+  (testing "POST /api/database/:id/stub clears the connection details of a Database and keeps what it holds"
+    (mt/with-temp [:model/Database {db-id :id}    {:engine              ::test-driver
+                                                   :details             {:db "nest" :password "egg"}
+                                                   :write_data_details  {:user "heron"}
+                                                   :admin_details       {:user "osprey"}
+                                                   :uploads_enabled     true
+                                                   :uploads_schema_name "PUBLIC"
+                                                   :dbms_version        {:flavor "Finch" :version "1.0"}
+                                                   :timezone            "UTC"
+                                                   :initial_sync_status "aborted"
+                                                   :initial_sync_error  "the nest was empty"}
+                   :model/Table    {table-id :id} {:db_id db-id}
+                   :model/Field    {field-id :id} {:table_id table-id}
+                   :model/Card     {card-id :id}  {:database_id db-id :table_id table-id}]
+      (testing "the response is the Database as GET /api/database/:id returns it"
+        (is (=? {:id db-id :is_stub true :details {} :can_upload false :schedules map? :can-manage true}
+                (stub-database! :crowberto 200 db-id))))
+      (is (=? {:details             {}
+               :write_data_details  nil
+               :admin_details       nil
+               :is_stub             true
+               :initial_sync_status "complete"
+               :initial_sync_error  nil
+               :dbms_version        nil
+               :timezone            nil
+               :uploads_enabled     false
+               :uploads_schema_name nil}
+              (t2/select-one :model/Database :id db-id)))
+      (testing "its Table, its Field and a Card on it remain"
+        (is (true? (:active (t2/select-one :model/Table :id table-id))))
+        (is (t2/exists? :model/Field :id field-id))
+        (is (= db-id (t2/select-one-fn :database_id :model/Card :id card-id))))
+      (testing "the connection test answers the placeholder message without connecting"
+        (with-redefs [driver/can-connect? (fn [& _] (throw (Exception. "connected")))]
+          (is (= {:status "error" :message stub-healthcheck-message}
+                 (mt/user-http-request :crowberto :get 200 (format "database/%d/healthcheck" db-id))))))
+      (testing "a Database that is already a stub stays one"
+        (is (=? {:id db-id :is_stub true :details {}}
+                (stub-database! :crowberto 200 db-id))))
+      (testing "connection details make it a Database to sync again"
+        (mt/with-temporary-setting-values [disable-auto-sync true]
+          (with-redefs [driver/can-connect? (constantly true)]
+            (mt/user-http-request :crowberto :put 200 (format "database/%d" db-id) {:details {:db "nest"}})))
+        (is (=? {:details             {:db "nest"}
+                 :is_stub             false
+                 :initial_sync_status "incomplete"}
+                (t2/select-one :model/Database :id db-id)))))))
+
+(deftest stub-database-permissions-test
+  (testing "POST /api/database/:id/stub"
+    (mt/with-temp [:model/Database {db-id :id} {:engine ::test-driver :details {:db "nest"}}]
+      (testing "refuses a user who is not a superuser"
+        (is (= "You don't have permissions to do that."
+               (stub-database! :rasta 403 db-id)))
+        (is (=? {:details {:db "nest"} :is_stub false}
+                (t2/select-one :model/Database :id db-id)))))
+    (testing "answers 404 for no such Database"
+      (stub-database! :crowberto 404 Integer/MAX_VALUE))
+    (testing "refuses a user who is not a superuser before it says whether the Database exists"
+      (stub-database! :rasta 403 Integer/MAX_VALUE))))
+
+(deftest stub-database-settings-test
+  (testing "POST /api/database/:id/stub turns off the settings that make Metabase connect on its own, and keeps the others"
+    (mt/with-temp [:model/Database {db-id :id} {:engine   :postgres
+                                                :details  {:host "localhost"}
+                                                :settings {:database-enable-actions       true
+                                                           :persist-models-enabled        true
+                                                           :database-source-dataset-name "finches"}}]
+      (stub-database! :crowberto 200 db-id)
+      (is (= {:database-source-dataset-name "finches"}
+             (t2/select-one-fn :settings :model/Database :id db-id))))))
+
+(deftest stub-database-clears-stub-with-details-test
+  (testing "POST /api/database/:id/stub clears the connection details a stub has, and leaves it a stub"
+    (mt/with-temp [:model/Database {db-id :id} {:engine  ::test-driver
+                                                :details {:db "nest"}
+                                                :is_stub true}]
+      (stub-database! :crowberto 200 db-id)
+      (is (=? {:details {} :is_stub true}
+              (t2/select-one :model/Database :id db-id))))))
+
+(deftest stub-database-deletes-secrets-test
+  (testing "POST /api/database/:id/stub deletes the Secrets that each set of connection details of the Database refers to"
+    (let [secret {:kind :pem-cert :value "feather" :creator_id (mt/user->id :crowberto)}]
+      (mt/with-temp [:model/Secret   {secret-id :id}       (assoc secret :name "root cert")
+                     :model/Secret   {write-secret-id :id} (assoc secret :name "write root cert")
+                     :model/Secret   {admin-secret-id :id} (assoc secret :name "admin root cert")
+                     :model/Database {db-id :id}           {:engine             :postgres
+                                                            :details            {:host             "localhost"
+                                                                                 :ssl-root-cert-id secret-id}
+                                                            :write_data_details {:ssl-root-cert-id write-secret-id}
+                                                            :admin_details      {:ssl-root-cert-id admin-secret-id}}]
+        (stub-database! :crowberto 200 db-id)
+        (is (= {} (t2/select-one-fn :details :model/Database :id db-id)))
+        (is (not (t2/exists? :model/Secret :id [:in [secret-id write-secret-id admin-secret-id]])))))))
+
+(driver/register! ::notified-driver, :parent ::test-driver)
+
+(def ^:private notified-databases
+  "The Databases that [[driver/notify-database-updated]] got for `::notified-driver`."
+  (atom []))
+
+(defmethod driver/notify-database-updated ::notified-driver
+  [_driver database]
+  (swap! notified-databases conj database))
+
+(deftest stub-database-releases-connections-test
+  (testing "Stubbing a Database, once the outermost transaction commits"
+    (with-db-scheduler-setup!
+      ;; created outside `mt/with-temp`, whose transaction never commits
+      (mt/with-model-cleanup [:model/Database]
+        (let [db (first (database/create-databases! [{:name    (mt/random-name)
+                                                      :engine  ::notified-driver
+                                                      :details {:db "nest"}}]))]
+          (sync-databases-trigger/check-and-schedule-tasks-for-db! db)
+          (is (seq (task.sync-databases-test/query-all-db-sync-triggers-name db)))
+          (reset! notified-databases [])
+          (t2/with-transaction [_conn]
+            (database/stub-databases! [(:id db)])
+            (testing "before the commit, only the update event has told the driver, and the sync is still scheduled"
+              (is (= [[(:id db) {}]]
+                     (mapv (juxt :id :details) @notified-databases)))
+              (is (seq (task.sync-databases-test/query-all-db-sync-triggers-name db)))))
+          (testing "tells the driver again after the commit, and never gives it the connection details"
+            (is (= [[(:id db) {}] [(:id db) {}]]
+                   (mapv (juxt :id :details) @notified-databases))))
+          (testing "unschedules its sync after the commit"
+            (is (empty? (task.sync-databases-test/query-all-db-sync-triggers-name db)))))))))
+
+(deftest stub-database-refusals-test
+  (testing "POST /api/database/:id/stub answers 400 for a Database that cannot be a stub"
+    (mt/with-temp [:model/Database {sample-id :id}      {:engine ::test-driver :is_sample true}
+                   :model/Database {audit-id :id}       {:engine ::test-driver :is_audit true}
+                   :model/Database {attached-id :id}    {:engine ::test-driver :is_attached_dwh true}
+                   :model/Database {router-id :id}      {:engine ::test-driver}
+                   :model/Database {destination-id :id} {:engine ::test-driver :router_database_id router-id}]
+      (doseq [[db-id message] {sample-id      "The sample database cannot be turned into a stub."
+                               audit-id       "The audit database cannot be turned into a stub."
+                               attached-id    "An attached data warehouse cannot be turned into a stub."
+                               router-id      "A database with destination databases cannot be turned into a stub."
+                               destination-id "A destination database cannot be turned into a stub."}]
+        (testing message
+          (is (= message (stub-database! :crowberto 400 db-id)))
+          (is (false? (t2/select-one-fn :is_stub :model/Database :id db-id))))))))
+
+(deftest stub-database-refuses-router-without-destinations-test
+  (when config/ee-available?
+    (testing "POST /api/database/:id/stub answers 400 for a Database with database routing enabled and no destination"
+      (mt/with-temp [:model/Database       {db-id :id} {:engine ::test-driver :details {:db "nest"}}
+                     :model/DatabaseRouter _           {:database_id db-id :user_attribute "flock"}]
+        (is (= "A database with database routing enabled cannot be turned into a stub."
+               (stub-database! :crowberto 400 db-id)))
+        (is (=? {:details {:db "nest"} :is_stub false}
+                (t2/select-one :model/Database :id db-id)))))))
+
 (deftest reject-sample-database-edit-test
-  (testing "PUT /api/database/:id rejects any edit to the sample database with a sample-specific message"
+  (testing "PUT /api/database/:id rejects any edit to the sample database"
     (mt/with-temp [:model/Database {db-id :id} {:engine    ::test-driver
                                                 :is_sample true
                                                 :name      "Sample Database"}]
-      (is (re-find #"sample database cannot be edited"
-                   (mt/user-http-request :crowberto :put 400 (format "database/%d" db-id)
-                                         {:name "New Name"})))
+      (is (= "The sample database cannot be edited."
+             (mt/user-http-request :crowberto :put 400 (format "database/%d" db-id)
+                                   {:name "New Name"})))
+      (testing "a user who cannot write the database is refused first"
+        (mt/user-http-request :rasta :put 403 (format "database/%d" db-id) {:name "New Name"}))
       (testing "the row is unchanged"
         (is (= "Sample Database" (t2/select-one-fn :name :model/Database :id db-id))))
       (testing "the guard is lifted when test endpoints are enabled (e2e tests edit the sample database)"
@@ -713,18 +1073,10 @@
 
 (deftest update-database-provider-name-test
   (testing "PUT /api/database/:id"
-    (testing "should be able to set and unset `provider_name`"
+    (testing "`provider_name` in the request is ignored, since it is derived from the engine and the host"
       (mt/with-temp [:model/Database {db-id :id} {:engine ::test-driver}]
-        (let [updates1 {:provider_name "AWS RDS"}
-              updates2 {:provider_name nil}
-              updates1! (fn [] (mt/user-http-request :crowberto :put 200 (format "database/%d" db-id) updates1))
-              updates2! (fn [] (mt/user-http-request :crowberto :put 200 (format "database/%d" db-id) updates2))]
-          (updates1!)
-          (let [curr-db (t2/select-one [:model/Database :provider_name], :id db-id)]
-            (is (= "AWS RDS" (:provider_name curr-db))))
-          (updates2!)
-          (let [curr-db (t2/select-one [:model/Database :provider_name], :id db-id)]
-            (is (= nil (:provider_name curr-db)))))))))
+        (mt/user-http-request :crowberto :put 200 (format "database/%d" db-id) {:provider_name "AWS RDS"})
+        (is (nil? (t2/select-one-fn :provider_name :model/Database :id db-id)))))))
 
 (deftest update-database-audit-log-test
   (testing "Check that we get audit log entries that match the db when updating a Database"
@@ -824,6 +1176,31 @@
                                                 (format "database/%s" db-id)
                                                 {:settings {:api-test-disabled-for-database false}}))))))))
 
+(deftest update-database-whose-driver-lacks-stored-setting-feature-test
+  (testing "PUT /api/database/:id saves a database whose stored setting needs a driver feature it lacks (metabase#68629)"
+    (mt/with-temp [:model/Database {db-id :id :as db} {:engine   :h2
+                                                       :settings {:database-enable-actions true}}]
+      (tx/with-driver-supports-feature! [:h2 :actions false]
+        (is (false? (driver.u/supports? :h2 :actions db)))
+        (testing "when it is renamed"
+          (is (=? {:name     "Renamed"
+                   :settings {:database-enable-actions true}}
+                  (mt/user-http-request :crowberto :put 200 (format "database/%d" db-id) {:name "Renamed"}))))
+        (testing "when the engine and the stored settings are sent back, as the admin form does"
+          (is (=? {:name "Saved"}
+                  (mt/user-http-request :crowberto :put 200 (format "database/%d" db-id)
+                                        {:name     "Saved"
+                                         :engine   "h2"
+                                         :settings {:database-enable-actions true}}))))
+        (testing "when the setting is turned off"
+          (is (=? {:settings {:database-enable-actions false}}
+                  (mt/user-http-request :crowberto :put 200 (format "database/%d" db-id)
+                                        {:settings {:database-enable-actions false}}))))
+        (testing "but not when the setting is turned on again"
+          (is (= "Setting database-enable-actions requires driver feature :actions, but the database does not support it"
+                 (mt/user-http-request :crowberto :put 400 (format "database/%d" db-id)
+                                       {:settings {:database-enable-actions true}}))))))))
+
 (deftest update-database-enable-actions-open-connection-test
   (testing "Updating a database's `database-enable-actions` setting shouldn't close existing connections (metabase#27877)"
     (mt/test-drivers (filter #(isa? driver/hierarchy % :sql-jdbc)
@@ -863,7 +1240,8 @@
 
 (deftest ^:parallel fetch-database-metadata-test
   (testing "GET /api/database/:id/metadata"
-    (is (= (merge (dissoc (db-details) :details :write_data_details :admin_details :initial_sync_error :router_user_attribute)
+    (is (= (merge (dissoc (db-details) :details :write_data_details :admin_details :initial_sync_error
+                          :router_user_attribute :router_anonymous_access_granted)
                   {:engine        "h2"
                    :name          "test-data (h2)"
                    :features      (map u/qualified-name (driver.u/features :h2 (mt/db)))
@@ -875,7 +1253,7 @@
                                      :display_name        "Categories"
                                      :entity_type         "entity/GenericTable"
                                      :initial_sync_status "complete"
-                                     :data_layer          "hidden"
+                                     :data_layer          "internal"
                                      :fields              [(merge
                                                             (field-details (t2/select-one :model/Field :id (mt/id :categories :id)))
                                                             {:table_id          (mt/id :categories)
@@ -936,6 +1314,30 @@
         (is (= #{"t1" "t2" "t3" "t4" "t5" "t6"} (set (map :name tables)))
             "every table is returned to a non-admin user with table-granular perms, without tripping the backstop")))))
 
+(deftest fetch-database-metadata-metrics-statement-count-test
+  (testing "GET /api/database/:id/metadata takes as many statements for many tables with a metric as for few, as a non-admin"
+    (let [metadata! (fn [n]
+                      (mt/with-temp [:model/Database {db-id :id} {}]
+                        (mt/with-model-cleanup [:model/Card]
+                          (data-perms/set-database-permission! (perms-group/all-users) db-id :perms/view-data :unrestricted)
+                          (data-perms/set-database-permission! (perms-group/all-users) db-id :perms/create-queries :query-builder)
+                          (doseq [i (range n)]
+                            (let [table-id (t2/insert-returning-pk! :model/Table {:db_id db-id :schema "public" :name (str "t" i) :active true})
+                                  _        (t2/insert! :model/Field {:table_id table-id :name "id" :base_type :type/Integer
+                                                                     :database_type "INTEGER"})
+                                  mp       (lib-be/application-database-metadata-provider db-id)]
+                              (t2/insert! :model/Card (merge (mt/with-temp-defaults :model/Card)
+                                                             {:name          (str "metric " i)
+                                                              :type          :metric
+                                                              :database_id   db-id
+                                                              :dataset_query (lib/aggregate (lib/query mp (lib.metadata/table mp table-id))
+                                                                                            (lib/count))}))))
+                          (t2/with-call-count [call-count]
+                            (is (= n (count (mapcat :metrics (:tables (mt/user-http-request :rasta :get 200 (format "database/%d/metadata" db-id)))))))
+                            (call-count)))))]
+      (metadata! 1)
+      (is (= (metadata! 2) (metadata! 6))))))
+
 (deftest fetch-database-fields-test
   (letfn [(f [fields] (m/index-by #(str (:table_name %) "." (:name %)) fields))]
     (testing "GET /api/database/:id/fields"
@@ -955,7 +1357,7 @@
 
 (deftest fetch-database-metadata-include-hidden-test
   ;; NOTE: test for the exclude_uneditable parameter lives in metabase-enterprise.advanced-permissions.common-test
-  (mt/with-temp-vals-in-db :model/Table (mt/id :categories) {:visibility_type "hidden"}
+  (mt/with-temp-vals-in-db :model/Table (mt/id :categories) {:data_layer :hidden}
     (mt/with-temp-vals-in-db :model/Field (mt/id :venues :price) {:visibility_type "sensitive"}
       (let [metadata           (fn [user & params]
                                  (apply mt/user-http-request user :get 200 (format "database/%d/metadata" (mt/id)) params))
@@ -1085,13 +1487,13 @@
             (field-user-settings/upsert-field-user-settings! {:id field-id} {:semantic_type :type/Currency})
             (is (= ["PRICE" (str "VENUES " base-type " :type/Currency")] (venues-row)))
             (finally
-              (field-user-settings/delete-field-user-settings! [field-id]))))
+              (field-user-settings/delete-field-user-settings! (field-user-settings/ids-of-fields [field-id])))))
         (testing "a user-set sensitive visibility_type hides the Field"
           (try
             (field-user-settings/upsert-field-user-settings! {:id field-id} {:visibility_type :sensitive})
             (is (nil? (venues-row)))
             (finally
-              (field-user-settings/delete-field-user-settings! [field-id]))))))))
+              (field-user-settings/delete-field-user-settings! (field-user-settings/ids-of-fields [field-id])))))))))
 
 (deftest ^:parallel autocomplete-suggestions-test-2
   (testing "GET /api/database/:id/autocomplete_suggestions"
@@ -1141,41 +1543,41 @@
 
 (deftest card-autocomplete-suggestions-test
   (testing "GET /api/database/:id/card_autocomplete_suggestions"
-    (mt/with-temp
-      [:model/Collection collection {:name "Maz Analytics"}
-       :model/Card       card-1     (card-with-native-query "Maz Quote Views Per Month" :collection_id (:id collection))
-       :model/Card       card-2     (card-with-native-query "Maz Quote Views Per Day" :type :model)
-       :model/Card       card-3     (card-with-native-query "Maz Quote Views Per Day")]
-      (let [card->result {card-1 (assoc (select-keys card-1 [:id :name]) :type "question", :collection_name (:name collection))
-                          card-2 (assoc (select-keys card-2 [:id :name]) :type "model", :collection_name nil)
-                          card-3 (assoc (select-keys card-3 [:id :name]) :type "question", :collection_name nil)}]
-        (testing "exclude cards without perms"
-          (mt/with-non-admin-groups-no-root-collection-perms
-            (is (= [(card->result card-1)]
-                   (mt/user-http-request :rasta :get 200
-                                         (format "database/%d/card_autocomplete_suggestions" (mt/id))
-                                         :query "maz"))))
-          (testing "cards should match the query"
-            (doseq [[query expected-cards] [; in all these queries, card-2 should be first because it's a model,
-                                            ; followed by card-3 because it's created more recently than card-1
-                                            ["QUOTE-views" [card-2 card-3 card-1]]
-                                            ["per-day" [card-2 card-3]]
-                                            [(str (:id card-1)) [card-1]]
-                                            [(str (:id card-2) "-maz") [card-2]]
-                                            [(str (:id card-2) "-kyle") []]]]
-              (testing (format "query = %s" query)
-                (is (= (map card->result expected-cards)
+    (mt/with-model-cleanup [:model/Collection]
+      (let [[collection] (collection/create-collections! [{:name "Maz Analytics"}])]
+        (mt/with-temp [:model/Card       card-1     (card-with-native-query "Maz Quote Views Per Month" :collection_id (:id collection))
+                       :model/Card       card-2     (card-with-native-query "Maz Quote Views Per Day" :type :model)
+                       :model/Card       card-3     (card-with-native-query "Maz Quote Views Per Day")]
+          (let [card->result {card-1 (assoc (select-keys card-1 [:id :name]) :type "question", :collection_name (:name collection))
+                              card-2 (assoc (select-keys card-2 [:id :name]) :type "model", :collection_name nil)
+                              card-3 (assoc (select-keys card-3 [:id :name]) :type "question", :collection_name nil)}]
+            (testing "exclude cards without perms"
+              (mt/with-non-admin-groups-no-root-collection-perms
+                (is (= [(card->result card-1)]
                        (mt/user-http-request :rasta :get 200
                                              (format "database/%d/card_autocomplete_suggestions" (mt/id))
-                                             :query query))))))))
-      (testing "should reject requests for databases for which the user has no perms"
-        (mt/with-temp [:model/Database {database-id :id} {}
-                       :model/Card     _ (card-with-native-query "Maz Quote Views Per Month" :database_id database-id)] {}
-          (mt/with-no-data-perms-for-all-users!
-            (is (= "You don't have permissions to do that."
-                   (mt/user-http-request :rasta :get 403
-                                         (format "database/%d/card_autocomplete_suggestions" database-id)
-                                         :query "maz")))))))))
+                                             :query "maz"))))
+              (testing "cards should match the query"
+                (doseq [[query expected-cards] [; in all these queries, card-2 should be first because it's a model,
+                                                ; followed by card-3 because it's created more recently than card-1
+                                                ["QUOTE-views" [card-2 card-3 card-1]]
+                                                ["per-day" [card-2 card-3]]
+                                                [(str (:id card-1)) [card-1]]
+                                                [(str (:id card-2) "-maz") [card-2]]
+                                                [(str (:id card-2) "-kyle") []]]]
+                  (testing (format "query = %s" query)
+                    (is (= (map card->result expected-cards)
+                           (mt/user-http-request :rasta :get 200
+                                                 (format "database/%d/card_autocomplete_suggestions" (mt/id))
+                                                 :query query))))))))
+          (testing "should reject requests for databases for which the user has no perms"
+            (mt/with-temp [:model/Database {database-id :id} {}
+                           :model/Card     _ (card-with-native-query "Maz Quote Views Per Month" :database_id database-id)] {}
+              (mt/with-no-data-perms-for-all-users!
+                (is (= "You don't have permissions to do that."
+                       (mt/user-http-request :rasta :get 403
+                                             (format "database/%d/card_autocomplete_suggestions" database-id)
+                                             :query "maz")))))))))))
 
 (driver/register! ::no-nested-query-support
                   :parent :sql-jdbc
@@ -1198,13 +1600,36 @@
   (testing "GET /api/database"
     (testing "Test that we can get all the DBs (ordered by name, then driver)"
       (testing "Database details/settings *should not* come back for Rasta since she's not a superuser"
-        (let [expected-keys (-> #{:features :native_permissions :can_upload :router_user_attribute :transforms_permissions}
+        (let [expected-keys (-> #{:features :native_permissions :can_upload :router_user_attribute
+                                  :router_anonymous_access_granted :transforms_permissions}
                                 (into (keys (t2/select-one :model/Database :id (mt/id))))
                                 (disj :details :write_data_details :admin_details :initial_sync_error))]
           (doseq [db (:data (mt/user-http-request :rasta :get 200 "database"))]
             (testing (format "Database %s %d %s" (:engine db) (u/the-id db) (pr-str (:name db)))
               (is (= expected-keys
                      (set (keys db)))))))))))
+
+(deftest databases-list-transforms-permissions-test
+  (testing "GET /api/database gives each Database the transforms permission that the current user has on it"
+    (mt/with-temp [:model/Database         {granted-id :id} {}
+                   :model/Database         {denied-id :id}  {}
+                   :model/PermissionsGroup {group-id :id}   {}
+                   :model/PermissionsGroupMembership _ {:user_id (mt/user->id :rasta) :group_id group-id}]
+      (mt/with-no-data-perms-for-all-users!
+        (mt/with-data-analyst-role! (mt/user->id :rasta)
+          (doseq [db-id [granted-id denied-id]]
+            (data-perms/set-database-permission! group-id db-id :perms/view-data :unrestricted)
+            (data-perms/set-database-permission! group-id db-id :perms/create-queries :query-builder-and-native))
+          (data-perms/set-database-permission! group-id granted-id :perms/transforms :yes)
+          (data-perms/set-database-permission! group-id denied-id :perms/transforms :no)
+          (let [dbs (->> (mt/user-http-request :rasta :get 200 "database")
+                         :data
+                         (filter (comp #{granted-id denied-id} :id))
+                         (map (juxt :id :transforms_permissions))
+                         (into {}))]
+            (is (= {granted-id "write"
+                    denied-id  "none"}
+                   dbs))))))))
 
 (defn- database-list-call-count
   "The number of app-db queries a `GET /api/database` by Rasta makes once its caches are warm."
@@ -1221,24 +1646,22 @@
 (deftest ^:synchronized databases-caching
   (testing "GET /api/database"
     (testing "Testing that listing all databases does not make excessive queries with multiple databases"
-      (let [baseline (database-list-call-count)]
-        (mt/with-temp [:model/Database _ {:engine ::test-driver}
-                       :model/Database _ {:engine ::test-driver}
-                       :model/Database _ {:engine ::test-driver}
-                       :model/Database _ {:engine ::test-driver}
-                       :model/Database _ {:engine ::test-driver}
-                       :model/Database _ {:engine ::test-driver}
-                       :model/Database _ {:engine ::test-driver}
-                       :model/Database _ {:engine ::test-driver}
-                       :model/Database _ {:engine ::test-driver}
-                       :model/Database _ {:engine ::test-driver}
-                       :model/Database _ {:engine ::test-driver}
-                       :model/Database _ {:engine ::test-driver}
-                       :model/Database _ {:engine ::test-driver}
-                       :model/Database _ {:engine ::test-driver}]
-          ;; What a listing costs depends on the token's features and on the databases other tests leave behind.
-          ;; A query per database would add at least 14, and the two allowed are a settings cache refresh.
-          (is (<= (database-list-call-count) (+ baseline 2))))))))
+      (mt/with-temp [:model/Database _ {:engine ::test-driver}
+                     :model/Database _ {:engine ::test-driver}]
+        (let [small (database-list-call-count)]
+          (mt/with-temp [:model/Database _ {:engine ::test-driver}
+                         :model/Database _ {:engine ::test-driver}
+                         :model/Database _ {:engine ::test-driver}
+                         :model/Database _ {:engine ::test-driver}
+                         :model/Database _ {:engine ::test-driver}
+                         :model/Database _ {:engine ::test-driver}
+                         :model/Database _ {:engine ::test-driver}
+                         :model/Database _ {:engine ::test-driver}
+                         :model/Database _ {:engine ::test-driver}
+                         :model/Database _ {:engine ::test-driver}
+                         :model/Database _ {:engine ::test-driver}
+                         :model/Database _ {:engine ::test-driver}]
+            (is (= small (database-list-call-count)))))))))
 
 (deftest databases-list-test-2
   (testing "GET /api/database"
@@ -1463,8 +1886,7 @@
 (deftest update-db-to-never-scan-values-on-demand-test
   (with-db-scheduler-setup!
     (with-test-driver-available!
-      (mt/with-temp
-        [:model/Database db {}]
+      (let [db (first (database/create-databases! [(mt/with-temp-defaults :model/Database)]))]
         (testing "update db setting to never scan should remove scan field values trigger"
           (testing "sanity check that it has all triggers to begin with"
             (is (= (task.sync-databases-test/all-db-sync-triggers-name db)
@@ -1809,6 +2231,19 @@
         (is (= false
                (t2/exists? :model/FieldValues :id (u/the-id values-2))))))))
 
+(deftest discard-db-fieldvalues-runs-model-hooks-test
+  (testing "discarding FieldValues deletes them through the model, so their delete hooks run"
+    (mt/with-temp [:model/Database    {db-id :id}    {:engine "h2", :details (:details (mt/db))}
+                   :model/Table       {table-id :id} {:db_id db-id}
+                   :model/Field       {field-id :id} {:table_id table-id}
+                   :model/FieldValues {fv-id :id}    {:field_id field-id, :values [1 2 3 4]}]
+      (let [deleted (atom #{})]
+        (with-redefs [events/publish-event! (fn [topic event]
+                                              (when (= :event/field-values-delete topic)
+                                                (swap! deleted into (map (comp :id :previous-object) (:changes event)))))]
+          (field-values/delete-field-values! (field-values/ids-of-database db-id)))
+        (is (contains? @deleted fv-id))))))
+
 (deftest discard-db-fieldvalues-audit-log-test
   (testing "Do we get an audit log entry when we discard all the FieldValues for a DB?"
     (mt/with-premium-features #{:audit-app}
@@ -2031,9 +2466,9 @@
      :model/Table    _ {:db_id db-id :schema "schema_1a" :name "table_1"}
      :model/Table    _ {:db_id db-id :schema "schema_1c" :name "table_1"} ;; out of order for sorting
      :model/Table    _ {:db_id db-id :schema "schema_1b" :name "table_1"}
-     ;; table is not visible. Any non-nil value of `visibility_type` means Table shouldn't be visible
-     :model/Table    _ {:db_id db-id :schema "schema_2" :name "table_2a" :visibility_type "hidden"}
-     :model/Table    _ {:db_id db-id :schema "schema_2" :name "table_2b" :visibility_type "cruft"}
+     ;; table is not visible. A hidden data_layer means Table shouldn't be visible
+     :model/Table    _ {:db_id db-id :schema "schema_2" :name "table_2a" :data_layer :hidden}
+     :model/Table    _ {:db_id db-id :schema "schema_2" :name "table_2b" :data_layer :hidden}
      ;; table is not active
      :model/Table    _ {:db_id db-id :schema "schema_3" :name "table_3" :active false}]
     (testing "GET /api/database/:id/schemas should not return schemas with no VISIBLE TABLES"
@@ -2121,7 +2556,7 @@
     (testing "should exclude hidden Tables"
       (mt/with-temp [:model/Database {database-id :id} {}
                      :model/Table    _ {:db_id database-id :schema "public" :name "table"}
-                     :model/Table    _ {:db_id database-id :schema "public" :name "hidden-table" :visibility_type "hidden"}]
+                     :model/Table    _ {:db_id database-id :schema "public" :name "hidden-table" :data_layer :hidden}]
         (is (= ["table"]
                (map :name (mt/user-http-request :rasta :get 200 (format "database/%s/schema/%s" database-id "public")))))))))
 
@@ -2130,7 +2565,7 @@
     (testing "should show hidden Tables when explicitly asked for"
       (mt/with-temp [:model/Database {database-id :id} {}
                      :model/Table    _ {:db_id database-id :schema "public" :name "table"}
-                     :model/Table    _ {:db_id database-id :schema "public" :name "hidden-table" :visibility_type "hidden"}]
+                     :model/Table    _ {:db_id database-id :schema "public" :name "hidden-table" :data_layer :hidden}]
         (is (= #{"table" "hidden-table"}
                (set (map :name (mt/user-http-request :rasta :get 200 (format "database/%s/schema/%s" database-id "public")
                                                      :include_hidden true)))))))))
@@ -2174,13 +2609,16 @@
 
 (deftest get-schema-tables-publishing-test
   (testing "GET /api/database/:id/schema/:schema"
-    (testing "should return is_published as true for published tables"
-      (mt/with-temp [:model/Database {database-id :id} {}
-                     :model/Table    _ {:db_id database-id :schema "public" :name "published-table" :is_published true}
-                     :model/Table    _ {:db_id database-id :schema "public" :name "unpublished-table" :is_published false}]
-        (let [tables (mt/user-http-request :rasta :get 200 (format "database/%s/schema/%s" database-id "public"))]
-          (is (true? (:is_published (m/find-first #(= "published-table" (:name %)) tables))))
-          (is (false? (:is_published (m/find-first #(= "unpublished-table" (:name %)) tables)))))))))
+    (testing "should return collection for published tables"
+      (mt/with-model-cleanup [:model/Collection]
+        (let [[{collection-id :id}] (collection/create-collections! [{:name "Published Tables"}])]
+          (mt/with-temp [:model/Database   {database-id :id} {}
+                         :model/Table      {table-id :id} {:db_id database-id :schema "public" :name "published-table"}
+                         :model/TableUserSettings _ {:table_id table-id :is_published true :collection_id collection-id}
+                         :model/Table      _ {:db_id database-id :schema "public" :name "unpublished-table"}]
+            (let [tables (mt/user-http-request :rasta :get 200 (format "database/%s/schema/%s" database-id "public"))]
+              (is (=? {:collection {:id collection-id}} (m/find-first #(= "published-table" (:name %)) tables)))
+              (is (=? {:collection nil} (m/find-first #(= "unpublished-table" (:name %)) tables))))))))))
 
 (deftest get-schema-tables-permissions-test
   (testing "GET /api/database/:id/schema/:schema against permissions"
@@ -2403,16 +2841,17 @@
 (deftest secret-file-paths-returned-by-api-test
   (mt/with-driver :secret-test-driver
     (testing "File path values for secrets are returned as plaintext in the API (#20030)"
-      (mt/with-temp [:model/Database database {:engine  :secret-test-driver
-                                               :name    "Test secret DB with password path"
-                                               :details {:host           "localhost"
-                                                         :password-path "/path/to/password.txt"}}]
-        (is (=? {:password-options "local"
-                 :password-path  "/path/to/password.txt"}
-                (as-> (u/the-id database) d
-                  (format "database/%d" d)
-                  (mt/user-http-request :crowberto :get 200 d)
-                  (:details d))))))))
+      (mt/with-model-cleanup [:model/Database :model/Secret]
+        (let [[database] (database/create-databases! [{:engine  :secret-test-driver
+                                                       :name    "Test secret DB with password path"
+                                                       :details {:host           "localhost"
+                                                                 :password-path "/path/to/password.txt"}}])]
+          (is (=? {:password-options "local"
+                   :password-path  "/path/to/password.txt"}
+                  (as-> (u/the-id database) d
+                    (format "database/%d" d)
+                    (mt/user-http-request :crowberto :get 200 d)
+                    (:details d)))))))))
 
 ;; these descriptions use deferred-tru because the `defsetting` macro complains if they're not, but since these are in
 ;; tests they won't get scraped for i18n purposes so it's ok.
@@ -2854,6 +3293,15 @@
             (let [db (t2/select-one :model/Database :id db-id)]
               (is (= "new-write-host" (get-in db [:write_data_details :host])))
               (is (= "original-pass" (get-in db [:write_data_details :password]))))))))
+    (testing "Pro and Enterprise plans can set write_data_details with :writable-connection-basic"
+      (mt/with-premium-features #{:writable-connection-basic}
+        (mt/with-temp [:model/Database {db-id :id} {:engine :h2
+                                                    :details {:host "localhost"}}]
+          (with-redefs [driver/can-connect? (constantly true)]
+            (mt/user-http-request :crowberto :put 200 (format "database/%d" db-id)
+                                  {:write_data_details {:host "write-host" :write-data-connection true}})
+            (is (= {:host "write-host" :write-data-connection true}
+                   (t2/select-one-fn :write_data_details :model/Database :id db-id)))))))
     (testing "Returns 402 without :writable-connection feature"
       (mt/with-dynamic-fn-redefs [premium-features/has-feature? (constantly false)]
         (mt/with-temp [:model/Database {db-id :id} {:engine :h2
@@ -2919,10 +3367,11 @@
                        :model/Database {dest-id :id} {:engine             :h2
                                                       :details            {:host "localhost"}
                                                       :router_database_id router-id}]
-          (is (= "Cannot configure a write connection on a destination database"
-                 (mt/user-http-request :crowberto :put 400 (format "database/%d" dest-id)
-                                       {:write_data_details {:host                  "write-host"
-                                                             :write-data-connection true}}))))))
+          (with-redefs [driver/can-connect? (constantly true)]
+            (is (= "Cannot configure a write connection on a destination database."
+                   (mt/user-http-request :crowberto :put 400 (format "database/%d" dest-id)
+                                         {:write_data_details {:host                  "write-host"
+                                                               :write-data-connection true}})))))))
     (testing "Cannot set write_data_details on a router database"
       (mt/with-premium-features #{:writable-connection}
         (mt/with-temp [:model/Database {router-id :id} {:engine  :h2
@@ -3031,21 +3480,19 @@
                                 {:admin_details {:host "admin-host"}}))))))
 
 (deftest update-database-preserves-overlay-details-test
-  (testing "PUT /api/database/:id without write_data_details/admin_details/provider_name keys"
+  (testing "PUT /api/database/:id without write_data_details/admin_details keys"
     (testing "preserves nullable fields instead of nil-ing them out"
       (mt/with-premium-features #{:writable-connection :workspaces}
         (mt/with-temp [:model/Database {db-id :id} {:engine             :h2
                                                     :details            {:host "localhost"}
                                                     :write_data_details {:host "write-host"}
-                                                    :admin_details      {:host "admin-host"}
-                                                    :provider_name      "AWS RDS"}]
+                                                    :admin_details      {:host "admin-host"}}]
           (with-redefs [driver/can-connect? (constantly true)]
             (mt/user-http-request :crowberto :put 200 (format "database/%d" db-id)
                                   {:name "Renamed DB"})
             (is (=? {:name               "Renamed DB"
                      :write_data_details {:host "write-host"}
-                     :admin_details      {:host "admin-host"}
-                     :provider_name      "AWS RDS"}
+                     :admin_details      {:host "admin-host"}}
                     (t2/select-one :model/Database :id db-id)))))))))
 
 (deftest put-validates-admin-details-connection-test
@@ -3106,10 +3553,11 @@
                        :model/Database {dest-id :id}   {:engine             :h2
                                                         :details            {:host "localhost"}
                                                         :router_database_id router-id}]
-          (is (= "Cannot configure an admin connection on a destination database"
-                 (mt/user-http-request :crowberto :put 400 (format "database/%d" dest-id)
-                                       {:admin_details {:host             "admin-host"
-                                                        :admin-connection true}}))))))
+          (with-redefs [driver/can-connect? (constantly true)]
+            (is (= "Cannot configure an admin connection on a destination database."
+                   (mt/user-http-request :crowberto :put 400 (format "database/%d" dest-id)
+                                         {:admin_details {:host             "admin-host"
+                                                          :admin-connection true}})))))))
     (testing "Cannot set admin_details on a router database"
       (mt/with-premium-features #{:workspaces}
         (mt/with-temp [:model/Database {router-id :id} {:engine  :h2
@@ -3172,8 +3620,7 @@
         orders-name (t2/select-one-fn :name :model/Table :id (mt/id :orders))
         people-name (t2/select-one-fn :name :model/Table :id (mt/id :people))]
     (testing "GET /api/database/:id/schema/:schema?include_measures=true hydrates :measures per table"
-      (mt/with-temp [:model/Measure _ {:table_id   (mt/id :orders)
-                                       :name       "Some measure"
+      (mt/with-temp [:model/Measure _ {:name       "Some measure"
                                        :creator_id (mt/user->id :crowberto)
                                        :definition (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
                                                        (lib/aggregate (lib/count)))}]
@@ -3193,7 +3640,9 @@
     (mt/with-temp [:model/Database {db-id :id} {}
                    :model/Table    {t :id}     {:db_id db-id}
                    :model/Card     {c :id}     {:database_id db-id :table_id t}
-                   :model/Segment  {s :id}     {:table_id t}]
+                   :model/Segment  {s :id}     {:definition (let [mp (lib-be/application-database-metadata-provider db-id)]
+                                                              (-> (lib/query mp (lib.metadata/table mp t))
+                                                                  (lib/filter (lib/= 1 1))))}]
       (mt/user-http-request :crowberto :delete 204 (format "database/%d" db-id))
       (is (not (t2/exists? :model/Database :id db-id)))
       (is (not (t2/exists? :model/Card :id c)))
@@ -3208,3 +3657,307 @@
       (mt/with-model-cleanup [:model/Database]
         (is (=? {:is_sample true}
                 (mt/user-http-request :crowberto :post 200 "database/sample_database")))))))
+
+(deftest sync-schema-request-runs-for-database-test
+  (let [database-ids (atom [])]
+    (mt/with-dynamic-fn-redefs [sync/schedule-database-sync! #(swap! database-ids conj %)]
+      (mt/user-http-request :crowberto :post 200 (format "database/%d/sync_schema" (mt/id)))
+      (is (= [(mt/id)] @database-ids)))))
+
+(deftest database-by-name-test
+  (testing "GET /api/database/by-name"
+    (let [db-name (:name (mt/db))]
+      (testing "returns the same Database as GET /api/database/:id"
+        (is (= (mt/user-http-request :crowberto :get 200 (str "database/" (mt/id)))
+               (mt/user-http-request :crowberto :get 200 "database/by-name" :db db-name))))
+      (testing "takes the query params of GET /api/database/:id"
+        (is (=? {:id     (mt/id)
+                 :tables (mt/malli=? [:sequential {:min 1} :map])}
+                (mt/user-http-request :crowberto :get 200 "database/by-name" :db db-name :include "tables")))
+        (are [param] (= (mt/user-http-request :crowberto :get 200 (str "database/" (mt/id)) param true)
+                        (mt/user-http-request :crowberto :get 200 "database/by-name" :db db-name param true))
+          :include_editable_data_model
+          :exclude_uneditable_details)
+        (testing "and they change the permission check, as they do there"
+          (mt/with-premium-features #{}
+            (mt/user-http-request :rasta :get 200 "database/by-name" :db db-name)
+            (are [param] (= "You don't have permissions to do that."
+                            (mt/user-http-request :rasta :get 403 (str "database/" (mt/id)) param true)
+                            (mt/user-http-request :rasta :get 403 "database/by-name" :db db-name param true))
+              :include_editable_data_model
+              :exclude_uneditable_details))))
+      (testing "an unknown name is a 404"
+        (is (= "Not found."
+               (mt/user-http-request :crowberto :get 404 "database/by-name" :db "no such database"))))
+      (testing "a name is required"
+        (mt/user-http-request :crowberto :get 400 "database/by-name"))))
+  (testing "PUT /api/database/by-name updates like PUT /api/database/:id"
+    (mt/with-temp [:model/Database {db-id :id} {:name "by-name put" :engine :h2 :details {}}]
+      (is (=? {:id db-id :description "Updated by name"}
+              (mt/user-http-request :crowberto :put 200 "database/by-name" {:description "Updated by name"}
+                                    :db "by-name put")))
+      (is (= "Updated by name" (t2/select-one-fn :description :model/Database :id db-id)))
+      (testing "and checks permissions"
+        (mt/user-http-request :rasta :put 403 "database/by-name" {:description "No"} :db "by-name put")))))
+
+(deftest database-by-name-twins-test
+  (mt/with-temp [:model/Database {older :id} {:name "by-name twin" :engine :h2 :details {}}
+                 :model/Database {newer :id} {:name "by-name twin" :engine :h2 :details {}}]
+    (testing "GET names the oldest of the Databases with the name that the user can read"
+      (is (=? {:id older}
+              (mt/user-http-request :crowberto :get 200 "database/by-name" :db "by-name twin"))))
+    (testing "PUT refuses a name that several Databases the user can read share, and changes none of them"
+      (is (= "More than one Database has this name."
+             (mt/user-http-request :crowberto :put 409 "database/by-name" {:description "Ambiguous"}
+                                   :db "by-name twin")))
+      (is (= #{nil} (t2/select-fn-set :description :model/Database :id [:in [older newer]]))))
+    (testing "a Database the user cannot read does not take the name from one they can, so a name reveals nothing"
+      (mt/with-no-data-perms-for-all-users!
+        (data-perms/set-database-permission! (perms-group/all-users) newer :perms/view-data :unrestricted)
+        (data-perms/set-database-permission! (perms-group/all-users) newer :perms/create-queries :query-builder)
+        (is (=? {:id newer}
+                (mt/user-http-request :rasta :get 200 "database/by-name" :db "by-name twin")))
+        (is (= "You don't have permissions to do that."
+               (mt/user-http-request :rasta :put 403 "database/by-name" {:description "No"} :db "by-name twin")))))))
+
+(deftest database-by-name-exact-name-test
+  (testing "a name names only the Database with exactly that name, where the app DB's collation ignores case and
+           trailing spaces"
+    (mt/with-temp [:model/Database {upper :id}   {:name "By-Name Exact" :engine :h2 :details {}}
+                   :model/Database {lower :id}   {:name "by-name exact" :engine :h2 :details {}}
+                   :model/Table    _             {:db_id upper :schema "S" :name "UPPER"}
+                   :model/Table    {lower-t :id} {:db_id lower :schema "S" :name "LOWER"}]
+      (is (=? {:id lower}
+              (mt/user-http-request :crowberto :get 200 "database/by-name" :db "by-name exact")))
+      (is (= "Not found."
+             (mt/user-http-request :crowberto :get 404 "database/by-name" :db "by-name exact ")))
+      (testing "so a PUT changes that Database, and the other one does not make its name ambiguous"
+        (is (=? {:id lower}
+                (mt/user-http-request :crowberto :put 200 "database/by-name" {:description "Exact"}
+                                      :db "by-name exact")))
+        (is (= {upper nil, lower "Exact"}
+               (t2/select-pk->fn :description :model/Database :id [:in [upper lower]]))))
+      (testing "and GET /api/database/by-name/schema returns only its Tables"
+        (is (=? [{:id lower-t}]
+                (mt/user-http-request :crowberto :get 200 "database/by-name/schema"
+                                      :db "by-name exact" :schema "S"))))))
+  (testing "GET /api/database/by-name/schema returns only the Tables with exactly the schema"
+    (mt/with-temp [:model/Database {db-id :id}   {:name "by-name padded schemas" :engine :h2 :details {}}
+                   :model/Table    {empty-t :id} {:db_id db-id :schema "" :name "EMPTY"}
+                   :model/Table    {space-t :id} {:db_id db-id :schema " " :name "SPACE"}
+                   :model/Table    {named-t :id} {:db_id db-id :schema "S" :name "NAMED"}
+                   :model/Table    _             {:db_id db-id :schema "S " :name "PADDED"}]
+      (is (=? [{:id empty-t}]
+              (mt/user-http-request :crowberto :get 200 "database/by-name/schema" :db "by-name padded schemas")))
+      (is (=? [{:id space-t}]
+              (mt/user-http-request :crowberto :get 200 "database/by-name/schema"
+                                    :db "by-name padded schemas" :schema " ")))
+      (is (=? [{:id named-t}]
+              (mt/user-http-request :crowberto :get 200 "database/by-name/schema"
+                                    :db "by-name padded schemas" :schema "S")))
+      (testing "and so do GET /api/database/:id/schema/ and GET /api/database/:id/schema/:schema"
+        (is (=? [{:id named-t}]
+                (mt/user-http-request :crowberto :get 200 (format "database/%d/schema/" db-id) :schema "S")))
+        (is (=? [{:id named-t}]
+                (mt/user-http-request :crowberto :get 200 (format "database/%d/schema/S" db-id))))))))
+
+(deftest database-by-name-inexact-match-test
+  (testing "a row is not found by a name that is not exactly its own, also when the app DB's collation matches the two"
+    (mt/with-temp [:model/Database {db-id :id :as database} {:name "by-name collation" :engine :h2 :details {}}
+                   :model/Table    {table-id :id :as table} {:db_id db-id :schema "S" :name "T"}]
+      (testing "a Database"
+        (mt/with-dynamic-fn-redefs [warehouses-rest.db/databases-named (constantly [database])]
+          (is (=? {:id db-id}
+                  (mt/user-http-request :crowberto :get 200 "database/by-name" :db "by-name collation")))
+          (doseq [inexact ["By-Name Collation" "by-name collation "]]
+            (testing (pr-str inexact)
+              (is (= "Not found."
+                     (mt/user-http-request :crowberto :get 404 "database/by-name" :db inexact)
+                     (mt/user-http-request :crowberto :put 404 "database/by-name" {:description "No"} :db inexact)
+                     (mt/user-http-request :crowberto :get 404 "database/by-name/schema" :db inexact :schema "S")))))
+          (is (nil? (t2/select-one-fn :description :model/Database :id db-id)))))
+      (testing "a schema"
+        (mt/with-dynamic-fn-redefs [schema.table/schema-tables-list (constantly [table])]
+          (is (=? [{:id table-id}]
+                  (mt/user-http-request :crowberto :get 200 "database/by-name/schema"
+                                        :db "by-name collation" :schema "S")))
+          (is (= "Not found."
+                 (mt/user-http-request :crowberto :get 404 "database/by-name/schema"
+                                       :db "by-name collation" :schema "S ")
+                 (mt/user-http-request :crowberto :get 404 (format "database/%d/schema/" db-id) :schema "S ")
+                 (mt/user-http-request :crowberto :get 404 (format "database/%d/schema/S%%20" db-id)))))))))
+
+(deftest database-by-name-schema-test
+  (testing "GET /api/database/by-name/schema returns the Tables of a schema, like GET /api/database/:id/schema/:schema"
+    (let [db-name (:name (mt/db))
+          schema  (t2/select-one-fn :schema :model/Table :id (mt/id :venues))]
+      (is (= (mt/user-http-request :crowberto :get 200 (format "database/%d/schema/%s" (mt/id) schema))
+             (mt/user-http-request :crowberto :get 200 "database/by-name/schema" :db db-name :schema schema)))
+      (testing "a missing schema param names the Tables with no schema"
+        (mt/with-temp [:model/Database {db-id :id} {:name "by-name no schema" :engine :h2 :details {}}
+                       :model/Table    {table-id :id} {:db_id db-id :schema nil :name "SCHEMALESS"}]
+          (is (=? [{:id table-id}]
+                  (mt/user-http-request :crowberto :get 200 "database/by-name/schema" :db "by-name no schema")))))
+      (testing "takes the query params of GET /api/database/:id/schema/:schema"
+        (mt/with-temp [:model/Database {db-id :id}  {:name "by-name hidden" :engine :h2 :details {}}
+                       :model/Table    {hidden :id} {:db_id db-id :schema "S" :name "T" :data_layer :hidden}]
+          (is (= "Not found."
+                 (mt/user-http-request :crowberto :get 404 "database/by-name/schema" :db "by-name hidden" :schema "S")))
+          (is (=? [{:id hidden}]
+                  (mt/user-http-request :crowberto :get 200 "database/by-name/schema"
+                                        :db "by-name hidden" :schema "S" :include_hidden true)))))
+      (testing "an unknown schema is a 404"
+        (mt/user-http-request :crowberto :get 404 "database/by-name/schema" :db db-name :schema "NO_SUCH_SCHEMA"))))
+  (testing "a schema of whitespace names that schema, not the Tables with no schema, as GET /api/table/by-name does"
+    (mt/with-temp [:model/Database {db-id :id}      {:name "by-name whitespace" :engine :h2 :details {}}
+                   :model/Table    _                {:db_id db-id :schema nil :name "SCHEMALESS"}]
+      (is (= "Not found."
+             (mt/user-http-request :crowberto :get 404 "database/by-name/schema" :db "by-name whitespace" :schema " ")))
+      (mt/with-temp [:model/Table {whitespace :id} {:db_id db-id :schema " " :name "WHITESPACE"}]
+        (is (=? [{:id whitespace}]
+                (mt/user-http-request :crowberto :get 200 "database/by-name/schema"
+                                      :db "by-name whitespace" :schema " ")))))))
+
+(deftest database-by-name-unreadable-test
+  (let [db-name (:name (mt/db))
+        schema  (t2/select-one-fn :schema :model/Table :id (mt/id :venues))]
+    (testing "a Database the user cannot read is a 404 by name, as an unknown one is, so a name reveals nothing"
+      (mt/with-no-data-perms-for-all-users!
+        (is (= "Not found." (mt/user-http-request :rasta :get 404 "database/by-name" :db db-name)))
+        (is (= "Not found." (mt/user-http-request :rasta :put 404 "database/by-name" {:description "No"} :db db-name)))
+        (is (= "Not found." (mt/user-http-request :rasta :get 404 "database/by-name/schema" :db db-name :schema schema)))))
+    (testing "a Database the user can read but not edit is a 403, as by id"
+      (mt/user-http-request :rasta :put 403 "database/by-name" {:description "No"} :db db-name))))
+
+(defn- query-param-names
+  "The names of the query params that the OpenAPI spec of the routes of `nmspace` documents for `method` `path`."
+  [nmspace path method]
+  (into #{}
+        (comp (filter (comp #{:query} :in)) (map :name))
+        (-> (open-api/open-api-spec (api.macros/ns-handler nmspace) "")
+            (get-in [:paths path method :parameters]))))
+
+(deftest ^:parallel by-name-routes-document-their-query-params-test
+  (testing "the OpenAPI spec documents the query params of the by-name routes and of the routes by id they share a
+           query schema with"
+    (are [nmspace path method params] (= params (query-param-names nmspace path method))
+      'metabase.warehouses-rest.api "/{id}" :get
+      #{"include" "include_editable_data_model" "exclude_uneditable_details"}
+
+      'metabase.warehouses-rest.api "/{id}/schema" :get
+      #{"schema" "include_hidden" "include_editable_data_model" "can-query" "include_measures"}
+
+      'metabase.warehouse-schema-rest.api.table "/{id}" :get
+      #{"include_editable_data_model"}
+
+      'metabase.warehouse-schema-rest.api.field "/{id}" :get
+      #{"include_editable_data_model"}
+
+      'metabase.warehouses-rest.api "/by-name" :get
+      #{"db" "include" "include_editable_data_model" "exclude_uneditable_details"}
+
+      'metabase.warehouses-rest.api "/by-name" :put
+      #{"db"}
+
+      'metabase.warehouses-rest.api "/by-name/schema" :get
+      #{"db" "schema" "include_hidden" "include_editable_data_model" "can-query" "include_measures"}
+
+      'metabase.warehouse-schema-rest.api.table "/by-name" :get
+      #{"db" "schema" "table" "include_editable_data_model"}
+
+      'metabase.warehouse-schema-rest.api.table "/by-name" :put
+      #{"db" "schema" "table"}
+
+      'metabase.warehouse-schema-rest.api.field "/by-name" :get
+      #{"db" "schema" "table" "field" "include_editable_data_model"}
+
+      'metabase.warehouse-schema-rest.api.field "/by-name" :put
+      #{"db" "schema" "table" "field"})))
+
+(defn- insert-restricted-databases!
+  "Inserts `n` Databases with a Table in each schema of `schemas`, gives All Users nothing on them and the group with
+  `group-id` query builder access to the Tables in the schemas of `queryable`, and returns their ids."
+  [n group-id schemas queryable]
+  (vec (for [_ (range n)]
+         (let [db-id     (first (t2/insert-returning-pks! :model/Database
+                                                          [(merge (mt/with-temp-defaults :model/Database)
+                                                                  {:engine :h2 :details {:db "mem:statement-count-test"}})]))
+               table-ids (t2/insert-returning-pks! :model/Table
+                                                   (for [schema schemas]
+                                                     (merge (mt/with-temp-defaults :model/Table)
+                                                            {:db_id db-id :schema schema :active true})))]
+           (data-perms/set-database-permission! (perms-group/all-users) db-id :perms/view-data :blocked)
+           (data-perms/set-database-permission! (perms-group/all-users) db-id :perms/create-queries :no)
+           (data-perms/set-database-permission! group-id db-id :perms/view-data :unrestricted)
+           (data-perms/set-table-permissions! group-id :perms/create-queries
+                                              (zipmap table-ids
+                                                      (for [schema schemas]
+                                                        (if (contains? queryable schema) :query-builder :no))))
+           db-id))))
+
+(defn- request-statement-count
+  "The number of statements the request `args` of rasta costs."
+  [& args]
+  (t2/with-call-count [call-count]
+    (apply mt/user-http-request :rasta args)
+    (call-count)))
+
+(deftest ^:synchronized database-list-statement-count-test
+  (testing "GET /api/database costs as many statements for 6 restricted Databases as for 2"
+    (mt/with-temp [:model/PermissionsGroup           {group-id :id} {}
+                   :model/PermissionsGroupMembership _              {:group_id group-id :user_id (mt/user->id :rasta)}]
+      (mt/with-model-cleanup [:model/Database]
+        (doseq [path ["database" "database?include=schemas" "database?include=tables"]]
+          (testing path
+            (insert-restricted-databases! 2 group-id ["A" "B"] #{"A"})
+            (mt/user-http-request :rasta :get 200 path)
+            (let [small (request-statement-count :get 200 path)]
+              (insert-restricted-databases! 4 group-id ["A" "B"] #{"A"})
+              (is (= small (request-statement-count :get 200 path))))))))))
+
+(deftest schemas-readable-in-bulk-test
+  (testing "GET /api/database/:id/schemas and ?include=schemas list the schemas the per-schema check reads"
+    (mt/with-temp [:model/PermissionsGroup           {group-id :id} {}
+                   :model/PermissionsGroupMembership _              {:group_id group-id :user_id (mt/user->id :rasta)}]
+      (mt/with-model-cleanup [:model/Database]
+        (let [[db-id]  (insert-restricted-databases! 1 group-id ["A" "B" "C" nil] #{"A" "C"})
+              per-row  (request/with-current-user (mt/user->id :rasta)
+                         (vec (sort (map #(or % "")
+                                         (filter #(schema.table/can-read-schema? db-id %) ["A" "B" "C" nil])))))
+              listed   (mt/user-http-request :rasta :get 200 (format "database/%d/schemas" db-id))
+              included (->> (mt/user-http-request :rasta :get 200 "database?include=schemas")
+                            :data
+                            (some #(when (= db-id (:id %)) %))
+                            :schemas)]
+          (is (= ["A" "C"] per-row))
+          (is (= per-row listed))
+          (is (= per-row included)))))))
+
+(deftest schemas-read-once-per-schema-test
+  (testing "GET /api/database?include=schemas reads one row per schema of each Database, not one per Table"
+    (mt/with-temp [:model/PermissionsGroup           {group-id :id} {}
+                   :model/PermissionsGroupMembership _              {:group_id group-id :user_id (mt/user->id :rasta)}]
+      (mt/with-model-cleanup [:model/Database]
+        (let [[db-id] (insert-restricted-databases! 1 group-id ["A" "A" "A" "B" nil nil] #{"A" "B"})]
+          (is (= [[db-id nil] [db-id "A"] [db-id "B"]]
+                 (sort-by second
+                          (map (juxt :db_id :schema)
+                               (warehouses-rest.db/active-visible-schemas-for-databases [db-id])))))
+          (is (= ["A" "B"]
+                 (->> (mt/user-http-request :rasta :get 200 "database?include=schemas")
+                      :data
+                      (some #(when (= db-id (:id %)) %))
+                      :schemas))))))))
+
+(deftest schemas-statement-count-test
+  (testing "GET /api/database/:id/schemas costs as many statements for 8 schemas as for 2"
+    (mt/with-temp [:model/PermissionsGroup           {group-id :id} {}
+                   :model/PermissionsGroupMembership _              {:group_id group-id :user_id (mt/user->id :rasta)}]
+      (mt/with-model-cleanup [:model/Database]
+        (let [counts (fn [schemas]
+                       (let [[db-id] (insert-restricted-databases! 1 group-id schemas (set (take-nth 2 schemas)))
+                             path    (format "database/%d/schemas" db-id)]
+                         (mt/user-http-request :rasta :get 200 path)
+                         (request-statement-count :get 200 path)))]
+          (is (= (counts ["S0" "S1"])
+                 (counts ["S0" "S1" "S2" "S3" "S4" "S5" "S6" "S7"]))))))))

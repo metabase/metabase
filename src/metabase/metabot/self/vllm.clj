@@ -428,27 +428,23 @@
 ;;; --------------------------------------------------- Requests -------------------------------------------------
 
 (defonce ^:private window-cache
-  ;; [base-url model] -> {:window n-or-nil, :expires-at epoch-ms}. Each entry carries its own expiry, because a
-  ;; answered and a failed lookup live for different times (see [[lookup-entry]]). The keys are the servers
-  ;; and models the connections name, so the map stays small without eviction.
+  ;; [base-url model] -> {:window n-or-nil, :expires-at deadline}, with a [[u/deadline-in]] deadline. Each entry
+  ;; carries its own expiry, because an answered and a failed lookup live for different times (see
+  ;; [[lookup-entry]]). The keys are the servers and models the connections name, so the map stays small without
+  ;; eviction.
   (atom {}))
-
-(defn- now-ms
-  "The current time in epoch milliseconds. A function, so a test can set the clock."
-  []
-  (System/currentTimeMillis))
 
 (defn- window-entry
   "A [[window-cache]] entry for `window` that expires `ttl-ms` from now."
   [window ttl-ms]
   {:window     window
-   :expires-at (+ (now-ms) ttl-ms)})
+   :expires-at (u/deadline-in ttl-ms)})
 
 (defn- live-entry
   "The [[window-cache]] entry for `k`, or nil when there is none or it has expired."
   [k]
   (let [entry (get @window-cache k)]
-    (when (and entry (< (now-ms) (:expires-at entry)))
+    (when (and entry (not (u/deadline-passed? (:expires-at entry))))
       entry)))
 
 (defn- fetch-max-model-len

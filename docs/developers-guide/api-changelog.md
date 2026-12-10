@@ -5,7 +5,102 @@ summary: Breaking changes to the Metabase API, listed by release.
 
 # Breaking changes to the API interface
 
+## Metabase 0.67.0
+
+- The git integration settings are renamed from `remote-sync-*` to `git-sync-*`, for example `remote-sync-url` to
+  `git-sync-url`; `remote-sync-git-timeout-seconds` becomes `git-sync-timeout-seconds`. `GET /api/setting`,
+  `GET /api/session/properties` and the other endpoints that return settings return them under the new names.
+  The old names still work as input: in the request bodies of `PUT /api/ee/remote-sync/settings` and
+  `POST /api/ee/remote-sync/test-connection`, in `PUT /api/setting`, `GET /api/setting/:key` and
+  `PUT /api/setting/:key`, in `config.yml`, and as env vars such as `MB_REMOTE_SYNC_URL`. Where a request or a
+  `config.yml` gives both names of a setting, the new name wins. `/api/setting` and `config.yml` now accept the old
+  name of every setting renamed with `:deprecated-name`, not only these.
+
+- `PUT /api/table/:id`, `PUT /api/table`, and `POST /api/data-studio/table/edit` no longer accept `authoritative` for
+  `data_authority`, and return `400 Bad Request` for it. A migration changes the existing `authoritative` tables:
+  uploaded tables become `ingested`, and other tables become `unconfigured`. Responses no longer contain
+  `authoritative`. Uploads are created as `ingested`. Table results from `GET /api/search` no longer contain
+  `data_authority`.
+
 ## Metabase 0.66.0
+
+- `GET /api/search` with `verified=true` needs the Content verification feature, and returns `402 Payment Required`
+  without it. Before, the Official collections feature alone was also accepted.
+
+- `GET /api/search/weights` and `PUT /api/search/weights` no longer have the `library` ranker. Library content gets
+  the `official-collection/library` weight of the `official-collection` ranker, in place of `official-collection/official`
+  and never with it. `PUT /api/search/weights` returns `400 Bad Request` for `library`, and a stored `library` override
+  no longer applies.
+
+- Transform jobs have `can_execute` in place of `can_query` in the responses of `GET /api/transform-job`,
+  `GET /api/transform-job/:job-id`, `POST /api/transform-job` and `PUT /api/transform-job/:job-id`. It is `true` when
+  the user can read the job, the job has tags, and the request is not in a remote sync worktree.
+  `POST /api/transform-job/:job-id/run` returns `403 Forbidden` when `can_execute` is `false`; before, a job without
+  tags returned `202 Accepted` with a `null` `job_run_id`. `POST /api/transform-job/:job-id/runs/:run-id/cancel`
+  returns `403 Forbidden` in a remote sync worktree, and `DELETE /api/transform/:id/table` returns `400 Bad Request`
+  there.
+
+- `GET /api/card/:id` no longer accepts the query parameter `legacy-mbql`. The endpoint ignores it, and always
+  returns the Card's `dataset_query` as MBQL 5. Before, `?legacy-mbql=true` returned the query as MBQL 4 (legacy
+  MBQL).
+
+- The Security Center advisory endpoints moved under `/api/ee/security-center/advisories`: `GET /api/ee/security-center`
+  is now `GET /api/ee/security-center/advisories`, and `POST /api/ee/security-center/:advisory-id/acknowledge`,
+  `POST /api/ee/security-center/acknowledge`, `POST /api/ee/security-center/sync` and
+  `POST /api/ee/security-center/test-notification` take the same `/advisories` prefix. The old paths return
+  `404 Not Found`. Request and response bodies are unchanged.
+
+- The `GET` endpoints under `/api/ee/content-diagnostics` that return findings, for example
+  `GET /api/ee/content-diagnostics/stale`, now return `can_write_entity` in each finding. This field replaces
+  `can_write`. The value did not change. It shows if the user can write to the entity of the finding. If the value is
+  `true`, the user can move the entity to the trash. A user can dismiss a finding that they can see, also when the
+  value is `false`.
+
+- Tables no longer have `collection_id` and `is_published` in the responses of the endpoints that return them, such
+  as `GET /api/table`, `GET /api/table/:id`, `GET /api/table/:id/query_metadata` and
+  `GET /api/database/:id/schema/:schema`. A published table has the collection it is published into as `collection`,
+  and a table that isn't published has `collection: null`. Search results and collection items keep both fields.
+
+- Tables no longer have `visibility_type`. The endpoints that return tables, such as `GET /api/table`,
+  `GET /api/table/:id` and `GET /api/database/:id/metadata`, leave it out, and a table is hidden when its `data_layer`
+  is `hidden`. `PUT /api/table/:id` and `PUT /api/table` no longer accept `visibility_type`: send
+  `data_layer: "hidden"` to hide a table and `data_layer: "internal"` to show it. Requests can no longer set
+  `data_layer` to `null`, and responses always hold a value. `GET /api/table` no longer accepts the query parameter
+  `visibility-type`; use `data-layer`. The table nodes of `GET /api/ee/erd` have `data_layer` in place of
+  `visibility_type`.
+
+- Tables no longer have `transform_id` in the responses of the endpoints that return them, such as `GET /api/table`
+  and `GET /api/table/:id`. The transform that writes to a table is the hydrated `transform` of the table, and a
+  transform names its table as `target_table_id`.
+
+- `POST /api/transform/:id/run-dag`, `POST /api/transform/:id/cancel`, `POST /api/transform/:id/reset-checkpoint`,
+  `POST /api/transform-dag-run/:run-id/cancel`, `POST /api/transform-job/:job-id/run` and
+  `POST /api/transform-job/:job-id/runs/:run-id/cancel` need read access to the transform or job, as
+  `POST /api/transform/:id/run` does, instead of write access. They also work on an instance where remote sync keeps
+  synced content read-only.
+
+- `POST /api/database` and `PUT /api/database/:id` no longer accept `provider_name`. Metabase derives it from the
+  engine and the host, and ignores a value in the request.
+
+- `POST /api/metabot/agent-streaming` ignores `context.first_day_of_week`. Metabot reads the first day of the week
+  from the `start-of-week` setting, which queries use to group by week. Before, Metabot used the value in the request,
+  or "Sunday" when the request did not have the key. The request still accepts the key.
+
+- `PUT /api/database/:id` on the Sample Database answers `403 Forbidden` instead of `400 Bad Request`.
+
+- `POST /api/ee/transform-test`, `PUT /api/ee/transform-test/:id` and `POST /api/ee/transform-test/:id/run` refuse a
+  test whose input, given as rows, lacks a column that the transform's query reads from the input's table, with `400`
+  and the `error-code` `transform-test.missing-input-columns`; the response's `columns` names the missing columns of
+  each table. Such a test could be saved before, and every run of it failed with `422` and
+  `transform-test.transform-failed`. Only the columns that the SQL parser places on one table are checked. The columns
+  of tables that Metabase hides, and the columns marked sensitive or retired, are not checked. On a database that keeps
+  the case of column names, a declared name that differs from the table's only in case is missing.
+
+- `POST /api/ee/transform-test/:id/run` changes its result in four ways. An integer cell outside ±(2^53 − 1) is
+  returned as a string. A failing `empty` expectation whose query returns duplicate column names has the `status`
+  `error`, with the `error-code` `expectation-failed`, not `failed`. The `truncated` of an `empty` expectation can be
+  positive: it is a lower bound on the number of rows left out of `sample`. The `truncated` of an `equals`
+  expectation is positive whenever differing rows are left out, and is a lower bound.
 
 - The Agent API (`/api/agent`) is deprecated and will be removed in Metabase 67. Use the MCP server for your agents
   instead. The Agent API is now off by default: every endpoint answers `403 Forbidden` until an admin turns it on in
@@ -43,8 +138,28 @@ summary: Breaking changes to the Metabase API, listed by release.
 - `POST /api/ee/transform-test/run`, which ran a transform test that wasn't saved, has been removed. Save the test and
   run it with `POST /api/ee/transform-test/:id/run`.
 
-- `POST /api/ee/remote-sync/create-branch` has been removed. `POST /api/ee/remote-sync/stash` creates the branch
-  `new_branch` at the version of the last sync, pushes the synced content of the instance to it and syncs with it.
+- `POST /api/ee/remote-sync/create-branch` creates the branch `name` at the tip of the branch that the
+  `remote-sync-branch` setting names. It no longer sets `remote-sync-branch` to `name`, and no longer creates the
+  branch at the version of the last sync.
+
+- `POST /api/ee/remote-sync/stash` creates the branch `new_branch` at the version of the last sync, not at the tip of
+  the branch that `remote-sync-branch` names, and pushes the synced content to it; before the first sync it still
+  creates the branch at that tip. It no longer sets `remote-sync-branch` to `new_branch`.
+
+- `POST /api/ee/remote-sync/import`, `POST /api/ee/remote-sync/export` and `GET /api/ee/remote-sync/export-preflight`
+  ignore `branch`, and `POST /api/ee/remote-sync/import` ignores `expected_branch`, so none of them returns
+  `409 Conflict` when the request names a branch other than `remote-sync-branch`. Each works on the branch of the
+  remote sync worktree that the request works in, or else on the branch that `remote-sync-branch` names. An import no
+  longer changes `remote-sync-branch`.
+
+- The `400 Bad Request` that `POST /api/ee/remote-sync/import` returns for changes that aren't pushed no longer has
+  `dirty_objects`. `GET /api/ee/remote-sync/dirty` lists those changes.
+
+- `PUT /api/ee/remote-sync/settings` ignores `remote-sync-transforms`, and the `remote-sync-transforms` setting has been
+  removed.
+
+- `GET /api/ee/remote-sync/has-remote-changes` ignores `force-refresh` and no longer returns `cached`, and the
+  `remote-sync-check-changes-cache-ttl-seconds` setting has been removed.
 
 - The items of `GET /api/ee/remote-sync/dirty` are closed maps with `id`, `name`, `model` and `sync_status`, and, when
   they apply, `collection` (the collection the change is in, with its `effective_ancestors`) and `parent` (the entity the
@@ -54,6 +169,12 @@ summary: Breaking changes to the Metabase API, listed by release.
 - `POST /api/revision/revert` with `entity` `transform-test` needs the Transforms Testing premium feature, as the
   `/api/ee/transform-test` endpoints do. Without it, it returns `402 Payment Required`. The revision history endpoints
   `GET /api/revision?entity=transform-test` and `GET /api/revision/transform-test/:id` do not need it.
+
+- `POST /api/revision/revert` with `entity` `transform-test` refuses a revert that an edit of the test to the same
+  state, `PUT /api/ee/transform-test/:id`, would refuse, with the status and `error-code` of that edit's refusal, such
+  as `400` and `transform-test.missing-input-columns`. Only a revert that changes the test's transform, inputs,
+  expectations or `now` is checked; a revert that changes only its name or description is not. Such a revert
+  succeeded before.
 
 - Data apps name their slug and their display name as their `data_app.yaml` does: `slug` holds the slug that
   `name` held, and `name` holds the display name that `display_name` held. The `/api/ee/apps` endpoints return `slug` and
@@ -141,6 +262,10 @@ summary: Breaking changes to the Metabase API, listed by release.
 
 - The sandbox host used by custom visualizations and data apps is now at
   `GET /api/ee/browser-sandboxing/sandbox-host`, replacing `GET /api/ee/custom-viz-plugin/sandbox-host`.
+
+- `POST /api/notification/unsubscribe/undo` and `POST /api/pulse/unsubscribe/undo` require the `undo_token`
+  from the corresponding successful unsubscribe response. Send that token within five minutes. The email
+  link's `hash` can still be used to unsubscribe.
 
 ## Metabase 0.65.0
 

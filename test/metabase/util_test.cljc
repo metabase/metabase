@@ -694,6 +694,16 @@
       (u/run-count! #(vswap! acc conj %) (eduction (map inc) (range 3)))
       (is (= [1 2 3] @acc)))))
 
+(deftest ^:parallel reduce!-test
+  (testing "each step gets the value of the step before, and the result is nil"
+    (let [seen (volatile! [])]
+      (is (nil? (u/reduce! (fn [acc x] (vswap! seen conj acc) (+ acc x)) 0 [1 2 3])))
+      (is (= [0 1 3] @seen))))
+  (testing "stops at `reduced`"
+    (let [seen (volatile! [])]
+      (u/reduce! (fn [_ x] (vswap! seen conj x) (when (= 2 x) (reduced nil))) nil (range 5))
+      (is (= [0 1 2] @seen)))))
+
 (deftest ^:parallel safe-min-test
   (testing "safe min behaves like clojure.core/min"
     (is (= nil (u/safe-min nil)))
@@ -756,3 +766,57 @@
              {:ran @ran, :failures (mapv (fn [[label e]] [label (ex-message e)]) failures)}))))
   (testing "with no failures it returns an empty vector"
     (is (= [] (u/run-each! [[:a (constantly :ok)]])))))
+
+(deftest map-by-key-set-test
+  (testing "each group of rows with the same keys goes to one call, and the results keep the order of the rows"
+    (let [calls (atom [])]
+      (is (= [:a :c :b]
+             (u/map-by-key-set (fn [group]
+                                 (swap! calls conj (count group))
+                                 (mapv #(if (contains? % :x) (if (= 1 (:x %)) :a :b) :c) group))
+                               [{:x 1} {:y 1} {:x 2}])))
+      (is (= [1 2] (sort @calls)))))
+  (testing "rows with the same keys in a different order are one group"
+    (let [calls (atom 0)]
+      (u/map-by-key-set (fn [group] (swap! calls inc) group) [{:a 1 :b 2} {:b 3 :a 4}])
+      (is (= 1 @calls))))
+  (testing "no rows, no calls"
+    (is (= [] (u/map-by-key-set (fn [_] (throw (ex-info "called" {}))) [])))))
+
+#?(:clj
+   (deftest ^:parallel deadline-test
+     (testing "a nil deadline was never set, so it is due"
+       (is (true? (u/deadline-passed? nil))))
+     (testing "a deadline in the future has not passed, and one at or before now has"
+       (is (= {:future false, :now true, :past true}
+              {:future (u/deadline-passed? (u/deadline-in 60000))
+               :now    (u/deadline-passed? (u/deadline-in 0))
+               :past   (u/deadline-passed? (u/deadline-in -1000))})))
+     (testing "a deadline passes once its time has gone by"
+       (let [d (u/deadline-in 20)]
+         (Thread/sleep 30)
+         (is (true? (u/deadline-passed? d)))))
+     (testing "a huge negative span or negative infinity has already passed"
+       (is (= [true true true]
+              (mapv (comp u/deadline-passed? u/deadline-in) [Long/MIN_VALUE -1e300 ##-Inf]))))
+     (testing "a huge span or positive infinity is capped and never passes"
+       (is (= [false false false]
+              (mapv (comp u/deadline-passed? u/deadline-in) [Long/MAX_VALUE 1e300 ##Inf]))))
+     (testing "a NaN span is rejected"
+       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"not NaN" (u/deadline-in ##NaN))))
+     (testing "a nil span is rejected"
+       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"not nil" (u/deadline-in nil))))))
+
+#?(:clj
+   (deftest wall-clock-helpers-can-be-redefined-test
+     (testing "a test can pin the wall clock, and the helpers built on now-epoch-ms see it"
+       (mt/with-dynamic-fn-redefs [u/now-epoch-ms (constantly 1000000)]
+         (is (= {:ms 1000000, :seconds 1000, :in 1005000, :since 1000}
+                {:ms      (u/now-epoch-ms)
+                 :seconds (u/now-epoch-seconds)
+                 :in      (u/wallclock-ms-in 5000)
+                 :since   (u/since-ms-wall-clock 999000)}))))
+     (testing "each wall-clock helper can be redefined itself"
+       (mt/with-dynamic-fn-redefs [u/now-epoch-seconds (constantly 7)
+                                   u/wallclock-ms-in   (constantly 8)]
+         (is (= [7 8] [(u/now-epoch-seconds) (u/wallclock-ms-in 5000)]))))))

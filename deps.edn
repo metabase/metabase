@@ -51,18 +51,19 @@
   com.google.auth/google-auth-library-credentials {:mvn/version "1.40.0"}       ; dep for BigQuery, Databricks, and Snowflake. Require here rather than letting different dep versions stomp on each other — see #70908
   com.google.auth/google-auth-library-oauth2-http {:mvn/version "1.40.0"}       ; Token refresh for the Metabot Google provider. Also a dep for BigQuery. Keep the version in step with google-auth-library-credentials
   com.google.code.gson/gson                 {:mvn/version "2.12.1"}             ; dep for BigQuery, Databricks, and Snowflake. Pin here so driver plugin JARs all use the same version — see #73736
-  com.google.guava/guava                    {:mvn/version "33.7.2-jre"}         ; dep for BigQuery, Spark, and GA. Require here rather than letting different dep versions stomp on each other — see comments on #9697
+  com.google.guava/guava                    {:mvn/version "33.8.0-jre"}         ; dep for BigQuery, Spark, and GA. Require here rather than letting different dep versions stomp on each other — see comments on #9697
   com.h2database/h2                         ^:antq/exclude                      ; https://metaboat.slack.com/archives/CKZEMT1MJ/p1727191010259979
   {:mvn/version "2.1.214"}            ; embedded SQL database
   com.ibm.icu/icu4j                         {:mvn/version "78.1"}               ; Used to transliterate Unicode characters into Latin characters
   com.knuddels/jtokkit                      {:mvn/version "1.1.0"}              ; Java tokenizer library for OpenAI models, used for token counting in semantic search
   com.mchange/c3p0                          {:mvn/version "0.14.1"}             ; DB connection pool
+  com.metabase/sqlglot-core                 {:mvn/version "30.20.0.1-rc.9"}     ; Java port of sqlglot, opt-in via MB_SQL_TOOLS_PARSER_BACKEND=sqlglot-java
   com.snowplowanalytics/snowplow-java-tracker ^:antq/exclude                    ; 2+ depend on apache httpclient 5.x, but saml and clj-http depend on 4.x
   {:mvn/version "1.0.1"}              ; Snowplow analytics
   com.sun.mail/jakarta.mail                 ^:antq/exclude                      ; 2+ changes imports from javax.mail to jakarta.mail
   {:mvn/version "1.6.8"}              ; SMTP lib, required by postal
-  com.taoensso/encore                       {:mvn/version "3.160.1"}            ; Utilities library (used by Nippy)
-  com.taoensso/nippy                        {:mvn/version "3.6.2"}              ; Fast serialization (i.e., GZIP) library for Clojure
+  com.taoensso/encore                       {:mvn/version "3.173.1"}            ; Utilities library (used by Nippy)
+  com.taoensso/nippy                        {:mvn/version "3.10.0"}             ; Fast serialization (i.e., GZIP) library for Clojure
   com.vladsch.flexmark/flexmark             {:mvn/version "0.64.8"}             ; Markdown parsing
   com.vladsch.flexmark/flexmark-ext-autolink
   {:mvn/version "0.64.8"}             ; Flexmark extension for auto-linking bare URLs
@@ -119,8 +120,7 @@
                                                           org.bouncycastle/bcprov-jdk18on]}
   metabase/throttle                         {:mvn/version "1.0.3"}              ; Tools for throttling access to API endpoints and other code pathways
   methodical/methodical                     {:mvn/version "1.0.127"}            ; drop-in replacements for Clojure multimethods and adds several advanced features
-  metosin/malli                             {:git/url "https://github.com/metabase/malli" ; Data-driven Schemas for Clojure/Script and babashka
-                                             :git/sha "b4a2d78647a049870b316753d7aae7fb4ade3ae5"} ; patched to resolve an issue causing OOM
+  metosin/malli                             {:mvn/version "0.20.3"}             ; Data-driven Schemas for Clojure/Script and babashka
   net.carcdr/oidc-provider                  {:mvn/version "0.6.2"}              ; OAuth/OIDC server abstract implementation
   net.cgrand/macrovich                      {:mvn/version "0.2.2"}              ; utils for writing macros for both Clojure & ClojureScript
   net.redhogs.cronparser/cron-parser-core   {:mvn/version "3.5"                 ; describe Cron schedule in human-readable language
@@ -154,15 +154,15 @@
                                              :exclusions  [org.slf4j/slf4j-api
                                                            org.slf4j/jcl-over-slf4j]}
   org.apache.tika/tika-core                 {:mvn/version "3.3.3"}
-  org.apache.xmlgraphics/batik-all          {:mvn/version "1.19"}               ; SVG -> image
-  org.bouncycastle/bcpkix-jdk18on           {:mvn/version "1.86"}               ; Bouncy Castle crypto library -- explicit version of BC specified to resolve illegal reflective access errors
-  org.bouncycastle/bcprov-jdk18on           {:mvn/version "1.86"}
+  org.apache.xmlgraphics/batik-all          {:mvn/version "1.20"}               ; SVG -> image
+  org.bouncycastle/bcpkix-jdk18on           {:mvn/version "1.87"}               ; Bouncy Castle crypto library -- explicit version of BC specified to resolve illegal reflective access errors
+  org.bouncycastle/bcprov-jdk18on           {:mvn/version "1.87"}
   org.clj-commons/claypoole                 {:mvn/version "1.2.2"}              ; Threadpool tools for Clojure
   org.clj-commons/dirigiste                 {:mvn/version "1.0.4"}              ; Instrumented object pooling
   org.clj-commons/hickory                   {:mvn/version "0.7.7"               ; Parse HTML into Clojure data structures
                                              :exclusions [org.jsoup/jsoup]}
   org.clojars.pntblnk/clj-ldap              {:mvn/version "0.0.17"}             ; LDAP client
-  org.clojure/clojure                       {:mvn/version "1.12.3"}
+  org.clojure/clojure                       {:mvn/version "1.12.7"}
   org.clojure/core.async                    {:mvn/version "1.7.701"
                                              :exclusions  [org.clojure/tools.reader]}
   org.clojure/core.memoize                  {:mvn/version "1.1.266"}            ; useful FIFO, LRU, etc. caching mechanisms
@@ -200,7 +200,7 @@
   org.slf4j/slf4j-api                       {:mvn/version "2.0.17"}             ; abstraction for logging frameworks -- allows end user to plug in desired logging framework at deployment time
   org.tcrawley/dynapath                     {:mvn/version "1.1.0"}              ; Dynamically add Jars (e.g. Oracle or Vertica) to classpath
   org.threeten/threeten-extra               {:mvn/version "1.8.0"}              ; extra Java 8 java.time classes like DayOfMonth and Quarter
-  org.xerial/sqlite-jdbc                    {:mvn/version "3.50.3.0"}           ; SQLite driver -- ships in core because the bundled Sample Database runs on it
+  org.xerial/sqlite-jdbc                    {:mvn/version "3.54.1.0"}           ; SQLite driver -- ships in core because the bundled Sample Database runs on it
   potemkin/potemkin                         {:mvn/version "0.4.8"               ; utility macros & fns
                                              :exclusions  [riddley/riddley]}
   pretty/pretty                             {:mvn/version "1.0.5"}              ; protocol for defining how custom types should be pretty printed
@@ -209,8 +209,8 @@
   redux/redux                               {:git/url "https://github.com/metabase/redux"
                                              :sha "4a37feaf817a2a6b5ef688c927f6fd4375964433"}
   riddley/riddley                           {:mvn/version "0.2.0"}              ; code walking lib -- used interally by Potemkin, manifold, etc.
-  ring/ring-core                            {:mvn/version "1.15.3"}             ; HTTP abstraction
-  ring/ring-jetty-adapter                   {:mvn/version "1.15.3"              ; Ring adapter for Jetty
+  ring/ring-core                            {:mvn/version "1.15.6"}             ; HTTP abstraction
+  ring/ring-jetty-adapter                   {:mvn/version "1.15.6"              ; Ring adapter for Jetty
                                              :exclusions  [org.eclipse.jetty/jetty-server
                                                            org.eclipse.jetty/jetty-unixdomain-server
                                                            org.eclipse.jetty.ee9/jetty-ee9-servlet
@@ -286,7 +286,7 @@
     djblue/portal                {:mvn/version "0.62.0"}                    ; ui for inspecting values
     integrant/integrant          {:mvn/version "1.0.1"}                   ; component lifecycle management
     io.github.camsaul/humane-are {:mvn/version "1.0.2"}                     ; cleaner test output
-    io.github.metabase/hawk      {:mvn/version "1.0.19"}                    ; test runner
+    io.github.metabase/hawk      {:mvn/version "1.0.20"}                      ; test runner
     io.opentelemetry/opentelemetry-sdk-testing {:mvn/version "1.62.0"}      ; InMemorySpanExporter for tracing tests; keep in sync with the OpenTelemetry pins in :deps
     io.zonky.test/embedded-postgres {:mvn/version "2.2.2"}                  ; In-process postgres for dev and testing
     ;; Native postgres binaries for every OS/arch we're likely to run on in
@@ -313,7 +313,7 @@
                                   :exclusions  [org.clojure/clojure
                                                 org.clojure/clojurescript]} ; lets you write test fixtures that are clear, concise, and easy to maintain (clojure.spec)
     rewrite-clj/rewrite-clj      {:mvn/version "1.2.57"}                    ; clojure source parsing and rewriting
-    ring/ring-devel              {:mvn/version "1.15.3"}                    ; reload clojure files on the fly
+    ring/ring-devel              {:mvn/version "1.15.6"}                    ; reload clojure files on the fly
     ring/ring-mock               {:mvn/version "0.6.2"}                     ; creating Ring request maps for testing purposes
     talltale/talltale            {:mvn/version "0.5.14"}}                   ; generates fake data, useful for prototyping or load testing
    :extra-paths ["dev/src" "local/src" "test" "test_resources" ".clj-kondo/src" ".clj-kondo/test" "dev/resources"]
@@ -453,9 +453,9 @@
   ;;
   ;;    clojure -M:ee:doc api-documentation
   ;;
-  ;; or run every documentation command in one JVM
+  ;; or run every documentation command in one JVM, with the driver modules for the database feature support page
   ;;
-  ;;    clojure -M:ee:doc all-documentation
+  ;;    clojure -M:ee:drivers:doc all-documentation
   :doc
   {:main-opts ["-m" "metabase.core.bootstrap"]
    :jvm-opts  ["-Dmb.run.mode=prod"
@@ -515,7 +515,7 @@
              :main-opts ["-m" "antq.core" "--skip=github-action"]}
 
   :cljs
-  {:extra-paths ["test"]
+  {:extra-paths ["test" "dev/shadow"]
    :jvm-opts    ["-Dmb.run.mode=dev"
                  "-Dmb.warehouse.allowed.networks=allow-all"]
    :extra-deps
@@ -524,7 +524,7 @@
     cider/piggieback                   {:mvn/version "0.6.1"}
     cljs-bean/cljs-bean                {:mvn/version "1.9.0"}
     com.lambdaisland/glogi             {:mvn/version "1.3.169"}
-    io.github.metabase/hawk            {:mvn/version "1.0.19"}
+    io.github.metabase/hawk            {:mvn/version "1.0.20"}
     org.clojars.mmb90/cljs-cache       {:mvn/version "0.1.4"}
     org.clojure/clojurescript          {:mvn/version "1.12.134"}
     refactor-nrepl/refactor-nrepl      {:mvn/version "3.11.0"}
@@ -652,6 +652,7 @@
                  "modules/drivers/druid-jdbc/src"
                  "modules/drivers/hive-like/src"
                  "modules/drivers/mongo/src"
+                 "modules/drivers/motherduck/src"
                  "modules/drivers/oracle/src"
                  "modules/drivers/presto-jdbc/src"
                  "modules/drivers/redshift/src"
@@ -665,24 +666,7 @@
   ;; clojure -X:dev:ee:ee-dev:drivers:drivers-dev:test:eastwood
   :eastwood
   {:exec-fn   metabase.linters.eastwood/eastwood
-   :exec-args {;; source paths only; `:eastwood/test` lints the test paths
-               :source-paths    ["src"
-                                 "enterprise/backend/src"
-                                 "modules/drivers/athena/src"
-                                 "modules/drivers/bigquery-cloud-sdk/src"
-                                 "modules/drivers/clickhouse/src"
-                                 "modules/drivers/databricks/src"
-                                 "modules/drivers/druid-jdbc/src"
-                                 "modules/drivers/hive-like/src"
-                                 "modules/drivers/mongo/src"
-                                 "modules/drivers/oracle/src"
-                                 "modules/drivers/presto-jdbc/src"
-                                 "modules/drivers/redshift/src"
-                                 "modules/drivers/snowflake/src"
-                                 "modules/drivers/sparksql/src"
-                                 "modules/drivers/sqlserver/src"
-                                 "modules/drivers/starburst/src"
-                                 "modules/drivers/vertica/src"]
+   :exec-args {;; source paths only, derived from the classpath; `:eastwood/test` lints the test paths
                ;; `:wrong-arity` misreads the custom `:arglists` on Toucan and `metabase.test` functions.
                ;; Kondo checks arity anyway.
                ;; The `:suspicious-test` kind restates Eastwood's default, which this list replaces.
@@ -749,8 +733,7 @@
                                    "\\.sh$"
                                    "\\.yaml$"
                                    "\\.yml$"]
-                :exclude-patterns [".clj-kondo/better-cond/.*"
-                                   ".clj-kondo/com.github.seancorfield/.*"
+                :exclude-patterns [".clj-kondo/com.github.seancorfield/.*"
                                    "resources/i18n/.*\\.edn$"
                                    "resources/frontend_client"
                                    "resources/frontend_shared"

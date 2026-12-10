@@ -21,7 +21,7 @@ import {
 } from "__support__/ui";
 import type { SearchFilters } from "metabase/common/search/types";
 import { reinitialize } from "metabase/plugins";
-import { Route } from "metabase/router";
+import { Route, useParams } from "metabase/router";
 import { SearchApp } from "metabase/search/containers/SearchApp";
 import { checkNotNull } from "metabase/utils/types";
 import type {
@@ -157,7 +157,10 @@ const setup = async ({
   const initialRoute = searchParams ? `/search?${searchParams}` : `/search`;
 
   const { router } = renderWithProviders(
-    <Route path="search" element={<SearchApp />} />,
+    <>
+      <Route path="search" element={<SearchApp />} />
+      <Route path="metric/:slug" element={<MetricPage />} />
+    </>,
     {
       withRouter: true,
       initialRoute,
@@ -171,6 +174,11 @@ const setup = async ({
     router: checkNotNull(router),
   };
 };
+
+function MetricPage() {
+  const { slug } = useParams();
+  return <h1>{`Metric page ${slug}`}</h1>;
+}
 
 const getSearchRequestUrls = () =>
   fetchMock.callHistory
@@ -560,6 +568,55 @@ describe("SearchApp", () => {
     });
   });
 
+  describe("metrics", () => {
+    it("should filter the results to metrics and open a metric", async () => {
+      const { router } = await setup({
+        searchText: "Count of orders",
+        searchItems: [
+          createMockSearchResult({
+            id: 1,
+            model: "card",
+            name: "Count of orders by month",
+          }),
+          createMockSearchResult({
+            id: 2,
+            model: "metric",
+            name: "Count of orders",
+          }),
+        ],
+      });
+
+      const searchApp = within(screen.getByTestId("search-app"));
+      expect(searchApp.getByText("Count of orders")).toBeInTheDocument();
+      expect(searchApp.getByText("2 results")).toBeInTheDocument();
+
+      await userEvent.click(
+        within(screen.getByTestId("type-search-filter")).getByTestId(
+          "sidebar-filter-dropdown-button",
+        ),
+      );
+      await waitForLoaderToBeRemoved();
+      const popover = within(screen.getByTestId("popover"));
+      await userEvent.click(popover.getByRole("checkbox", { name: "Metric" }));
+      await userEvent.click(popover.getByRole("button", { name: "Apply" }));
+
+      expectLocationParam(router, "type", ["metric"]);
+      await waitFor(() => expectLastSearchRequestParam("models", ["metric"]));
+      expect(await searchApp.findByText("1 result")).toBeInTheDocument();
+      expect(
+        searchApp.queryByText("Count of orders by month"),
+      ).not.toBeInTheDocument();
+
+      await userEvent.click(searchApp.getByText("Count of orders"));
+      expect(
+        await screen.findByRole("heading", {
+          name: "Metric page 2",
+        }),
+      ).toBeInTheDocument();
+      expect(router.location.pathname).toBe("/metric/2");
+    });
+  });
+
   describe("native query filter", () => {
     const getNativeQuerySwitch = () =>
       getFilter("search_native_query").getByRole("switch");
@@ -633,24 +690,24 @@ describe("SearchApp", () => {
       await waitFor(() => expectLastSearchRequestParam("offset", ["0"]));
     });
   });
-  describe("verified filter", () => {
-    it("should hydrate the verified filter from the URL and turn it off", async () => {
+  describe("curated filter", () => {
+    it("should hydrate curated filter from URL and turn it off", async () => {
       const { router } = await setup({
         searchText: "e",
-        searchFilters: { verified: true },
+        searchFilters: { curated: true },
         hasContentVerification: true,
       });
-      const getVerifiedSwitch = () => getFilter("verified").getByRole("switch");
+      const getCuratedSwitch = () => getFilter("curated").getByRole("switch");
 
-      expect(getVerifiedSwitch()).toBeChecked();
-      expectLastSearchRequestParam("verified", ["true"]);
+      expect(getCuratedSwitch()).toBeChecked();
+      expectLastSearchRequestParam("curated", ["true"]);
       expect(screen.getByText('Results for "e"')).toBeInTheDocument();
 
-      await userEvent.click(getVerifiedSwitch());
+      await userEvent.click(getCuratedSwitch());
 
-      expectLocationParam(router, "verified", []);
-      await waitFor(() => expectLastSearchRequestParam("verified", []));
-      expect(getVerifiedSwitch()).not.toBeChecked();
+      expectLocationParam(router, "curated", []);
+      await waitFor(() => expectLastSearchRequestParam("curated", []));
+      expect(getCuratedSwitch()).not.toBeChecked();
     });
   });
 });

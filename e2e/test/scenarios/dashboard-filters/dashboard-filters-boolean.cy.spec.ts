@@ -49,20 +49,9 @@ describe("scenarios > dashboard > filters > boolean", () => {
       H.getDashboardCard().findAllByText("true").first().click();
       H.filterWidget().findByText("True").should("be.visible");
       H.getDashboardCard().findByText("1 row").should("be.visible");
-      H.getDashboardCard().findAllByText("true").first().click();
-      H.filterWidget().findByText("True").should("not.exist");
-      H.getDashboardCard().findByText("200 rows").should("be.visible");
+      H.getDashboardCard().findByText("false").should("not.exist");
 
-      testParameterWidget({
-        allRowCountText: "200 rows",
-        trueRowCountText: "1 row",
-        falseRowCountText: "199 rows",
-        hasBooleanColumn: true,
-      });
-
-      cy.log("drill-thru");
-      H.filterWidget().click();
-      H.popover().button("Add filter").click();
+      cy.log("drill-thru with the filter set by the click behavior");
       H.getDashboardCard().findByText(QUESTION_NAME).click();
       H.assertQueryBuilderRowCount(1);
       H.queryBuilderFiltersPanel()
@@ -169,7 +158,7 @@ describe("scenarios > dashboard > filters > boolean", () => {
             cy.findByPlaceholderText(
               "e.g. http://acme.com/id/{{user_id}}",
             ).type(
-              `http://localhost:4000/question/${questionId}?boolean={{${FIELD_NAME}}}`,
+              `${Cypress.config("baseUrl")}/question/${questionId}?boolean={{${FIELD_NAME}}}`,
               { parseSpecialCharSequences: false },
             );
             cy.button("Done").click();
@@ -188,19 +177,15 @@ describe("scenarios > dashboard > filters > boolean", () => {
       H.getDashboardCard().findByText("2").click();
       H.assertTableRowsCount(1);
       H.filterWidget().findByText("False").should("be.visible");
+      H.tableInteractiveBody().findByText("false").should("be.visible");
+      H.tableInteractiveBody().findByText("true").should("not.exist");
 
       cy.go("back");
       H.dashboardHeader().findByText(DASHBOARD_NAME).should("be.visible");
-      testParameterWidget({
-        allRowCountText: "2 rows",
-        trueRowCountText: "1 row",
-        falseRowCountText: "1 row",
-        hasBooleanColumn: true,
-      });
+      filterByTrue({ allRowCountText: "2 rows", trueRowCountText: "1 row" });
+      H.getDashboardCard().findByText("false").should("not.exist");
 
       cy.log("drill-thru");
-      H.filterWidget().click();
-      H.popover().button("Add filter").click();
       H.getDashboardCard().findByText(QUESTION_NAME).click();
       H.queryBuilderHeader().findByText(QUESTION_NAME).should("be.visible");
       H.assertQueryBuilderRowCount(1);
@@ -222,19 +207,23 @@ describe("scenarios > dashboard > filters > boolean", () => {
       createAndMapParameter();
       H.saveDashboard();
 
-      testParameterWidget({
+      filterByTrue({
         allRowCountText: "200 rows",
         trueRowCountText: "53 rows",
-        falseRowCountText: "54 rows",
-        hasBooleanColumn: false,
       });
-
       H.filterWidget().click();
-      H.popover().button("Add filter").click();
+      H.popover().within(() => {
+        cy.findByText("False").click();
+        cy.button("Update filter").click();
+      });
+      H.filterWidget().findByText("False").should("be.visible");
+      H.getDashboardCard().findByText("54 rows").should("be.visible");
+
+      cy.log("drill-thru");
       H.getDashboardCard().findByText(QUESTION_NAME).click();
       H.queryBuilderHeader().findByText(QUESTION_NAME).should("be.visible");
-      H.assertQueryBuilderRowCount(53);
-      H.filterWidget().findByText("True").should("be.visible");
+      H.assertQueryBuilderRowCount(54);
+      H.filterWidget().findByText("False").should("be.visible");
     });
   });
 });
@@ -436,47 +425,17 @@ function addDashboardDestination({
   H.selectDropdown().findByText(sourceName).click();
 }
 
-function testParameterWidget({
+function filterByTrue({
   allRowCountText,
   trueRowCountText,
-  falseRowCountText,
-  hasBooleanColumn,
 }: {
   allRowCountText: string;
   trueRowCountText: string;
-  falseRowCountText: string;
-  hasBooleanColumn: boolean;
 }) {
-  const assertBooleanCells = (value: boolean) => {
-    if (hasBooleanColumn) {
-      H.getDashboardCard().within(() => {
-        cy.findAllByText(String(value)).first().should("be.visible");
-        cy.findByText(String(!value)).should("not.exist");
-      });
-    }
-  };
-
-  cy.log("parameter widget");
+  cy.log("filter by the default True value of the parameter widget");
   H.getDashboardCard().findByText(allRowCountText).should("be.visible");
   H.filterWidget().click();
   H.popover().button("Add filter").click();
+  H.filterWidget().findByText("True").should("be.visible");
   H.getDashboardCard().findByText(trueRowCountText).should("be.visible");
-  assertBooleanCells(true);
-  H.filterWidget().icon("close").click();
-  H.getDashboardCard().findByText(allRowCountText).should("be.visible");
-  H.filterWidget().click();
-  H.popover().within(() => {
-    cy.findByText("False").click();
-    cy.findByText("Add filter").click();
-  });
-  H.getDashboardCard().findByText(falseRowCountText).should("be.visible");
-  assertBooleanCells(false);
-  H.filterWidget().click();
-  H.popover().within(() => {
-    cy.findByText("True").click();
-    cy.findByText("Update filter").click();
-  });
-  H.getDashboardCard().findByText(trueRowCountText).should("be.visible");
-  assertBooleanCells(true);
-  H.filterWidget().icon("close").click();
 }

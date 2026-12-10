@@ -162,18 +162,14 @@ export function GroupsPermissionsPage() {
           onChange={handlePermissionChange}
           onAction={handleAction}
           onBreadcrumbsItemSelect={handleBreadcrumbsItemSelect}
-          preHeaderContent={() => (
-            <>
-              {showSplitPermsMessage && <PermissionsEditorSplitPermsMessage />}
-            </>
-          )}
-          postHeaderContent={() => (
-            <>
-              {showLegacyNoSelfServiceWarning && (
-                <PermissionsEditorLegacyNoSelfServiceWarning />
-              )}
-            </>
-          )}
+          preHeaderContent={
+            showSplitPermsMessage && <PermissionsEditorSplitPermsMessage />
+          }
+          postHeaderContent={
+            showLegacyNoSelfServiceWarning && (
+              <PermissionsEditorLegacyNoSelfServiceWarning />
+            )
+          }
         />
       )}
 

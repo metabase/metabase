@@ -38,7 +38,7 @@ type SetupOpts = {
   databases?: Database[];
   actions?: WritebackAction[];
   isAdmin?: boolean;
-  remoteSyncType?: EnterpriseSettings["remote-sync-type"];
+  remoteSyncType?: EnterpriseSettings["git-sync-type"];
 };
 
 const ACTIONS_DATABASE = createMockDatabase({
@@ -66,8 +66,8 @@ function setup({
 
   const state = createMockState({
     settings: mockSettings({
-      "remote-sync-type": remoteSyncType,
-      "remote-sync-enabled": remoteSyncType != null,
+      "git-sync-type": remoteSyncType,
+      "git-sync-enabled": remoteSyncType != null,
       "token-features": createMockTokenFeatures({
         remote_sync: remoteSyncType != null,
       }),
@@ -104,6 +104,16 @@ describe("ActionListPage", () => {
     expect(
       within(screen.getByTestId("library-page")).queryByText("Data actions"),
     ).not.toBeInTheDocument();
+  });
+
+  it("shows an empty state without collection rows when there are no actions", async () => {
+    setup({});
+
+    const emptyState = await screen.findByTestId("empty-state-row");
+    expect(
+      within(emptyState).getByText("Queries that change data"),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("collection-name")).not.toBeInTheDocument();
   });
 
   it("offers new actions and collections with native write on an actions-enabled database", async () => {

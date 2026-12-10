@@ -2,6 +2,8 @@ import type { ReactNode } from "react";
 
 import type {
   ClickObject,
+  OnUpdateGoalWarning,
+  OnUpdateVisualizationSettings,
   VisualizationPassThroughProps,
 } from "metabase/visualizations/types";
 import type Question from "metabase-lib/v1/Question";
@@ -12,7 +14,6 @@ import type {
   SeriesCard,
   TimelineEvent,
   TimelineEventsVisibility,
-  VisualizationSettings,
 } from "metabase-types/api";
 
 /**
@@ -71,9 +72,7 @@ export type QueryVisualizationProps = VisualizationPassThroughProps & {
   }) => void;
   onUpdateQuestion?: (question: Question, opts?: { run?: boolean }) => void;
   onUpdateWarnings?: (warnings: string[]) => void;
-  onUpdateVisualizationSettings?: (
-    settings: VisualizationSettings,
-    question?: Question,
-  ) => void;
+  onUpdateGoalWarning?: OnUpdateGoalWarning;
+  onUpdateVisualizationSettings?: OnUpdateVisualizationSettings;
   onVisualizationRendered?: (series: Series) => void;
 };

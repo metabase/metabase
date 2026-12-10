@@ -12,6 +12,7 @@
    [metabase.metabot.test-util :as metabot.tu]
    [metabase.premium-features.core :as premium-features]
    [metabase.test :as mt]
+   [metabase.util :as u]
    [metabase.util.json :as json]))
 
 (set! *warn-on-reflection* true)
@@ -389,7 +390,7 @@
     (doseq [[status message] [[400 "Unexpected value(s) `fast-mode-2026-02-01` for the `anthropic-beta` header"]
                               [429 "This request would exceed the rate limit for your organization"]]]
       (testing (str "HTTP " status)
-        (with-redefs [claude/fast-mode-cooldown-until (atom 0)]
+        (with-redefs [claude/fast-mode-cooldown-until (atom nil)]
           (let [requests (atom [])
                 closed?  (atom false)]
             (mt/with-dynamic-fn-redefs [self.core/sse-reducible identity
@@ -412,7 +413,7 @@
 
 (deftest claude-raw-unrelated-400-not-retried-test
   (testing "a 400 that does not read as a fast-mode rejection surfaces instead of retrying"
-    (with-redefs [claude/fast-mode-cooldown-until (atom 0)]
+    (with-redefs [claude/fast-mode-cooldown-until (atom nil)]
       (let [requests (atom [])
             closed?  (atom false)]
         (mt/with-dynamic-fn-redefs [self.core/sse-reducible identity
@@ -429,7 +430,7 @@
 
 (deftest claude-raw-fast-mode-529-test
   (testing "a fast-mode 529 arms the cooldown but surfaces for the caller's retry loop to pace"
-    (with-redefs [claude/fast-mode-cooldown-until (atom 0)]
+    (with-redefs [claude/fast-mode-cooldown-until (atom nil)]
       (let [requests (atom [])
             closed?  (atom false)
             call!    #(claude/claude-raw {:model       "claude-opus-5"
@@ -450,7 +451,7 @@
                  (map (comp :speed json/decode+kw :body) @requests))))))))
 
 (deftest claude-raw-fast-mode-cooldown-test
-  (let [cooldown (atom 0)
+  (let [cooldown (atom nil)
         requests (atom [])]
     (with-redefs [claude/fast-mode-cooldown-until cooldown]
       (mt/with-dynamic-fn-redefs [self.core/sse-reducible identity
@@ -469,7 +470,7 @@
             (call!)
             (is (= ["fast" nil nil] (speeds))))
           (testing "fast mode is attempted again once the cooldown expires"
-            (reset! cooldown 0)
+            (reset! cooldown (u/deadline-in 0))
             (call!)
             (is (= ["fast" nil nil "fast" nil] (speeds)))))))))
 
@@ -556,7 +557,22 @@
                         :tool_use_id "call-1"
                         :content     "<card/>"}]}]
            (claude/parts->claude-messages
-            [{:type :tool-output :id "call-1" :result {:output "<card/>"}}])))))
+            [{:type :tool-output :id "call-1" :result {:output "<card/>"}}]))))
+  (testing "a result without :output sends empty text and none of its other keys"
+    (is (= [{:role    "user"
+             :content [{:type "tool_result" :tool_use_id "call-1" :content ""}]}]
+           (claude/parts->claude-messages
+            [{:type :tool-output :id "call-1" :result {:rows [1 2]}}]))))
+  (testing "a failed call with no text says that it failed: Anthropic rejects empty failed content"
+    (doseq [result [{:error {:class :recoverable :code :x}}
+                    {:output "" :error {:class :recoverable :code :x}}]]
+      (is (= [{:role    "user"
+               :content [{:type        "tool_result"
+                          :tool_use_id "call-1"
+                          :content     "Tool execution failed"
+                          :is_error    true}]}]
+             (claude/parts->claude-messages
+              [{:type :tool-output :id "call-1" :result result}]))))))
 
 (deftest ^:parallel parts->claude-messages-blank-content-test
   (testing "blank string content is filtered out during merge"
@@ -762,6 +778,56 @@
                (:cache_control (capture-claude-request-body!
                                 {:input  input
                                  :schema {:type "object" :properties {:answer {:type "string"}}}}))))))))
+
+(defn- with-history-marker
+  "A Messages body with the top-level history marker and `messages`."
+  [messages]
+  {:cache_control {:type "ephemeral"} :messages messages})
+
+(deftest ^:parallel move-cache-control-to-last-block-test
+  (let [marker   {:type "ephemeral"}
+        text     {:type "text" :text "a"}
+        tool-use {:type "tool_use" :id "call-1" :name "search" :input {}}
+        thinking {:type "thinking" :thinking "t" :signature "sig"}
+        redacted {:type "redacted_thinking" :data "d"}]
+    (testing "a non-blank text block last gets the marker, and the top-level key goes"
+      (is (= {:messages [{:role "user" :content [(assoc text :cache_control marker)]}]}
+             (claude/move-cache-control-to-last-block
+              (with-history-marker [{:role "user" :content [text]}])))))
+    (testing "the walk goes back past a last block that cannot carry a marker"
+      (are [content expected] (= {:messages [{:role "assistant" :content expected}]}
+                                 (claude/move-cache-control-to-last-block
+                                  (with-history-marker [{:role "assistant" :content content}])))
+        [text thinking]                  [(assoc text :cache_control marker) thinking]
+        [text redacted]                  [(assoc text :cache_control marker) redacted]
+        [tool-use {:type "text" :text ""}] [(assoc tool-use :cache_control marker) {:type "text" :text ""}]))
+    (testing "the walk stays inside the last message: no block there can carry a marker, so none gets one"
+      (let [messages [{:role "user" :content [text]}
+                      {:role "assistant" :content [thinking]}]]
+        (is (= {:messages messages}
+               (claude/move-cache-control-to-last-block (with-history-marker messages))))))
+    (testing "a last message with no content gets no marker"
+      (let [messages [{:role "user" :content []}]]
+        (is (= {:messages messages}
+               (claude/move-cache-control-to-last-block (with-history-marker messages))))))
+    (testing "a string content becomes a text block that gets the marker"
+      (is (= {:messages [{:role "user" :content [{:type "text" :text "hi" :cache_control marker}]}]}
+             (claude/move-cache-control-to-last-block
+              (with-history-marker [{:role "user" :content "hi"}])))))
+    (testing "a blank string content gets no marker and stays as it is"
+      (are [content] (= {:messages [{:role "user" :content content}]}
+                        (claude/move-cache-control-to-last-block
+                         (with-history-marker [{:role "user" :content content}])))
+        ""
+        " "))
+    (testing "list messages and list content get the marker too"
+      (are [messages] (= {:messages [{:role "user" :content [(assoc text :cache_control marker)]}]}
+                         (claude/move-cache-control-to-last-block (with-history-marker messages)))
+        (list {:role "user" :content [text]})
+        [{:role "user" :content (list text)}]))
+    (testing "a body without the top-level key is returned unchanged"
+      (let [body {:messages [{:role "user" :content [text]}]}]
+        (is (= body (claude/move-cache-control-to-last-block body)))))))
 
 (deftest claude-system-cache-breakpoint-test
   (mt/with-temporary-setting-values [llm.settings/llm-anthropic-api-key "sk-ant-test"]

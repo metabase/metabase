@@ -1,5 +1,5 @@
 (ns metabase.sql-parsing.graal
-  "The `:graalvm` [[metabase.sql-parsing.protocol/SqlParser]]: runs sqlglot on GraalPy in-process on a
+  "The `:sqlglot` [[metabase.sql-parsing.protocol/SqlParser]]: runs sqlglot on GraalPy in-process on a
   pool of sandboxed GraalVM contexts (up to three by default).
 
   The pooled contexts share one `Engine` and one parsed bootstrap `Source`: the engine (and its code
@@ -32,7 +32,8 @@
    (java.nio.file AccessMode DirectoryStream DirectoryStream$Filter Files FileSystems Path)
    (java.time Duration)
    (java.util Map Set)
-   (java.util.concurrent ExecutionException TimeoutException)
+   (java.util.concurrent Callable ExecutionException Executors ExecutorService ThreadFactory TimeoutException)
+   (java.util.concurrent.atomic AtomicInteger)
    (org.graalvm.polyglot Context Engine HostAccess PolyglotException Source Value)
    (org.graalvm.polyglot.io FileSystem IOAccess)))
 
@@ -278,7 +279,10 @@
   "Close a context and drop its ref on the shared engine (closing the engine if it was the last context)."
   [^Context context]
   (try (.close context true) (catch Exception _))
-  (release-engine!))
+  (release-engine!)
+  (try (analytics/inc! :metabase-sql-parsing/context-disposals-expired)
+       (catch Throwable e
+         (log/warn e "Failed to increment :metabase-sql-parsing/context-disposals-expired"))))
 
 ;;; ------------------------------------------------ context pool -----------------------------------------
 
@@ -296,10 +300,29 @@
 
 ;;; ---------------------------------------------- timeout handling ---------------------------------------
 
+(def ^:private python-thread-stack-bytes
+  "Stack size of the threads that run Python. Interpreted GraalPy uses many Java frames per Python call, so sqlglot's
+  recursive-descent parser overflows the JVM's default stack (1 MB on Linux x86-64) on queries about 20 parentheses
+  deep, and on the SQL templates the duckdb dialect parses when it is imported."
+  (* 16 1024 1024))
+
+(defonce ^:private ^ExecutorService python-executor
+  ;; Unbounded like `future`: the context pool bounds the running calls, and a timed-out call keeps its thread until
+  ;; `interrupt!` stops it.
+  (Executors/newCachedThreadPool
+   (let [n (AtomicInteger.)]
+     ;; needs a large stack, which u/thread-factory doesn't set
+     #_{:clj-kondo/ignore [:metabase/discourage-thread-factory]}
+     (reify ThreadFactory
+       (newThread [_ r]
+         (doto (Thread. nil r (str "sql-parsing-python-" (.incrementAndGet n)) (long python-thread-stack-bytes))
+           (.setDaemon true)))))))
+
 (defn- with-timeout*
-  "Execute f in a future; return its result, or `::timeout` after `timeout-ms`."
+  "Execute f on a thread with a [[python-thread-stack-bytes]] stack; return its result, or `::timeout` after
+  `timeout-ms`."
   [timeout-ms f]
-  (let [fut (future (f))]
+  (let [fut (.submit python-executor ^Callable (bound-fn* f))]
     (try
       (deref fut timeout-ms ::timeout)
       (catch ExecutionException e
@@ -375,11 +398,6 @@
       (vec (json/decode (call "referenced_tables" sql dialect))))
     (referenced-fields [_ dialect sql]
       (vec (json/decode (call "referenced_fields" sql dialect))))
-    (validate-query [_ dialect sql default-table-schema sqlglot-schema]
-      ;; nil → "{}" (an empty JSON object), which sql_tools reads as permissive mode; encoding the
-      ;; *string* "{}" here would double-encode and make Python treat a string as the schema
-      (json/decode+kw (call "validate_query"
-                            dialect sql default-table-schema (json/encode (or sqlglot-schema {})))))
     (simple-query [_ dialect sql]
       (json/decode+kw (call "simple_query" sql dialect)))
     (add-into-clause [_ dialect sql table-name]
@@ -390,13 +408,19 @@
       (json/decode+kw (call "field_references" sql dialect)))
     (replace-names [_ dialect sql replacements]
       (call "replace_names" sql (json/encode replacements) dialect))
-    (single-stmt-of-type [_ dialect sql stmt-type]
-      (json/decode+kw (call "is_single_stmt_of_type" sql stmt-type dialect)))
+    (swap-tables [_ dialect sql replacements]
+      (json/decode+kw (call "swap_tables" sql (json/encode replacements) dialect)))
+    (ambiguous-comment [_ dialect sql]
+      (json/decode (call "ambiguous_comment" sql dialect)))
+    (unparsed-commands [_ dialect sql]
+      (json/decode (call "unparsed_commands" sql dialect)))
+    (single-stmt-of-type [_ dialect sql stmt-type check-rebuild?]
+      (json/decode+kw (call "is_single_stmt_of_type" sql stmt-type dialect (boolean check-rebuild?))))
     (transpile-sql [_ sql from-dialect to-dialect]
       (json/decode+kw (call "transpile_sql" sql from-dialect to-dialect)))))
 
 (defn parser
-  "The `:graalvm` [[metabase.sql-parsing.protocol/SqlParser]] — runs sqlglot on GraalPy on the pooled
+  "The `:sqlglot` [[metabase.sql-parsing.protocol/SqlParser]] — runs sqlglot on GraalPy on the pooled
   contexts."
   []
   (make-parser call-python))

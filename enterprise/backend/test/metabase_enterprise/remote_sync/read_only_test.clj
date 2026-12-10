@@ -1,7 +1,9 @@
 (ns metabase-enterprise.remote-sync.read-only-test
   (:require
    [clojure.test :refer :all]
+   [metabase-enterprise.remote-sync.settings :as remote-sync.settings]
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
+   [metabase.app-db.core :as mdb]
    [metabase.collections.test-utils :as collections.tu]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -15,14 +17,32 @@
 (deftest read-only-test
   (mt/with-premium-features #{:remote-sync}
     (testing "remote sync is off without a repository"
-      (mt/with-temporary-setting-values [remote-sync-url nil]
-        (is (false? (remote-sync/read-only?)))))
+      (mt/with-temporary-setting-values [git-sync-url nil]
+        (is (false? (remote-sync/current-worktree-read-only?)))))
     (testing "read-only instance syncs from the remote"
       (remote-sync.tu/with-remote-sync [url :read-only]
-        (is (true? (remote-sync/read-only?)))))
+        (is (true? (remote-sync/current-worktree-read-only?)))))
     (testing "read-write instance pushes to the remote"
       (remote-sync.tu/with-remote-sync [url :read-write]
-        (is (false? (remote-sync/read-only?)))))))
+        (is (false? (remote-sync/current-worktree-read-only?)))))
+    (testing "read-write instance with read-only synced branch keeps only main app read-only"
+      (remote-sync.tu/with-remote-sync [url :read-write]
+        (mt/with-temporary-setting-values [git-sync-branch-read-only true]
+          (is (true? (remote-sync/current-worktree-read-only?)))
+          (is (true? (remote-sync/worktrees-enabled?)))
+          (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "feature"}]
+            (mdb/with-worktree-scope worktree-id
+              (is (false? (remote-sync/current-worktree-read-only?))))))))
+    (testing "read-only instance works in no worktree, whatever its synced branch"
+      (remote-sync.tu/with-remote-sync [url :read-only]
+        (doseq [branch-read-only? [false true]]
+          (mt/with-temporary-setting-values [git-sync-branch-read-only branch-read-only?]
+            (is (false? (remote-sync/worktrees-enabled?)))))))
+    (testing "type other than read-write from environment variable reads as read-only"
+      (remote-sync.tu/with-remote-sync [url :read-write]
+        (mt/with-temp-env-var-value! [mb-git-sync-type "production"]
+          (is (= :read-only (remote-sync.settings/git-sync-type)))
+          (is (true? (remote-sync/current-worktree-read-only?))))))))
 
 (deftest can-write-test
   (mt/with-temp [:model/Collection synced   {:name "Synced" :is_remote_synced true :location "/"}
@@ -100,7 +120,8 @@
                                                      :location         (str "/" (:id synced) "/")
                                                      :is_remote_synced true
                                                      :archived         true}
-                 :model/Card               card     {:name "Card in archived child" :collection_id (:id archived)}
+                 :model/Card               card     {:name "Card in archived child" :collection_id (:id archived)
+                                                     :archived true :archived_directly false}
                  :model/NativeQuerySnippet snippet  {:name "Archived snippet" :content "1" :archived true}]
     (mt/with-current-user (mt/user->id :crowberto)
       (testing "on read-only instance, archived content that unarchiving would sync can't be written"
@@ -108,17 +129,18 @@
           (is (false? (mi/can-write? (t2/hydrate archived :can_write))))
           (is (false? (mi/can-write? (t2/hydrate card :can_write))))
           (is (false? (mi/can-write? (t2/hydrate snippet :can_write))))
-          (is (false? (mi/can-update? snippet {:archived false})))))
+          (is (false? (mi/can-update? (t2/hydrate snippet :can_write) {:archived false})))))
       (testing "on read-write instance, it can"
         (remote-sync.tu/with-remote-sync [url :read-write]
           (is (true? (mi/can-write? (t2/hydrate archived :can_write))))
           (is (true? (mi/can-write? (t2/hydrate card :can_write))))
-          (is (true? (mi/can-update? snippet {:archived false}))))))))
+          (is (true? (mi/can-update? (t2/hydrate snippet :can_write) {:archived false}))))))))
 
 (deftest table-write-check-loads-publication-columns-test
   (mt/with-temp [:model/Collection synced    {:name "Synced" :is_remote_synced true :location "/"}
                  :model/Database   db        {}
-                 :model/Table      published {:db_id (:id db) :is_published true :collection_id (:id synced)}
+                 :model/Table      published {:db_id (:id db)}
+                 :model/TableUserSettings _ {:table_id (:id published) :is_published true :collection_id (:id synced)}
                  :model/Table      plain     {:db_id (:id db)}]
     (let [partial-row #(t2/instance :model/Table {:id (:id %) :db_id (:db_id %)})
           writable-ids #(into #{}

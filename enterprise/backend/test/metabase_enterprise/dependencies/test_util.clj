@@ -8,7 +8,6 @@
    [metabase-enterprise.dependencies.task.dependency :as task.dependency]
    [metabase.app-db.core :as mdb]
    [metabase.lib-be.core :as lib-be]
-   [metabase.lib.convert :as lib.convert]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.test-util.metadata-providers.mock :as providers.mock]
@@ -32,14 +31,14 @@
   process. Use this in tests after writes and before asserting on dependency data."
   []
   (mt/with-premium-features #{:dependencies}
-    (while (#'task.dependency/update-dependencies!))))
+    (while (#'task.dependency/update-dependencies! {}))))
 
 (defn run-analysis-finding-job!
   "Run batches of the analysis finding job until one takes nothing, or up to 20 of them, returning whether the last one
   took anything."
   []
   (loop [runs 1]
-    (let [took? (some? (#'task.analysis-finding/run-batch!))]
+    (let [took? (some? (#'task.analysis-finding/run-batch! {}))]
       (if (and took? (< runs 20))
         (recur (inc runs))
         took?))))
@@ -146,7 +145,7 @@
                               :type     :native
                               :native   {:query         query
                                          :template-tags (lib/extract-template-tags metadata-provider query)}}
-                             (lib.convert/->legacy-MBQL query))
+                             query)
           :name            (str (gensym))
           :result-metadata (when (not (string? query))
                              (->> (lib/returned-columns query)

@@ -3,7 +3,6 @@
   in the options and adds `:join-alias` info to those `:field` clauses."
   (:refer-clojure :exclude [mapv some empty? not-empty get-in])
   (:require
-   [better-cond.core :as b]
    [clojure.set :as set]
    [medley.core :as m]
    [metabase.driver :as driver]
@@ -201,8 +200,30 @@
             (lib/normalize ::lib.schema/stage stage'))))
       stage))
 
+(declare already-has-join?)
+
+(defn- stage-has-fixed-output?
+  "True when the stage's output is restricted to specific columns.
+
+  For example, an `:aggregation` or a `:breakout` fixes the stage's returned columns."
+  [stage]
+  (boolean (or (:aggregation stage) (:breakout stage))))
+
+(defn- stage-exposes-implicit-join-columns?
+  "True when the stage at `path` propagates at least one column that originated from `join`."
+  [query path join]
+  (when-let [fk-field-id (:fk-field-id join)]
+    (boolean
+     (lib.walk/apply-f-for-stage-at-path
+      (fn [query stage-number]
+        (some #(= (:fk-field-id %) fk-field-id)
+              (lib/returned-columns query stage-number)))
+      query
+      path))))
+
 (mu/defn- already-has-join?
-  "Whether the current query level already has a join with the same alias."
+  "Whether the current query level already has a join with the same alias, or inherits one through pass-through from a
+  previous stage."
   [query                       :- ::lib.schema/query
    path                        :- ::lib.walk/path
    {:keys [joins], :as _stage} :- ::lib.schema/stage
@@ -211,7 +232,9 @@
             joins)
       (when-let [previous-path (lib.walk/previous-path path)]
         (let [previous-stage (get-in query previous-path)]
-          (recur query previous-path previous-stage join)))))
+          (if (stage-has-fixed-output? previous-stage)
+            (stage-exposes-implicit-join-columns? query previous-path join)
+            (already-has-join? query previous-path previous-stage join))))))
 
 (mu/defn- add-condition-fields-from-next-stage :- ::lib.schema/stage
   "Add any fields that are needed for newly-added join conditions in the next stage if they're not already present in
@@ -278,21 +301,17 @@
   [query :- ::lib.schema/query
    path  :- ::lib.walk/path
    stage :- ::lib.schema/stage]
-  (b/cond
-    :let [next-path (lib.walk/next-path query path)]
-
-    (not next-path)
+  (cond
+    (not (lib.walk/next-path query path))
     stage
 
     (or (seq (lib.walk/apply-f-for-stage-at-path lib/aggregations query path))
         (seq (lib.walk/apply-f-for-stage-at-path lib/breakouts query path)))
     stage
 
-    :let [fields (lib.walk/apply-f-for-stage-at-path lib/fields query path)]
-
     ;; previous stage `:fields` should DEFINITELY be populated at this point, but it's done by other middleware; if for
     ;; some reason it is not populated then no-op.
-    (empty? fields)
+    (empty? (lib.walk/apply-f-for-stage-at-path lib/fields query path))
     (do
       (log/warnf "Expected :fields to be populated in stage at path %s, but it was not." (pr-str path))
       stage)

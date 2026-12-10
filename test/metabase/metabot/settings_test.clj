@@ -113,6 +113,33 @@
       (is (boolean? (metabot.settings/embedded-metabot-enabled?)))
       (is (string? (metabot.settings/llm-metabot-provider))))))
 
+(deftest vector-selection-takes-only-known-rules-test
+  (mt/with-temporary-setting-values [metabot-search-vector-selection nil]
+    (testing "the rule defaults to the floor"
+      (is (= :floor (metabot.settings/metabot-search-vector-selection))))
+    (testing "a known rule is stored, from a keyword or a string"
+      (metabot.settings/metabot-search-vector-selection! "cutoff")
+      (is (= :cutoff (metabot.settings/metabot-search-vector-selection)))
+      (metabot.settings/metabot-search-vector-selection! :floor)
+      (is (= :floor (metabot.settings/metabot-search-vector-selection))))
+    (testing "an unknown rule is refused, and the stored one kept"
+      (metabot.settings/metabot-search-vector-selection! :cutoff)
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"must be one of cutoff, floor"
+                            (metabot.settings/metabot-search-vector-selection! :top)))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"must be one of"
+                            (metabot.settings/metabot-search-vector-selection! :nearest)))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"must be one of"
+                            (metabot.settings/metabot-search-vector-selection! :typo/floor)))
+      (doseq [value [42 false ["floor"]]]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"must be one of"
+                              (metabot.settings/metabot-search-vector-selection! value))))
+      (is (= :cutoff (metabot.settings/metabot-search-vector-selection)))
+      (metabot.settings/metabot-search-vector-selection! nil)
+      (is (= :floor (metabot.settings/metabot-search-vector-selection)))))
+  (testing "an unknown rule from the environment reads as the default"
+    (mt/with-temp-env-var-value! ["MB_METABOT_SEARCH_VECTOR_SELECTION" "top"]
+      (is (= :floor (metabot.settings/metabot-search-vector-selection))))))
+
 (deftest query-execution-on-by-default-test
   (testing "an instance that never set it can run queries, and one that turned it off keeps it off"
     (mt/with-temporary-setting-values [metabot-query-execution-enabled? nil]
@@ -591,6 +618,21 @@
       (testing "and clearing it returns to the derived mini model"
         (mt/with-temporary-setting-values [llm-mini-model nil]
           (is (= "anthropic/claude-haiku-4-5-20251001" (metabot.settings/llm-mini-model))))))))
+
+(deftest llm-mini-model-configured-follows-the-metabot-connection-test
+  (testing "a derived mini model is configured when Metabot's connection is"
+    (with-connections [configured-anthropic]
+      (with-selected-model "anthropic/claude-sonnet-4-6"
+        (mt/with-temporary-setting-values [llm-mini-model nil]
+          (is (true? (metabot.settings/llm-mini-model-configured?))))))))
+
+(deftest llm-mini-model-configured-checks-its-own-connection-test
+  (testing "a mini model on a connection without credentials is unconfigured, even when Metabot is configured"
+    (with-connections [configured-anthropic (connection "openai" "openai")]
+      (with-selected-model "anthropic/claude-sonnet-4-6"
+        (mt/with-temporary-setting-values [llm-mini-model "openai/gpt-5.4-mini"]
+          (is (true? (metabot.settings/llm-metabot-configured?)))
+          (is (false? (metabot.settings/llm-mini-model-configured?))))))))
 
 (deftest retired-model-reads-as-its-successor-test
   (testing "a saved retired OpenRouter id reads as the model now serving it, so the admin picker shows it selected"

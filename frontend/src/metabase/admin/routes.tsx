@@ -2,6 +2,7 @@ import type { Store } from "@reduxjs/toolkit";
 import { type ComponentProps, Fragment, createElement } from "react";
 
 import { EditUserModal } from "metabase/admin/people/containers/EditUserModal";
+import { EveryoneForcePasswordResetModal } from "metabase/admin/people/containers/ForcePasswordResetModal";
 import { NewUserModal } from "metabase/admin/people/containers/NewUserModal";
 import { UserActivationModal } from "metabase/admin/people/containers/UserActivationModal";
 import { UserPasswordResetModal } from "metabase/admin/people/containers/UserPasswordResetModal";
@@ -260,6 +261,7 @@ export const getRoutes = (
 
             <Route path="" lazy={peopleListing}>
               {modalRoute("new", NewUserModal)}
+              {modalRoute("force-reset", EveryoneForcePasswordResetModal)}
               {PLUGIN_TENANTS.userStrategyRoute}
             </Route>
 
@@ -415,7 +417,17 @@ export const getRoutes = (
             <Route
               path="security-center"
               lazy={PLUGIN_SECURITY_CENTER.securityCenterPage}
-            />
+            >
+              <Route index element={redirect("advisories")} />
+              <Route
+                path="advisories"
+                lazy={PLUGIN_SECURITY_CENTER.securityCenterAdvisoriesPage}
+              />
+              <Route
+                path="health-checks"
+                lazy={PLUGIN_SECURITY_CENTER.securityCenterHealthChecksPage}
+              />
+            </Route>
           </Route>
         )}
 

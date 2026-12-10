@@ -38,11 +38,34 @@
                                    :post 200 "metabot/document/generate-content"
                                    {:instructions "Show me sales data"}))))))
 
+(deftest generate-content-turn-event-names-the-prompt-test
+  (testing "a document generation turn has no message row; its agent_turn_finished event carries the prompt fingerprint"
+    (mt/with-temporary-setting-values [llm-providers        llm.tu/default-connections
+                                       llm-metabot-provider test-provider]
+      (mt/with-dynamic-fn-redefs [openrouter/openrouter
+                                  (fn [_]
+                                    (mut/mock-llm-response
+                                     [{:type :start :id "msg-1"}
+                                      {:type :text :text "No chart available"}]))]
+        (snowplow-test/with-fake-snowplow-collector
+          (mt/user-http-request :crowberto :post 200 "metabot/document/generate-content"
+                                {:instructions "Show me sales data"})
+          (is (=? [{"source"        "document_generate_content"
+                    "event_details" {"prompt_template"         "document-generate-content.selmer"
+                                     "prompt_template_hash"    #"[0-9a-f]{64}"
+                                     "tools_hash"              #"[0-9a-f]{64}"
+                                     "tool_names"              #(and (seq %) (= % (sort %)))
+                                     "has_custom_instructions" false}}]
+                  (->> (snowplow-test/pop-event-data-and-user-id!)
+                       (map :data)
+                       (filter #(= "agent_turn_finished" (get % "event")))))))))))
+
 (deftest generate-content-permission-denied-body-test
-  (testing "the 403 body is the plain denial sentence, not a map carrying a stack trace"
+  (testing "the 403 body is the message and error code alone, not a map carrying a stack trace"
     (binding [scope/*current-user-metabot-permissions* {:permission/metabot             :yes
                                                         :permission/metabot-other-tools :no}]
-      (is (= "You do not have permission to use the document-generate-content assistant."
+      (is (= {:message    "You do not have permission to use the document-generate-content assistant."
+              :error-code "permission_denied"}
              (mt/user-http-request :rasta
                                    :post 403 "metabot/document/generate-content"
                                    {:instructions "Show me sales data"}))))))
@@ -81,21 +104,23 @@
       (is (== 20 (mt/metric-value system :metabase-metabot/llm-output-tokens
                                   {:model "openrouter/anthropic/claude-haiku-4-5" :source "agent" :provider "openrouter"}))))))
 
+(defn- create-sql-query-stub
+  "A stand-in for [[create-sql-query-tools/create-sql-query]] that accepts the SQL and returns `query`, an MBQL 5 native
+  query as the tool returns one."
+  [query]
+  (fn [_]
+    {:validation-result {:valid? true, :dialect "h2"}
+     :action-result     {:query-id "q-1" :query query}}))
+
 (deftest generate-content-tool-call-produces-draft-card-test
   (testing "a document_construct_sql_chart tool call round trip produces a :draft_card (#73690)"
     ;; resolve the test database *before* process-query gets redefed below, so DB sync (which
     ;; itself calls process-query) isn't affected by the mock
-    (let [db-id (mt/id)]
+    (let [db-id (mt/id)
+          query (lib/native-query (mt/metadata-provider) "SELECT COUNT(*) FROM ORDERS")]
       (mt/with-temporary-setting-values [llm-providers        llm.tu/default-connections
                                          llm-metabot-provider test-provider]
-        (mt/with-dynamic-fn-redefs [create-sql-query-tools/create-sql-query
-                                    (fn [_]
-                                      {:validation-result {:valid? true, :dialect "h2"}
-                                       :action-result      {:query-id "q-1"
-                                                            :query    {:database db-id
-                                                                       :type     "native"
-                                                                       :native   {:query         "SELECT COUNT(*) FROM ORDERS"
-                                                                                  :template-tags {}}}}})
+        (mt/with-dynamic-fn-redefs [create-sql-query-tools/create-sql-query (create-sql-query-stub query)
                                     qp/process-query (fn [_] nil)
                                     openrouter/openrouter
                                     (let [call-count (atom 0)]
@@ -118,7 +143,10 @@
                                                :post 200 "metabot/document/generate-content"
                                                {:instructions "chart it"})]
             (is (=? {:error      nil
-                     :draft_card {:name "Orders by day"}}
+                     :draft_card {:name          "Orders by day"
+                                  :database_id   db-id
+                                  :dataset_query {:database db-id
+                                                  :stages   [{:native "SELECT COUNT(*) FROM ORDERS"}]}}}
                     response))))))))
 
 (defn- scripted-llm
@@ -251,9 +279,7 @@
 
 (deftest generate-content-step-limit-reply-test
   (let [db-id       (mt/id)
-        chart-query {:database db-id
-                     :type     "native"
-                     :native   {:query "SELECT COUNT(*) FROM ORDERS" :template-tags {}}}
+        chart-query (lib/native-query (mt/metadata-provider) "SELECT COUNT(*) FROM ORDERS")
         read-call   [{:type      :tool-input
                       :function  "list_available_fields"
                       :arguments {:table_ids [] :model_ids [] :metric_ids []}}]
@@ -289,10 +315,7 @@
           (is (= {:draft_card nil :description nil :error reply} response))
           (is (= [21 "none"] [(count requests) (:tool_choice (last requests))]))))
       (testing "a chart made on the last step is the answer, with no call after it"
-        (mt/with-dynamic-fn-redefs [create-sql-query-tools/create-sql-query
-                                    (fn [_]
-                                      {:validation-result {:valid? true, :dialect "h2"}
-                                       :action-result     {:query-id "q-1" :query chart-query}})
+        (mt/with-dynamic-fn-redefs [create-sql-query-tools/create-sql-query (create-sql-query-stub chart-query)
                                     qp/process-query (fn [_] nil)]
           (let [{:keys [response requests]} (generate! chart-call [{:type :text :text "Unexpected"}])]
             (is (=? {:error nil :draft_card {:name "Orders by day"}} response))
@@ -301,17 +324,11 @@
 (deftest generate-content-internal-failure-error-test
   (testing "a failure inside Metabase while the chart query runs ends the turn with the generic error"
     (let [db-id (mt/id)
+          query (lib/native-query (mt/metadata-provider) "SELECT COUNT(*) FROM ORDERS")
           calls (atom 0)]
       (mt/with-temporary-setting-values [llm-providers        llm.tu/default-connections
                                          llm-metabot-provider test-provider]
-        (mt/with-dynamic-fn-redefs [create-sql-query-tools/create-sql-query
-                                    (fn [_]
-                                      {:validation-result {:valid? true, :dialect "h2"}
-                                       :action-result     {:query-id "q-1"
-                                                           :query    {:database db-id
-                                                                      :type     "native"
-                                                                      :native   {:query "SELECT COUNT(*) FROM ORDERS"
-                                                                                 :template-tags {}}}}})
+        (mt/with-dynamic-fn-redefs [create-sql-query-tools/create-sql-query (create-sql-query-stub query)
                                     qp/process-query mut/reject-app-db-lookup
                                     openrouter/openrouter
                                     (fn [_]

@@ -5,7 +5,10 @@
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
    [metabase.metabot.config :as metabot.config]
+   [metabase.metabot.curation :as metabot.curation]
    [metabase.metabot.db :as metabot.db]
+   [metabase.metabot.models.metabot :as metabot]
+   [metabase.metabot.models.metabot-prompt :as metabot-prompt]
    [metabase.metabot.suggested-prompts :as metabot.suggested-prompts]
    [metabase.metabot.task.suggested-prompts-refresh :as metabot.suggested-prompts-refresh]
    [metabase.metabot.usage :as metabot.usage]
@@ -51,12 +54,12 @@
   (api/check-superuser)
   (api/check-404 (metabot.db/metabot-exists? id))
   (let [old-metabot (metabot.db/metabot id)]
-    ;; Prevent enabling verified content without the premium feature
     (when (:use_verified_content metabot-updates)
-      (premium-features/assert-has-feature :content-verification (tru "Content verification")))
+      (premium-features/assert-has-any-features (vec (vals metabot.curation/curation-features))
+                                                (tru "Verified or curated content")))
     (let [old-vals (select-keys old-metabot (keys metabot-updates))]
       (when (not= old-vals metabot-updates)
-        (metabot.db/update-metabot! id metabot-updates)
+        (metabot/update-metabots! [(assoc metabot-updates :id id)])
         ;; Content scope changed, so the suggested prompts are stale. Regenerate in the background so
         ;; the toggle returns instantly; the job re-reads the saved scope and debounces rapid toggles.
         (metabot.suggested-prompts-refresh/schedule-refresh! id))
@@ -121,7 +124,8 @@
                               [:id pos-int?]
                               [:prompt-id pos-int?]]]
   (api/check-superuser)
-  (metabot.db/delete-metabot-prompt! id prompt-id)
+  (when (some #(= prompt-id (:id %)) (metabot.db/prompts-for-metabots [id]))
+    (metabot-prompt/delete-metabot-prompts! [prompt-id]))
   api/generic-204-no-content)
 
 (def ^{:arglists '([request respond raise])} routes

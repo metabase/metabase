@@ -8,6 +8,7 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.permissions-rest.data-permissions.graph :as data-perms.graph]
    [metabase.permissions.core :as perms]
+   [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
    [metabase.test :as mt]
    [metabase.warehouse-schema.models.table-user-settings :as table-user-settings]
    [toucan2.core :as t2]))
@@ -19,7 +20,8 @@
   `table-ids`."
   [table-ids f]
   (data-apps.tu/with-published-tables! [(mt/id :venues)]
-    (mt/with-temp [:model/DataApp app {}
+    (mt/with-temp [:model/Collection {app-coll-id :id} {:namespace :data-apps}
+                   :model/DataApp app {:resource_collection_id app-coll-id}
                    :model/Card card {:collection_id (:resource_collection_id app) :dataset_query (data-apps.tu/venues-query)}]
       (mt/with-model-cleanup [:model/Dependency]
         (when (seq table-ids)
@@ -59,8 +61,9 @@
                                                                               ;; CATEGORIES is reached only through this metric
                                                                               (lib/aggregate venues (lib/distinct (some #(when (= (mt/id :categories :name) (:id %)) %)
                                                                                                                         (lib/visible-columns venues)))))}
+                                :model/Collection {app-coll-id :id} {:namespace :data-apps}
                                 :model/DataApp {collection-id :resource_collection_id :as app}
-                                {}
+                                {:resource_collection_id app-coll-id}
                                 :model/Card _ {:collection_id collection-id
                                                :dataset_query (lib/query mp (lib.metadata/table mp (mt/id :orders)))}
                                 :model/PermissionsGroup group {}]
@@ -87,7 +90,7 @@
           (perms/set-database-permission! (:id group) (mt/id) :perms/view-data :blocked)
           (group-access/add-groups! app [(:id group)])
           (mt/with-temp-vals-in-db :model/Table (mt/id :venues) {:active false}
-            (mt/with-temp-vals-in-db :model/Table (mt/id :orders) {:visibility_type :hidden}
+            (mt/with-temp-vals-in-db :model/Table (mt/id :orders) {:data_layer :hidden}
               ;; exclude inactive tables, but keep active visible and hidden tables.
               ;; permissions editor also follow this filtering.
               (is (=? [{:group_id (:id group)
@@ -196,8 +199,8 @@
           (perms/set-database-permission! (:id group) (mt/id) :perms/view-data :blocked)
           (perms/set-database-permission! (:id other-group) (mt/id) :perms/view-data :unrestricted)
           (group-access/add-groups! app [(:id group)])
-          (perms/add-user-to-group! (mt/user->id :rasta) (:id group))
-          (perms/add-user-to-group! (mt/user->id :rasta) (:id other-group))
+          (perms-group-membership/add-users-to-groups! [{:user (mt/user->id :rasta) :group (:id group)}])
+          (perms-group-membership/add-users-to-groups! [{:user (mt/user->id :rasta) :group (:id other-group)}])
           (is (=? [{:group_id (:id group) :missing_tables [{:id (mt/id :venues)}]}]
                   (group-access/permission-warnings app))))))))
 

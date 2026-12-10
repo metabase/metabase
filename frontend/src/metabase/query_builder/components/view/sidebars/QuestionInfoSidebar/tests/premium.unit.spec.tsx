@@ -27,8 +27,7 @@ const setupEnterprise = (opts: SetupOpts) => {
     enterprisePlugins: [
       "content_verification",
       "audit_app",
-      "collections",
-      "moderation",
+      "official_collections",
     ],
   });
 };
@@ -99,6 +98,26 @@ describe("QuestionInfoSidebar > premium", () => {
       expect(
         await screen.findByRole("link", { name: "Insights" }),
       ).toBeInTheDocument();
+    });
+
+    it("links to the usage analytics dashboard of the question", async () => {
+      await setupEnterprise({ card: createMockCard({ id: 2 }) });
+
+      expect(
+        await screen.findByRole("link", { name: "Insights" }),
+      ).toHaveAttribute("href", "/dashboard/202?question_id=2");
+    });
+
+    it("shows no Insights link to users without access to usage analytics", async () => {
+      await setupEnterprise({
+        card: createMockCard({ id: 2 }),
+        auditInfo: {},
+      });
+
+      expect(await screen.findByText("Details")).toBeVisible();
+      expect(
+        screen.queryByRole("link", { name: /Insights/i }),
+      ).not.toBeInTheDocument();
     });
 
     it("links admins to usage analytics", async () => {

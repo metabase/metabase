@@ -68,6 +68,7 @@
    [clojure.string :as str]
    [metabase.activity-feed.core :as activity-feed]
    [metabase.api.common :as api]
+   [metabase.appearance.core :as appearance]
    [metabase.audit-app.core :as audit]
    [metabase.collections.models.collection :as collection]
    [metabase.documents.core :as documents]
@@ -217,7 +218,8 @@
   "The string is not a metabase:// URI at all."
   {:payload [:map {:closed true} [:uri :string]]}
   [{:keys [uri]}]
-  {:message  (str (pr-str (uri-preview uri)) " is not a Metabase resource URI. One starts with `metabase://` and"
+  {:message  (str (pr-str (uri-preview uri)) " is not a " (appearance/application-name) " resource URI. One starts"
+                  " with `metabase://` and"
                   " has at least one path segment, for example `metabase://databases`.")
    :recovery [kinds-step search-step]})
 
@@ -279,12 +281,12 @@
                :text (str "Read `metabase://database/" database-id "/tables` to find active tables.")}]})
 
 (tools/defrecoverable missing-schema!
-  "Report a database schema with no active tables."
+  "Report a schema with no browsable tables."
   {:payload [:map {:closed true} [:database-id :int] [:schema :string]]
    :status-code 404}
   [{:keys [database-id schema]}]
-  {:message (str "Schema " (pr-str (uri-preview schema)) " was not found in database " database-id "."
-                 " Schema names are case-sensitive.")
+  {:message (str "No tables are available to browse in schema " (pr-str (uri-preview schema))
+                 " of database " database-id ".")
    :recovery [{:uses #{}
                :text (str "Read `metabase://database/" database-id "/schemas` for available schema names.")}]})
 
@@ -317,30 +319,28 @@
 
 ;;; ------------------------------------------ Pagination ----------------------------------------------------------
 
-(defn- paginate-list
-  "Return one page of items. `page-str` is a 1-indexed string (from a URI query param), defaults to 1.
-   Page size is always `page-size`. Throws if `page-str` parses to a page number outside [1, pages]
-   rather than silently clamping, so a caller (the agent) finds out it passed a bad value."
-  [items page-str]
+(defn- page-info
+  "Pages are one-indexed and default to 1. An out-of-range page is a recoverable tool error."
+  [total page-str]
+  (let [pages (max 1 (int (Math/ceil (/ (double total) page-size))))
+        page  (or (some-> page-str parse-long) 1)]
+    (when-not (<= 1 page pages)
+      (invalid-page! {:page page :pages pages}))
+    {:total total, :page page, :pages pages}))
+
+(defn- paginate-list [items page-str]
   (let [items (vec items)
-        total (count items)
-        pages (max 1 (int (Math/ceil (/ (double total) page-size))))
-        page  (or (some-> page-str parse-long) 1)
-        _     (when (or (< page 1) (> page pages))
-                (invalid-page! {:page page :pages pages}))
-        start (* (dec page) page-size)]
-    {:items (subvec items start (min total (+ start page-size)))
-     :total total
-     :page  page
-     :pages pages}))
+        info  (page-info (count items) page-str)
+        start (* (dec (:page info)) page-size)]
+    (assoc info :items (subvec items start (min (count items) (+ start page-size))))))
 
 (def ^:private item-type->curation-model
   "List-item `:type` -> the model [[curation/curated-ids]] judges it as, for data-bearing items that carry a
-   curation signal."
+   direct curation signal. Metrics aren't here: [[curated-items]] judges them separately, by
+   [[curation/usable-metric-ids]]."
   {"table"     "table"
    "model"     "card"
    "question"  "card"
-   "metric"    "card"
    "dashboard" "dashboard"})
 
 (def ^:private uncuratable-item-types
@@ -348,22 +348,31 @@
   #{"transform"})
 
 (defn- curation-key
-  "The `[curation-model id]` pair [[curation/curated-ids]] judges `item` by, or nil for items without a curation
-   signal."
+  "The `[curation-model id]` pair [[curation/curated-ids]] judges `item` by, or nil for items without a direct
+   curation signal."
   [{:keys [type id]}]
   (when-let [model (item-type->curation-model type)]
     [model id]))
 
 (defn- curated-items
-  "Keep the `items` a curated-only read may show: curated tables/cards/dashboards, plus navigation items (databases,
-   schemas, collections, documents, dashcards without a card, ...) that carry no data of their own."
+  "Keep the `items` a curated-only read may show: curated tables/cards/dashboards, uncurated metrics whose
+   definition passes [[curation/usable-metric-ids]] (the same rule a `metric/{id}` read applies), plus navigation
+   items (databases, schemas, collections, documents, dashcards without a card, ...) that carry no data of their own.
+   Callers pass only items the current user can read."
   [items]
-  (let [curated (curation/curated-ids (keep curation-key items))]
-    (filterv (fn [item]
-               (if-let [k (curation-key item)]
-                 (contains? curated k)
-                 (not (uncuratable-item-types (:type item)))))
+  ;; a verdict on an unreadable item would tell the user whether it, or what a metric reads, is curated
+  (let [usable-metrics (curation/usable-metric-ids
+                        (into [] (comp (filter #(= "metric" (:type %))) (map :id)) items))
+        curated        (curation/curated-ids (keep curation-key items))]
+    (filterv (fn [{:keys [type id] :as item}]
+               (cond
+                 (= "metric" type)   (contains? usable-metrics id)
+                 (curation-key item) (contains? curated (curation-key item))
+                 :else               (not (uncuratable-item-types type))))
              items)))
+
+(defn- list-page-result [list-type page]
+  {:structured-output (assoc page :result-type :metabot-list, :list-type list-type)})
 
 (defn- list-result
   "Build a structured-output map for a list of items.
@@ -372,15 +381,8 @@
    Under [[shared/curated-only?]], uncurated items are dropped before paginating so totals stay accurate."
   ([list-type items] (list-result list-type items nil))
   ([list-type items query-params]
-   (let [items (cond-> items (shared/curated-only?) curated-items)
-         {:keys [items total page pages]} (paginate-list items (:page query-params))]
-     {:structured-output
-      {:result-type :metabot-list
-       :list-type   list-type
-       :items       items
-       :total       total
-       :page        page
-       :pages       pages}})))
+   (let [items (cond-> items (shared/curated-only?) curated-items)]
+     (list-page-result list-type (paginate-list items (:page query-params))))))
 
 (defn- entity-result
   "Build a structured-output map for a single entity (databases, collections, etc.)."
@@ -489,6 +491,13 @@
    :description  description
    :uri          (llm-shape/metabase-uri :table id)})
 
+(defn- present-schema
+  [db-id schema]
+  {:type        "schema"
+   :name        schema
+   :database_id db-id
+   :uri         (llm-shape/metabase-uri :database db-id "schemas" schema "tables")})
+
 (defn- present-card
   "Cards (questions or models) — :type on a Card is :question / :model / :metric."
   [{:keys [id name type collection_id description database_id table_id]}]
@@ -571,8 +580,7 @@
 (defn- fetch-databases-list [query-params]
   (let [all (metabot.db/non-audit-databases)
         dbs (->> all
-                 (#(t2/hydrate % :can_read))
-                 (filter mi/can-read?)
+                 mi/readable
                  (mapv present-database))]
     (list-result :databases dbs query-params)))
 
@@ -580,7 +588,7 @@
   "metabase://collections (root only) and metabase://collections?tree=true (flat list of all)."
   [{:keys [tree] :as query-params}]
   (let [tree?    (= "true" tree)
-        colls    (t2/hydrate (filterv mi/can-read? (t2/hydrate (metabot.db/navigable-collections tree?) :can_read)) :can_write)
+        colls    (t2/hydrate (mi/readable (metabot.db/navigable-collections tree?)) :can_write)
         ;; For tree mode, compute path names by chaining ancestor names.
         id->name (when tree? (u/index-by :id :name colls))
         ancestors (fn [{:keys [location]}]
@@ -629,54 +637,31 @@
 (defn- fetch-database-tables [id-str query-params]
   (let [db-id  (parse-long id-str)
         _      (warehouses/get-database db-id)
-        tables (->> (metabot.db/active-tables-for-database db-id)
-                    (#(t2/hydrate % :can_read))
-                    (filter mi/can-read?)
-                    (mapv present-table))]
+        tables (mapv present-table (metabot.db/readable-tables db-id nil))]
     (list-result :database-tables tables query-params)))
 
 (defn- fetch-database-models [id-str query-params]
   (let [db-id  (parse-long id-str)
         _      (warehouses/get-database db-id)
-        models (->> (filterv mi/can-read? (t2/hydrate (metabot.db/models-for-database db-id) :can_read))
+        models (->> (mi/readable (metabot.db/models-for-database db-id))
                     (mapv present-card))]
     (list-result :database-models models query-params)))
 
-(defn- curated-table-schemas
-  "The schemas of the Database with `db-id` that hold at least one curated active Table the current user can read.
-   Readable first, then curated, so the listing reveals nothing about a Table the user cannot read."
-  [db-id]
-  (let [tables  (filter mi/can-read? (t2/hydrate (metabot.db/active-tables-for-database db-id) :can_read))
-        curated (curation/curated-ids (map (fn [{:keys [id]}] ["table" id]) tables))]
-    (into #{}
-          (comp (filter (fn [{:keys [id]}] (contains? curated ["table" id])))
-                (keep :schema))
-          tables)))
-
 (defn- fetch-database-schemas [id-str query-params]
-  (let [db-id   (parse-long id-str)
-        _       (warehouses/get-database db-id)
-        rows    (metabot.db/active-schemas-for-database db-id)
-        schemas (->> (cond->> (keep :schema rows)
-                       (shared/curated-only?) (filter (curated-table-schemas db-id)))
-                     (mapv (fn [s]
-                             {:type        "schema"
-                              :name        s
-                              :database_id db-id
-                              :uri         (llm-shape/metabase-uri :database db-id "schemas" s "tables")})))]
-    (list-result :database-schemas schemas query-params)))
+  (let [db-id    (parse-long id-str)
+        _        (warehouses/get-database db-id)
+        curated? (shared/curated-only?)
+        info     (page-info (metabot.db/schema-count db-id curated?) (:page query-params))
+        schemas  (metabot.db/schema-page db-id curated? page-size (* (dec (:page info)) page-size))]
+    (list-page-result :database-schemas (assoc info :items (mapv (partial present-schema db-id) schemas)))))
 
 (defn- fetch-database-schema-tables [id-str schema-name query-params]
   (let [db-id  (parse-long id-str)
         _      (warehouses/get-database db-id)
-        rows   (metabot.db/active-tables-in-schema db-id schema-name)
-        _      (when-not (seq rows)
-                 (missing-schema! {:database-id db-id :schema schema-name}))
-        tables (->> rows
-                    (#(t2/hydrate % :can_read))
-                    (filter mi/can-read?)
-                    (mapv present-table))]
-    (list-result :database-schema-tables tables query-params)))
+        tables (metabot.db/readable-tables db-id schema-name)]
+    (when-not (seq tables)
+      (missing-schema! {:database-id db-id, :schema schema-name}))
+    (list-result :database-schema-tables (mapv present-table tables) query-params)))
 
 ;; ----- Collection drill-down -----
 
@@ -693,17 +678,15 @@
   (documents/with-content-gate-cache
     (let [coll-id        (parse-long id-str)
           coll           (when-not (= id-str "root") (readable-collection id-str))
-          cards          (filterv mi/can-read? (t2/hydrate (metabot.db/cards-in-collection coll-id) :can_read))
-          dashboards     (-> (filterv mi/can-read? (t2/hydrate (metabot.db/dashboards-in-collection coll-id) :can_read))
+          cards          (mi/readable (metabot.db/cards-in-collection coll-id))
+          dashboards     (-> (mi/readable (metabot.db/dashboards-in-collection coll-id))
                              (t2/hydrate :can_write))
           ;; Exploration Summary documents are only through their exploration — so they stay out of this listing
-          documents      (-> (filterv mi/can-read? (t2/hydrate (metabot.db/documents-in-collection coll-id) :can_read))
+          documents      (-> (mi/readable (metabot.db/documents-in-collection coll-id))
                              (t2/hydrate :can_write))
-          subcollections (-> (if (= id-str "root")
-                               (metabot.db/navigable-collections false)
-                               (metabot.db/unarchived-collections-at-location (collection/children-location coll)))
-                             (t2/hydrate :can_read)
-                             (->> (filterv mi/can-read?))
+          subcollections (-> (mi/readable (if (= id-str "root")
+                                            (metabot.db/navigable-collections false)
+                                            (metabot.db/unarchived-collections-at-location (collection/children-location coll))))
                              (t2/hydrate :can_write))
           items          (concat (map present-collection subcollections)
                                  (map present-card cards)
@@ -713,11 +696,9 @@
 
 (defn- fetch-collection-subcollections [id-str query-params]
   (let [coll    (when-not (= id-str "root") (readable-collection id-str))
-        subs    (-> (if (= id-str "root")
-                      (metabot.db/navigable-collections false)
-                      (metabot.db/unarchived-collections-at-location (collection/children-location coll)))
-                    (t2/hydrate :can_read)
-                    (->> (filterv mi/can-read?))
+        subs    (-> (mi/readable (if (= id-str "root")
+                                   (metabot.db/navigable-collections false)
+                                   (metabot.db/unarchived-collections-at-location (collection/children-location coll))))
                     (t2/hydrate :can_write)
                     (->> (mapv present-collection)))]
     (list-result :collection-subcollections subs query-params)))
@@ -844,7 +825,7 @@
   (let [table-id   (parse-long id-str)
         table      (active-table-resource table-id)
         db-id      (:db_id table)
-        cards      (->> (filterv mi/can-read? (t2/hydrate (metabot.db/cards-for-table table-id) :can_read))
+        cards      (->> (mi/readable (metabot.db/cards-for-table table-id))
                         (mapv present-card))
         ;; SQL-narrow transforms by source_database_id (a transform can only reference
         ;; tables in its source DB). Pull `:source` in the same select to extract source
@@ -853,8 +834,7 @@
         transforms (when db-id
                      (->> (metabot.db/transforms-for-source-database db-id)
                           (filter (fn [t] (some #{table-id} (transform-source-table-ids t))))
-                          (#(t2/hydrate % :can_read))
-                          (filter mi/can-read?)
+                          mi/readable
                           (mapv present-transform)))]
     (list-result :table-derived (concat cards transforms) query-params)))
 
@@ -880,7 +860,7 @@
   "The `card-sources-items` entries `items` whose table or card the current user can read."
   [items]
   (let [ids-of   (fn [types] (into [] (comp (filter (comp types :type)) (map :id) (distinct)) items))
-        readable (fn [rows] (into #{} (comp (filter mi/can-read?) (map :id)) (t2/hydrate rows :can_read)))
+        readable (fn [rows] (into #{} (map :id) (mi/readable rows)))
         tables   (readable (metabot.db/tables-with-ids (ids-of #{"table"})))
         cards    (readable (metabot.db/cards-with-ids (ids-of #{"model" "metric" "question"})))]
     (filterv (fn [{:keys [type id]}]
@@ -946,8 +926,7 @@
         source-table-ids (transform-source-table-ids transform)
         source-tables    (when (seq source-table-ids)
                            (->> (metabot.db/table-summaries (set source-table-ids))
-                                (#(t2/hydrate % :can_read))
-                                (filter mi/can-read?)
+                                mi/readable
                                 (mapv present-table)))
         db-id            (:source_database_id transform)
         items            (cond-> []
@@ -1024,7 +1003,7 @@
         dashcards    (metabot.db/dashcards dashboard-id)
         card-ids     (into #{} (keep :card_id) dashcards)
         readable     (when (seq card-ids)
-                       (->> (filterv mi/can-read? (t2/hydrate (metabot.db/unarchived-card-summaries card-ids) :can_read))
+                       (->> (mi/readable (metabot.db/unarchived-card-summaries card-ids))
                             (u/index-by :id)))
         ;; An action button's uri points at its backing model, which [[list-result]]'s curation filter can't see
         ;; through, so under [[shared/curated-only?]] only curated models keep their uri.
@@ -1071,7 +1050,7 @@
   [index block]
   (let [card-ids (->> (tree-seq :content :content block)
                       (keep #(when (= (:type %) prose-mirror/card-embed-type)
-                               (get-in % [:attrs "id"]))))
+                               (get-in % [:attrs :id]))))
         text     (prose-mirror/ast->text block)]
     (str "[" index "] " (:type block)
          (when (seq card-ids)

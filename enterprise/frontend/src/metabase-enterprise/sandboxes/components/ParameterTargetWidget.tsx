@@ -28,7 +28,7 @@ type ParameterTargetWidgetProps = {
 };
 
 const defaultChildren = ({ selected, placeholder }: TriggerRenderProps) => (
-  <SelectButton hasValue={!!selected} className="border-med">
+  <SelectButton hasValue={!!selected}>
     {selected ? selected.name : placeholder || "Select a target"}
   </SelectButton>
 );
@@ -55,7 +55,13 @@ export function ParameterTargetWidget({
   );
 
   const disabled = mappingOptions.length === 0;
-  const selected = getMappingOptionByTarget(mappingOptions, target, question);
+  const selected = getMappingOptionByTarget(
+    mappingOptions,
+    target,
+    question,
+    undefined,
+    { includeSensitiveFields: true },
+  );
 
   const triggerElement =
     typeof children === "function"

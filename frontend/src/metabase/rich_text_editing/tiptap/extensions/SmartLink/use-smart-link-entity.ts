@@ -1,7 +1,7 @@
 import { P, match } from "ts-pattern";
 
 import { useGetTableQuery } from "metabase/api";
-import { PLUGIN_LIBRARY } from "metabase/plugins";
+import { isLibraryRootOrSubCollection } from "metabase/common/collections/utils";
 import * as Urls from "metabase/urls";
 import { getName } from "metabase/utils/name";
 import type {
@@ -51,19 +51,24 @@ const getLibraryEntity = (
   parentTable: Table | undefined,
 ): LibraryEntity | undefined =>
   match(data)
-    .with({ model: "table", entity: { is_published: true } }, ({ entity }) => ({
-      model: "table" as const,
-      id: entity.id,
-      name: entity.display_name,
-      description: entity.description,
-      collection: entity.collection,
-    }))
+    .with(
+      { model: "table", entity: { collection: P.nonNullable } },
+      ({ entity }) => ({
+        model: "table" as const,
+        id: entity.id,
+        name: entity.display_name,
+        description: entity.description,
+        collection: entity.collection,
+      }),
+    )
     .with(
       {
         model: P.union("card", "dataset", "metric"),
         entity: {
           type: "metric",
-          collection: { type: P.when(PLUGIN_LIBRARY.isLibraryCollectionType) },
+          collection: {
+            type: P.when((type) => isLibraryRootOrSubCollection({ type })),
+          },
         },
       },
       ({ entity }) => ({
@@ -75,7 +80,7 @@ const getLibraryEntity = (
       }),
     )
     .with({ model: "measure", entity: P.nonNullable }, ({ entity }) =>
-      parentTable?.is_published
+      parentTable?.collection != null
         ? {
             model: "measure" as const,
             id: entity.id,
@@ -87,7 +92,7 @@ const getLibraryEntity = (
         : undefined,
     )
     .with({ model: "segment", entity: P.nonNullable }, ({ entity }) =>
-      parentTable?.is_published
+      parentTable?.collection != null
         ? {
             model: "segment" as const,
             id: entity.id,

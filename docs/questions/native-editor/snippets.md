@@ -8,7 +8,7 @@ redirect_from:
 
 # Snippets
 
-![SQL snippet](../images/sql-snippets.png)
+![SQL snippet](https://cdn.metabase.com/docs/619e3faa9b1fff8f38664fde240d414a237856175108ff7585034422500510ff/sql-snippets.png)
 
 **Snippets** are reusable bits of SQL or native queries. Anyone with permissions to the [native editor](./writing-sql.md) can create and edit snippets, which are then available for all native query authors.
 
@@ -39,7 +39,7 @@ In the [**native editor**](./writing-sql.md):
 
 3. Right-click on the highlighted section and select **Save as snippet** to create a snippet.
 
-   ![Save a snippet](../images/save-snippet.png)
+   ![Save a snippet](https://cdn.metabase.com/docs/6fe5351935bc217e379e350c12ebbc6da32e1696a949b07c754492af8691dc7d/save-snippet.png)
 
 4. Name and describe your snippet. Snippet names must be unique (even names of archived snippets).
 5. Save.
@@ -71,7 +71,7 @@ When you execute the query, behind the scenes Metabase replaces the snippet refe
 You can also just pick a snippet to insert from the snippet sidebar:
 
 1. Open the snippet sidebar by clicking on the **Snippets** button above the editor window.
-   ![Open snippet sidebar](../images/snippet-button.png)
+   ![Open snippet sidebar](https://cdn.metabase.com/docs/d2fdca5c1f83fff9a880a32c7798b21755bced570b22f06277bc1524f0d907e2/snippet-button.png)
 2. Search for the snippet. Note that search results only include snippets that you have permissions to see.
 3. Hover over a snippet and click on the arrow to the left of snippet's name to insert it into your query.
 
@@ -81,13 +81,13 @@ If you use aliases in a snippet, you'll need to refer to those aliases in the la
 
 Metabase will keep the snippet as a reference and will not show you the full query - with snippet's code substituted - in the SQL editor itself. You can see the full query that Metabase will send to the database by clicking on the **Eye** icon above the editor.
 
-![Query preview](../images/query-preview.png)
+![Query preview](https://cdn.metabase.com/docs/db1e3a39614a7266b44830667fc617acf28db6c672674f73ca4e26475e37a13a/query-preview.png)
 
 ## Edit snippets
 
 Editing snippets is a great way to make changes to many questions at once. If, for example, you've saved the SQL code to pull user data from tables X, Y, and Z as the snippet `User Data`, but you need to change how that data is pulled (such as by adding data from another column or table), you can update the SQL code in the snippet, and all questions that use the snippet `User Data` will have the updated code.
 
-![Edit a snippet](../images/edit-snippet.png)
+![Edit a snippet](https://cdn.metabase.com/docs/cc46eed40eabd5c15afc3aec474b5d56131761f4947560d3ae1ff3a99328d7b3/edit-snippet.png)
 
 To edit a snippet:
 
@@ -137,7 +137,7 @@ GROUP BY {{time_grouping}}
 
 When a snippet with parameters is added to a SQL query, Metabase will show a widget for the snippet's parameter.
 
-![Snippet with a parameter](../images/snippet-with-param.png)
+![Snippet with a parameter](https://cdn.metabase.com/docs/7e2b98b524c9174db5469aba70a804737015531d076873cb6810ceb494b76558/snippet-with-param.png)
 
 You'll be able to specify the type, connected columns, and default values for the parameters coming from snippets in the query's Variables sidebar.
 

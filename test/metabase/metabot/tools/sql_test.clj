@@ -9,6 +9,7 @@
    [metabase.driver :as driver]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.schema :as lib.schema]
    [metabase.metabot.agent.core :as agent]
    [metabase.metabot.agent.profiles :as profiles]
    [metabase.metabot.scope :as scope]
@@ -31,6 +32,7 @@
    [metabase.test :as mt]
    [metabase.util.json :as json]
    [metabase.util.malli :as mu]
+   [metabase.util.malli.registry :as mr]
    [toucan2.core :as t2]))
 
 (defn- invoke-sql-tool-with-memory-atom
@@ -159,8 +161,7 @@
           (mt/with-db db
             (let [mp (mt/metadata-provider)
                   query-id "test-edit-q"
-                  memory   (atom {:state {:queries {query-id (-> (lib/native-query mp "SELECT * FROM t")
-                                                                 lib/->legacy-MBQL)}}})
+                  memory   (atom {:state {:queries {query-id (lib/native-query mp "SELECT * FROM t")}}})
                   result   (binding [shared/*memory-atom* memory]
                              (invoke-sql-tool :internal (some-> shared/*memory-atom* deref) "edit_sql_query"
                                               {:query_id  query-id
@@ -190,8 +191,7 @@
           (mt/with-db db
             (let [mp (mt/metadata-provider)
                   query-id "test-replace-q"
-                  memory   (atom {:state {:queries {query-id (-> (lib/native-query mp "SELECT 1")
-                                                                 lib/->legacy-MBQL)}}})
+                  memory   (atom {:state {:queries {query-id (lib/native-query mp "SELECT 1")}}})
                   result   (binding [shared/*memory-atom* memory]
                              (invoke-sql-tool :internal (some-> shared/*memory-atom* deref) "replace_sql_query"
                                               {:query_id  query-id
@@ -219,7 +219,7 @@
           (mt/with-db db
             (let [mp       (mt/metadata-provider)
                   query-id "test-inline-q"
-                  query    (-> (lib/native-query mp "SELECT * FROM t") lib/->legacy-MBQL)]
+                  query    (lib/native-query mp "SELECT * FROM t")]
               (doseq [[tool-name args] [["edit_sql_query" {:edits [{:old_string "SELECT *" :new_string "SELECT id"}]}]
                                         ["replace_sql_query" {:new_query "SELECT id FROM t"}]]
                       :let [run (fn [context]
@@ -232,13 +232,18 @@
                                                               :checklist "- [x] checked"
                                                               :title     "Results")))))]]
                 (testing tool-name
-                  (testing "a single generated_entity part carries a legacy native query when no code-editor buffer is open"
+                  (testing "a single generated_entity part carries an MBQL 5 native query when no code-editor buffer is open"
                     (let [parts  (:data-parts (run {}))
                           entity (:data (first parts))]
                       (is (= 1 (count parts)))
                       (is (= "generated_entity" (:data-type (first parts))))
                       (is (= "card" (:type entity)))
-                      (is (= :native (get-in entity [:query :query :type])))))
+                      (is (=? {:lib/type :mbql/query
+                               :database (:id db)
+                               :stages   [{:lib/type :mbql.stage/native
+                                           :native   "SELECT id FROM t"}]}
+                              (get-in entity [:query :query])))
+                      (is (lib/native-only-query? (get-in entity [:query :query])))))
                   (testing "an open code-editor buffer receives a code_edit part"
                     (let [result (run {:user_is_viewing [{:type    "code_editor"
                                                           :buffers [{:id "buf-1" :source {:language "sql" :database_id nil} :cursor {:line 0 :column 0}}]}]})
@@ -257,7 +262,7 @@
           (mt/with-temporary-setting-values [metabot-query-execution-enabled? true
                                              metabot-sql-execution-enabled?   true]
             (let [query-id "test-show-chart-q"
-                  query    (-> (lib/native-query (mt/metadata-provider) "SELECT * FROM t") lib/->legacy-MBQL)
+                  query    (lib/native-query (mt/metadata-provider) "SELECT * FROM t")
                   run      (fn [tool-name tool-names context args & {:keys [client-ids]}]
                              (binding [shared/*memory-atom*                     (atom {:tool-names      tool-names
                                                                                        :conversation-id own
@@ -486,9 +491,23 @@
               (is (= "code_edit" (:data-type part)))
               (is (= "sql-buffer" (get-in part [:data :buffer_id])))
               (is (= "SELECT 1" (get-in part [:data :value]))))
-            (do
+            (let [shown-query (get-in part [:data :query :query])
+                  shape       {:lib/type :mbql/query
+                               :database db-id
+                               :stages   [{:lib/type :mbql.stage/native :native "SELECT 1"}]}]
               (is (= "generated_entity" (:data-type part)))
-              (is (= "Birds" (get-in part [:data :title]))))))))))
+              (is (= "Birds" (get-in part [:data :title])))
+              (testing "the part carries the query as MBQL 5, native-only, without its metadata provider"
+                (is (=? shape shown-query))
+                (is (lib/native-only-query? shown-query))
+                (is (not (contains? shown-query :lib/metadata))))
+              (testing "the query the frontend decodes from the part's JSON normalizes to a valid query"
+                (let [decoded (->> (json/encode part)
+                                   json/decode+kw
+                                   :data :query :query
+                                   (lib/normalize ::lib.schema/query))]
+                  (is (=? shape decoded))
+                  (is (mr/validate ::lib.schema/query decoded)))))))))))
 
 (deftest unexpected-creation-error-test
   (mt/with-temp [:model/Database {db-id :id} {:engine :h2}]
@@ -503,7 +522,8 @@
   (mt/with-current-user (mt/user->id :crowberto)
     (doseq [profile [:internal :sql]
             query [(lib/native-query (mt/metadata-provider) "SELECT 1")
-                   (lib/->legacy-MBQL (lib/native-query (mt/metadata-provider) "SELECT 1"))]
+                   ;; A conversation stored before Metabot's queries were MBQL 5 holds its SQL queries as legacy MBQL.
+                   {:database (mt/id) :type :native :native {:query "SELECT 1"}}]
             [tool-name args code excerpt]
             [["replace_sql_query" {:new_query ""} ::sql.common/blank-sql "would contain no SQL"]
              ["replace_sql_query" {:new_query " \n\t"} ::sql.common/blank-sql "SQL that is not blank"]
@@ -940,7 +960,7 @@
         (is (str/starts-with? (first (warning-lines (create-sql "SELECT COUNT(*) FROM sys.no_such_account")))
                               (table-warning "sys.no_such_account"))))
       (testing "a hidden synced table gives no table warning"
-        (mt/with-temp-vals-in-db :model/Table (mt/id :venues) {:visibility_type "hidden"}
+        (mt/with-temp-vals-in-db :model/Table (mt/id :venues) {:data_layer :hidden}
           (let [result (create-sql "SELECT COUNT(*) FROM venues")]
             (is (not (str/includes? (:output result) warning-intro)))
             (is (not (contains? result :non-terminal?))))))
@@ -949,7 +969,7 @@
           (let [result (create-sql "SELECT * FROM core.account")]
             (is (= [true] (mapv #(str/starts-with? % (table-warning "core.account")) (warning-lines result))))
             (is (true? (:non-terminal? result))))))
-      (mt/with-temp [:model/Table _ {:db_id (mt/id) :schema "core" :name "account" :visibility_type "hidden"}]
+      (mt/with-temp [:model/Table _ {:db_id (mt/id) :schema "core" :name "account" :data_layer :hidden}]
         (testing "a hidden table row with the same schema and name gives no table warning"
           (is (not (str/includes? (:output (create-sql "SELECT COUNT(*) FROM core.account")) warning-intro))))
         (testing "a bare name matches the default schema only, not a table of the same name in another schema"
@@ -987,7 +1007,7 @@
             (is (= [] (warning-lines result)))
             (is (not (contains? result :non-terminal?)))))
         (testing "a hidden synced table"
-          (mt/with-temp-vals-in-db :model/Table (mt/id :venues) {:visibility_type "hidden"}
+          (mt/with-temp-vals-in-db :model/Table (mt/id :venues) {:data_layer :hidden}
             (let [result (create-sql "SELECT * FROM venues")]
               (is (= [] (warning-lines result)))
               (is (not (contains? result :non-terminal?))))))
@@ -1368,8 +1388,7 @@
                                              metabot-sql-execution-enabled?   true]
             (let [query-id  "test-hidden-warning-q"
                   join      " JOIN no_such_account a ON a.id = v.id"
-                  stored    (-> (lib/native-query (mt/metadata-provider) "SELECT v.name FROM venues v")
-                                lib/->legacy-MBQL)
+                  stored    (lib/native-query (mt/metadata-provider) "SELECT v.name FROM venues v")
                   ;; A fresh memory per call: a warning already shown in this turn would not keep the turn open.
                   run       (fn [tool-name context & {:keys [client-ids]}]
                               (binding [shared/*memory-atom*                     (atom {:tool-names      #{"create_sql_query"

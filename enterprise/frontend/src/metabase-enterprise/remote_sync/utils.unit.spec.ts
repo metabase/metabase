@@ -2,13 +2,18 @@ import * as Urls from "metabase/urls";
 import {
   createMockCard,
   createMockCollection,
+  createMockMeasure,
   createMockRemoteSyncActionData,
+  createMockRemoteSyncActionTestData,
   createMockRemoteSyncCardData,
   createMockRemoteSyncCardTestData,
   createMockRemoteSyncDataAppData,
   createMockRemoteSyncDirtyItem,
+  createMockRemoteSyncMeasureTestData,
   createMockRemoteSyncSegmentData,
+  createMockRemoteSyncSegmentTestData,
   createMockRemoteSyncTableUserSettingsData,
+  createMockSegment,
   createMockTable,
 } from "metabase-types/api/mocks";
 
@@ -23,12 +28,42 @@ describe("getModelIcon", () => {
   it("shows a card test with the list icon", () => {
     expect(getModelIcon("cardtest")).toBe("list");
   });
+
+  it("shows an action test with the list icon", () => {
+    expect(getModelIcon("actiontest")).toBe("list");
+  });
+
+  it("shows a segment test with the list icon", () => {
+    expect(getModelIcon("segmenttest")).toBe("list");
+  });
+
+  it("shows a measure test with the list icon", () => {
+    expect(getModelIcon("measuretest")).toBe("list");
+  });
 });
 
 describe("getItemUrl", () => {
   it("does not link a card test, since card tests have no page", () => {
     expect(
       getItemUrl(createMockRemoteSyncDirtyItem({ model: "cardtest" })),
+    ).toBeNull();
+  });
+
+  it("does not link an action test, since action tests have no page", () => {
+    expect(
+      getItemUrl(createMockRemoteSyncDirtyItem({ model: "actiontest" })),
+    ).toBeNull();
+  });
+
+  it("does not link a segment test, since segment tests have no page", () => {
+    expect(
+      getItemUrl(createMockRemoteSyncDirtyItem({ model: "segmenttest" })),
+    ).toBeNull();
+  });
+
+  it("does not link a measure test, since measure tests have no page", () => {
+    expect(
+      getItemUrl(createMockRemoteSyncDirtyItem({ model: "measuretest" })),
     ).toBeNull();
   });
 
@@ -103,6 +138,50 @@ describe("getItemCollections and getItemTable", () => {
 
     expect(getItemCollections(cardTest)).toEqual([sales]);
     expect(getItemTable(cardTest)).toBeNull();
+  });
+
+  it("puts an action test in the collection of its action's model", () => {
+    const sales = createMockCollection({ id: 1, name: "Sales" });
+    const actionTest = createMockRemoteSyncDirtyItem({
+      model: "actiontest",
+      data: createMockRemoteSyncActionTestData({
+        action: createMockRemoteSyncActionData({
+          model_id: 3,
+          model: createMockCard({ id: 3, collection: sales }),
+        }),
+      }),
+    });
+
+    expect(getItemCollections(actionTest)).toEqual([sales]);
+    expect(getItemTable(actionTest)).toBeNull();
+  });
+
+  it("puts a segment test in its segment's table, in the collection the table is published in", () => {
+    const library = createMockCollection({ id: 2, name: "Library" });
+    const table = createMockTable({ id: 5, collection: library });
+    const segmentTest = createMockRemoteSyncDirtyItem({
+      model: "segmenttest",
+      data: createMockRemoteSyncSegmentTestData({
+        segment: createMockSegment({ table }),
+      }),
+    });
+
+    expect(getItemCollections(segmentTest)).toEqual([library]);
+    expect(getItemTable(segmentTest)).toEqual(table);
+  });
+
+  it("puts a measure test in its measure's table, in the collection the table is published in", () => {
+    const library = createMockCollection({ id: 2, name: "Library" });
+    const table = createMockTable({ id: 5, collection: library });
+    const measureTest = createMockRemoteSyncDirtyItem({
+      model: "measuretest",
+      data: createMockRemoteSyncMeasureTestData({
+        measure: createMockMeasure({ table }),
+      }),
+    });
+
+    expect(getItemCollections(measureTest)).toEqual([library]);
+    expect(getItemTable(measureTest)).toEqual(table);
   });
 
   it("puts a segment in its table, in the collection the table is published in", () => {

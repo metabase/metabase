@@ -1,6 +1,8 @@
 import userEvent from "@testing-library/user-event";
+import fetchMock from "fetch-mock";
 
-import { screen } from "__support__/ui";
+import { act, screen, waitFor, within } from "__support__/ui";
+import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import type { TokenFeatures } from "metabase-types/api";
@@ -45,6 +47,88 @@ describe("QuestionSettingsSidebar", () => {
     });
   });
 
+  describe("question caching form", () => {
+    const card = createMockCard({ id: 12, name: "Orders" });
+
+    const getCacheStrategySelect = () =>
+      screen.getByTestId("cache-strategy-select");
+
+    const getCachingSheet = () =>
+      screen.getByRole("dialog", { name: /Caching settings/ });
+
+    const cancelDiscarding = async () => {
+      const dialog = await screen.findByRole("dialog", {
+        name: "Discard your changes?",
+      });
+      await userEvent.click(
+        within(dialog).getByRole("button", { name: "Cancel" }),
+      );
+      await waitFor(() => {
+        expect(
+          screen.queryByRole("dialog", { name: "Discard your changes?" }),
+        ).not.toBeInTheDocument();
+      });
+      // Both sheets and the unsaved edit are still there
+      expect(
+        screen.getByRole("dialog", { name: "Question settings" }),
+      ).toBeInTheDocument();
+      expect(getCachingSheet()).toBeInTheDocument();
+      expect(getCacheStrategySelect()).toHaveValue("Duration");
+    };
+
+    it("asks before discarding unsaved edits on every way of closing the form", async () => {
+      const { router } = await setupEnterprise(
+        { card },
+        { cache_granular_controls: true },
+      );
+      // Give the browser history an entry to go back to
+      act(() => router.navigate(`/question/${card.id}`));
+
+      await userEvent.click(
+        await screen.findByRole("button", { name: "When to get new results" }),
+      );
+      expect(await screen.findByText("Caching settings")).toBeInTheDocument();
+      await userEvent.click(getCacheStrategySelect());
+      await userEvent.click(
+        await screen.findByRole("option", { name: /^Duration/ }),
+      );
+
+      // 1. The close (×) button
+      await userEvent.click(
+        within(getCachingSheet()).getByRole("button", { name: "Close" }),
+      );
+      await cancelDiscarding();
+
+      // 2. Escape
+      await userEvent.keyboard("{Escape}");
+      await cancelDiscarding();
+
+      // 3. A click outside the sheet, on its overlay. Both sheets have one:
+      // the caching sheet's is the transparent one on top
+      const cachingSheetOverlay = checkNotNull(
+        screen
+          .getAllByTestId("modal-overlay")
+          .find((overlay) => overlay.style.background === "transparent"),
+      );
+      await userEvent.click(cachingSheetOverlay);
+      await cancelDiscarding();
+
+      // 4. The browser back button
+      act(() => router.back());
+      await cancelDiscarding();
+      expect(router.location.pathname).toBe(`/question/${card.id}`);
+
+      // Positive control: confirming lets the navigation through
+      act(() => router.back());
+      await userEvent.click(
+        within(
+          await screen.findByRole("dialog", { name: "Discard your changes?" }),
+        ).getByRole("button", { name: "Discard" }),
+      );
+      await waitFor(() => expect(router.location.pathname).toBe("/"));
+    });
+  });
+
   describe("model caching", () => {
     const model = createMockCard({
       type: "model",
@@ -62,6 +146,37 @@ describe("QuestionSettingsSidebar", () => {
       );
       expect(await screen.findByText("Persist model data")).toBeInTheDocument();
       expect(await screen.findByLabelText("Persist model data")).toBeChecked();
+    });
+
+    it("should reflect the persisted state after toggling it without a reload (metabase#74449)", async () => {
+      await setupEnterprise(
+        { card: model },
+        {
+          cache_granular_controls: true,
+        },
+      );
+      const toggle = await screen.findByLabelText("Persist model data");
+      expect(toggle).toBeChecked();
+
+      await userEvent.click(toggle);
+      await waitFor(() =>
+        expect(screen.getByLabelText("Persist model data")).not.toBeChecked(),
+      );
+      expect(
+        fetchMock.callHistory.calls(
+          `path:/api/persist/card/${model.id}/unpersist`,
+        ),
+      ).toHaveLength(1);
+
+      await userEvent.click(screen.getByLabelText("Persist model data"));
+      await waitFor(() =>
+        expect(screen.getByLabelText("Persist model data")).toBeChecked(),
+      );
+      expect(
+        fetchMock.callHistory.calls(
+          `path:/api/persist/card/${model.id}/persist`,
+        ),
+      ).toHaveLength(1);
     });
 
     it("should show cache status when caching is enabled", async () => {

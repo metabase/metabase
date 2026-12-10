@@ -33,6 +33,10 @@ export function resetPassword(user: BaseUser) {
     : `${getTenantsBasePath()}/people/${user.id}/reset`;
 }
 
+export function forcePasswordResetForEveryone() {
+  return `/admin/people/force-reset`;
+}
+
 export function newUserSuccess(user: BaseUser) {
   return isInternalUser(user)
     ? `/admin/people/${user.id}/success`
@@ -156,12 +160,24 @@ export function generalSettings() {
   return `/admin/settings/${SETTINGS_INDEX_SLUG}`;
 }
 
+export const authenticationSettings = () => "/admin/settings/authentication";
+
+export const updatesSettings = () => "/admin/settings/updates";
+
 export function domainsSettings() {
   return "/admin/settings/domains";
 }
 
 export function uploadsSettings() {
   return "/admin/settings/uploads";
+}
+
+export function remoteSyncSettings() {
+  return "/admin/settings/remote-sync";
+}
+
+export function publicSharingSettings() {
+  return "/admin/settings/public-sharing";
 }
 
 export function adminLicense() {
