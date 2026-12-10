@@ -60,6 +60,7 @@ Pick how Metabase authenticates to Snowflake:
 
 - **RSA key pair** — key-based auth.
 - **Workload Identity Federation** — keyless auth using a token from an OIDC provider, AWS, Azure, or Google Cloud.
+- **OAuth 2.0 (client credentials)** — auth with an access token from your identity provider.
 - **Username & password** — Snowflake blocks password authentication for service users by October 2026.
 
 The fields that appear below depend on which method you pick.
@@ -94,6 +95,26 @@ A JWT you paste into Metabase. Convenient for a one-off test. Metabase does not 
 Path to a file on the Metabase server that contains the JWT (for example, a Kubernetes projected service-account token at `/var/run/secrets/tokens/oidc-token`). The Snowflake driver re-reads this file per connection, so tokens rotated in place — the standard Kubernetes pattern — flow through without any change in Metabase.
 
 If both the pasted token and the file path are set, the file path wins.
+
+### OAuth 2.0 (client credentials)
+
+Connect with a token from your identity provider instead of a password or a key. Metabase passes your client ID and client secret to Snowflake's JDBC driver, which gets an access token from your identity provider and connects to Snowflake with it.
+
+#### OAuth client ID
+
+The client ID that your identity provider issued for Snowflake access.
+
+#### OAuth client secret
+
+The client secret that your identity provider issued with the client ID.
+
+#### OAuth token request URL
+
+Your identity provider's token endpoint, for example `https://your-idp.example.com/oauth2/v1/token`.
+
+#### OAuth scope (optional)
+
+Space-separated scopes, for example `session:role:ANALYST`. If you leave this field blank, Metabase doesn't send a scope.
 
 ### Warehouse
 
