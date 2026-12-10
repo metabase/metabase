@@ -96,6 +96,8 @@
   two cases: after a lost response of an earlier `apply`, which can still be running, and while another copy into this
   Database runs. Until that `apply` or that copy ends, an answer can have no `progress`, or fail with
   `metadata-sync-apply-failed`, although the copy can go on: send a new request.
+  No answer says when that `apply` or that copy ends, and a write can fail with the same error each time, so set a
+  limit, such as a number of rounds or a time, and stop with an error when it is reached.
 
   What only a newer sender sends is left out: a key, a batch type or a link kind that this version does not know, a
   value it does not take, such as a type that only a newer Metabase knows or a name longer than its column, and an
