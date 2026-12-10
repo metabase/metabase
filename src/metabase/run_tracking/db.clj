@@ -55,11 +55,15 @@
    :where  [:and (active-clause active) [:in :id ids]]})
 
 (mu/defn inactive-ids
-  "The ids among `ids` of the `model` rows that no longer match `active`."
-  [model  :- :keyword
-   active :- ActivePredicate
-   ids    :- [:sequential ms/PositiveInt]]
-  (mdb/select-batched-set #(t2/select-fn-set :id model {:where [:and [:in :id %] [:not (active-clause active)]]}) ids))
+  "The ids among `ids` of the `model` rows that no longer match `active`, a row whose column is NULL included."
+  [model           :- :keyword
+   [column value]  :- ActivePredicate
+   ids             :- [:sequential ms/PositiveInt]]
+  ;; `NOT (column = value)` is NULL, so not a match, for a NULL column, and an ended run has a NULL `is_active`
+  (mdb/select-batched-set #(t2/select-fn-set :id model {:where [:and
+                                                                [:in :id %]
+                                                                [:or [:= column nil] [:not= column value]]]})
+                          ids))
 
 (mu/defn lock-active-stale-rows
   "The `model` rows matching `active` and any one of `stale`, locked for update."

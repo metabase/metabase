@@ -125,3 +125,25 @@
         (is (recent? beat) "a passed, still-active id is stamped")
         (is (not (recent? skip)) "an id not in the list is left to go stale")
         (is (not (recent? done)) "an inactive id is not stamped (active guard)")))))
+
+;;; --------------------------------------- heartbeat-and-reconcile! ----------------------------------------
+
+(deftest heartbeat-and-reconcile!-gone-test
+  (testing "calls on-gone for each run that has ended, and not for a run that is active or has no row"
+    (mt/with-temp [:model/Transform    {t1 :id}       {}
+                   :model/Transform    {t2 :id}       {}
+                   :model/TransformRun {active :id}   {:transform_id t1 :status :started :is_active true
+                                                       :run_method :manual :start_time (minutes-ago 10)}
+                   :model/TransformRun {timeout :id}  {:transform_id t1 :status :timeout :is_active nil
+                                                       :run_method :manual :start_time (minutes-ago 10)}
+                   :model/TransformRun {canceled :id} {:transform_id t2 :status :canceled :is_active nil
+                                                       :run_method :manual :start_time (minutes-ago 10)}]
+      (let [beat (atom nil)
+            gone (atom [])]
+        (rt/heartbeat-and-reconcile! {:model      :model/TransformRun
+                                      :active     [:is_active true]
+                                      :ids        [active timeout canceled Integer/MAX_VALUE]
+                                      :heartbeat! #(reset! beat %)
+                                      :on-gone    #(swap! gone conj %)})
+        (is (= [active timeout canceled Integer/MAX_VALUE] @beat))
+        (is (= [timeout canceled] @gone))))))
