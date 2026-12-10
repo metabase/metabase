@@ -36,8 +36,12 @@
                    :model/Card             {ordinary-1 :id} {}
                    :model/Card             {ordinary-2 :id} {}
                    :model/Card             {ordinary-3 :id} {}
-                   :model/Card             {owned-a-1 :id} {:collection_id collection-id :sandbox_id sandbox-a}
-                   :model/Card             {owned-a-2 :id} {:collection_id collection-id :sandbox_id sandbox-a}
+                   :model/Card             {owned-a-1 :id} {:collection_id      collection-id
+                                                            :sandbox_id         sandbox-a
+                                                            :source_question_id ordinary-1}
+                   :model/Card             {owned-a-2 :id} {:collection_id      collection-id
+                                                            :sandbox_id         sandbox-a
+                                                            :source_question_id ordinary-2}
                    :model/Card             {owned-a-3 :id} {:collection_id collection-id :sandbox_id sandbox-a}
                    :model/Card             {owned-b :id}   {:collection_id collection-id :sandbox_id sandbox-b}
                    :model/Card             {owned-c :id}   {:collection_id collection-id :sandbox_id sandbox-c}]
@@ -55,6 +59,7 @@
                          :sandbox-ids-of-databases           #(set (sandbox.db/sandbox-ids-of-databases
                                                                     [(mt/id) Integer/MAX_VALUE (dec Integer/MAX_VALUE)]))
                          :default-worktree-card-database-ids #(sandbox.db/default-worktree-card-database-ids card-ids)
+                         :card-origins                       #(sandbox.db/card-origins card-ids)
                          :lock-unowned-card-ids              #(t2/with-transaction [_conn]
                                                                 (set (sandbox.db/lock-unowned-card-ids card-ids)))}]
         (doseq [[read-name read-fn] reads]
