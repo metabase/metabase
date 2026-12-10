@@ -13,6 +13,7 @@
    [clojure.tools.cli :as tools.cli]
    [mage.color :as c]
    [mage.dev-instance.backend :as backend]
+   [mage.dev-instance.containers :as containers]
    [mage.dev-instance.edition :as edition]
    [mage.dev-instance.mise :as mise]
    [mage.dev-instance.ports :as ports]
@@ -23,9 +24,20 @@
 
 (set! *warn-on-reflection* true)
 
+(defn components
+  "The components every instance can use. The backend comes after the app
+  database, so it starts once a database in a container accepts connections. `container-opts` is passed to
+  `mage.dev-instance.containers`; tests use it."
+  ([] (components nil))
+  ([container-opts]
+   (vec (concat [(containers/app-db container-opts)
+                 (assoc (backend/component) :after ["app-db"])
+                 mise/component]
+                (containers/services container-opts)))))
+
 (def built-in-components
-  "The components every instance can use."
-  [(backend/component) mise/component])
+  "What [[components]] returns for a real instance."
+  (components))
 
 (defn- fail
   "Stops the command with `message`, which the user reads."
@@ -70,7 +82,8 @@
    [nil "--timeout SECONDS" "Longest wait for one component to become ready. Default: 300"
     :parse-fn parse-double
     :validate [some? "must be a number"]]
-   [nil "--with NAME" "up: also run a component that is off by default. Repeatable. Saved"
+   [nil "--with NAME[:VERSION]" (str "up: also run a component that is off by default, at VERSION if the component"
+                                     " has versions. Repeatable. Saved. --with none drops the saved ones")
     :multi true
     :update-fn (fnil conj [])]
    [nil "--without NAME" "up: skip a component for this run. Repeatable. Not saved"
@@ -150,12 +163,20 @@
           (fail (str "Dependency cycle: each of these components comes after another of them: "
                      (str/join ", " (map :name remaining)) ".")))))))
 
+(defn- with-names
+  "The component names in the values of `--with`, each of which is NAME or NAME:VERSION."
+  [options]
+  (map #(first (str/split % #":" 2)) (:with options)))
+
 (defn- selected?
   "Whether `component` runs under `options`: on unless `:default?` is false or `--without` names it; `--with`
-  turns on a component that is off by default."
+  turns on a component that is off by default. A component with `:on?` is on when that says so, unless
+  `--without` names it."
   [options component]
-  (and (or (:default? component true)
-           (some #{(:name component)} (:with options)))
+  (and (if-let [on? (:on? component)]
+         (on? options)
+         (or (:default? component true)
+             (some #{(:name component)} (with-names options))))
        (not (some #{(:name component)} (:without options)))))
 
 (defn- context [component settings state]
@@ -279,7 +300,9 @@
 
 (defn- up!
   [{:keys [dir components] :as env} {:keys [given defaults]}]
-  (let [saved        (or (read-edn (options-file dir)) {})
+  (let [given        (cond-> given
+                       (some #{"none"} (:with given)) (update :with #(vec (remove #{"none"} %))))
+        saved        (or (read-edn (options-file dir)) {})
         to-save      (merge saved (apply dissoc given one-run-options))
         options      (merge defaults to-save)
         from-saved   (apply dissoc saved (keys given))
@@ -328,6 +351,14 @@
             (wait-until-ready! env component (context component settings state) timeout))
           (println "Every component is ready."))))))
 
+(defn- off-message
+  "The error for a restart of `component`, which is off."
+  [{:keys [on? off-message] component-name :name}]
+  (cond
+    off-message off-message
+    on?         (str component-name " is off under the instance's saved options, so it cannot be restarted.")
+    :else       (str component-name " is off. Turn it on with up --with " component-name ".")))
+
 (defn- restart!
   [{:keys [dir components] :as env} {:keys [given defaults arguments]}]
   (when-not (= 1 (count arguments))
@@ -338,8 +369,9 @@
                " with up.")))
   (let [options   (merge defaults (read-edn (options-file dir)))
         selected  (filter (partial selected? options) components)
-        component (or (first (filter #(= (first arguments) (:name %)) selected))
-                      (fail (str (first arguments) " is off. Turn it on with up --with " (first arguments) ".")))
+        wanted?   #(= (first arguments) (:name %))
+        component (or (first (filter wanted? selected))
+                      (fail (off-message (first (filter wanted? components)))))
         timeout   (:timeout given default-timeout-seconds)
         old-ctx   (context component (stored-settings env) (read-edn (state-file dir)))
         settings  (configure env selected options)]
@@ -432,16 +464,21 @@
     (fail (str "logs takes one component name: logs <component>. The components are: "
                (str/join ", " (sort (map :name components))) ".")))
   (check-names! components "logs" arguments)
-  (try
-    (process/print-log! (stored-settings env) (first arguments) {:line-count (:tail given default-log-lines)
-                                                                 :follow?    (:follow given)})
-    (catch clojure.lang.ExceptionInfo e
-      (fail (ex-message e)))))
+  (let [component (first (filter #(= (first arguments) (:name %)) components))
+        settings  (stored-settings env)
+        opts      {:line-count (:tail given default-log-lines)
+                   :follow?    (:follow given)}]
+    (try
+      (if-let [print-logs! (:logs component)]
+        (print-logs! (context component settings (read-edn (state-file (:dir env)))) opts)
+        (process/print-log! settings (:name component) opts))
+      (catch clojure.lang.ExceptionInfo e
+        (fail (ex-message e))))))
 
 (def ^:private subcommands
   "  up                   Start the instance in the background. A rerun restarts only what changed
   stop                 Stop the instance. Keeps its data and the saved options
-  down                 Stop the instance and remove local/dev-instance/
+  down                 Stop the instance, and remove its containers and local/dev-instance/
   status               Show each component and its state, and the processes of the instance
   logs <component>     Print the end of one component's log
   restart <component>  Restart one component from the saved options")
@@ -488,8 +525,13 @@
     :name        String, unique. Required.
     :after       Names of the components this one comes after. Each must be the name of a component; a name
                  whose component is off for the run is ignored.
-    :default?    False for a component that is off unless `--with NAME` is given. Default true.
-                 `--without NAME` turns a component off for one run.
+    :default?    False for a component that is off unless `--with NAME` or `--with NAME:VERSION` is given; the
+                 component reads its version from the `:with` option. Default true. `--without NAME` turns a
+                 component off for one run. `--with none` drops the saved `--with` values.
+    :on?         (fn [options] boolean). Optional. Decides from the options whether the component is on, in
+                 place of `:default?` and `--with`. `--without NAME` still turns it off.
+    :off-message String. Optional. The error that `restart NAME` gives when `:on?` has turned the component
+                 off. It names the option that turns the component on.
     :options     `clojure.tools.cli` option specs added to the command line. A `:default` here applies when the
                  option is neither given nor saved.
     :configure   (fn [settings] settings). Optional. Returns the settings with this component's keys added.
@@ -498,6 +540,8 @@
     :status      (fn [ctx] {:state :running|:stopped, ...}). Required. Other keys are shown by `status`.
     :ready?      (fn [ctx] boolean). Optional. Without it a component is ready as soon as it is started.
     :restart-on  (fn [settings] value). Optional. Default: the whole settings map.
+    :logs        (fn [ctx {:keys [line-count follow?]}]). Optional. Prints the end of the component's log, for
+                 `logs <component>`. Without it, `logs` prints `<dir>/<component>.log`.
 
   `settings` is one EDN map shared by all components. The engine supplies `:root` (the worktree), `:dir`
   (`<root>/local/dev-instance`, for the component's files), `:identity` (the directory name of the worktree plus
@@ -531,7 +575,7 @@
                   limit applies without it.
 
   Every process of the instance starts in the containment keyed by `:identity`, in the group named after its
-  component. `status` lists all of them. `logs <component>` prints `<dir>/<component>.log`.
+  component. `status` lists all of them.
 
   `up` and `restart` apply the memory limit, and `up` removes a limit that is no longer set. On Linux with a
   systemd user session the limit covers all processes of the instance together, and the kernel kills one that
@@ -567,7 +611,7 @@
       (do
         (doseq [component components]
           (check-names! components (str "the :after of " (:name component)) (:after component)))
-        (check-names! components "--with" (:with (:given parsed)))
+        (check-names! components "--with" (remove #{"none"} (with-names (:given parsed))))
         (check-names! components "--without" (:without (:given parsed)))
         (let [configured (atom nil)]
           (try

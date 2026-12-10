@@ -16,6 +16,7 @@
    [mage.bot.prompt-test]
    [mage.bot.repl-eval-test]
    [mage.dev-instance.backend-test]
+   [mage.dev-instance.containers-test]
    [mage.dev-instance.containment-test]
    [mage.dev-instance.core-test]
    [mage.dev-instance.edition-test]
@@ -38,6 +39,7 @@
    [mage.project-tests-test]
    [mage.quick-test-runner-test]
    [mage.shell-test]
+   [mage.start-db-test]
    [mage.token-scan-test]
    [mage.util :as u]
    [mage.util-test]))

@@ -175,11 +175,12 @@
               ["./bin/mage dev-instance up --edition ee --token none --config-file local/config.yml" "Run the enterprise edition without a licence, and preseed it from a Metabase config file"]
               ["./bin/mage dev-instance up --memory-limit 8G" "Let the instance use 8 GB at most. Without a systemd user session the limit is only the backend's JVM heap"]
               ["./bin/mage dev-instance up --with mise" "Also write the instance's environment to mise.local.toml, until stop or down"]
+              ["./bin/mage dev-instance up --app-db postgres:17 --with mysql:oldest" "Use a Postgres 17 container as the app database, and also run the oldest supported MySQL"]
               ["./bin/mage dev-instance status --json" "Print each component with its state and ports, and the processes of the instance, as JSON"]
               ["./bin/mage dev-instance logs backend -f" "Print the end of the backend's log, and go on printing what is added"]
               ["./bin/mage dev-instance restart backend" "Restart one component from the saved options"]
               ["./bin/mage dev-instance stop" "Stop the instance and keep its data and saved options"]
-              ["./bin/mage dev-instance down" "Stop the instance and remove local/dev-instance/"]
+              ["./bin/mage dev-instance down" "Stop the instance, and remove its containers and local/dev-instance/"]
               ["./bin/mage dev-instance --root /path/to/worktree status" "Act on the instance of another worktree, whose branch need not have this task"]]
    :requires [[mage.dev-instance.core :as dev-instance]]
    ;; Components add options of their own, so this task parses its command line itself.
@@ -210,19 +211,10 @@
                 [:enum :postgres :mysql :mariadb :mongo :clickhouse :sqlserver :oracle :starburst]
                 [:enum :oldest :latest]]
    :options [["-p" "--port PORT" "Override the default host port for the container" :parse-fn Integer/parseInt]]
-   :db-info      {:postgres   {:ports {:oldest 5432  :latest 5433}  :eol-url "https://endoflife.date/api/postgres.json"}
-                  :mysql      {:ports {:oldest 3308  :latest 3309}  :eol-url "https://endoflife.date/api/mysql.json"}
-                  :mariadb    {:ports {:oldest 3306  :latest 3307}  :eol-url "https://endoflife.date/api/mariadb.json"}
-                  :mongo      {:ports {:oldest 27017 :latest 27018} :eol-url "https://endoflife.date/api/mongodb.json"}
-                  :sqlserver  {:ports {:oldest 1433 :latest 1434}   :eol-url "https://endoflife.date/api/mssqlserver.json"}
-                  :oracle     {:ports {:oldest 1521 :latest 1522}   :eol-url "https://endoflife.date/api/oracle-database.json"}
-                  ;; some databases aren't on endoflife.date
-                  :starburst  {:ports {:oldest 8084 :latest 8085}   :eol-url nil}
-                  :clickhouse {:ports {:oldest 8124 :latest 8123}   :eol-url nil}}
    :usage-fn start-db/usage
    :task (task!
           (let [[db version] (:arguments parsed)]
-            (start-db/start-db (-> (current-task) :db-info db) db version (:options parsed))))}
+            (start-db/start-db (start-db/db-info db) db version (:options parsed))))}
 
   nrepl
   {:group "Mage"

@@ -17,7 +17,29 @@
 
 (defn- ->deps-edn-alias [db version] (c/green ":db/" (name db) "-" (name version)))
 
+(def db-info
+  "The databases that `start-db` can start. `:ports` holds the host port of the oldest and of the latest
+  version, and `:eol-url` the endoflife.date address that lists the database's versions, or nil when the site
+  does not list it."
+  {:postgres   {:ports {:oldest 5432  :latest 5433}  :eol-url "https://endoflife.date/api/postgres.json"}
+   :mysql      {:ports {:oldest 3308  :latest 3309}  :eol-url "https://endoflife.date/api/mysql.json"}
+   :mariadb    {:ports {:oldest 3306  :latest 3307}  :eol-url "https://endoflife.date/api/mariadb.json"}
+   :mongo      {:ports {:oldest 27017 :latest 27018} :eol-url "https://endoflife.date/api/mongodb.json"}
+   :sqlserver  {:ports {:oldest 1433 :latest 1434}   :eol-url "https://endoflife.date/api/mssqlserver.json"}
+   :oracle     {:ports {:oldest 1521 :latest 1522}   :eol-url "https://endoflife.date/api/oracle-database.json"}
+   ;; some databases aren't on endoflife.date
+   :starburst  {:ports {:oldest 8084 :latest 8085}   :eol-url nil}
+   :clickhouse {:ports {:oldest 8124 :latest 8123}   :eol-url nil}})
+
 (defn all-versions [db-info] (-> db-info :eol-url http/get :body (json/parse-string true)))
+
+(defn- supported?
+  "Whether the version `entry` of endoflife.date is still supported. Its `:eol` is the date its support ends, or
+  false when no end is announced, or true when support has ended."
+  [{:keys [eol]}]
+  (if (string? eol)
+    (.isAfter (java.time.LocalDate/parse eol) (java.time.LocalDate/now))
+    (false? eol)))
 
 (defmulti ^:private fetch-oldest-supported-version
   {:arglists '([database db-info])}
@@ -25,8 +47,7 @@
 
 (defn- fetch-oldest-supported-version* [db-info filter-fn sort-fn version-key]
   (->> (all-versions db-info)
-       (map (fn [version] (update version :eol #(java.time.LocalDate/parse %))))
-       (filter (fn [{:keys [^java.time.LocalDate eol]}] (.isAfter eol (java.time.LocalDate/now))))
+       (filter supported?)
        (filter filter-fn)
        (sort-by sort-fn)
        first
@@ -77,6 +98,22 @@
   (if (= version :oldest)
     (fetch-oldest-supported-version database db-info)
     (fetch-latest-supported-version database db-info)))
+
+(defn supported-version
+  "The version of `database`, a key of [[db-info]], that `version` stands for: `:oldest` is the oldest supported
+  version, and `:latest` the newest supported one. Returns it as a tag of the database's Docker image. Asks
+  endoflife.date, except for a database that the site does not list: for that one `:latest` is the tag
+  \"latest\"."
+  [database version]
+  (let [info (or (get db-info database)
+                 (throw (ex-info (str "No versions are known for " (name database) ".") {:database database})))]
+    (if (and (= version :latest) (:eol-url info))
+      (->> (all-versions info)
+           (filter supported?)
+           (sort-by (fn [{:keys [releaseDate]}] (java.time.LocalDate/parse releaseDate)))
+           last
+           :cycle)
+      (resolve-version info database version))))
 
 ;; Docker stuff:
 
@@ -215,7 +252,7 @@
       (println client-command))))
 
 (defn- usage
-  [{:keys [db-info]}]
+  [_task]
   (let [tbl (for [[db info] db-info
                   [stamp port] (:ports info)]
               {:start-db-cmd (str "./bin/mage start-db " (name db) " " (name stamp))

@@ -16,7 +16,19 @@
   least 100 apart, or instances in different slots can share a port."
   {:jetty        3000
    :frontend-dev 8080
-   :nrepl        50605})
+   :nrepl        50605
+   ;; Containers. The app database has a kind of its own, so that an instance can also run the same engine as
+   ;; a warehouse.
+   :app-db            15432
+   :postgres          25432
+   :mysql             13306
+   :mariadb           14306
+   :mongo             37017
+   :clickhouse-http   18123
+   :clickhouse-native 19000
+   :ldap              11389
+   :maildev-smtp      11025
+   :maildev-ui        11180})
 
 (def slot-count
   "The number of slots. A slot is an integer from 0 up to, and not including, this number."

@@ -328,6 +328,36 @@
         (is (= ["running" "running" "stopped"]
                (map :state (:components (json/parse-string (mage! root components "status" "--json") true)))))))))
 
+(deftest restart-advice-for-a-component-that-is-off-turns-it-on-test
+  (fs/with-temp-dir [root {}]
+    (let [world      (new-world)
+          components [(component world "app-db"
+                                 :configure nil
+                                 :options [[nil "--app-db ENGINE" "h2 or postgres"]]
+                                 :on? (fn [options] (not (contains? #{nil "h2"} (:app-db options))))
+                                 :off-message "The instance uses H2. Run up --app-db postgres.")
+                      (component world "cache"
+                                 :configure nil
+                                 :options [[nil "--cache KIND" "none or redis"]]
+                                 :on? (fn [options] (= "redis" (:cache options))))
+                      (component world "mise" :configure nil :default? false)]
+          follow!    (fn [advice]
+                       (let [pairs (re-seq #"(--[\w-]+) ([\w:-]+)" advice)]
+                         (apply mage! root components "up" (mapcat rest pairs))))]
+      (mage! root components "up")
+      (is (= #{} (:running @world)))
+      (testing "the advice for a component off by default turns it on"
+        (follow! (error-message! root components "restart" "mise"))
+        (is (contains? (:running @world) "mise")))
+      (testing "the advice for a component that its options turn on is the component's own, and turns it on"
+        (let [advice (error-message! root components "restart" "app-db")]
+          (is (= "The instance uses H2. Run up --app-db postgres." advice))
+          (follow! advice)
+          (is (contains? (:running @world) "app-db"))))
+      (testing "without advice of its own, such a component is not said to need --with"
+        (is (= "cache is off under the instance's saved options, so it cannot be restarted."
+               (error-message! root components "restart" "cache")))))))
+
 (deftest restart-test
   (fs/with-temp-dir [root {}]
     (let [world      (new-world)
