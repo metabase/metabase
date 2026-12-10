@@ -562,6 +562,19 @@
               (share! "@bob")
               (is (= 1 (count (params-of calls "users.list"))))
               (is (=? {"#bob" {:id "C0BOB1234"}, "@bob" {:id "U0BOB1234"}} @(lookups-handle))))))))
+    (testing "a result is not remembered when the token changes during the lookup"
+      (with-fresh-lookups
+        (fn []
+          (let [calls      (atom [])
+                routes     (recipient-routes calls :channel-pages [[{:id "C0EUROPE", :name "europe"}]])
+                list-route (get routes conversations-endpoint)]
+            (http-fake/with-fake-routes-in-isolation
+              (assoc routes conversations-endpoint (fn [req]
+                                                     (channel.settings/slack-app-token! "new-token")
+                                                     (list-route req)))
+              (share! "#europe")
+              (is (= 1 (count (params-of calls "conversations.list"))))
+              (is (= {} @(lookups-handle))))))))
     (testing "an entry older than 10 minutes is not used, and is dropped on the next write"
       (let [stale (t/minus (t/instant) (t/minutes 11))]
         (mc/with-bindings {(lookups-handle) {"#europe" {:id "C0STALE", :at stale}

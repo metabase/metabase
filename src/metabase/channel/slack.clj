@@ -423,17 +423,20 @@
 
 (defn- remembered-find-id
   "[[find-id]], remembering each result, found or not, for [[lookup-ttl]] under `key`. A lookup that throws is not
-  remembered. Throws `:slack/channel-not-found` when there is no match."
+  remembered, nor is one made while the Slack token changed, since it may belong to the old workspace. Throws
+  `:slack/channel-not-found` when there is no match."
   [{:keys [type name key]}]
   (let [now      (t/instant)
+        token    (channel.settings/unobfuscated-slack-app-token)
         expired? (fn [{:keys [at]}] (t/before? at (t/minus now lookup-ttl)))
         entry    (get @lookups key)
         id       (if (and entry (not (expired? entry)))
                    (:id entry)
                    (let [id (find-id type name)]
-                     ;; not atomic with the lookup: a `clear-channel-cache!` that runs while `find-id` is reading
-                     ;; Slack is followed by this write, so the result can outlive the clear by up to `lookup-ttl`
-                     (mc/swap! lookups #(assoc (m/remove-vals expired? %) key {:id id, :at now}))
+                     ;; saving a new token clears the memory; a lookup that was reading Slack meanwhile must not
+                     ;; write its result back after that clear
+                     (when (= token (channel.settings/unobfuscated-slack-app-token))
+                       (mc/swap! lookups #(assoc (m/remove-vals expired? %) key {:id id, :at now})))
                      id))]
     (or id
         (throw (ex-info (format "Slack %s not found: %s" type key)
