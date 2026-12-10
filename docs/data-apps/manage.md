@@ -16,6 +16,8 @@ Only admins can manage data apps.
 1. Click the **grid** icon in the upper right and select **Data studio**.
 2. In the left sidebar, under **Library**, click **Data apps**.
 
+If your Metabase has no data apps yet, the page shows a short guide to building one, **How to build a data app**.
+
 The list shows each app's **Name**, **Address**, **Status**, and **Last synced** time. The address, `/apps/<slug>`, is where people open the app. The slug is the app's short name. **Last synced** is the last time the app itself changed, like a new bundle or a status change. Edits to the app's questions and actions don't update it.
 
 ![Data apps list](https://cdn.metabase.com/docs/92d25927aeb2896781102a9466e89ca61d55d042c4c140daea8bb9c4ac83a881/data-apps-list.png)
@@ -57,6 +59,8 @@ On the app's **Permissions** tab:
 3. Click **Add**.
 
 Admins can always open live apps, so you can't add the **Administrators** group. If an app has no groups, only admins can open it.
+
+People see the live apps that they can open in the left sidebar, under **Data apps**. Draft and [outdated](./build.md#fix-an-app-after-a-metabase-upgrade) apps don't show up there.
 
 If you've [enabled tenants](../embedding/tenants.md#enable-multi-tenant-strategy), you can also add [tenant groups](../embedding/tenants.md#create-tenant-groups), including **All tenant users**. [Tenant users](../embedding/tenants.md#user-types) can open an app only if you add one of their tenant groups to it. Adding an [internal group](../embedding/tenants.md#group-types), like **All internal users**, doesn't give tenant users access.
 
