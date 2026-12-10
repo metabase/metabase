@@ -3,7 +3,8 @@
 
   Two transformations, applied only when the last stage carries a `:pivot` clause:
 
-  1. Strip non-aggregation `:order-by` clauses (they'd reference columns that aren't in the GROUP BY).
+  1. Strip `:order-by` clauses on anything but an aggregation or a breakout with its own bucketing (they'd
+     reference columns that aren't in the GROUP BY).
 
   2. If any breakout is a nested-field column (e.g. JSON-unfolded), split the stage into two: an inner
      projection that materializes each nested-field breakout as a named `:expressions` entry, and an outer
@@ -18,6 +19,7 @@
   (:refer-clojure :exclude [empty? mapv select-keys some])
   (:require
    [medley.core :as m]
+   [metabase.lib.breakout :as lib.breakout]
    [metabase.lib.core :as lib]
    [metabase.lib.options :as lib.options]
    [metabase.lib.order-by :as lib.order-by]
@@ -27,24 +29,34 @@
    [metabase.lib.util :as lib.util]
    [metabase.lib.util.unique-name-generator :as lib.util.unique-name-generator]
    [metabase.query-processor.middleware.add-remaps :as-alias add-remaps]
+   [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.match :as match]
    [metabase.util.performance :refer [empty? mapv select-keys some]]))
 
 (set! *warn-on-reflection* true)
 
-(mu/defn remove-non-aggregation-order-bys :- ::lib.schema/query
-  "Keep only `:aggregation`-based `:order-by` clauses on `query`. Used by the pivot path because pivot
-  introduces its own `GROUP BY` shape; any user order-by that references a column not in the GROUP BY would
-  be invalid SQL.
+(mu/defn- breakout-position :- [:maybe :int]
+  "Index among the last-stage breakouts of `query` of the breakout that `expr` refers to with the breakout's temporal
+  unit and binning, or nil."
+  [query :- ::lib.schema/query
+   expr  :- :metabase.lib.schema.expression/orderable]
+  (when (lib.util/clause-of-type? expr #{:field :expression})
+    (when-let [[a-breakout] (lib.breakout/existing-breakouts query -1 (lib/metadata query -1 expr)
+                                                             {:same-temporal-bucket?  true
+                                                              :same-binning-strategy? true})]
+      (u/index-of #(= a-breakout %) (lib/breakouts query)))))
 
-  Exposed (rather than private) so unit tests can target it directly; the production entry point is
-  [[nest-for-pivot]]."
+(mu/defn remove-order-bys-outside-group-by :- ::lib.schema/query
+  "Keep only the `:order-by` clauses on `query`'s last stage that sort on an aggregation, or on a breakout with the
+  breakout's temporal unit and binning."
   [query :- ::lib.schema/query]
+  ;; Pivot adds its own `GROUP BY` shape; an order-by on any other column would be invalid SQL.
   (reduce
    (fn [query [_tag _opts expr :as order-by]]
      (cond-> query
-       (not (lib.util/clause-of-type? expr :aggregation))
+       (not (or (lib.util/clause-of-type? expr :aggregation)
+                (breakout-position query expr)))
        (lib/remove-clause order-by)))
    query
    (lib.order-by/order-bys query)))
@@ -126,13 +138,16 @@
                 [:expression {:lib/uuid _} ref]              (outer-ref (alias->col ref) &match [])))
             ;; Nested-field breakouts need explicit handling: the inner stage's original column (still
             ;; `:nfc-path`-tagged, propagated through the previous stage) and the synthetic expression both
-            ;; appear in `outer-cols` and share the same source-table id. We point the outer breakout at
-            ;; the synthetic expression by its name, not at the original column.
+            ;; appear in `outer-cols` and share the same source-table id. We point the outer breakout, and any
+            ;; order-by on it, at the synthetic expression by its name, not at the original column.
+            rewrite-at-breakout
+            (fn [i clause]
+              (if (nfc-set i)
+                (outer-ref (alias->col (expr-name-by-pos i)) clause field-keep-opts)
+                (rewrite-refs clause)))
             with-breakouts
             (reduce (fn [q [i bo]]
-                      (lib/breakout q (if (nfc-set i)
-                                        (outer-ref (alias->col (expr-name-by-pos i)) bo field-keep-opts)
-                                        (rewrite-refs bo))))
+                      (lib/breakout q (rewrite-at-breakout i bo)))
                     outer-base
                     (map-indexed vector og-breakouts))
             with-aggs
@@ -141,17 +156,17 @@
                     og-aggs)
             with-order-bys
             (reduce (fn [q [direction _opts expr]]
-                      (lib.order-by/order-by q (rewrite-refs expr) direction))
+                      (lib.order-by/order-by q (rewrite-at-breakout (breakout-position query expr) expr) direction))
                     with-aggs
                     og-order-bys)]
         (cond-> with-order-bys
           og-pivot (lib.pivot/with-pivot og-pivot))))))
 
 (mu/defn nest-for-pivot :- ::lib.schema/query
-  "Preprocessing entry point: applies [[remove-non-aggregation-order-bys]] and (when there are nested-field
+  "Preprocessing entry point: applies [[remove-order-bys-outside-group-by]] and (when there are nested-field
   breakouts) [[wrap-nested-field-breakouts]]. No-op when `query`'s last stage has no `:pivot` clause."
   [query :- ::lib.schema/query]
   (cond-> query
     (lib.pivot/has-pivot? query)
-    (-> remove-non-aggregation-order-bys
+    (-> remove-order-bys-outside-group-by
         (cond-> (has-nested-field-breakout? query) wrap-nested-field-breakouts))))
