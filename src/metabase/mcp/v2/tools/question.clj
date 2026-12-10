@@ -708,11 +708,12 @@
              [:template_tags {:optional true}
               [:maybe [:map-of
                        {:description (str "One entry per {{tag}} in the SQL, keyed by tag name; a name "
-                                          "absent from the SQL is an error. When an update keeps the card's "
-                                          "database, a tag left out keeps its stored settings if the card "
-                                          "already has a tag of that name. An entry replaces all of its tag's "
-                                          "settings: a resubmitted field filter loses its stored alias and "
-                                          "options. The shape get_content returns is accepted back.")}
+                                          "absent from the SQL is an error. When an update of a single-stage "
+                                          "native card keeps its database, a tag left out keeps its stored "
+                                          "settings if the card already has a tag of that name. An entry "
+                                          "replaces all of its tag's settings: a resubmitted field filter "
+                                          "loses its stored alias and options. The shape get_content returns "
+                                          "is accepted back.")}
                        :keyword
                        [:map
                         [:type [:enum {:description (str "\"dimension\" = field filter, a widget bound to a column — "
