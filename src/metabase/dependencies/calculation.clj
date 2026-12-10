@@ -17,7 +17,7 @@
 
 (mu/defn with-row-values :- [:sequential :map]
   "`rows`, each with `(f row)` under `k` in its metadata, where no closed schema of a row sees it. A row for which `f`
-  throws gets the exception instead, and a row for which `f` returns nil gets nothing. [[row-value]] reads it back."
+  throws gets the exception instead. [[row-value]] reads it back."
   [rows :- [:sequential :map]
    k    :- :keyword
    f    :- ifn?]
@@ -26,8 +26,7 @@
                         (f row)
                         (catch Exception e
                           e))]
-            (cond-> row
-              (some? value) (vary-meta assoc k value))))
+            (vary-meta row assoc k value)))
         rows))
 
 (mu/defn row-value :- :any
