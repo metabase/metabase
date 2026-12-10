@@ -2985,7 +2985,7 @@
             (doseq [features [#{} #{:official-collections}]]
               (mt/with-premium-features features
                 (mt/assert-has-premium-feature-error
-                 "Content Management"
+                 "Content verification"
                  (mt/user-http-request :crowberto :get 402 "search" :q search-term
                                        :search_engine (name engine) :verified true))))))))))
 
