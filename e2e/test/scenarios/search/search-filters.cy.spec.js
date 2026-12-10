@@ -222,12 +222,19 @@ describe("scenarios > search", () => {
 
         H.commandPaletteSearch("reviews");
         cy.wait("@search");
+        // The wait above can match the command palette's search. Results that render after the scroll below
+        // move the button off center.
+        cy.findAllByTestId("search-result-item").should("not.be.empty");
 
         // Centered (22px is half its height), the button leaves less than 50vh on either side, so the popover
         // caps the dropdown below 50vh
         cy.findByTestId("created_by-search-filter")
           .scrollIntoView({
             offset: { top: -(SHORT_WINDOW_HEIGHT / 2 - 22), left: 0 },
+          })
+          .should(($button) => {
+            const { top, height } = $button[0].getBoundingClientRect();
+            expect(top + height / 2).to.be.closeTo(SHORT_WINDOW_HEIGHT / 2, 5);
           })
           // The default click scrolls the button to the top of the window
           .click({ scrollBehavior: false });
