@@ -22,6 +22,15 @@ export function hovercard() {
   return cy.get(HOVERCARD_ELEMENT);
 }
 
+// Mantine 8 HoverCards react to mouseover/mouseout, Mantine 9 ones to mouseenter/mouseleave.
+export function hoverHovercardTarget(target) {
+  return target.trigger("mouseenter").trigger("mouseover");
+}
+
+export function unhoverHovercardTarget(target) {
+  return target.trigger("mouseleave").trigger("mouseout");
+}
+
 export function main() {
   return cy.get("main");
 }
