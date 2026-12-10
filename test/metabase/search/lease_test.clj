@@ -812,7 +812,7 @@
 (deftest postgres-lock-limit-ends-with-its-transaction-test
   ;; A transaction-pooling proxy such as PgBouncer can run each autocommit statement on a different server connection.
   (when (= :postgres (mdb/db-type))
-    (t2/with-connection [^java.sql.Connection conn (mdb/app-db)]
+    (t2/with-connection [^Connection conn (mdb/app-db)]
       (let [lock-ms  #(:lock-ms (search.db/postgres-fence-timeouts-ms conn))
             original (lock-ms)
             state    #(hash-map :autocommit? (.getAutoCommit conn), :lock-ms (lock-ms))]
@@ -828,6 +828,18 @@
               (is (thrown? clojure.lang.ExceptionInfo
                            (mdb/do-with-lock-timeout conn 1234 #(throw (ex-info "thunk failed" {})))))
               (is (= 5000 (lock-ms)))))
+          (testing "a database error in an open transaction reaches the caller, with the failed restore attached"
+            (let [error (try
+                          (t2/with-transaction [_ conn]
+                            (mdb/do-with-lock-timeout
+                             conn 1234
+                             #(with-open [statement (.createStatement conn)]
+                                (.execute statement "SELECT missing_lock_limit_column"))))
+                          (catch Exception e
+                            (some #(when (instance? SQLException %) %) (u/full-exception-chain e))))]
+              (is (= {:sql-state "42703", :suppressed? true}
+                     {:sql-state   (.getSQLState ^SQLException error)
+                      :suppressed? (boolean (seq (.getSuppressed ^SQLException error)))}))))
           (testing "a shorter session limit is kept"
             (set-postgres-session-timeouts! conn {:lock-ms 500})
             (is (= 500 (mdb/do-with-lock-timeout conn 1234 lock-ms))))
