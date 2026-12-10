@@ -16,13 +16,13 @@ export type HoveredFunction = {
   to: number;
 };
 
-/** Only a name written as a call, like `lower(`, counts. */
 export function getFunctionAtPos(
   source: string,
   pos: number,
 ): HoveredFunction | null {
   const token = tokenAtPos(source, pos);
   if (token?.type !== CALL) {
+    // Only a name written as a call, like `lower(`, counts.
     return null;
   }
   const name = getMBQLName(token.text);

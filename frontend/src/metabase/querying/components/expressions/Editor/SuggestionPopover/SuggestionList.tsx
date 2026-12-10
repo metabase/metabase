@@ -10,7 +10,7 @@ import {
   type FunctionSummaryOptions,
   getSectionName,
 } from "metabase/querying/expressions";
-import { DelayGroup, ScrollArea } from "metabase/ui";
+import { Box, DelayGroup, Flex, ScrollArea } from "metabase/ui";
 import { isEmpty } from "metabase/utils/validate";
 import type * as Lib from "metabase-lib";
 
@@ -46,14 +46,26 @@ export function SuggestionList({
 
   return (
     <>
-      {!isEmpty(heading) && <div className={S.heading}>{heading}</div>}
+      {!isEmpty(heading) && (
+        <Box
+          className={S.heading}
+          flex="none"
+          px="xl"
+          py="sm"
+          c="text-secondary"
+          fz="sm"
+          lh="sm"
+        >
+          {heading}
+        </Box>
+      )}
       <ScrollArea
         className={S.scrollArea}
         classNames={{ viewport: S.viewport }}
         type="auto"
         scrollbars="y"
       >
-        <ul role="listbox" className={S.listbox}>
+        <Flex component="ul" role="listbox" direction="column" gap={1} p="sm">
           <DelayGroup>
             {options.map((option, index) => {
               const previous = options[index - 1];
@@ -63,12 +75,29 @@ export function SuggestionList({
               return (
                 <Fragment key={option.displayLabel ?? option.label}>
                   {isNewSection && (
-                    <li role="presentation" className={S.divider} />
+                    <Box
+                      component="li"
+                      role="presentation"
+                      className={S.divider}
+                      flex="none"
+                      my="sm"
+                      mx="-sm"
+                    />
                   )}
                   {!isEmpty(option.heading) && (
-                    <li role="presentation" className={S.section}>
+                    <Flex
+                      component="li"
+                      role="presentation"
+                      flex="none"
+                      align="center"
+                      h="2rem"
+                      px="sm"
+                      c="text-secondary"
+                      fz="sm"
+                      lh="1rem"
+                    >
                       {option.heading}
-                    </li>
+                    </Flex>
                   )}
                   <SuggestionItem
                     option={option}
@@ -84,7 +113,7 @@ export function SuggestionList({
               );
             })}
           </DelayGroup>
-        </ul>
+        </Flex>
       </ScrollArea>
     </>
   );

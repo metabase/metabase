@@ -11,11 +11,6 @@
   }
 }
 
-.target {
-  width: 2px;
-  height: 2px;
-}
-
 .tooltip {
   display: flex;
   flex-grow: 1;

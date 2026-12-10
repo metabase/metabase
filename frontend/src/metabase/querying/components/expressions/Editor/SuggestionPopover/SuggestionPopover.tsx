@@ -7,7 +7,7 @@ import {
   type FunctionSummaryOptions,
   enclosingFunction,
 } from "metabase/querying/expressions";
-import { Popover } from "metabase/ui";
+import { Box, Popover } from "metabase/ui";
 import { isEmpty } from "metabase/utils/validate";
 import type * as Lib from "metabase-lib";
 
@@ -51,14 +51,14 @@ export function SuggestionPopover({
       positionDependencies={[doc, enclosingFn, head]}
     >
       <Popover.Target>
-        <div className={S.target} />
+        <Box w={2} h={2} />
       </Popover.Target>
       <Popover.Dropdown
         data-testid="custom-expression-editor-suggestions"
         className={cx(S.dropdown, { [S.narrow]: !hasFunctions })}
         data-ignore-editor-clicks="true"
       >
-        <div className={S.tooltip} ref={tooltipRef}>
+        <Box className={S.tooltip} ref={tooltipRef}>
           {hasOptions && (
             <SuggestionList
               state={state}
@@ -70,7 +70,7 @@ export function SuggestionPopover({
               heading={getArgumentDescription(enclosingFn)}
             />
           )}
-        </div>
+        </Box>
       </Popover.Dropdown>
     </Popover>
   );

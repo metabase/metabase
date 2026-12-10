@@ -5,6 +5,7 @@ import { type ReactNode, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 
 import type { FunctionSummaryOptions } from "metabase/querying/expressions";
+import { Box } from "metabase/ui";
 import { isEmpty } from "metabase/utils/validate";
 import type * as Lib from "metabase-lib";
 
@@ -69,14 +70,20 @@ export function useFunctionHover({
 
   const portal = !isEmpty(card)
     ? createPortal(
-        <div className={S.card} data-testid="expression-function-reference">
+        <Box
+          className={S.card}
+          w="25rem"
+          mah="31.25rem"
+          fz="md"
+          data-testid="expression-function-reference"
+        >
           <HelpText
             enclosingFunction={{ name: card.name, arg: null }}
             database={database}
             reportTimezone={reportTimezone}
             expressionMode={expressionMode}
           />
-        </div>,
+        </Box>,
         card.container,
       )
     : null;

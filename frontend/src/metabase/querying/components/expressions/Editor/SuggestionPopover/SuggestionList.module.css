@@ -1,10 +1,5 @@
 .heading {
-  flex-shrink: 0;
-  padding: var(--mantine-spacing-sm) var(--mantine-spacing-xl);
   box-shadow: inset 0 -0.5px 0 0 var(--mb-color-border-neutral-strong);
-  color: var(--mb-color-text-secondary);
-  font-size: 0.75rem;
-  line-height: 1.15;
 }
 
 .scrollArea {
@@ -20,37 +15,11 @@
   }
 }
 
-.listbox {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  padding: var(--mantine-spacing-sm);
-}
-
-.section {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  height: 2rem;
-  padding-inline: var(--mantine-spacing-sm);
-  color: var(--mb-color-text-secondary);
-  font-size: 0.75rem;
-  line-height: 1rem;
-}
-
 .divider {
-  flex-shrink: 0;
-  margin: var(--mantine-spacing-sm) calc(-1 * var(--mantine-spacing-sm));
   border-top: 0.5px solid var(--mb-color-border-neutral-strong);
 }
 
 .item {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  gap: 0.4375rem;
-  min-height: 2rem;
-  padding-inline: var(--mantine-spacing-sm);
   border-radius: var(--mantine-radius-xs);
   cursor: pointer;
 
@@ -78,20 +47,11 @@
 }
 
 .name {
-  display: flex;
-  align-items: center;
-  gap: var(--mantine-spacing-sm);
-  flex: 1;
-  min-width: 0;
   color: var(--mb-color-text-primary);
   font-family: var(--mb-default-monospace-font-family);
   font-size: 13.5px;
   line-height: 1.22;
   white-space: nowrap;
-
-  &.withDescription {
-    flex: 0 0 12.5rem;
-  }
 
   &.columnName {
     font-family: inherit;
@@ -128,20 +88,13 @@
 }
 
 .description {
-  flex: 1;
-  min-width: 0;
   overflow: hidden;
   color: var(--mb-color-text-secondary);
-  font-size: 0.75rem;
-  line-height: 1.15;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .hint {
-  margin-left: auto;
-  padding-left: 0.75rem;
   color: var(--mb-color-text-secondary);
-  font-size: 0.75rem;
   white-space: nowrap;
 }
