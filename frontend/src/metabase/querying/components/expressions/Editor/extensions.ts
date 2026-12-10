@@ -18,6 +18,7 @@ type Options = {
   availableMetrics?: Lib.MetricMetadata[];
   database: Pick<Database, "features"> | undefined;
   hasLinter?: boolean;
+  hasCodeAssistance?: boolean;
   extensions?: Extension[];
 };
 
@@ -43,6 +44,7 @@ export function useExtensions(options: Options): Extension[] {
     availableMetrics,
     database,
     hasLinter,
+    hasCodeAssistance,
     extensions: extra = [],
   } = options;
 
@@ -65,6 +67,7 @@ export function useExtensions(options: Options): Extension[] {
         availableColumns,
         availableMetrics,
         database,
+        hasCodeAssistance,
       }),
       tooltips({
         position: "fixed",
@@ -82,6 +85,7 @@ export function useExtensions(options: Options): Extension[] {
     availableColumns,
     database,
     hasLinter,
+    hasCodeAssistance,
     // eslint-disable-next-line react-hooks/exhaustive-deps
     ...extra,
   ]);

@@ -12,7 +12,8 @@ import * as Lib from "metabase-lib";
 
 import { findExpression } from "../../../../components/FormulaEditor";
 import { getTooltipPosition } from "../../../../components/expressions/Editor";
-import { Tooltip } from "../../../../components/expressions/Editor/Tooltip";
+import { useFunctionHover } from "../../../../components/expressions/Editor/FunctionHover";
+import { SuggestionPopover } from "../../../../components/expressions/Editor/SuggestionPopover";
 import { useCustomTooltip } from "../../../../components/expressions/Editor/custom-tooltip";
 import { useExtensions } from "../../../../components/expressions/Editor/extensions";
 import type { NotebookStepDraftPreview } from "../../../types";
@@ -108,16 +109,19 @@ export function InlineExpressionEditor({
   const [customTooltip, portal] = useCustomTooltip({
     getPosition: getTooltipPosition,
     render: (props) => (
-      <Tooltip
+      <SuggestionPopover
         query={query}
         stageIndex={stageIndex}
         database={database}
         reportTimezone={reportTimezone}
-        expressionMode="expression"
-        hasHelpText={false}
         {...props}
       />
     ),
+  });
+  const [functionHover, functionHoverPortal] = useFunctionHover({
+    database,
+    reportTimezone,
+    expressionMode: "expression",
   });
   const inlineExtensions = useInlineEditorExtensions({
     placeholderText: t`Write an expression`,
@@ -129,7 +133,8 @@ export function InlineExpressionEditor({
     availableColumns,
     database,
     hasLinter: false,
-    extensions: [customTooltip, inlineExtensions],
+    hasCodeAssistance: true,
+    extensions: [customTooltip, functionHover, inlineExtensions],
   });
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -184,6 +189,7 @@ export function InlineExpressionEditor({
       </Flex>
       {draft.error != null && <ErrorBar message={draft.error.message} />}
       {portal}
+      {functionHoverPortal}
     </EditorFrame>
   );
 }

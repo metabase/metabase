@@ -37,6 +37,17 @@
   :global(.cm-placeholder) {
     color: var(--mb-color-text-disabled);
   }
+
+  :global(.cm-content .cm-snippetField) {
+    font-style: normal;
+  }
+
+  :global(.cm-content .cm-argument-placeholder) {
+    &,
+    & * {
+      color: var(--mb-color-text-disabled);
+    }
+  }
 }
 
 .equalsSign {
