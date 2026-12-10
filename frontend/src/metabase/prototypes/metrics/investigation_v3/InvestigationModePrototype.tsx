@@ -277,6 +277,9 @@ type InvestigationContextValue = {
   toggle: (id: string) => void;
 };
 
+/** On in iteration 6: breakout pills all look alike, cancel by clicking. */
+const SimpleBreakoutsContext = createContext(false);
+
 const InvestigationContext = createContext<InvestigationContextValue>({
   selectedId: null,
   select: () => {},
@@ -406,13 +409,20 @@ export function InvestigationModePrototype() {
   );
 }
 
-type CanvasSize = Pick<CardProps, "h" | "flex" | "mih">;
+type CanvasSize = Pick<CardProps, "h" | "flex" | "mih"> & {
+  simpleBreakouts?: boolean;
+};
 
 /** The on-demand investigation canvas and side panel, on scripted data. */
-export function InvestigationCanvas(size: CanvasSize) {
+export function InvestigationCanvas({
+  simpleBreakouts = false,
+  ...size
+}: CanvasSize) {
   return (
     <ReactFlowProvider>
-      <Investigation {...size} />
+      <SimpleBreakoutsContext.Provider value={simpleBreakouts}>
+        <Investigation {...size} />
+      </SimpleBreakoutsContext.Provider>
     </ReactFlowProvider>
   );
 }
@@ -900,6 +910,7 @@ function SidePanel({
   const hasBars = onlyTab !== undefined && onlyTab.id !== SEGMENT_TAB_ID;
 
   const [isExplorerOpen, setIsExplorerOpen] = useState(false);
+  const isSimple = useContext(SimpleBreakoutsContext);
 
   return (
     <Box className={S.panel}>
@@ -969,7 +980,7 @@ function SidePanel({
         <Stack gap="sm">
           <Group justify="space-between" wrap="nowrap" mih={26}>
             <Text fw={700}>Break out by</Text>
-            {loadingTabs.length > 0 ? (
+            {loadingTabs.length > 0 && !isSimple ? (
               <Button
                 variant="subtle"
                 size="compact-sm"
@@ -994,6 +1005,7 @@ function SidePanel({
                     status={breakdownStatusOf(tab.id)}
                     isOnly={onlyTab?.id === tab.id}
                     onRun={() => onRunBreakdowns([tab.id])}
+                    onCancel={() => onCancelBreakdowns([tab.id])}
                     onToggleOnly={() =>
                       setOnlyTabId(onlyTab?.id === tab.id ? null : tab.id)
                     }
@@ -1151,18 +1163,21 @@ function OverflowMenu({
   breakdownStatusOf: (tabId: string) => QueryStatus | undefined;
   onPick: (tabId: string) => void;
 }) {
+  const isSimple = useContext(SimpleBreakoutsContext);
   if (tabs.length === 0) {
     return null;
   }
   const isRun = (tab: BreakoutTab) => breakdownStatusOf(tab.id) !== undefined;
-  const menuGroups = [
-    { label: t`Already run`, items: tabs.filter(isRun), isRun: true },
-    {
-      label: t`Not run yet`,
-      items: tabs.filter((tab) => !isRun(tab)),
-      isRun: false,
-    },
-  ];
+  const menuGroups = isSimple
+    ? [{ label: "", items: tabs, isRun: true }]
+    : [
+        { label: t`Already run`, items: tabs.filter(isRun), isRun: true },
+        {
+          label: t`Not run yet`,
+          items: tabs.filter((tab) => !isRun(tab)),
+          isRun: false,
+        },
+      ];
   return (
     <Menu position="bottom-end">
       <Menu.Target>
@@ -1182,7 +1197,7 @@ function OverflowMenu({
                 {index > 0 && menuGroups[0].items.length > 0 && (
                   <Menu.Divider mx="-0.75rem" />
                 )}
-                <Menu.Label>{label}</Menu.Label>
+                {label && <Menu.Label>{label}</Menu.Label>}
                 {items.map((tab) => (
                   <Menu.Item
                     key={tab.id}
@@ -1220,16 +1235,48 @@ function BreakdownChip({
   status,
   isOnly,
   onRun,
+  onCancel,
   onToggleOnly,
 }: {
   tab: BreakoutTab;
   status: QueryStatus | undefined;
   isOnly: boolean;
   onRun: () => void;
+  onCancel: () => void;
   onToggleOnly: () => void;
 }) {
+  const isSimple = useContext(SimpleBreakoutsContext);
   const isLoading = status === "loading";
   const isLoaded = status === "loaded";
+
+  const handleSimpleClick = () => {
+    if (isLoading) {
+      onCancel();
+    } else if (isLoaded) {
+      onToggleOnly();
+    } else {
+      onRun();
+    }
+  };
+
+  if (isSimple) {
+    return (
+      <Tooltip label={t`Click to cancel`} disabled={!isLoading}>
+        <UnstyledButton
+          className={cx(S.chip, { [S.only]: isOnly })}
+          px="sm"
+          fz="sm"
+          fw={700}
+          c="text-primary"
+          aria-pressed={isLoaded ? isOnly : undefined}
+          onClick={handleSimpleClick}
+        >
+          <StatusIcon status={status} />
+          {tab.label}
+        </UnstyledButton>
+      </Tooltip>
+    );
+  }
 
   return (
     <Tooltip label={t`Click to run`} disabled={status !== undefined}>
