@@ -183,10 +183,12 @@
 
 (defn has-active-table?
   "Whether there is an active index table of the worktree this thread works in.
-  When none is tracked, this syncs the tracking state first, since another node may have activated one since the last
-  sync."
+  When none is tracked, this reads the database first, since another node may have activated one since the last sync."
   []
-  (boolean (or (active-table) (:active (sync-tracking-atoms!)))))
+  (boolean (or (active-table)
+               ;; as in [[tracks-a-table?]], without the slot lock unless there is one
+               (when (:active (database-indexes))
+                 (:active (sync-tracking-atoms!))))))
 
 (defn gen-table-name
   "Generate a unique table name to use as a search index table. If no suffix is provided, none will be used"
