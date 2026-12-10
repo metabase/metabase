@@ -105,20 +105,20 @@
            (get-method search.engine/disjunction :search.engine/appdb)))))
 
 (deftest ^:parallel merge-by-score-test
-  (let [merge-by-score (fn [xs ys]
-                         (map :id (#'metabase.search.appdb.core/merge-by-score
-                                   (map (fn [[id score]] {:id id, :score score}) xs)
-                                   (map (fn [[id score]] {:id id, :score score}) ys))))]
+  (let [results        (fn [rows] (for [[model id score] rows] {:model model, :id id, :score score}))
+        merge-by-score (fn [xs ys]
+                         (map (juxt :model :id)
+                              (#'metabase.search.appdb.core/merge-by-score (results xs) (results ys))))]
     (testing "two lists, each best first, interleave best first"
-      (is (= [:y1 :x1 :y2 :x2 :x3]
-             (merge-by-score [[:x1 8] [:x2 4] [:x3 1]] [[:y1 9] [:y2 5]]))))
-    (testing "on a tie, the result from the first list comes first"
-      (is (= [:x1 :y1 :x2 :y2]
-             (merge-by-score [[:x1 5] [:x2 3]] [[:y1 5] [:y2 3]]))))
+      (is (= [["table" 1] ["card" 1] ["table" 2] ["card" 2] ["card" 3]]
+             (merge-by-score [["card" 1 8] ["card" 2 4] ["card" 3 1]] [["table" 1 9] ["table" 2 5]]))))
+    (testing "on a tie, results sort by model, then by textual model ID, as the index sorts them"
+      (is (= [["database" 2] ["table" 7] ["card" 10] ["card" 9]]
+             (merge-by-score [["table" 7 5] ["card" 10 3]] [["database" 2 5] ["card" 9 3]]))))
     (testing "an empty list leaves the other as it is"
-      (is (= {:no-ys [:x1 :x2], :no-xs [:y1 :y2], :neither []}
-             {:no-ys   (merge-by-score [[:x1 2] [:x2 1]] [])
-              :no-xs   (merge-by-score [] [[:y1 2] [:y2 1]])
+      (is (= {:no-ys [["card" 1] ["card" 2]], :no-xs [["card" 3] ["card" 4]], :neither []}
+             {:no-ys   (merge-by-score [["card" 1 2] ["card" 2 1]] [])
+              :no-xs   (merge-by-score [] [["card" 3 2] ["card" 4 1]])
               :neither (merge-by-score [] [])})))))
 
 (deftest locale-change-reindexes-after-commit-test

@@ -101,15 +101,24 @@
      (cond-> [:and [:= :search_index.model "table"]]
        (seq own) (conj [:not-in :search_index.model_id (mapv str (sort own))]))]))
 
+(defn- result-order
+  "A key that sorts results as [[search.scoring/order-by-score]] sorts index rows: by descending score, then ascending
+  model and textual model ID."
+  [{:keys [score model id]}]
+  [(- score) model (str id)])
+
 (defn- merge-by-score
-  "The results of `xs` and `ys`, each best first, merged best first."
+  "The results of `xs` and `ys`, each in [[search.scoring/order-by-score]] order, merged in that order."
   [xs ys]
   (lazy-seq
    (cond
      (empty? xs) ys
      (empty? ys) xs
-     (>= (:score (first xs)) (:score (first ys))) (cons (first xs) (merge-by-score (rest xs) ys))
-     :else (cons (first ys) (merge-by-score xs (rest ys))))))
+     :else       (let [[x & more-xs] xs
+                       [y & more-ys] ys]
+                   (if (neg? (compare (result-order y) (result-order x)))
+                     (cons y (merge-by-score xs more-ys))
+                     (cons x (merge-by-score more-xs ys)))))))
 
 (defn- from-main-table
   "The result of `f` called with the default worktree's active index table, in this thread's remote sync worktree.

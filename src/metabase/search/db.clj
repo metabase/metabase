@@ -132,7 +132,7 @@
   (when (pos? search.config/*db-max-results*)
     (mdb/query (cond-> (search.scoring/with-scores search-ctx scorers
                          (appdb.query/base-filtered-query index-table search-ctx search-string [:legacy_input]))
-                 restriction                                              (sql.helpers/where restriction)
+                 restriction                                            (sql.helpers/where restriction)
                  (and (nil? search-string) (= :postgres (mdb/db-type))) (assoc :limit search.config/*db-max-results*))
                :max-rows search.config/*db-max-results*)))
 
