@@ -2911,10 +2911,10 @@
 
 (def ^:private monitor-list-params
   "The params the Monitor's Broken and Unreferenced tables send by default."
-  {:breaking     {:types                        ["table" "card" "transform"]
-                  :card-types                   ["question" "model"]
+  {:breaking     {:types                        ["table" "card" "transform" "segment" "measure" "action"]
+                  :card-types                   ["question" "model" "metric"]
                   :include-personal-collections true}
-   :unreferenced {:types                        ["table" "card" "segment" "measure" "snippet"]
+   :unreferenced {:types                        ["table" "card" "segment" "measure" "snippet" "test-fixture"]
                   :card-types                   ["question" "model" "metric"]
                   :include-personal-collections true}})
 
@@ -3058,9 +3058,11 @@
     (let [baseline (default-dependency-list-total :crowberto :breaking)]
       (doseq [[model attrs entity-type increment] [[:model/Card {:type :question} :card 1]
                                                    [:model/Card {:type :model} :card 1]
-                                                   [:model/Card {:type :metric} :card 0]
+                                                   [:model/Card {:type :metric} :card 1]
                                                    [:model/Table {} :table 1]
                                                    [:model/Transform {} :transform 1]
+                                                   [:model/Segment {} :segment 1]
+                                                   [:model/Measure {} :measure 1]
                                                    [:model/Dashboard {} :dashboard 0]
                                                    [:model/Document {} :document 0]]]
         (testing (str model " " attrs)
@@ -3617,3 +3619,16 @@
     (testing "a saved test and a fixture as the graph reads them match"
       (is (mr/validate entity {:id 1 :name "Orders test" :card_id 2 :card {:id 2 :name "Orders card"} :last_run nil}))
       (is (mr/validate entity {:id 1 :name "Orders fixture" :creator_id 1})))))
+
+(deftest diagnostics-saved-filters-test
+  (testing "the Broken and Unreferenced dependency pages can save every group type they offer as a filter"
+    (mt/with-model-cleanup [:model/UserKeyValue]
+      (doseq [[mode group-types] {"broken"       ["table" "question" "model" "metric" "transform" "segment" "measure"
+                                                  "action"]
+                                  "unreferenced" ["table" "question" "model" "metric" "segment" "measure" "snippet"
+                                                  "test-fixture"]}]
+        (testing mode
+          (is (= {:group_types group-types}
+                 (mt/user-http-request :crowberto :put 200
+                                       (str "user-key-value/namespace/dependency_diagnostics/key/" mode)
+                                       {:value {:group_types group-types}}))))))))

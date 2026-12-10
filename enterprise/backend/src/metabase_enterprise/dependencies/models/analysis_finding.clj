@@ -1,8 +1,10 @@
 (ns metabase-enterprise.dependencies.models.analysis-finding
   (:require
    [metabase-enterprise.dependencies.db :as dependencies.db]
+   [metabase-enterprise.dependencies.dependency-types :as deps.dependency-types]
    [metabase-enterprise.dependencies.models.analysis-finding-error :as deps.analysis-finding-error]
    [metabase.app-db.copy-spec :as app-db-copy]
+   [metabase.dependencies.core :as dependencies]
    [metabase.lib.schema.validate :as lib.schema.validate]
    [metabase.models.interface :as mi]
    [metabase.util :as u]
@@ -50,6 +52,14 @@
   - 10: Native SQL: the table an INSERT, UPDATE, DELETE or MERGE writes is not taken for a CTE of its name, except in
         T-SQL and MySQL, and CTE names are matched as the dialect matches them"
   10)
+
+(mu/defn analysis-version :- pos-int?
+  "The version of the analysis of the entities of `entity-type`: the `:analysis-version` of its spec, or
+  [[*current-analysis-finding-version*]] when it has none."
+  [entity-type :- ::deps.dependency-types/dependency-types]
+  (if-let [version (:analysis-version (dependencies/entity-spec entity-type))]
+    (version)
+    *current-analysis-finding-version*))
 
 (mu/defn- error->finding-error-row :- ::deps.analysis-finding-error/error-input
   "Convert an error from lib/find-bad-refs-with-source to a row for analysis_finding_error table.

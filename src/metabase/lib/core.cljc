@@ -1753,6 +1753,7 @@
   missing-table-alias-error
   missing-table-error
   syntax-error
+  test-refusal-error
   validation-exception-error]
  [metabase.lib.walk
   walk-clauses

@@ -399,12 +399,24 @@
             (tru "A test of a query that modifies tables needs a writable connection on the database. Without one, the query writes through the connection that its tests run on.")
             {}))))
 
+(mr/def ::checks
+  "The checks of the current user that [[validated-plan]] makes: `:check-user`, called with the id of a Database or
+  nil, and `:check-fixtures`, called with the test's inputs. Each throws when the current user may not go on."
+  [:map {:closed true}
+   [:check-user     ifn?]
+   [:check-fixtures ifn?]])
+
+(def ^:private no-user-checks
+  "The [[::checks]] of a validation that no user asked for, such as the dependency analysis: none."
+  {:check-user     (constantly nil)
+   :check-fixtures (constantly nil)})
+
 (mu/defn- validated-plan :- ::plan
   "Everything a run needs, resolved and checked but not yet executed: the database and driver the subject runs
   against, a temp table per input and one for its output unless it modifies tables, the subject's query rewritten to
-  read them, and the labels a message renders them as. `check-user` is called with the id of the database, or nil,
-  after the subject's query is compiled and before its SQL is parsed or checked, and throws when the current user may
-  not go on.
+  read them, and the labels a message renders them as. The `checks` of the current user run on the inputs before their
+  fixtures are read, and on the database before the subject's query is compiled, when the subject's
+  [[data-testing.subject/database-checked-before-compile]] names it, and after, before its SQL is parsed or checked.
 
   Throws the run's typed refusals — an archived subject, an input that names a fixture the current user may not read
   or this instance lacks, parameter values that the subject does not take, a `now` on SQL written by hand, a current
@@ -412,20 +424,24 @@
   tables on a database with no writable connection, SQL that holds a comment form the database reads differently, SQL
   that will not parse, SQL that holds a statement the parser keeps as text, SQL that names one table under two
   catalogs, a table reference that cannot be replaced in the SQL's text, a test the validator rejects — so a caller
-  that only wants the answer to \"could this run?\" gets it by asking for the plan and discarding it. Throws a 403
-  when no current user is bound.
+  that only wants the answer to \"could this run?\" gets it by asking for the plan and discarding it. The checks
+  of a current user throw a 403 when none is bound.
 
   An input that names a fixture is read as the fixture's rows written in the test, so every check on rows applies to
   it, and the subject's plan reads it as those rows."
   [subject-type                          :- ::data-testing.subject/subject-type
    subject                               :- ::data-testing.subject/subject
    {:keys [expectations] :as definition} :- ::definition
-   check-user                            :- ifn?]
+   {:keys [check-user check-fixtures]}   :- ::checks]
   (data-testing.subject/check-not-archived subject-type subject)
+  (check-fixtures (:inputs definition))
   (let [inputs         (data-testing.fixture/resolve-inputs (:inputs definition))
+        checked-db-id  (data-testing.subject/database-checked-before-compile subject-type subject)
+        _              (some-> checked-db-id check-user)
         {:keys [database compiled writes? output-tables output-token output-label]}
         (subject-plan subject-type subject (assoc definition :inputs inputs))
-        _              (check-user (:id database))
+        _              (when-not (= checked-db-id (:id database))
+                         (check-user (:id database)))
         writes?        (boolean writes?)
         _              (when writes? (check-own-write-connection database))
         driver         (keyword (:engine database))
@@ -473,7 +489,18 @@
   [subject-type :- ::data-testing.subject/subject-type
    subject      :- ::data-testing.subject/subject
    definition   :- ::definition]
-  (validated-plan subject-type subject definition data-testing.subject/check-not-impersonated)
+  (validated-plan subject-type subject definition {:check-user     data-testing.subject/check-not-impersonated
+                                                   :check-fixtures data-testing.fixture/check-readable})
+  nil)
+
+(mu/defn validate-test-for-no-user :- :nil
+  "Refuse a test of `subject`, a `subject-type`, with `definition` unless it could run, as [[validate-test]] does, but
+  without the checks of the current user: whether the user may read the fixtures it names, and whether the user's
+  connection to the database is impersonated. For a caller that acts for no user, such as the dependency analysis."
+  [subject-type :- ::data-testing.subject/subject-type
+   subject      :- ::data-testing.subject/subject
+   definition   :- ::definition]
+  (validated-plan subject-type subject definition no-user-checks)
   nil)
 
 (mu/defn- run-refusal :- [:maybe ::data-testing.schema/run-refusal]
@@ -503,7 +530,9 @@
                                                                  [:on-start {:optional true} ifn?]
                                                                  [:suite-member? {:optional true} :boolean]]]
    (let [{:keys [driver database input->table input->query output-table labels expectation->query compiled writes?]}
-         (validated-plan subject-type subject (test-definition saved-test) check-runnable)
+         (validated-plan subject-type subject (test-definition saved-test)
+                         {:check-user     check-runnable
+                          :check-fixtures data-testing.fixture/check-readable})
          {run-id :id} (data-testing.run-tracking/start-run! subject-type test-id api/*current-user-id* (:id database))
          timer        (u/start-timer)
          final-status (atom :error)

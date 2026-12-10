@@ -5,6 +5,7 @@
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
+   [metabase-enterprise.data-testing.subject :as data-testing.subject]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase.driver :as driver]
    [metabase.sql-tools.core :as sql-tools]
@@ -200,3 +201,17 @@
                                                                       :inputs       [(categories-input-with present)]
                                                                       :expectations [(data-testing.test-util/categories-named "Toy" "Food")]}]
                           (data-testing.test-util/run-as-admin! :action action action-test))))))))))))
+
+(deftest user-check-runs-once-test
+  (testing "validating an action test checks the current user's connection to its database once"
+    (mt/test-drivers (drivers)
+      (data-testing.test-util/with-actions-test-data-and-a-writable-connection
+        (mt/with-actions [_                   {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
+                          {:keys [action-id]} {}]
+          (let [checked (atom [])
+                check   (mt/original-fn #'data-testing.subject/check-not-impersonated)]
+            (mt/with-dynamic-fn-redefs [data-testing.subject/check-not-impersonated
+                                        (fn [db-id] (swap! checked conj db-id) (check db-id))]
+              (is (nil? (validation-refusal :action (data-testing.db/action action-id)
+                                            (categories-input-with "id" "name") {"id" 1 "name" "Wood"}))))
+            (is (= [(mt/id)] @checked))))))))

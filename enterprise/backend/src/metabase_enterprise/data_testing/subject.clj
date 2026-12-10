@@ -3,13 +3,14 @@
   (:require
    [clojure.string :as str]
    [metabase-enterprise.data-testing.compile :as data-testing.compile]
-   [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase.actions.schema :as actions.schema]
    [metabase.api.common :as api]
    [metabase.driver.util :as driver.u]
+   [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
@@ -109,6 +110,17 @@
   (fn [subject-type _subject _definition]
     subject-type))
 
+(defmulti database-checked-before-compile
+  "The id of the Database whose user checks a test of `subject`, a `subject-type`, must pass before its query is
+  compiled, or nil when they wait for the compiled plan."
+  {:arglists '([subject-type subject])}
+  (fn [subject-type _subject]
+    subject-type))
+
+(defmethod database-checked-before-compile :default
+  [_subject-type _subject]
+  nil)
+
 (mu/defn ensure-no-parameters :- :nil
   "Throw `::data-testing.errors/parameters-not-taken`, naming `subject-type` and the parameters, when `definition`
   sets a parameter value."
@@ -202,8 +214,10 @@
   "The Database with `database-id`, if its driver can run a test. 404 when there is no such Database. Throws
   `::data-testing.errors/unsupported-driver` when its driver cannot."
   [database-id :- [:maybe ::lib.schema.id/database]]
-  (api/check-404 (some-> database-id data-testing.db/database-exists?))
-  (let [database (driver.u/lib-database database-id)
+  ;; through the metadata provider, which a caller's cache can share across the tests of a batch
+  (let [database (api/check-404 (some-> database-id
+                                        lib-be/application-database-metadata-provider
+                                        lib.metadata/database-or-nil))
         driver   (keyword (:engine database))]
     (when-not (driver.u/supports? driver :transforms/testing database)
       (throw (data-testing.errors/ex

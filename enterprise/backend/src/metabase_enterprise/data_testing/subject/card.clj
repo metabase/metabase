@@ -13,8 +13,9 @@
 (set! *warn-on-reflection* true)
 
 (defn check-testable
-  "Throws `::data-testing.errors/uncompilable-subject` when `card` has no query to test. Nil `card` passes."
-  [{query :dataset_query :as card}]
+  "Throws `::data-testing.errors/uncompilable-subject` when `card` has no query to test. Nil `card` passes. Takes the
+  `active-table?` of the other subjects' checks, which it does not need."
+  [{query :dataset_query :as card} & [_active-table?]]
   (when (and card (empty? query))
     (throw (data-testing.errors/ex
             ::data-testing.errors/uncompilable-subject

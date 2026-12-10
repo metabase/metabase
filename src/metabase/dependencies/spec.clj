@@ -24,6 +24,14 @@
     makes the job compute the entity's dependencies.
   - `:analysis`, a fn of a row, whose query reads the metadata of its own database, returning the set of errors its
     analysis finds, empty when it is fine, which makes the job analyze the entity.
+  - `:analysis-hydrate`, with `:analysis`, a fn of the rows of one batch of the analysis job returning them with what
+    their `:analysis` reads, loaded in bulk.
+  - `:analyzed?`, with `:analysis`, a fn of no arguments returning whether the analysis job analyzes the model's
+    entities now. While it returns false, the job drops their findings and statuses, and analyzes them afresh once it
+    returns true.
+  - `:analysis-version`, with `:analysis`, a fn of no arguments returning the version of the analysis of the model's
+    entities, when it is not the version of every other analysis: the job analyzes again every entity whose finding
+    another version recorded.
   - `:after-dependencies`, a fn of a row and its direct dependents as `{entity-type #{entity-id}}` returning the
     dependents whose edges to the entity no longer hold, which the job drops after it stores the dependencies.
 
@@ -49,12 +57,22 @@
     of this model that depend on an entity of `via-type` that depends on the updated entity.
   - `:default-schema-columns`, for the model of Databases, the columns that hold a Database's default schema, which
     the entities named by `:reads-default-schema-of` read.
+  - `:analysis-columns-of`, `{entity-type columns}`: such an update has the analysis job analyze again the entities
+    of this model that depend on it.
+  - `:analysis-columns-upstream`, `{entity-type columns}`: such an update has the analysis job analyze again the
+    entities of this model that depend on it directly or transitively, for an analysis that reads everything upstream.
+  - `:analysis-database-columns`, with `:reads-default-schema-of`, the columns of a Database whose update has the
+    analysis job analyze again the entities of this model that `:reads-default-schema-of` returns for it.
   - `:reads-default-schema-of`, a fn of Database ids returning `{entity-type #{entity-id}}`: the entities whose
     dependencies read the default schema of one of those Databases. A change of that default schema has the dependency
     job compute their dependencies again.
   - `:named-by`, a fn of a vector of rows of the model, created or deleted, returning `{entity-type #{entity-id}}`:
     every entity that names one of the rows without a foreign key, and possibly others. The dependency job computes
-    their dependencies again."
+    their dependencies again.
+  - `:usage-groups`, a fn of a vector of ids of entities of the model returning `{entity-id group}`: the group, a
+    keyword, under which each counts among the dependents of what it depends on, in place of its entity type.
+  - `:reported-clause`, a fn of the alias of the model's table returning Honey SQL that holds for the entities the
+    findings report may name, beyond their being neither archived nor internal content."
   (:require
    [toucan2.model :as t2.model]))
 
@@ -72,6 +90,9 @@
    [:hydrate                  {:optional true} ifn?]
    [:dependencies             {:optional true} ifn?]
    [:analysis                 {:optional true} ifn?]
+   [:analysis-hydrate         {:optional true} ifn?]
+   [:analysis-version         {:optional true} ifn?]
+   [:analyzed?                {:optional true} ifn?]
    [:after-dependencies       {:optional true} ifn?]
    [:dependency-columns       {:optional true} [:set :keyword]]
    [:dependency-column-values {:optional true} [:map-of :keyword ifn?]]
@@ -87,9 +108,14 @@
    [:dependency-columns-via   {:optional true} [:map-of :keyword [:map {:closed true}
                                                                   [:via     :keyword]
                                                                   [:columns [:set :keyword]]]]]
+   [:analysis-columns-of      {:optional true} [:map-of :keyword [:set :keyword]]]
+   [:analysis-columns-upstream {:optional true} [:map-of :keyword [:set :keyword]]]
+   [:analysis-database-columns {:optional true} [:set :keyword]]
    [:default-schema-columns   {:optional true} [:set :keyword]]
    [:reads-default-schema-of  {:optional true} ifn?]
-   [:named-by                 {:optional true} ifn?]])
+   [:named-by                 {:optional true} ifn?]
+   [:usage-groups             {:optional true} ifn?]
+   [:reported-clause          {:optional true} ifn?]])
 
 (defmulti spec
   "The dependencies spec of `model`, or nil when the dependency graph reads nothing of the model."

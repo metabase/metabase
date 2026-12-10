@@ -38,6 +38,12 @@
   [metadata-providerable :- ::lib.schema.metadata/metadata-providerable]
   (lib.metadata.protocols/database (->metadata-provider metadata-providerable)))
 
+(mu/defn database-or-nil :- [:maybe ::lib.schema.metadata/database]
+  "Metadata about the Database we're querying, or nil when `metadata-providerable` has none, as when the Database
+  was deleted."
+  [metadata-providerable :- ::lib.schema.metadata/metadata-providerable]
+  (lib.metadata.protocols/database (->metadata-provider metadata-providerable)))
+
 (mu/defn tables :- [:sequential ::lib.schema.metadata/table]
   "Get metadata about all Tables for the Database we're querying."
   [metadata-providerable :- ::lib.schema.metadata/metadata-providerable]

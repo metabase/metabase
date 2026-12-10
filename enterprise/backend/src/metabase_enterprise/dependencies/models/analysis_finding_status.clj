@@ -45,6 +45,14 @@
    entity-ids  :- [:set ms/PositiveInt]]
   (dependencies.db/mark-dependents-analysis-finding-statuses-stale! entity-type entity-ids))
 
+(mu/defn mark-dependents-of-type-analysis-finding-statuses-stale!
+  "Mark the AnalysisFindingStatuses of the entities of `dependent-type` directly depending on the entities
+  `entity-type` `entity-ids` stale."
+  [dependent-type :- ::dependencies.schema/entity-type
+   entity-type    :- ::dependencies.schema/entity-type
+   entity-ids     :- [:set ms/PositiveInt]]
+  (dependencies.db/mark-dependents-of-type-analysis-finding-statuses-stale! dependent-type entity-type entity-ids))
+
 (mu/defn record-analysis-finding-failure! :- :boolean
   "Record that the analysis job failed to analyze the entity `entity-type` `entity-id`, giving up on it until a write changes it once it failed
   `max-failures` times in a row, returning whether it gave up."

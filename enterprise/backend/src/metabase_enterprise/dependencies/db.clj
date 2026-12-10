@@ -712,6 +712,14 @@
    entity-ids  :- [:set ms/PositiveInt]]
   (mark-dependents-stale! :model/AnalysisFindingStatus entity-type entity-ids))
 
+(mu/defn mark-dependents-of-type-analysis-finding-statuses-stale!
+  "Mark the AnalysisFindingStatuses of the entities of `dependent-type` directly depending on the entities
+  `entity-type` `entity-ids` stale."
+  [dependent-type :- ::dependencies.schema/entity-type
+   entity-type    :- ::dependencies.schema/entity-type
+   entity-ids     :- [:set ms/PositiveInt]]
+  (mark-dependents-stale! :model/AnalysisFindingStatus entity-type entity-ids dependent-type nil))
+
 (mu/defn- current-dependencies-clause
   "Whether the dependency status of the entity of `entity-type` with `id-field` is current for the dependency logic of
   `dependency-version`, as Honey SQL."
@@ -726,20 +734,30 @@
                                       [:= :ds.stale 0]
                                       [:= :ds.analysis_version dependency-version]]}])
 
-;; A transform has no `archived` column, and a segment lives under its table rather than in a collection.
+;; A transform has no `archived` column, a segment lives under its table rather than in a collection, and a saved
+;; test has neither.
 (def ^:private reported-entity-columns
-  {:card      {:archived? true,  :collection? true}
-   :transform {:archived? false, :collection? true}
-   :segment   {:archived? true,  :collection? false}})
+  {:card           {:archived? true,  :collection? true}
+   :transform      {:archived? false, :collection? true}
+   :segment        {:archived? true,  :collection? false}
+   :transform-test {:archived? false, :collection? false}
+   :card-test      {:archived? false, :collection? false}
+   :segment-test   {:archived? false, :collection? false}
+   :measure-test   {:archived? false, :collection? false}
+   :action-test    {:archived? false, :collection? false}})
 
 (mu/defn- reported-clause
-  "Whether the entity of `entity-type` in the table aliased `table-alias` is neither archived nor internal content, as
-  Honey SQL."
+  "Whether the entity of `entity-type` in the table aliased `table-alias` is neither archived nor internal content,
+  and passes the `:reported-clause` of its spec, as Honey SQL."
   [entity-type :- (into [:enum] (keys reported-entity-columns))
    table-alias :- :keyword]
-  (cond-> [:and (mi/non-internal-filter-clause (dependencies/entity-model entity-type) table-alias)]
-    (:archived? (reported-entity-columns entity-type))
-    (conj [:= (u/qualified-key table-alias :archived) false])))
+  (let [spec-clause (:reported-clause (dependencies/entity-spec entity-type))]
+    (cond-> [:and (mi/non-internal-filter-clause (dependencies/entity-model entity-type) table-alias)]
+      (:archived? (reported-entity-columns entity-type))
+      (conj [:= (u/qualified-key table-alias :archived) false])
+
+      spec-clause
+      (conj (spec-clause table-alias)))))
 
 (mu/defn- depended-on-clause
   "Whether an entity the analysis checks, or one that such an entity expands inline, depends on the entity of
@@ -1023,7 +1041,7 @@
 
 (mu/defn take-pending-analysis-finding-statuses! :- [:sequential ::dependencies.schema/pending-status]
   "Up to `batch-size` entities of the type `entity-type` without an AnalysisFindingStatus, or whose status counts a
-  write or records an analysis below `current-version`, and whose dependencies the analysis of `dependency-version`
+  write or records an analysis other than `current-version`, and whose dependencies the analysis of `dependency-version`
   computed, outdated ones last, with the `stale` count the job clears afterwards."
   [entity-type        :- ::deps.dependency-types/dependency-types
    batch-size         :- ms/PositiveInt
@@ -1058,6 +1076,22 @@
   [entity-type :- ::deps.dependency-types/dependency-types
    batch-size  :- ms/PositiveInt]
   (deleted-entity-ids-with-status :model/AnalysisFindingStatus entity-type batch-size))
+
+(mu/defn analysis-finding-status-entity-ids :- [:sequential ms/PositiveInt]
+  "Up to `batch-size` ids of entities of `entity-type` that have an AnalysisFindingStatus."
+  [entity-type :- ::deps.dependency-types/dependency-types
+   batch-size  :- ms/PositiveInt]
+  (vec (t2/select-fn-vec :entity_id [:model/AnalysisFindingStatus :entity_id]
+                         :entity_type (name entity-type)
+                         {:order-by [[:entity_id :asc]] :limit batch-size})))
+
+(mu/defn delete-analysis-findings!
+  "Delete the AnalysisFindings of the entities `entity-type` `entity-ids`, returning the number deleted."
+  [entity-type :- ::dependencies.schema/entity-type
+   entity-ids  :- [:sequential ms/PositiveInt]]
+  (mdb/sum-batched mdb/delete-partition-size
+                   #(t2/delete! :model/AnalysisFinding :entity_type entity-type :entity_id [:in %])
+                   entity-ids))
 
 (mu/defn delete-analysis-finding-statuses!
   "Delete the AnalysisFindingStatuses of the entities `entity-type` `entity-ids`, returning the number deleted."

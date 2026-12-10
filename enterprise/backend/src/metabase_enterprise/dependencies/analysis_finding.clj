@@ -20,15 +20,25 @@
 
 (set! *warn-on-reflection* true)
 
-(mu/defn analyzed-types :- [:sequential ::deps.dependency-types/dependency-types]
-  "The entity types whose specs analyze their entities, in order."
+(mu/defn- analysis-types :- [:map-of ::deps.dependency-types/dependency-types :boolean]
+  "Each entity type whose spec analyzes its entities, mapped to whether the analysis job analyzes them now."
   []
-  (->> (dependencies/type->model)
-       (keep (fn [[entity-type model]]
-               (when (:analysis (dependencies/spec model))
-                 entity-type)))
-       sort
-       vec))
+  (into {}
+        (keep (fn [[entity-type model]]
+                (let [{:keys [analysis analyzed?]} (dependencies/spec model)]
+                  (when analysis
+                    [entity-type (boolean (or (nil? analyzed?) (analyzed?)))]))))
+        (dependencies/type->model)))
+
+(mu/defn analyzed-types :- [:sequential ::deps.dependency-types/dependency-types]
+  "The entity types whose specs analyze their entities, and whose analysis is on now, in order."
+  []
+  (into [] (comp (filter val) (map key)) (sort (analysis-types))))
+
+(mu/defn- unanalyzed-types :- [:sequential ::deps.dependency-types/dependency-types]
+  "The entity types whose specs analyze their entities, and whose analysis is off now, in order."
+  []
+  (into [] (comp (remove val) (map key)) (sort (analysis-types))))
 
 (mu/defn analyze-entity :- [:map {:closed true}
                             [:entity-type ::deps.dependency-types/dependency-types]
@@ -81,6 +91,18 @@
                 (models.analysis-finding-status/delete-analysis-finding-statuses! entity-type ids)
                 0))))
 
+(mu/defn- remove-unanalyzed-findings! :- nat-int?
+  "Delete the findings and AnalysisFindingStatuses of up to `batch-size` entities of each type whose analysis is off,
+  returning how many entities it cleared, so that nothing reports them and they are analyzed afresh when it is on."
+  [batch-size :- pos-int?]
+  (reduce + (for [entity-type (unanalyzed-types)
+                  :let        [ids (dependencies.db/analysis-finding-status-entity-ids entity-type batch-size)]
+                  :when       (seq ids)]
+              (t2/with-transaction [_conn]
+                (dependencies.db/delete-finding-errors-for-entities! entity-type ids)
+                (dependencies.db/delete-analysis-findings! entity-type ids)
+                (models.analysis-finding-status/delete-analysis-finding-statuses! entity-type ids)))))
+
 (mu/defn- take-pending-statuses! :- [:map-of ::deps.dependency-types/dependency-types
                                      [:sequential ::dependencies.schema/pending-status]]
   "Up to `batch-size` analyzable entities whose AnalysisFindingStatus counts a write, is missing or is outdated, as
@@ -91,7 +113,7 @@
             (let [remaining (- batch-size (reduce + (map count (vals taken))))
                   statuses  (when (pos? remaining)
                               (models.analysis-finding-status/take-pending-analysis-finding-statuses!
-                               entity-type remaining models.analysis-finding/*current-analysis-finding-version*
+                               entity-type remaining (models.analysis-finding/analysis-version entity-type)
                                models.dependency/current-dependency-analysis-version opts))]
               (cond-> taken
                 (seq statuses) (assoc entity-type statuses))))
@@ -125,8 +147,17 @@
     (models.analysis-finding-status/clear-analysis-finding-statuses!
      entity-type
      (into {} (map (fn [id] [id (stale id)])) (keys analyses))
-     models.analysis-finding/*current-analysis-finding-version*))
+     (models.analysis-finding/analysis-version entity-type)))
   nil)
+
+(mu/defn- analysis-hydrated :- [:sequential :map]
+  "The rows `entities` of `entity-type` with what their analysis reads, loaded in bulk by the `:analysis-hydrate` of
+  their spec, when it has one."
+  [entity-type :- ::deps.dependency-types/dependency-types
+   entities    :- [:sequential :map]]
+  (if-let [hydrate (:analysis-hydrate (dependencies/entity-spec entity-type))]
+    (vec (hydrate (vec entities)))
+    (vec entities)))
 
 (mu/defn analyze-batch! :- nat-int?
   "Analyze up to `batch-size` analyzable entities whose AnalysisFindingStatus counts a write, is missing or is
@@ -137,12 +168,14 @@
   ;; The cache spans the select too: reading an entity attaches a `MetadataProvider` to its query
   ;; (see `metabase.lib-be.models.transforms/transform-query`), so selecting outside the cache gives every entity in
   ;; the batch a private one.
-  (let [removed (remove-deleted-statuses! batch-size)]
+  (let [removed (+ (remove-deleted-statuses! batch-size) (remove-unanalyzed-findings! batch-size))]
     (lib-be/with-metadata-provider-cache
       (let [taken (take-pending-statuses! batch-size opts)]
         (doseq [[entity-type statuses] taken
                 :let [stale    (into {} (map (juxt :entity_id :stale)) statuses)
-                      entities (dependencies.db/readable-entities #(dependencies.db/entities entity-type %)
+                      ;; the rows with what their analysis reads: a failure to load either counts against the row
+                      entities (dependencies.db/readable-entities #(->> (dependencies.db/entities entity-type %)
+                                                                        (analysis-hydrated entity-type))
                                                                   (set (keys stale))
                                                                   (fn [entity-id e]
                                                                     (log/errorf "Reading %s %s failed: %s"
