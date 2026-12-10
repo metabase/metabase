@@ -37,8 +37,9 @@
   (declaration [_]
     {:name        "create_chart"
      :description (str "Create a chart from a query.\n\n"
-                       "`title` is shown above the chart. `description` says in one or two sentences what the chart "
-                       "shows (metric, grouping, notable filter); if the chart is saved, the saved question keeps it.")
+                       "`title` is a short name shown above the chart. `description` says in one or two sentences "
+                       "what the chart shows (metric, grouping, notable filter); if the chart is saved, the saved "
+                       "question keeps it.")
      :scope       scope/agent-viz-create
      :args        create-chart-schema})
 

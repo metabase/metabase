@@ -339,6 +339,10 @@
                     :title       "Seat check"
                     :description "Total order count."})))))))
 
+(deftest ^:parallel create-chart-asks-for-a-short-title-test
+  (testing "`create_chart` asks for a short `title`, which becomes the saved question's name; no skill says so"
+    (is (str/includes? (:description (published #'agent-tools/create-chart-tool)) "`title` is a short name"))))
+
 (deftest ^:parallel chart-tools-keep-if-the-chart-is-saved-test
   (testing "the chart tools say that only a saved chart keeps its description (#86444)"
     (doseq [tool-var [#'agent-tools/construct-notebook-query-tool
