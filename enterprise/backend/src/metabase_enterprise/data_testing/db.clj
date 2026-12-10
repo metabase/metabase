@@ -360,36 +360,6 @@
    subject-ids    :- [:sequential ms/PositiveInt]]
   (app-db/select-batched #(t2/select-pks-vec model subject-column [:in %]) subject-ids))
 
-(mu/defn transform-ids-of-databases :- [:sequential ::lib.schema.id/transform]
-  "The ids of the Transforms whose source is in one of the Databases with `database-ids`."
-  [database-ids :- [:sequential ::lib.schema.id/database]]
-  (app-db/select-batched #(t2/select-pks-vec :model/Transform :source_database_id [:in %]) database-ids))
-
-(mu/defn card-ids-of-databases :- [:sequential ::lib.schema.id/card]
-  "The ids of the Cards whose query is on one of the Databases with `database-ids`."
-  [database-ids :- [:sequential ::lib.schema.id/database]]
-  (app-db/select-batched #(t2/select-pks-vec :model/Card :database_id [:in %]) database-ids))
-
-(mu/defn- ids-on-tables-of-databases :- [:sequential ms/PositiveInt]
-  "The ids of the rows of `model` whose `table_id` is a Table of one of the Databases with `database-ids`."
-  [model        :- [:enum :model/Segment :model/Measure]
-   database-ids :- [:sequential ::lib.schema.id/database]]
-  (let [table-id (u/qualified-key (t2/table-name model) :table_id)]
-    (app-db/select-batched #(t2/select-pks-vec model {:join  [[(t2/table-name :model/Table) :table]
-                                                              [:= :table.id table-id]]
-                                                      :where [:in :table.db_id %]})
-                           database-ids)))
-
-(mu/defn segment-ids-of-databases :- [:sequential ::lib.schema.id/segment]
-  "The ids of the Segments on a Table of one of the Databases with `database-ids`."
-  [database-ids :- [:sequential ::lib.schema.id/database]]
-  (ids-on-tables-of-databases :model/Segment database-ids))
-
-(mu/defn measure-ids-of-databases :- [:sequential ::lib.schema.id/measure]
-  "The ids of the Measures on a Table of one of the Databases with `database-ids`."
-  [database-ids :- [:sequential ::lib.schema.id/database]]
-  (ids-on-tables-of-databases :model/Measure database-ids))
-
 (mu/defn model-implicit-action-ids-of-databases :- [:sequential ::lib.schema.id/action]
   "The ids of the implicit Actions of the model Cards on one of the Databases with `database-ids`."
   [database-ids :- [:sequential ::lib.schema.id/database]]

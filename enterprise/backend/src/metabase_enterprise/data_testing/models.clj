@@ -27,6 +27,7 @@
    [metabase.revisions.core :as revisions]
    [metabase.serialization.core :as serialization]
    [metabase.transforms-base.interface :as transforms-base.i]
+   [metabase.transforms.core :as transforms]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
@@ -487,15 +488,15 @@
   (data-testing.runner/validate-test :transform (data-testing.db/transform transform-id) definition))
 
 (defmethod saved-test-spec :model/TransformTest [_model]
-  {:test-type          :transform
-   :subject-key        :transform_id
-   :subject            data-testing.db/transform
-   :subjects           data-testing.db/transforms
-   :database-id        transforms-base.i/source-db-id
-   :database-columns   #{:source}
-   :subject-ids-of-databases data-testing.db/transform-ids-of-databases
-   :validate-test      validate-test
-   :remote-sync-guard? true})
+  {:test-type                :transform
+   :subject-key              :transform_id
+   :subject                  data-testing.db/transform
+   :subjects                 data-testing.db/transforms
+   :database-id              transforms-base.i/source-db-id
+   :database-columns         #{:source}
+   :subject-ids-of-databases transforms/transform-ids-for-source-databases
+   :validate-test            validate-test
+   :remote-sync-guard?       true})
 
 (defmethod app-db-copy/spec :model/TransformTest [_model]
   {:skip? false})

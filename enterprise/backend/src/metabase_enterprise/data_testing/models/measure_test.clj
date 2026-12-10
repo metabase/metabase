@@ -15,6 +15,7 @@
    [metabase.dependencies.core :as dependencies]
    [metabase.eid-translation.spec :as eid-translation]
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.measures.core :as measures]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.revisions.core :as revisions]
@@ -112,16 +113,16 @@
   (data-testing.models/query-database-id (:definition measure)))
 
 (defmethod data-testing.models/saved-test-spec :model/MeasureTest [_model]
-  {:test-type         :measure
-   :subject-key       :measure_id
-   :subject           data-testing.db/measure
-   :subjects          data-testing.db/measures-by-ids
-   :database-id       measure-database-id
-   :database-columns  #{:definition}
-   :subject-ids-of-databases data-testing.db/measure-ids-of-databases
-   :validate-test     validate-test
-   :check-testable    data-testing.subject.measure/check-testable
-   :refuses-archived? true})
+  {:test-type                :measure
+   :subject-key              :measure_id
+   :subject                  data-testing.db/measure
+   :subjects                 data-testing.db/measures-by-ids
+   :database-id              measure-database-id
+   :database-columns         #{:definition}
+   :subject-ids-of-databases measures/measure-ids-of-databases
+   :validate-test            validate-test
+   :check-testable           data-testing.subject.measure/check-testable
+   :refuses-archived?        true})
 
 (defmethod app-db-copy/spec :model/MeasureTest [_model]
   {:skip? false})

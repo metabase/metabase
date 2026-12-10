@@ -18,6 +18,7 @@
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.revisions.core :as revisions]
+   [metabase.segments.core :as segments]
    [metabase.serialization.core :as serialization]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -113,16 +114,16 @@
   (data-testing.models/query-database-id (:definition segment)))
 
 (defmethod data-testing.models/saved-test-spec :model/SegmentTest [_model]
-  {:test-type         :segment
-   :subject-key       :segment_id
-   :subject           data-testing.db/segment
-   :subjects          data-testing.db/segments-by-ids
-   :database-id       segment-database-id
-   :database-columns  #{:definition}
-   :subject-ids-of-databases data-testing.db/segment-ids-of-databases
-   :validate-test     validate-test
-   :check-testable    data-testing.subject.segment/check-testable
-   :refuses-archived? true})
+  {:test-type                :segment
+   :subject-key              :segment_id
+   :subject                  data-testing.db/segment
+   :subjects                 data-testing.db/segments-by-ids
+   :database-id              segment-database-id
+   :database-columns         #{:definition}
+   :subject-ids-of-databases segments/segment-ids-of-databases
+   :validate-test            validate-test
+   :check-testable           data-testing.subject.segment/check-testable
+   :refuses-archived?        true})
 
 (defmethod app-db-copy/spec :model/SegmentTest [_model]
   {:skip? false})
