@@ -36,7 +36,7 @@
   diagnose]
  [search.instrumentation
   with-operation
-  with-permit-wait
+  with-permit-attempt
   with-stage]
  [search.engine
   model-set]

@@ -479,12 +479,8 @@
             (is (identical? failure (try (search.impl/ranked-results ctx)
                                          (catch Exception e e))))
             (is (empty? (search.impl/ranked-results ctx))))
-          (if timed?
-            (is (=? [[:metabase-search/rank-duration-ms
-                      {:caller  (name (:telemetry-caller ctx))
-                       :engine  (name (:search-engine ctx))
-                       :outcome (if fail? "error" "success")}
-                      #(<= 0 %)]]
+          (if (and timed? (not fail?))
+            (is (=? [[:metabase-search/rank-duration-ms {:engine (name (:search-engine ctx))} #(<= 0 %)]]
                     @observed))
             (is (empty? @observed))))))))
 
@@ -510,5 +506,4 @@
       (mt/with-dynamic-fn-redefs [analytics/observe! (fn [& args] (swap! observed conj (vec args)))]
         (is (identical? failure (try (search.impl/search (timing-search-context {:telemetry-caller :api, :search-string "orders"}))
                                      (catch Exception e e))))
-        (is (=? [[:metabase-search/rank-duration-ms {:caller "api", :engine "appdb", :outcome "error"} #(<= 0 %)]]
-                @observed))))))
+        (is (empty? @observed) "a failed rank is not timed")))))

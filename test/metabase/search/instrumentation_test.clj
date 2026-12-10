@@ -1,6 +1,6 @@
 (ns metabase.search.instrumentation-test
   (:require
-   [clojure.test :refer [deftest is]]
+   [clojure.test :refer [deftest is testing]]
    [metabase.analytics-interface.core :as analytics]
    [metabase.search.instrumentation :as instrumentation]
    [metabase.test :as mt]
@@ -22,10 +22,9 @@
    :model-ancestors?                false
    :enabled-transform-source-types #{}})
 
-(deftest search-operation-histogram-test
+(deftest search-operation-metrics-test
   (mt/with-prometheus-system! [_ system]
-    (let [metric   :metabase-search/operation-duration-ms
-          partial  (with-meta [] {:failed-queries ["orders"]})
+    (let [partial  (with-meta [] {:failed-queries ["orders"]})
           rejected (ex-info "Invalid date filter" {:status-code 400})
           failure  (ex-info "Permit timeout" {:status-code 503})]
       (is (= {:data []} (instrumentation/with-operation :api (constantly {:data []}))))
@@ -34,11 +33,13 @@
                                     (catch Exception e e))))
       (is (identical? failure (try (instrumentation/with-operation :metabot #(throw failure))
                                    (catch Exception e e))))
+      (doseq [caller ["api" "metabot"]]
+        (is (= 2.0 (:count (mt/metric-value system :metabase-search/operation-duration-ms {:caller caller})))))
       (doseq [labels [{:caller "api", :outcome "success"}
                       {:caller "api", :outcome "rejected"}
                       {:caller "metabot", :outcome "partial"}
                       {:caller "metabot", :outcome "error"}]]
-        (is (= 1.0 (:count (mt/metric-value system metric labels))))))))
+        (is (= 1.0 (mt/metric-value system :metabase-search/operations labels)))))))
 
 (deftest rank-histogram-test
   (mt/with-prometheus-system! [port system]
@@ -48,21 +49,19 @@
       (is (identical? rejected (try (instrumentation/with-stage ctx :rank #(throw rejected))
                                     (catch Exception e e))))
       (is (thrown? ArithmeticException (instrumentation/with-stage ctx :rank #(/ 1 0))))
-      (doseq [outcome ["success" "rejected" "error"]]
-        (is (= 1.0 (:count (mt/metric-value system :metabase-search/rank-duration-ms
-                                            {:caller "api", :engine "appdb", :outcome outcome})))))
+      (testing "only successful ranks are timed"
+        (is (= 1.0 (:count (mt/metric-value system :metabase-search/rank-duration-ms {:engine "appdb"})))))
       (is (re-find #"metabase_search_rank_duration_ms_count\{[^}]*engine=\"appdb\""
                    (slurp (str "http://localhost:" port "/metrics")))))))
 
-(deftest permit-wait-histogram-test
+(deftest permit-attempts-test
   (mt/with-prometheus-system! [_ system]
-    (is (true? (instrumentation/with-permit-wait (constantly true))))
-    (is (false? (instrumentation/with-permit-wait (constantly false))))
+    (is (true? (instrumentation/with-permit-attempt (constantly true))))
+    (is (false? (instrumentation/with-permit-attempt (constantly false))))
     (is (thrown? InterruptedException
-                 (instrumentation/with-permit-wait #(throw (InterruptedException.)))))
+                 (instrumentation/with-permit-attempt #(throw (InterruptedException.)))))
     (doseq [outcome ["acquired" "timeout" "interrupted"]]
-      (is (= 1.0 (:count (mt/metric-value system :metabase-search/permit-wait-ms
-                                          {:outcome outcome})))))))
+      (is (= 1.0 (mt/metric-value system :metabase-search/permit-attempts {:outcome outcome}))))))
 
 (deftest stage-error-span-test
   (tracing.tu/with-span-exporter [exporter]
@@ -80,4 +79,4 @@
       (is (identical? page (instrumentation/with-operation :api (constantly page))))
       (is (identical? failure (try (instrumentation/with-operation :api #(throw failure))
                                    (catch Exception e e))))
-      (is (true? (instrumentation/with-permit-wait (constantly true)))))))
+      (is (true? (instrumentation/with-permit-attempt (constantly true)))))))

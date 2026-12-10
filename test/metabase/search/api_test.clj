@@ -403,9 +403,9 @@
       (mt/user-http-request :crowberto :get 200 "search" :q "orders")
       (mt/user-http-request :crowberto :get 400 "search" :q "invalid")
       (mt/user-http-request :crowberto :get 500 "search" :q "broken")
+      (is (= 3.0 (:count (mt/metric-value system :metabase-search/operation-duration-ms {:caller "api"}))))
       (doseq [outcome ["success" "rejected" "error"]]
-        (is (= 1.0 (:count (mt/metric-value system :metabase-search/operation-duration-ms
-                                            {:caller "api", :outcome outcome}))))))))
+        (is (= 1.0 (mt/metric-value system :metabase-search/operations {:caller "api", :outcome outcome})))))))
 
 (deftest explicit-engine-validation-test
   (testing "an explicit search_engine that cannot serve returns a 400 naming the reason"
