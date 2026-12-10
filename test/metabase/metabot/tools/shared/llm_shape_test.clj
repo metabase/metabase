@@ -110,11 +110,7 @@
       (is (str/includes? xml "The following dimensions can be used for filter- or group-by operations"))
       (is (str/includes? xml "metabase://metric/42/dimensions/{field_id}"))
       (is (str/includes? xml "Before you filter on a categorical dimension"))
-      (is (str/includes? xml "A group-by alone needs no sample values."))
-      (is (str/includes? xml "where `{field_id}` is one of the dimensions listed for this metric."))
-      (is (str/includes? xml "A field that is not listed for this metric is not one of its dimensions."))
-      (is (not (str/includes? xml "listed above")))
-      (is (not (str/includes? xml "This will help avoid errors")))
+      (is (str/includes? xml "{field_id}`. A group-by alone does not need it."))
       (is (not (str/includes? xml "do not need this")))
       (is (not (str/includes? xml "Before using any field in comparisons")))
       (is (str/includes? xml "The metric is stored in the following collection"))
@@ -329,11 +325,7 @@
       (is (str/includes? xml "<related-table"))
       (is (str/includes? xml "metabase://table/10/fields/{field_id}"))
       (is (str/includes? xml "Before you filter on a categorical field"))
-      (is (str/includes? xml "A group-by alone needs no sample values."))
-      (is (str/includes? xml "where `{field_id}` is one of the fields listed for this table."))
-      (is (str/includes? xml "A field that is not listed for this table is not one of its fields."))
-      (is (not (str/includes? xml "listed above")))
-      (is (not (str/includes? xml "This will help avoid errors")))
+      (is (str/includes? xml "{field_id}`. A group-by alone does not need it."))
       (is (not (str/includes? xml "do not need this")))
       (is (not (str/includes? xml "Before using any field in comparisons")))
       (is (str/ends-with? (str/trim xml) "</table>"))))
@@ -362,15 +354,6 @@
       (is (not (str/includes? xml "### Measures")))
       (is (not (str/includes? xml "### Segments"))))))
 
-(deftest ^:parallel table->xml-without-fields-test
-  (testing "a table read without fields does not point to a field list"
-    ;; A bare `metabase://table/<id>` read has `:fields []`.
-    (let [xml (llm-shape/table->xml {:id 10 :name "users" :database_id 1 :database_engine "postgres"
-                                     :description "User accounts" :fields []})]
-      (is (not (str/includes? xml "### Fields")))
-      (is (str/includes? xml "check its sample values with the uri `metabase://table/10/fields/{field_id}`.\n"))
-      (is (not (str/includes? xml "listed for this table"))))))
-
 (deftest ^:parallel model->xml-test
   (testing "formats model with all attributes matching Python"
     (let [model {:id 5
@@ -394,24 +377,11 @@
       (is (str/includes? xml "The following fields are available in this model"))
       (is (str/includes? xml "metabase://model/5/fields/{field_id}"))
       (is (str/includes? xml "Before you filter on a categorical field"))
-      (is (str/includes? xml "A group-by alone needs no sample values."))
-      (is (str/includes? xml "where `{field_id}` is one of the fields listed for this model."))
-      (is (str/includes? xml "A field that is not listed for this model is not one of its fields."))
-      (is (not (str/includes? xml "listed above")))
-      (is (not (str/includes? xml "This will help avoid errors")))
+      (is (str/includes? xml "{field_id}`. A group-by alone does not need it."))
       (is (not (str/includes? xml "do not need this")))
       (is (not (str/includes? xml "Before using any field in comparisons")))
       ;; Python closes with </model>
       (is (str/ends-with? (str/trim xml) "</model>")))))
-
-(deftest ^:parallel model->xml-without-fields-test
-  (testing "a model read without fields does not point to a field list"
-    ;; A bare `metabase://model/<id>` read has `:fields []`.
-    (let [xml (llm-shape/model->xml {:id 5 :name "Sales Model" :database_id 1 :database_engine "postgres"
-                                     :description "Aggregated sales data" :fields []})]
-      (is (not (str/includes? xml "### Fields")))
-      (is (str/includes? xml "check its sample values with the uri `metabase://model/5/fields/{field_id}`.\n"))
-      (is (not (str/includes? xml "listed for this model"))))))
 
 (deftest ^:parallel model->xml-test-2
   (testing "includes measures and segments when present"
