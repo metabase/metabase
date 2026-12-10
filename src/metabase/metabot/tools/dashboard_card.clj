@@ -92,6 +92,16 @@
    :recovery [{:uses #{"run_dashboard_card"}
                :text "Run it again with `stages` that use only the card's own columns."}]})
 
+(tools/defrecoverable unordered-limit-stages!
+  "A stage before the last has a `limit` but no `order-by`, so the stages after it read arbitrary rows."
+  {:payload [:map {:closed true} [:dashcard-id :int]]}
+  [{:keys [dashcard-id]}]
+  {:message  (str "A stage of the `stages` for dashcard " dashcard-id " has a `limit` with no `order-by`, and later"
+                  " stages read its rows: they would read whichever rows come first, not all of them. Put a `limit`"
+                  " only on the last stage, or sort the rows before limiting them.")
+   :recovery [{:uses #{"run_dashboard_card"}
+               :text "Run it again without that `limit`, or with an `order-by` that picks the rows you mean."}]})
+
 (tools/defrecoverable no-permission!
   "The current user may not run the dashcard's question."
   {:payload [:map {:closed true} [:dashcard-id :int]]}
@@ -252,6 +262,14 @@
     (boolean (some #(and (map? %) (some outside (keys %)))
                    (tree-seq coll? seq stages)))))
 
+(defn- unordered-limit-before-last?
+  "Whether a stage other than the last has a `limit` and no `order-by`, so the stages after it read arbitrary rows.
+   A sorted limit before an aggregation, such as the sum of the five largest days, is a real question."
+  [stages]
+  (boolean (some #(and (or (contains? % "limit") (contains? % :limit))
+                       (not (or (seq (get % "order-by")) (seq (get % :order-by)))))
+                 (butlast stages))))
+
 (defn- card-stages
   "The MBQL 5 stages the model wrote as `stages`, over the columns of the card on dashcard `dashcard-id`, repaired and
    checked as `construct_notebook_query` checks a query built on a saved question.
@@ -262,6 +280,8 @@
     (metric-card-stages! {:dashcard-id dashcard-id}))
   (when (outside-card? stages)
     (stages-outside-card! {:dashcard-id dashcard-id}))
+  (when (unordered-limit-before-last? stages)
+    (unordered-limit-stages! {:dashcard-id dashcard-id}))
   (let [[first-stage & more]       (map walk/stringify-keys stages)
         query                      {"lib/type" "mbql/query"
                                     "stages"   (into [(assoc first-stage

@@ -429,6 +429,22 @@
              (is (=? {:error {:code ::dashboard-card/stages-outside-card}}
                      (run stages))))))))))
 
+(deftest stages-with-an-unordered-limit-before-the-last-test
+  (testing "a stage before the last may limit its rows only when it sorts them"
+    (do-with-rows-dashboard
+     (venues-rows) (mt/$ids venues [:dimension $price])
+     (fn [{:keys [dashboard-id dashcard-id]}]
+       (let [run (fn [first-stage]
+                   (run-card! [{:type "dashboard", :id dashboard-id, :parameters [{:id "price", :value [1]}]}]
+                              {:dashcard_id dashcard-id
+                               :stages      [first-stage {"aggregation" [["count" {}]]}]}))]
+         (testing "unsorted, it is refused"
+           (is (=? {:error {:code ::dashboard-card/unordered-limit-stages}}
+                   (run {"limit" 5}))))
+         (testing "sorted, it runs"
+           (is (=? {:structured-output {:returned 1}}
+                   (run {"order-by" [["desc" {} ["field" {} "ID"]]], "limit" 5})))))))))
+
 (deftest stages-on-a-card-with-a-join-test
   (testing "stages can use a column the card itself joins in: it is one of the card's own columns"
     (let [mp    (mt/metadata-provider)
