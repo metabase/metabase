@@ -2,8 +2,8 @@
   "Canonical definition of \"curated\" content, for the browse and search curated filters and Metabot's \"verified or
   curated content\" setting.
   Curated content is verified cards/dashboards, official-collection or remote-synced collection content, or
-  library/published content. An official collection doesn't count while remote sync is on, as the frontend stops
-  showing it as official then.
+  library/published content. An official collection doesn't count while remote sync is on, as synced collections
+  are the official content then.
   [[curated?]] and [[curated-honeysql]] apply the rule in Clojure and SQL. The search indexes store the rule as it
   stands with remote sync off, and [[index-curated?]] and [[index-curated-honeysql]] read that stored flag.
   (The source-of-truth variant that reads signals from cards/dashboards/tables lives in
@@ -37,14 +37,14 @@
 (defn official-collections-count?
   "Whether content in an official collection gets its official treatment now: it ranks higher in search, Metabot calls
   it official, and the live curation checks count it. That takes the `:official-collections` feature, and remote sync
-  off, as the frontend stops showing official collections as official while remote sync is on."
+  off, as synced collections are the official content while remote sync is on."
   []
   (and (premium-features/has-feature? :official-collections)
        (not (remote-sync/enabled?))))
 
 (defn effective-authority-level
   "A collection's `authority-level` as its official treatment stands now: nil for an official collection while remote
-  sync is on, as the frontend stops showing it as official then. For what Metabot is told about a collection."
+  sync is on, as synced collections are the official content then. For what Metabot is told about a collection."
   [authority-level]
   (when-not (and (= "official" (some-> authority-level name))
                  (remote-sync/enabled?))

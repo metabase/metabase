@@ -161,7 +161,7 @@
   :default 60)
 
 (defenterprise enabled?
-  "Whether remote sync is on: [[git-sync-enabled]], which the frontend reads to stop showing official collections."
+  "Whether remote sync is on: [[git-sync-enabled]]. While it is on, synced collections are the official content."
   :feature :remote-sync
   []
   (git-sync-enabled))

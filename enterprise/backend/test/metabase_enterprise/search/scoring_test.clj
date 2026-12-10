@@ -212,8 +212,8 @@
       (testing "items in official collections score only with the official collections feature"
         (mt/with-premium-features #{:remote-sync}
           (is (= {1 0, 2 1, 3 0, 4 1} (scores)))))
-      (testing "while remote sync is on, items in official collections don't score, as the frontend stops showing them
-               as official (BOT-2955)"
+      (testing "while remote sync is on, items in official collections don't score, as synced collections are the
+               official content then (BOT-2955)"
         (mt/with-premium-features #{:official-collections :remote-sync}
           (mt/with-temporary-setting-values [git-sync-url "https://github.com/test/repo.git"]
             (is (= {1 0, 2 1, 3 0, 4 1} (scores)))))))))

@@ -55,8 +55,8 @@
    :official-library  {:model "card" :official_collection true :root_collection_type "library-metrics"}})
 
 (deftest ^:parallel curated?-remote-sync-test
-  (testing "while remote sync is on, an official collection doesn't make content curated, as the frontend stops showing
-           it as official, but its other signals still do (BOT-2955)"
+  (testing "while remote sync is on, an official collection doesn't make content curated, as synced collections are the
+           official content then, but its other signals still do (BOT-2955)"
     (is (= {:official false, :official-verified true, :official-synced true, :official-library true}
            (update-vals official-signals
                         #(collections.curation/curated? % {:remote-sync-enabled? true}))))))
