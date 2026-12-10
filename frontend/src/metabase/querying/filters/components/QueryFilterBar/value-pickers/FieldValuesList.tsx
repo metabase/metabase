@@ -37,12 +37,8 @@ const FreeTextMessage = ({
   fallback?: string;
 }) => {
   const text = query.trim();
-  if (text !== "") {
-    return <PickerMessage>{t`Press Enter to add “${text}”`}</PickerMessage>;
-  } else if (fallback) {
-    return <PickerMessage>{fallback}</PickerMessage>;
-  }
-  return null;
+  const message = text !== "" ? t`Press Enter to add “${text}”` : fallback;
+  return message ? <PickerMessage>{message}</PickerMessage> : null;
 };
 
 type FieldValuesListProps = ValuePickerProps & {
