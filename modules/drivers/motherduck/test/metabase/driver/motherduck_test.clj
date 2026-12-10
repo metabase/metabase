@@ -1290,3 +1290,5 @@
                   (driver/prettify-native-form
                    :motherduck
                    (:query (qp.compile/compile (nest-for-pivot/wrap-nested-field-breakouts pivot-q))))))))))))
+
+;; temporary: trigger this driver in a CI measurement run

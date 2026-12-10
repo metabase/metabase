@@ -1750,3 +1750,5 @@
       (is (some #{"CREATE SCHEMA \"mb__isolation_ws_1\""} (executed log)))
       (is (= commit-error error))
       (is (not (contains? (ex-data error) :workspace/cleanup?))))))
+
+;; temporary: trigger this driver in a CI measurement run
