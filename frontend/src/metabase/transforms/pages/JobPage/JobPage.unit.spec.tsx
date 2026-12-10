@@ -66,8 +66,6 @@ describe("JobPage", () => {
     jest.useFakeTimers({ advanceTimers: true });
     setup({ transformsDelay: TRANSFORMS_DELAY });
 
-    // The job header and its details render without waiting for the slow
-    // transforms endpoint.
     const header = await screen.findByTestId("jobs-header");
     expect(within(header).getByDisplayValue("My Job")).toBeInTheDocument();
     expect(screen.getByText("Transforms")).toBeInTheDocument();
@@ -86,7 +84,7 @@ describe("JobPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("locks editing when the user cannot edit the job", async () => {
+  it("locks editing when user cannot edit job", async () => {
     setup({
       job: createMockTransformJob({ id: 1, name: "My Job", can_write: false }),
     });

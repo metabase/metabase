@@ -210,7 +210,7 @@ describe("JobListPage", () => {
     expect(router?.location.pathname).toBe(Urls.transformJobList());
   });
 
-  it("hides the row action menu for users who cannot edit the job", async () => {
+  it("hides row action menu for users who cannot edit job", async () => {
     await setup({
       jobs: [
         createMockTransformJob({

@@ -181,7 +181,7 @@ describe("TargetSection", () => {
     );
   });
 
-  it("should not render a edit table metadata button when the user cannot change the target tables metadata", async () => {
+  it("hides Edit this table link when user cannot change target table metadata", async () => {
     setup({
       transform: createMockTransform({
         table: createMockTable({ can_write: false }),
@@ -196,7 +196,7 @@ describe("TargetSection", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("should link you to the target tables metadata when the user can change it but not the transform", async () => {
+  it("links to target table metadata when user can change it but not transform", async () => {
     setup({
       transform: createMockTransform({
         can_write: false,

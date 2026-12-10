@@ -220,7 +220,7 @@ function ExistingTagSelectItem({
         {tag.name}
         {!selectable && (
           <Tooltip
-            label={t`This tag contains a transform you don't have permission to edit.`}
+            label={t`This tag contains a transform that you can't edit here.`}
           >
             <Icon
               className={S.lockIcon}

@@ -92,11 +92,9 @@ const TRANSFORM: Transform = createMockTransform({
 
 type SetupOpts = {
   initialRoute: string;
-  // remote sync is set up in read-only mode, or else in read-write mode
   isRemoteSyncReadOnly: boolean;
   isRemoteSyncEnabled?: boolean;
   extraDatabases?: Database[];
-  // the transforms permission of the current user on the Sample Database
   sampleDatabaseTransformsPermission?: Database["transforms_permissions"];
   transforms?: Transform[];
   currentUser?: User;
@@ -605,8 +603,8 @@ const QUERY_TRANSFORM = createMockTransform({
   target: { ...TRANSFORM.target, database: WRITABLE_DB.id },
 });
 
-describe("transform page and the transforms permission", () => {
-  it("is editable when the user has the transforms permission on its source database", async () => {
+describe("transform page write access", () => {
+  it("is editable when user can write transform", async () => {
     setup({
       initialRoute: `/data-studio/transforms/${QUERY_TRANSFORM.id}`,
       isRemoteSyncReadOnly: false,
@@ -633,7 +631,7 @@ describe("transform page and the transforms permission", () => {
     ).toHaveTextContent("Edit definition");
   });
 
-  it("is read-only when the user lacks the transforms permission on its source database", async () => {
+  it("is read-only when user cannot write transform", async () => {
     setup({
       initialRoute: `/data-studio/transforms/${QUERY_TRANSFORM.id}`,
       isRemoteSyncReadOnly: false,
@@ -641,7 +639,6 @@ describe("transform page and the transforms permission", () => {
       transforms: [TRANSFORM, { ...QUERY_TRANSFORM, can_write: false }],
       currentUser: ANALYST,
       sampleDatabaseTransformsPermission: "none",
-      // the user may write transforms on another database only
       extraDatabases: [WRITABLE_DB],
     });
 

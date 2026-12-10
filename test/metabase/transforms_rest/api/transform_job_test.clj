@@ -694,7 +694,7 @@
                                                                         (str "transform-job/" job-id "/run")))))))))))))))))
 
 (deftest job-responses-say-whether-user-can-write-job-test
-  (testing "GET, PUT and the list of /api/transform-job say whether the current user can write the job"
+  (testing "GET and PUT /api/transform-job/:id and GET /api/transform-job say whether the user can write the job"
     (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
       (mt/with-premium-features #{:advanced-permissions :transforms-basic}
         (mt/with-temp [:model/Transform                {transform-id :id} {:name "Tagged"}

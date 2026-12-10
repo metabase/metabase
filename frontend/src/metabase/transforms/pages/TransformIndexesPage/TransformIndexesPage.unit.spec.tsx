@@ -286,7 +286,7 @@ describe("TransformIndexesPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("hides the create index button when the user cannot edit the transform", async () => {
+  it("hides create index button when user cannot edit transform", async () => {
     setup({
       transform: createMockTransform({
         id: 1,

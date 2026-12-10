@@ -593,7 +593,7 @@
                 (mt/user-http-request :crowberto :get 200 "user/current")))))))
 
 (deftest get-current-user-transforms-permissions-test
-  (testing "GET /api/user/current says whether the user may use and create transforms, in every edition"
+  (testing "GET /api/user/current returns the transforms flags without any premium feature"
     (mt/with-premium-features #{}
       (testing "a superuser"
         (is (=? {:permissions {:can_access_transforms true :can_create_transforms true}}

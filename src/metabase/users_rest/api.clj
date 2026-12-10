@@ -366,8 +366,9 @@
              (= :read-and-write (perms/some-collection-permission-for-user (collection-user-info user))))))
 
 (mr/def ::user-permissions
-  "Permission flags for the current user, used by the FE to decide which UI elements to show. The other `can_access_*`
-  flags, `is_data_analyst`, and `is_group_manager` are only included when `advanced-permissions` is enabled."
+  "Permission flags for the current user, used by the FE to decide which UI elements to show. `is_data_analyst`,
+  `is_group_manager`, and every `can_access_*` flag except `can_access_transforms` are only included when
+  `advanced-permissions` is enabled."
   [:map
    [:can_create_queries        :boolean]
    [:can_create_native_queries :boolean]

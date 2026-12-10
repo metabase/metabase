@@ -270,8 +270,8 @@
                   (native-transform-write-allowed? instance source-db-id nil))))))
 
 (defn current-user-can-access-transforms?
-  "Whether the current user may use transforms: a superuser, or an entitled data analyst with the transforms permission
-  on a Database other than the audit one."
+  "Whether the current user is a superuser, or an entitled data analyst with the transforms permission on a Database
+  other than the audit one. Ignores whether transforms are enabled."
   []
   (boolean
    (or api/*is-superuser?*
@@ -281,8 +281,8 @@
                                                          :exclude-db-ids [audit/audit-db-id])))))
 
 (defn current-user-can-create-transforms?
-  "Whether the current user may create a transform: they may use transforms, and synced content is not read-only where
-  they work."
+  "Whether `current-user-can-access-transforms?` is true and synced content is not read-only where the current user
+  works. Ignores whether transforms are enabled."
   []
   (and (not (remote-sync/current-worktree-read-only?))
        (current-user-can-access-transforms?)))
