@@ -308,6 +308,24 @@
                    {:results     (search.tu/search-results "orders" {:search-engine "appdb"})
                     :main-active (get-in @handle [mdb/default-worktree-id :active])}))))))))
 
+(deftest ^:synchronized failed-builds-wait-before-another-request-test
+  (when config/ee-available?
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "failed-build-test-branch"}]
+      (let [builds (atom 0)
+            handle @#'search.worktree/builds-component]
+        (mt/with-dynamic-fn-redefs [search.worktree/build-worktree-index!
+                                    (fn []
+                                      (swap! builds inc)
+                                      (throw (ex-info "Failed to obtain cluster lock: test" {:lock-names ["test"]})))]
+          (mdb/with-worktree-scope worktree-id
+            (some-> (search.worktree/request-index-build!) deref)
+            (let [again (search.worktree/request-index-build!)]
+              (mc/swap! handle update :retry-at dissoc worktree-id)
+              (some-> (search.worktree/request-index-build!) deref)
+              (testing "a build that fails is not requested again until its delay has passed"
+                (is (= {:again nil, :builds 2}
+                       {:again again, :builds @builds}))))))))))
+
 (deftest ^:synchronized requested-builds-test
   (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
     (search.index/ensure-ready!)
