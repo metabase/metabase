@@ -205,14 +205,16 @@ A Metabase that only pulls changes doesn’t create a Library of its own. It get
 
 At this point, you should be all set up. Exit Admin, then reload your browser. You should see the Library in your production Metabase.
 
-On self-hosted Metabases, you can also set up Git integration on a production Metabase with environment variables. These variables keep the feature's earlier name, Remote sync.
+On self-hosted Metabases, you can also set up Git integration on a production Metabase with environment variables.
 
-- [`MB_REMOTE_SYNC_URL`](../../configuring-metabase/environment-variables.md#mb_remote_sync_url)
-- [`MB_REMOTE_SYNC_TYPE`](../../configuring-metabase/environment-variables.md#mb_remote_sync_type). Use `read-only` for Pull changes only and `read-write` for Pull and push changes.
-- [`MB_REMOTE_SYNC_TOKEN`](../../configuring-metabase/environment-variables.md#mb_remote_sync_token)
-- [`MB_REMOTE_SYNC_BRANCH`](../../configuring-metabase/environment-variables.md#mb_remote_sync_branch)
-- [`MB_REMOTE_SYNC_AUTO_IMPORT`](../../configuring-metabase/environment-variables.md#mb_remote_sync_auto_import)
-- [`MB_REMOTE_SYNC_AUTO_IMPORT_RATE`](../../configuring-metabase/environment-variables.md#mb_remote_sync_auto_import_rate)
+- [`MB_GIT_SYNC_URL`](../../configuring-metabase/environment-variables.md#mb_git_sync_url)
+- [`MB_GIT_SYNC_TYPE`](../../configuring-metabase/environment-variables.md#mb_git_sync_type). Use `read-only` for Pull changes only and `read-write` for Pull and push changes.
+- [`MB_GIT_SYNC_TOKEN`](../../configuring-metabase/environment-variables.md#mb_git_sync_token)
+- [`MB_GIT_SYNC_BRANCH`](../../configuring-metabase/environment-variables.md#mb_git_sync_branch)
+- [`MB_GIT_SYNC_AUTO_IMPORT`](../../configuring-metabase/environment-variables.md#mb_git_sync_auto_import)
+- [`MB_GIT_SYNC_AUTO_IMPORT_RATE`](../../configuring-metabase/environment-variables.md#mb_git_sync_auto_import_rate)
+
+The earlier `MB_REMOTE_SYNC_*` variable names still work.
 
 ## Syncing transforms
 
