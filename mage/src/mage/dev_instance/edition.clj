@@ -34,8 +34,9 @@
                             " all-features, and so on. Default: none. Saved")
     :validate [(set token-kinds) (str "must be one of " (str/join ", " token-kinds))]]
    [nil "--config-file PATH" (str "up: preseed users and settings from this Metabase config file. Only an ee"
-                                  " backend reads it. A relative path is relative to the worktree. `none` stops"
-                                  " using a saved one. Saved")]])
+                                  " backend whose licence token has the config-text-file feature reads it. A"
+                                  " relative path is relative to the worktree. `none` stops using a saved one."
+                                  " Saved")]])
 
 (defn- config-file
   "The canonical path of the file that `--config-file` names, or nil when there is none. Throws when the path is

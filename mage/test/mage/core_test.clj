@@ -93,12 +93,19 @@
                "If none fits, add a new name to mage.util/task-groups. Its position there sets the section order.")))))
 
 (deftest bb-task-has-example-test
-  (doseq [task-name (u/public-bb-tasks-list)
-          cmd [(str "./bin/mage " task-name " -h")
-               (str "./bin/mage " task-name " --help")]]
-    (println "Checking examples for command:" cmd)
-    (testing (format "%s has examples with: '%s'" task-name cmd)
-      (is (str/includes? (u/sh cmd) "Examples:")))))
+  ;; A task that reads the developer's own configuration, as dev-instance does, must not make this test depend
+  ;; on what that developer keeps there.
+  (fs/with-temp-dir [config-home {}]
+    (doseq [task-name (u/public-bb-tasks-list)
+            cmd [(str "./bin/mage " task-name " -h")
+                 (str "./bin/mage " task-name " --help")]]
+      (println "Checking examples for command:" cmd)
+      (testing (format "%s has examples with: '%s'" task-name cmd)
+        (is (str/includes? (:out (bt/shell {:out       :string
+                                            :dir       u/project-root-directory
+                                            :extra-env {"XDG_CONFIG_HOME" (str config-home)}}
+                                           cmd))
+                           "Examples:"))))))
 
 (deftest invalid-task-names-print-help-test
   (doseq [task-name ["foo" "bar" "baz"]]

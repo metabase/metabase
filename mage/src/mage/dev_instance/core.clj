@@ -366,8 +366,13 @@
   state of all components, has an entry for it: from its start until `stop`, `down`, or the `up` that turns it
   off."
   [component settings state]
-  (if-let [status (:status component)]
-    (status (context component settings state))
+  (if-let [status-step (:status component)]
+    (try
+      (status-step (context component settings state))
+      (catch Exception e
+        (throw (ex-info (str "Could not read the status of " (:name component) ": " (ex-message e))
+                        {::error true}
+                        e))))
     {:state (if (contains? state (:name component)) :running :stopped)}))
 
 (defn- running? [component settings state]
@@ -614,16 +619,21 @@
       (fs/delete-if-exists (state-file dir)))))
 
 (defn- component-status
-  "What `status` reports for `component`: its name, `:state`, `:ready`, and the other keys of its status step."
+  "What `status` reports for `component`: its name, `:state`, `:ready`, and the other keys of its status step.
+  The state is `unknown`, with the `:error`, when the status step throws."
   [component settings state]
-  (let [ctx      (context component settings state)
-        status   (status component settings state)
-        running? (= :running (:state status))]
+  (let [reported (try
+                   (status component settings state)
+                   (catch clojure.lang.ExceptionInfo e
+                     {:state :unknown :error (ex-message (or (ex-cause e) e))}))
+        running? (= :running (:state reported))]
     (merge {:name  (:name component)
-            :state (name (:state status))
+            :state (name (:state reported))
             :ready (boolean (and running?
-                                 (try (ready? component ctx) (catch Exception _ false))))}
-           (dissoc status :state))))
+                                 (try
+                                   (ready? component (context component settings state))
+                                   (catch Exception _ false))))}
+           (dissoc reported :state))))
 
 (defn- status-line [name-width {:keys [state ready] component-name :name :as status}]
   (str/join "  " (concat [(format (str "%-" name-width "s") component-name) state]
@@ -871,8 +881,11 @@
                     :poll-ms          poll-ms})]
     (cond
       go-on?         (run-past-problems problems (instance) parsed)
+      help?          (do (print-help task components user-dir)
+                         (when (seq problems)
+                           (println (c/yellow (str "\nThe components above are those that loaded:\n"
+                                                   (str/join "\n" problems))))))
       (seq problems) (fail (first problems))
-      help?          (print-help task components user-dir)
       :else          (run-checked (instance) parsed))))
 
 (def ^:private repository-component-directory

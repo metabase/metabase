@@ -432,6 +432,17 @@
                 "mise      stopped"
                 "No process of the instance is running."]
                (str/split-lines (mage! root components "status")))))
+      (testing "a component whose status step throws is reported as unknown, with the others"
+        (let [components (assoc-in components [0 :status] (fn [_] (throw (ex-info "the socket is gone" {}))))]
+          (is (= [{:name "app-db" :state "unknown" :ready false :error "the socket is gone"}
+                  {:name "backend" :state "running" :ready false :port 3007}
+                  {:name "mise" :state "stopped" :ready false}]
+                 (:components (json/parse-string (mage! root components "status" "--json") true))))
+          (is (= "app-db    unknown  error=the socket is gone"
+                 (first (str/split-lines (mage! root components "status")))))
+          (testing "and up fails with a message that names the component"
+            (is (= "Could not read the status of app-db: the socket is gone"
+                   (error-message! root components "up"))))))
       (testing "status works when local/dev-instance/ is missing"
         (fs/delete-tree (instance-dir root))
         (is (= ["running" "running" "stopped"]

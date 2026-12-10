@@ -445,6 +445,10 @@
           (is (= (str "The component file " (fs/path user-dir "backend.clj") " yields a component named \"backend\","
                       " and another component has that name.")
                  (error! "up"))))
+        (testing "--help still prints the help, and says what did not load"
+          (let [output (mage! root user-dir [(journal-component "backend")] "--help")]
+            (is (str/includes? output "Subcommands:"))
+            (is (str/includes? output (str "The component file " (fs/path user-dir "backend.clj") " yields")))))
         (testing "the same errors fail every subcommand"
           (write-config! user-dir {:components ["absent.clj"]})
           (doseq [subcommand ["stop" "down" "status"]]
