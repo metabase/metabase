@@ -21,23 +21,18 @@ export const getListState = (
   const optionsByValue = new Map(
     options.map((option) => [option.value, option]),
   );
-  const orderedOptions = new Map<string, CheckboxValueOption>();
-  const add = (value: string) => {
-    if (!orderedOptions.has(value)) {
-      orderedOptions.set(
-        value,
-        optionsByValue.get(value) ?? { value, label: value },
-      );
-    }
-  };
-  // list order: previously-selected first, custom values last
-  initialValues.forEach(add);
-  options.forEach(({ value }) => add(value));
-  selectedValues.forEach(add);
-
+  // list order: previously-selected first, new custom values last
+  const values = new Set([
+    ...initialValues,
+    ...optionsByValue.keys(),
+    ...selectedValues,
+  ]);
   const search = query.trim().toLowerCase();
   const selected = new Set(selectedValues);
-  const items = Array.from(orderedOptions.values())
+  const items = Array.from(
+    values,
+    (value) => optionsByValue.get(value) ?? { value, label: value },
+  )
     .filter(({ label }) => label.toLowerCase().includes(search))
     .map((option) => ({ ...option, isChecked: selected.has(option.value) }));
 
