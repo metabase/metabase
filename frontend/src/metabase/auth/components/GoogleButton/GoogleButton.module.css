@@ -8,11 +8,11 @@
 }
 
 /*
-  Without FedCM (e.g. Safari), Google's script renders the One Tap prompt as an iframe in this container, appended
-  to <body>. When the iframe element's color-scheme (dark, from the page) differs from the light document inside it,
-  the browser paints an opaque backdrop: a white box around the prompt.
+  Without FedCM (e.g. Safari), Google renders the One Tap prompt in an iframe that it adds under <body>, outside
+  the button. When the iframe's color-scheme (dark, from the page) differs from its light document, the browser
+  paints an opaque backdrop: a white box around the prompt.
   https://www.w3.org/TR/css-color-adjust-1/#color-scheme-effect
 */
-:global(#credential_picker_container) {
+:global(iframe[src^="https://accounts.google.com/gsi/iframe/"]) {
   color-scheme: light;
 }
