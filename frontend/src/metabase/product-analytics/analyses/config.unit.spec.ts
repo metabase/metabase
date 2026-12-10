@@ -2,7 +2,7 @@ import type { DatePickerValue } from "metabase/querying/common/types";
 import { serializeDateParameterValue } from "metabase/querying/parameters/utils/parsing";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
-import { ORDERS_ID, createOrdersTable } from "metabase-types/api/mocks/presets";
+import { ORDERS_ID } from "metabase-types/api/mocks/presets";
 
 import { getTableQuery } from "../base-query";
 import {
@@ -11,6 +11,7 @@ import {
 } from "../event-definition";
 import {
   ORDERS_EVENT_TABLE,
+  getColumnUniqueKey,
   getHabitDrill,
   getHabitQuery,
   getJsBreakout,
@@ -20,7 +21,7 @@ import { computeAnalysisSettings } from "./config";
 import type { AnalysisContext } from "./types";
 
 const CONTEXT: AnalysisContext = {
-  table: createOrdersTable(),
+  table: ORDERS_EVENT_TABLE,
   metadataProvider: SAMPLE_PROVIDER,
 };
 
@@ -50,6 +51,8 @@ const EVENT = toJsEventDefinition(
 
 const HABIT_DEFAULTS = {
   base_query: Lib.toJsQuery(TABLE_QUERY),
+  "columns.person": getColumnUniqueKey(TABLE_QUERY, "USER_ID"),
+  "columns.timestamp": getColumnUniqueKey(TABLE_QUERY, "CREATED_AT"),
   date_range: "past90days",
   counting: "person",
   granularity: "day",
@@ -79,6 +82,8 @@ describe("computeAnalysisSettings", () => {
     expect(
       computeAnalysisSettings("habit", CONTEXT, {
         base_query: Lib.toJsQuery(FILTERED_QUERY),
+        "columns.person": getColumnUniqueKey(TABLE_QUERY, "PRODUCT_ID"),
+        "columns.timestamp": getColumnUniqueKey(TABLE_QUERY, "CREATED_AT"),
         date_range: "2026-01-01~2026-03-31",
         counting: "person",
         granularity: "week",
@@ -91,6 +96,8 @@ describe("computeAnalysisSettings", () => {
       }),
     ).toEqual({
       base_query: Lib.toJsQuery(FILTERED_QUERY),
+      "columns.person": getColumnUniqueKey(TABLE_QUERY, "PRODUCT_ID"),
+      "columns.timestamp": getColumnUniqueKey(TABLE_QUERY, "CREATED_AT"),
       date_range: "2026-01-01~2026-03-31",
       counting: "person",
       granularity: "week",
@@ -176,6 +183,8 @@ describe("computeAnalysisSettings", () => {
     ],
     ["a date range that isn't a string", { date_range: 90 }],
     ["a base query that isn't an object", { base_query: "query" }],
+    ["a person column that's a name", { "columns.person": "USER_ID" }],
+    ["a timestamp column that isn't a string", { "columns.timestamp": 1 }],
     [
       "a base query with more than one stage",
       { base_query: Lib.toJsQuery(Lib.appendStage(FILTERED_QUERY)) },
@@ -203,11 +212,25 @@ describe("computeAnalysisSettings", () => {
     );
   });
 
+  it("throws when the table has no column for a role", () => {
+    const context = {
+      ...CONTEXT,
+      table: {
+        ...ORDERS_EVENT_TABLE,
+        event_settings: {
+          ...ORDERS_EVENT_TABLE.event_settings,
+          "columns.person": "NOT_A_COLUMN",
+        },
+      },
+    };
+
+    expect(() => computeAnalysisSettings("habit", context, {})).toThrow();
+  });
+
   it("drops stored keys the kind doesn't have", () => {
     expect(
       computeAnalysisSettings("habit", CONTEXT, {
         "funnel.window": { value: 1, unit: "day" },
-        "columns.person": "user_id",
       }),
     ).toEqual(HABIT_DEFAULTS);
   });

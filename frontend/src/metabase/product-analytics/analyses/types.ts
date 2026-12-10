@@ -2,8 +2,8 @@ import type { CompleteSettingDefinitions } from "metabase/viz-core";
 import type * as Lib from "metabase-lib";
 import type {
   CardDisplayType,
+  CommonProductAnalysis,
   HabitAnalysis,
-  ProductAnalysis,
   ProductAnalysisCounting,
   ProductAnalysisGranularity,
   ProductAnalyticsKind,
@@ -21,19 +21,10 @@ export type AnalysisContext = {
 };
 
 /**
- * The settings every kind of analysis has: what it stores, without its kind
- * and role columns, and a drill, which isn't saved.
+ * The settings every kind of analysis has: what it stores, and a drill, which
+ * isn't saved.
  */
-export type CommonSettings = Pick<
-  ProductAnalysis,
-  | "base_query"
-  | "date_range"
-  | "counting"
-  | "granularity"
-  | "display.settings"
-  | "display.colors"
-  | "breakout"
-> & {
+export type CommonSettings = CommonProductAnalysis & {
   /** A clicked cell, and what to show for it in a modal. */
   drill: Lib.AnalysisDrill | null;
 };

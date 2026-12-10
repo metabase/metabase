@@ -33,8 +33,11 @@ import { defer } from "metabase/utils/promise";
 import { checkNotNull } from "metabase/utils/types";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
-import { createMetadataProvider } from "metabase-lib/test-helpers";
-import type { Card, Dataset, TokenFeatures } from "metabase-types/api";
+import {
+  SAMPLE_PROVIDER,
+  createMetadataProvider,
+} from "metabase-lib/test-helpers";
+import type { Card, Dataset, Table, TokenFeatures } from "metabase-types/api";
 import {
   createMockCard,
   createMockCollection,
@@ -50,10 +53,16 @@ import {
   createMockTokenFeatures,
   createMockUser,
 } from "metabase-types/api/mocks";
+import { PRODUCTS_ID } from "metabase-types/api/mocks/presets";
 
 import { getSavedSettings } from "../analysis-card";
+import { getTableQuery } from "../base-query";
 import { getRoutes } from "../routes";
-import { getHabitDrill, getHabitQuery } from "../test-utils";
+import {
+  getColumnUniqueKey,
+  getHabitDrill,
+  getHabitQuery,
+} from "../test-utils";
 import { decodeSettings, encodeSettings } from "../url-state";
 import {
   JUST_CREATED_STATE,
@@ -100,6 +109,40 @@ const EVENT_TABLE = createMockTable({
     }),
   ],
 });
+
+const PEOPLE_ID_FIELD = createMockField({
+  id: 21,
+  table_id: 2,
+  name: "id",
+  display_name: "ID",
+  base_type: "type/Text",
+  effective_type: "type/Text",
+  semantic_type: "type/PK",
+});
+
+const PEOPLE_TABLE = createMockTable({
+  id: 2,
+  db_id: 1,
+  schema: "public",
+  name: "people",
+  display_name: "People",
+  fields: [PEOPLE_ID_FIELD],
+});
+
+/** The event table, with its person column linked to the people table. */
+const EVENT_TABLE_WITH_PEOPLE: Table = {
+  ...EVENT_TABLE,
+  fields: EVENT_TABLE.fields?.map((field) =>
+    field.name === "user_id"
+      ? {
+          ...field,
+          semantic_type: "type/FK",
+          fk_target_field_id: PEOPLE_ID_FIELD.id,
+          target: PEOPLE_ID_FIELD,
+        }
+      : field,
+  ),
+};
 
 const METADATA_PROVIDER = createMetadataProvider({
   databaseId: EVENT_TABLE.db_id,
@@ -155,6 +198,7 @@ const HABIT_DATASET: Dataset = createMockDataset({
 });
 
 type SetupOpts = {
+  tables?: Table[];
   card?: Card;
   dataset?: Dataset;
   cardRun?: Dataset | Promise<Dataset>;
@@ -165,6 +209,7 @@ type SetupOpts = {
 };
 
 const setup = ({
+  tables = [EVENT_TABLE],
   card = CARD,
   dataset = createMockDataset(),
   cardRun = dataset,
@@ -183,7 +228,7 @@ const setup = ({
   if (tokenFeatures !== undefined) {
     setupEnterprisePlugins();
   }
-  setupTablesEndpoints([EVENT_TABLE]);
+  setupTablesEndpoints(tables);
   setupCardEndpoints(card);
   setupCardQueryEndpoints(card, cardRun);
   setupAdhocQueryEndpoint(adhocRun);
@@ -355,6 +400,35 @@ describe("SavedAnalysisPage", () => {
       within(dialog).getByRole("button", { name: "Close" }),
     );
     await waitFor(() => expect(router.location.hash).toBe(""));
+  });
+
+  it("asks for a people table on the saved person column, not the table's", async () => {
+    const analysis = {
+      ...ANALYSIS,
+      "columns.person": getColumnKey("device_id"),
+    };
+    const drill = getHabitDrill(
+      getHabitQuery(EVENT_TABLE, METADATA_PROVIDER),
+      6,
+    );
+    setup({
+      tables: [EVENT_TABLE_WITH_PEOPLE, PEOPLE_TABLE],
+      card: { ...CARD, product_analysis: analysis },
+      dataset: HABIT_DATASET,
+      initialRoute: `/product-analysis/${CARD.id}#${encodeSettings({
+        ...getSavedSettings(analysis),
+        drill,
+      })}`,
+    });
+
+    const dialog = await screen.findByRole("dialog", {
+      name: "People active in 6 weeks",
+    });
+    expect(
+      await within(dialog).findByText(
+        "Ask an admin to link a people table to see people's properties here.",
+      ),
+    ).toBeInTheDocument();
   });
 
   describe("display options", () => {
@@ -694,6 +768,103 @@ describe("SavedAnalysisPage", () => {
         (breakout) => Lib.displayInfo(query, 0, breakout).displayName,
       ),
     ).toEqual(["Device ID"]);
+  });
+
+  it("doesn't warn when the analysis uses the table's role columns", async () => {
+    setup();
+
+    expect(
+      await screen.findByRole("button", { name: "by week" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("img", {
+        name: "The event settings for Events have changed",
+      }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("warns when the table's role columns have changed, and updates to them until undone", async () => {
+    const { router } = setup({
+      card: {
+        ...CARD,
+        product_analysis: {
+          ...ANALYSIS,
+          "columns.person": getColumnKey("device_id"),
+        },
+      },
+    });
+
+    expect(
+      await screen.findByRole("img", {
+        name: "The event settings for Events have changed",
+      }),
+    ).toBeInTheDocument();
+    await userEvent.hover(screen.getByRole("button", { name: /^Setup/ }));
+    expect(
+      await screen.findByText(
+        "This analysis still uses the settings it was saved with.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Person column changed from Device ID to User ID"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Use new settings" }),
+    );
+
+    expect(
+      await screen.findByText("Updated to the new event settings"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("img", {
+        name: "The event settings for Events have changed",
+      }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    expect(decodeSettings(router.location.hash.slice(1))).toMatchObject({
+      "columns.person": getColumnKey("user_id"),
+    });
+    await waitFor(() => expect(getQueryRuns()).toHaveLength(1));
+
+    await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+
+    expect(
+      await screen.findByRole("img", {
+        name: "The event settings for Events have changed",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(router.location.hash).toBe("");
+  });
+
+  it("warns about a saved role column the table no longer has", async () => {
+    setup({
+      card: {
+        ...CARD,
+        product_analysis: {
+          ...ANALYSIS,
+          // A column of another table, which the event table doesn't have.
+          "columns.person": getColumnUniqueKey(
+            getTableQuery(SAMPLE_PROVIDER, PRODUCTS_ID),
+            "CATEGORY",
+          ),
+        },
+      },
+    });
+
+    expect(
+      await screen.findByRole("img", {
+        name: "The event settings for Events have changed",
+      }),
+    ).toBeInTheDocument();
+    await userEvent.hover(screen.getByRole("button", { name: /^Setup/ }));
+    expect(
+      await screen.findByText(
+        "Person column changed from a deleted column to User ID",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("offers to add a new analysis to a dashboard, with its setup open", async () => {

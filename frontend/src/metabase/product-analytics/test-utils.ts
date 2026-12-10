@@ -134,7 +134,6 @@ export function getHabitQuery(
     getAnalysisState({
       kind: "habit",
       settings,
-      table,
       baseQuery: Lib.fromJsQuery(metadataProvider, settings.base_query),
     }),
   );

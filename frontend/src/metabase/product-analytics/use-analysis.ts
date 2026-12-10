@@ -18,7 +18,7 @@ import type {
 import { computeAnalysisSettings, getAnalysisConfig } from "./analyses/config";
 import type { AnalysisSettingsByKind, ColorSlot } from "./analyses/types";
 import { getProductAnalysis } from "./analysis-card";
-import { type RoleColumnKeys, getAnalysisState } from "./analysis-state";
+import { getAnalysisState } from "./analysis-state";
 import { applyDisplaySettings } from "./display-settings";
 import { useAnalysisRun } from "./use-analysis-run";
 import { useStableQuery } from "./use-stable-value";
@@ -71,7 +71,6 @@ type BuildAnalysisOptions<K extends ProductAnalyticsKind> = {
   kind: K;
   table: Table;
   storedSettings: Record<string, unknown>;
-  roleColumnKeys: RoleColumnKeys | undefined;
   metadataProvider: Lib.MetadataProvider;
 };
 
@@ -79,7 +78,6 @@ function buildAnalysis<K extends ProductAnalyticsKind>({
   kind,
   table,
   storedSettings,
-  roleColumnKeys,
   metadataProvider,
 }: BuildAnalysisOptions<K>): AnalysisBuild<K> {
   let settings: AnalysisSettingsByKind[K];
@@ -99,9 +97,7 @@ function buildAnalysis<K extends ProductAnalyticsKind>({
     const analysisState = getAnalysisState({
       kind,
       settings,
-      table,
       baseQuery,
-      roleColumnKeys,
     });
     const derivedVizSettings = config.getVizSettings(settings);
     return {
@@ -115,14 +111,7 @@ function buildAnalysis<K extends ProductAnalyticsKind>({
         settings["display.settings"],
       ),
       colorSlots: config.getColorSlots(settings),
-      productAnalysis: getProductAnalysis({
-        kind,
-        settings,
-        roleColumnKeys: {
-          "columns.person": analysisState["columns.person"],
-          "columns.timestamp": analysisState["columns.timestamp"],
-        },
-      }),
+      productAnalysis: getProductAnalysis({ kind, settings }),
       query: Lib.buildProductAnalyticsQuery({ ...analysisState, drill: null }),
       drill: buildDrill(analysisState),
     };
@@ -137,8 +126,6 @@ type UseAnalysisOptions<K extends ProductAnalyticsKind> = {
   table: Table | undefined;
   /** The settings the user changed. Invalid values fall back to defaults. */
   storedSettings: Record<string, unknown>;
-  /** A saved analysis's role columns. Without them, the table's roles. */
-  roleColumnKeys?: RoleColumnKeys;
   /**
    * The saved card to run instead of the built query, while the analysis is
    * the saved one.
@@ -159,10 +146,7 @@ type UseAnalysisResult<K extends ProductAnalyticsKind> = {
   /** The user's display settings, with the derived chart settings over them. */
   vizSettings: VisualizationSettings | undefined;
   colorSlots: ColorSlot[] | undefined;
-  /**
-   * The analysis to save: its settings, and the role columns its query was
-   * built with. Undefined along with the query.
-   */
+  /** The analysis to save. Undefined along with the query. */
   productAnalysis: ProductAnalysis | undefined;
   /**
    * The query that runs. Undefined without a table, and when it can't be
@@ -189,7 +173,6 @@ export const useAnalysis = <K extends ProductAnalyticsKind>({
   kind,
   table,
   storedSettings,
-  roleColumnKeys,
   cardId,
 }: UseAnalysisOptions<K>): UseAnalysisResult<K> => {
   const metadataProvider = useMetadataProvider(table?.db_id ?? null);
@@ -200,11 +183,10 @@ export const useAnalysis = <K extends ProductAnalyticsKind>({
             kind,
             table,
             storedSettings,
-            roleColumnKeys,
             metadataProvider,
           })
         : undefined,
-    [kind, table, storedSettings, roleColumnKeys, metadataProvider],
+    [kind, table, storedSettings, metadataProvider],
   );
   const query = useStableQuery(build?.query);
   const drillQuery = useStableQuery(build?.drill?.query);

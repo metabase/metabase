@@ -28,7 +28,7 @@ export type ProductAnalysisGranularity = "day" | "week" | "month";
 export type HabitAnalysisValues = "count" | "percent";
 
 /** What every kind of analysis stores. */
-type CommonProductAnalysis = {
+export type CommonProductAnalysis = {
   /**
    * A one-stage query on the event table that holds the analysis's filters.
    * The date range isn't in it.

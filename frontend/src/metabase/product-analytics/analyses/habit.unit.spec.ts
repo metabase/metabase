@@ -7,7 +7,7 @@ import { ORDERS_ID } from "metabase-types/api/mocks/presets";
 
 import { getTableQuery } from "../base-query";
 import type { DrillValue } from "../drills/drill";
-import { getJsBreakout } from "../test-utils";
+import { getColumnUniqueKey, getJsBreakout } from "../test-utils";
 
 import { HABIT_CONFIG } from "./habit";
 import type { HabitSettings } from "./types";
@@ -18,6 +18,8 @@ const BY_MONTH = getJsBreakout(TABLE_QUERY, "Created At", "month");
 
 const SETTINGS: HabitSettings = {
   base_query: Lib.toJsQuery(TABLE_QUERY),
+  "columns.person": getColumnUniqueKey(TABLE_QUERY, "USER_ID"),
+  "columns.timestamp": getColumnUniqueKey(TABLE_QUERY, "CREATED_AT"),
   date_range: "past90days",
   counting: "person",
   granularity: "day",
