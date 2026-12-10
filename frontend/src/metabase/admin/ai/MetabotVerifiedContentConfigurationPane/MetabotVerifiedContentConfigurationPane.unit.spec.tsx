@@ -45,7 +45,7 @@ describe("MetabotVerifiedContentConfigurationPane", () => {
     ).toBeInTheDocument();
   });
 
-  it("should count synced collections, not Official badges, while Git integration is on", () => {
+  it("should count synced collections while Git integration is on", () => {
     setup({ useVerifiedContent: true, isRemoteSyncEnabled: true });
     expect(
       screen.getByText(/in a collection synced with Git/),

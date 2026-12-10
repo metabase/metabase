@@ -351,7 +351,8 @@
                 :notes        ["Total results: 0"
                                "<no-results>"
                                "Only these entity types were searched: dashboard, metric. If other types could match, add them to `entity_types`."
-                               "This Metabot only uses curated content: verified content, content in official collections, and Library content."
+                               (str "This Metabot only uses curated content: verified content, content in official "
+                                    "collections, and Library content.")
                                "This Metabot searches only inside its own collection."
                                retry-note
                                "</no-results>"]}
@@ -364,7 +365,8 @@
                 :notes        ["Total results: 0"
                                failed-note
                                "<no-results>"
-                               "This Metabot only uses curated content: verified content, content in official collections, and Library content."
+                               (str "This Metabot only uses curated content: verified content, content in official "
+                                    "collections, and Library content.")
                                retry-note
                                "</no-results>"]}
                (explain #'search/search-tool {:keyword_queries ["zzz" "broken"]} {:use_verified_content true})))))))
