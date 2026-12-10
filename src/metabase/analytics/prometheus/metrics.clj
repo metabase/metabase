@@ -199,8 +199,8 @@
    (prometheus/histogram :metabase-search/operation-duration-ms
                          {:description (str "Search duration in milliseconds, once per API search, Metabot search or "
                                             "ranked MCP search. The caller is `api`, `metabot` or `mcp`. The outcome "
-                                            "is `success`, `partial` (some of a Metabot or MCP search's queries "
-                                            "failed), `rejected` (a 4xx error) or `error`.")
+                                            "is `success`, `partial` (a Metabot search returned results although "
+                                            "some of its queries failed), `rejected` (a 4xx error) or `error`.")
                           :labels      [:caller :outcome]
                           ;; Three edges per decade (1, 2.5, 5), so a percentile read from these buckets is within a
                           ;; factor of 2.5 anywhere in the range. 30000 replaces 25000 because it is the search-permit
@@ -221,10 +221,11 @@
                           :buckets     [5 10 25 50 100 250 500 1000 2500 5000 10000 30000]})
    (prometheus/counter :metabase-search/stage-ms
                        {:description (str "Total milliseconds spent in each search stage, by caller, blank queries "
-                                          "included. API searches record `rank`, `page` and `model-set`; Metabot "
-                                          "and MCP searches record `rank` and `enrich`. Stages do not nest, so "
-                                          "their totals add up. Metabot and MCP searches rank their queries in "
-                                          "parallel, so their rank totals can exceed wall-clock time.")
+                                          "included. Every caller records `rank` and `page`; API searches add "
+                                          "`model-set` when they count available models, and Metabot and MCP "
+                                          "searches add `enrich`. Stages do not nest, so their totals add up. "
+                                          "Metabot and MCP searches rank their queries in parallel, so their rank "
+                                          "totals can exceed wall-clock time.")
                         :labels      [:caller :stage]})
    (prometheus/counter :metabase-search/response-ok
                        {:description "Number of successful search requests."})
