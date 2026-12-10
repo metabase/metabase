@@ -14,17 +14,20 @@
 (set! *warn-on-reflection* true)
 
 (defn curated-only-text
-  "The sentences that tell the model a curated-only Metabot uses only curated content, and what counts as curated now.
+  "The sentences that tell the model a Metabot is limited to curated content, and what counts as curated now.
+  With `:search`, they say only its search is limited, for a profile whose tools reach content that isn't curated.
   See [[collections.curation/curated?]]."
-  []
-  ;; While Git integration is on, synced collections are the official ones, and the sidebar lists them under
-  ;; "Official collections". A collection can keep an Official badge then, so the reason is spelled out.
-  ;; Turning Git integration off clears the synced flags, so the other list leaves synced content out.
-  (if (:remote-sync-enabled? (collections.curation/curation-opts))
-    (str "This Metabot only uses curated content: verified content, content in collections synced with Git, and "
-         "Library content. Git integration is on, so synced collections are the official ones, and an Official "
-         "badge alone doesn't count.")
-    "This Metabot only uses curated content: verified content, content in official collections, and Library content."))
+  ([] (curated-only-text :tools))
+  ([scope]
+   ;; While Git integration is on, synced collections are the official ones, and the sidebar lists them under
+   ;; "Official collections". A collection can keep an Official badge then, so the reason is spelled out.
+   ;; Turning Git integration off on its settings page clears the synced flags, so the other list leaves synced
+   ;; content out.
+   (str (if (= :search scope) "This Metabot searches only curated content: " "This Metabot only uses curated content: ")
+        (if (:remote-sync-enabled? (collections.curation/curation-opts))
+          (str "verified content, content in collections synced with Git, and Library content. Git integration is on, "
+               "so synced collections are the official ones, and an Official badge alone doesn't count.")
+          "verified content, content in official collections, and Library content."))))
 
 (def ^:private entity-kinds
   "The entity kinds [[not-found!]] can report on. A closed set because the kind reaches the model as

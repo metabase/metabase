@@ -693,7 +693,7 @@
                ". If other types could match, add them to `entity_types`."))
 
     (curation/curated-search? metabot profile-id)
-    (conj (recoverable.common/curated-only-text))
+    (conj (recoverable.common/curated-only-text :search))
 
     (confined-collection-id metabot profile-id)
     (conj "This Metabot searches only inside its own collection.")))
