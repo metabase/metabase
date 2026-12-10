@@ -24,7 +24,6 @@
    [metabase.app-db.core :as mdb]
    [metabase.app-db.quartz]
    [metabase.classloader.core :as classloader]
-   [metabase.global-system.mutable-component :as mc]
    [metabase.global-system.system :as system]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.task.job-factory :as job-factory]
@@ -278,39 +277,59 @@
                        (mdb/reducible-quartz-trigger-job-data (.getSchedulerName scheduler)))]
     (run! #(check-trigger! scheduler %) to-check)))
 
-(defonce ^:private init-lock (Object.))
+(defn- shut-down-scheduler!
+  "Shut `scheduler` down without waiting for the jobs still running, which are logged."
+  [^Scheduler scheduler]
+  (try
+    (when-let [running (seq (.getCurrentlyExecutingJobs scheduler))]
+      (log/warnf "Stopping the scheduler while %d jobs are still running: %s"
+                 (count running)
+                 (str/join ", " (map #(str (.getKey (.getJobDetail ^JobExecutionContext %))) running))))
+    (finally
+      (qs/shutdown scheduler))))
+
+(defn- new-scheduler
+  "A Quartz scheduler in standby, with our job factory attached. Shuts it down and throws if it cannot be readied."
+  ^Scheduler []
+  (set-jdbc-backend-properties!)
+  (let [quartz (qs/initialize)]
+    ;; Readied before [[system/start!]] publishes it, so nothing that finds it, such as [[start-scheduler!]], can run it
+    ;; without our job factory. Until then nothing can reach it, [[stop-scheduler!]] included, so a failure here shuts
+    ;; it down.
+    (try
+      (qs/standby quartz)
+      (job-factory/add-to-scheduler quartz)
+      quartz
+      (catch Throwable e
+        (try
+          (qs/shutdown quartz)
+          (catch Throwable shutdown-error
+            (when-not (identical? e shutdown-error)
+              (.addSuppressed e shutdown-error))))
+        (throw e)))))
+
+(defonce ^:private ^{:doc "Held for the whole of [[init-scheduler!]]."} init-lock (Object.))
 
 (defn init-scheduler!
   "Initialize our Quartzite scheduler which allows jobs to be submitted and triggers to scheduled. Puts scheduler in
-  standby mode. Call [[start-scheduler!]] to begin running scheduled tasks."
+  standby mode. Call [[start-scheduler!]] to begin running scheduled tasks.
+  The scheduler is a global-system component, so halting the system stops it too.
+  Throws if there is no scheduler and the global system has halted, until [[system/reopen!]]."
   []
   (classloader/the-classloader)
-  ;; One init at a time: Quartz hands every caller the same default scheduler, so two racing inits would attach our
-  ;; job factory and trigger listener to it twice.
+  ;; one start at a time, which [[system/start!]] ensures: Quartz hands every caller the same default scheduler, so two
+  ;; racing inits would attach our job factory and trigger listener to it twice
+  ;; The lock also covers the steps after the start: the start publishes the scheduler, and a caller that found it
+  ;; before they finish could start Quartz with jobs not yet cleaned up and tasks not yet defined.
   (locking init-lock
-    (when-not (scheduler)
-      (set-jdbc-backend-properties!)
-      (let [new-scheduler (qs/initialize)]
-        ;; Readied before it is published, so nothing that finds it, such as [[start-scheduler!]], can run it without
-        ;; our job factory.
-        ;; Until then nothing can reach it, [[stop-scheduler!]] included, so a failure here shuts it down.
-        (try
-          (qs/standby new-scheduler)
-          (job-factory/add-to-scheduler new-scheduler)
-          (catch Throwable e
-            (try
-              (qs/shutdown new-scheduler)
-              (catch Throwable shutdown-error
-                (when-not (identical? e shutdown-error)
-                  (.addSuppressed e shutdown-error))))
-            (throw e)))
-        (mc/reset! scheduler-component new-scheduler)
+    (let [[started-scheduler started?] (system/start! scheduler-component new-scheduler #(shut-down-scheduler! %))]
+      (when started?
         (log/info "Task scheduler initialized into standby mode.")
         ;; TODO (Chris 2026-11-13) -- If a step below throws, the scheduler stays published and a later call skips
         ;; them all, so unreadable jobs and triggers are left as they are.
         ;; At startup the throw ends the process, so only a caller that survives it, such as a test, makes that call.
         (delete-unreadable-jobs!)
-        (check-triggers-at-startup! new-scheduler)
+        (check-triggers-at-startup! started-scheduler)
         (init-tasks!)))))
 
 (defn scheduler-disabled?
@@ -329,12 +348,19 @@
         (qs/start (scheduler))
         (log/info "Task scheduler started"))))
 
-(defn stop-scheduler!
-  "Stop our Quartzite scheduler and shutdown any running executions."
+(defn standby-scheduler!
+  "Stop the scheduler firing triggers, and leave the jobs already running to finish.
+  Does nothing when there is no scheduler."
   []
-  (let [[old-scheduler] (mc/reset-vals! scheduler-component nil)]
-    (when old-scheduler
-      (qs/shutdown old-scheduler))))
+  (some-> (scheduler) .standby))
+
+(defn stop-scheduler!
+  "Stop our Quartzite scheduler without waiting for the jobs still running, which are logged.
+  Stops the scheduler every thread shares, even when called inside a binding of the scheduler, which it leaves alone.
+  Halting the global system stops it too."
+  []
+  (system/stop! scheduler-component)
+  nil)
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                           SCHEDULING/DELETING TASKS                                            |

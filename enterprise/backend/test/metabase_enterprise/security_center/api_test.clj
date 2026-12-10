@@ -1,6 +1,8 @@
 (ns metabase-enterprise.security-center.api-test
   (:require
+   [clojure.string :as str]
    [clojure.test :refer :all]
+   [medley.core :as m]
    [metabase-enterprise.security-center.fetch :as fetch]
    [metabase-enterprise.security-center.health-check.checks :as health-checks]
    [metabase-enterprise.security-center.health-check.runner :as runner]
@@ -11,6 +13,7 @@
    [metabase-enterprise.security-center.settings :as settings]
    [metabase.global-system.system :as system]
    [metabase.global-system.test-util :as global-system.tu]
+   [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features]
    [metabase.premium-features.token-check :as token-check]
    [metabase.test :as mt]
@@ -465,3 +468,86 @@
                             (mt/user-http-request :crowberto :get 200 "ee/security-center/health-checks"))))))
               (finally
                 (system/stop! recheck)))))))))
+
+;;; Monitoring application permission
+
+(deftest monitoring-permission-reads-security-center-test
+  (testing "A user whose group has the `monitoring` application permission can read Security Center, but not write"
+    (mt/with-premium-features #{:admin-security-center :advanced-permissions}
+      (mt/with-user-in-groups [group {:name "Security team"}
+                               user  [group]]
+        (with-redefs [health-checks/checks fake-health-checks]
+          (testing "without the permission, both reads are refused"
+            (mt/user-http-request user :get 403 "ee/security-center/advisories")
+            (mt/user-http-request user :get 403 "ee/security-center/health-checks"))
+          (perms/grant-application-permissions! group :monitoring)
+          (testing "with the permission, both reads succeed"
+            (is (=? {:advisories sequential?}
+                    (mt/user-http-request user :get 200 "ee/security-center/advisories")))
+            (is (=? {:checks [passing-health-check throwing-health-check]}
+                    (mt/user-http-request user :get 200 "ee/security-center/health-checks"))))
+          (testing "with the permission, every write is still refused"
+            (with-test-advisories!
+              (mt/user-http-request user :post 403 "ee/security-center/advisories/SC-0000-001/acknowledge")
+              (mt/user-http-request user :post 403 "ee/security-center/advisories/acknowledge"
+                                    {:advisory_ids ["SC-0000-001"]})
+              (mt/user-http-request user :post 403 "ee/security-center/advisories/sync")
+              (mt/user-http-request user :post 403 "ee/security-center/advisories/test-notification" {})
+              (mt/user-http-request user :post 403 "ee/security-center/health-checks/recheck")))
+          (testing "without `advanced-permissions`, the permission grants nothing"
+            (mt/with-premium-features #{:admin-security-center}
+              (mt/user-http-request user :get 403 "ee/security-center/advisories")
+              (mt/user-http-request user :get 403 "ee/security-center/health-checks")))
+          (testing "an admin can still read both, with `advanced-permissions` on"
+            (mt/user-http-request :crowberto :get 200 "ee/security-center/advisories")
+            (mt/user-http-request :crowberto :get 200 "ee/security-center/health-checks")))))))
+
+(deftest advisories-response-by-role-test
+  (testing "GET /api/ee/security-center/advisories hides who acknowledged and the raw sync error from non-admins"
+    (mt/with-premium-features #{:admin-security-center :advanced-permissions}
+      (mt/with-temp [:model/SecurityAdvisory _ (assoc (first test-advisories)
+                                                      :acknowledged_by (mt/user->id :crowberto)
+                                                      :acknowledged_at #t "2026-03-25T00:00:00Z")]
+        (mt/with-user-in-groups [group {:name "Security team"}
+                                 user  [group]]
+          (perms/grant-application-permissions! group :monitoring)
+          (mt/with-temporary-setting-values [security-center-last-sync-error "boom SECRET-MARKER"]
+            (testing "a Monitoring user gets no `acknowledged_by` key and a fixed sync error"
+              (let [response (mt/user-http-request user :get 200 "ee/security-center/advisories")
+                    advisory (m/find-first #(= "SC-0000-001" (:advisory_id %)) (:advisories response))]
+                (is (=? {:last_sync_error "The last check for security advisories failed."} response))
+                (is (not (str/includes? (json/encode response) "SECRET-MARKER")))
+                (is (not (str/includes? (json/encode response) "crowberto@metabase.com")))
+                (is (some? (:acknowledged_at advisory)))
+                (is (= #{:advisory_id :title :severity :description :advisory_url :remediation :published_at
+                         :match_status :last_evaluated_at :acknowledged_at :affected_versions :download_jar_urls}
+                       (set (keys advisory))))))
+            (testing "an admin gets who acknowledged and the raw sync error"
+              (let [response (mt/user-http-request :crowberto :get 200 "ee/security-center/advisories")]
+                (is (= "boom SECRET-MARKER" (:last_sync_error response)))
+                (is (=? {:acknowledged_by {:id          (mt/user->id :crowberto)
+                                           :common_name string?
+                                           :email       "crowberto@metabase.com"}}
+                        (m/find-first #(= "SC-0000-001" (:advisory_id %)) (:advisories response)))))))
+          (mt/with-temporary-setting-values [security-center-last-sync-error nil]
+            (testing "with no sync error, both get nil"
+              (is (nil? (:last_sync_error (mt/user-http-request user :get 200 "ee/security-center/advisories"))))
+              (is (nil? (:last_sync_error
+                         (mt/user-http-request :crowberto :get 200 "ee/security-center/advisories")))))))))))
+
+(deftest user-without-monitoring-gets-403-before-other-errors-test
+  (testing "A user without the Monitoring permission gets 403 before the enabled check, validation or routing"
+    (doseq [features [#{:admin-security-center} #{:admin-security-center :advanced-permissions}]]
+      (mt/with-premium-features features
+        (testing (str "with features " features)
+          (testing "when the feature is present but Security Center is not enabled, as on a trial"
+            (with-redefs [premium-features/security-center-enabled? (constantly false)]
+              (mt/user-http-request :rasta :get 403 "ee/security-center/advisories")
+              (mt/user-http-request :rasta :get 403 "ee/security-center/health-checks")
+              (testing "while an admin still learns it is not enabled"
+                (mt/user-http-request :crowberto :get 402 "ee/security-center/advisories"))))
+          (testing "for a write with an invalid body"
+            (mt/user-http-request :rasta :post 403 "ee/security-center/advisories/acknowledge"
+                                  {:advisory_ids "x"}))
+          (testing "for an unknown path"
+            (mt/user-http-request :rasta :get 403 "ee/security-center/nope")))))))

@@ -7,7 +7,6 @@
    [metabase-enterprise.data-testing.fixture :as data-testing.fixture]
    [metabase-enterprise.data-testing.models.data-test-run :as data-testing.models.data-test-run]
    [metabase-enterprise.data-testing.models.test-suite :as test-suite]
-   [metabase-enterprise.data-testing.permissions :as data-testing.permissions]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.data-testing.serialization :as data-testing.serialization]
@@ -280,31 +279,27 @@
                            :subject->db-id database-id}))))
 
 (methodical/defmethod t2/batched-hydrate [::saved-test :can_run]
-  "Add whether the current user passes these checks of a run of each saved test: [[assoc-can-query]] answers true for
-  it, its subject is not archived, and, when an input names a test fixture, the user may read test fixtures and
-  every fixture that the inputs name exists. A run of a test that passes them can still be refused for other reasons,
-  such as an input that lacks a column the subject reads, a subject whose query cannot be compiled for a test, or, on
-  a Database with routing, a user whose routing names no destination."
+  "Add whether the current user passes these checks of a run of each saved test: the test's own model answers
+  `:can_query` true for it, its subject is not archived, and [[data-testing.fixture/runnable-flags]] accepts its
+  inputs. A `:can_query` already on the row is ignored, and a row loaded without its `:inputs` column gets false. A
+  run of a test that passes these checks can still be refused for other reasons, such as an input that lacks a column
+  the subject reads, or a subject whose query cannot be compiled for a test."
   [model k saved-tests]
-  (let [{:keys [subject-key database-id]} (saved-test-spec model)
-        answered                          (assoc-can-query saved-tests k
-                                                           {:subject-key    subject-key
-                                                            :subjects       (remove :archived
-                                                                                    (subjects-of model saved-tests))
-                                                            :subject->db-id database-id})
-        fixture-ids                       #(data-testing.fixture/fixture-ids (:inputs %))
-        named-fixture-ids                 (into [] (comp (filter k) (mapcat fixture-ids) (distinct)) answered)
-        usable-fixture-id?                (if (and (seq named-fixture-ids) (data-testing.permissions/may-read?))
-                                            (into #{}
-                                                  (map :entity_id)
-                                                  (data-testing.db/test-fixtures-by-entity-ids named-fixture-ids
-                                                                                               [:entity_id]))
-                                            #{})]
-    (mapv (fn [saved-test]
-            (cond-> saved-test
-              (and (k saved-test) (not (every? usable-fixture-id? (fixture-ids saved-test))))
-              (assoc k false)))
-          answered)))
+  (let [{:keys [subject-key]} (saved-test-spec model)
+        queried               (vec (t2/hydrate (map #(some-> % (dissoc :can_query)) saved-tests) :can_query))
+        queryable?            #(and (:can_query %) (contains? % :inputs))
+        archived-subject?     (into #{}
+                                    (comp (filter :archived) (map :id))
+                                    (subjects-of model (filter queryable? queried)))
+        eligible?             #(and (queryable? %) (not (archived-subject? (subject-key %))))
+        eligible-indexes      (into [] (keep-indexed (fn [i queried-test] (when (eligible? queried-test) i))) queried)
+        index->runnable?      (zipmap eligible-indexes
+                                      (data-testing.fixture/runnable-flags
+                                       (mapv #(:inputs (nth queried %)) eligible-indexes)))]
+    (into []
+          (map-indexed (fn [i saved-test]
+                         (some-> saved-test (assoc k (boolean (index->runnable? i))))))
+          saved-tests)))
 
 (defmethod mi/can-create? ::saved-test
   [model instance]

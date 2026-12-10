@@ -32,6 +32,12 @@
               :message "Use kebab-case names for functions and variables. [:metabase/check-def-no-underscores]"
               :type    :metabase/check-def-no-underscores)))))
 
+(defn schema-marker?
+  "Whether `node` is the `:-` keyword that comes before a Malli schema."
+  [node]
+  (and (hooks/keyword-node? node)
+       (= :- (hooks/sexpr node))))
+
 (defn- attr-map
   "The attr-map of a `defn`-like form, which Clojure merges into the var metadata, or nil.
   A map in a `def` or `defonce` is the value, not an attr-map."
@@ -42,25 +48,26 @@
         (cond
           (hooks/string-node? arg)                                  (recur more)
           ;; a Malli `:- schema` return annotation
-          (and (hooks/keyword-node? arg) (= :- (hooks/sexpr arg))) (recur (rest more))
+          (schema-marker? arg)                                      (recur (rest more))
           (hooks/map-node? arg)                                     (hooks/sexpr arg)
           ;; a multi-arity body can end with a trailing attr-map
           (hooks/list-node? arg)                                    (let [trailing (last args)]
                                                                       (when (hooks/map-node? trailing)
                                                                         (hooks/sexpr trailing))))))))
 
-(defn- dynamic?
-  "Whether the var defined by `def-node` is dynamic, through metadata on `symbol-node` or a `defn` attr-map."
-  [def-node symbol-node]
+(defn var-flag?
+  "Whether the var defined by `def-node` has the flag `k` (such as `:dynamic` or `:private`), through metadata on
+  `symbol-node` or a `defn` attr-map."
+  [def-node symbol-node k]
   (or (some (fn [meta-node]
               (let [m (hooks/sexpr meta-node)]
-                (or (= m :dynamic)
-                    (and (map? m) (true? (:dynamic m))))))
+                (or (= m k)
+                    (and (map? m) (true? (get m k))))))
             (:meta symbol-node))
-      (true? (:dynamic (attr-map def-node)))))
+      (true? (get (attr-map def-node) k))))
 
 (defn- check-symbol-is-not-dynamic [def-node symbol-node]
-  (when (dynamic? def-node symbol-node)
+  (when (var-flag? def-node symbol-node :dynamic)
     ;; Report on the form, not the name: `kondo-insert-ignores` puts the ignore on the line above the finding,
     ;; and the line above the name can be inside the form, where an ignore has no effect.
     (hooks/reg-finding!

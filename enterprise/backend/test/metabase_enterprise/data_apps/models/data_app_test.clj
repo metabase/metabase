@@ -182,8 +182,8 @@
       (mt/with-premium-features #{:data-apps :remote-sync}
         (testing "superuser writes on instance that is not read-only"
           (is (true? (can-write? true))))
-        (mt/with-temporary-setting-values [remote-sync-url  "https://github.com/test/repo.git"
-                                           remote-sync-type :read-only]
+        (mt/with-temporary-setting-values [git-sync-url  "https://github.com/test/repo.git"
+                                           git-sync-type :read-only]
           (testing "superuser does not write on read-only instance"
             (is (false? (can-write? true))))
           (testing "non-superuser does not write on read-only instance"
@@ -211,8 +211,8 @@
             (is (false? (can-update? false changes))))))
       (testing "superuser may still enable and disable on read-only remote-sync instance"
         (mt/with-premium-features #{:data-apps :remote-sync}
-          (mt/with-temporary-setting-values [remote-sync-url  "https://github.com/test/repo.git"
-                                             remote-sync-type :read-only]
+          (mt/with-temporary-setting-values [git-sync-url  "https://github.com/test/repo.git"
+                                             git-sync-type :read-only]
             (is (true? (can-update? true {:enabled false})))
             (is (false? (can-update? true {:name "Renamed"})))
             (is (false? (can-update? false {:enabled false})))))))))

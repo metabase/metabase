@@ -337,14 +337,63 @@
     include-editable-data-model? check-db-data-model-perms
     (mi/can-write? (t2/hydrate db :can_write))           (assoc :can-manage true)))
 
+;; Plain `def`s rather than `mr/def`s for the schemas below: a registered query schema documents no params in the
+;; OpenAPI spec, and a registered body schema becomes a named component of it.
+
+(def ^:private GetDatabaseQuery
+  "The query params of `GET /api/database/:id`, which `GET /api/database/by-name` takes too."
+  [:map {:closed true}
+   [:include {:optional true} [:maybe [:enum "tables" "tables.fields"]]]
+   [:include_editable_data_model {:optional true} ms/MaybeBooleanValue]
+   [:exclude_uneditable_details {:optional true} ms/MaybeBooleanValue]])
+
+(defn- fetch-database
+  "The Database with `id`, presented as `GET /api/database/:id` returns it."
+  [id {:keys [include include_editable_data_model exclude_uneditable_details]}]
+  (present-database
+   (warehouses/get-database id {:include-editable-data-model? include_editable_data_model
+                                :exclude-uneditable-details? exclude_uneditable_details
+                                :include-destination-databases? true})
+   {:include include
+    :include-editable-data-model? include_editable_data_model
+    :exclude-uneditable-details? exclude_uneditable_details}))
+
+(defn- database-id-by-name
+  "The id of the Database named `db-name` that is not a routing destination, which serialization never names. See
+  [[api/read-check-named]] for `write?` and what it throws."
+  [db-name write?]
+  ;; the name is compared again here: the collation of a MySQL or MariaDB app DB ignores case and trailing spaces
+  (:id (api/read-check-named (filterv #(= db-name (:name %)) (warehouses-rest.db/databases-named db-name))
+                             write?
+                             (tru "More than one Database has this name."))))
+
+(def ^:private by-name-entry
+  "The entry of the query param naming a Database by its name."
+  [:db ms/NonBlankString])
+
+(def ^:private ByNameQuery
+  "The query params naming a Database, and nothing else."
+  [:map {:closed true} by-name-entry])
+
+;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
+;; use our API + we will need it when we make auto-TypeScript-signature generation happen
+;;
+#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
+(api.macros/defendpoint :get "/by-name"
+  "Get the Database named `db`, as `GET /api/database/:id` does, taking its query params too. A name names only a
+  Database the user can read and never a routing destination, as in serialization; when several share it, the oldest."
+  {:scope api-scope/data-app}
+  [_route-params
+   {:keys [db] :as query-params} :- (conj GetDatabaseQuery by-name-entry)]
+  (fetch-database (database-id-by-name db false) query-params))
+
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
 ;; of the REST API
 ;;
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
 ;;
-#_{:clj-kondo/ignore [:metabase/validate-defendpoint-query-params-use-kebab-case
-                      :metabase/validate-defendpoint-has-response-schema]}
+#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :get "/:id"
   "Get a single Database with `id`. Optionally pass `?include=tables` or `?include=tables.fields` to include the Tables
   belonging to this database, or the Tables and Fields, respectively. If the requestor has write permissions for the
@@ -364,18 +413,8 @@
   {:scope api-scope/data-app}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
-   {:keys [include include_editable_data_model exclude_uneditable_details]}
-   :- [:map {:closed true}
-       [:include {:optional true} [:maybe [:enum "tables" "tables.fields"]]]
-       [:include_editable_data_model {:optional true} ms/MaybeBooleanValue]
-       [:exclude_uneditable_details {:optional true} ms/MaybeBooleanValue]]]
-  (present-database
-   (warehouses/get-database id {:include-editable-data-model? include_editable_data_model
-                                :exclude-uneditable-details? exclude_uneditable_details
-                                :include-destination-databases? true})
-   {:include include
-    :include-editable-data-model? include_editable_data_model
-    :exclude-uneditable-details? exclude_uneditable_details}))
+   query-params :- GetDatabaseQuery]
+  (fetch-database id query-params))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint route to use kebab-case for consistency with the rest of our REST API
 ;;
@@ -879,35 +918,32 @@
     :article+noun     ["an" "admin"]
     :hidden-fields-fn driver.u/fields-hidden-for-admin-connection}))
 
-;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
-;; use our API + we will need it when we make auto-TypeScript-signature generation happen
-;;
-#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
-(api.macros/defendpoint :put "/:id"
-  "Update a `Database`."
-  [{:keys [id]} :- [:map {:closed true}
-                    [:id ms/PositiveInt]]
-   _query-params
+(def ^:private UpdateDatabaseBody
+  "The body of `PUT /api/database/:id` and `PUT /api/database/by-name`."
+  [:map {:closed true}
+   [:name               {:optional true} [:maybe ms/NonBlankString]]
+   [:engine             {:optional true} [:maybe DBEngine]]
+   [:refingerprint      {:optional true} [:maybe :boolean]]
+   [:details            {:optional true} [:maybe ::warehouses.schema/database.connection-details]]
+   [:write_data_details {:optional true} [:maybe ::warehouses.schema/database.connection-details]]
+   [:admin_details      {:optional true} [:maybe ::warehouses.schema/database.connection-details]]
+   [:schedules          {:optional true} [:maybe sync.schedules/ExpandedSchedulesMap]]
+   [:is_full_sync       {:optional true} [:maybe ms/BooleanValue]]
+   [:is_on_demand       {:optional true} [:maybe ms/BooleanValue]]
+   [:description        {:optional true} [:maybe :string]]
+   [:caveats            {:optional true} [:maybe :string]]
+   [:points_of_interest {:optional true} [:maybe :string]]
+   [:auto_run_queries   {:optional true} [:maybe :boolean]]
+   [:cache_ttl          {:optional true} [:maybe ms/PositiveInt]]
+   [:settings           {:optional true} [:maybe ::warehouses.schema/database.local-settings]]
+   [:is_stub            {:optional true} [:maybe :boolean]]])
+
+(mu/defn- update-database!
+  "Update the Database with `id` from `body`, returning what `PUT /api/database/:id` returns."
+  [id :- ::lib.schema.id/database
    {:keys [name engine details write_data_details admin_details is_full_sync is_on_demand description caveats
            points_of_interest schedules auto_run_queries refingerprint cache_ttl settings]
-    :as   body}
-   :- [:map {:closed true}
-       [:name               {:optional true} [:maybe ms/NonBlankString]]
-       [:engine             {:optional true} [:maybe DBEngine]]
-       [:refingerprint      {:optional true} [:maybe :boolean]]
-       [:details            {:optional true} [:maybe ::warehouses.schema/database.connection-details]]
-       [:write_data_details {:optional true} [:maybe ::warehouses.schema/database.connection-details]]
-       [:admin_details      {:optional true} [:maybe ::warehouses.schema/database.connection-details]]
-       [:schedules          {:optional true} [:maybe sync.schedules/ExpandedSchedulesMap]]
-       [:is_full_sync       {:optional true} [:maybe ms/BooleanValue]]
-       [:is_on_demand       {:optional true} [:maybe ms/BooleanValue]]
-       [:description        {:optional true} [:maybe :string]]
-       [:caveats            {:optional true} [:maybe :string]]
-       [:points_of_interest {:optional true} [:maybe :string]]
-       [:auto_run_queries   {:optional true} [:maybe :boolean]]
-       [:cache_ttl          {:optional true} [:maybe ms/PositiveInt]]
-       [:settings           {:optional true} [:maybe ::warehouses.schema/database.local-settings]]
-       [:is_stub            {:optional true} [:maybe :boolean]]]]
+    :as   body} :- UpdateDatabaseBody]
   (when (true? (:is_stub body))
     (throw (ex-info (tru "is_stub may not be set via the API")
                     {:status-code 400})))
@@ -1029,6 +1065,30 @@
               (m/update-existing :details #(merge incoming-details %))
               (m/update-existing :write_data_details #(merge incoming-write-data-details %))
               (m/update-existing :admin_details #(merge incoming-admin-details %))))))))
+
+;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
+;; use our API + we will need it when we make auto-TypeScript-signature generation happen
+;;
+#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
+(api.macros/defendpoint :put "/:id"
+  "Update a `Database`."
+  [{:keys [id]} :- [:map {:closed true}
+                    [:id ms/PositiveInt]]
+   _query-params
+   body :- UpdateDatabaseBody]
+  (update-database! id body))
+
+;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
+;; use our API + we will need it when we make auto-TypeScript-signature generation happen
+;;
+#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
+(api.macros/defendpoint :put "/by-name"
+  "Update the Database named `db`, as `PUT /api/database/:id` does. See `GET /api/database/by-name`. A 409 refuses a
+  name that several Databases the user can read share."
+  [_route-params
+   {:keys [db]} :- ByNameQuery
+   body :- UpdateDatabaseBody]
+  (update-database! (database-id-by-name db true) body))
 
 ;;; ------------------------------------------ POST /api/database/:id/stub ------------------------------------------
 
@@ -1205,6 +1265,30 @@
 
 ;;; ------------------------------------- GET /api/database/:id/schema/:schema ---------------------------------------
 
+(def ^:private SchemaTablesQuery
+  "The query params of `GET /api/database/:id/schema/`, which `GET /api/database/by-name/schema` takes too."
+  [:map {:closed true}
+   [:schema                      {:optional true} [:maybe :string]]
+   [:include_hidden              {:default false} [:maybe ms/BooleanValue]]
+   [:include_editable_data_model {:default false} [:maybe ms/BooleanValue]]
+   [:can-query                   {:optional true} [:maybe :boolean]]
+   [:include_measures            {:optional true} [:maybe :boolean]]])
+
+(defn- schema-tables
+  "The Tables of the Database with `db-id` whose schema is exactly `schema`, or no schema or an empty one when
+  `no-schema?` holds for `schema`, as `GET /api/database/:id/schema/` returns them; throws a 404 when there are none."
+  [db-id {:keys [schema include_hidden include_editable_data_model can-query include_measures]} no-schema?]
+  (let [opts    {:include-hidden?              include_hidden
+                 :include-editable-data-model? include_editable_data_model
+                 :can-query?                   can-query
+                 :include-measures?            include_measures}
+        schemas (if (no-schema? schema) [nil ""] [schema])
+        ;; the schema is compared again here: the collation of a MySQL or MariaDB app DB ignores trailing spaces
+        exact?  (comp (partial contains? (set schemas)) :schema)]
+    (api/check-404 (seq (into []
+                              (comp (mapcat #(schema.table/schema-tables-list db-id % opts)) (filter exact?))
+                              schemas)))))
+
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
 ;; of the REST API
 ;;
@@ -1226,18 +1310,12 @@
   [{:keys [id schema]} :- [:map {:closed true}
                            [:id ms/PositiveInt]
                            [:schema ms/NonBlankString]]
-   {:keys [include_hidden include_editable_data_model can-query include_measures]} :- [:map {:closed true}
-                                                                                       [:include_hidden              {:default false} [:maybe ms/BooleanValue]]
-                                                                                       [:include_editable_data_model {:default false} [:maybe ms/BooleanValue]]
-                                                                                       [:can-query                   {:optional true} [:maybe :boolean]]
-                                                                                       [:include_measures            {:optional true} [:maybe :boolean]]]]
-  (api/check-404 (seq (schema.table/schema-tables-list
-                       id
-                       schema
-                       {:include-hidden?              include_hidden
-                        :include-editable-data-model? include_editable_data_model
-                        :can-query?                   can-query
-                        :include-measures?            include_measures}))))
+   query-params :- [:map {:closed true}
+                    [:include_hidden              {:default false} [:maybe ms/BooleanValue]]
+                    [:include_editable_data_model {:default false} [:maybe ms/BooleanValue]]
+                    [:can-query                   {:optional true} [:maybe :boolean]]
+                    [:include_measures            {:optional true} [:maybe :boolean]]]]
+  (schema-tables id (assoc query-params :schema schema) (constantly false)))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
 ;; of the REST API
@@ -1245,8 +1323,7 @@
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
 ;;
-#_{:clj-kondo/ignore [:metabase/validate-defendpoint-query-params-use-kebab-case
-                      :metabase/validate-defendpoint-has-response-schema]}
+#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :get "/:id/schema/"
   "Return a list of Tables for a Database whose schema is the `schema` query parameter, or `nil` or an
   empty string when no `schema` is given. Unlike the `/:id/schema/:schema` route, the query parameter
@@ -1261,20 +1338,25 @@
   {:scope api-scope/data-app}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
-   {:keys [schema include_hidden include_editable_data_model can-query include_measures]} :- [:map {:closed true}
-                                                                                              [:schema                      {:optional true} [:maybe :string]]
-                                                                                              [:include_hidden              {:default false} [:maybe ms/BooleanValue]]
-                                                                                              [:include_editable_data_model {:default false} [:maybe ms/BooleanValue]]
-                                                                                              [:can-query                   {:optional true} [:maybe :boolean]]
-                                                                                              [:include_measures            {:optional true} [:maybe :boolean]]]]
-  (let [opts {:include-hidden?              include_hidden
-              :include-editable-data-model? include_editable_data_model
-              :can-query?                   can-query
-              :include-measures?            include_measures}]
-    (api/check-404 (seq (if (str/blank? schema)
-                          (concat (schema.table/schema-tables-list id nil opts)
-                                  (schema.table/schema-tables-list id "" opts))
-                          (schema.table/schema-tables-list id schema opts))))))
+   query-params :- SchemaTablesQuery]
+  (schema-tables id query-params str/blank?))
+
+;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
+;; of the REST API
+;;
+;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
+;; use our API + we will need it when we make auto-TypeScript-signature generation happen
+;;
+#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
+(api.macros/defendpoint :get "/by-name/schema"
+  "Return the Tables of the Database named `db` whose schema is `schema`, as `GET /api/database/:id/schema/` does,
+  taking its query params too. No `schema`, or an empty one, names the Tables with no schema; unlike by id, a schema
+  of whitespace is a schema, as in `GET /api/table/by-name` and serialization. See `GET /api/database/by-name` for
+  which Database a name names."
+  {:scope api-scope/data-app}
+  [_route-params
+   {:keys [db] :as query-params} :- (conj SchemaTablesQuery by-name-entry)]
+  (schema-tables (database-id-by-name db false) query-params #(contains? #{nil ""} %)))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
