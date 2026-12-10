@@ -2391,7 +2391,8 @@
     (mt/with-dynamic-fn-redefs [analytics/inc! (fn [& args] (swap! events conj args))
                                 search.engine/active-engines (constantly [:search.engine/appdb])
                                 search/with-engine-lease (fn [& _] {:acquired? false})]
-      (is (= {:error-code "search-index-busy"
+      (is (= {:engine     "appdb"
+              :error-code "search-index-busy"
               :message    "Search index reset is busy; retry after the current operation finishes"}
              (mt/user-http-request :crowberto :post 409 "search/re-init")))
       (is (not-any? (comp #{:metabase-api/unhandled-errors :metabase-search/index-error} first) @events)
@@ -2402,8 +2403,9 @@
                           [:paths "/api/search/re-init" :post :responses])]
     (is (contains? responses "2XX"))
     (is (= {:type       :object
-            :required   ["error-code" "message"]
-            :properties {"error-code" {:type :string, :const "search-index-busy"}
+            :required   ["engine" "error-code" "message"]
+            :properties {"engine"     {:type :string}
+                         "error-code" {:type :string, :const "search-index-busy"}
                          "message"    {:type :string}}}
            (get-in responses ["409" :content "application/json" :schema])))))
 

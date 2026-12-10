@@ -36,12 +36,14 @@
    (fn [prefix]
      (assoc-in (open-api/open-api-spec handler prefix)
                [:paths (str prefix "/re-init") :post :responses "409"]
-               {:description (str "A search index rebuild is already running. Retry the reset after it finishes. The app-DB "
-                                  "index is reset first, so it may already have been rebuilt.")
+               {:description (str "A search index rebuild is already running. Retry the reset after it finishes. `engine` "
+                                  "names the busy engine. The app-DB index is reset first, so when only the semantic "
+                                  "engine is busy, the app-DB index has already been rebuilt.")
                 :content     {"application/json"
                               {:schema {:type       :object
-                                        :required   ["error-code" "message"]
-                                        :properties {"error-code" {:type :string, :const reset-busy-error-code}
+                                        :required   ["engine" "error-code" "message"]
+                                        :properties {"engine"     {:type :string}
+                                                     "error-code" {:type :string, :const reset-busy-error-code}
                                                      "message"    {:type :string}}}}}}))))
 
 ;; Renamed from metabase.SEARCH_ENGINE so long-lived cookies written before engine validation existed stay inert.
@@ -146,7 +148,12 @@
       {:message (search/init-index! {:force-reset? true})}
       (catch clojure.lang.ExceptionInfo e
         (if (= ::search/index-busy (:type (ex-data e)))
-          (throw (ex-info (ex-message e) {:error-code reset-busy-error-code, :status-code 409} e))
+          (throw (ex-info (ex-message e)
+                          {:engine        (name (:engine (ex-data e)))
+                           :error-code    reset-busy-error-code
+                           :status-code   409
+                           :response/keys #{:engine}}
+                          e))
           (throw e))))
     (throw (ex-info "Search index is not supported for this installation." {:status-code 501}))))
 
