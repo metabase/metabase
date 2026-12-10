@@ -77,3 +77,17 @@ export type OAuthClientListParams = PaginationRequest &
 export type OAuthClientListResponse = PaginationResponse & {
   data: OAuthClient[];
 };
+
+/** An empty request revokes every active client. */
+export type RevokeOAuthClientsRequest = OAuthClientFilterParams & {
+  /** Defaults to true. */
+  "exclude-current"?: boolean;
+};
+
+export type RevokeOAuthClientsResponse = {
+  revoked: number;
+  /** Includes expired tokens, so it can exceed `live_tokens`. */
+  tokens_revoked: number;
+  user_ids: UserId[];
+  remaining: number;
+};

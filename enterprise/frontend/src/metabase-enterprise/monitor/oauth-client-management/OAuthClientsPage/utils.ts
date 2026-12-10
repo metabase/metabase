@@ -12,7 +12,9 @@ import {
 import { parseTimePreset } from "metabase/monitor/time-presets";
 import {
   OAUTH_CLIENT_STATUSES,
+  type OAuthClient,
   type OAuthClientListParams,
+  type RevokeOAuthClientsRequest,
   type UserId,
 } from "metabase-types/api";
 
@@ -95,3 +97,11 @@ export const buildListParams = (
   "sort-column": state.sort_column,
   "sort-direction": state.sort_direction,
 });
+
+// criteria other than `ids` can't be checked against the row, so they count as a hit
+export const isOAuthClientRevokedBy = (
+  client: OAuthClient,
+  request: RevokeOAuthClientsRequest,
+): boolean =>
+  client.status === "active" &&
+  (request.ids === undefined || request.ids.includes(client.client_id));

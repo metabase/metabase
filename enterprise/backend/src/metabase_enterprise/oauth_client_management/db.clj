@@ -73,3 +73,20 @@
   "How many clients match `filters`, `:status` included."
   [filters :- ::ocm.schema/client-filters]
   (count-where (ocm.query/client-where filters)))
+
+(mu/defn revocable-client-count :- ms/IntGreaterThanOrEqualToZero
+  "How many active clients [[revocable-client-ids]] would return."
+  [filters           :- ::ocm.schema/client-filters
+   current-client-id :- [:maybe :string]
+   exclude-current?  :- :boolean]
+  (count-where (ocm.query/revoke-where filters current-client-id exclude-current?)))
+
+(mu/defn revocable-client-ids :- [:sequential :string]
+  "The `client_id` of every active client matching `filters`, minus the current client when `exclude-current?`."
+  [filters           :- ::ocm.schema/client-filters
+   current-client-id :- [:maybe :string]
+   exclude-current?  :- :boolean]
+  (mapv :client_id
+        (t2/query (merge (oauth-server/client-from-and-joins)
+                         {:select [[:c.client_id :client_id]]
+                          :where  (ocm.query/revoke-where filters current-client-id exclude-current?)}))))

@@ -1,9 +1,13 @@
 import { useElementSize } from "@mantine/hooks";
-import type { SortingState } from "@tanstack/react-table";
-import { useCallback, useMemo } from "react";
-import { t } from "ttag";
+import type { RowSelectionState, SortingState } from "@tanstack/react-table";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { msgid, ngettext, t } from "ttag";
 
 import { skipToken, useGetUserQuery } from "metabase/api";
+import {
+  BulkActionBar,
+  BulkActionButton,
+} from "metabase/common/components/BulkActionBar";
 import { DebouncedSearchInput } from "metabase/common/components/DebouncedSearchInput";
 import {
   SIDEBAR_WIDTH,
@@ -21,12 +25,18 @@ import { Sidebar } from "metabase/monitor/components/MonitorLayout/Sidebar";
 import { getTabChange } from "metabase/monitor/tab-change";
 import { getTimePresetCutoff } from "metabase/monitor/time-presets";
 import { useLocation, useParams } from "metabase/router";
-import { Flex, Text } from "metabase/ui";
+import { Button, Flex, Text } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import { useLazyListOAuthClientsQuery } from "metabase-enterprise/api";
-import type { OAuthClient } from "metabase-types/api";
+import type {
+  OAuthClient,
+  RevokeOAuthClientsRequest,
+} from "metabase-types/api";
 
-import { OAuthClientDetailSidebar } from "../OAuthClientDetailSidebar";
+import {
+  OAuthClientDetailSidebar,
+  useShownClient,
+} from "../OAuthClientDetailSidebar";
 import { OAuthClientsFilters } from "../OAuthClientsFilters";
 import { OAuthClientsTable } from "../OAuthClientsTable";
 import { OAuthClientsTabs } from "../OAuthClientsTabs";
@@ -39,7 +49,12 @@ import {
   TAB_SORT_CONFIG,
 } from "./constants";
 import type { RouteParams } from "./types";
-import { buildListParams, urlStateConfig } from "./utils";
+import { useClientRevocation } from "./use-client-revocation";
+import {
+  buildListParams,
+  isOAuthClientRevokedBy,
+  urlStateConfig,
+} from "./utils";
 
 const getClientId = (client: OAuthClient) => client.client_id;
 
@@ -53,6 +68,8 @@ export const OAuthClientsPage = () => {
     location,
     urlStateConfig,
   );
+  const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
+  const clearSelection = useCallback(() => setRowSelection({}), []);
 
   const cutoffs = useMemo(
     () => ({
@@ -69,6 +86,11 @@ export const OAuthClientsPage = () => {
   const clients = data?.data;
   const total = data?.total ?? 0;
   const isRevokedTab = urlState.tab === "revoked";
+  const selectedClients = useMemo(
+    () => clients?.filter((client) => rowSelection[client.client_id]) ?? [],
+    [clients, rowSelection],
+  );
+  const selectedCount = selectedClients.length;
 
   const goToPage = useCallback(
     (page: number) => patchUrlState({ page }, { immediate: true }),
@@ -90,6 +112,20 @@ export const OAuthClientsPage = () => {
         : { id: filteredUser.id, label: filteredUser.common_name },
     [filteredUser, urlState.user],
   );
+
+  useEffect(() => {
+    clearSelection();
+  }, [
+    clearSelection,
+    urlState.page,
+    urlState.query,
+    urlState.tab,
+    urlState.registered,
+    urlState.user,
+    urlState.last_used,
+    urlState.sort_column,
+    urlState.sort_direction,
+  ]);
 
   const sorting: SortingState = [
     {
@@ -144,86 +180,141 @@ export const OAuthClientsPage = () => {
     getDetailPath: Urls.monitorOAuthClientDetail,
   });
 
+  const { client: shownClient } = useShownClient(clientId, clientFromPage);
+
+  const handleRevoked = useCallback(
+    (request: RevokeOAuthClientsRequest) => {
+      clearSelection();
+      const isShownClientGone =
+        shownClient === undefined ||
+        isOAuthClientRevokedBy(shownClient, request);
+      if (clientId !== undefined && isShownClientGone) {
+        navigateToClient(undefined);
+      }
+    },
+    [clearSelection, navigateToClient, shownClient, clientId],
+  );
+
+  const { isRevoking, confirmModal, revokeSelected, revokeAll, revokeClient } =
+    useClientRevocation({ onRevoked: handleRevoked });
+
   return (
-    <Flex ref={containerRef} h="100%" wrap="nowrap">
-      <MonitorMain>
-        <MonitorHeaderTitle mb="sm">{t`OAuth clients`}</MonitorHeaderTitle>
+    <>
+      <Flex ref={containerRef} h="100%" wrap="nowrap">
+        <MonitorMain>
+          <MonitorHeaderTitle mb="sm">{t`OAuth clients`}</MonitorHeaderTitle>
 
-        <OAuthClientsTabs
-          tab={urlState.tab}
-          onChange={(tab) =>
-            patchUrlState(getTabChange(urlState, tab, TAB_SORT_CONFIG))
-          }
-        />
-
-        {isRevokedTab && (
-          <Text size="sm" c="text-secondary">
-            {t`Revoked clients are kept on record.`}
-          </Text>
-        )}
-
-        <Flex gap="md" align="center">
-          <DebouncedSearchInput
-            value={urlState.query}
-            placeholder={t`Search by name, client ID or redirect URI…`}
-            aria-label={t`Search OAuth clients`}
-            onChange={handleSearchChange}
+          <OAuthClientsTabs
+            tab={urlState.tab}
+            onChange={(tab) =>
+              patchUrlState(getTabChange(urlState, tab, TAB_SORT_CONFIG))
+            }
           />
-          <OAuthClientsFilters
-            state={urlState}
-            selectedUser={selectedUser}
-            onChange={patchUrlState}
-          />
-        </Flex>
 
-        <OAuthClientsTable
-          clients={clients}
-          error={error}
-          isFetching={isFetching}
-          isRevokedTab={isRevokedTab}
-          page={urlState.page}
-          sorting={sorting}
-          emptyLabel={
-            isRevokedTab
-              ? t`Clients you revoke will appear here.`
-              : t`No active clients`
-          }
-          onSortingChange={handleSortingChange}
-          onRowClick={navigateToClient}
-          selectedClientId={clientId}
-        />
+          {isRevokedTab && (
+            <Text size="sm" c="text-secondary">
+              {t`Revoked clients are kept on record.`}
+            </Text>
+          )}
 
-        {!isLoading && error === undefined && (
-          <Flex justify="end">
-            <PaginationControls
-              page={urlState.page}
-              pageSize={PAGE_SIZE}
-              itemsLength={clients?.length ?? 0}
-              total={total}
-              showTotal
-              onPreviousPage={() =>
-                patchUrlState({ page: urlState.page - 1 }, { immediate: true })
-              }
-              onNextPage={() =>
-                patchUrlState({ page: urlState.page + 1 }, { immediate: true })
-              }
+          <Flex gap="md" align="center">
+            <DebouncedSearchInput
+              value={urlState.query}
+              placeholder={t`Search by name, client ID or redirect URI…`}
+              aria-label={t`Search OAuth clients`}
+              onChange={handleSearchChange}
             />
+            <OAuthClientsFilters
+              state={urlState}
+              selectedUser={selectedUser}
+              onChange={patchUrlState}
+            />
+            {!isRevokedTab && (
+              <Button disabled={isRevoking} onClick={revokeAll} size="lg">
+                {t`Revoke all clients`}
+              </Button>
+            )}
           </Flex>
-        )}
-      </MonitorMain>
 
-      {clientId !== undefined && (
-        <Sidebar containerWidth={containerWidth} defaultWidth={SIDEBAR_WIDTH}>
-          <OAuthClientDetailSidebar
-            clientId={clientId}
-            clientFromPage={clientFromPage}
-            prevClientId={prevClientId}
-            nextClientId={nextClientId}
-            onNavigate={navigateToClient}
-            onClose={closeSidebar}
+          <OAuthClientsTable
+            clients={clients}
+            error={error}
+            isFetching={isFetching}
+            isRevokedTab={isRevokedTab}
+            page={urlState.page}
+            rowSelection={rowSelection}
+            sorting={sorting}
+            emptyLabel={
+              isRevokedTab
+                ? t`Clients you revoke will appear here.`
+                : t`No active clients`
+            }
+            onSortingChange={handleSortingChange}
+            onRowSelectionChange={setRowSelection}
+            onRowClick={navigateToClient}
+            selectedClientId={clientId}
           />
-        </Sidebar>
-      )}
-    </Flex>
+
+          {!isLoading && error === undefined && (
+            <Flex justify="end">
+              <PaginationControls
+                page={urlState.page}
+                pageSize={PAGE_SIZE}
+                itemsLength={clients?.length ?? 0}
+                total={total}
+                showTotal
+                onPreviousPage={() =>
+                  patchUrlState(
+                    { page: urlState.page - 1 },
+                    { immediate: true },
+                  )
+                }
+                onNextPage={() =>
+                  patchUrlState(
+                    { page: urlState.page + 1 },
+                    { immediate: true },
+                  )
+                }
+              />
+            </Flex>
+          )}
+        </MonitorMain>
+
+        {clientId !== undefined && (
+          <Sidebar containerWidth={containerWidth} defaultWidth={SIDEBAR_WIDTH}>
+            <OAuthClientDetailSidebar
+              clientId={clientId}
+              clientFromPage={clientFromPage}
+              prevClientId={prevClientId}
+              nextClientId={nextClientId}
+              isRevoking={isRevoking}
+              onNavigate={navigateToClient}
+              onRevokeClient={revokeClient}
+              onClose={closeSidebar}
+            />
+          </Sidebar>
+        )}
+      </Flex>
+
+      <BulkActionBar
+        opened={selectedCount > 0}
+        message={ngettext(
+          msgid`${selectedCount} client selected`,
+          `${selectedCount} clients selected`,
+          selectedCount,
+        )}
+      >
+        <BulkActionButton
+          danger
+          disabled={isRevoking}
+          onClick={() => revokeSelected(selectedClients)}
+        >
+          {t`Revoke`}
+        </BulkActionButton>
+        <BulkActionButton onClick={clearSelection}>{t`Clear`}</BulkActionButton>
+      </BulkActionBar>
+
+      {confirmModal}
+    </>
   );
 };

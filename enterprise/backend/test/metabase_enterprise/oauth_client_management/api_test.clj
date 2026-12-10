@@ -3,6 +3,7 @@
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing use-fixtures]]
    [java-time.api :as t]
+   [metabase.events.core :as events]
    [metabase.events.test-util :as events.tu]
    [metabase.oauth-server.core :as oauth-server]
    [metabase.oauth-server.test-util :as oauth-server.tu]
@@ -71,12 +72,13 @@
     (mt/with-premium-features #{}
       (let [message (str "Session management is a paid feature not currently available to your instance. "
                          "Please upgrade to use it. Learn more at metabase.com/upgrade/")]
-        (doseq [[method path] [[:get "ee/oauth-client-management"]
-                               [:get (str "ee/oauth-client-management/" (random-uuid))]]
-                user          [:crowberto :rasta]]
+        (doseq [[method path body] [[:get "ee/oauth-client-management"]
+                                    [:get (str "ee/oauth-client-management/" (random-uuid))]
+                                    [:post "ee/oauth-client-management/revoke" {:ids []}]]
+                user               [:crowberto :rasta]]
           (testing (str method " " path " as " user)
             (is (=? {:message message}
-                    (mt/user-http-request user method 402 path)))))
+                    (apply mt/user-http-request user method 402 path (when body [body]))))))
         (testing "unauthenticated"
           (is (=? {:message message}
                   (mt/client :get 402 "ee/oauth-client-management"))))))))
@@ -87,6 +89,8 @@
            (mt/user-http-request :rasta :get 403 "ee/oauth-client-management")))
     (is (= "You don't have permissions to do that."
            (mt/user-http-request :rasta :get 403 (str "ee/oauth-client-management/" (random-uuid)))))
+    (is (= "You don't have permissions to do that."
+           (mt/user-http-request :rasta :post 403 "ee/oauth-client-management/revoke" {:ids []})))
     (is (map? (mt/user-http-request :crowberto :get 200 "ee/oauth-client-management")))))
 
 (deftest shape-test
@@ -134,8 +138,14 @@
                      (set (keys item))))
               (is (not (str/includes? (str item) "must-not-leak"))))))))))
 
-(defn- revoke! [ids]
-  (oauth-server/revoke-clients! (vec ids) (mt/user->id :crowberto)))
+(defn- revoke-by! [criteria & {:keys [expected-status] :or {expected-status 200}}]
+  (mt/user-http-request :crowberto :post expected-status "ee/oauth-client-management/revoke" criteria))
+
+(defn- revoke! [ids & {:as opts}]
+  (revoke-by! {:ids (vec ids)} opts))
+
+(defn- revoked? [client-id]
+  (= "revoked" (:status (first (:data (list-clients :ids client-id :status "all"))))))
 
 (deftest status-filter-test
   (testing "the list shows active clients by default, and reaches the revoked ones on request"
@@ -704,6 +714,268 @@
             (testing "and nobody is listed as holding a live token, because the revoke stamped them all"
               (is (= [] (:users item))))))))))
 
+(deftest revoke-counts-test
+  (testing "a revoke reports the clients it ended, the tokens that went with them, and whose grants those were"
+    (mt/with-temp [:model/User {user-a :id} {}
+                   :model/User {user-b :id} {}]
+      (with-clean-clients
+        (let [client-id (insert-client!)
+              untouched (insert-client!)]
+          (insert-access-token! client-id user-a)
+          (insert-refresh-token! client-id user-a)
+          (insert-access-token! client-id user-b)
+          (insert-access-token! client-id user-b :revoked_at [:now])
+          (insert-access-token! untouched user-a)
+          (let [response (revoke! [client-id])]
+            (is (= 1 (:revoked response)))
+            (is (= 3 (:tokens_revoked response)) "two access tokens and one refresh token")
+            (is (= #{user-a user-b} (set (:user_ids response))))
+            (is (= 0 (:remaining response))))
+          (testing "the revoked client is now revoked and holds no live tokens"
+            (is (=? {:status "revoked", :live_tokens 0, :user_count 0}
+                    (first (:data (list-clients :ids client-id :status "all"))))))
+          (testing "and the other client is untouched"
+            (is (=? {:status "active", :live_tokens 1, :user_count 1}
+                    (first (:data (list-clients :ids untouched)))))))))))
+
+(deftest revoke-is-idempotent-test
+  (testing "revoking matches only active clients, so a repeat is a no-op and a mixed batch counts what it matched"
+    (with-clean-clients
+      (let [a (insert-client!)
+            b (insert-client!)
+            c (insert-client!)]
+        (is (= 1 (:revoked (revoke! [c]))))
+        (testing "a repeat of the same ids revokes nothing and still answers 200"
+          (is (=? {:revoked 0, :tokens_revoked 0, :user_ids [], :remaining 0} (revoke! [c]))))
+        (testing "three ids with one already revoked revokes the other two"
+          (is (= 2 (:revoked (revoke! [a b c])))))
+        (testing "an unknown id is simply not matched"
+          (is (= 0 (:revoked (revoke! [(str (random-uuid))])))))
+        (testing "and an empty list revokes nothing"
+          (is (= 0 (:revoked (revoke! [])))))))))
+
+(deftest revoke-everything-test
+  (testing "an empty body means every active client: the one action for an admin who does not yet know which client
+            is the problem"
+    (with-clean-clients
+      (let [a            (insert-client! :client_name "A")
+            b            (insert-client! :client_name "B")
+            c            (insert-client! :client_name "C")
+            already-gone (insert-client! :client_name "Already Gone")]
+        (revoke! [already-gone])
+        (let [response (revoke-by! {})]
+          (is (<= 3 (:revoked response))
+              "at least the three active clients this test registered, and whatever else the instance had")
+          (is (= 0 (:remaining response))
+              "nothing active still matches, which is the whole point of the sweep"))
+        (is (every? revoked? [a b c already-gone]))
+        (testing "and a second sweep is a harmless no-op, since nothing active is left to match"
+          (is (=? {:revoked 0, :tokens_revoked 0, :user_ids [], :remaining 0} (revoke-by! {}))))))))
+
+(deftest revoke-by-user-id-test
+  (testing "`user-id` revokes what one person connected and nothing else — the answer to \"undo what they approved\""
+    (mt/with-temp [:model/User {user-a :id} {}
+                   :model/User {user-b :id} {}]
+      (with-clean-clients
+        (let [theirs    (insert-client! :client_name "Theirs")
+              also      (insert-client! :client_name "Also Theirs")
+              untouched (insert-client! :client_name "Someone Else's")]
+          (insert-access-token! theirs user-a)
+          (insert-refresh-token! also user-a)
+          (insert-access-token! untouched user-b)
+          (let [response (revoke-by! {:user-id user-a})]
+            (is (= 2 (:revoked response)))
+            (is (= 2 (:tokens_revoked response)))
+            (is (= [user-a] (:user_ids response)))
+            (is (= 0 (:remaining response))))
+          (is (revoked? theirs))
+          (is (revoked? also))
+          (is (not (revoked? untouched))
+              "the other user's client keeps working"))))))
+
+(deftest revoke-by-registered-after-test
+  (testing "`registered-after` revokes a batch of recent registrations, the shape of cleaning up after an incident"
+    (with-clean-clients
+      (let [old   (insert-client! :client_name "Long Standing")
+            fresh (insert-client! :client_name "Just Appeared")]
+        (t2/update! :model/OAuthClient {:client_id old} {:created_at #t "2026-01-01T00:00:00Z"})
+        (let [response (revoke-by! {:registered-after "2026-06-01T00:00:00Z"
+                                    :ids              [old fresh]})]
+          (is (= 1 (:revoked response)))
+          (is (= 0 (:remaining response))))
+        (is (revoked? fresh))
+        (is (not (revoked? old))
+            "outside the window, so untouched")))))
+
+(deftest revoke-by-last-used-test
+  (testing "`last-used-before` sweeps the dormant clients — \"nothing has used this since the spring, cut it off\" —
+            which is the whole reason the column is recorded"
+    (with-clean-clients
+      (let [dormant (insert-client! :client_name "Forgotten")
+            busy    (insert-client! :client_name "Still Working")
+            never   (insert-client! :client_name "Never Used")
+            all     [dormant busy never]]
+        (set-last-used! dormant #t "2026-04-01T00:00:00Z")
+        (set-last-used! busy    #t "2026-09-01T00:00:00Z")
+        (let [criteria {:last-used-before "2026-06-01T00:00:00Z" :ids all}
+              response (revoke-by! criteria)]
+          (is (= 1 (:revoked response)))
+          (testing "`remaining` recounts with the same criteria, so it reads 0 once the sweep has run"
+            (is (= 0 (:remaining response))))
+          (is (revoked? dormant))
+          (is (not (revoked? busy)) "used since the bound, so untouched")
+          (testing "and a client that has never been used is not swept either: it matches neither bound, exactly as
+                    it does not for the list"
+            (is (not (revoked? never))))
+          (testing "repeating the sweep is a no-op, the dormant client being revoked already"
+            (is (=? {:revoked 0, :remaining 0} (revoke-by! criteria)))))))))
+
+(deftest revoke-rejects-list-only-criteria-test
+  (testing "a criterion that can only match a revoked client, or that searches by substring, is a 400 rather than
+            something quietly narrowed — so the list always previews exactly what the same body would revoke"
+    (with-clean-clients
+      (let [client-id (insert-client!)]
+        (doseq [[k v] {:status         "revoked"
+                       :revoked-before "2026-06-01T00:00:00Z"
+                       :revoked-after  "2026-06-01T00:00:00Z"
+                       :query          "anything"}]
+          (testing (str k " in the body")
+            (is (=? {:errors {k string?}}
+                    (revoke-by! {k v} :expected-status 400)))))
+        (testing "and sending one of them as null is a 400 too, rather than a sweep of every active client"
+          (doseq [k [:status :revoked-before :revoked-after :query]]
+            (testing (str k " null in the body")
+              (is (=? {:errors {k string?}}
+                      (revoke-by! {k nil} :expected-status 400))))))
+        (is (not (revoked? client-id))
+            "a rejected request revokes nothing")
+        (testing "`status active` is accepted, since it is what a revoke means anyway"
+          (is (= 1 (:revoked (revoke-by! {:ids [client-id] :status "active"})))))
+        (is (revoked? client-id))))))
+
+(deftest revoke-race-test
+  (testing "a client that registers between the select and the update is reported as `remaining` rather than
+            silently left active — an admin sweeping after an incident has to know the sweep missed something"
+    (mt/with-temp [:model/User {user-id :id} {}]
+      (with-clean-clients
+        (let [matched (insert-client! :client_name "Matched")
+              revoke  (mt/original-fn #'oauth-server/revoke-clients!)]
+          (insert-access-token! matched user-id)
+          (mt/with-dynamic-fn-redefs [oauth-server/revoke-clients!
+                                      (fn [client-ids actor-id]
+                                        (insert-access-token! (insert-client! :client_name "Raced In") user-id)
+                                        (revoke client-ids actor-id))]
+            (let [response (revoke-by! {:user-id user-id})]
+              (is (= 1 (:revoked response)))
+              (is (= 1 (:remaining response))
+                  "the client that arrived mid-revoke is still active and still matches"))))))))
+
+(deftest revoke-audit-test
+  (testing "a revoke writes one summary row plus one row per client, naming what was revoked and whose grants went"
+    (mt/with-additional-premium-features #{:audit-app}
+      (mt/with-model-cleanup [:model/AuditLog]
+        (mt/with-temp [:model/User {user-id :id} {}]
+          (with-clean-clients
+            (let [client-id (insert-client! :client_name "Audited Bot")
+                  pk        (t2/select-one-pk :model/OAuthClient :client_id client-id)]
+              (insert-access-token! client-id user-id)
+              (insert-refresh-token! client-id user-id)
+              (revoke! [client-id])
+              (testing "the summary row carries the criteria and the counts"
+                (let [{:keys [topic user_id model model_id details]}
+                      (mt/latest-audit-log-entry "oauth-clients-revoked")]
+                  (is (= :oauth-clients-revoked topic))
+                  (is (= (mt/user->id :crowberto) user_id))
+                  (is (nil? model))
+                  (is (nil? model_id))
+                  (is (= 1 (:count details)))
+                  (is (= 2 (:tokens_revoked details)))
+                  (is (= 0 (:remaining details)))
+                  (is (= [client-id] (get-in details [:criteria :ids])))
+                  (is (true? (get-in details [:criteria :exclude-current]))
+                      "`remaining` is counted with it, so the row has to say whether the current client was spared")))
+              (testing "the per-client row names the client, so the record survives even if the row is read later"
+                (let [{:keys [topic user_id model model_id details]}
+                      (mt/latest-audit-log-entry "oauth-client-revoked" pk)]
+                  (is (= :oauth-client-revoked topic))
+                  (is (= (mt/user->id :crowberto) user_id) "the admin, not the affected user")
+                  (is (= "OAuthClient" model))
+                  (is (= pk model_id))
+                  (is (= client-id (:client_id details)))
+                  (is (= "Audited Bot" (:client_name details)))
+                  (is (= 2 (:tokens_revoked details)))
+                  (is (= [user-id] (:user_ids details))))))))))))
+
+(deftest revoke-audit-failure-rolls-back-test
+  (testing "the audit events are published inside the revoke's transaction, so a failed audit write revokes nothing"
+    (doseq [failing [:event/oauth-client-revoked :event/oauth-clients-revoked]]
+      (testing (str failing " throws")
+        (with-clean-clients
+          (let [client-id (insert-client!)
+                publish!  events/publish-event!]
+            (with-redefs [events/publish-event! (fn [topic event]
+                                                  (when (= failing topic)
+                                                    (throw (ex-info "audit write failed" {})))
+                                                  (publish! topic event))]
+              (revoke! [client-id] :expected-status 500))
+            (is (not (revoked? client-id)))
+            (testing "control: without the failure the same revoke succeeds"
+              (is (= 1 (:revoked (revoke! [client-id])))))))))))
+
+(deftest revoke-logs-without-audit-feature-test
+  (testing "the revoke is logged even when the audit log is not being written"
+    (with-clean-clients
+      (let [client-id (insert-client!)]
+        (mt/with-log-messages-for-level [messages [metabase-enterprise.oauth-client-management.api :info]]
+          (revoke! [client-id])
+          (let [line (some #(when (str/includes? (:message %) "revoked") (:message %)) (messages))]
+            (is (some? line) "an info line is written whatever the token allows")
+            (is (str/includes? line (format "User %d revoked 1 OAuth client" (mt/user->id :crowberto)))
+                "the actor and the count, not just some digits")
+            (is (str/includes? line client-id) "and the criteria")))))))
+
+(deftest revoke-through-the-public-flow-test
+  (testing "the whole path an admin takes: a client registers itself, a user approves it and it holds a bearer, then
+            a revoke closes every door the client had"
+    (mt/with-temporary-setting-values [site-url                                  "http://localhost:3000"
+                                       oauth-server-dynamic-registration-enabled true]
+      (with-clean-clients
+        (let [client (oauth-server.tu/register-client! full-access)
+              tokens (oauth-server.tu/grant! :rasta client full-access)]
+          (testing "the bearer acts as the consenting user"
+            (is (= (mt/user->id :rasta)
+                   (:id (oauth-server.tu/current-user-with-bearer (:access_token tokens))))))
+          (testing "and the admin list shows one live token held by one user"
+            (is (=? {:status "active", :live_tokens 1, :user_count 1}
+                    (first (:data (list-clients :ids (:client_id client)))))))
+          (testing "the revoke reports the client, both its tokens, and the user it cut off"
+            (is (=? {:revoked        1
+                     :tokens_revoked 2
+                     :user_ids       [(mt/user->id :rasta)]
+                     :remaining      0}
+                    (revoke! [(:client_id client)]))))
+          (testing "afterwards the bearer no longer authenticates"
+            (oauth-server.tu/current-user-with-bearer (:access_token tokens) :expected-status 401))
+          (testing "the client can no longer put a consent page in front of anyone"
+            (is (= 400 (:status (oauth-server.tu/consent-page :rasta (:client_id client) full-access)))))
+          (testing "nor trade its refresh token for a new bearer"
+            (is (= "invalid_request"
+                   (:error (oauth-server.tu/refresh! client (:refresh_token tokens) :expected-status 400)))))
+          (testing "nor read its own registration"
+            (oauth-server.tu/read-registration client :expected-status 401))
+          (testing "and the revocation stands on the client's own timeline, carrying the admin"
+            (is (=? [{:event_type "revoked", :user_id (mt/user->id :crowberto)}]
+                    (:data (mt/user-http-request :crowberto :get 200 "oauth/authorizations"
+                                                 :client-id (:client_id client) :event-type "revoked")))))
+          (testing "the revoked client stays on record with who revoked it and when"
+            (let [item (first (:data (list-clients :ids (:client_id client) :status "revoked")))]
+              (is (=? {:status      "revoked"
+                       :live_tokens 0
+                       :user_count  0
+                       :revoked_by  {:id (mt/user->id :crowberto)}}
+                      item))
+              (is (timestamp? (:revoked_at item))))))))))
+
 (defn- as-bearer [access-token method expected-status path & args]
   (apply mt/client method expected-status path
          {:request-options {:headers {"authorization" (str "Bearer " access-token)}}}
@@ -748,6 +1020,41 @@
           (testing "and a request that came with a session cookie has no current client at all"
             (is (=? {:client_id current, :current false} (get-client current)))))))))
 
+(deftest exclude-current-test
+  (testing "`exclude-current` is what stops an admin sweeping every client from cutting off the client they are
+            sweeping with"
+    (with-clean-clients
+      (with-public-flow-enabled
+        (let [{bearer :access-token, current :client-id} (bearer-for-admin!)
+              other                                      (insert-client! :client_name "Collateral")]
+          (testing "a sweep through the bearer leaves its own client alone and reports nothing left over"
+            (let [response (as-bearer bearer :post 200 "ee/oauth-client-management/revoke" {})]
+              (is (<= 1 (:revoked response)))
+              (is (= 0 (:remaining response))
+                  "the current client is held back from the recount too, or a sweep could never report 0"))
+            (is (revoked? other))
+            (is (not (revoked? current)))
+            (testing "and the bearer still works, which is the point"
+              (is (= (mt/user->id :crowberto)
+                     (:id (as-bearer bearer :get 200 "user/current"))))))
+          (testing "`exclude-current false` revokes it too, and then the bearer stops authenticating"
+            (is (= 1 (:revoked (as-bearer bearer :post 200 "ee/oauth-client-management/revoke"
+                                          {:exclude-current false}))))
+            (is (revoked? current))
+            (as-bearer bearer :get 401 "user/current")))))))
+
+(deftest revoke-spares-static-clients-test
+  (testing "a revoke never matches a statically registered client, such as the JWT bearer grant's"
+    (with-clean-clients
+      (let [static  (insert-client! :client_name "Static" :registration_type "static")
+            dynamic (insert-client! :client_name "Dynamic")]
+        (testing "named by id"
+          (is (=? {:revoked 0, :remaining 0} (revoke! [static]))))
+        (testing "in a sweep, which does not count it as remaining either"
+          (is (=? {:remaining 0} (revoke-by! {}))))
+        (is (revoked? dynamic))
+        (is (nil? (t2/select-one-fn :revoked_at :model/OAuthClient :client_id static)))))))
+
 (deftest static-clients-are-hidden-test
   (testing "a statically registered client, such as the JWT bearer grant's, is in no list, count or detail"
     (with-clean-clients
@@ -764,10 +1071,38 @@
         (testing "the detail answers as for an unknown id"
           (is (= "Not found." (get-client static :expected-status 404))))))))
 
-(deftest list-rejects-too-many-ids-test
-  (testing "the list caps how many client ids one request may name, so no caller can blow the database driver's
-            bind-parameter limit"
+(deftest exclude-current-is-a-no-op-with-a-cookie-test
+  (testing "a session cookie means there is no current client, so asking to hold one back holds back nothing and the
+            sweep takes every active client"
+    (with-clean-clients
+      (let [a (insert-client! :client_name "A")
+            b (insert-client! :client_name "B")
+            response (revoke-by! {:exclude-current true})]
+        (is (<= 2 (:revoked response)))
+        (is (= 0 (:remaining response))
+            "nothing was spared, so nothing active still matches")
+        (is (every? revoked? [a b]))))))
+
+(deftest revoke-stamps-expired-tokens-too-test
+  (testing "a revoke stamps every token that was not already revoked, so `tokens_revoked` and `user_ids` can be
+            non-zero for a client the list shows with no live tokens: the list counts what still works, the revoke
+            reports what it stamped"
+    (mt/with-temp [:model/User {user-id :id} {}]
+      (with-clean-clients
+        (let [client-id (insert-client!)]
+          (insert-access-token! client-id user-id :expiry (- (now-ms) 1000))
+          (insert-refresh-token! client-id user-id :expiry (- (now-ms) 1000))
+          (testing "the list shows nothing live, because neither token would authenticate anything"
+            (is (=? {:live_tokens 0, :user_count 0} (first (:data (list-clients :ids client-id))))))
+          (testing "the revoke still stamps both, and names the user whose grant they were"
+            (is (=? {:revoked 1, :tokens_revoked 2, :user_ids [user-id]} (revoke! [client-id])))))))))
+
+(deftest revoke-rejects-too-many-ids-test
+  (testing "both endpoints cap how many client ids one request may name, so no caller can blow the database
+            driver's bind-parameter limit"
     (let [too-many (repeatedly 1001 #(str (random-uuid)))]
+      (is (=? {:errors {:ids string?}}
+              (mt/user-http-request :crowberto :post 400 "ee/oauth-client-management/revoke" {:ids too-many})))
       (is (=? {:errors {:ids string?}}
               (apply mt/user-http-request :crowberto :get 400 "ee/oauth-client-management"
                      (mapcat (fn [id] [:ids id]) too-many)))))))

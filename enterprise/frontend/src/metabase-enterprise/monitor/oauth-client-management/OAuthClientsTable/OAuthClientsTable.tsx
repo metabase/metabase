@@ -1,7 +1,11 @@
-import type { RowSelectionState, SortingState } from "@tanstack/react-table";
+import type {
+  OnChangeFn,
+  Row,
+  RowSelectionState,
+  SortingState,
+} from "@tanstack/react-table";
 import { useMemo } from "react";
 import { t } from "ttag";
-import _ from "underscore";
 
 import { MonitorEntityTable } from "metabase/monitor/components/MonitorEntityTable";
 import type { OAuthClient, OAuthClientId } from "metabase-types/api";
@@ -15,10 +19,12 @@ type OAuthClientsTableProps = {
   isFetching: boolean;
   isRevokedTab: boolean;
   page: number;
+  rowSelection: RowSelectionState;
   selectedClientId: OAuthClientId | undefined;
   sorting: SortingState;
   emptyLabel: string;
   onSortingChange: (sorting: SortingState) => void;
+  onRowSelectionChange: OnChangeFn<RowSelectionState>;
   onRowClick: (clientId: OAuthClientId) => void;
 };
 
@@ -27,9 +33,8 @@ const toRow = (client: OAuthClient): OAuthClientRow => ({
   id: client.client_id,
 });
 
-const NO_ROW_SELECTION: RowSelectionState = {};
-
-const canSelectClient = () => false;
+const canSelectClient = (row: Row<OAuthClientRow>) =>
+  row.original.status === "active";
 
 const getRowTestId = (row: OAuthClientRow) => `oauth-client-row-${row.id}`;
 
@@ -48,13 +53,11 @@ export const OAuthClientsTable = ({
       rows={rows}
       columns={columns}
       skeletonColumnWidths={getColumnWidths(isRevokedTab)}
-      showCheckboxes={false}
+      showCheckboxes={!isRevokedTab}
       canSelectRow={canSelectClient}
-      rowSelection={NO_ROW_SELECTION}
       selectedRowId={selectedClientId}
       ariaLabel={t`OAuth clients`}
       getRowTestId={getRowTestId}
-      onRowSelectionChange={_.noop}
       data-testid="oauth-clients-table"
     />
   );

@@ -3,6 +3,7 @@ import type {
   OAuthClientDetail,
   OAuthClientRevoker,
   OAuthClientUser,
+  RevokeOAuthClientsResponse,
 } from "metabase-types/api";
 
 export const createMockOAuthClientRevoker = (
@@ -51,5 +52,15 @@ export const createMockOAuthClientDetail = (
   scopes: ["mb:full"],
   contacts: ["ops@claude.ai"],
   users: [createMockOAuthClientUser()],
+  ...opts,
+});
+
+export const createMockRevokeOAuthClientsResponse = (
+  opts: Partial<RevokeOAuthClientsResponse> = {},
+): RevokeOAuthClientsResponse => ({
+  revoked: 1,
+  tokens_revoked: 2,
+  user_ids: [1],
+  remaining: 0,
   ...opts,
 });

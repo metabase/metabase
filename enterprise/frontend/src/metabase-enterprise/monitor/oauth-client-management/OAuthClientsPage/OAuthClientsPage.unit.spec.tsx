@@ -7,6 +7,8 @@ import {
   setupListOAuthClientsEndpoint,
   setupListOAuthClientsErrorEndpoint,
   setupOAuthAuthorizationsEndpoint,
+  setupRevokeOAuthClientsEndpoint,
+  setupRevokeOAuthClientsErrorEndpoint,
   setupUsersEndpoints,
 } from "__support__/server-mocks";
 import {
@@ -16,6 +18,7 @@ import {
   waitFor,
   within,
 } from "__support__/ui";
+import { UndoListing } from "metabase/common/components/UndoListing";
 import { MonitorContent } from "metabase/monitor/components/MonitorLayout/MonitorContent";
 import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
@@ -23,12 +26,14 @@ import type {
   OAuthClient,
   OAuthClientDetail,
   OAuthClientListResponse,
+  RevokeOAuthClientsResponse,
   UserListResult,
 } from "metabase-types/api";
 import {
   createMockListOAuthAuthorizationsResponse,
   createMockOAuthClient,
   createMockOAuthClientDetail,
+  createMockRevokeOAuthClientsResponse,
   createMockUserListResult,
 } from "metabase-types/api/mocks";
 
@@ -43,6 +48,8 @@ type SetupOpts = {
   listError?: boolean;
   details?: OAuthClientDetail[];
   detailNotFoundFor?: string;
+  revokeResponse?: RevokeOAuthClientsResponse;
+  revokeError?: boolean;
   initialRoute?: string;
   users?: UserListResult[];
 };
@@ -58,6 +65,8 @@ const setup = ({
   listError = false,
   details = [],
   detailNotFoundFor,
+  revokeResponse,
+  revokeError = false,
   initialRoute = PATHNAME,
   users = [FILTERABLE_USER],
 }: SetupOpts = {}) => {
@@ -75,11 +84,18 @@ const setup = ({
     createMockListOAuthAuthorizationsResponse({ data: [] }),
   );
 
+  if (revokeError) {
+    setupRevokeOAuthClientsErrorEndpoint();
+  } else {
+    setupRevokeOAuthClientsEndpoint(revokeResponse);
+  }
+
   setupUsersEndpoints(users);
 
   const page = (
     <MonitorContent>
       <OAuthClientsPage />
+      <UndoListing />
     </MonitorContent>
   );
 
@@ -93,6 +109,7 @@ const setup = ({
 };
 
 const LIST_PATH = "path:/api/ee/oauth-client-management";
+const REVOKE_PATH = "path:/api/ee/oauth-client-management/revoke";
 const SEARCH_PLACEHOLDER = "Search by name, client ID or redirect URI…";
 const PAGED = { total: PAGE_SIZE * 3, limit: PAGE_SIZE, offset: 0 };
 
@@ -101,11 +118,46 @@ const lastListCallUrl = () => {
   return calls[calls.length - 1]?.url ?? "";
 };
 
+const lastRevokeBody = () => {
+  const calls = fetchMock.callHistory.calls(REVOKE_PATH);
+  const call = calls[calls.length - 1];
+  return call === undefined ? undefined : JSON.parse(String(call.options.body));
+};
+
 const findLoadedTable = async () => {
   const table = await screen.findByTestId("oauth-clients-table");
   await waitFor(() => expect(table).toHaveAttribute("aria-busy", "false"));
   return table;
 };
+
+const selectRow = async (clientId: string) =>
+  userEvent.click(
+    within(await screen.findByTestId(`oauth-client-row-${clientId}`)).getByRole(
+      "checkbox",
+    ),
+  );
+
+const selectAllRows = async () =>
+  userEvent.click(
+    within(await findLoadedTable()).getByRole("checkbox", {
+      name: "Select all",
+    }),
+  );
+
+const clickBulkRevoke = () =>
+  userEvent.click(screen.getByRole("button", { name: "Revoke" }));
+
+const clickRevokeAll = async () =>
+  userEvent.click(
+    await screen.findByRole("button", { name: "Revoke all clients" }),
+  );
+
+const confirmRevoke = async () =>
+  userEvent.click(
+    within(await screen.findByTestId("confirm-modal")).getByRole("button", {
+      name: "Revoke",
+    }),
+  );
 
 const getHeader = (name: string) =>
   screen.getByRole("columnheader", {
@@ -163,6 +215,165 @@ describe("OAuthClientsPage", () => {
     );
     expect(
       screen.getByText("Revoked clients are kept on record."),
+    ).toBeInTheDocument();
+  });
+
+  it("shows the bulk action bar once a row is selected, and clears it again", async () => {
+    setup({ clients: [createMockOAuthClient({ client_id: "client-1" })] });
+
+    await selectRow("client-1");
+
+    expect(await screen.findByText("1 client selected")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Clear" }));
+
+    expect(screen.queryByText("1 client selected")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    {
+      name: "the tab",
+      change: () =>
+        userEvent.click(screen.getByTestId("oauth-clients-tab-revoked")),
+    },
+    {
+      name: "the page",
+      change: () =>
+        userEvent.click(screen.getByRole("button", { name: "Next page" })),
+    },
+    {
+      name: "the search",
+      change: () =>
+        userEvent.type(screen.getByPlaceholderText(SEARCH_PLACEHOLDER), "x"),
+    },
+    {
+      name: "a filter",
+      change: () => applyFilter("Any time", "Past day"),
+    },
+    {
+      name: "the sort",
+      change: () => clickHeader("Users"),
+    },
+  ])("clears the selection when $name changes", async ({ change }) => {
+    setup({
+      clients: [createMockOAuthClient({ client_id: "client-1" })],
+      listOverrides: PAGED,
+    });
+
+    await selectRow("client-1");
+    expect(await screen.findByText("1 client selected")).toBeInTheDocument();
+
+    await change();
+
+    await waitFor(() =>
+      expect(screen.queryByText("1 client selected")).not.toBeInTheDocument(),
+    );
+  });
+
+  it.each([
+    {
+      action: "a single client",
+      trigger: async () => {
+        await selectRow("client-1");
+        await clickBulkRevoke();
+      },
+      title: "Revoke this client?",
+      message:
+        "Claude Code will lose access for everyone who connected it, and will need to be approved again. This can't be undone.",
+      body: { ids: ["client-1"] },
+    },
+    {
+      action: "the selected clients",
+      trigger: async () => {
+        await selectAllRows();
+        await clickBulkRevoke();
+      },
+      title: "Revoke 2 clients?",
+      message:
+        "Everyone who connected them will lose access, and each client will need to be approved again. This can't be undone.",
+      body: { ids: ["client-1", "client-2"] },
+    },
+    {
+      action: "every active client",
+      trigger: clickRevokeAll,
+      title: "Revoke all OAuth clients?",
+      message:
+        "Every connected client will lose access and need to be approved again. This can't be undone.",
+      body: {},
+    },
+  ])(
+    "confirms before revoking $action, then sends its criteria",
+    async ({ trigger, title, message, body }) => {
+      setup({
+        clients: [
+          createMockOAuthClient({
+            client_id: "client-1",
+            client_name: "Claude Code",
+          }),
+          createMockOAuthClient({ client_id: "client-2" }),
+        ],
+      });
+      await findLoadedTable();
+
+      await trigger();
+
+      const modal = await screen.findByTestId("confirm-modal");
+      expect(within(modal).getByText(title)).toBeInTheDocument();
+      expect(within(modal).getByText(message)).toBeInTheDocument();
+      expect(lastRevokeBody()).toBeUndefined();
+
+      await confirmRevoke();
+
+      await waitFor(() => expect(lastRevokeBody()).toEqual(body));
+    },
+  );
+
+  it("reports how many were revoked, clears the selection, and re-requests the list", async () => {
+    setup({
+      clients: [createMockOAuthClient({ client_id: "client-1" })],
+      revokeResponse: createMockRevokeOAuthClientsResponse({ revoked: 1 }),
+    });
+
+    await findLoadedTable();
+    const listCallsBefore = fetchMock.callHistory.calls(LIST_PATH).length;
+    await selectRow("client-1");
+    await clickBulkRevoke();
+    await confirmRevoke();
+
+    expect(await screen.findByText("Revoked 1 client")).toBeInTheDocument();
+    expect(screen.queryByText("1 client selected")).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(fetchMock.callHistory.calls(LIST_PATH).length).toBeGreaterThan(
+        listCallsBefore,
+      ),
+    );
+  });
+
+  it("warns when a client registered while the revoke was running", async () => {
+    setup({
+      revokeResponse: createMockRevokeOAuthClientsResponse({
+        revoked: 2,
+        remaining: 1,
+      }),
+    });
+
+    await clickRevokeAll();
+    await confirmRevoke();
+
+    expect(await screen.findByText("Revoked 2 clients")).toBeInTheDocument();
+    expect(
+      await screen.findByText("1 new client registered while revoking"),
+    ).toBeInTheDocument();
+  });
+
+  it("reports a failed revoke", async () => {
+    setup({ revokeError: true });
+
+    await clickRevokeAll();
+    await confirmRevoke();
+
+    expect(
+      await screen.findByText("Could not revoke clients."),
     ).toBeInTheDocument();
   });
 
@@ -359,6 +570,33 @@ describe("OAuthClientsPage", () => {
     expect(getHeader("Registered")).toHaveAttribute("tabindex", "0");
   });
 
+  it("offers nothing to revoke all of on the Revoked tab", async () => {
+    setup({
+      clients: [createMockOAuthClient({ status: "revoked" })],
+      initialRoute: `${PATHNAME}?tab=revoked`,
+    });
+
+    await findLoadedTable();
+
+    expect(
+      screen.queryByRole("button", { name: "Revoke all clients" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps Revoke all clients available while a search narrows the list away, since it ignores the filters", async () => {
+    setup({
+      clients: [],
+      listOverrides: { total: 0 },
+      initialRoute: `${PATHNAME}?query=nothing-matches-this`,
+    });
+
+    await findLoadedTable();
+
+    expect(
+      screen.getByRole("button", { name: "Revoke all clients" }),
+    ).toBeEnabled();
+  });
+
   it("shows an error when the clients cannot be loaded", async () => {
     setup({ listError: true });
 
@@ -458,6 +696,50 @@ describe("OAuthClientsPage", () => {
       ).not.toBeInTheDocument();
     });
 
+    it("revokes the client from its footer with the single-client copy, then closes", async () => {
+      const { router } = setup({
+        clients: [
+          createMockOAuthClient({
+            client_id: CLIENT_ID,
+            client_name: "Claude Code",
+          }),
+        ],
+        details: [
+          createMockOAuthClientDetail({
+            client_id: CLIENT_ID,
+            client_name: "Claude Code",
+          }),
+        ],
+        revokeResponse: createMockRevokeOAuthClientsResponse({ revoked: 1 }),
+      });
+
+      await openSidebar();
+      await userEvent.click(
+        await within(sidebar()).findByRole("button", { name: "Revoke client" }),
+      );
+
+      const modal = await screen.findByTestId("confirm-modal");
+      expect(
+        within(modal).getByText("Revoke this client?"),
+      ).toBeInTheDocument();
+      expect(
+        within(modal).getByText(
+          "Claude Code will lose access for everyone who connected it, and will need to be approved again. This can't be undone.",
+        ),
+      ).toBeInTheDocument();
+
+      await userEvent.click(
+        within(modal).getByRole("button", { name: "Revoke" }),
+      );
+
+      expect(await screen.findByText("Revoked 1 client")).toBeInTheDocument();
+      expect(lastRevokeBody()).toEqual({ ids: [CLIENT_ID] });
+      await waitFor(() => expect(router?.location.pathname).toBe(PATHNAME));
+      expect(
+        screen.queryByTestId("oauth-client-detail-sidebar"),
+      ).not.toBeInTheDocument();
+    });
+
     it("says a client is no longer registered even while the list still has its row, because the server has contradicted it", async () => {
       setup({
         clients: [
@@ -482,6 +764,9 @@ describe("OAuthClientsPage", () => {
       ).not.toBeInTheDocument();
       expect(
         within(sidebar()).queryByTestId("oauth-client-users"),
+      ).not.toBeInTheDocument();
+      expect(
+        within(sidebar()).queryByRole("button", { name: "Revoke client" }),
       ).not.toBeInTheDocument();
     });
   });

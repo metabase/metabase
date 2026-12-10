@@ -56,6 +56,17 @@
           last-used-after   (conj [:>= :c.last_used_at last-used-after])
           last-used-before  (conj [:< :c.last_used_at last-used-before]))))
 
+(mu/defn revoke-where :- ::funnysql.schema/expr
+  "The `:where` for the clients a revoke by `filters` acts on: always active, and not `current-client-id` when
+  `exclude-current?`."
+  [filters           :- ::ocm.schema/client-filters
+   current-client-id :- [:maybe :string]
+   exclude-current?  :- :boolean]
+  (let [active (client-where (assoc filters :status :active))]
+    (if (and exclude-current? current-client-id)
+      [:and active [:not= :c.client_id current-client-id]]
+      active)))
+
 (mu/defn client-order-by :- [:sequential :any]
   "The `:order-by` for the client list. `:live_tokens` and `:user_count` order by the `:select` aliases of those
   names, so the query has to select them."

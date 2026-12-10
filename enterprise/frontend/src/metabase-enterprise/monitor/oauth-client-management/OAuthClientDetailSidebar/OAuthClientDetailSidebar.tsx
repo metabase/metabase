@@ -14,6 +14,7 @@ import { getOAuthClientName } from "../utils";
 import { ClientActivity } from "./ClientActivity";
 import { ClientDetails } from "./ClientDetails";
 import { ClientUsers } from "./ClientUsers";
+import { SidebarFooter } from "./SidebarFooter";
 import type { OAuthClientDetailSidebarProps } from "./types";
 import { useShownClient } from "./use-shown-client";
 
@@ -22,7 +23,9 @@ export const OAuthClientDetailSidebar = ({
   clientFromPage,
   prevClientId,
   nextClientId,
+  isRevoking,
   onNavigate,
+  onRevokeClient,
   onClose,
 }: OAuthClientDetailSidebarProps) => {
   const { client, detail, isLoading, error } = useShownClient(
@@ -30,8 +33,22 @@ export const OAuthClientDetailSidebar = ({
     clientFromPage,
   );
 
+  const revocableClient =
+    error === undefined && client?.status === "active" ? client : undefined;
+
   return (
-    <DetailSidebarShell data-testid="oauth-client-detail-sidebar">
+    <DetailSidebarShell
+      data-testid="oauth-client-detail-sidebar"
+      footer={
+        revocableClient && (
+          <SidebarFooter
+            client={revocableClient}
+            isRevoking={isRevoking}
+            onRevokeClient={onRevokeClient}
+          />
+        )
+      }
+    >
       <DetailSidebarHeader
         prevId={prevClientId}
         nextId={nextClientId}
