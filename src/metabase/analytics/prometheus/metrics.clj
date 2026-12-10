@@ -197,17 +197,18 @@
    (prometheus/gauge :metabase-search/queue-size
                      {:description "Number of updates on the search indexing queue."})
    (prometheus/histogram :metabase-search/operation-duration-ms
-                         {:description (str "Search duration in milliseconds, once per API search or Metabot search, "
-                                            "searches with no query text included. MCP and Agent API searches are not "
-                                            "counted. The caller is `api` or `metabot`. The outcome is `success`, "
-                                            "`partial` (a Metabot search completed although some of its queries "
-                                            "failed), `rejected` (a 4xx error) or `error`. A Metabot search whose "
-                                            "queries time out waiting for a shared search permit is `partial`, or "
-                                            "`error` when all of them do.")
+                         {:description (str "Search duration in milliseconds, once per API search or Metabot search "
+                                            "that reaches its handler, searches with no query text included. MCP and "
+                                            "Agent API searches are not counted. The caller is `api` or `metabot`. The "
+                                            "outcome is `success`, `partial` (a Metabot search returned results "
+                                            "although some of its queries failed, for example by timing out waiting "
+                                            "for a shared search permit), `rejected` (the handler threw a 4xx error) "
+                                            "or `error`. A Metabot search where no query succeeds takes the outcome of "
+                                            "its first failure, and a permit timeout is `error`.")
                           :labels      [:caller :outcome]
                           ;; Three edges per decade (1, 2.5, 5) up to 10000. 30000 replaces 25000 because it is the
-                          ;; search-permit and app-DB pool checkout timeout, so the share of searches that took longer
-                          ;; than the timeout reads straight from a bucket.
+                          ;; search-permit timeout and the default app-DB pool checkout timeout, so the share of
+                          ;; searches that took longer than 30 s reads straight from a bucket.
                           ;; The top edge covers the slowest searches: the browser round trip of an in-place search
                           ;; reaches about 40 s at the 99.9th percentile (Snowplow `search_query`, December 2026).
                           :buckets     [5 10 25 50 100 250 500 1000 2500 5000 10000 30000 60000]})
@@ -220,8 +221,8 @@
                                             "parallel.")
                           :labels      [:caller :engine :outcome]
                           ;; The operation histogram's edges without 60000. A rank that fails waiting for an app-DB
-                          ;; connection takes up to the 30 s checkout timeout, and successful in-place ranks pass
-                          ;; 10 s on the slowest searches, so the list keeps 30000.
+                          ;; connection takes up to the default 30 s checkout timeout, and successful in-place ranks
+                          ;; pass 10 s on the slowest searches, so the list keeps 30000.
                           :buckets     [5 10 25 50 100 250 500 1000 2500 5000 10000 30000]})
    (prometheus/histogram :metabase-search/permit-wait-ms
                          {:description (str "Wait in milliseconds per attempt to take one of the search permits shared "
