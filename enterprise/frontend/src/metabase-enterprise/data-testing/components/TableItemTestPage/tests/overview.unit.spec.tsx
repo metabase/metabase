@@ -379,6 +379,9 @@ describe.each(TABLE_ITEM_FIXTURES)("$kind test overview page", (fixture) => {
 
     const region = await screen.findByRole("region", { name: "Current time" });
     expect(
+      within(region).getByText(fixture.nowDescription),
+    ).toBeInTheDocument();
+    expect(
       within(region).getByText("Oct 13, 2026 12:00 AM"),
     ).toBeInTheDocument();
   });

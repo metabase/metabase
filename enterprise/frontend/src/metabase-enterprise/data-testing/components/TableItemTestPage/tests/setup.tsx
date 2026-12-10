@@ -67,6 +67,7 @@ export type TableItemFixture = {
   itemName: string;
   itemsPath: "segments" | "measures";
   itemIdParam: "segmentId" | "measureId";
+  nowDescription: string;
   inputsDescription: string;
   outputDescription: string;
   pages: Record<View, ComponentType>;
@@ -84,6 +85,8 @@ export const TABLE_ITEM_FIXTURES: TableItemFixture[] = [
     itemName: "Paid orders",
     itemsPath: "segments",
     itemIdParam: "segmentId",
+    nowDescription:
+      'The segment reads this as the current time, so relative dates, such as "last 30 days", count from it. SQL written in this test reads the real current time.',
     inputsDescription:
       "The segment reads this test data instead of the real tables.",
     outputDescription: "Checks on the rows the segment matches.",
@@ -126,6 +129,8 @@ export const TABLE_ITEM_FIXTURES: TableItemFixture[] = [
     itemName: "Total revenue",
     itemsPath: "measures",
     itemIdParam: "measureId",
+    nowDescription:
+      'The measure reads this as the current time, so relative dates, such as "last 30 days", count from it. SQL written in this test reads the real current time.',
     inputsDescription:
       "The measure reads this test data instead of the real tables.",
     outputDescription: "Checks on the value the measure computes.",

@@ -2,7 +2,10 @@ import { match } from "ts-pattern";
 import { t } from "ttag";
 
 import { getErrorMessage } from "metabase/api/utils/errors";
+import type { Dayjs } from "metabase/dayjs";
 import { parseTimestampWithTimezone } from "metabase/transforms/utils";
+import { getTimeFormatFromStyle } from "metabase/utils/formatting";
+import { parseTimestamp } from "metabase/utils/time-dayjs";
 import type {
   DataTestId,
   DataTestRowValue,
@@ -71,28 +74,41 @@ export function formatDataTestRunTime(
   return date.isValid() ? date.format("lll") : time;
 }
 
+function getUtcOffsetLabel(date: Dayjs) {
+  return `UTC${date.format("Z")}`;
+}
+
+function convertToInstanceTimezone(
+  date: Dayjs,
+  systemTimezone: string | undefined,
+) {
+  if (systemTimezone == null) {
+    return { date, timezone: getUtcOffsetLabel(date) };
+  }
+  try {
+    return { date: date.tz(systemTimezone), timezone: systemTimezone };
+  } catch {
+    return { date, timezone: getUtcOffsetLabel(date) };
+  }
+}
+
+function formatWithSeconds(date: Dayjs) {
+  const format = date.localeData().longDateFormat("lll");
+  return date.format(getTimeFormatFromStyle(format, "seconds"));
+}
+
 export function formatDataTestNow(
   now: string,
   systemTimezone: string | undefined,
 ) {
-  const date = parseTimestampWithTimezone(now, systemTimezone);
-  if (!date.isValid()) {
-    return now;
+  const parsed = parseTimestamp(now);
+  if (!parsed.isValid()) {
+    return { time: now, timezone: null };
   }
-  return date.second() === 0
-    ? date.format("lll")
-    : `${date.format("ll")} ${date.format("LTS")}`;
-}
-
-export function formatDataTestTimezone(
-  time: string,
-  systemTimezone: string | undefined,
-) {
-  const date = parseTimestampWithTimezone(time, systemTimezone);
-  if (!date.isValid()) {
-    return null;
-  }
-  return systemTimezone ?? `UTC${date.format("Z")}`;
+  const { date, timezone } = convertToInstanceTimezone(parsed, systemTimezone);
+  const time =
+    date.second() === 0 ? date.format("lll") : formatWithSeconds(date);
+  return { time, timezone };
 }
 
 export function isFailedDataTestRunStatus(status: DataTestRunStatus) {
