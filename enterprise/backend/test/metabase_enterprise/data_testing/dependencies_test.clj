@@ -11,6 +11,7 @@
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase-enterprise.dependencies.api :as deps.api]
    [metabase-enterprise.dependencies.calculation :as deps.calculation]
+   [metabase-enterprise.dependencies.db :as dependencies.db]
    [metabase-enterprise.dependencies.dependency-types :as deps.dependency-types]
    [metabase-enterprise.dependencies.test-util :as deps.test]
    [metabase.events.test-util :as events.tu]
@@ -18,7 +19,8 @@
    [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.warehouses.models.database :as database]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2]
+   [toucan2.jdbc.query :as t2.jdbc.query]))
 
 (defn- dependencies
   "The dependencies that the dependency job computes for the saved test `test-id` of `model` and `entity-type`."
@@ -249,6 +251,41 @@
               (is (contains? (listed) ["card" card-id])))
             (testing "a fixture that a test reads is not"
               (is (not (contains? (listed :types "test-fixture") ["test-fixture" fixture-id]))))))))))
+
+(defn- statement-params
+  "The parameters of the SQL statements that `thunk` sends to the app DB."
+  [thunk]
+  (let [params    (atom [])
+        run-query (mt/original-fn #'t2.jdbc.query/reduce-jdbc-query)]
+    (mt/with-dynamic-fn-redefs [t2.jdbc.query/reduce-jdbc-query (fn [rf init conn model sql-args opts]
+                                                                  (swap! params into (rest sql-args))
+                                                                  (run-query rf init conn model sql-args opts))]
+      (thunk))
+    @params))
+
+(deftest unreferenced-visibility-conditions-test
+  (testing "The unreferenced list checks whether the user reads an item's users only for the types whose edges count as uses"
+    (mt/with-premium-features #{:dependencies :transforms-testing}
+      (mt/with-test-user :crowberto
+        (let [saved-test-types #{"transform-test" "card-test" "segment-test" "measure-test" "action-test"}
+              checked-types    (fn [entity-type]
+                                 (into #{}
+                                       (filter saved-test-types)
+                                       (statement-params
+                                        #(dependencies.db/dependency-item-ids
+                                          {:query-type                    :unreferenced
+                                           :entity-types                  [entity-type]
+                                           :card-types                    [:question]
+                                           :include-personal-collections? false
+                                           :user-id                       (mt/user->id :crowberto)
+                                           :is-superuser?                 true
+                                           :sort-direction                :asc
+                                           :offset                        0
+                                           :limit                         5}))))]
+          (testing "no saved-test type for a card, since a test's edge to a card is not a use"
+            (is (= #{} (checked-types :card))))
+          (testing "every saved-test type for a fixture, since a test's edge to a fixture is a use"
+            (is (= saved-test-types (checked-types :test-fixture)))))))))
 
 (deftest ^:synchronized archived-subject-test
   (testing "the lists leave out the tests of an archived subject"

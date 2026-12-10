@@ -378,17 +378,19 @@
    (dependency/filtered-graph-dependencies {:visible (current-user-visibility opts)})))
 
 (mu/defn- readable-graph-dependents :- ::graph/graph
-  "The downstream dependents graph, restricted to the entities the current user can see, and to broken ones when
-  `broken`."
+  "The downstream dependents graph, restricted to the entities the current user can see, to broken ones when `broken`,
+  and to the dependents of `types` when given."
   ([]
    (readable-graph-dependents nil))
-  ([{:keys [include-archived-items broken] :or {include-archived-items :exclude}}
+  ([{:keys [include-archived-items broken types] :or {include-archived-items :exclude}}
     :- [:maybe [:map {:closed true}
                 [:include-archived-items {:optional true} [:maybe ::include-archived-items]]
-                [:broken                 {:optional true} [:maybe :boolean]]]]]
+                [:broken                 {:optional true} [:maybe :boolean]]
+                [:types                  {:optional true} [:set ::deps.dependency-types/dependency-types]]]]]
    (dependency/filtered-graph-dependents
     (cond-> {:visible (current-user-visibility {:include-archived-items include-archived-items})}
-      broken (assoc :broken? true)))))
+      broken (assoc :broken? true)
+      types  (assoc :types types)))))
 
 (mu/defn- node-usages :- ::node->usages
   "Calculates the count of direct dependents for all nodes in `nodes`, based on `graph`."
@@ -688,13 +690,13 @@
          sort-direction :asc}} :- dependents-args]
   (api/read-check (dependencies.db/entity type id))
   (task.dependency/drain-unless-scheduled!)
-  (let [downstream-graph (graph/cached-graph (readable-graph-dependents {:broken broken}))
-        nodes (vec (-> (graph/children-of downstream-graph [[type id]])
-                       (get [type id])))
-        dep-types-set (cond
+  (let [dep-types-set (cond
                         (nil? dependent-types) shown-types
                         (sequential? dependent-types) (set dependent-types)
                         :else #{dependent-types})
+        downstream-graph (graph/cached-graph (readable-graph-dependents {:broken broken}))
+        nodes (vec (-> (graph/children-of (readable-graph-dependents {:broken broken :types dep-types-set}) [[type id]])
+                       (get [type id])))
         card-types-set (cond
                          (nil? dependent-card-types) lib.schema.metadata/card-types
                          (sequential? dependent-card-types) (set dependent-card-types)

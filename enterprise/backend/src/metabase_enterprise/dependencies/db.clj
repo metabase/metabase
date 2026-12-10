@@ -52,22 +52,25 @@
     (some-> (items opts) (vary-meta assoc :allow-subquery true))))
 
 (mu/defn- visible-entities-expr :- ::funnysql.schema/expr
-  "Matches entities at `entity-type-field`/`entity-id-field` that are readable by the user described by `user-id`,
-  `is-superuser?`, and `is-data-analyst?`, honoring `include-archived-items` (`:exclude`, `:all`, or `:only`,
-  default `:exclude`): those that the `:items` query of the spec of their model selects for them, none of a model
-  without one."
+  "Matches entities at `entity-type-field`/`entity-id-field` of `entity-types` (nil for every type) that the user
+  described by `visible` reads: those that the `:items` query of the spec of their model selects for them, none of a
+  model without one."
   [entity-type-field :- Column
    entity-id-field   :- Column
-   visible           :- ::dependencies.schema/visible-opts]
-  (let [opts (visible-items-opts visible)]
-    (into [:or]
-          (keep (fn [[entity-type model]]
-                  (when-let [items (items-query model opts)]
-                    [:and
-                     [:= entity-type-field (name entity-type)]
-                     [:in entity-id-field ^:allow-subquery {:select [:items.entity_id]
-                                                            :from   [[items :items]]}]])))
-          (dependencies/type->model))))
+   visible           :- ::dependencies.schema/visible-opts
+   entity-types      :- [:maybe [:set ::dependencies.schema/entity-type]]]
+  (let [opts       (visible-items-opts visible)
+        conditions (keep (fn [[entity-type model]]
+                           (when (or (nil? entity-types) (contains? entity-types entity-type))
+                             (when-let [items (items-query model opts)]
+                               [:and
+                                [:= entity-type-field (name entity-type)]
+                                [:in entity-id-field ^:allow-subquery {:select [:items.entity_id]
+                                                                       :from   [[items :items]]}]])))
+                         (dependencies/type->model))]
+    (if (seq conditions)
+      (into [:or] conditions)
+      false)))
 
 (mu/defn- broken-entities-expr :- ::funnysql.schema/expr
   "Matches entities at `entity-type-field`/`entity-id-field` that have failed analysis (an AnalysisFinding with
@@ -106,15 +109,15 @@
 (mu/defn- edge-restriction-expr :- [:maybe ::funnysql.schema/expr]
   "The combined `:where` fragment for `restriction-spec` (nil for no filter), which may include `:visible` (opts for
   [[visible-entities-expr]]), `:broken?` (restrict to [[broken-entities-expr]]), `:types` (restrict to
-  [[allowed-entity-types-expr]]), or `:entity-type` + `:ids` (restrict to [[entity-ids-expr]]). Combinable
-  fragments are AND-ed together."
+  [[allowed-entity-types-expr]], or with `:visible` to the readable entities of those types), or `:entity-type` +
+  `:ids` (restrict to [[entity-ids-expr]]). Combinable fragments are AND-ed together."
   [entity-type-field                              :- Column
    entity-id-field                                :- Column
    {:keys [visible broken? types entity-type ids]} :- ::dependencies.schema/edge-restriction]
   (let [fragments (cond-> []
-                    visible               (conj (visible-entities-expr entity-type-field entity-id-field visible))
+                    visible               (conj (visible-entities-expr entity-type-field entity-id-field visible types))
                     broken?               (conj (broken-entities-expr entity-type-field entity-id-field))
-                    types                 (conj (allowed-entity-types-expr entity-type-field types))
+                    (and types (not visible)) (conj (allowed-entity-types-expr entity-type-field types))
                     (and entity-type ids) (conj (entity-ids-expr entity-type-field entity-id-field
                                                                  {:entity-type entity-type :ids ids})))]
     (case (count fragments)
@@ -161,7 +164,8 @@
                                            [:in :source_entity_id %]
                                            (visible-entities-expr :analyzed_entity_type :analyzed_entity_id
                                                                   {:user-id user-id :is-superuser? is-superuser?
-                                                                   :is-data-analyst? is-data-analyst?})]})
+                                                                   :is-data-analyst? is-data-analyst?}
+                                                                  nil)]})
                       source-entity-ids))
 
 (mu/defn finding-errors-for-entities-with-visible-sources
@@ -178,7 +182,8 @@
                                             [:= :source_entity_type nil]
                                             (visible-entities-expr :source_entity_type :source_entity_id
                                                                    {:user-id user-id :is-superuser? is-superuser?
-                                                                    :is-data-analyst? is-data-analyst?})]]})
+                                                                    :is-data-analyst? is-data-analyst?}
+                                                                   nil)]]})
                       entity-ids))
 
 ;;; ------------------------------------------ Dependency item list queries -------------------------------------------
@@ -222,22 +227,23 @@
   (when model-less?
     :data-actions))
 
-(mu/defn- uses-expr :- [:maybe ::funnysql.schema/expr]
-  "Matches the Dependencies to an entity of `entity-type` that the list of unreferenced entities counts as its uses:
-  those from a type whose spec has no `:counts-as-use-of`, or names `entity-type` in it. Nil when every one counts."
+(mu/defn- use-types :- [:set ::deps.dependency-types/dependency-types]
+  "The types whose edges to an entity of `entity-type` the list of unreferenced entities counts as its uses: those whose
+  spec has no `:counts-as-use-of`, or names `entity-type` in it."
   [entity-type :- ::deps.dependency-types/dependency-types]
-  (when-let [not-counted (seq (remove (fn [from-type]
-                                        (let [counted (:counts-as-use-of (dependencies/entity-spec from-type))]
-                                          (or (nil? counted) (contains? counted entity-type))))
-                                      deps.dependency-types/dependency-types))]
-    [:not-in :dep.from_entity_type (mapv name not-counted)]))
+  (into #{}
+        (filter (fn [from-type]
+                  (let [counted (:counts-as-use-of (dependencies/entity-spec from-type))]
+                    (or (nil? counted) (contains? counted entity-type)))))
+        deps.dependency-types/dependency-types))
 
 (mu/defn- item-query-join :- [:map {:closed true}
                               [:join        ::funnysql.schema/clause.left-join]
                               [:join-filter ::funnysql.schema/expr]]
   "The join and join-filter for `query-type`. The join keeps the Dependency and AnalysisFindingError rows that link the
   item to an entity that passes `default-visible-restriction` (see [[edge-restriction-expr]]), whatever archived-items
-  override applies to the item's own visibility. Of the Dependency rows, it keeps the uses that [[uses-expr]] counts."
+  override applies to the item's own visibility. Of the Dependency rows, it keeps the uses: those from the types of
+  [[use-types]]."
   [query-type                  :- [:enum :unreferenced :broken :breaking]
    entity-type                 :- ::deps.dependency-types/dependency-types
    default-visible-restriction :- ::dependencies.schema/edge-restriction]
@@ -247,9 +253,9 @@
                                  [:= :dep.to_entity_id :items.entity_id]
                                  [:= :dep.to_entity_type (name entity-type)]]
                                 (remove nil?)
-                                [(uses-expr entity-type)
-                                 (edge-restriction-expr :dep.from_entity_type :dep.from_entity_id
-                                                        default-visible-restriction)])]
+                                [(edge-restriction-expr :dep.from_entity_type :dep.from_entity_id
+                                                        (assoc default-visible-restriction
+                                                               :types (use-types entity-type)))])]
                    :join-filter [:= :dep.id nil]}
     :broken {:join [[(t2/table-name :model/AnalysisFinding) :af]
                     [:and
@@ -392,8 +398,8 @@
                             (visible-entities-expr :afe.analyzed_entity_type :afe.analyzed_entity_id
                                                    {:user-id user-id :is-superuser? is-superuser?
                                                     :is-data-analyst? is-data-analyst?
-                                                    :include-archived-items :exclude})]
-                     dependent-types      (conj [:in :afe.analyzed_entity_type dependent-types])
+                                                    :include-archived-items :exclude}
+                                                   (some->> dependent-types (into #{} (map keyword))))]
                      dependent-card-types (conj [:or
                                                  [:!= :afe.analyzed_entity_type "card"]
                                                  [:in :rc.type dependent-card-types]]))}
