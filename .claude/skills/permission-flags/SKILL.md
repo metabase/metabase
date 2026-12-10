@@ -1,6 +1,6 @@
 ---
 name: permission-flags
-description: Hard rule shared by the backend and the frontend for what the current user may do. The backend puts a `can_*` key on each entity, computed by the function its endpoint checks, and adds a `can_create_<entities>` key to the current user's permissions only when creating depends on data permissions the frontend cannot know. The frontend has one `canCreate<X>` selector per entity, combining that key or the user's role with the read-only state of the remote sync worktree; create controls read only these selectors, update controls the entity's `can_write`, run controls its `can_run`. Use when adding or changing an endpoint that acts on an entity, a `can_*` hydration, the permissions of `GET /api/user/current`, a permission selector, or any frontend control or page that triggers an action. Preloaded by every `*-backend-expert` agent.
+description: Hard rule shared by the backend and the frontend for what the current user may do. The backend puts a `can_*` key on each entity, computed by the function its endpoint checks, and adds a `can_create_<entities>` key to the current user's permissions only when the frontend cannot compute the create from what the current user already carries (the role and the existing permission flags). The frontend has one `canCreate<X>` selector per entity, combining that key, or else the user's role and existing flags, with the read-only state of the remote sync worktree; create controls read only these selectors, update controls the entity's `can_write`, run controls its `can_run`. Use when adding or changing an endpoint that acts on an entity, a `can_*` hydration, the permissions of `GET /api/user/current`, a permission selector, or any frontend control or page that triggers an action. Preloaded by every `*-backend-expert` agent.
 ---
 
 # Permission flags
@@ -19,10 +19,11 @@ the request, and when it is false the endpoint answers 403.
 - `mi/can-create?`, which the create endpoint checks, decides a create. `mi/can-update?` adds to `can_write` what a
   change needs beyond it: a changed source query needs query permissions on it, a changed target database needs the
   permission to write there.
-- A `can_create_<entities>` boolean in the `:permissions` of `GET /api/user/current` exists only when creating depends
-  on data permissions the frontend cannot know (`can_create_transforms`: the transforms permission on some database).
-  It ignores the remote sync worktree, which the frontend combines in. An entity whose create depends only on the
-  user's role (admin or data analyst) and the worktree gets no user flag.
+- A `can_create_<entities>` boolean in the `:permissions` of `GET /api/user/current` exists only when the frontend
+  cannot compute the create from what `GET /api/user/current` already returns: `is_superuser`, `is_data_analyst` and
+  the existing permission flags. Do not add one per entity by default. `can_create_transforms` is such a flag: it needs
+  the transforms permission on some database, which the current user does not otherwise carry. A user flag ignores the
+  remote sync worktree, which the frontend combines in.
 - A key is a batched hydration and answers a whole list in a fixed number of queries (`backend-model-rules`,
   "Statement counts").
 - A test pins the agreement: for each value of the key, it calls the endpoint and asserts the status (403 when the key
@@ -30,8 +31,9 @@ the request, and when it is false the endpoint answers 403.
 
 ## Frontend
 
-- One `canCreate<X>` selector per entity, in the feature's `selectors.ts`: the user's `can_create_<entities>` key, or
-  the role (`getUserIsAdmin` or `getUserIsEntitledAnalyst`), and `!getIsCurrentWorktreeReadOnly(state)`.
+- One `canCreate<X>` selector per entity, in the feature's `selectors.ts`: the user's `can_create_<entities>` key where
+  one exists, otherwise what the current user already carries (`getUserIsAdmin`, `getUserIsEntitledAnalyst`, an
+  existing permission flag), and `!getIsCurrentWorktreeReadOnly(state)`.
 - A button, menu item, link or page that creates an entity is enabled, disabled or hidden only from its `canCreate<X>`
   selector. A page whose purpose is to create (a "new" page) renders not found when the selector is false.
 - A control that changes an existing entity reads the entity's `can_write`; one that runs it reads `can_run`.

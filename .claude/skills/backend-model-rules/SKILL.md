@@ -294,8 +294,8 @@ once for all rows of a bulk call.
 - `api/read-check` and `api/write-check` take the row (or model and id), throw 404 for nil and 403 when refused, and
   return the row. `api/create-check` and `api/update-check` throw 403. All four publish a permission-failure event.
 - Hard rule: every action the UI offers on a row has a `can_*` key computed by the function its endpoint checks; a
-  `can_create_<entities>` key of the current user's permissions only when creating depends on data permissions
-  (`permission-flags`).
+  `can_create_<entities>` key of the current user's permissions only when the frontend cannot compute the create from
+  the user's role and existing flags (`permission-flags`).
 
 ## Specs
 
