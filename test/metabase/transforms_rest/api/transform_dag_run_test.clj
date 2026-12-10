@@ -3,6 +3,7 @@
   /api/transform/:id (previewing and triggering a DAG-reprocess run)."
   (:require
    [clojure.test :refer :all]
+   [metabase.models.interface :as mi]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.test :as mt]
@@ -274,8 +275,8 @@
 ;;; +------------------------------------------------------------------------------------------------------------------+
 
 (mt/when-ee-evailable
- (deftest run-control-endpoints-follow-can-run-test
-   (testing "a data analyst controls a transform's runs only with the transforms permission on its target database, also on a read-only instance"
+ (deftest run-control-endpoints-need-read-access-test
+   (testing "a data analyst without the transforms permission controls the runs of a transform, also on a read-only instance"
      (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
        (mt/with-premium-features #{:advanced-permissions :transforms-basic}
          (doseq [read-only? [false true]]
@@ -286,30 +287,24 @@
                                                                  :status              "started"
                                                                  :is_active           true
                                                                  :start_time          (parse-instant "2025-09-01T10:00:00")}]
-               (mt/with-data-analyst-role! (mt/user->id :lucky)
-                 (mt/with-dynamic-fn-redefs [remote-sync/current-worktree-read-only? (constantly read-only?)]
-                   (testing "without that permission"
-                     (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/transforms :no}
-                       (is (false? (:can_run (mt/user-http-request :lucky :get 200 (str "transform/" tid)))))
-                       (mt/user-http-request :lucky :post 403 (str "transform/" tid "/reset-checkpoint"))
-                       (is (= "7" (t2/select-one-fn :last_checkpoint_value :model/Transform :id tid)))
-                       (mt/user-http-request :lucky :post 403 (str "transform/" tid "/run-dag") {:direction "upstream"})
-                       (mt/user-http-request :lucky :post 403 (str "transform/" tid "/cancel"))
-                       (mt/user-http-request :lucky :post 403 (str "transform-dag-run/" run-id "/cancel"))
-                       (is (= :started (t2/select-one-fn :status :model/TransformDagRun :id run-id)))))
-                   (testing "with that permission"
-                     (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/transforms     :yes
-                                                                                   :perms/create-queries :query-builder-and-native}
+               (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/transforms :no}
+                 (mt/with-data-analyst-role! (mt/user->id :lucky)
+                   (mt/with-dynamic-fn-redefs [remote-sync/current-worktree-read-only? (constantly read-only?)]
+                     (mt/with-current-user (mt/user->id :lucky)
+                       (testing "premise: lucky reads the transform, and writes it only where synced content is not read-only"
+                         (is (true? (mi/can-read? (t2/hydrate (t2/select-one :model/Transform :id tid) :can_read))))
+                         (is (= (not read-only?) (mi/can-write? (t2/hydrate (t2/select-one :model/Transform :id tid) :can_write))))))
+                     (testing "responses say lucky may run it"
                        (is (true? (:can_run (mt/user-http-request :lucky :get 200 (str "transform/" tid)))))
                        (is (true? (:can_run (some #(when (= tid (:id %)) %)
-                                                  (mt/user-http-request :lucky :get 200 "transform")))))
-                       (mt/user-http-request :lucky :post 204 (str "transform/" tid "/reset-checkpoint"))
-                       (is (nil? (t2/select-one-fn :last_checkpoint_value :model/Transform :id tid)))
-                       (is (nil? (:dag_run_id (mt/user-http-request :lucky :post 202 (str "transform/" tid "/run-dag")
-                                                                    {:direction "upstream"}))))
-                       (mt/user-http-request :lucky :post 404 (str "transform/" tid "/cancel"))
-                       (mt/user-http-request :lucky :post 204 (str "transform-dag-run/" run-id "/cancel"))
-                       (is (= :canceled (t2/select-one-fn :status :model/TransformDagRun :id run-id)))))))))))))))
+                                                  (mt/user-http-request :lucky :get 200 "transform"))))))
+                     (mt/user-http-request :lucky :post 204 (str "transform/" tid "/reset-checkpoint"))
+                     (is (nil? (t2/select-one-fn :last_checkpoint_value :model/Transform :id tid)))
+                     (is (nil? (:dag_run_id (mt/user-http-request :lucky :post 202 (str "transform/" tid "/run-dag")
+                                                                  {:direction "upstream"}))))
+                     (mt/user-http-request :lucky :post 404 (str "transform/" tid "/cancel"))
+                     (mt/user-http-request :lucky :post 204 (str "transform-dag-run/" run-id "/cancel"))
+                     (is (= :canceled (t2/select-one-fn :status :model/TransformDagRun :id run-id))))))))))))))
 
 (deftest run-control-endpoints-refuse-user-who-cannot-read-test
   (testing "a user who cannot read a transform is refused, and a missing transform is a 404"

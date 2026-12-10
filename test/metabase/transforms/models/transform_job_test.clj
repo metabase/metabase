@@ -6,7 +6,7 @@
    [metabase.events.core :as events]
    [metabase.events.test-util :as events.tu]
    [metabase.models.interface :as mi]
-   [metabase.permissions.models.permissions-group :as perms-group]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [metabase.transforms.models.transform-job :as transform-job]
@@ -97,47 +97,31 @@
         (mt/when-ee-evailable
          (mt/with-premium-features #{:advanced-permissions}
            (is (mi/can-read? (t2/hydrate (t2/select-one :model/TransformJob :id 1) :can_read)))
-           (is (mi/can-write? (t2/hydrate (t2/instance :model/TransformJob {:tag_ids []}) :can_write)))
+           (is (mi/can-write? (t2/hydrate (t2/instance :model/TransformJob {}) :can_write)))
            (is (mi/can-create? :model/TransformJob {}))))
         (testing "and none once the feature is gone"
           (mt/with-premium-features #{}
             (is (not (mi/can-read? (t2/hydrate (t2/select-one :model/TransformJob :id 1) :can_read))))
-            (is (not (mi/can-write? (t2/hydrate (t2/instance :model/TransformJob {:tag_ids []}) :can_write))))
+            (is (not (mi/can-write? (t2/hydrate (t2/instance :model/TransformJob {}) :can_write))))
             (is (not (mi/can-create? :model/TransformJob {})))))))
     (testing "a superuser is unaffected"
       (mt/with-current-user (mt/user->id :crowberto)
         (mt/with-premium-features #{}
           (is (mi/can-read? (t2/hydrate (t2/select-one :model/TransformJob :id 1) :can_read)))
-          (is (mi/can-write? (t2/hydrate (t2/instance :model/TransformJob {:tag_ids []}) :can_write)))
+          (is (mi/can-write? (t2/hydrate (t2/instance :model/TransformJob {}) :can_write)))
           (is (mi/can-create? :model/TransformJob {})))))))
 
-(deftest job-can-write-requires-tag-ids-test
-  (testing "a job's can_write throws without the job's tag_ids, and with them follows the transforms its tags hold"
-    (mt/when-ee-evailable
-     (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
-       (mt/with-premium-features #{:advanced-permissions :transforms-basic}
-         (mt/with-temp [:model/Transform                {transform-id :id} {}
-                        :model/TransformTag             {tag-id :id}       {}
-                        :model/TransformTransformTag    _                  {:transform_id transform-id :tag_id tag-id :position 0}
-                        :model/TransformJob             {job-id :id}       {}
-                        :model/TransformJobTransformTag _                  {:job_id job-id :tag_id tag-id :position 0}]
-           (mt/with-data-analyst-role! (mt/user->id :lucky)
-             (let [job (t2/select-one :model/TransformJob :id job-id)]
-               (testing "for an analyst who writes the transform that the job's tag holds"
-                 (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/transforms     :yes
-                                                                               :perms/create-queries :query-builder-and-native}
-                   (mt/with-current-user (mt/user->id :lucky)
-                     (is (true? (:can_write (t2/hydrate job :tag_ids :can_write))))
-                     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"No :tag_ids is set for a TransformJob"
-                                           (t2/hydrate job :can_write))))))
-               (testing "for an analyst who does not write the transform that the job's tag holds"
-                 (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/transforms :no}
-                   (mt/with-current-user (mt/user->id :lucky)
-                     (is (false? (:can_write (t2/hydrate job :tag_ids :can_write)))))))
-               (testing "for a superuser"
-                 (mt/with-current-user (mt/user->id :crowberto)
-                   (is (thrown-with-msg? clojure.lang.ExceptionInfo #"No :tag_ids is set for a TransformJob"
-                                         (t2/hydrate job :can_write)))))))))))))
+(deftest jobs-are-read-only-where-synced-content-is-test
+  (testing "a superuser neither writes nor creates transform jobs where synced content is read-only, and still runs them"
+    (mt/with-temp [:model/TransformTag             {tag-id :id} {}
+                   :model/TransformJob             {job-id :id} {}
+                   :model/TransformJobTransformTag _            {:job_id job-id :tag_id tag-id :position 0}]
+      (mt/with-current-user (mt/user->id :crowberto)
+        (mt/with-dynamic-fn-redefs [remote-sync/current-worktree-read-only? (constantly true)]
+          (let [job (t2/hydrate (t2/select-one :model/TransformJob :id job-id) :can_write :can_run)]
+            (is (false? (:can_write job)))
+            (is (true? (:can_run job)))
+            (is (false? (mi/can-create? :model/TransformJob {})))))))))
 
 (deftest schema-checks-schedule-test
   (is (mr/validate ::transforms.schema/transform-job.schedule "0 0 0 * * ?"))
@@ -167,16 +151,15 @@
 (deftest job-update-check-test
   (mt/with-temp [:model/TransformTag tag {}
                  :model/TransformJob job {}]
-    (let [job (t2/hydrate job :tag_ids)]
-      (testing "a superuser may update a job and move it to other tags"
-        (mt/with-current-user (mt/user->id :crowberto)
-          (is (true? (boolean (api/update-check job {:tag_ids [(:id tag)]}))))))
-      (testing "a user with no data analyst access may not"
-        (mt/with-current-user (mt/user->id :rasta)
-          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permissions"
-                                (api/update-check job {:name "renamed"})))
-          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permissions"
-                                (api/create-check :model/TransformJob {:tag_ids [(:id tag)]}))))))))
+    (testing "a superuser may update a job and move it to other tags"
+      (mt/with-current-user (mt/user->id :crowberto)
+        (is (true? (boolean (api/update-check job {:tag_ids [(:id tag)]}))))))
+    (testing "a user with no data analyst access may not"
+      (mt/with-current-user (mt/user->id :rasta)
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permissions"
+                              (api/update-check job {:name "renamed"})))
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permissions"
+                              (api/create-check :model/TransformJob {:tag_ids [(:id tag)]})))))))
 
 (deftest write-function-statement-counts-do-not-grow-with-rows-test
   (mt/with-temp-scheduler!

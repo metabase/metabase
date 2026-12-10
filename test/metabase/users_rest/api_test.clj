@@ -593,69 +593,18 @@
                 (mt/user-http-request :crowberto :get 200 "user/current")))))))
 
 (deftest get-current-user-transforms-permissions-test
-  (testing "GET /api/user/current returns the transforms flags without any premium feature"
+  (testing "GET /api/user/current says whether the user creates transforms, without any premium feature"
     (mt/with-premium-features #{}
       (testing "a superuser"
-        (is (=? {:permissions {:can_access_transforms            true
-                               :can_create_transforms            true
-                               :can_create_transform_collections true
-                               :can_create_transform_jobs        true
-                               :can_create_transform_tags        true
-                               :can_create_python_libraries      false}}
+        (is (=? {:permissions {:can_create_transforms true}}
                 (mt/user-http-request :crowberto :get 200 "user/current"))))
-      (testing "a superuser where synced content is read-only"
+      (testing "a superuser where synced content is read-only, which the flag does not take into account"
         (mt/with-dynamic-fn-redefs [remote-sync/current-worktree-read-only? (constantly true)]
-          (is (=? {:permissions {:can_access_transforms            true
-                                 :can_create_transforms            false
-                                 :can_create_transform_collections false
-                                 :can_create_transform_jobs        true
-                                 :can_create_transform_tags        false}}
+          (is (=? {:permissions {:can_create_transforms true}}
                   (mt/user-http-request :crowberto :get 200 "user/current")))))
       (testing "a user who is neither a superuser nor a data analyst"
-        (is (=? {:permissions {:can_access_transforms            false
-                               :can_create_transforms            false
-                               :can_create_transform_collections false
-                               :can_create_transform_jobs        false
-                               :can_create_transform_tags        false
-                               :can_create_python_libraries      false}}
+        (is (=? {:permissions {:can_create_transforms false}}
                 (mt/user-http-request :rasta :get 200 "user/current")))))))
-
-(deftest get-current-user-transforms-create-flags-agree-with-create-endpoints-test
-  (testing "GET /api/user/current says which transforms entities a data analyst without the transforms permission may create, as their create endpoints answer"
-    (mt/when-ee-evailable
-     (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
-       (mt/with-premium-features #{:advanced-permissions :transforms-basic :transforms-python}
-         (mt/with-no-data-perms-for-all-users!
-           (mt/with-data-analyst-role! (mt/user->id :lucky)
-             (mt/with-model-cleanup [:model/Collection :model/TransformJob :model/TransformTag]
-               (is (=? {:permissions {:can_create_transforms            false
-                                      :can_create_transform_collections true
-                                      :can_create_transform_jobs        true
-                                      :can_create_transform_tags        true
-                                      :can_create_python_libraries      false}}
-                       (mt/user-http-request :lucky :get 200 "user/current")))
-               (mt/user-http-request :lucky :post 200 "collection" {:name "Flags folder" :namespace "transforms"})
-               (mt/user-http-request :lucky :post 200 "transform-job" {:name "Flags job" :schedule "0 0 0 * * ?"})
-               (mt/user-http-request :lucky :post 200 "transform-tag" {:name "Flags tag"})
-               (mt/user-http-request :lucky :put 403 "ee/transforms-python/library/common" {:source "x = 1"})))))))))
-
-(deftest get-current-user-can-access-transforms-agrees-with-transform-list-test
-  (testing "GET /api/user/current says a user may use transforms whenever GET /api/transform lists transforms for them"
-    (mt/when-ee-evailable
-     (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
-       (mt/with-premium-features #{:advanced-permissions :transforms-basic}
-         (mt/with-no-data-perms-for-all-users!
-           (mt/with-temp [:model/Transform {transform-id :id} {}]
-             (let [can-access-transforms #(get-in (mt/user-http-request :lucky :get 200 "user/current")
-                                                  [:permissions :can_access_transforms])]
-               (testing "a data analyst with the transforms permission on no database"
-                 (mt/with-data-analyst-role! (mt/user->id :lucky)
-                   (is (some #(= transform-id (:id %)) (mt/user-http-request :lucky :get 200 "transform")))
-                   (is (true? (can-access-transforms)))))
-               (testing "the same user without the data analyst role"
-                 (is (= "You don't have permissions to do that."
-                        (mt/user-http-request :lucky :get 403 "transform")))
-                 (is (false? (can-access-transforms))))))))))))
 
 (deftest get-current-user-custom-homepage-test
   (testing "GET /api/user/current"

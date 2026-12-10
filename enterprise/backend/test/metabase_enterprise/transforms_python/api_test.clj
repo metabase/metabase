@@ -51,8 +51,8 @@
               (is (=? {:can_write false}
                       (mt/user-http-request :lucky :get 200 "ee/transforms-python/library/common"))))))))))
 
-(deftest library-access-follows-analyst-role-and-transforms-permission-test
-  (testing "the library is read by a superuser or data analyst, and written by those with the transforms permission on some database"
+(deftest library-access-follows-analyst-role-test
+  (testing "the library is read and written by a superuser or data analyst, whatever their permissions on databases"
     (mt/with-premium-features #{:advanced-permissions :transforms-python :transforms-basic}
       (t2/delete! :model/PythonLibrary)
       (python-library/update-python-library-source! "common" "def my_function():\n    return 42")
@@ -63,10 +63,10 @@
       (testing "a data analyst without the transforms permission on any database"
         (mt/with-no-data-perms-for-all-users!
           (mt/with-data-analyst-role! (mt/user->id :lucky)
-            (is (=? {:can_write false}
+            (is (=? {:can_write true}
                     (mt/user-http-request :lucky :get 200 "ee/transforms-python/library/common")))
-            (mt/user-http-request :lucky :put 403 "ee/transforms-python/library/common" {:source "x = 1"})
-            (is (= "def my_function():\n    return 42" (t2/select-one-fn :source :model/PythonLibrary))))))
+            (mt/user-http-request :lucky :put 200 "ee/transforms-python/library/common" {:source "x = 1"})
+            (is (= "x = 1" (t2/select-one-fn :source :model/PythonLibrary))))))
       (testing "a superuser without the transforms permission on any database"
         (mt/with-no-data-perms-for-all-users!
           (is (=? {:can_write true}

@@ -20,6 +20,7 @@
    [metabase.sync.core :as sync]
    [metabase.test :as mt]
    [metabase.test.data.sql :as sql.tx]
+   [metabase.test.fixtures :as fixtures]
    [metabase.transforms-base.interface :as transforms-base.i]
    [metabase.transforms-base.util :as transforms-base.u]
    [metabase.transforms.canceling :as transforms.canceling]
@@ -33,6 +34,8 @@
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
+
+(use-fixtures :once (fixtures/initialize :db))
 
 (def ^:private base-transform
   {:name "t" :target {:type "table" :name "t"} :source {:type :python :source-tables [] :body "pass"}})
@@ -840,18 +843,8 @@
    :source {:type :query :query query}
    :target {:type "table" :name (str "readability_matrix_" i) :database db-id}})
 
-(defn- per-query-permissions
-  "The delays of [[transforms.u/prefetch-source-models]] for `transforms`, each answered by the check of its own query."
-  [transforms]
-  (into {}
-        (map (fn [transform]
-               (let [query (get-in transform [:source :query])]
-                 [(#'transforms.u/source-query-key query)
-                  (delay (#'transforms.u/source-query-permissions-ok? query))])))
-        transforms))
-
 (deftest source-readability-of-list-equals-answer-of-each-query-test
-  (testing "a list of transforms gets the readability and permissions that checking each source query on its own gives"
+  (testing "a list of transforms gets the readability that checking each source query on its own gives"
     (mt/with-premium-features #{:transforms-basic :hosting :advanced-permissions}
       (mt/with-temp [:model/Database           {b-id :id}       {:engine :h2}
                      :model/Collection         collection       {}
@@ -899,15 +892,10 @@
                                            (mapv :id (transform/create-transforms!
                                                       (vec (map-indexed (fn [i [db-id query]] (matrix-row i db-id query)) queries)))))
                                 expected (fn [transforms]
-                                           (let [cache (assoc (transforms.u/prefetch-source-models transforms)
-                                                              :source-query-permissions (per-query-permissions transforms))]
-                                             {:source_readable (mapv #(transforms.u/source-tables-readable? (transforms.u/->definition %)) transforms)
-                                              :permissions     (mapv #(select-keys % [:can_read :can_write])
-                                                                     (transform/assoc-permissions transforms cache [:can_read :can_write]))}))
+                                           {:source_readable (mapv #(transforms.u/source-tables-readable? (transforms.u/->definition %))
+                                                                   transforms)})
                                 actual   (fn [transforms]
-                                           {:source_readable (mapv :source_readable (transforms.u/add-source-readable transforms))
-                                            :permissions     (mapv #(select-keys % [:can_read :can_write])
-                                                                   (t2/hydrate transforms :can_read :can_write))})]
+                                           {:source_readable (mapv :source_readable (transforms.u/add-source-readable transforms))})]
                             (doseq [[label user-id] [["a superuser" (mt/user->id :crowberto)]
                                                      ["an analyst with native access to the first database" (:id native-user)]
                                                      ["an analyst with query builder access to the first database" (:id builder-user)]

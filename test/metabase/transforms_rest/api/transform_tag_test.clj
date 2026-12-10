@@ -102,9 +102,7 @@
   (testing "GET /api/transform-tag says whether the current user can write each tag"
     (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
       (mt/with-premium-features #{:advanced-permissions :transforms-basic}
-        (mt/with-temp [:model/Transform             {transform-id :id} {}
-                       :model/TransformTag          {tag-id :id}       {:name "tag write check"}
-                       :model/TransformTransformTag _                  {:transform_id transform-id :tag_id tag-id :position 0}]
+        (mt/with-temp [:model/TransformTag {tag-id :id} {:name "tag write check"}]
           (let [can-write (fn [user]
                             (:can_write (some #(when (= tag-id (:id %)) %)
                                               (mt/user-http-request user :get 200 "transform-tag"))))]
@@ -112,42 +110,12 @@
               (is (true? (can-write :crowberto))))
             (mt/when-ee-evailable
              (mt/with-data-analyst-role! (mt/user->id :lucky)
-               (testing "an analyst who writes every transform the tag holds"
-                 (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/transforms     :yes
-                                                                               :perms/create-queries :query-builder-and-native}
-                   (is (true? (can-write :lucky)))))
-               (testing "an analyst who does not write a transform the tag holds"
-                 (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/transforms :no}
-                   (is (false? (can-write :lucky)))))))))))))
-
-(deftest tag-can-run-agrees-with-job-update-for-superuser-test
-  (testing "GET /api/transform-tag gives a superuser can_run true on every tag that PUT /api/transform-job/:id accepts from them"
-    (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
-      (mt/with-premium-features #{:advanced-permissions :transforms-basic :transforms-python}
-        (mt/with-temp [:model/Transform             {query-id :id}   {}
-                       :model/Transform             {python-id :id}  {:source {:type :python :source-tables [] :body "pass"}
-                                                                      :target {:type "table" :name "tag_can_run_python_target"}}
-                       :model/TransformTag          {query-tag :id}  {:name "tag can run query"}
-                       :model/TransformTag          {python-tag :id} {:name "tag can run python"}
-                       :model/TransformTransformTag _                {:transform_id query-id :tag_id query-tag :position 0}
-                       :model/TransformTransformTag _                {:transform_id python-id :tag_id python-tag :position 0}
-                       :model/TransformJob          {job-id :id}     {:name "tag can run job" :schedule "0 0 0 * * ?"}]
-          (let [can-run    (fn [tag-id]
-                             (:can_run (some #(when (= tag-id (:id %)) %)
-                                             (mt/user-http-request :crowberto :get 200 "transform-tag"))))
-                add-to-job (fn [tag-id]
-                             (mt/user-http-request :crowberto :put 200 (str "transform-job/" job-id) {:tag_ids [tag-id]}))]
-            (testing "where synced content is editable and every transform type is available"
-              (is (true? (can-run query-tag)))
-              (is (true? (can-run python-tag))))
-            (testing "where synced content is read-only"
-              (mt/with-dynamic-fn-redefs [remote-sync/current-worktree-read-only? (constantly true)]
-                (is (=? {:tag_ids [query-tag]} (add-to-job query-tag)))
-                (is (true? (can-run query-tag)))))
-            (testing "on the tag of a Python transform while Python transforms are unavailable"
-              (mt/with-premium-features #{:advanced-permissions :transforms-basic}
-                (is (=? {:tag_ids [python-tag]} (add-to-job python-tag)))
-                (is (true? (can-run python-tag)))))))))))
+               (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/transforms :no}
+                 (testing "an analyst without the transforms permission"
+                   (is (true? (can-write :lucky))))
+                 (testing "an analyst where synced content is read-only"
+                   (mt/with-dynamic-fn-redefs [remote-sync/current-worktree-read-only? (constantly true)]
+                     (is (false? (can-write :lucky))))))))))))))
 
 (deftest permissions-test
   (testing "Transform tag endpoints require data-analyst permissions"

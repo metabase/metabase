@@ -319,53 +319,51 @@
             (mt/user-http-request user :delete 404 "transform-job/999999")))))))
 
 (deftest execute-job-test
-  (testing "POST /api/transform-job/:id/run, for users with the transforms permission on the target database"
+  (testing "POST /api/transform-job/:id/run"
     (mt/with-premium-features #{:advanced-permissions :transforms-basic}
-      (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
-        (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/transforms :yes :perms/create-queries :query-builder-and-native}
-          (with-transforms-api-users! [user]
-            (testing "returns the created run id"
-              (mt/with-model-cleanup [:model/TransformJobRun]
-                (mt/with-temp [:model/TransformTag tag {:name "execute-test-tag"}
-                               :model/TransformJob job {:name "To Execute" :schedule "0 0 0 * * ?"}
-                               :model/TransformJobTransformTag _ {:job_id (:id job) :tag_id (:id tag) :position 0}
-                               :model/Transform transform {:name "To Run"}
-                               :model/TransformTransformTag _ {:transform_id (:id transform) :tag_id (:id tag) :position 0}]
-                  (let [called (promise)]
-                    (mt/with-dynamic-fn-redefs [jobs/run-transforms! (fn [run-id & _]
-                                                                       (deliver called run-id)
-                                                                       {::jobs/status :succeeded})]
-                      (let [response (mt/user-http-request user :post 202 (str "transform-job/" (:id job) "/run"))]
-                        (is (= "Job run started" (:message response)))
-                        (is (pos-int? (:job_run_id response)))
-                        (is (= (:job_run_id response) (deref called 5000 ::timed-out)))
-                        (let [run (t2/select-one :model/TransformJobRun :id (:job_run_id response))]
-                          (is (= (:id job) (:job_id run)))
-                          (testing "the job's name and entity_id are snapshotted on the run"
-                            (is (= "To Execute" (:job_name run)))
-                            (is (= (:entity_id job) (:job_entity_id run)))))))))))
-            (testing "returns a nil run id when the job has no transforms"
-              (mt/with-temp [:model/TransformTag tag {:name "empty-job-tag"}
-                             :model/TransformJob job {:name "Empty Job" :schedule "0 0 0 * * ?"}
-                             :model/TransformJobTransformTag _ {:job_id (:id job) :tag_id (:id tag) :position 0}]
-                (let [response (mt/user-http-request user :post 202 (str "transform-job/" (:id job) "/run"))]
-                  (is (nil? (:job_run_id response))))))
-            (testing "refuses job without tags and starts nothing"
-              (mt/with-temp [:model/TransformJob job {:name "Untagged Job" :schedule "0 0 0 * * ?"}]
-                (is (false? (:can_run (mt/user-http-request user :get 200 (str "transform-job/" (:id job))))))
-                (mt/user-http-request user :post 403 (str "transform-job/" (:id job) "/run"))
-                (is (not (t2/exists? :model/TransformJobRun :job_id (:id job))))))
-            (testing "returns a nil run id when the job is already running"
-              (mt/with-temp [:model/TransformTag tag {:name "busy-job-tag"}
-                             :model/TransformJob job {:name "Busy Job" :schedule "0 0 0 * * ?"}
-                             :model/TransformJobTransformTag _ {:job_id (:id job) :tag_id (:id tag) :position 0}
-                             :model/TransformJobRun _ {:job_id     (:id job)
-                                                       :status     "started"
-                                                       :is_active  true
-                                                       :run_method "manual"
-                                                       :start_time (parse-instant "2025-09-01T10:00:00")}]
-                (let [response (mt/user-http-request user :post 202 (str "transform-job/" (:id job) "/run"))]
-                  (is (nil? (:job_run_id response))))))))))))
+      (with-transforms-api-users! [user]
+        (testing "returns the created run id"
+          (mt/with-model-cleanup [:model/TransformJobRun]
+            (mt/with-temp [:model/TransformTag tag {:name "execute-test-tag"}
+                           :model/TransformJob job {:name "To Execute" :schedule "0 0 0 * * ?"}
+                           :model/TransformJobTransformTag _ {:job_id (:id job) :tag_id (:id tag) :position 0}
+                           :model/Transform transform {:name "To Run"}
+                           :model/TransformTransformTag _ {:transform_id (:id transform) :tag_id (:id tag) :position 0}]
+              (let [called (promise)]
+                (mt/with-dynamic-fn-redefs [jobs/run-transforms! (fn [run-id & _]
+                                                                   (deliver called run-id)
+                                                                   {::jobs/status :succeeded})]
+                  (let [response (mt/user-http-request user :post 202 (str "transform-job/" (:id job) "/run"))]
+                    (is (= "Job run started" (:message response)))
+                    (is (pos-int? (:job_run_id response)))
+                    (is (= (:job_run_id response) (deref called 5000 ::timed-out)))
+                    (let [run (t2/select-one :model/TransformJobRun :id (:job_run_id response))]
+                      (is (= (:id job) (:job_id run)))
+                      (testing "the job's name and entity_id are snapshotted on the run"
+                        (is (= "To Execute" (:job_name run)))
+                        (is (= (:entity_id job) (:job_entity_id run)))))))))))
+        (testing "returns a nil run id when the job has no transforms"
+          (mt/with-temp [:model/TransformTag tag {:name "empty-job-tag"}
+                         :model/TransformJob job {:name "Empty Job" :schedule "0 0 0 * * ?"}
+                         :model/TransformJobTransformTag _ {:job_id (:id job) :tag_id (:id tag) :position 0}]
+            (let [response (mt/user-http-request user :post 202 (str "transform-job/" (:id job) "/run"))]
+              (is (nil? (:job_run_id response))))))
+        (testing "refuses job without tags and starts nothing"
+          (mt/with-temp [:model/TransformJob job {:name "Untagged Job" :schedule "0 0 0 * * ?"}]
+            (is (false? (:can_run (mt/user-http-request user :get 200 (str "transform-job/" (:id job))))))
+            (mt/user-http-request user :post 403 (str "transform-job/" (:id job) "/run"))
+            (is (not (t2/exists? :model/TransformJobRun :job_id (:id job))))))
+        (testing "returns a nil run id when the job is already running"
+          (mt/with-temp [:model/TransformTag tag {:name "busy-job-tag"}
+                         :model/TransformJob job {:name "Busy Job" :schedule "0 0 0 * * ?"}
+                         :model/TransformJobTransformTag _ {:job_id (:id job) :tag_id (:id tag) :position 0}
+                         :model/TransformJobRun _ {:job_id     (:id job)
+                                                   :status     "started"
+                                                   :is_active  true
+                                                   :run_method "manual"
+                                                   :start_time (parse-instant "2025-09-01T10:00:00")}]
+            (let [response (mt/user-http-request user :post 202 (str "transform-job/" (:id job) "/run"))]
+              (is (nil? (:job_run_id response))))))))))
 
 (deftest permissions-test
   (testing "All endpoints require transform permissions"
@@ -599,62 +597,52 @@
 ;;; +------------------------------------------------------------------------------------------------------------------+
 
 (deftest cancel-job-run-test
-  (testing "POST /api/transform-job/:job-id/runs/:run-id/cancel, for a job that can run"
+  (testing "POST /api/transform-job/:job-id/runs/:run-id/cancel"
     (mt/with-premium-features #{:advanced-permissions :transforms-basic}
-      (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
-        (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/transforms :yes :perms/create-queries :query-builder-and-native}
-          (with-transforms-api-users! [user]
-            (testing "cancels an active job run and requests cancellation of its active members"
-              (mt/with-temp [:model/TransformJob {job-id :id} {:name "Cancel Job" :schedule "0 0 0 * * ?"}
-                             :model/TransformJobRun {run-id :id} {:job_id     job-id
-                                                                  :status     "started"
-                                                                  :is_active  true
-                                                                  :run_method "manual"
-                                                                  :start_time (parse-instant "2025-09-01T10:00:00")}
-                             :model/Transform {t1-id :id} {:name "TR1"}
-                             :model/TransformRun {member-id :id} {:transform_id t1-id
-                                                                  :job_run_id   run-id
-                                                                  :status       "started"
-                                                                  :is_active    true
-                                                                  :run_method   "cron"
-                                                                  :start_time   (parse-instant "2025-09-01T10:00:00")
-                                                                  :end_time     nil}
-                             :model/TransformTag {tag-id :id} {}
-                             :model/TransformTransformTag _ {:transform_id t1-id :tag_id tag-id :position 0}
-                             :model/TransformJobTransformTag _ {:job_id job-id :tag_id tag-id :position 0}]
-                (mt/user-http-request user :post 204 (str "transform-job/" job-id "/runs/" run-id "/cancel"))
-                (let [run (t2/select-one :model/TransformJobRun :id run-id)]
-                  (is (= :canceled (:status run)))
-                  (is (nil? (:is_active run)))
-                  (is (some? (:end_time run))))
-                (testing "a cancelation row is recorded for the still-running member"
-                  (is (t2/exists? :model/TransformRunCancelation :run_id member-id)))))
-            (testing "returns 400 when the run has already finished"
-              (mt/with-temp [:model/TransformJob {job-id :id} {:name "Cancel Job" :schedule "0 0 0 * * ?"}
-                             :model/TransformJobRun {run-id :id} {:job_id     job-id
-                                                                  :status     "succeeded"
-                                                                  :run_method "cron"
-                                                                  :start_time (parse-instant "2025-09-01T10:00:00")
-                                                                  :end_time   (parse-instant "2025-09-01T10:05:00")}
-                             :model/TransformTag {tag-id :id} {}
-                             :model/TransformJobTransformTag _ {:job_id job-id :tag_id tag-id :position 0}]
-                (mt/user-http-request user :post 400 (str "transform-job/" job-id "/runs/" run-id "/cancel"))
-                (is (= :succeeded (:status (t2/select-one :model/TransformJobRun :id run-id)))
-                    "a finished run is never resurrected into a canceled state")))
-            (testing "returns 404 for a non-existent job or run, or a run of another job"
-              (mt/with-temp [:model/TransformJob {job-id :id} {:name "Cancel Job" :schedule "0 0 0 * * ?"}
-                             :model/TransformJob {other-job-id :id} {:name "Other Job" :schedule "0 0 0 * * ?"}
-                             :model/TransformJobRun {run-id :id} {:job_id     job-id
-                                                                  :status     "started"
-                                                                  :is_active  true
-                                                                  :run_method "manual"
-                                                                  :start_time (parse-instant "2025-09-01T10:00:00")}
-                             :model/TransformTag {tag-id :id} {}
-                             :model/TransformJobTransformTag _ {:job_id job-id :tag_id tag-id :position 0}
-                             :model/TransformJobTransformTag _ {:job_id other-job-id :tag_id tag-id :position 0}]
-                (mt/user-http-request user :post 404 (str "transform-job/999999/runs/" run-id "/cancel"))
-                (mt/user-http-request user :post 404 (str "transform-job/" job-id "/runs/999999/cancel"))
-                (mt/user-http-request user :post 404 (str "transform-job/" other-job-id "/runs/" run-id "/cancel"))))))))))
+      (with-transforms-api-users! [user]
+        (testing "cancels an active job run and requests cancellation of its active members"
+          (mt/with-temp [:model/TransformJob {job-id :id} {:name "Cancel Job" :schedule "0 0 0 * * ?"}
+                         :model/TransformJobRun {run-id :id} {:job_id     job-id
+                                                              :status     "started"
+                                                              :is_active  true
+                                                              :run_method "manual"
+                                                              :start_time (parse-instant "2025-09-01T10:00:00")}
+                         :model/Transform {t1-id :id} {:name "TR1"}
+                         :model/TransformRun {member-id :id} {:transform_id t1-id
+                                                              :job_run_id   run-id
+                                                              :status       "started"
+                                                              :is_active    true
+                                                              :run_method   "cron"
+                                                              :start_time   (parse-instant "2025-09-01T10:00:00")
+                                                              :end_time     nil}]
+            (mt/user-http-request user :post 204 (str "transform-job/" job-id "/runs/" run-id "/cancel"))
+            (let [run (t2/select-one :model/TransformJobRun :id run-id)]
+              (is (= :canceled (:status run)))
+              (is (nil? (:is_active run)))
+              (is (some? (:end_time run))))
+            (testing "a cancelation row is recorded for the still-running member"
+              (is (t2/exists? :model/TransformRunCancelation :run_id member-id)))))
+        (testing "returns 400 when the run has already finished"
+          (mt/with-temp [:model/TransformJob {job-id :id} {:name "Cancel Job" :schedule "0 0 0 * * ?"}
+                         :model/TransformJobRun {run-id :id} {:job_id     job-id
+                                                              :status     "succeeded"
+                                                              :run_method "cron"
+                                                              :start_time (parse-instant "2025-09-01T10:00:00")
+                                                              :end_time   (parse-instant "2025-09-01T10:05:00")}]
+            (mt/user-http-request user :post 400 (str "transform-job/" job-id "/runs/" run-id "/cancel"))
+            (is (= :succeeded (:status (t2/select-one :model/TransformJobRun :id run-id)))
+                "a finished run is never resurrected into a canceled state")))
+        (testing "returns 404 for a non-existent job or run, or a run of another job"
+          (mt/with-temp [:model/TransformJob {job-id :id} {:name "Cancel Job" :schedule "0 0 0 * * ?"}
+                         :model/TransformJob {other-job-id :id} {:name "Other Job" :schedule "0 0 0 * * ?"}
+                         :model/TransformJobRun {run-id :id} {:job_id     job-id
+                                                              :status     "started"
+                                                              :is_active  true
+                                                              :run_method "manual"
+                                                              :start_time (parse-instant "2025-09-01T10:00:00")}]
+            (mt/user-http-request user :post 404 (str "transform-job/999999/runs/" run-id "/cancel"))
+            (mt/user-http-request user :post 404 (str "transform-job/" job-id "/runs/999999/cancel"))
+            (mt/user-http-request user :post 404 (str "transform-job/" other-job-id "/runs/" run-id "/cancel"))))))))
 
 (deftest cancel-job-run-requires-read-permission-test
   (testing "POST /api/transform-job/:job-id/runs/:run-id/cancel requires read permission on the job"
@@ -668,8 +656,8 @@
         (mt/user-http-request :rasta :post 403
                               (str "transform-job/" job-id "/runs/" run-id "/cancel"))))))
 
-(deftest job-run-endpoints-follow-job-can-run-test
-  (testing "running a job and canceling its run need the transforms permission on the target database of its transforms"
+(deftest job-run-endpoints-need-read-access-to-job-test
+  (testing "running a job and canceling its run need read access to the job, not write access"
     (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
       (mt/with-premium-features #{:advanced-permissions :transforms-basic}
         (mt/with-temp [:model/Transform                {transform-id :id} {:name "Tagged"}
@@ -689,21 +677,15 @@
             (mt/user-http-request :crowberto :post 404 (str "transform-job/" Integer/MAX_VALUE "/run")))
           (mt/when-ee-evailable
            (mt/with-data-analyst-role! (mt/user->id :lucky)
-             (testing "an analyst without the transforms permission on the database of the job's transform"
-               (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/transforms :no}
-                 (is (false? (:can_run (mt/user-http-request :lucky :get 200 (str "transform-job/" job-id)))))
-                 (is (false? (:can_run (some #(when (= job-id (:id %)) %)
-                                             (mt/user-http-request :lucky :get 200 "transform-job")))))
-                 (mt/user-http-request :lucky :post 403 (str "transform-job/" job-id "/run"))
-                 (mt/user-http-request :lucky :post 403 (str "transform-job/" job-id "/runs/" run-id "/cancel"))))
-             (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/transforms     :yes
-                                                                           :perms/create-queries :query-builder-and-native}
-               (testing "responses say an analyst with that permission may run the job"
+             (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/transforms :no}
+               (testing "responses say the analyst may run the job"
                  (is (true? (:can_run (mt/user-http-request :lucky :get 200 (str "transform-job/" job-id)))))
                  (is (true? (:can_run (some #(when (= job-id (:id %)) %)
                                             (mt/user-http-request :lucky :get 200 "transform-job"))))))
                (testing "an analyst who reads the job, on an instance where remote sync keeps synced content read-only"
                  (mt/with-dynamic-fn-redefs [remote-sync/current-worktree-read-only? (constantly true)]
+                   (testing "premise: the analyst cannot write the job"
+                     (mt/user-http-request :lucky :put 403 (str "transform-job/" job-id) {:name "Renamed"}))
                    (mt/user-http-request :lucky :post 204 (str "transform-job/" job-id "/runs/" run-id "/cancel"))
                    (is (= :canceled (t2/select-one-fn :status :model/TransformJobRun :id run-id)))
                    (mt/with-model-cleanup [:model/TransformJobRun]
@@ -715,11 +697,7 @@
   (testing "GET and PUT /api/transform-job/:id and GET /api/transform-job say whether the user can write the job"
     (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
       (mt/with-premium-features #{:advanced-permissions :transforms-basic}
-        (mt/with-temp [:model/Transform                {transform-id :id} {:name "Tagged"}
-                       :model/TransformTag             {tag-id :id}       {:name "job write check tag"}
-                       :model/TransformTransformTag    _                  {:transform_id transform-id :tag_id tag-id :position 0}
-                       :model/TransformJob             {job-id :id}       {:name "Write Check" :schedule "0 0 0 * * ?"}
-                       :model/TransformJobTransformTag _                  {:job_id job-id :tag_id tag-id :position 0}]
+        (mt/with-temp [:model/TransformJob {job-id :id} {:name "Write Check" :schedule "0 0 0 * * ?"}]
           (let [read-can-write (fn [user]
                                  [(:can_write (mt/user-http-request user :get 200 (str "transform-job/" job-id)))
                                   (:can_write (some #(when (= job-id (:id %)) %)
@@ -732,14 +710,13 @@
               (is (true? (put-can-write :crowberto))))
             (mt/when-ee-evailable
              (mt/with-data-analyst-role! (mt/user->id :lucky)
-               (testing "an analyst who writes every transform the job's tags hold"
-                 (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/transforms     :yes
-                                                                               :perms/create-queries :query-builder-and-native}
+               (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/transforms :no}
+                 (testing "an analyst without the transforms permission"
                    (is (= [true true] (read-can-write :lucky)))
-                   (is (true? (put-can-write :lucky)))))
-               (testing "an analyst who does not write a transform the job's tags hold"
-                 (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/transforms :no}
-                   (is (= [false false] (read-can-write :lucky)))))))))))))
+                   (is (true? (put-can-write :lucky))))
+                 (testing "an analyst where synced content is read-only"
+                   (mt/with-dynamic-fn-redefs [remote-sync/current-worktree-read-only? (constantly true)]
+                     (is (= [false false] (read-can-write :lucky))))))))))))))
 
 (deftest list-jobs-statement-count-test
   (testing "GET /api/transform-job hydrates its permission keys with no statement per job"
