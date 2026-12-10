@@ -199,6 +199,7 @@ export type FontFormat = "woff" | "woff2" | "truetype";
 
 export interface Version {
   tag?: string;
+  date?: string; // year-month-day the build was cut
 }
 
 export interface VersionInfoRecord {

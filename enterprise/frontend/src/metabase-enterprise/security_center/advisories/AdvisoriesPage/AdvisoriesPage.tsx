@@ -197,6 +197,13 @@ export function AdvisoriesPage() {
         </Group>
         <Text c="text-secondary" data-testid="current-version">
           {t`Current version`}: {currentVersion}
+          {version?.date ? (
+            <>
+              {" ("}
+              {t`released`} <DateTime value={version.date} unit="day" />
+              {")"}
+            </>
+          ) : null}
         </Text>
         <Stack gap="xs">
           <Text c="text-secondary" data-testid="last-checked-at">
