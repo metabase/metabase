@@ -99,7 +99,7 @@ This file publishes the instance at a public URL, with two components. The first
 With this file listed in `config.edn`, `./bin/mage dev-instance status` shows `proxy-route` beside the built-in components. It doesn't show `proxy-settings`, which only configures the instance:
 
 ```text
-backend       running  ready  log=/home/you/metabase/local/dev-instance/backend.log  port=21840  nrepl-port=21841  url=http://localhost:21840
+backend       running  ready  log=/home/you/metabase/local/dev-instance/backend.log  port=21840  nrepl-port=14203  url=http://localhost:21840
 frontend      running  ready  log=/home/you/metabase/local/dev-instance/frontend.log  mode=disk
 proxy-route   running  ready  url=https://my-worktree.dev.example.com  route=/home/you/.config/metabase-dev/routes/my-worktree-5e0a155f.route
 ```
@@ -221,9 +221,9 @@ The first argument after the settings is the component's name, and the label is 
 
 Before `up` starts your component, it checks that the ports your component asked for are free.
 
-Any component can ask for the port of any other component, in a configure step or in any other function, and it doesn't matter which of the two configures first. The example file reads the backend's port with `(ports/port settings "backend" :jetty)`. Outside a configure step, `port` returns the saved port, or `nil` for an instance that has never run.
+Any component can ask for the port of any other component, in a configure step or in any other function, and it doesn't matter which of the two configures first. The example file reads the backend's port with `(ports/port settings "backend" :jetty)`. `up` fails when a configure step asks for a port of a component that doesn't exist, or for a label that the other component, which is on, doesn't ask for. Outside a configure step, `port` returns the saved port, or `nil` for an instance that has never run.
 
-`(ports/in-use settings "backend")` returns every port that a component asked for in the run, as a map like `{:jetty 21840, :nrepl 21841}`. It returns `nil` for a component that's off for the run, which is how a component finds out that another component isn't running.
+`(ports/in-use settings "backend")` returns every port that a component asked for in the run, as a map like `{:jetty 21840, :nrepl 14203}`. After the configure steps, in `:start` or `:ready?` for example, it returns `nil` for a component that's off for the run, which is how a component finds out that another component isn't running.
 
 If your component has a port that it doesn't use in every run, call `(ports/unused settings "proxy-route" :admin)` in the configure step of a run that doesn't use it. `up` then doesn't check that port, and a pin of that port isn't an error. The frontend does this with its `:dev-server` port in `disk` mode.
 
@@ -278,8 +278,9 @@ Ports:
 
 - A pin names a component that doesn't exist.
 - A pin names a label that its component, which is on, doesn't ask for. The error lists the component's labels.
-- Two pins give one port to two labels.
-- A pinned port is one that the instance already uses for something else.
+- Two pins give one port to two labels, or two ports to one label.
+- A `:ports` function returns something other than such a map or `nil`.
+- A pinned port is one that the instance has already given to something else.
 
 `up` refuses to move a container that exists to another port. To pin the port of a container that exists, run `down` first, which removes the instance's containers and data.
 

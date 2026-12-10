@@ -402,9 +402,9 @@
                          " restart. To run the application database in a container, run up --app-db postgres.")
        :configure (fn [settings]
                     (let [[engine requested] (split-value (get-in settings [:options :app-db]))
-                          host-ports         (host-ports settings app-db-name engine)]
-                      (-> (configure opts settings app-db-name engine requested host-ports)
-                          (update :env merge (app-db-env engine (:port host-ports))))))}))))
+                          given              (host-ports settings app-db-name engine)]
+                      (-> (configure opts settings app-db-name engine requested given)
+                          (update :env merge (app-db-env engine (:port given))))))}))))
 
 (defn services
   "The components that `--with` turns on, one for each engine, off by default. `opts` is as for [[app-db]]."

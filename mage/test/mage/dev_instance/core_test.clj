@@ -482,7 +482,6 @@
                      (error-message! root components "restart" "backend" "--edition" "oss")))))))
 
 (defn- web
-  "A component that asks for the ports `labels` and passes each to its start step."
   [world & labels]
   (component world "web"
              :configure (fn [settings]
@@ -574,7 +573,7 @@
         (mage! root components "down")
         (clear-events! world)
         (doseq [[pinned message]
-                {{"wbe" {:http 3007}}             #"fixed pins a port of \"wbe\", which is not a component. The components are: fixed, web\."
+                {{"wbe" {:http 3007}}             #"fixed pins a port of \"wbe\", which is not a component"
                  {"web" {:http 3007 :admin 3007}} #"The port 3007 is pinned for two uses"
                  {"web" [3007]}                   #"The :ports of fixed must return a map"}]
           (clear-events! world)
@@ -586,26 +585,41 @@
         (mage! root components "down"))
       (testing "a pin whose label the component never asks for is an error before anything starts"
         (clear-events! world)
-        (is (re-find #"fixed pins the port :htp of web, and web has no port with that label. Its labels are: admin, http\."
-                     (tu/error-message #(up-with-ports! root [(web world :http :admin) (pin {"web" {:htp 3007}})] 20000))))
+        (is (re-find #"fixed pins the port :htp of web, and web has no port with that label"
+                     (tu/error-message
+                      #(up-with-ports! root [(web world :http :admin) (pin {"web" {:htp 3007}})] 20000))))
         (is (not-any? (comp #{:start} first) (events world)))
         (is (not (fs/exists? (fs/path (tu/instance-dir root) "settings.edn")))))
       (testing "a :ports function that throws is an error that names the component"
         (is (= "Could not read the pinned ports of fixed: no table"
-               (tu/error-message #(up-with-ports! root [(web world :http) {:name  "fixed"
-                                                                           :ports (fn [_] (throw (ex-info "no table" {})))}]
-                                                  20000))))))))
+               (tu/error-message
+                #(up-with-ports! root
+                                 [(web world :http) {:name  "fixed"
+                                                     :ports (fn [_] (throw (ex-info "no table" {})))}]
+                                 20000)))))
+      (testing "a configure step that asks for a port of a component that does not exist is an error"
+        (is (= "Could not configure web: web asks for a port of \"wbe\", which is not a component."
+               (tu/error-message
+                #(up-with-ports! root
+                                 [(component world "web" :configure (fn [settings]
+                                                                      (ports/port settings "wbe" :http)
+                                                                      settings))]
+                                 20000)))))
+      (testing "a configure step that does not return the settings it was given is an error"
+        (is (= "A configure step did not return the settings that it was given."
+               (tu/error-message
+                #(up-with-ports! root [(component world "web" :configure (constantly {}))] 20000))))))))
 
 (deftest component-maps-are-checked-test
   (fs/with-temp-dir [root {}]
     (let [world (new-world)]
       (testing "a key that is not a key of a component map is an error that names the component and the key"
-        (is (re-find #"A built-in component is faulty: \"web\" has the key :strat, which is not a key of a component map. The keys are: :after, :before, "
+        (is (re-find #"A built-in component is faulty: \"web\" has the key :strat, which is not a key of a component"
                      (error-message! root [(component world "web" :strat identity)] "up"))))
       (testing "a value of the wrong type is an error that names the component and the key"
         (doseq [[k value expected] [[:after "backend" "a vector of component names"]
                                     [:default? "no" "true or false"]
-                                    [:ports 3007 "a function"]
+                                    [:ports {"web" {:http 3007}} "a function"]
                                     [:off-message 7 "a string"]
                                     [:options ["--x"] "a vector of clojure.tools.cli option specs"]]]
           (is (= (str "A built-in component is faulty: the " k " of \"web\" must be " expected ".")

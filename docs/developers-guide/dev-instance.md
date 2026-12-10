@@ -39,14 +39,14 @@ To find the instance's address, run `status`.
 
 ```text
 app-db       stopped
-backend      running  ready  log=/path/to/metabase/local/dev-instance/backend.log  port=21840  nrepl-port=21841  url=http://localhost:21840
-frontend     running  ready  log=/path/to/metabase/local/dev-instance/frontend.log  mode=hot  port=21842
+backend      running  ready  log=/path/to/metabase/local/dev-instance/backend.log  port=21840  nrepl-port=14203  url=http://localhost:21840
+frontend     running  ready  log=/path/to/metabase/local/dev-instance/frontend.log  mode=hot  port=30518
 mise         stopped
 ...
 Ports:
   21840  backend jetty        assigned
-  21841  backend nrepl        assigned
-  21842  frontend dev-server  assigned
+  14203  backend nrepl        assigned
+  30518  frontend dev-server  assigned
 Processes of the instance:
   1468396  /path/to/java -XX:-OmitStackTraceInFastThrow ...
   1469433  rspack-node

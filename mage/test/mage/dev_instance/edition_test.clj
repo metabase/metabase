@@ -14,7 +14,6 @@
 (def ^:private secret "the-licence-token-0123456789")
 
 (defn- mage!
-  "Nothing in these tests listens on a port, so no port is looked at."
   [root components env & args]
   (apply tu/mage! {:root root :components components :env env :poll-ms 20 :port-opts {:free? (constantly true)}}
          args))

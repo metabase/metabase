@@ -24,11 +24,11 @@
                  (keyword (get-in settings [:options :frontend-mode])))
         _    (when-not (modes mode)
                (throw (ex-info (str "the frontend mode is " (pr-str mode) ", and must be :hot or :disk") {})))]
-    (if (= :hot mode)
-      (-> (assoc settings :frontend-mode mode)
-          (assoc-in [:env "MB_FRONTEND_DEV_PORT"] (str (ports/port settings component-name :dev-server))))
-      (do (ports/unused settings component-name :dev-server)
-          (assoc settings :frontend-mode mode)))))
+    (when (= :disk mode)
+      (ports/unused settings component-name :dev-server))
+    (cond-> (assoc settings :frontend-mode mode)
+      (= :hot mode) (assoc-in [:env "MB_FRONTEND_DEV_PORT"]
+                              (str (ports/port settings component-name :dev-server))))))
 
 (defn- argv
   "The build-to-disk command is written out here, and not a script of `package.json`, so that it is the same

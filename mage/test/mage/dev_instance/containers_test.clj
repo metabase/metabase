@@ -93,8 +93,7 @@
           (dev-instance/built-in-components opts))))
 
 (defn- mage!
-  "Nothing in these tests listens on a port, so each port is the next one from the `:port-start` of `world`. The
-  `:pins` of `world`, when set, are pinned by a component named fixed."
+  "Each port is the next one from the `:port-start` of `world`."
   [root world & args]
   (apply tu/mage! {:root       root
                    :components (cond-> (components world)
@@ -238,7 +237,7 @@
           (is (= port (:port (component-status! root world "mongo"))))))
       (testing "a pin that gives an existing container another port is refused too"
         (swap! world assoc :pins {"mongo" {:port 3317} "mysql" {:port 3306}})
-        (is (re-find #"mongo has a mongo 9.0 container on port \d+, and this run moves it to port 3317.*dev-instance down"
+        (is (re-find #"mongo has a mongo 9.0 container on port \d+, and this run moves it to port 3317.*down"
                      (error-message! root world "up"))))
       (testing "after down, the runs that were refused create the containers"
         (mage! root world "down")

@@ -257,10 +257,9 @@
   [built-in repository-dir user-dir]
   (let [user       (user/load-config user-dir)
         repository (load-repository-components repository-dir)
+        faults     (keep component-keys/problem built-in)
         loaded     (-> {:components (vec (remove component-keys/problem built-in))
-                        :problems   (-> (into [] (keep #(some->> (component-keys/problem %)
-                                                                 (format "A built-in component is faulty: %s.")))
-                                              built-in)
+                        :problems   (-> (mapv #(str "A built-in component is faulty: " % ".") faults)
                                         (into (:problems user))
                                         (into (:problems repository)))}
                        (with-file-components (:components repository))
@@ -393,14 +392,12 @@
                                         (ex-message e)))))])))
 
 (defn- configure
-  "The settings of a run in which the components `components` are on: each one's `:ports` function is called,
-  and then each one's configure step."
   [{:keys [caller-env configured port-opts] all-components :components :as env} components options]
   (let [user-error #(try (%) (catch clojure.lang.ExceptionInfo e (fail (ex-message e))))
         initial    (user-error #(edition/configure (initial-settings env options)))
         opened     (user-error #(ports/open initial (assoc port-opts
                                                            :pins            (pins components initial)
-                                                           :saved           (ports/saved (stored-settings env))
+                                                           :saved           (ports/saved-ports (stored-settings env))
                                                            :component-names (map :name all-components))))
         settings   (user-error #(ports/close (reduce configure-component opened components)
                                              (map :name components)))]
