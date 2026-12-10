@@ -36,7 +36,7 @@
   branch is the synced branch and that branch is read-only."
   []
   (api/check-400 (= :read-write (remote-sync.settings/git-sync-type))
-                 (tru "You can only push when using git-backed version control."))
+                 (tru "You can only push when Git integration is set to pull and push changes."))
   (let [branch (remote-sync.settings/branch)]
     (api/check-400 (not (and (remote-sync.settings/git-sync-branch-read-only)
                              (= branch (remote-sync.settings/git-sync-branch))))
@@ -46,7 +46,7 @@
   "Throws a 400 unless this instance uses git-backed version control, which can work in worktrees."
   []
   (api/check-400 (remote-sync.settings/worktrees-enabled?)
-                 (tru "Worktrees are only available with git-backed version control.")))
+                 (tru "Worktrees are only available when Git integration is set to pull and push changes.")))
 
 (defn- started
   "`task`, throwing a 400 when it is nil because another task is running."

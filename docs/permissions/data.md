@@ -215,7 +215,7 @@ You can define whether a group can [edit table metadata](../data-modeling/metada
 
 People in the [Data Analysts](../people-and-groups/managing.md#data-analysts) group can always edit table metadata for all tables, and you can't change that permission for the Data Analysts group.
 
-If your Metabase [publishes from Git](../data-modeling/semantic-layer/git-integration.md), no one (not even admins) can edit the metadata of tables published to a synced collection.
+If your Metabase [only pulls changes](../data-modeling/semantic-layer/git-integration.md), no one (not even admins) can edit the metadata of tables published to a synced collection.
 
 ## Manage database permissions
 

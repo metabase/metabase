@@ -17,7 +17,7 @@ You can define measures on any table. Measures on [published tables](published-t
 
 ## Create measures
 
-> If your Metabase [publishes from Git](./git-integration.md), you can't create measures on tables published in the Library.
+> If your Metabase [only pulls changes](./git-integration.md), you can't create measures on tables published in the Library.
 
 Measures are created in [Data Studio](../data-studio.md).
 

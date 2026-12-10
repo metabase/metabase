@@ -100,7 +100,7 @@ To create a subcollection in one of the Library's sections:
 3. Under **Collection it's saved in**, select the parent collection.
 4. Add the name and description for the collection and click **Create**.
 
-If you use [Git integration](./git-integration.md), your production Metabase has the same organization as your development Metabase. But on a Metabase that publishes from Git, the semantic layer has no **+ New** button or branch menu, because you make your changes in your development Metabase.
+If you use [Git integration](./git-integration.md), your production Metabase has the same organization as your development Metabase. But on a Metabase that only pulls changes, the semantic layer has no **+ New** button or branch menu, because you make your changes in your development Metabase.
 
 ![The semantic layer in a production Metabase, with no New button or branch menu](https://cdn.metabase.com/docs/4c2f19ac83ef5844db774dac3eeca183423b1d38755815b5a4044e8188cd8318/library-org-read-only.png)
 

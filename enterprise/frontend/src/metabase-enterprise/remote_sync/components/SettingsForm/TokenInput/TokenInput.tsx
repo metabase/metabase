@@ -8,7 +8,7 @@ export function TokenInput() {
       name="token"
       type="password"
       label={t`Access token`}
-      description={t`Required for private repositories, and for git-backed version control, which needs write access.`}
+      description={t`Required for private repositories, and to push changes, which needs write access.`}
     />
   );
 }

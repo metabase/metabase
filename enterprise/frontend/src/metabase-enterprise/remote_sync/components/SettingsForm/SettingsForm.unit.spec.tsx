@@ -393,14 +393,14 @@ describe("SettingsForm", () => {
     });
 
     await userEvent.click(
-      await screen.findByRole("radio", { name: /Publish from Git/ }),
+      await screen.findByRole("radio", { name: /Pull changes only/ }),
     );
 
     expect(
       screen.getByText("You have changes that aren't pushed yet"),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/Publishing from git discards them when you save/),
+      screen.getByText(/Choosing "Pull changes only" discards these changes when you save/),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
   });
@@ -409,10 +409,10 @@ describe("SettingsForm", () => {
     setup({ isEnabled: true });
 
     await userEvent.click(
-      await screen.findByRole("radio", { name: /Publish from Git/ }),
+      await screen.findByRole("radio", { name: /Pull changes only/ }),
     );
     await userEvent.click(
-      screen.getByRole("radio", { name: /Use git-backed version control/ }),
+      screen.getByRole("radio", { name: /Pull and push changes/ }),
     );
     await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
     await userEvent.click(
@@ -429,7 +429,7 @@ describe("SettingsForm", () => {
 
     expect(
       await screen.findByRole("radio", {
-        name: /Use git-backed version control/,
+        name: /Pull and push changes/,
       }),
     ).toBeChecked();
   });
@@ -438,7 +438,7 @@ describe("SettingsForm", () => {
     const { onSaved } = setup({ isEnabled: true, syncType: "read-only" });
 
     expect(
-      await screen.findByRole("radio", { name: /Publish from Git/ }),
+      await screen.findByRole("radio", { name: /Pull changes only/ }),
     ).toBeChecked();
     await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
     const branchInput = await screen.findByLabelText("Branch");
@@ -468,9 +468,9 @@ describe("SettingsForm", () => {
       await screen.findByLabelText("Repository URL"),
       REPOSITORY_URL,
     );
-    await userEvent.click(screen.getByLabelText(/Publish from Git/));
+    await userEvent.click(screen.getByLabelText(/Pull changes only/));
     await userEvent.click(
-      screen.getByLabelText(/Use git-backed version control/),
+      screen.getByLabelText(/Pull and push changes/),
     );
     await userEvent.click(
       screen.getByRole("button", { name: "Set up git integration" }),
@@ -534,7 +534,7 @@ describe("SettingsForm", () => {
       REPOSITORY_URL,
     );
     await userEvent.click(
-      screen.getByRole("radio", { name: /Publish from Git/ }),
+      screen.getByRole("radio", { name: /Pull changes only/ }),
     );
     await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
 
@@ -562,7 +562,7 @@ describe("SettingsForm", () => {
     setup({ worktrees: [createMockRemoteSyncWorktree()] });
 
     expect(
-      await screen.findByRole("radio", { name: /Publish from Git/ }),
+      await screen.findByRole("radio", { name: /Pull changes only/ }),
     ).toBeEnabled();
   });
 
@@ -576,7 +576,7 @@ describe("SettingsForm", () => {
       await screen.findByText(/Delete the worktrees first/),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("radio", { name: /Publish from Git/ }),
+      screen.getByRole("radio", { name: /Pull changes only/ }),
     ).toBeDisabled();
   });
 
@@ -614,7 +614,7 @@ describe("SettingsForm", () => {
     ).toBeInTheDocument();
 
     await userEvent.click(
-      screen.getByRole("radio", { name: /Use git-backed version control/ }),
+      screen.getByRole("radio", { name: /Pull and push changes/ }),
     );
     expect(
       screen.getByText("Pushes and pulls changes on main when you choose to."),
@@ -898,7 +898,7 @@ describe("SettingsForm", () => {
     });
 
     expect(
-      await screen.findByRole("radio", { name: /Publish from Git/ }),
+      await screen.findByRole("radio", { name: /Pull changes only/ }),
     ).toBeInTheDocument();
     expect(fetchMock.callHistory.called("collection-list")).toBe(false);
     expect(
@@ -916,7 +916,7 @@ describe("SettingsForm", () => {
       await screen.findByText("Collections could not be loaded"),
     ).toBeInTheDocument();
     expect(
-      screen.queryByRole("radio", { name: /Publish from Git/ }),
+      screen.queryByRole("radio", { name: /Pull changes only/ }),
     ).not.toBeInTheDocument();
   });
 });

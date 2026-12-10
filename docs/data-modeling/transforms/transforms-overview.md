@@ -95,7 +95,7 @@ If you've set [`MB_TRANSFORMS_ENABLED`](../../configuring-metabase/environment-v
 
 _Data Studio > Data transformation_
 
-> If your Metabase [publishes from Git](../semantic-layer/git-integration.md), you can't create transforms.
+> If your Metabase [only pulls changes](../semantic-layer/git-integration.md), you can't create transforms.
 
 See [permissions needed to create transforms](#permissions-for-transforms).
 
@@ -138,7 +138,7 @@ _Data Studio > Data transformation_
 
 You can edit the transform's name and description, query/script, target table, and incremental settings. You can edit the transform even if it already ran or is scheduled to run.
 
-If your Metabase [publishes from Git](../semantic-layer/git-integration.md), you can't edit transforms.
+If your Metabase [only pulls changes](../semantic-layer/git-integration.md), you can't edit transforms.
 
 ![Edit transform settings](https://cdn.metabase.com/docs/5536371b1255d54f813ff58af8a39760bb10226b4f69d3d9fca5c15aa65abce8/transform-edit-settings.png)
 
@@ -300,7 +300,7 @@ _Admin > Settings > Git integration_
 
 You can version your transforms with [Git integration](../semantic-layer/git-integration.md). Metabase serializes transforms as YAML files and pushes them to your repository along with the Library.
 
-If your Metabase publishes from Git, you can't create or edit transforms. See [Syncing transforms](../semantic-layer/git-integration.md#syncing-transforms).
+If your Metabase only pulls changes, you can't create or edit transforms. See [Syncing transforms](../semantic-layer/git-integration.md#syncing-transforms).
 
 ## Transforms vs models
 

@@ -24,7 +24,7 @@ To see all segments on a table, select the table in **Data Studio > Connected da
 
 ## Create segments
 
-> If your Metabase [publishes from Git](./git-integration.md), you can't create segments on tables published in the Library.
+> If your Metabase [only pulls changes](./git-integration.md), you can't create segments on tables published in the Library.
 
 Segments are created in [Data Studio](../data-studio.md).
 

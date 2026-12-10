@@ -948,12 +948,12 @@
                     (mt/user-http-request :crowberto :get 200 "user/current")))
             (mt/user-http-request :crowberto :put 403 (str "card/" (:id card)) {:name "Main edit"}))
           (testing "main app cannot push"
-            (is (= "You can only push when using git-backed version control."
+            (is (= "You can only push when Git integration is set to pull and push changes."
                    (mt/user-http-request :crowberto :post 400 "ee/remote-sync/export" {}))))
           (testing "worktrees cannot be created or checked out"
-            (is (= "Worktrees are only available with git-backed version control."
+            (is (= "Worktrees are only available when Git integration is set to pull and push changes."
                    (mt/user-http-request :crowberto :post 400 "ee/remote-sync/worktree" {:branch "feature"})))
-            (is (= "Worktrees are only available with git-backed version control."
+            (is (= "Worktrees are only available when Git integration is set to pull and push changes."
                    (mt/user-http-request :crowberto :put 400 "ee/remote-sync/checkout"
                                          {:worktree_id worktree-id})))))))))
 

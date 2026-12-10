@@ -229,7 +229,7 @@ Running the transform won't rerun the transforms that read its output. To update
 
 {% include plans-blockquote.html feature="Git integration" %}
 
-[Git integration](semantic-layer/remote-sync.md) syncs published tables and metrics, transforms, the glossary, SQL snippets, and any collections you pick to a Git repository. That way, you can make changes in a development Metabase (set to **Use git-backed version control**), review them in pull requests, and have your production Metabase (set to **Publish from Git**) pull in the approved changes.
+[Git integration](semantic-layer/remote-sync.md) syncs published tables and metrics, transforms, the glossary, SQL snippets, and any collections you pick to a Git repository. That way, you can make changes in a development Metabase (set to **Pull and push changes**), review them in pull requests, and have your production Metabase (set to **Pull changes only**) pull in the approved changes.
 
 Git integration includes metadata for published tables, like descriptions and visibility layers, but not permissions. See [What Metabase syncs](semantic-layer/remote-sync.md#what-metabase-syncs).
 

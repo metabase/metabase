@@ -31,7 +31,7 @@ To develop your Metabase content with an agent, we've put together a set of tool
 - A Metabase instance to use for development.
 - [**Metabase CLI**](../installation-and-operation/metabase-cli.md): a command-line client (`mb`) your agent uses to create content directly in your Metabase. Use the CLI with the [`/metabase-cli` skill](https://github.com/metabase/agent-skills/tree/main/skills/metabase-cli).
 - [**Metabase Representation Format**](https://github.com/metabase/representations): the YAML schema and spec for every Metabase entity (questions, dashboards, collections, transforms, and so on). This is the format your content takes once you version it as files.
-- [**Git integration**](../data-modeling/semantic-layer/git-integration.md): push content from a development Metabase into a git repo, and pull it into a production Metabase that publishes from Git.
+- [**Git integration**](../data-modeling/semantic-layer/git-integration.md): push content from a development Metabase into a git repo, and pull it into a production Metabase that only pulls changes.
 
 ## Initial setup
 
@@ -107,9 +107,9 @@ The agent writes the CLI commands and creates the questions and dashboard for yo
 
 ### 1. Configure Git integration on both Metabase instances
 
-In your development Metabase, configure [Git integration with git-backed version control](../data-modeling/semantic-layer/git-integration.md#setting-up-git-integration) pointed at your repo.
+In your development Metabase, configure [Git integration set to pull and push changes](../data-modeling/semantic-layer/git-integration.md#setting-up-git-integration) pointed at your repo.
 
-Set up Git integration in your production Metabase with **Publish from Git**, pointed at the same repo.
+Set up Git integration in your production Metabase with **Pull changes only**, pointed at the same repo.
 
 ### 2. Create a worktree from the Metabase UI
 
