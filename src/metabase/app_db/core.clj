@@ -19,6 +19,7 @@
    [metabase.app-db.format]
    [metabase.app-db.jdbc-protocols :as mdb.jdbc-protocols]
    [metabase.app-db.liquibase :as liquibase]
+   [metabase.app-db.liquibase.rollback :as mdb.rollback]
    [metabase.app-db.query]
    [metabase.app-db.query-cancelation]
    [metabase.app-db.setup :as mdb.setup]
@@ -132,7 +133,9 @@
  [metabase.app-db.transient-error
   transient-error?]
  [liquibase
-  changelog-by-id])
+  changelog-by-id]
+ [mdb.rollback
+  before-rollback!])
 
 (defn app-db-reachable?
   "Whether the app DB answers a query on a connection of its own, outside any transaction of this thread."

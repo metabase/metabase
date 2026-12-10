@@ -10,14 +10,15 @@
   are recorded."
   (:require
    [clojure.string :as str]
-   [metabase.app-db.connection :as mdb.connection]
    [metabase.app-db.db :as app-db.db]
    [metabase.app-db.liquibase :as liquibase]
    [metabase.app-db.liquibase.versions :as versions]
    [metabase.util :as u]
    [metabase.util.i18n :refer [trs]]
-   [metabase.util.log :as log])
+   [metabase.util.log :as log]
+   [toucan2.connection :as t2.conn])
   (:import
+   (java.lang.reflect InvocationHandler InvocationTargetException Method Proxy)
    (java.sql Connection)
    (java.util ArrayList)
    (liquibase Liquibase)
@@ -135,6 +136,47 @@
 
 ;;; ---------------------------------------------------- execution -------------------------------------------------
 
+(defmulti before-rollback!
+  "Runs data changes that a rollback needs before Liquibase reverses any changeset, while the schema is still the one
+  the running code knows, with the ids of the changesets the rollback reverses. A rollback that reverses nothing runs no
+  method. Each method runs once per rollback, on the rollback's connection, and a throw stops the rollback before it
+  reverses anything. The dispatch value is a unique keyword, used for logging.
+
+  A method's transactions do not commit: its writes stay in the rollback's transaction, and a throw from a later
+  method undoes them. Once Liquibase reverses changesets they may be committed, with the changesets reversed so far:
+  Liquibase commits after each changeset, and H2 and MySQL commit at each DDL statement. So only on Postgres does a
+  failure while reversing the first changeset still undo them. Callbacks registered with `mdb/do-after-commit` run
+  when the method's own transaction ends, so they run even when the rollback later fails.
+
+    (defmethod mdb/before-rollback! ::example [_hook-name changeset-ids]
+      (when (contains? changeset-ids \"abc123\") (undo-example-data!)))"
+  {:arglists '([hook-name changeset-ids])}
+  (fn [hook-name _changeset-ids] hook-name))
+
+(defn- uncommitting
+  "`conn`, except that a commit does nothing, so that work done on it stays in `conn`'s open transaction."
+  ^Connection [^Connection conn]
+  (Proxy/newProxyInstance
+   (.getClassLoader Connection)
+   (into-array Class [Connection])
+   (reify InvocationHandler
+     (invoke [_ _ method args]
+       (when-not (= "commit" (.getName ^Method method))
+         (try
+           (.invoke ^Method method conn args)
+           (catch InvocationTargetException e
+             (throw (.getCause e)))))))))
+
+(defn- run-before-rollback-hooks!
+  [changesets-to-drop]
+  (let [changeset-ids (into #{} (map peek) changesets-to-drop)
+        connectable   t2.conn/*current-connectable*]
+    (binding [t2.conn/*current-connectable* (cond-> connectable
+                                              (instance? Connection connectable) uncommitting)]
+      (doseq [[hook-name f] (sort-by (comp str key) (methods before-rollback!))]
+        (log/infof "Running %s before rolling back" hook-name)
+        (f hook-name changeset-ids)))))
+
 (defn- run-liquibase-rollback!
   "Reverse the changesets in `changesets-to-drop` (a set of `[filename author id]` keys) that still exist in the
   changelog file, using Liquibase's rollback machinery. Changesets that were removed from later changelog files cannot
@@ -207,15 +249,12 @@
       (app-db.db/delete-deployment-rows! conn (versions/table-key table) deployment-ids))))
 
 (defn- rollback-failure-message
-  "Error message for a rollback that could not reverse some changesets. Only claims the database was left unchanged
-  where that is true: Postgres rolls the transaction's DDL back; H2 and MySQL auto-commit DDL, so rollback steps
-  executed before the failure may have persisted."
-  [db-type target error-ids]
+  "Error message for a rollback that could not reverse some changesets. Liquibase commits after each changeset it
+  reverses, so those reversed before the failure stay reversed on every app DB."
+  [target error-ids]
   (str (trs "Rollback to {0} failed: could not roll back changeset(s) {1}." target (str/join ", " error-ids))
        " "
-       (if (= db-type :postgres)
-         (trs "The database has been left unchanged.")
-         (trs "Rollback steps executed before the failure may already have been committed ({0} cannot roll back DDL transactionally). Verify the schema, or restore from a backup, before retrying." (name db-type)))))
+       (trs "Rollback steps executed before the failure may already have been committed. Verify the schema, or restore from a backup, before retrying.")))
 
 (defn- rollback-to-deployments!
   "Roll back every changeset that ran after the latest changelog row of the `boundary-deps` deployments (see
@@ -236,15 +275,15 @@
       (if (and (empty? changesets-to-drop) (empty? changesets-to-retain))
         (log/info "No changesets to roll back")
         (let [error-ids (when (seq changesets-to-drop)
+                          (run-before-rollback-hooks! changesets-to-drop)
                           (run-liquibase-rollback! liquibase lb-db changesets-to-drop))]
           ;; If any changeset failed to reverse, do NOT clear the deployments' history. Doing so would leave the
           ;; changelog claiming a rollback that only partly happened, and would drop the `legacy-version-tracking`
           ;; row with it -- so an older binary would read a *lower* major than the schema actually has and happily
-          ;; start against it. Fail loudly instead: the caller ([[metabase.app-db.setup/migrate!]]) rolls the
-          ;; transaction back -- which restores everything on Postgres, but on H2/MySQL DDL auto-commits, so
-          ;; already-executed rollback steps may persist (the message says so; see [[rollback-failure-message]]).
+          ;; start against it. Fail loudly instead: the caller ([[metabase.app-db.setup/migrate!]]) rolls back only what
+          ;; Liquibase has not committed (the message says so; see [[rollback-failure-message]]).
           (when (seq error-ids)
-            (throw (ex-info (rollback-failure-message (mdb.connection/db-type) target error-ids)
+            (throw (ex-info (rollback-failure-message target error-ids)
                             {:target target, :failed-changesets (vec error-ids)})))
           (when (seq changesets-to-retain)
             (log/infof "Not reversing %d re-run (runOnChange/force) changeset(s) that predate the rollback target: %s"

@@ -1,5 +1,6 @@
 (ns metabase-enterprise.sandbox.init
   (:require
+   [metabase-enterprise.sandbox.downgrade]
    [metabase-enterprise.sandbox.models.sandbox]
    [metabase-enterprise.sandbox.task.sweep-sandbox-questions]
    [metabase-enterprise.sandbox.upgrade :as sandbox.upgrade]
