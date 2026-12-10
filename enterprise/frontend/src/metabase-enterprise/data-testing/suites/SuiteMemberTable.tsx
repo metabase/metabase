@@ -13,6 +13,7 @@ import {
   type TreeTableColumnDef,
   useTreeTableInstance,
 } from "metabase/ui";
+import * as Urls from "metabase/urls";
 import { EMPTY_CELL_PLACEHOLDER } from "metabase/utils/constants";
 import type {
   TestSuiteMemberStatus,
@@ -20,10 +21,9 @@ import type {
 } from "metabase-types/api";
 
 import { SuiteTestSubject } from "./components";
-import {
-  type SuiteCatalogTest,
-  type SuiteTestCatalog,
-  getSuiteTestRunUrl,
+import type {
+  SuiteCatalogTest,
+  SuiteTestCatalog,
 } from "./use-suite-test-catalog";
 import {
   formatSuiteMemberResult,
@@ -37,7 +37,8 @@ export type SuiteMemberRow = {
   id: string;
   testType: string;
   testEntityId: string;
-  memberStatus: TestSuiteMemberStatus;
+  name: string | undefined;
+  memberStatus: TestSuiteMemberStatus | undefined;
   outcome: TestSuiteRunStoredMember | undefined;
 };
 
@@ -63,13 +64,12 @@ export function SuiteMemberTable({
   const getRowUrl = useCallback(
     (row: SuiteMemberRow) => {
       const catalogTest = catalog.getTest(row.testType, row.testEntityId);
-      if (catalogTest === undefined) {
+      const testUrl = catalogTest?.url;
+      if (testUrl === undefined) {
         return undefined;
       }
       const runId = row.outcome?.data_test_run_id;
-      return runId !== undefined
-        ? getSuiteTestRunUrl(catalogTest, runId)
-        : catalogTest.url;
+      return runId !== undefined ? Urls.dataTestRun(testUrl, runId) : testUrl;
     },
     [catalog],
   );
@@ -113,7 +113,11 @@ function getTestName(
   row: SuiteMemberRow,
   catalogTest: SuiteCatalogTest | undefined,
 ) {
-  return catalogTest?.test.name ?? getUnavailableTestName(row.memberStatus);
+  return (
+    catalogTest?.test.name ??
+    row.name ??
+    getUnavailableTestName(row.memberStatus)
+  );
 }
 
 function getColumns(
@@ -131,15 +135,15 @@ function getColumns(
       accessorFn: (row) => getTestName(row, getCatalogTest(row)),
       cell: ({ row }) => {
         const catalogTest = getCatalogTest(row.original);
+        const isUnavailable =
+          catalogTest === undefined && row.original.name === undefined;
         return (
           <Tooltip label={getTestTypeLabel(row.original.testType)}>
             <Box miw={0}>
               <EntityNameCell
                 icon={getTestTypeIcon(row.original.testType)}
                 name={getTestName(row.original, catalogTest)}
-                nameColor={
-                  catalogTest === undefined ? "text-secondary" : undefined
-                }
+                nameColor={isUnavailable ? "text-secondary" : undefined}
               />
             </Box>
           </Tooltip>

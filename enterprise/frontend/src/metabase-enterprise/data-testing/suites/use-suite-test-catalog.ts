@@ -13,7 +13,6 @@ import type {
   ActionTest,
   CardTest,
   DataTestId,
-  DataTestRunId,
   Measure,
   MeasureTest,
   Segment,
@@ -31,12 +30,11 @@ import {
 export type SuiteCatalogTest =
   | { testType: "transform"; test: TransformTest; url: string }
   | { testType: "card"; test: CardTest; url: string }
-  | { testType: "segment"; test: SegmentTest; url: string }
+  | { testType: "segment"; test: SegmentTest; url: string | undefined }
   | { testType: "action"; test: ActionTest; url: string }
-  | { testType: "measure"; test: MeasureTest; url: string };
+  | { testType: "measure"; test: MeasureTest; url: string | undefined };
 
 export type SuiteTestCatalog = {
-  tests: SuiteCatalogTest[];
   getTest: (
     testType: string,
     testEntityId: string,
@@ -49,20 +47,13 @@ export function getSuiteTestKey(testType: string, testEntityId: string) {
   return `${testType}:${testEntityId}`;
 }
 
-export function getSuiteTestRunUrl(
-  catalogTest: SuiteCatalogTest,
-  runId: DataTestRunId,
-) {
-  return Urls.dataTestRun(catalogTest.url, runId);
-}
-
 function getTableItemTestUrl(
   kind: TableItemKind,
   item: { id: TableItemId; table_id: TableId } | undefined,
   testId: DataTestId,
-): string {
+): string | undefined {
   return item === undefined
-    ? ""
+    ? undefined
     : Urls.dataTest(
         TABLE_ITEMS[kind].getPublishedItemUrl(item.table_id, item.id),
         testId,
@@ -78,10 +69,10 @@ function findById<T extends { id: number }>(
 
 export function useSuiteTestCatalog(): SuiteTestCatalog {
   const transformTests = useListTransformTestsQuery({});
-  const cardTests = useListCardTestsQuery({});
-  const segmentTests = useListSegmentTestsQuery({});
-  const actionTests = useListActionTestsQuery({});
-  const measureTests = useListMeasureTestsQuery({});
+  const cardTests = useListCardTestsQuery({ "include-archived": true });
+  const segmentTests = useListSegmentTestsQuery({ "include-archived": true });
+  const actionTests = useListActionTestsQuery({ "include-archived": true });
+  const measureTests = useListMeasureTestsQuery({ "include-archived": true });
   const segments = useListSegmentsQuery();
   const measures = useListMeasuresQuery();
 
@@ -165,11 +156,13 @@ export function useSuiteTestCatalog(): SuiteTestCatalog {
     [tests],
   );
 
-  const getTest = useMemo(
-    () => (testType: string, testEntityId: string) =>
-      byKey.get(getSuiteTestKey(testType, testEntityId)),
-    [byKey],
+  return useMemo(
+    () => ({
+      getTest: (testType: string, testEntityId: string) =>
+        byKey.get(getSuiteTestKey(testType, testEntityId)),
+      isLoading,
+      error,
+    }),
+    [byKey, isLoading, error],
   );
-
-  return { tests, getTest, isLoading, error };
 }

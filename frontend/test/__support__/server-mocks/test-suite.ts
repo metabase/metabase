@@ -13,7 +13,9 @@ export function setupListTestSuitesEndpoint(suites: TestSuite[]) {
 }
 
 export function setupGetTestSuiteEndpoint(suite: TestSuite) {
-  fetchMock.get(`path:/api/ee/test-suite/${suite.id}`, suite);
+  const name = `get-test-suite-${suite.id}`;
+  fetchMock.removeRoute(name);
+  fetchMock.get(`path:/api/ee/test-suite/${suite.id}`, suite, { name });
 }
 
 export function setupListTestSuiteRunsEndpoint(
@@ -27,7 +29,11 @@ export function setupListTestSuiteRunsEndpoint(
 }
 
 export function setupGetTestSuiteRunEndpoint(run: TestSuiteRun) {
-  fetchMock.get(`path:/api/ee/test-suite/${run.suite_id}/runs/${run.id}`, run);
+  const name = `get-test-suite-run-${run.id}`;
+  fetchMock.removeRoute(name);
+  fetchMock.get(`path:/api/ee/test-suite/${run.suite_id}/runs/${run.id}`, run, {
+    name,
+  });
 }
 
 export function setupRunTestSuiteEndpoint(response: RunTestSuiteResponse) {

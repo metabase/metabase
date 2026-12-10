@@ -7,14 +7,16 @@ import { TitleSection } from "metabase/common/data-studio/components/TitleSectio
 import { usePageTitle } from "metabase/hooks/use-page-title";
 import { Center } from "metabase/ui";
 import * as Urls from "metabase/urls";
-import { useGetTestSuiteRunQuery } from "metabase-enterprise/api";
 import type { TestSuite, TestSuiteRun } from "metabase-types/api";
 
 import { DataTestRunSection } from "../components/DataTestOverview/DataTestRunSection";
 
 import { type SuiteMemberRow, SuiteMemberTable } from "./SuiteMemberTable";
 import { RunSuiteButton, SuiteHeader } from "./components";
-import { useRouteTestSuite } from "./use-route-test-suite";
+import {
+  useRouteTestSuite,
+  useTestSuiteRunWithPolling,
+} from "./use-route-test-suite";
 import { getSuiteTestKey, useSuiteTestCatalog } from "./use-suite-test-catalog";
 
 export function TestSuiteOverviewPage() {
@@ -25,7 +27,7 @@ export function TestSuiteOverviewPage() {
     data: lastRun,
     isLoading: isLoadingLastRun,
     error: lastRunError,
-  } = useGetTestSuiteRunQuery(
+  } = useTestSuiteRunWithPolling(
     suite !== undefined && lastRunId !== undefined
       ? { id: suite.id, runId: lastRunId }
       : skipToken,
@@ -86,6 +88,7 @@ function getSuiteMemberRows(
     id: getSuiteTestKey(member.test_type, member.test_entity_id),
     testType: member.test_type,
     testEntityId: member.test_entity_id,
+    name: member.name,
     memberStatus: member.status,
     outcome: outcomes.get(
       getSuiteTestKey(member.test_type, member.test_entity_id),

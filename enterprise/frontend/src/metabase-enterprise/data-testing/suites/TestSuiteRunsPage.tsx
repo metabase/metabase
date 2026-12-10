@@ -6,6 +6,7 @@ import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErr
 import { PaginationControls } from "metabase/common/components/PaginationControls";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import { usePageTitle } from "metabase/hooks/use-page-title";
+import { POLLING_INTERVAL } from "metabase/transforms/constants";
 import { Center, Group, Stack } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import { EMPTY_CELL_PLACEHOLDER } from "metabase/utils/constants";
@@ -17,22 +18,27 @@ import { PAGE_SIZE } from "../constants";
 
 import { RunSuiteButton, SuiteHeader } from "./components";
 import { useRouteTestSuite } from "./use-route-test-suite";
-import { formatPassedCount } from "./utils";
+import { formatPassedCount, isRunInProgress } from "./utils";
 
 const EMPTY_RUNS: TestSuiteRun[] = [];
 
 export function TestSuiteRunsPage() {
   const { suite, isLoading, error } = useRouteTestSuite();
   const [page, setPage] = useState(0);
+  const runsRequest =
+    suite !== undefined
+      ? { id: suite.id, offset: page * PAGE_SIZE, limit: PAGE_SIZE }
+      : skipToken;
+  const { data: cachedRuns } = useListTestSuiteRunsQuery(runsRequest);
   const {
     data,
     isLoading: isLoadingRuns,
     error: runsError,
-  } = useListTestSuiteRunsQuery(
-    suite !== undefined
-      ? { id: suite.id, offset: page * PAGE_SIZE, limit: PAGE_SIZE }
-      : skipToken,
-  );
+  } = useListTestSuiteRunsQuery(runsRequest, {
+    pollingInterval: cachedRuns?.data.some(isRunInProgress)
+      ? POLLING_INTERVAL
+      : undefined,
+  });
   usePageTitle(suite?.name ?? t`Test suite`);
 
   if (suite === undefined) {

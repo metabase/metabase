@@ -4,6 +4,7 @@ import { getErrorStatus, isNetworkError } from "metabase/api/client";
 import { findErrorMessage } from "metabase/api/utils";
 import type {
   IconName,
+  TestSuiteLastRun,
   TestSuiteMemberStatus,
   TestSuiteRunMemberStatus,
   TestSuiteRunStoredMember,
@@ -39,8 +40,23 @@ export function getTestTypeLabel(testType: string): string {
   }
 }
 
-export function getUnavailableTestName(status: TestSuiteMemberStatus) {
-  return status === "unreadable" ? t`A test you can't see` : t`Missing test`;
+export function getUnavailableTestName(
+  status: TestSuiteMemberStatus | undefined,
+) {
+  switch (status) {
+    case "unreadable":
+      return t`A test you can't see`;
+    case undefined:
+      return t`A test that's no longer in this suite`;
+    default:
+      return t`Missing test`;
+  }
+}
+
+export function isRunInProgress(
+  run: Pick<TestSuiteLastRun, "status"> | null | undefined,
+) {
+  return run?.status === "started";
 }
 
 export function formatSuiteMemberResult(status: TestSuiteRunMemberStatus) {

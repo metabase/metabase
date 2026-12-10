@@ -3,12 +3,14 @@ import {
   setupGetTestSuiteRunEndpoint,
 } from "__support__/server-mocks";
 import {
+  act,
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
   within,
 } from "__support__/ui";
 import { Route } from "metabase/router";
+import { POLLING_INTERVAL } from "metabase/transforms/constants";
 import * as Urls from "metabase/urls";
 import type { TestSuite, TestSuiteRun } from "metabase-types/api";
 import {
@@ -50,6 +52,10 @@ function setup({ run, suite = SUITE }: SetupOpts) {
 }
 
 describe("TestSuiteRunPage", () => {
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
   it("lists each test's result and links it to its run, or to the test when it has none", async () => {
     setup({
       run: createMockTestSuiteRun({
@@ -90,7 +96,7 @@ describe("TestSuiteRunPage", () => {
     );
   });
 
-  it("names a test the reader can't read apart from a test that is gone", async () => {
+  it("names a test the reader can't read apart from a test that is gone or left the suite", async () => {
     setup({
       suite: {
         ...SUITE,
@@ -100,6 +106,14 @@ describe("TestSuiteRunPage", () => {
             status: "unreadable",
             test_id: undefined,
             name: undefined,
+            position: 0,
+          }),
+          createMockTestSuiteMember({
+            test_entity_id: "deleted-test",
+            status: "missing",
+            test_id: undefined,
+            name: undefined,
+            position: 1,
           }),
         ],
       },
@@ -114,14 +128,14 @@ describe("TestSuiteRunPage", () => {
             position: 0,
           }),
           createMockTestSuiteRunStoredMember({
-            test_entity_id: "forbidden-test",
-            status: "forbidden",
+            test_entity_id: "deleted-test",
+            status: "error",
             data_test_run_id: undefined,
             position: 1,
           }),
           createMockTestSuiteRunStoredMember({
-            test_entity_id: "deleted-test",
-            status: "error",
+            test_entity_id: "removed-test",
+            status: "forbidden",
             data_test_run_id: undefined,
             position: 2,
           }),
@@ -129,8 +143,68 @@ describe("TestSuiteRunPage", () => {
       }),
     });
 
-    expect(await screen.findAllByText("A test you can't see")).toHaveLength(2);
-    expect(screen.getAllByText("Missing test")).toHaveLength(1);
+    expect(
+      await screen.findByRole("row", { name: /A test you can't see/ }),
+    ).toHaveTextContent("Failed");
+    expect(screen.getByRole("row", { name: /Missing test/ })).toHaveTextContent(
+      "Error",
+    );
+    expect(
+      screen.getByRole("row", {
+        name: /A test that's no longer in this suite/,
+      }),
+    ).toHaveTextContent("No access");
+  });
+
+  it("shows the run's results once a run in progress ends", async () => {
+    jest.useFakeTimers({ advanceTimers: true });
+    const run = createMockTestSuiteRun({
+      id: 9,
+      suite_id: SUITE.id,
+      status: "started",
+      members: null,
+    });
+    setup({ run });
+    expect(
+      await screen.findByText("This run is still in progress."),
+    ).toBeInTheDocument();
+
+    setupGetTestSuiteRunEndpoint({
+      ...run,
+      status: "passed",
+      members: [
+        createMockTestSuiteRunStoredMember({
+          test_entity_id: PAID_ORDERS_TEST.entity_id,
+          status: "passed",
+          data_test_run_id: 90,
+        }),
+      ],
+    });
+    act(() => jest.advanceTimersByTime(POLLING_INTERVAL));
+
+    expect(
+      await screen.findByRole("row", { name: /Keeps only paid orders/ }),
+    ).toHaveTextContent("Passed");
+    expect(
+      screen.queryByText("This run is still in progress."),
+    ).not.toBeInTheDocument();
+  });
+
+  it("says a run with an id that isn't a number is not found", async () => {
+    setupSuiteTestCatalog();
+    setupGetTestSuiteEndpoint(SUITE);
+    renderWithProviders(
+      <Route
+        path="/data-studio/test-suites/:suiteId/runs/:runId"
+        element={<TestSuiteRunPage />}
+      />,
+      {
+        withRouter: true,
+        initialRoute: `${Urls.dataStudioTestSuiteRuns(SUITE.id)}/abc`,
+      },
+    );
+
+    expect(await screen.findByText("Not found.")).toBeInTheDocument();
   });
 
   it("explains that a run that ended with an error has no results", async () => {
