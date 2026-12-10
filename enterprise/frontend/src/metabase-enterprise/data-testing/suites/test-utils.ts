@@ -5,6 +5,7 @@ import {
   setupMeasuresEndpoints,
   setupSegmentsEndpoints,
 } from "__support__/server-mocks";
+import { screen, within } from "__support__/ui";
 import type { Measure, MeasureTest } from "metabase-types/api";
 import {
   createMockTransform,
@@ -45,4 +46,26 @@ export function setupSuiteTestCatalog({
   setupGetTransformEndpoint(
     createMockTransform({ id: 10, name: "Paid orders" }),
   );
+}
+
+export function getCell(row: HTMLElement, columnName: string) {
+  const headers = screen
+    .getAllByRole("columnheader")
+    .map((header) => header.textContent);
+  return within(row).getAllByRole("gridcell")[headers.indexOf(columnName)];
+}
+
+export function getDataRows() {
+  return screen
+    .getAllByRole("row")
+    .filter((row) => within(row).queryAllByRole("gridcell").length > 0);
+}
+
+export async function findDataRows() {
+  await screen.findAllByRole("gridcell");
+  return getDataRows();
+}
+
+export function getColumnCells(columnName: string) {
+  return getDataRows().map((row) => getCell(row, columnName));
 }

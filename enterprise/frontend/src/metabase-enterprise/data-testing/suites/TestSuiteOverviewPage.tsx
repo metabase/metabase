@@ -46,7 +46,7 @@ export function TestSuiteOverviewPage() {
 
   return (
     <PageContainer data-testid="test-suite-overview">
-      <SuiteHeader suite={suite} />
+      <SuiteHeader suite={suite} selectedTab="overview" />
       <DataTestRunSection
         lastRun={suite.last_run}
         label={t`Run this suite`}

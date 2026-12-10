@@ -13,7 +13,6 @@ import {
   renderWithProviders,
   screen,
   waitFor,
-  within,
 } from "__support__/ui";
 import type * as Analytics from "metabase/analytics";
 import { UndoListing } from "metabase/common/components/UndoListing";
@@ -40,6 +39,7 @@ import { TestSuiteOverviewPage } from "./TestSuiteOverviewPage";
 import {
   PAID_ORDERS_TEST,
   REFUNDS_TEST,
+  getCell,
   setupSuiteTestCatalog,
 } from "./test-utils";
 
@@ -135,11 +135,7 @@ const SUITE = createMockTestSuite({
 });
 
 function getResultCell(testName: string | RegExp) {
-  const row = screen.getByRole("row", { name: testName });
-  const headers = screen
-    .getAllByRole("columnheader")
-    .map((header) => header.textContent);
-  return within(row).getAllByRole("gridcell")[headers.indexOf("Last result")];
+  return getCell(screen.getByRole("row", { name: testName }), "Last result");
 }
 
 describe("TestSuiteOverviewPage", () => {

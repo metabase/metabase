@@ -25,7 +25,7 @@ export function ActionTestHeader({
 }: ActionTestHeaderProps) {
   return (
     <DataTestHeader
-      testType="action"
+      data-testid="action-test-header"
       test={test}
       testUrl={Urls.dataStudioActionTest(action.id, test.id)}
       runsUrl={Urls.dataStudioActionTestRuns(action.id, test.id)}

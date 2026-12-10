@@ -1,6 +1,7 @@
 import { t } from "ttag";
 
 import { skipToken } from "metabase/api";
+import { modelIconMap } from "metabase/common/utils/icon";
 import {
   useGetSegmentTestQuery,
   useListSegmentTestsQuery,
@@ -9,7 +10,12 @@ import {
 import type { SegmentId, SegmentTest } from "metabase-types/api";
 
 import type { DataTestTypeDefinition } from "../../types";
-import { SegmentLink, useTableItemTestUrlsByTest } from "../table-item";
+import {
+  SegmentLink,
+  useTableItemName,
+  useTableItemTestUrlOutsideSubject,
+  useTableItemTestUrlsByTest,
+} from "../table-item";
 import { useCanRunReadOnly } from "../use-can-run-read-only";
 
 import { SegmentTestDefinition } from "./SegmentTestDefinition";
@@ -32,6 +38,18 @@ function useSegmentTestUrlsByTest() {
   return useTableItemTestUrlsByTest("segment", getSegmentId);
 }
 
+function useListAllSegmentTestsQuery() {
+  return useListSegmentTestsQuery({ "include-archived": true });
+}
+
+function useSegmentTestUrlOutsideSubject() {
+  return useTableItemTestUrlOutsideSubject("segment", getSegmentId);
+}
+
+function useSegmentName(test: SegmentTest) {
+  return useTableItemName("segment", test.segment_id);
+}
+
 export const segmentTestDefinition: DataTestTypeDefinition<SegmentTest> = {
   useGetTestQuery: useGetSegmentTestQuery,
   useListTestsQuery: useListSegmentTestsBySubjectQuery,
@@ -39,7 +57,12 @@ export const segmentTestDefinition: DataTestTypeDefinition<SegmentTest> = {
   useReadOnly: useCanRunReadOnly,
   getSubjectId: getSegmentId,
   useTestUrls: useSegmentTestUrlsByTest,
+  useListAllTestsQuery: useListAllSegmentTestsQuery,
+  useTestUrlOutsideSubject: useSegmentTestUrlOutsideSubject,
+  useSubjectName: useSegmentName,
   testType: "segment",
+  icon: modelIconMap.segment,
+  getTypeLabel: () => t`Segment test`,
   getListLabel: () => t`Tests`,
   getRunDescription: () =>
     t`Runs the segment on the test data and checks the rows it matches. The real tables aren't touched.`,

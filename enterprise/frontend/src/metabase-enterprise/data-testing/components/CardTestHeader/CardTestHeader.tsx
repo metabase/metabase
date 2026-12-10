@@ -21,7 +21,7 @@ export function CardTestHeader({
 }: CardTestHeaderProps) {
   return (
     <DataTestHeader
-      testType="card"
+      data-testid="card-test-header"
       test={test}
       testUrl={Urls.dataStudioMetricTest(card.id, test.id)}
       runsUrl={Urls.dataStudioMetricTestRuns(card.id, test.id)}

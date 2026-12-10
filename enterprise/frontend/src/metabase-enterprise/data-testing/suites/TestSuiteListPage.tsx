@@ -1,5 +1,5 @@
 import type { Row } from "@tanstack/react-table";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo } from "react";
 import { jt, t } from "ttag";
 
 import { DateTime } from "metabase/common/components/DateTime";
@@ -15,25 +15,16 @@ import {
 import { usePageTitle } from "metabase/hooks/use-page-title";
 import { useNavigate } from "metabase/router";
 import { POLLING_INTERVAL } from "metabase/transforms/constants";
-import {
-  Box,
-  Card,
-  Code,
-  EntityNameCell,
-  Icon,
-  Stack,
-  TextInput,
-  TreeTable,
-  type TreeTableColumnDef,
-  useTreeTableInstance,
-} from "metabase/ui";
+import { Code, EntityNameCell, type TreeTableColumnDef } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import { EMPTY_CELL_PLACEHOLDER } from "metabase/utils/constants";
 import { useListTestSuitesQuery } from "metabase-enterprise/api";
 import type { TestSuite } from "metabase-types/api";
 
+import { DataTestRunStatus } from "../components/DataTestRunStatus";
+import { SearchableTable } from "../components/SearchableTable";
 import { MB_CLI_NAME } from "../constants";
-import { formatDataTestRunStatus, isFailedDataTestRunStatus } from "../utils";
+import { formatDataTestRunStatus } from "../utils";
 
 import { isRunInProgress } from "./utils";
 
@@ -72,7 +63,6 @@ export function TestSuiteListPage() {
 
 function TestSuiteTable({ suites }: { suites: TestSuite[] }) {
   const navigate = useNavigate();
-  const [searchQuery, setSearchQuery] = useState("");
   const columns = useMemo(() => getColumns(), []);
 
   const handleRowActivate = useCallback(
@@ -82,47 +72,26 @@ function TestSuiteTable({ suites }: { suites: TestSuite[] }) {
     [navigate],
   );
 
-  const instance = useTreeTableInstance({
-    data: suites,
-    columns,
-    getNodeId: (suite) => String(suite.id),
-    globalFilter: searchQuery,
-    onGlobalFilterChange: setSearchQuery,
-    onRowActivate: handleRowActivate,
-  });
-
   return (
-    <Stack>
-      <TextInput
-        aria-label={t`Search test suites`}
-        placeholder={t`Search...`}
-        leftSection={<Icon name="search" />}
-        bdrs="sm"
-        value={searchQuery}
-        onChange={(event) => setSearchQuery(event.target.value)}
-      />
-      <Card withBorder p={0}>
-        <TreeTable
-          instance={instance}
-          emptyState={
-            searchQuery ? (
-              <ListEmptyState label={t`No test suites found`} />
-            ) : (
-              <ListEmptyState
-                label={t`No test suites yet`}
-                description={jt`Create test suites with the ${(
-                  <Code key="mb">{MB_CLI_NAME}</Code>
-                )} CLI or with git integration.`}
-              />
-            )
-          }
-          ariaLabel={t`Test suites`}
-          renderRowLink={(row, props) => (
-            <Link to={Urls.dataStudioTestSuite(row.original.id)} {...props} />
-          )}
+    <SearchableTable
+      data={suites}
+      columns={columns}
+      onRowActivate={handleRowActivate}
+      ariaLabel={t`Test suites`}
+      searchLabel={t`Search test suites`}
+      noResultsLabel={t`No test suites found`}
+      emptyState={
+        <ListEmptyState
+          label={t`No test suites yet`}
+          description={jt`Create test suites with the ${(
+            <Code key="mb">{MB_CLI_NAME}</Code>
+          )} CLI or with git integration.`}
         />
-      </Card>
-    </Stack>
+      }
+      renderRowLink={(row, props) => (
+        <Link to={Urls.dataStudioTestSuite(row.original.id)} {...props} />
+      )}
+    />
   );
 }
 
@@ -169,19 +138,10 @@ function getColumns(): TreeTableColumnDef<TestSuite>[] {
       sortUndefined: "last",
       cell: ({ row }) => {
         const lastRun = row.original.last_run;
-        if (lastRun == null) {
-          return EMPTY_CELL_PLACEHOLDER;
-        }
-        return (
-          <Box
-            c={
-              isFailedDataTestRunStatus(lastRun.status)
-                ? "feedback-negative"
-                : undefined
-            }
-          >
-            {formatDataTestRunStatus(lastRun.status)}
-          </Box>
+        return lastRun != null ? (
+          <DataTestRunStatus status={lastRun.status} />
+        ) : (
+          EMPTY_CELL_PLACEHOLDER
         );
       },
     },

@@ -37,7 +37,7 @@ export function TableItemTestHeader({
 
   return (
     <DataTestHeader
-      testType={kind}
+      data-testid={`${kind}-test-header`}
       test={test}
       testUrl={urls.getTestUrl(item.id, test.id)}
       runsUrl={urls.getTestRunsUrl(item.id, test.id)}

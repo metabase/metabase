@@ -55,7 +55,7 @@ export function TestSuiteRunPage() {
 
   return (
     <PageContainer data-testid="test-suite-run">
-      <SuiteHeader suite={suite} run={run} />
+      <SuiteHeader suite={suite} selectedTab="runs" run={run} />
       <Flex gap="xl" align="start" wrap="wrap">
         <Stack
           component="section"

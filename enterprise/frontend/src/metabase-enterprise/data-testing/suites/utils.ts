@@ -9,35 +9,21 @@ import type {
   TestSuiteRunMemberStatus,
   TestSuiteRunStoredMember,
 } from "metabase-types/api";
+import { isDataTestType } from "metabase-types/guards";
 import { isObject } from "metabase-types/guards/common";
 
-const TEST_TYPE_ICONS: Record<string, IconName> = {
-  transform: "transform",
-  card: "metric",
-  segment: "segment",
-  action: "bolt",
-  measure: "ruler",
-};
+import { getDataTestTypeDefinition } from "../test-types";
 
 export function getTestTypeIcon(testType: string): IconName {
-  return TEST_TYPE_ICONS[testType] ?? "test_tube";
+  return isDataTestType(testType)
+    ? getDataTestTypeDefinition(testType).icon
+    : "test_tube";
 }
 
 export function getTestTypeLabel(testType: string): string {
-  switch (testType) {
-    case "transform":
-      return t`Transform test`;
-    case "card":
-      return t`Metric test`;
-    case "segment":
-      return t`Segment test`;
-    case "action":
-      return t`Action test`;
-    case "measure":
-      return t`Measure test`;
-    default:
-      return t`Test`;
-  }
+  return isDataTestType(testType)
+    ? getDataTestTypeDefinition(testType).getTypeLabel()
+    : t`Test`;
 }
 
 export function getUnavailableTestName(

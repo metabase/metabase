@@ -1,6 +1,7 @@
 import { t } from "ttag";
 
 import { skipToken } from "metabase/api";
+import { modelIconMap } from "metabase/common/utils/icon";
 import {
   useGetMeasureTestQuery,
   useListMeasureTestsQuery,
@@ -9,7 +10,12 @@ import {
 import type { MeasureId, MeasureTest } from "metabase-types/api";
 
 import type { DataTestTypeDefinition } from "../../types";
-import { MeasureLink, useTableItemTestUrlsByTest } from "../table-item";
+import {
+  MeasureLink,
+  useTableItemName,
+  useTableItemTestUrlOutsideSubject,
+  useTableItemTestUrlsByTest,
+} from "../table-item";
 import { useCanRunReadOnly } from "../use-can-run-read-only";
 
 import { MeasureTestDefinition } from "./MeasureTestDefinition";
@@ -32,6 +38,18 @@ function useMeasureTestUrlsByTest() {
   return useTableItemTestUrlsByTest("measure", getMeasureId);
 }
 
+function useListAllMeasureTestsQuery() {
+  return useListMeasureTestsQuery({ "include-archived": true });
+}
+
+function useMeasureTestUrlOutsideSubject() {
+  return useTableItemTestUrlOutsideSubject("measure", getMeasureId);
+}
+
+function useMeasureName(test: MeasureTest) {
+  return useTableItemName("measure", test.measure_id);
+}
+
 export const measureTestDefinition: DataTestTypeDefinition<MeasureTest> = {
   useGetTestQuery: useGetMeasureTestQuery,
   useListTestsQuery: useListMeasureTestsBySubjectQuery,
@@ -39,7 +57,12 @@ export const measureTestDefinition: DataTestTypeDefinition<MeasureTest> = {
   useReadOnly: useCanRunReadOnly,
   getSubjectId: getMeasureId,
   useTestUrls: useMeasureTestUrlsByTest,
+  useListAllTestsQuery: useListAllMeasureTestsQuery,
+  useTestUrlOutsideSubject: useMeasureTestUrlOutsideSubject,
+  useSubjectName: useMeasureName,
   testType: "measure",
+  icon: modelIconMap.measure,
+  getTypeLabel: () => t`Measure test`,
   getListLabel: () => t`Tests`,
   getRunDescription: () =>
     t`Runs the measure on the test data and checks the value it computes. The real tables aren't touched.`,

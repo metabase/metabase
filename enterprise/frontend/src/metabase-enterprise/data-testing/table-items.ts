@@ -1,6 +1,11 @@
 import { t } from "ttag";
 
-import { useGetMeasureQuery, useGetSegmentQuery } from "metabase/api";
+import {
+  useGetMeasureQuery,
+  useGetSegmentQuery,
+  useListMeasuresQuery,
+  useListSegmentsQuery,
+} from "metabase/api";
 import * as Urls from "metabase/urls";
 import type {
   DatabaseId,
@@ -25,6 +30,9 @@ type TableItemConfig = {
   readonly useGetItemQuery:
     | typeof useGetSegmentQuery
     | typeof useGetMeasureQuery;
+  readonly useListItemsQuery:
+    | typeof useListSegmentsQuery
+    | typeof useListMeasuresQuery;
   readonly getNewItemLabel: () => string;
   readonly dataModelTab: "segments" | "measures";
   readonly getPublishedListUrl: (tableId: TableId) => string;
@@ -42,6 +50,7 @@ export const TABLE_ITEMS: Record<TableItemKind, TableItemConfig> = {
   segment: {
     itemIdParam: "segmentId",
     useGetItemQuery: useGetSegmentQuery,
+    useListItemsQuery: useListSegmentsQuery,
     getNewItemLabel: () => t`New segment`,
     dataModelTab: "segments",
     getPublishedListUrl: Urls.dataStudioTableSegments,
@@ -52,6 +61,7 @@ export const TABLE_ITEMS: Record<TableItemKind, TableItemConfig> = {
   measure: {
     itemIdParam: "measureId",
     useGetItemQuery: useGetMeasureQuery,
+    useListItemsQuery: useListMeasuresQuery,
     getNewItemLabel: () => t`New measure`,
     dataModelTab: "measures",
     getPublishedListUrl: Urls.dataStudioTableMeasures,

@@ -1,4 +1,5 @@
 import userEvent from "@testing-library/user-event";
+import fetchMock from "fetch-mock";
 
 import {
   setupGetTestSuiteEndpoint,
@@ -9,7 +10,6 @@ import {
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
-  within,
 } from "__support__/ui";
 import type * as Analytics from "metabase/analytics";
 import { Route } from "metabase/router";
@@ -22,7 +22,10 @@ import {
   createMockTestSuiteRunStoredMember,
 } from "metabase-types/api/mocks";
 
+import { PAGE_SIZE } from "../constants";
+
 import { TestSuiteRunsPage } from "./TestSuiteRunsPage";
+import { findDataRows, getCell } from "./test-utils";
 
 const { trackSimpleEvent } =
   jest.requireMock<typeof Analytics>("metabase/analytics");
@@ -35,9 +38,13 @@ const SUITE = createMockTestSuite({
 
 type SetupOpts = {
   runs: TestSuiteRun[];
+  initialRoute?: string;
 };
 
-function setup({ runs }: SetupOpts) {
+function setup({
+  runs,
+  initialRoute = Urls.dataStudioTestSuiteRuns(SUITE.id),
+}: SetupOpts) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
   setupGetTestSuiteEndpoint(SUITE);
   setupListTestSuiteRunsEndpoint(SUITE.id, runs);
@@ -46,15 +53,8 @@ function setup({ runs }: SetupOpts) {
       path="/data-studio/test-suites/:suiteId/runs"
       element={<TestSuiteRunsPage />}
     />,
-    { withRouter: true, initialRoute: Urls.dataStudioTestSuiteRuns(SUITE.id) },
+    { withRouter: true, initialRoute },
   );
-}
-
-function getCell(row: HTMLElement, columnName: string) {
-  const headers = screen
-    .getAllByRole("columnheader")
-    .map((header) => header.textContent);
-  return within(row).getAllByRole("gridcell")[headers.indexOf(columnName)];
 }
 
 describe("TestSuiteRunsPage", () => {
@@ -75,9 +75,7 @@ describe("TestSuiteRunsPage", () => {
       ],
     });
 
-    const [row] = (await screen.findAllByRole("row")).filter(
-      (row) => within(row).queryAllByRole("gridcell").length > 0,
-    );
+    const [row] = await findDataRows();
     expect(getCell(row, "Status")).toHaveTextContent("Failed");
     expect(getCell(row, "Tests passed")).toHaveTextContent("1 of 2");
     expect(getCell(row, "Run by")).toHaveTextContent("Test User");
@@ -92,11 +90,23 @@ describe("TestSuiteRunsPage", () => {
       runs: [createMockTestSuiteRun({ status: "timeout", members: null })],
     });
 
-    const [row] = (await screen.findAllByRole("row")).filter(
-      (row) => within(row).queryAllByRole("gridcell").length > 0,
-    );
+    const [row] = await findDataRows();
     expect(getCell(row, "Status")).toHaveTextContent("Timeout");
     expect(getCell(row, "Tests passed")).toHaveTextContent("—");
+  });
+
+  it("loads the page of runs that the URL names", async () => {
+    setup({
+      runs: [createMockTestSuiteRun({ id: 5 })],
+      initialRoute: Urls.dataStudioTestSuiteRuns(SUITE.id, { page: 2 }),
+    });
+
+    await findDataRows();
+    expect(
+      fetchMock.callHistory.called(`path:/api/ee/test-suite/${SUITE.id}/runs`, {
+        query: { offset: String(2 * PAGE_SIZE), limit: String(PAGE_SIZE) },
+      }),
+    ).toBe(true);
   });
 
   it("says when the suite has no runs", async () => {

@@ -469,8 +469,11 @@ export function dataStudioTestSuite(suiteId: TestSuiteId) {
   return `${dataStudioTestSuites()}/${suiteId}`;
 }
 
-export function dataStudioTestSuiteRuns(suiteId: TestSuiteId) {
-  return `${dataStudioTestSuite(suiteId)}/runs`;
+export function dataStudioTestSuiteRuns(
+  suiteId: TestSuiteId,
+  params?: Pick<DataTestRunListParams, "page">,
+) {
+  return dataTestRuns(dataStudioTestSuite(suiteId), params);
 }
 
 export function dataStudioTestSuiteRun(
