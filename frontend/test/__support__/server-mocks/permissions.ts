@@ -10,6 +10,7 @@ import type {
   GroupTableAccessPolicy,
   ListUserMembershipsResponse,
   PermissionsGraph,
+  RereadSandboxSnapshotsResponse,
   SandboxUpgradeFailure,
   TranslateSandboxQueryRequest,
   TranslateSandboxQueryResponse,
@@ -75,6 +76,12 @@ export const setupCopySandboxQuestionsEndpoint = (
   response: CopySandboxQuestionsResponse,
 ) => {
   fetchMock.post("path:/api/mt/gtap/copy", response);
+};
+
+export const setupRereadSandboxSnapshotsEndpoint = (
+  response: RereadSandboxSnapshotsResponse,
+) => {
+  fetchMock.post("path:/api/mt/gtap/reread", response);
 };
 
 /** Without `translate`, the query comes back as it was sent, with no cards. */
