@@ -51,16 +51,23 @@
 (deftest describe-database-skips-unreadable-tables-test
   (mt/test-driver :presto-jdbc
     (testing "a table whose SELECT probe fails is left out"
-      (mt/with-dynamic-fn-redefs [sql-jdbc.describe-database/simple-select-probe-query
-                                  (fn [_driver _schema table-name]
-                                    [(if (= table-name "test_data_checkins")
-                                       "SELECT * FROM no_such_table_for_the_probe"
-                                       "SELECT 1")])]
-        (is (= #{"test_data_categories" "test_data_users" "test_data_venues"}
-               (into #{}
-                     (comp (map :name)
-                           (filter #{"test_data_categories" "test_data_venues" "test_data_checkins" "test_data_users"}))
-                     (:tables (driver/describe-database :presto-jdbc (lib.metadata/database (mt/metadata-provider)))))))))))
+      ;; resolve the database first, so a first-time sync of the test data runs without the override
+      (let [database (lib.metadata/database (mt/metadata-provider))]
+        (mt/with-dynamic-fn-redefs [sql-jdbc.describe-database/simple-select-probe-query
+                                    (fn [_driver _schema table-name]
+                                      [(if (= table-name "test_data_checkins")
+                                         "SELECT * FROM no_such_table_for_the_probe"
+                                         "SELECT 1")])]
+          (is (= #{"test_data_categories" "test_data_users" "test_data_venues"}
+                 (into #{}
+                       (comp (map :name)
+                             (filter #{"test_data_categories" "test_data_venues" "test_data_checkins" "test_data_users"}))
+                       (:tables (driver/describe-database :presto-jdbc database))))))))))
+
+(deftest ^:parallel exceeded-time-limit-is-query-canceled-test
+  (testing "Presto's time-limit error counts as a canceled query, so a slow SELECT probe keeps its table; an access error does not"
+    (is (true? (driver/query-canceled? :presto-jdbc (SQLException. "Query exceeded maximum time limit of 15.00s" "" 131075))))
+    (is (false? (driver/query-canceled? :presto-jdbc (SQLException. "Access Denied: Cannot select from table" "" 4))))))
 
 (deftest ^:parallel describe-table-test
   (mt/test-driver :presto-jdbc

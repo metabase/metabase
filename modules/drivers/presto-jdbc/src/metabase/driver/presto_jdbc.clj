@@ -12,6 +12,7 @@
    [metabase.driver :as driver]
    [metabase.driver-api.core :as driver-api]
    [metabase.driver.connection :as driver.conn]
+   [metabase.driver.sql-jdbc :as sql-jdbc]
    [metabase.driver.sql-jdbc.common :as sql-jdbc.common]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
@@ -35,6 +36,8 @@
     PreparedStatement
     ResultSet
     ResultSetMetaData
+    SQLException
+    SQLTimeoutException
     Types)
    (java.time
     LocalDateTime
@@ -612,6 +615,16 @@
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                                      Sync                                                      |
 ;;; +----------------------------------------------------------------------------------------------------------------+
+
+(def ^:private exceeded-time-limit-error-code
+  "Presto's `EXCEEDED_TIME_LIMIT` error code. Presto reports a query that runs past `query_max_run_time`, which the
+  driver sets from `Statement.setQueryTimeout`, as a plain `SQLException` with this code."
+  131075)
+
+(defmethod sql-jdbc/impl-query-canceled? :presto-jdbc
+  [_driver ^SQLException e]
+  (or (instance? SQLTimeoutException e)
+      (= exceeded-time-limit-error-code (.getErrorCode e))))
 
 (defn- describe-schema
   "Gets a set of maps for all tables in the given `catalog` and `schema`. Adapted from the legacy Presto driver
