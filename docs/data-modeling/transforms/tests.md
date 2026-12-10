@@ -77,6 +77,14 @@ For example, the input for the discount test shown above is a short list of orde
 
 For example, the check _no order without a positive discount_ is a query that selects every output row whose discount is zero, negative, or empty. If that query returns no rows, the check passes.
 
+A check's query reads the test's inputs instead of your real tables. To read the transform's output, the query names the table that the transform writes to.
+
+A check for exact rows passes when the output has each expected row as many times as you list it, or as the query returns it, and no other rows.
+
+The check compares only the columns it names: the columns you list, or the columns its query returns. If the output has other columns, the check ignores them. Column names match regardless of case. Each column that the query returns must match an output column, or the check fails. If the query computes a column, use `AS` to give it the name of an output column. A check can't compare two columns that match the same output column, like `discount` and `DISCOUNT`, or a column named `__mb_src`, which Metabase uses for the comparison.
+
+Metabase doesn't convert the values that a check's query returns, so the transform's database decides whether values of different types are equal. For example, some databases treat the string `'01'` as equal to the number `1`, and others refuse to compare them.
+
 ## Run a test
 
 To run a test:
