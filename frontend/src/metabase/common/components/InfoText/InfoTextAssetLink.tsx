@@ -2,8 +2,6 @@ import { t } from "ttag";
 
 import { skipToken, useGetDatabaseQuery, useGetTableQuery } from "metabase/api";
 import { SearchResultLink } from "metabase/common/components/SearchResultLink";
-import { useSelector } from "metabase/redux";
-import { getIsRemoteSyncEnabled } from "metabase/settings";
 import { Box, Icon, Text } from "metabase/ui";
 import { browseDatabase, browseSchema, table as tableUrl } from "metabase/urls";
 import type { Database, SearchResult } from "metabase-types/api";
@@ -129,8 +127,6 @@ export const InfoTextAssetLink = ({
   result,
   showLinks = true,
 }: InfoTextAssetLinkProps) => {
-  const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
-
   if (result.model === "table" && result.collection?.name == null) {
     return <InfoTextTablePath showLinks={showLinks} result={result} />;
   }
@@ -139,9 +135,7 @@ export const InfoTextAssetLink = ({
     return <InfoTextTableLink showLinks={showLinks} result={result} />;
   }
 
-  const { label, link, icon }: InfoTextData = getInfoText(result, {
-    isRemoteSyncEnabled,
-  });
+  const { label, link, icon }: InfoTextData = getInfoText(result);
 
   return label ? (
     <SearchResultLink href={showLinks ? link : undefined} leftIcon={icon}>
