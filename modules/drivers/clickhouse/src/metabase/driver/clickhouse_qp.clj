@@ -41,6 +41,14 @@
 
 (defmethod sql.qp/quote-style :clickhouse [_] ::clickhouse)
 
+;; ClickHouse rejects plain `UNION` without a `union_default_mode` setting — it requires `UNION ALL` or
+;; `UNION DISTINCT`.
+(defmethod sql.qp/set-operation-honeysql-op :clickhouse
+  [_driver op]
+  (case op
+    :union :union-distinct
+    op))
+
 ;; without try, there might be test failures when QP is not yet initialized
 ;; e.g., when a test is preparing the dataset
 (defn- get-report-timezone-id-safely
@@ -252,6 +260,24 @@
 (defmethod sql.qp/date [:clickhouse :year]
   [_ _ expr]
   (date-trunc :'toStartOfYear expr))
+
+(def ^:private date-valued-truncation-units
+  "Units whose truncation returns a `Date`, which ClickHouse compares with a `DateTime` at midnight in that `DateTime`'s
+  timezone."
+  #{:week :month :quarter :year})
+
+(defn- relative-datetime-in-report-timezone
+  "Truncated relative datetime `expr` as a `DateTime64` starting at midnight in the report timezone, when `unit`
+  truncates to a `Date`."
+  [unit expr]
+  (let [report-timezone (get-report-timezone-id-safely)]
+    (if (and report-timezone (date-valued-truncation-units unit))
+      [:'toDateTime64 expr [:inline 0] (h2x/literal report-timezone)]
+      expr)))
+
+(defmethod sql.qp/->honeysql [:clickhouse :relative-datetime]
+  [driver [_ _opts _amount unit :as clause]]
+  (relative-datetime-in-report-timezone unit ((get-method sql.qp/->honeysql [:sql :relative-datetime]) driver clause)))
 
 ;;; ------------------------------------------------------------------------------------
 ;;; Unix timestamps functions

@@ -2,19 +2,29 @@
   "Application database queries for the data-testing module. Every function here is a direct Toucan 2 call with no
   additional logic, so no other namespace in the module runs a query itself."
   (:require
+   [malli.core :as mc]
    [malli.util :as mut]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.data-testing.test-type :as data-testing.test-type]
+   [metabase.actions.core :as actions]
+   [metabase.actions.schema :as actions.schema]
    [metabase.app-db.core :as app-db]
    [metabase.collections.models.collection.root :as collection.root]
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.models.interface :as mi]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.remote-sync.schema :as remote-sync.schema]
    [metabase.run-tracking.core :as rt]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
+   [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
+
+(defn- run-col
+  "The column `k` qualified with the DataTestRun table, for queries that join other tables."
+  [k]
+  (u/qualified-key (t2/table-name :model/DataTestRun) k))
 
 (mu/defn synced-transform-tests-clause :- [:fn vector?]
   "The clause over the TransformTest table aliased `alias` selecting the tests of the transforms remote sync syncs."
@@ -33,6 +43,116 @@
   [alias :- :keyword
    opts  :- ::remote-sync.schema/synced-filter-opts]
   (remote-sync/synced-fk-clause alias :segment_id :model/Segment opts))
+
+(mr/def ::untested-subject
+  [:map {:closed true}
+   [:id            ms/PositiveInt]
+   [:entity_id     :string]
+   [:name          :string]
+   [:kind          :string]
+   [:collection_id [:maybe ::lib.schema.id/collection]]])
+
+(mr/def ::untested-opts
+  [:map {:closed true}
+   [:database-ids [:sequential {:min 1} ::lib.schema.id/database]]
+   [:synced-only? :boolean]])
+
+(mu/defn- untested :- [:sequential ::untested-subject]
+  "The rows of `subject-model`, aliased `subject`, that `testable` selects and no row of `test-model` names in
+  `subject-key`, by id, each with the `kind` of entity it is for people: `kind` itself, or the value of the column
+  `kind` names. `collection?` says whether the table has a `collection_id`; without one it reads as nil."
+  [subject-model :- :keyword
+   kind          :- [:or :string :keyword]
+   collection?   :- :boolean
+   test-model    :- :keyword
+   subject-key   :- :keyword
+   testable      :- [:fn vector?]
+   synced-only?  :- :boolean]
+  (mapv #(merge {:collection_id nil :kind kind} %)
+        (t2/query {:select   (cond-> [:subject.id :subject.entity_id :subject.name]
+                               (keyword? kind) (conj [kind :kind])
+                               collection?     (conj :subject.collection_id))
+                   :from     [[(t2/table-name subject-model) :subject]]
+                   :where    (cond-> [:and
+                                      testable
+                                      [:not [:exists ^:allow-subquery
+                                             {:select [1]
+                                              :from   [[(t2/table-name test-model) :saved_test]]
+                                              :where  [:= (u/qualified-key :saved_test subject-key) :subject.id]}]]]
+                               synced-only? (conj (remote-sync/synced-filter-clause subject-model :subject nil)))
+                   :order-by [[:subject.id :asc]]})))
+
+(mu/defn untested-transforms :- [:sequential ::untested-subject]
+  "The query transforms on the Databases with `database-ids` that have no TransformTest; with `synced-only?`, only the
+  ones remote sync syncs."
+  [{:keys [database-ids synced-only?]} :- ::untested-opts]
+  (untested :model/Transform "transform" true :model/TransformTest :transform_id
+            [:and
+             [:in :subject.source_type ["native" "mbql"]]
+             [:in :subject.source_database_id database-ids]]
+            synced-only?))
+
+(mu/defn untested-cards :- [:sequential ::untested-subject]
+  "The models and metrics with a query on the Databases with `database-ids` that have no CardTest, leaving out archived
+  and internal ones; with `synced-only?`, only the ones remote sync syncs."
+  [{:keys [database-ids synced-only?]} :- ::untested-opts]
+  (untested :model/Card :subject.type true :model/CardTest :card_id
+            [:and
+             [:in :subject.type ["model" "metric"]]
+             [:= :subject.archived false]
+             (mi/non-internal-filter-clause :model/Card :subject)
+             [:not= :subject.dataset_query nil]
+             [:not= :subject.dataset_query "{}"]
+             [:in :subject.database_id database-ids]]
+            synced-only?))
+
+(mu/defn- untested-table-subjects :- [:sequential ::untested-subject]
+  "The rows of `subject-model` that no row of `test-model` names in `subject-key`, each with `kind` under `:kind`, on
+  the active Tables of the Databases with `database-ids`, leaving out archived ones and those whose definition is
+  empty; with `synced-only?`, only the ones remote sync syncs."
+  [subject-model                       :- :keyword
+   kind                                :- :string
+   test-model                          :- :keyword
+   subject-key                         :- :keyword
+   {:keys [database-ids synced-only?]} :- ::untested-opts]
+  (untested subject-model kind false test-model subject-key
+            [:and
+             [:= :subject.archived false]
+             [:not= :subject.definition "{}"]
+             [:exists ^:allow-subquery {:select [1]
+                                        :from   [[(t2/table-name :model/Table) :subject_table]]
+                                        :where  [:and
+                                                 [:= :subject_table.id :subject.table_id]
+                                                 [:= :subject_table.active true]
+                                                 [:in :subject_table.db_id database-ids]]}]]
+            synced-only?))
+
+(mu/defn untested-segments :- [:sequential ::untested-subject]
+  "The segments that have no SegmentTest, of the active Tables of the Databases with `database-ids`, leaving out
+  archived ones and those whose definition is empty; with `synced-only?`, only the ones remote sync syncs."
+  [opts :- ::untested-opts]
+  (untested-table-subjects :model/Segment "segment" :model/SegmentTest :segment_id opts))
+
+(mu/defn untested-measures :- [:sequential ::untested-subject]
+  "The measures that have no MeasureTest, of the active Tables of the Databases with `database-ids`, leaving out
+  archived ones and those whose definition is empty; with `synced-only?`, only the ones remote sync syncs."
+  [opts :- ::untested-opts]
+  (untested-table-subjects :model/Measure "measure" :model/MeasureTest :measure_id opts))
+
+(mu/defn databases :- [:sequential [:map
+                                    [:id       ::lib.schema.id/database]
+                                    [:engine   :keyword]
+                                    [:features {:optional true} [:set :keyword]]]]
+  "The id and engine of every Database, with the features its driver supports when that driver is loaded: the model
+  adds them to a row read with its id and engine."
+  []
+  (t2/select [:model/Database :id :engine]))
+
+(mu/defn synced-measure-tests-clause :- [:fn vector?]
+  "The clause over the MeasureTest table aliased `alias` selecting the tests of the measures remote sync syncs."
+  [alias :- :keyword
+   opts  :- ::remote-sync.schema/synced-filter-opts]
+  (remote-sync/synced-fk-clause alias :measure_id :model/Measure opts))
 
 (mu/defn transform-tests :- [:sequential ::data-testing.schema/transform-test]
   "The TransformTests in name order, only those of the Transform with `:transform-id` when it is given."
@@ -67,6 +187,36 @@
   "Insert the TestSuite `suites` and return the inserted instances."
   [suites :- [:sequential {:min 1} ::data-testing.schema/test-suite.create]]
   (app-db/insert-returning-instances! :model/TestSuite suites))
+
+(mu/defn test-fixtures :- [:sequential :map]
+  "Every TestFixture, in name order, as rows of the table."
+  []
+  (t2/select :model/TestFixture {:order-by [[:name :asc] [:id :asc]]}))
+
+(mu/defn test-fixture :- [:maybe :map]
+  "The TestFixture with `id`, as a row of the table, or nil."
+  [id :- ms/PositiveInt]
+  (t2/select-one :model/TestFixture :id id))
+
+(mu/defn test-fixture-ids-named :- [:sequential ms/PositiveInt]
+  "The ids of the TestFixtures named `fixture-name`."
+  [fixture-name :- :string]
+  ;; `t2/select-pks-vec` returns nil, not [], when nothing matches.
+  (vec (t2/select-pks-vec :model/TestFixture :name fixture-name)))
+
+(mu/defn test-fixtures-by-entity-ids :- [:sequential :map]
+  "The TestFixtures with `entity-ids`, as rows of the table: whole rows, or only the `columns` given."
+  ([entity-ids :- [:sequential :string]]
+   (test-fixtures-by-entity-ids entity-ids nil))
+  ([entity-ids :- [:sequential :string]
+    columns    :- [:maybe [:sequential :keyword]]]
+   (let [model (if columns (into [:model/TestFixture] columns) :model/TestFixture)]
+     (app-db/select-batched #(t2/select model :entity_id [:in %]) entity-ids))))
+
+(mu/defn synced-test-fixture-items :- [:sequential ::data-testing.schema/test-fixture.synced-item]
+  "The TestFixtures with `ids`, as remote sync lists them."
+  [ids :- [:sequential pos-int?]]
+  (app-db/select-batched #(t2/select [:model/TestFixture :id :name] :id [:in %]) ids))
 
 (mu/defn test-suites-by-ids :- [:sequential ::data-testing.schema/test-suite]
   "The TestSuites with `ids`."
@@ -169,6 +319,16 @@
                                   :limit    limit
                                   :offset   offset}))
 
+(mu/defn expired-suite-run-ids :- [:maybe [:set ms/PositiveInt]]
+  "Up to `limit` ids of finished suite runs that started before `cutoff`, or nil if none qualify."
+  [cutoff :- ms/TemporalInstant
+   limit  :- ms/PositiveInt]
+  (t2/select-pks-set [:model/TestSuiteRun :id]
+                     {:where [:and
+                              [:< :start_time cutoff]
+                              [:not= :status "started"]]
+                      :limit limit}))
+
 (mu/defn suite-run-count :- :int
   "The number of runs of the suite `suite-id`."
   [suite-id :- ms/PositiveInt]
@@ -181,7 +341,7 @@
 
 (def ^:private saved-test-model
   "The models of the saved tests."
-  [:enum :model/TransformTest :model/CardTest :model/SegmentTest])
+  [:enum :model/TransformTest :model/CardTest :model/ActionTest :model/SegmentTest :model/MeasureTest])
 
 (mu/defn saved-test-ids-of-subjects :- [:sequential ms/PositiveInt]
   "The ids of the tests of `model` whose `subject-column` holds one of `subject-ids`."
@@ -189,6 +349,18 @@
    subject-column :- :keyword
    subject-ids    :- [:sequential ms/PositiveInt]]
   (app-db/select-batched #(t2/select-pks-vec model subject-column [:in %]) subject-ids))
+
+(mu/defn saved-tests-with-inputs-containing :- [:sequential [:map
+                                                             [:id ms/PositiveInt]
+                                                             [:name :string]
+                                                             [:inputs ::data-testing.schema/inputs]]]
+  "Each saved test of `model` whose stored inputs contain the text `text`, and possibly more: a `_` in `text` matches
+  any one character, and on an app DB whose collation ignores case, a letter also matches the same letter in the
+  other case."
+  [model :- saved-test-model
+   text  :- :string]
+  ;; A `:where` map, since Toucan would read a `:inputs` key-value condition's value as inputs to encode.
+  (t2/select model {:where [:like :inputs (str "%" text "%")]}))
 
 (mu/defn delete-suite-members-of-tests! :- :nil
   "Remove the `test-type` tests with `entity-ids` from every TestSuite."
@@ -207,16 +379,36 @@
     (t2/update! :model/DataTestRun :test_type (name test-type) :test_id [:in (vec batch)] {:test_id nil}))
   nil)
 
+(def run-columns
+  "Every DataTestRun column except `worktree_id` and the stored result, which can be large."
+  [:id :test_type :test_id :initiated_by :database_id :start_time :end_time :status :last_heartbeat])
+
+(def ^:private run-without-result
+  "What a read of DataTestRuns selects. The model's default fields drop the result only after the query ran, so a read
+  that names no column still loads every result."
+  (into [:model/DataTestRun] run-columns))
+
 (mu/defn insert-test-run! :- ::data-testing.schema/data-test-run
-  "Insert a started DataTestRun of the `test-type` test `test-id` and return it."
+  "Insert a started DataTestRun of the `test-type` test `test-id` that reads `database-id`, and return it."
   [test-type    :- ::data-testing.schema/test-type
    test-id      :- ms/PositiveInt
-   initiated-by :- [:maybe ::lib.schema.id/user]]
+   initiated-by :- [:maybe ::lib.schema.id/user]
+   database-id  :- [:maybe ::lib.schema.id/database]]
   (t2/insert-returning-instance! :model/DataTestRun
                                  {:test_type    test-type
                                   :test_id      test-id
                                   :initiated_by initiated-by
+                                  :database_id  database-id
                                   :status       :started}))
+
+(mu/defn- test-of-run-exists-clause :- vector?
+  "Holds for a DataTestRun whose `test-type` test exists and was created no later than the run started."
+  [test-type :- ::data-testing.schema/test-type]
+  [:exists ^:allow-subquery {:select [1]
+                             :from   [[(t2/table-name (:model (data-testing.test-type/spec test-type))) :the_test]]
+                             :where  [:and
+                                      [:= :the_test.id (run-col :test_id)]
+                                      [:>= (run-col :start_time) :the_test.created_at]]}])
 
 (mu/defn- runs-of-tests-clause :- vector?
   "A clause that holds for a run of one of the `test-type` tests with `test-ids` that started no earlier than its test
@@ -226,15 +418,11 @@
   (if (empty? test-ids)
     [:= [:inline 1] [:inline 0]]
     [:and
-     [:= (u/qualified-key (t2/table-name :model/DataTestRun) :test_type) (name test-type)]
-     [:in (u/qualified-key (t2/table-name :model/DataTestRun) :test_id) test-ids]
+     [:= (run-col :test_type) (name test-type)]
+     [:in (run-col :test_id) test-ids]
      ;; test_id has no foreign key, so a run can keep the id of a deleted test, and a later test can get the same id.
      ;; The start time tells the runs of the later test from those of the deleted one.
-     [:exists ^:allow-subquery {:select [1]
-                                :from   [[(t2/table-name (:model (data-testing.test-type/spec test-type))) :the_test]]
-                                :where  [:and
-                                         [:= :the_test.id (u/qualified-key (t2/table-name :model/DataTestRun) :test_id)]
-                                         [:>= (u/qualified-key (t2/table-name :model/DataTestRun) :start_time) :the_test.created_at]]}]]))
+     (test-of-run-exists-clause test-type)]))
 
 (def ^:private RunFilters
   [:map {:closed true}
@@ -262,11 +450,11 @@
    limit   :- ms/PositiveInt
    offset  :- ms/IntGreaterThanOrEqualToZero]
   (if (<= (count (:test-ids filters)) app-db/select-partition-size)
-    (t2/select :model/DataTestRun {:where    (run-filter-clause filters)
+    (t2/select run-without-result {:where    (run-filter-clause filters)
                                    :order-by [[:start_time :desc] [:id :desc]]
                                    :limit    limit
                                    :offset   offset})
-    (->> (app-db/select-batched #(t2/select :model/DataTestRun
+    (->> (app-db/select-batched #(t2/select run-without-result
                                             {:where    (run-filter-clause (assoc filters :test-ids (set %)))
                                              :order-by [[:start_time :desc] [:id :desc]]
                                              :limit    (+ offset limit)})
@@ -274,6 +462,25 @@
          (sort-by (juxt :start_time :id) #(compare %2 %1))
          (drop offset)
          (into [] (take limit)))))
+
+(mu/defn test-run :- [:maybe ::data-testing.schema/stored-data-test-run]
+  "The DataTestRun with `run-id` without its stored result, or nil."
+  [run-id :- ms/PositiveInt]
+  (t2/select-one run-without-result :id run-id))
+
+(mu/defn test-run-detail :- [:maybe [:merge
+                                     ::data-testing.schema/data-test-run
+                                     [:map {:closed true}
+                                      [:result {:optional true} [:maybe ::data-testing.schema/stored-run-result]]]]]
+  "The run if it belongs to this test and started no earlier than the test was created. Include its result when requested."
+  [test-type       :- ::data-testing.schema/test-type
+   test-id         :- ms/PositiveInt
+   run-id          :- ms/PositiveInt
+   include-result? :- :boolean]
+  (t2/select-one (cond-> run-without-result include-result? (conj :result))
+                 {:where [:and
+                          [:= (run-col :id) run-id]
+                          (runs-of-tests-clause test-type #{test-id})]}))
 
 (mu/defn test-run-count :- :int
   "The number of DataTestRuns matching `filters`."
@@ -283,26 +490,31 @@
              0
              (app-db/select-partitions (:test-ids filters))))
 
+(defn- newer-run-exists-clause
+  "A run is newer if it started later, or if it started at the same time and has a larger id."
+  []
+  [:exists ^:allow-subquery {:select [1]
+                             :from   [[(t2/table-name :model/DataTestRun) :newer]]
+                             :where  [:and
+                                      [:= :newer.test_type (run-col :test_type)]
+                                      [:= :newer.test_id (run-col :test_id)]
+                                      [:or
+                                       [:> :newer.start_time (run-col :start_time)]
+                                       [:and
+                                        [:= :newer.start_time (run-col :start_time)]
+                                        [:> :newer.id (run-col :id)]]]]}])
+
 (mu/defn latest-test-runs :- [:sequential ::data-testing.schema/data-test-run]
   "The newest DataTestRun, by start time and then id, of each of the `test-type` tests with `test-ids`, among the runs
   that started no earlier than their test was created."
   [test-type :- ::data-testing.schema/test-type
    test-ids  :- [:set ms/PositiveInt]]
   (app-db/select-batched
-   #(t2/select :model/DataTestRun
+   #(t2/select run-without-result
                {:where [:and
                         (runs-of-tests-clause test-type (set %))
                         ;; A newer run starts no earlier than this one, so it passes the start-time guard too.
-                        [:not [:exists ^:allow-subquery {:select [1]
-                                                         :from   [[(t2/table-name :model/DataTestRun) :newer]]
-                                                         :where  [:and
-                                                                  [:= :newer.test_type (u/qualified-key (t2/table-name :model/DataTestRun) :test_type)]
-                                                                  [:= :newer.test_id (u/qualified-key (t2/table-name :model/DataTestRun) :test_id)]
-                                                                  [:or
-                                                                   [:> :newer.start_time (u/qualified-key (t2/table-name :model/DataTestRun) :start_time)]
-                                                                   [:and
-                                                                    [:= :newer.start_time (u/qualified-key (t2/table-name :model/DataTestRun) :start_time)]
-                                                                    [:> :newer.id (u/qualified-key (t2/table-name :model/DataTestRun) :id)]]]]}]]]})
+                        [:not (newer-run-exists-clause)]]})
    test-ids))
 
 (mu/defn users-by-id
@@ -313,13 +525,64 @@
                              user-ids))
 
 (mu/defn finish-started-test-run!
-  "Set `status` and the end time of DataTestRun `run-id` if it is still started."
+  "Set `status`, the end time and the stored `result` of DataTestRun `run-id` if it is still started."
   [run-id :- ms/PositiveInt
-   status :- ::data-testing.schema/run-status]
+   status :- ::data-testing.schema/run-status
+   result :- [:maybe ::data-testing.schema/stored-run-result]]
   (t2/update! :model/DataTestRun
               :id run-id
               :status "started"
-              {:status status :end_time [:now]}))
+              {:status status :end_time [:now] :result result}))
+
+(mu/defn test-run-ids-with-result-before :- [:maybe [:set ms/PositiveInt]]
+  "Up to `limit` ids of runs with stored results that started before `cutoff`, or nil if none qualify."
+  [cutoff :- ms/TemporalInstant
+   limit  :- ms/PositiveInt]
+  (t2/select-pks-set [:model/DataTestRun :id]
+                     {:where [:and
+                              [:< (run-col :start_time) cutoff]
+                              [:not= (run-col :result) nil]]
+                      :limit limit}))
+
+(mu/defn clear-test-run-results! :- :int
+  "Clear the stored results of runs with `run-ids` and return how many results were cleared."
+  [run-ids :- [:sequential {:min 1} ms/PositiveInt]]
+  (app-db/sum-batched app-db/update-partition-size
+                      #(t2/update! :model/DataTestRun :id [:in %] :result [:not= nil] {:result nil})
+                      run-ids))
+
+(mu/defn delete-test-runs! :- :int
+  "Delete the DataTestRuns with `run-ids`, and return how many rows were deleted."
+  [run-ids :- [:sequential {:min 1} ms/PositiveInt]]
+  (app-db/sum-batched app-db/delete-partition-size #(t2/delete! :model/DataTestRun :id [:in %]) run-ids))
+
+(mu/defn delete-test-suite-runs! :- :int
+  "Delete the TestSuiteRuns with `suite-run-ids`, and return how many rows were deleted."
+  [suite-run-ids :- [:sequential {:min 1} ms/PositiveInt]]
+  (app-db/sum-batched app-db/delete-partition-size #(t2/delete! :model/TestSuiteRun :id [:in %]) suite-run-ids))
+
+(mu/defn- test-of-run-gone-clause :- vector?
+  "Matches a run with no test id, or one whose test type is known and whose test no longer exists."
+  []
+  (into [:or [:= (run-col :test_id) nil]]
+        (for [test-type (mc/children (mr/resolve-schema ::data-testing.schema/test-type))]
+          [:and
+           [:= (run-col :test_type) (name test-type)]
+           [:not (test-of-run-exists-clause test-type)]])))
+
+(mu/defn expired-test-run-ids :- [:maybe [:set ms/PositiveInt]]
+  "Up to `limit` ids of finished runs that started before `cutoff`, or nil if none qualify. The latest run of each test
+  is kept unless its test is known to be gone."
+  [cutoff :- ms/TemporalInstant
+   limit  :- ms/PositiveInt]
+  (t2/select-pks-set [:model/DataTestRun :id]
+                     {:where [:and
+                              [:< (run-col :start_time) cutoff]
+                              [:not= (run-col :status) "started"]
+                              [:or
+                               (test-of-run-gone-clause)
+                               (newer-run-exists-clause)]]
+                      :limit limit}))
 
 (mu/defn card
   "The Card with `card-id`, or nil."
@@ -358,6 +621,47 @@
                                            [:include-archived? {:optional true} [:maybe :boolean]]]]
   (tests-of-subjects :model/CardTest :card_id :model/Card card-id include-archived?))
 
+(mu/defn synced-action-tests-clause :- [:fn vector?]
+  "The clause over the ActionTest table aliased `alias` selecting the tests of the actions remote sync syncs."
+  [alias :- :keyword
+   opts  :- ::remote-sync.schema/synced-filter-opts]
+  (remote-sync/synced-fk-clause alias :action_id :model/Action opts))
+
+(mu/defn action :- [:maybe ::actions.schema/action]
+  "The Action with `action-id`, with the columns of its type, or nil."
+  [action-id :- ::lib.schema.id/action]
+  (actions/select-action :id action-id))
+
+(mu/defn actions-by-ids :- [:sequential ::actions.schema/action]
+  "The Actions with `action-ids`, each with the columns of its type."
+  [action-ids :- [:sequential ::lib.schema.id/action]]
+  (if (seq action-ids)
+    (vec (actions/select-actions-for-ids action-ids))
+    []))
+
+(mu/defn action-test :- [:maybe ::data-testing.schema/action-test]
+  "The ActionTest with `id`, or nil."
+  [id :- ms/PositiveInt]
+  (t2/select-one :model/ActionTest :id id))
+
+(mu/defn action-tests :- [:sequential ::data-testing.schema/action-test]
+  "The ActionTests in name order: only those of the Action with `:action-id` when it is given, and those of archived
+  Actions only when `:include-archived?`."
+  [{:keys [action-id include-archived?]} :- [:map {:closed true}
+                                             [:action-id         {:optional true} [:maybe ::lib.schema.id/action]]
+                                             [:include-archived? {:optional true} [:maybe :boolean]]]]
+  (tests-of-subjects :model/ActionTest :action_id :model/Action action-id include-archived?))
+
+(mu/defn synced-action-test-items :- [:sequential ::data-testing.schema/action-test]
+  "The ActionTests with `ids`, as remote sync lists them: each with its Action, in the shape remote sync lists Actions
+  in."
+  [ids :- [:sequential pos-int?]]
+  (let [rows    (app-db/select-batched #(t2/select [:model/ActionTest :id :name :action_id] :id [:in %]) ids)
+        actions (when (seq rows)
+                  (u/index-by :id ((:synced-items (remote-sync/spec :model/Action))
+                                   (into [] (comp (map :action_id) (distinct)) rows))))]
+    (mapv (fn [row] (assoc row :action (get actions (:action_id row)))) rows)))
+
 (mu/defn segment
   "The Segment with `segment-id`, or nil."
   [segment-id :- ::lib.schema.id/segment]
@@ -380,6 +684,29 @@
                                               [:segment-id        {:optional true} [:maybe ::lib.schema.id/segment]]
                                               [:include-archived? {:optional true} [:maybe :boolean]]]]
   (tests-of-subjects :model/SegmentTest :segment_id :model/Segment segment-id include-archived?))
+
+(mu/defn measure
+  "The Measure with `measure-id`, or nil."
+  [measure-id :- ::lib.schema.id/measure]
+  (t2/select-one :model/Measure :id measure-id))
+
+(mu/defn measures-by-ids
+  "The Measures with `measure-ids`."
+  [measure-ids :- [:sequential ::lib.schema.id/measure]]
+  (app-db/select-batched #(t2/select :model/Measure :id [:in %]) measure-ids))
+
+(mu/defn measure-test :- [:maybe ::data-testing.schema/measure-test]
+  "The MeasureTest with `id`, or nil."
+  [id :- ms/PositiveInt]
+  (t2/select-one :model/MeasureTest :id id))
+
+(mu/defn measure-tests :- [:sequential ::data-testing.schema/measure-test]
+  "The MeasureTests in name order: only those of the Measure with `:measure-id` when it is given, and those of archived
+  Measures only when `:include-archived?`."
+  [{:keys [measure-id include-archived?]} :- [:map {:closed true}
+                                              [:measure-id        {:optional true} [:maybe ::lib.schema.id/measure]]
+                                              [:include-archived? {:optional true} [:maybe :boolean]]]]
+  (tests-of-subjects :model/MeasureTest :measure_id :model/Measure measure-id include-archived?))
 
 (mu/defn transform
   "The Transform with `transform-id`, or nil."
@@ -427,18 +754,33 @@
         (t2/hydrate [:card [:collection :effective_ancestors]])
         (->> (mapv (fn [row] (update row :card #(some-> % (update :collection (fn [collection] (or collection root)))))))))))
 
+(mu/defn- synced-table-subject-test-items :- [:sequential ::data-testing.schema/saved-test]
+  "The saved tests of `model` with `ids`, each with, under `hydration-key`, the row that its `subject-key` column
+  names, with that row's Table and the Table's Collection and ancestors, as remote sync lists them."
+  [model         :- :keyword
+   subject-key   :- :keyword
+   hydration-key :- :keyword
+   ids           :- [:sequential pos-int?]]
+  (let [root (collection.root/hydrated-root-collection)]
+    (-> (app-db/select-batched #(t2/select [model :id :name subject-key] :id [:in %]) ids)
+        (t2/hydrate [hydration-key [:table [:collection :effective_ancestors]]])
+        (->> (mapv (fn [row]
+                     (update row hydration-key
+                             (fn [subject]
+                               (some-> subject
+                                       (update :table #(some-> % (update :collection (fn [collection] (or collection root))))))))))))))
+
 (mu/defn synced-segment-test-items :- [:sequential ::data-testing.schema/segment-test]
   "The SegmentTests with `ids`, with their Segment, its Table, and the Table's Collection and ancestors, as remote sync
   lists them."
   [ids :- [:sequential pos-int?]]
-  (let [root (collection.root/hydrated-root-collection)]
-    (-> (app-db/select-batched #(t2/select [:model/SegmentTest :id :name :segment_id] :id [:in %]) ids)
-        (t2/hydrate [:segment [:table [:collection :effective_ancestors]]])
-        (->> (mapv (fn [row]
-                     (update row :segment
-                             (fn [segment]
-                               (some-> segment
-                                       (update :table #(some-> % (update :collection (fn [collection] (or collection root))))))))))))))
+  (synced-table-subject-test-items :model/SegmentTest :segment_id :segment ids))
+
+(mu/defn synced-measure-test-items :- [:sequential ::data-testing.schema/measure-test]
+  "The MeasureTests with `ids`, with their Measure, its Table, and the Table's Collection and ancestors, as remote sync
+  lists them."
+  [ids :- [:sequential pos-int?]]
+  (synced-table-subject-test-items :model/MeasureTest :measure_id :measure ids))
 
 (def ^:private run-model
   "A model of the runs of this module whose rows the run tracking heartbeats and reaps."

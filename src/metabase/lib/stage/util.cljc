@@ -7,6 +7,7 @@
    [medley.core :as m]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.util :as lib.util]
+   [metabase.util.i18n :as i18n]
    [metabase.util.malli :as mu]
    [metabase.util.performance :refer [not-empty]]))
 
@@ -23,6 +24,9 @@
 (mu/defn append-stage :- ::lib.schema/query
   "Adds a new blank stage to the end of the pipeline."
   [query :- ::lib.schema/query]
+  (when (contains? query :set-operation)
+    (throw (ex-info (i18n/tru "Can''t append a stage to a set-operation query. Wrap it as a CTE first.")
+                    {:query query})))
   (update query :stages conj {:lib/type :mbql.stage/mbql}))
 
 (mu/defn drop-stage :- ::lib.schema/query

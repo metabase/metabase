@@ -225,7 +225,7 @@
    [:public_uuid_prefix                        {:optional true} [:maybe :string]]
    [:dimensions                                {:optional true} [:maybe [:sequential ::card.dimension]]]
    [:dimension_mappings                        {:optional true} [:maybe [:sequential ::card.dimension-mapping]]]
-   [:product_analysis                          {:optional true} [:maybe :map]]
+   [:product_analysis                          {:optional true} [:maybe [:ref ::lib.schema/product-analysis]]]
    [:metabot_conversation_id                   {:optional true} [:maybe :string]]
    [:metabot_chart_id                          {:optional true} [:maybe :string]]
    [:verified-result-metadata?                 {:optional true} :boolean]])
@@ -336,7 +336,11 @@
    [:embedding_route             {:optional true} [:maybe :string]]
    [:metabase_version            {:optional true} [:maybe :string]]
    [:embedding_client_identifier {:optional true} [:maybe :string]]
-   [:sandbox_details             {:optional true} [:maybe ::query-execution.sandbox-details]]])
+   [:sandbox_details             {:optional true} [:maybe ::query-execution.sandbox-details]]
+   [:metabot_conversation_id     {:optional true} [:maybe :string]]
+   [:metabot_message_id          {:optional true} [:maybe ms/PositiveInt]]
+   [:metabot_tool_call_id        {:optional true} [:maybe :string]]
+   [:metabot_rerun               {:optional true} [:maybe :boolean]]])
 
 (mr/def ::query-execution.create
   "What a caller gives to create a QueryExecution: the columns of an update without the `:id`."

@@ -79,6 +79,9 @@
      [:collection_type :text]
      [:root_collection_type :text]
      [:data_layer :text]
+     ;; Unused.
+     ;; Nodes running a version from before 0.67 still read and write it, during a rolling upgrade or after a
+     ;; rollback, so it stays until no supported version does.
      [:data_authority :text]
      ;; Precomputed "verified or curated content" flag — see metabase.collections.curation/curated?
      [:curated :boolean]
@@ -164,7 +167,7 @@
   [owner-ids {:keys [model id embedding searchable_text embeddable_text native_query created_at creator_id updated_at
                      last_editor_id archived verified official_collection database_id collection_id display_type legacy_input
                      pinned dashboardcard_count view_count last_viewed_at collection_type root_collection_type
-                     data_layer data_authority curated] :as doc}]
+                     data_layer curated] :as doc}]
   {:model               model
    :model_id            id
    :collection_id       collection_id
@@ -182,7 +185,6 @@
    :collection_type     collection_type
    :root_collection_type root_collection_type
    :data_layer          data_layer
-   :data_authority      data_authority
    :curated             (some-> curated to-boolean)
    :dashboardcard_count dashboardcard_count
    :view_count          view_count
@@ -332,7 +334,7 @@
      ;; Must equal db.migration.impl/dynamic-schema-version — a freshly created index already has the
      ;; latest schema, so recording an older version would mark it stale on creation. Kept as a literal
      ;; (not a require) to avoid an index → impl → index-metadata → index cycle; bump both together.
-     :version 6}))
+     :version 7}))
 
 (defn- upsert-embedding!-fn [connectable index text->docs]
   (fn [text->embedding]
@@ -705,7 +707,6 @@
    [:collection_type :collection_type]
    [:root_collection_type :root_collection_type]
    [:data_layer :data_layer]
-   [:data_authority :data_authority]
    [:curated :curated]
    [:dashboardcard_count :dashboardcard_count]
    [:view_count :view_count]
@@ -713,6 +714,11 @@
    [:model_updated_at :model_updated_at]
    [:last_viewed_at :last_viewed_at]
    [:legacy_input :legacy_input]])
+
+(def ^:private rank-tie-break
+  "The columns that break ties in each arm's rank window. `(model, model_id)` is unique in the index, so tied scores
+  get the same ranks, and so the same RRF scores, on every run instead of whatever order the scan returns them in."
+  "model, model_id")
 
 (defn- keyword-search-query [index search-context]
   (let [filters (search-filters search-context)
@@ -722,7 +728,8 @@
                         :text_search_with_native_query_vector
                         :text_search_vector)]
     {:select (into common-search-columns
-                   [[[:raw (format "row_number() OVER (ORDER BY ts_rank_cd(%s, query) DESC)" (name vector-column))]
+                   [[[:raw (format "row_number() OVER (ORDER BY ts_rank_cd(%s, query) DESC, %s)"
+                                   (name vector-column) rank-tie-break)]
                      :keyword_rank]])
      :from [(keyword (:table-name index))]
      ;; Using a join allows us to share the query expression between our SELECT and WHERE clauses.
@@ -735,11 +742,30 @@
      :order-by [[:keyword_rank :asc]]
      :limit (semantic-settings/semantic-search-results-limit)}))
 
-(def ^:private ^:const max-cosine-distance "Cut-off used to filter semantic search results" 0.7)
+(def ^:private ^:const max-cosine-distance
+  "Cut-off used to filter semantic search results.
+  Under a `:vector-selection` that keeps hits past it, it marks them weak instead."
+  0.7)
+
+(defn- distance-cutoff
+  "The distance past which the vector arm drops a hit for `search-context`.
+  Nil when its `:vector-selection` keeps such hits, and [[select-vector-hits]] chooses among them after the permission
+  checks."
+  [search-context]
+  (when (contains? #{nil :cutoff} (:vector-selection search-context))
+    max-cosine-distance))
+
+(defn- where-and
+  "The conjunction of the non-nil `clauses`, or nil when there are none."
+  [& clauses]
+  (let [clauses (remove nil? clauses)]
+    (if (next clauses)
+      (into [:and] clauses)
+      (first clauses))))
 
 (defn- hnsw-search-query
   "Build the semantic vector subquery using the HNSW index, applying `filters` after candidate selection."
-  [index embedding-literal filters]
+  [index embedding-literal filters cutoff]
   ;; The inner `vector_candidates` CTE is a pure vector search (ORDER BY distance LIMIT) so the planner uses
   ;; the HNSW index. HNSW is an approximate-nearest-neighbour index, so its results are approximate regardless
   ;; of filtering -- that's the trade-off we accept for its speed. Running the filters only in the outer query
@@ -756,18 +782,17 @@
         ;; `semantic_rank` feeds the RRF scorer; `semantic_distance` feeds the semantic-distance scorer.
         base-query {:with [[:vector_candidates hnsw-query]]
                     :select (into common-search-columns
-                                  [[[:raw "row_number() OVER (ORDER BY distance ASC)"] :semantic_rank]
+                                  [[[:raw (str "row_number() OVER (ORDER BY distance ASC, " rank-tie-break ")")] :semantic_rank]
                                    [:distance :semantic_distance]])
                     :from [:vector_candidates]
-                    :where [:<= :distance max-cosine-distance]
                     :order-by [[:semantic_rank :asc]]}]
-    (if filters
-      (update base-query :where #(into [:and] [% filters]))
+    (if-let [where (where-and (when cutoff [:<= :distance cutoff]) filters)]
+      (assoc base-query :where where)
       base-query)))
 
 (defn- brute-force-search-query
   "Build the semantic vector subquery as an exact, filter-first search over the rows matching `filters`."
-  [index embedding-literal filters]
+  [index embedding-literal filters cutoff]
   ;; The filtered rows and their cosine distance are computed once, inside a MATERIALIZED CTE: that fences
   ;; the planner off the HNSW index (so the scan is exact) and stores the `distance` column, so the outer
   ;; query reads it rather than recomputing it. The cutoff and ranking run in the outer query.
@@ -779,18 +804,18 @@
                                               [[[:raw (str "embedding <=> " embedding-literal)] :distance]])
                                 :from   [(keyword (:table-name index))]}
                          filters (assoc :where filters))]
-    {:with     [[:vector_candidates filtered-query :materialized]]
-     :select   (into common-search-columns
-                     [[[:raw "row_number() OVER (ORDER BY distance ASC)"] :semantic_rank]
-                      [:distance :semantic_distance]])
-     :from     [:vector_candidates]
-     :where    [:<= :distance max-cosine-distance]
-     :order-by [[:semantic_rank :asc]]
-     :limit    (semantic-settings/semantic-search-results-limit)}))
+    (cond-> {:with     [[:vector_candidates filtered-query :materialized]]
+             :select   (into common-search-columns
+                             [[[:raw (str "row_number() OVER (ORDER BY distance ASC, " rank-tie-break ")")] :semantic_rank]
+                              [:distance :semantic_distance]])
+             :from     [:vector_candidates]
+             :order-by [[:semantic_rank :asc]]
+             :limit    (semantic-settings/semantic-search-results-limit)}
+      cutoff (assoc :where [:<= :distance cutoff]))))
 
 (defn- hnsw-iterative-search-query
   "Build the semantic vector subquery as an index-backed iterative scan with `filters` applied inline."
-  [index embedding-literal filters]
+  [index embedding-literal filters cutoff]
   ;; The filters live inside the ordered/limited candidate scan (unlike `hnsw-search-query`, which
   ;; post-filters), so the planner can pick the HNSW index and pgvector's iterative scan keeps pulling
   ;; neighbours until the limit is met or `hnsw.max_scan_tuples` is hit.
@@ -804,13 +829,13 @@
                        :order-by [[[:raw (str "embedding <=> " embedding-literal)] :asc]]
                        :limit    (semantic-settings/semantic-search-results-limit)}
                 filters (assoc :where filters))]
-    {:with     [[:vector_candidates inner]]
-     :select   (into common-search-columns
-                     [[[:raw "row_number() OVER (ORDER BY distance ASC)"] :semantic_rank]
-                      [:distance :semantic_distance]])
-     :from     [:vector_candidates]
-     :where    [:<= :distance max-cosine-distance]
-     :order-by [[:semantic_rank :asc]]}))
+    (cond-> {:with     [[:vector_candidates inner]]
+             :select   (into common-search-columns
+                             [[[:raw (str "row_number() OVER (ORDER BY distance ASC, " rank-tie-break ")")] :semantic_rank]
+                              [:distance :semantic_distance]])
+             :from     [:vector_candidates]
+             :order-by [[:semantic_rank :asc]]}
+      cutoff (assoc :where [:<= :distance cutoff]))))
 
 (defn- vector-search-strategy
   "Resolve the vector-search strategy for `search-context`, falling back to the configured default setting."
@@ -831,13 +856,14 @@
   [index embedding search-context]
   (let [filters           (search-filters search-context)
         embedding-literal (format-embedding embedding)
-        strategy          (vector-search-strategy search-context)]
+        strategy          (vector-search-strategy search-context)
+        cutoff            (distance-cutoff search-context)]
     (cond
-      (= :brute-force strategy)          (brute-force-search-query index embedding-literal filters)
-      (iterative-strategy->guc strategy) (hnsw-iterative-search-query index embedding-literal filters)
-      (= :hnsw strategy)                 (hnsw-search-query index embedding-literal filters)
+      (= :brute-force strategy)          (brute-force-search-query index embedding-literal filters cutoff)
+      (iterative-strategy->guc strategy) (hnsw-iterative-search-query index embedding-literal filters cutoff)
+      (= :hnsw strategy)                 (hnsw-search-query index embedding-literal filters cutoff)
       :else (do (log/warnf "Unknown vector-search strategy %s; falling back to :brute-force" (pr-str strategy))
-                (brute-force-search-query index embedding-literal filters)))))
+                (brute-force-search-query index embedding-literal filters cutoff)))))
 
 (defn- explain?
   "Whether to run the gated EXPLAIN (ANALYZE) instrumentation for `search-context`, falling back to the
@@ -933,9 +959,10 @@
                              [[:v.semantic_rank :semantic_rank]
                               [:v.semantic_distance :semantic_distance]
                               [:t.keyword_rank :keyword_rank]])
+                    ;; No limit here: the join has no score to order by yet, so a limit would drop rows at random.
+                    ;; The scored query around it orders by score and applies the limit.
                     :from [[:vector_results :v]]
-                    :full-join [[:text_results :t] [:= :v.id :t.id]]
-                    :limit (semantic-settings/semantic-search-results-limit)}]
+                    :full-join [[:text_results :t] [:= :v.id :t.id]]}]
     full-query))
 
 (defn- scored-search-query
@@ -955,7 +982,17 @@
                     :select [:id :model_id :model :content :verified :legacy_input :semantic_rank :semantic_distance :keyword_rank]
                     :from [[:hybrid_results :search_index]]
                     :limit (semantic-settings/semantic-search-results-limit)}]
-    (scoring/with-scores search-context scorers full-query)))
+    (cond-> (scoring/with-scores search-context scorers full-query)
+      ;; Reserve the scored pool for keyword and close vector hits first. The permission checks and
+      ;; floor top-up run after this query, so weak vector hits can only use the remaining slots.
+      (= :floor (:vector-selection search-context))
+      (update :order-by #(into [[[:case
+                                  [:or [:not= :search_index.keyword_rank nil]
+                                   [:<= :search_index.semantic_distance max-cosine-distance]]
+                                  0
+                                  :else 1]
+                                 :asc]]
+                               %)))))
 
 (defn- legacy-input-with-score
   "Extracts the (already-decoded) `:legacy_input` map from `row` and attaches the total score
@@ -963,7 +1000,10 @@
   [weights scorers row]
   (assoc (:legacy_input row)
          :score (:total_score row 1.0)
-         :all-scores (scoring/all-scores weights scorers row)))
+         :all-scores (scoring/all-scores weights scorers row)
+         ;; Read by [[select-vector-hits]], which removes them.
+         ::distance (:semantic_distance row)
+         ::keyword-match? (some? (:keyword_rank row))))
 
 (defn- decode-legacy-input
   "Decode `row`s `:legacy_input` JSONB PGobject into a Clojure map."
@@ -1048,6 +1088,38 @@
                                         :time_ms       time-ms})
         (analytics/inc! :metabase-search/semantic-collection-id-filter-ms time-ms)
         filtered-docs))))
+
+(def ^:private default-vector-k
+  "How many vector hits `:floor` tops a search up to when the search context names no `:vector-k`."
+  10)
+
+(defn- select-vector-hits
+  "Keep the vector hits of `docs` that the `:vector-selection` of `search-context` asks for, in their order.
+  Mark the kept hits past [[max-cosine-distance]] with `:weak_match`.
+  A hit the keyword arm also matched is always kept and never weak.
+  `docs` have passed the semantic engine's read and collection checks, so `:floor` tops up with hits the user can read.
+  The search pipeline checks more after this, such as query permission on a table, so a kept hit can still be dropped
+  for a user who may read it but not query it."
+  [search-context docs]
+  (let [rule        (or (:vector-selection search-context) :cutoff)
+        k           (or (:vector-k search-context) default-vector-k)
+        doc-key     (juxt :model :id)
+        vector-only (filter #(and (::distance %) (not (::keyword-match? %))) docs)
+        strong?     #(<= (::distance %) max-cosine-distance)
+        weak-keys   (into #{} (comp (remove strong?) (map doc-key)) vector-only)
+        by-distance (sort-by ::distance (filter ::distance docs))
+        kept-keys   (case rule
+                      :cutoff nil
+                      :floor  (let [{strong true, weak false} (group-by strong? by-distance)]
+                                (into #{} (map doc-key) (concat strong (take (- k (count strong)) weak)))))
+        dropped     (if kept-keys
+                      (into #{} (comp (map doc-key) (remove kept-keys)) vector-only)
+                      #{})]
+    (into []
+          (comp (remove (comp dropped doc-key))
+                (map #(cond-> % (weak-keys (doc-key %)) (assoc :weak_match true)))
+                (map #(dissoc % ::distance ::keyword-match?)))
+          docs)))
 
 (defn- reducible-search-query
   "Extracted so can be redefd in tests."
@@ -1265,6 +1337,7 @@
                                  (->> raw-results
                                       filter-read-permitted
                                       (apply-collection-id-filter search-context)
+                                      (select-vector-hits search-context)
                                       (mapv search/collapse-id)))
               filter-time-ms (u/since-ms filter-timer)
 
@@ -1322,6 +1395,19 @@
                                                (when where [where]))})
                             {:builder-fn jdbc.rs/as-unqualified-lower-maps})))
 
+(defn- vector-arm-rank
+  [db index embedding search-context model id]
+  (let [{:keys [ctes query]} (flatten-ctes (semantic-search-query index embedding search-context))
+        sql (sql-format-quoted
+             {:with   (conj ctes [:ranked_vectors query])
+              :select [:semantic_rank]
+              :from   [:ranked_vectors]
+              :where  [:and [:= :model model] [:= :model_id (str id)]]})]
+    (run-in-vector-session!
+     db search-context
+     (fn [conn]
+       (:semantic_rank (jdbc/execute-one! conn sql {:builder-fn jdbc.rs/as-unqualified-lower-maps}))))))
+
 (defn diagnose-row
   "Engine-owned diagnostic stages for the semantic index: returns `{:type ..., :details ...}` for the first of
   `:missing-from-index` / `:filtered` / `:not-matching` that drops `(model, id)`, or `:candidate` if it survives
@@ -1348,19 +1434,45 @@
           (let [search-string (:search-string search-context)]
             (if (str/blank? search-string)
               {:type :candidate :details {}}
-              (let [embedding (embedding/get-embedding (:embedding-model index) search-string
+              (let [embedding-model (:embedding-model index)
+                    ;; Embed the query as [[query-index]] does, so the distance is the one a search sees.
+                    embedding (embedding/get-embedding embedding-model
+                                                       (embedding/prefix-search-query embedding-model search-string)
                                                        {:type :query :record-tokens? true})
+                    distance-sql (str "embedding <=> " (format-embedding embedding))
                     distance  (-> (jdbc/execute-one! db (sql-format-quoted
-                                                         {:select [[[:raw (str "embedding <=> " (format-embedding embedding))] :distance]]
+                                                         {:select [[[:raw distance-sql] :distance]]
                                                           :from   [table]
                                                           :where  [:and [:= :model model] [:= :model_id (str id)]]})
                                                      {:builder-fn jdbc.rs/as-unqualified-lower-maps})
-                                  :distance)]
+                                  :distance)
+                    filters   (search-filters search-context)
+                    ;; Keep the exact rank for cutoff analysis. The configured vector arm can use a different pool.
+                    precedes  [:< [:composite [:raw distance-sql] :model :model_id]
+                               [:composite distance model (str id)]]
+                    {:keys [closer within]} (when distance
+                                              (jdbc/execute-one!
+                                               db
+                                               (sql-format-quoted
+                                                (cond-> {:select [[[:filter :%count.* {:where precedes}] :closer]
+                                                                  [[:filter :%count.* {:where [:<= [:raw distance-sql]
+                                                                                               max-cosine-distance]}]
+                                                                   :within]]
+                                                         :from   [table]}
+                                                  filters (assoc :where filters)))
+                                               {:builder-fn jdbc.rs/as-unqualified-lower-maps}))
+                    details   (cond-> {:distance distance}
+                                closer (assoc :vector-rank (inc closer)
+                                              :within-cutoff within
+                                              :vector-strategy (vector-search-strategy search-context)
+                                              :vector-results-limit (semantic-settings/semantic-search-results-limit)
+                                              :vector-arm-rank (vector-arm-rank db index embedding search-context model id)))
+                    cutoff    (distance-cutoff search-context)]
                 ;; A row beyond the cosine cutoff is dropped by the vector arm; the keyword arm may still surface it
                 ;; via RRF, so treat it as a candidate within the cutoff and only call it not-matching past it.
-                (if (and distance (> distance max-cosine-distance))
-                  {:type :not-matching :details {:max-cosine-distance max-cosine-distance :distance distance}}
-                  {:type :candidate :details {:distance distance}})))))))))
+                (if (and distance cutoff (> distance cutoff))
+                  {:type :not-matching :details (assoc details :max-cosine-distance cutoff)}
+                  {:type :candidate :details details})))))))))
 
 (comment
   (def embedding-model (embedding/get-configured-model))

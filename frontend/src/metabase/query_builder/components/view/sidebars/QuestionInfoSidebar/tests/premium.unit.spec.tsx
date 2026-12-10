@@ -27,8 +27,7 @@ const setupEnterprise = (opts: SetupOpts) => {
     enterprisePlugins: [
       "content_verification",
       "audit_app",
-      "collections",
-      "moderation",
+      "official_collections",
     ],
   });
 };

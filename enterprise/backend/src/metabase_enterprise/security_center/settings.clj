@@ -1,9 +1,18 @@
 (ns metabase-enterprise.security-center.settings
   "Settings for Security Center notification channels."
   (:require
+   [metabase-enterprise.security-center.db :as security-center.db]
    [metabase.permissions.core :as perms]
    [metabase.settings.core :as setting :refer [defsetting]]
    [metabase.util.i18n :refer [deferred-tru]]))
+
+(defn- remove-inactive-users
+  "`recipients` without the user recipients whose User is not active."
+  [recipients]
+  (let [user-recipient? #(= :notification-recipient/user (:type %))
+        active-ids      (security-center.db/active-user-ids
+                         (into #{} (comp (filter user-recipient?) (keep :user_id)) recipients))]
+    (filterv #(or (not (user-recipient? %)) (contains? active-ids (:user_id %))) recipients)))
 
 (defsetting security-center-email-recipients
   (deferred-tru "List of email recipients for Security Center notifications.")
@@ -19,7 +28,8 @@
                 (or
                  (some->> (setting/get-value-of-type :json :security-center-email-recipients)
                           (mapv #(update % :type keyword))
-                          not-empty)
+                          not-empty
+                          remove-inactive-users)
                  ;; default to all admins -- can't use (perms/admin-group) inline in :default as the group may not exist yet
                  [{:type :notification-recipient/group, :permissions_group_id (:id (perms/admin-group))}]))
   :setter     (fn [new-value]
@@ -119,7 +129,19 @@
   "The last result of each background health check, keyed by check id: what its refresh returned, and when."
   :type               :json
   :default            nil
-  ;; holds statuses and database ids and names only, no secrets
+  :encryption         :when-encryption-key-set
+  :feature            :admin-security-center
+  :visibility         :internal
+  :export?            false
+  :doc                false
+  :audit              :never
+  :include-in-list?   false
+  :can-read-from-env? false)
+
+(defsetting security-center-health-check-refresh-started-at
+  "When the running refresh of the background health checks started, on any node; nil while none runs."
+  :type               :timestamp
+  :default            nil
   :encryption         :no
   :feature            :admin-security-center
   :visibility         :internal

@@ -3,7 +3,6 @@ import { t } from "ttag";
 
 import { getCollectionIcon } from "metabase/common/collections/utils";
 import { useMetadataProviderFactory } from "metabase/metadata-store";
-import type { RemoteSyncChangesTarget } from "metabase/plugins";
 import { getLibQuery } from "metabase/transforms/utils";
 import * as Lib from "metabase-lib";
 import type {
@@ -104,6 +103,7 @@ export function useGetTransformWarnings(transforms: Transform[] | undefined) {
 export function buildTreeData(
   collections: Collection[] | undefined,
   transforms: Transform[] | undefined,
+  { isRemoteSyncEnabled }: { isRemoteSyncEnabled: boolean },
 ): TreeNode[] {
   if (!collections && !transforms) {
     return [];
@@ -130,7 +130,7 @@ export function buildTreeData(
       id: getCollectionNodeId(collection.id as number),
       name: collection.name,
       nodeType: "folder",
-      icon: getCollectionIcon(collection).name,
+      icon: getCollectionIcon(collection, { isRemoteSyncEnabled }).name,
       children: [...childFolders, ...childTransforms],
       collection,
     };
@@ -205,19 +205,4 @@ export function getDescendantCollectionIds(node: TreeNode): Set<number> {
   };
   visit(node);
   return ids;
-}
-
-export function getRemoteSyncChangesTarget(
-  node: TreeNode,
-): RemoteSyncChangesTarget | undefined {
-  if (node.nodeType === "transform" && node.transformId != null) {
-    return { type: "transform", id: node.transformId };
-  }
-  if (node.nodeType === "library") {
-    return { type: "area", area: "python-library" };
-  }
-  if (isCollectionNode(node)) {
-    return { type: "collection", id: node.collection.id };
-  }
-  return undefined;
 }

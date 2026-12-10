@@ -1,0 +1,78 @@
+(ns metabase-enterprise.dependencies.models.remote-sync-object
+  "The RemoteSyncObject model: the YAML each row remote sync syncs serializes to, which the remote sync object job
+  exports again once a write marks it stale."
+  (:require
+   [metabase-enterprise.dependencies.db :as dependencies.db]
+   [metabase-enterprise.dependencies.schema :as dependencies.schema]
+   [metabase.app-db.copy-spec :as app-db-copy]
+   [metabase.config.core :as config]
+   [metabase.util :as u]
+   [metabase.util.malli :as mu]
+   [metabase.util.malli.schema :as ms]
+   [methodical.core :as methodical]
+   [toucan2.core :as t2]))
+
+(set! *warn-on-reflection* true)
+
+(methodical/defmethod t2/table-name :model/RemoteSyncObject [_model] :remote_sync_object)
+
+(derive :model/RemoteSyncObject :metabase/model)
+(derive :model/RemoteSyncObject :hook/worktree-id)
+
+(def current-version
+  "The version of the export that a RemoteSyncObject must have been exported by to be current: the running Metabase
+  version, and outside production also the time this namespace loaded, since there the export code changes without it."
+  (cond-> config/mb-version-string
+    (not config/is-prod?) (str " " (u/now-epoch-ms))))
+
+;;; ---------------------------------------------------- Writes ------------------------------------------------------
+
+(mu/defn take-pending-remote-sync-objects! :- [:sequential ::dependencies.schema/pending-status]
+  "Up to `batch-size` rows of `model` that remote sync syncs whose RemoteSyncObject is missing, counts a write or was
+  exported by another version, outdated ones last, with the `stale` count the job clears afterwards."
+  [model      :- :keyword
+   batch-size :- ms/PositiveInt]
+  (dependencies.db/take-pending-remote-sync-objects! model batch-size current-version))
+
+(mu/defn store-remote-sync-objects!
+  "Store what the job exported of the rows of `model`, `id->columns`, clearing the `stale` count `id->stale` gives each
+  row unless a write raised it."
+  [model       :- :keyword
+   id->columns :- [:map-of ms/PositiveInt :map]
+   id->stale   :- [:map-of ms/PositiveInt ms/IntGreaterThanOrEqualToZero]]
+  (dependencies.db/store-remote-sync-objects! model id->columns id->stale current-version))
+
+(mu/defn record-remote-sync-object-failure! :- :boolean
+  "Record that the job failed to export the row of `model` with `id`, giving up on it until a write changes it once it
+  failed `max-failures` times in a row, returning whether it gave up."
+  [model        :- :keyword
+   id           :- ms/PositiveInt
+   max-failures :- ms/PositiveInt]
+  (dependencies.db/record-remote-sync-object-failure! model id max-failures))
+
+(mu/defn delete-remote-sync-objects!
+  "Delete the RemoteSyncObjects of the rows of `model` with `ids`."
+  [model :- :keyword
+   ids   :- [:sequential ms/PositiveInt]]
+  (dependencies.db/delete-remote-sync-objects! model ids)
+  nil)
+
+(mu/defn delete-unexported-remote-sync-objects!
+  "Delete the RemoteSyncObjects of the rows of the models that are not among `models`."
+  [models :- [:sequential :keyword]]
+  (dependencies.db/delete-unexported-remote-sync-objects! models))
+
+(mu/defn mark-remote-sync-objects-stale!
+  "Mark the RemoteSyncObjects of the rows `model->ids` stale, so the job exports them again."
+  [model->ids :- [:map-of :keyword [:set ms/PositiveInt]]]
+  (dependencies.db/mark-remote-sync-objects-stale! model->ids))
+
+(mu/defn mark-all-remote-sync-objects-stale!
+  "Mark every RemoteSyncObject stale, so the job exports every row again."
+  []
+  (dependencies.db/mark-all-remote-sync-objects-stale!))
+
+;;; ----------------------------------------------------- Specs ------------------------------------------------------
+
+(defmethod app-db-copy/spec :model/RemoteSyncObject [_model]
+  {:skip? true})

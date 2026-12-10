@@ -1,5 +1,5 @@
 (ns metabase-enterprise.data-testing.models.segment-test-test
-  "SegmentTest model behavior: JSON columns, the newest run, what deleting a test or its segment does, and permissions."
+  "SegmentTest model behavior: JSON columns, what deleting a test or its segment does, and permissions."
   (:require
    [clojure.test :refer [deftest is testing]]
    [metabase-enterprise.data-testing.db :as data-testing.db]
@@ -57,18 +57,6 @@
                                                  :inputs       []
                                                  :expectations [{:type "empty" :name "no sql"}]})))
     (is (zero? (t2/count (t2/table-name :model/SegmentTest) :segment_id segment-id)))))
-
-(deftest last-run-hydration-finds-only-segment-runs-test
-  (mt/with-temp [:model/Segment     {segment-id :id}                  (data-testing.test-util/from-google-segment)
-                 :model/SegmentTest {test-id :id :as segment-test}    {:segment_id segment-id}
-                 :model/DataTestRun _                                 {:test_type :segment, :test_id test-id}
-                 :model/DataTestRun {segment-run :id}                 {:test_type :segment, :test_id test-id}
-                 :model/DataTestRun _                                 {:test_type :card, :test_id test-id}]
-    (testing "the newest run of the test, not a run of a card test with the same id"
-      (is (= segment-run (-> (t2/hydrate segment-test :last_run) :last_run :id))))
-    (testing "a test with no runs has none"
-      (mt/with-temp [:model/SegmentTest other {:segment_id segment-id}]
-        (is (nil? (:last_run (t2/hydrate other :last_run))))))))
 
 (deftest deleting-a-segment-test-keeps-its-runs-test
   (mt/with-temp [:model/Segment     {segment-id :id} (data-testing.test-util/from-google-segment)
@@ -131,22 +119,17 @@
               (mt/with-data-analyst-role! (mt/user->id :lucky) (permissions))
               (permissions))))))))
 
-(defn- allowed
-  [& ks]
-  (merge {:read false :read-pk false :run false :create false :update false :write false :write-pk false}
-         (zipmap ks (repeat true))))
-
 (deftest segment-test-permissions-test
   (testing "no access to the segment's table: nothing"
-    (is (= (allowed) (permissions-of-lucky! :blocked :no false))))
+    (is (= (data-testing.test-util/allowed) (permissions-of-lucky! :blocked :no false))))
   (testing "a user who may read the segment and write native queries: read, run and create"
-    (is (= (allowed :read :read-pk :run :create) (permissions-of-lucky! :unrestricted :query-builder-and-native false))))
-  (testing "a user who may read the segment, without native queries: read and run"
-    (is (= (allowed :read :read-pk :run) (permissions-of-lucky! :unrestricted :query-builder false))))
+    (is (= (data-testing.test-util/allowed :read :read-pk :run :create) (permissions-of-lucky! :unrestricted :query-builder-and-native false))))
+  (testing "a reader of the segment without native queries: read only"
+    (is (= (data-testing.test-util/allowed :read :read-pk) (permissions-of-lucky! :unrestricted :query-builder false))))
   (testing "a data analyst who may edit the segment and write native queries: everything"
-    (is (= (allowed :read :read-pk :run :create :update :write :write-pk) (permissions-of-lucky! :unrestricted :query-builder-and-native true))))
-  (testing "a data analyst who may edit the segment, without native queries: everything but create"
-    (is (= (allowed :read :read-pk :run :update :write :write-pk) (permissions-of-lucky! :unrestricted :query-builder true)))))
+    (is (= (data-testing.test-util/allowed :read :read-pk :run :create :update :write :write-pk) (permissions-of-lucky! :unrestricted :query-builder-and-native true))))
+  (testing "a data analyst who may edit the segment, without native queries: everything but run and create"
+    (is (= (data-testing.test-util/allowed :read :read-pk :update :write :write-pk) (permissions-of-lucky! :unrestricted :query-builder true)))))
 
 (deftest moving-a-segment-test-to-a-missing-segment-is-refused-test
   (mt/with-premium-features data-testing.test-util/data-analyst-features
@@ -162,7 +145,7 @@
               (testing "a segment that does not exist cannot be the test's new segment"
                 (is (false? (boolean (mi/can-update? (t2/hydrate segment-test :can_write) {:segment_id Integer/MAX_VALUE}))))))))))))
 
-(deftest moving-a-segment-test-needs-new-segment-runnable-test
+(deftest moving-segment-test-needs-native-queries-on-new-segment-database-test
   (mt/with-premium-features data-testing.test-util/data-analyst-features
     (perms.tu/with-no-data-perms-for-all-users!
       (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
@@ -191,8 +174,8 @@
                       (is (false? (boolean (mi/can-create? :model/SegmentTest {:segment_id other-id})))))
                     (testing "control: the analyst may rename the test of the first segment"
                       (is (true? (boolean (mi/can-update? (t2/hydrate test-on-writable :can_write) {:name "renamed"})))))
-                    (testing "a test can move to a segment the analyst may run, without native queries on its database"
-                      (is (true? (boolean (mi/can-update? (t2/hydrate test-on-writable :can_write) {:segment_id other-id})))))
+                    (testing "an analyst without native queries on the other segment's database cannot move the test there"
+                      (is (false? (boolean (mi/can-update? (t2/hydrate test-on-writable :can_write) {:segment_id other-id})))))
                     (testing "a test can move away from a segment whose database the analyst has no native queries on"
                       (is (true? (boolean (mi/can-update? (t2/hydrate test-on-other :can_write) {:segment_id writable-id})))))
                     (testing "an input change of a test on that segment needs native queries on its database"
@@ -205,7 +188,7 @@
 
                    :model/SegmentTest {test-eid :entity_id}
                    {:segment_id segment-id :name "A test"}]
-      (data-testing.test-util/empty-segment-definition! segment-id)
+      (data-testing.test-util/empty-definition! :model/Segment segment-id)
       (is (=? [[{:label "databases"} {:label string?} {:label "schemas"} {:label string?}
                 {:label "tables"} {:label #"(?i)people"} {:label "segments"} {:label "Empty" :key segment-eid}
                 {:label "A test" :key test-eid}]]
@@ -326,7 +309,7 @@
                          (beyond-own k subject-ks 1)
                          (is (= (beyond-own k subject-ks 2) (beyond-own k subject-ks 6))))))
                    (is (= [true true true true true true] (:values (hydrate :can_write 6))))
-                   (is (= [true true true true true true] (:values (hydrate :can_query 6))))
+                   (is (= [true true true true true false] (:values (hydrate :can_query 6))))
                    (testing "each test gets the answer the per-test check gave"
                      (is (= (mapv #(boolean (some-> (data-testing.db/segment (:segment_id %)) (t2/hydrate :can_write) mi/can-write?)) tests)
                             (:values (hydrate :can_write 6)))))))))))))))

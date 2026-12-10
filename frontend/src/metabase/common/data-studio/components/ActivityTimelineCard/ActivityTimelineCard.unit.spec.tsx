@@ -5,6 +5,7 @@ import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
   setupEntityRevisionsEndpoint,
   setupRevertRevisionEndpoint,
+  setupRevertRevisionErrorEndpoint,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
@@ -50,19 +51,26 @@ type SetupOpts = {
   revisions?: Revision[];
   moderationReviews?: ModerationReview[];
   canWrite?: boolean;
+  revertError?: string;
 };
 
 function setup({
   revisions = [RENAMED, CREATED],
   moderationReviews = [],
   canWrite = true,
+  revertError,
 }: SetupOpts = {}) {
   const settings = mockSettings({
     "token-features": createMockTokenFeatures({ content_verification: true }),
   });
-  setupEnterpriseOnlyPlugin("moderation");
+  setupEnterpriseOnlyPlugin("content_verification");
   setupEntityRevisionsEndpoint("card", CARD_ID, revisions);
-  setupRevertRevisionEndpoint(CREATED);
+  if (revertError !== undefined) {
+    setupRevertRevisionErrorEndpoint({ message: revertError });
+  } else {
+    setupRevertRevisionEndpoint(CREATED);
+  }
+  const onReverted = jest.fn<void, []>();
 
   renderWithProviders(
     <ActivityTimelineCard
@@ -71,14 +79,18 @@ function setup({
       moderationReviews={moderationReviews}
       canWrite={canWrite}
       data-testid="history-list"
+      onReverted={onReverted}
     />,
     {
       storeInitialState: createMockState({
         settings,
         currentUser: createMockUser({ id: 1 }),
       }),
+      withUndos: true,
     },
   );
+
+  return { onReverted };
 }
 
 async function findEvents() {
@@ -114,6 +126,29 @@ describe("ActivityTimelineCard", () => {
       id: CARD_ID,
       revision_id: CREATED.id,
     });
+  });
+
+  it("tells its parent once a revision is restored", async () => {
+    const { onReverted } = setup();
+
+    await findEvents();
+    expect(onReverted).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByTestId("question-revert-button"));
+
+    await waitFor(() => expect(onReverted).toHaveBeenCalledTimes(1));
+    expect(fetchMock.callHistory.called("path:/api/revision/revert")).toBe(
+      true,
+    );
+  });
+
+  it("doesn't tell its parent when the restore fails", async () => {
+    const { onReverted } = setup({ revertError: "The revision is gone" });
+
+    await findEvents();
+    await userEvent.click(screen.getByTestId("question-revert-button"));
+
+    expect(await screen.findByText("The revision is gone")).toBeInTheDocument();
+    expect(onReverted).not.toHaveBeenCalled();
   });
 
   it("offers no revert to a user who cannot write", async () => {

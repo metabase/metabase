@@ -119,6 +119,7 @@ describe("useAnalysis", () => {
       card: { name: "How many days did people show up?", display: "bar" },
       data: { rows: [[1, 10]] },
     });
+    expect(result.current.dataset?.data.rows).toEqual([[1, 10]]);
     expect(result.current.error).toBeUndefined();
     expect(getRunRequests()).toHaveLength(1);
     expect(await getRunRequests()[0].request?.json()).toMatchObject({
@@ -171,6 +172,7 @@ describe("useAnalysis", () => {
 
     await waitFor(() => expect(getCardRunRequests()).toHaveLength(1));
     expect(result.current.rawSeries).toBeNull();
+    expect(result.current.dataset).toBeUndefined();
 
     rerender({ table: EVENT_TABLE, storedSettings: {}, cardId: CARD_ID });
 

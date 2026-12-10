@@ -272,7 +272,7 @@ export type TransformJob = {
   tag_ids?: TransformTagId[];
   last_run?: TransformRun | null;
   next_run?: { start_time: string } | null;
-  can_query?: boolean;
+  can_execute?: boolean;
 };
 
 export type CreateTransformRequest = {

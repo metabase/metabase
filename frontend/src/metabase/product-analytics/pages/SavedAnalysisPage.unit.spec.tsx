@@ -1,21 +1,28 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
+import { setupEnterprisePlugins } from "__support__/enterprise";
 import { createMockMetadata } from "__support__/metadata";
 import {
   findRequestBodies,
   setupAdhocQueryEndpoint,
+  setupBookmarksEndpoints,
   setupCardCreateEndpoint,
   setupCardEndpoints,
   setupCardQueryEndpoints,
   setupCollectionByIdEndpoint,
   setupCollectionItemsEndpoint,
   setupCollectionsEndpoints,
+  setupDeleteCardEndpoint,
+  setupEntityRevisionsEndpoint,
   setupMostRecentlyViewedDashboard,
   setupRecentViewsAndSelectionsEndpoints,
+  setupRevertRevisionEndpoint,
   setupTablesEndpoints,
 } from "__support__/server-mocks";
+import { setupListNotificationEndpoints } from "__support__/server-mocks/notification";
 import type { MockResponse } from "__support__/server-mocks/types";
+import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { act, renderRoutes, screen, waitFor, within } from "__support__/ui";
 import { Api } from "metabase/api";
@@ -27,7 +34,7 @@ import { checkNotNull } from "metabase/utils/types";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
 import { createMetadataProvider } from "metabase-lib/test-helpers";
-import type { Card, Dataset } from "metabase-types/api";
+import type { Card, Dataset, TokenFeatures } from "metabase-types/api";
 import {
   createMockCard,
   createMockCollection,
@@ -35,8 +42,12 @@ import {
   createMockDataset,
   createMockField,
   createMockHabitDatasetData,
+  createMockModerationReview,
   createMockProductAnalysis,
+  createMockRevision,
+  createMockSettings,
   createMockTable,
+  createMockTokenFeatures,
   createMockUser,
 } from "metabase-types/api/mocks";
 
@@ -146,20 +157,35 @@ const HABIT_DATASET: Dataset = createMockDataset({
 type SetupOpts = {
   card?: Card;
   dataset?: Dataset;
+  cardRun?: Dataset | Promise<Dataset>;
   /** The result of the analysis's own run. By default, `dataset`. */
   adhocRun?: MockResponse<Dataset>;
   initialRoute?: string;
+  tokenFeatures?: Partial<TokenFeatures>;
 };
 
 const setup = ({
   card = CARD,
   dataset = createMockDataset(),
+  cardRun = dataset,
   adhocRun = dataset,
   initialRoute = `/product-analysis/${card.id}`,
+  tokenFeatures,
 }: SetupOpts = {}) => {
+  const state = createMockState({
+    currentUser: createMockUser(),
+    settings: mockSettings(
+      createMockSettings({
+        "token-features": createMockTokenFeatures(tokenFeatures),
+      }),
+    ),
+  });
+  if (tokenFeatures !== undefined) {
+    setupEnterprisePlugins();
+  }
   setupTablesEndpoints([EVENT_TABLE]);
   setupCardEndpoints(card);
-  setupCardQueryEndpoints(card, dataset);
+  setupCardQueryEndpoints(card, cardRun);
   setupAdhocQueryEndpoint(adhocRun);
   // The save modal's collection picker.
   setupCollectionByIdEndpoint({ collections: [COLLECTION] });
@@ -175,7 +201,7 @@ const setup = ({
   const { router, store } = renderRoutes(toRouteObjects(getRoutes()), {
     initialRoute,
     withUndos: true,
-    storeInitialState: createMockState({ currentUser: createMockUser() }),
+    storeInitialState: state,
   });
   return { router: checkNotNull(router), store };
 };
@@ -557,6 +583,90 @@ describe("SavedAnalysisPage", () => {
     expect(getQueryRuns()).toHaveLength(0);
   });
 
+  it("drops unsaved changes once the card of a version restored from More info arrives", async () => {
+    const created = createMockRevision({ id: 1 });
+    const changed = createMockRevision({ id: 2, is_creation: false });
+    setupEntityRevisionsEndpoint("card", CARD.id, [changed, created]);
+    setupRevertRevisionEndpoint(created);
+    setupBookmarksEndpoints([]);
+    setupListNotificationEndpoints({ card_id: CARD.id }, []);
+    const cardRun = defer<Dataset>();
+    const { router } = setup({ cardRun: cardRun.promise });
+    await changeGranularity("week", "Day");
+    expect(router.location.hash).not.toBe("");
+    fetchMock.modifyRoute(`card-${CARD.id}-get`, {
+      response: {
+        ...CARD,
+        product_analysis: { ...ANALYSIS, date_range: "past30days" },
+      },
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: "More options" }));
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: /More info/ }),
+    );
+    await userEvent.click(await screen.findByTestId("question-revert-button"));
+
+    expect(
+      await screen.findByRole("button", { name: /Previous 30 days/ }),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(router.location.hash).toBe(""));
+    expect(screen.getByRole("button", { name: "by week" })).toBeInTheDocument();
+    await waitFor(() => expect(getCardRuns()).toHaveLength(2));
+    expect(screen.getByText("Doing science...")).toBeInTheDocument();
+
+    cardRun.resolve(HABIT_DATASET);
+
+    await waitFor(() =>
+      expect(screen.queryByText("Doing science...")).not.toBeInTheDocument(),
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText("Discard your changes?")).not.toBeInTheDocument();
+  });
+
+  describe("in the trash", () => {
+    const TRASHED_CARD: Card = {
+      ...CARD,
+      archived: true,
+      can_restore: true,
+      can_delete: true,
+    };
+
+    it("shows no trash banner over an analysis that isn't trashed", async () => {
+      setup();
+
+      expect(
+        await screen.findByRole("button", { name: "by week" }),
+      ).toBeInTheDocument();
+      expect(screen.queryByTestId("archive-banner")).not.toBeInTheDocument();
+    });
+
+    it("shows the trash banner over a trashed analysis", async () => {
+      setup({ card: TRASHED_CARD });
+
+      expect(
+        await screen.findByText("This analysis is in the trash."),
+      ).toBeInTheDocument();
+    });
+
+    it("deletes the analysis without asking to discard unsaved changes", async () => {
+      setupDeleteCardEndpoint(CARD.id);
+      const { router } = setup({ card: TRASHED_CARD });
+      await changeGranularity("week", "Day");
+      const banner = await screen.findByTestId("archive-banner");
+
+      await userEvent.click(within(banner).getByText("Delete permanently"));
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Delete permanently" }),
+      );
+
+      await waitFor(() => expect(router.location.pathname).toBe("/trash"));
+      expect(
+        screen.queryByText("Discard your changes?"),
+      ).not.toBeInTheDocument();
+    });
+  });
+
   it("builds the analysis with the saved role columns, not the table's", async () => {
     setup({
       card: {
@@ -610,5 +720,31 @@ describe("SavedAnalysisPage", () => {
         name: "Add this analysis to a dashboard",
       }),
     ).toBeInTheDocument();
+  });
+
+  describe("with content verification", () => {
+    const TOKEN_FEATURES = { content_verification: true };
+
+    it("shows a verified badge by the name of a verified analysis", async () => {
+      setup({
+        card: { ...CARD, moderation_reviews: [createMockModerationReview()] },
+        tokenFeatures: TOKEN_FEATURES,
+      });
+
+      expect(
+        await screen.findByRole("img", { name: "verified icon" }),
+      ).toBeInTheDocument();
+    });
+
+    it("shows no badge by the name of an analysis that isn't verified", async () => {
+      setup({ tokenFeatures: TOKEN_FEATURES });
+
+      expect(
+        await screen.findByDisplayValue("Weekly habit"),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("img", { name: "verified icon" }),
+      ).not.toBeInTheDocument();
+    });
   });
 });
