@@ -3,8 +3,11 @@
   (:refer-clojure :exclude [not-empty])
   (:require
    [clojure.set :as set]
+   [clojure.string :as str]
+   [medley.core :as m]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.normalize :as lib.normalize]
+   [metabase.lib.parse :as lib.parse]
    [metabase.lib.query :as lib.query]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.id :as lib.schema.id]
@@ -14,6 +17,7 @@
    [metabase.lib.template-tags :as lib.template-tags]
    [metabase.lib.util :as lib.util]
    [metabase.lib.walk :as lib.walk]
+   [metabase.util.humanization :as u.humanization]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.match :as match]
@@ -456,3 +460,78 @@
      (if-let [table-id (:source-table stage)]
        (assoc stage :source-table (or (id->new-id table-id) table-id))
        stage))))
+
+(defn- renamed-card-tag
+  "The name of the card tag `tag-name` once it names `new-id`: its id replaced, its slug kept."
+  [tag-name new-id]
+  (str/replace-first tag-name #"^#\d+" (str "#" new-id)))
+
+(defn- sql-with-renamed-tags
+  "`parsed`, as [[lib.parse/parse]] returns it, written back as SQL with each tag name that is a key of `renames`
+  replaced by its value. The rest of the text, the whitespace inside braces included, is kept."
+  [parsed renames]
+  (apply str (for [token parsed]
+               (cond
+                 (string? token)
+                 token
+
+                 (= (:type token) :metabase.lib.parse/optional)
+                 (str "[[" (sql-with-renamed-tags (:contents token) renames) "]]")
+
+                 :else
+                 (let [[_ before tag-name after] (re-matches #"(?s)(\s*)(.*?)(\s*)" (:name token))]
+                   (str "{{" before (get renames tag-name tag-name) after "}}"))))))
+
+(defn- default-display-name [tag-name]
+  (u.humanization/name->human-readable-name :simple tag-name))
+
+(defn- renamed-tag
+  [{tag-name :name, :keys [display-name], :as tag} new-name new-id]
+  (cond-> (assoc tag :name new-name, :card-id new-id)
+    (= display-name (default-display-name tag-name)) (assoc :display-name (default-display-name new-name))))
+
+(defn- replace-card-ids-in-native-stage
+  [id->new-id {sql :native, tags :template-tags, :as stage}]
+  (if (and (string? sql)
+           (perf/some #(contains? id->new-id (:card-id %)) tags))
+    (let [renames (into {}
+                        (keep (fn [{tag-name :name, card-id :card-id}]
+                                (when-let [new-id (get id->new-id card-id)]
+                                  [tag-name (renamed-card-tag tag-name new-id)])))
+                        tags)]
+      (assoc stage
+             :native        (sql-with-renamed-tags (lib.parse/parse {:parse-error-type :invalid-query} sql) renames)
+             :template-tags (into []
+                                  (comp (map (fn [{tag-name :name, card-id :card-id, :as tag}]
+                                               (if-let [new-id (get id->new-id card-id)]
+                                                 (renamed-tag tag (renames tag-name) new-id)
+                                                 tag)))
+                                        (m/distinct-by :name))
+                                  tags)))
+    stage))
+
+(mu/defn replace-card-ids :- ::lib.schema/query
+  "Return `query` with every reference to a Card that is a key of `id->new-id` made to the Card that is its value:
+  the `:source-card` of every stage and join, the Card of every `:metric` clause, and every card template tag of a
+  native stage. A card tag takes the new id in its `:card-id`, its `:name` and the `{{...}}` text that names it in the
+  SQL, and keeps its slug (`{{#1-venues}}` becomes `{{#10-venues}}`); its `:display-name` follows the new name when it
+  was the default one for the old name, and is kept otherwise. Two tags left with one name are kept as one. The rest
+  of the SQL text is kept as it was, so replacing ids and then replacing them back gives the query unchanged.
+  References to Cards that are not keys are untouched. These are the references [[all-source-card-ids]] returns."
+  [query      :- ::lib.schema/query
+   id->new-id :- [:map-of ::lib.schema.id/card ::lib.schema.id/card]]
+  (if (perf/empty? id->new-id)
+    query
+    (-> query
+        (lib.walk/walk-stages
+         (fn [_query _path stage]
+           (let [stage (if-let [new-id (get id->new-id (:source-card stage))]
+                         (assoc stage :source-card new-id)
+                         stage)]
+             (cond->> stage
+               (= (:lib/type stage) :mbql.stage/native) (replace-card-ids-in-native-stage id->new-id)))))
+        (lib.walk/walk-clauses
+         (fn [_query _path-type _path clause]
+           (when (lib.util/clause-of-type? clause :metric)
+             (when-let [new-id (get id->new-id (nth clause 2))]
+               (assoc clause 2 new-id))))))))

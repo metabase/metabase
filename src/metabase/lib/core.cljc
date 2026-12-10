@@ -1777,6 +1777,7 @@
   any-native-stage?
   any-native-stage-not-introduced-by-sandbox?
   replace-field-ids
+  replace-card-ids
   replace-table-ids])
 
 (shared.ns/import-macro lib.convert/with-aggregation-list)
