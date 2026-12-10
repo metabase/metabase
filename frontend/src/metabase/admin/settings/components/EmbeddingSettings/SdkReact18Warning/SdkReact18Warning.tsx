@@ -17,7 +17,7 @@ export function SdkReact18WarningBody({ hosts }: SdkReact18WarningBodyProps) {
   return (
     <>
       <Text lh="1.5rem">
-        {t`Metabase 66 removes support for React 18. Before upgrading to Metabase 66, update these apps to React 19:`}
+        {t`Metabase 66 removes support for React 18, and Metabase 67 requires React 19.2 or later. Before upgrading, update these apps:`}
       </Text>
       <ScrollArea.Autosize mah="10rem">
         <Stack gap="xs" component="ul" m={0} p={0}>
@@ -29,6 +29,9 @@ export function SdkReact18WarningBody({ hosts }: SdkReact18WarningBodyProps) {
           ))}
         </Stack>
       </ScrollArea.Autosize>
+      <Text lh="1.5rem">
+        {t`If an app uses the Next.js App Router, it needs Next.js 16, because earlier versions bundle their own React canary.`}
+      </Text>
     </>
   );
 }

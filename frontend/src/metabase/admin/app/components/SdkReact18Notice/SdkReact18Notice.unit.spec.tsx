@@ -15,7 +15,7 @@ import { SdkReact18Notice } from "./SdkReact18Notice";
 
 const HOSTS_PATH = "path:/api/embedding-sdk/react-18-hosts";
 const ACKNOWLEDGEMENT_PATH =
-  "path:/api/user-key-value/namespace/user_acknowledgement/key/sdk-react-18-notice";
+  "path:/api/user-key-value/namespace/user_acknowledgement/key/sdk-react-19-2-notice";
 
 interface SetupOpts {
   hosts: SdkReact18Host[];
@@ -37,7 +37,7 @@ function setup({ hosts, isAdmin = true, isDismissed = false }: SetupOpts) {
   setupSdkReact18HostsEndpoint(hosts);
   setupUserKeyValueEndpoints({
     namespace: "user_acknowledgement",
-    key: "sdk-react-18-notice",
+    key: "sdk-react-19-2-notice",
     value: isDismissed,
   });
 
@@ -74,9 +74,12 @@ describe("SdkReact18Notice", () => {
     });
 
     const notice = await screen.findByRole("status");
-    expect(notice).toHaveTextContent("Update host apps to React 19");
+    expect(notice).toHaveTextContent("Update host apps to React 19.2 or later");
     expect(notice).toHaveTextContent("app.example.com");
     expect(notice).toHaveTextContent("Unknown host app");
+    expect(notice).toHaveTextContent(
+      "If an app uses the Next.js App Router, it needs Next.js 16, because earlier versions bundle their own React canary.",
+    );
     expect(
       screen.getByRole("link", { name: "Learn more" }),
     ).toBeInTheDocument();

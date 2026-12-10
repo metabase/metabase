@@ -53,7 +53,7 @@ describe("SdkReact18Alert", () => {
     });
 
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Update host apps to React 19");
+    expect(alert).toHaveTextContent("Update host apps to React 19.2 or later");
     expect(within(alert).getByText("app.example.com")).toBeInTheDocument();
     expect(within(alert).getByText("admin.example.com")).toBeInTheDocument();
     expect(within(alert).getByText("Unknown host app")).toBeInTheDocument();

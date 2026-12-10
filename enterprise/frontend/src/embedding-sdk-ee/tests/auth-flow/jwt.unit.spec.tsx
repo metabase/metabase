@@ -24,10 +24,11 @@ import { setupEmbeddingSdkEnterprisePlugins } from "../support";
 
 import { setup as baseSetup } from "./setup";
 
-// Jest runs React 18 on localhost, which shows the React 18 warning banner.
-// Mock React 19 so the spec only sees the usage problems it tests.
+// The SDK hooks check the host React version when their modules load, so the
+// rest of the module has to stay real.
 jest.mock("embedding-sdk-bundle/lib/host-react-version", () => ({
-  getHostReactMajorVersion: () => 19,
+  ...jest.requireActual("embedding-sdk-bundle/lib/host-react-version"),
+  getHostReactVersion: () => "19.2.0",
 }));
 
 const setup = ({
