@@ -7,6 +7,7 @@
    [clojure.edn :as edn]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
+   [mage.bot.env :as bot.env]
    [mage.dev-instance.core :as dev-instance]
    [mage.dev-instance.ports :as ports]))
 
@@ -192,6 +193,21 @@
                     " To run the application database in a container, run up --app-db postgres.")
                (error-message! root world "restart" "app-db"))))
       (mage! root world "down"))))
+
+(deftest the-mise-block-names-the-app-database-and-the-edition-test
+  (fs/with-temp-dir [root {}]
+    (let [world (new-world)
+          slot  (first (free-slots))]
+      (mage! root world "up" "--app-db" "postgres:17" "--edition" "ee" "--with" "mise" "--slot" (str slot))
+      (is (= {"MB_DB_TYPE"           "postgres"
+              "MB_DB_CONNECTION_URI" (str "jdbc:postgresql://localhost:" (+ 15432 slot)
+                                          "/metabase?user=metabase&password=password")
+              "MB_EDITION"           "ee"
+              "MB_JETTY_PORT"        (str (+ 3000 slot))}
+             (select-keys (bot.env/read-mise-local-toml (str root))
+                          ["MB_DB_TYPE" "MB_DB_CONNECTION_URI" "MB_DB_FILE" "MB_EDITION" "MB_JETTY_PORT"])))
+      (mage! root world "down")
+      (is (not (fs/exists? (fs/path root "mise.local.toml")))))))
 
 (deftest versions-test
   (fs/with-temp-dir [root {}]

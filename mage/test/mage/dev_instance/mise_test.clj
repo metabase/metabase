@@ -3,6 +3,8 @@
   against a temporary worktree root. Reads `mise.local.toml` back with the reader that the bot tasks use."
   (:require
    [babashka.fs :as fs]
+   [babashka.process :as p]
+   [cheshire.core :as json]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [mage.bot.env :as bot.env]
@@ -198,11 +200,32 @@
                         (ex-message e)))]
         (is (re-find #"Could not start mise: .*mise\.local\.toml already sets MB_DB_CONNECTION_URI, MB_JETTY_PORT in \[env\]"
                      (str message)))
+        (testing "the message says why the task does not remove the lines itself"
+          (is (str/includes? (str message) "outside the block that dev-instance writes")))
         (testing "the message has no value"
           (is (not (re-find #"3000|3042|jdbc" (str message))))))
       (is (= content (slurp file)))
       (mage! root components "down")
       (is (= content (slurp file))))))
+
+(deftest mise-gives-each-value-unchanged-test
+  (if-not (fs/which "mise")
+    (println "SKIPPED: mise is not installed, so what mise makes of the block was not tested in"
+             (str (ns-name *ns*)))
+    (fs/with-temp-dir [root {}]
+      (let [env        {"MB_PLAIN"     "jdbc:postgresql://localhost:15474/metabase?user=metabase&password=pass\"word\\"
+                        "MB_VARIABLE"  "a {{ cwd }} b {{undefined}}"
+                        "MB_STATEMENT" "a {% if x %} b"
+                        "MB_COMMENT"   "a {# b #} c"
+                        "MB_END"       "{{ a }} {% endraw %} {{ b }} {%- endraw -%} endraw"}
+            components (components (atom env))]
+        (mage! root components "up" "--with" "mise")
+        (let [{:keys [exit out err]} (p/sh {:dir       (str root)
+                                            :extra-env {"MISE_TRUSTED_CONFIG_PATHS" (str root)}}
+                                           "mise" "env" "--json")]
+          (is (zero? exit) err)
+          (is (= env (select-keys (json/parse-string out) (keys env)))))
+        (mage! root components "down")))))
 
 (deftest the-file-holds-a-token-only-when-the-instance-environment-does-test
   (fs/with-temp-dir [root {}]

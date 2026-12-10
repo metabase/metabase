@@ -46,9 +46,15 @@
                                           {:file file}))
       :else               {:block block :others (concat before (rest from-end))})))
 
+(defn- literal
+  "A mise template that yields `value`. mise reads each value of `[env]` as a template, in which `{{`, `{%`
+  and `{#` begin a tag."
+  [value]
+  (str/replace value #"\{[{%#]" #(str "{{ '" % "' }}")))
+
 (defn- toml-string [value]
   (str "\""
-       (str/replace value #"[\\\"\p{Cntrl}]"
+       (str/replace (literal value) #"[\\\"\p{Cntrl}]"
                     (fn [character]
                       (case character
                         "\\" "\\\\"
@@ -74,8 +80,11 @@
                             (str variable " = " (toml-string value)))
         begin             (cond-> [begin-marker] created? (conj created-marker))]
     (when (seq taken)
-      (throw (ex-info (str file " already sets " (str/join ", " taken) " in [env]. Remove "
-                           (if (next taken) "those lines" "that line") ", or run without the mise component.")
+      (throw (ex-info (str file " already sets " (str/join ", " taken) " in [env], outside the block that"
+                           " dev-instance writes, so dev-instance does not change "
+                           (if (next taken) "those lines" "that line") ". An earlier dev-env task or autobot session"
+                           " writes such lines. Remove " (if (next taken) "them" "it")
+                           ", or run without the mise component.")
                       {:file file, :variables taken})))
     (when (and (empty? from-env)
                (or (some #(re-matches #"\s*env\s*[.=].*" %) top-level-lines)
