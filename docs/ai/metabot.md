@@ -7,7 +7,7 @@ summary: Metabot is Metabase's AI assistant that helps you analyze data, create 
 
 ![Meet Metabot](./images/metabot.png)
 
-Metabot helps you analyze your data by creating charts from natural language, generating SQL queries, fixing query errors, and analyzing existing visualizations. 
+Metabot helps you analyze your data by creating charts from natural language, generating SQL queries, fixing query errors, and analyzing existing visualizations.
 
 Metabot is available on every Metabase plan.
 
@@ -148,7 +148,7 @@ To ask a broad question and have Metabase generate and rank many charts at once,
 Metabot is getting smarter all the time, but there are some things it can't do yet:
 
 - **SQL variables.** Metabot can't generate SQL queries that include [SQL parameters](../questions/native-editor/sql-parameters.md) (like filters or field filters).
-- **Goal lines.** Metabot can't add [goal lines](../questions/visualizations/line-bar-and-area-charts.md#goal-lines) to charts.
+- **Goal lines.** Metabot can't add [goal lines](../questions/visualizations/visualization-settings/goal-lines.md) to charts.
 - **Chart formatting.** Metabot can't change visualization settings like colors, axis labels, or number formatting.
 - **Managing alerts.** [Metabot in Slack](./metabot-slack.md) can create alerts and dashboard subscriptions, but can't modify or delete existing ones.
 - **Search.** Metabot can only search for tables, metrics, questions, models, and dashboards. It can't discover segments, measures, documents, collections, actions, or indexed entities on its own — but it can use segments and measures in ad-hoc queries (for example, filtering by a segment).

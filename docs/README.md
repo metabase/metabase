@@ -110,9 +110,15 @@ Metabase's reference documentation.
 - [Sankey chart](./questions/visualizations/sankey.md)
 - [Scatterplot or bubble chart](./questions/visualizations/scatterplot-or-bubble-chart.md)
 - [Table](./questions/visualizations/table.md)
-- [Tooltips](./questions/visualizations/tooltips.md)
 - [Trend](./questions/visualizations/trend.md)
 - [Waterfall chart](./questions/visualizations/waterfall-chart.md)
+- [Formatting values on a chart](./questions/visualizations/visualization-settings/formatting.md)
+- [Chart axes](./questions/visualizations/visualization-settings/axes.md)
+- [Chart legends](./questions/visualizations/visualization-settings/legend.md)
+- [Series and display settings](./questions/visualizations/visualization-settings/series.md)
+- [Goal lines](./questions/visualizations/visualization-settings/goal-lines.md)
+- [Trend lines](./questions/visualizations/visualization-settings/trend-lines.md)
+- [Tooltips](./questions/visualizations/visualization-settings/tooltips.md)
 
 ### Dashboards
 
