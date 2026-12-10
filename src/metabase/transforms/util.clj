@@ -254,6 +254,20 @@
                           e))
           (throw e))))))
 
+(mu/defn- save-watermark-of-ended-append!
+  "Save the watermark of an append run that was canceled, or timed out, after its rows were written. Without it, the
+  next run reads the same rows from the source and appends them again. The watermark is the one this run started
+  with: `source-range-params` are not computed again, since rows that came in since then were not appended. A run
+  that rebuilds the target needs none: the next run rebuilds it, and this one has not applied the indexes yet. A
+  failure here is logged, not thrown, so the run ends as it was ended."
+  [transform-id        :- ::lib.schema.id/transform
+   source-range-params :- [:maybe ::transforms-base.schema/source-range-params]]
+  (try
+    (when source-range-params
+      (transforms-base.u/save-watermark! transform-id source-range-params))
+    (catch Throwable t
+      (log/warnf t "Could not save the checkpoint of transform %s after its run ended" transform-id))))
+
 (mu/defn run-cancelable-transform! :- ::transforms-base.schema/execute-base-result
   "Execute a transform with cancellation support and proper error handling.
 
@@ -307,7 +321,12 @@
                                 ;; the full server-side query) does not get killed before the transform's own deadline.
                                 driver.settings/*network-timeout-ms* (max driver.settings/*network-timeout-ms*
                                                                           transform-timeout-ms)]
-                        (run-transform! cancel-chan source-range-params)))]
+                        (try
+                          (run-transform! cancel-chan source-range-params)
+                          (catch Throwable t
+                            (when (and (:write-committed? (ex-data t)) (not full-create?))
+                              (save-watermark-of-ended-append! (:id transform) source-range-params))
+                            (throw t)))))]
             ;; Record the remap once per run, after the write (so it can't point at a table that was never written)
             ;; and before the succeed mark (so a record failure fails the run instead of leaving a succeeded run
             ;; unremapped). A full rebuild records here, before the indexes: its retry rebuilds anyway, so an index

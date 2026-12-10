@@ -18,13 +18,18 @@
    [metabase.query-processor.test :as qp]
    [metabase.test :as mt]
    [metabase.transforms-base.util :as transforms-base.u]
+   [metabase.transforms.canceling :as canceling]
    [metabase.transforms.execute :as transforms.execute]
+   [metabase.transforms.models.transform-run :as transform-run]
    [metabase.transforms.index-test-util :as index-util]
    [metabase.transforms.test-dataset :as transforms-dataset]
    [metabase.transforms.test-util :as transforms.tu :refer [with-transform-cleanup!]]
+   [metabase.util :as u]
    [next.jdbc :as next.jdbc]
    [next.jdbc.result-set :as jdbc.rs]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (java.time OffsetDateTime)))
 
 (def ^:private transforms-test
   "A private copy of [[transforms-dataset/transforms-test]]. The tests here insert rows into its `transforms_products`
@@ -344,6 +349,92 @@
                                     "Integer checkpoint should advance past initial value")
                                 (is (compare-checkpoint-values checkpoint-type expected-second-checkpoint checkpoint)
                                     (format "Checkpoint should be MAX(%s) from all 17 rows" (:field-name checkpoint-config)))))))))))))))))))
+
+(deftest run-after-canceled-append-appends-no-row-twice-test
+  (testing "A run that is canceled or timed out after its rows were appended keeps its checkpoint"
+    (doseq [ending [:cancel :timeout]]
+      (testing (name ending)
+        (mt/test-drivers (test-drivers)
+          (mt/with-premium-features #{:transforms-basic}
+            (mt/dataset transforms-test
+              (with-transform-cleanup! [target-table (target-table-gen "canceled_append")]
+                (let [checkpoint-config (get checkpoint-configs :integer)
+                      field-name        (:field-name checkpoint-config)
+                      run!              (fn [transform-id]
+                                          (execute-transform-with-ordering!
+                                           (t2/select-one :model/Transform :id transform-id)
+                                           :mbql field-name {:run-method :manual}))]
+                  (mt/with-temp [:model/Transform {transform-id :id}
+                                 (make-incremental-transform-payload "Canceled Append" target-table :mbql
+                                                                     checkpoint-config)]
+                    (run! transform-id)
+                    (transforms.tu/wait-for-table (:name target-table) 10000)
+                    (is (= 16 (get-table-row-count target-table)))
+                    (with-insert-test-products!
+                      [{:name       "Canceled Append Product"
+                        :category   "Gadget"
+                        :price      379.99
+                        :created-at "2024-01-20T10:00:00"}]
+                      (let [checkpoint-before (get-checkpoint-value transform-id)
+                            run-transform!    driver/run-transform!]
+                        ;; the end arrives after the rows are written, before the run looks for it
+                        (with-redefs [driver/run-transform!
+                                      (fn [& args]
+                                        (u/prog1 (apply run-transform! args)
+                                          (let [run (t2/select-one :model/TransformRun
+                                                                   :transform_id transform-id :is_active true)]
+                                            (case ending
+                                              :cancel  (canceling/cancel-run! run (OffsetDateTime/now))
+                                              :timeout (do (canceling/chan-signal-cancel! (:id run))
+                                                           (transform-run/timeout-run! (:id run)))))))]
+                          (is (thrown-with-msg? Exception #"cancelled after query execution"
+                                                (run! transform-id))))
+                        (is (= 17 (get-table-row-count target-table)) "the rows were written")
+                        (is (< checkpoint-before (get-checkpoint-value transform-id))
+                            "the checkpoint moved past the rows that were written")
+                        (is (= (case ending :cancel :canceled :timeout :timeout)
+                               (t2/select-one-fn :status :model/TransformRun
+                                                 :transform_id transform-id {:order-by [[:id :desc]]}))
+                            "the run ends as it was ended")
+                        (run! transform-id)
+                        (is (= 17 (get-table-row-count target-table))
+                            "the next run does not append the rows again")))))))))))))
+
+(deftest canceled-run-that-wrote-no-row-keeps-its-checkpoint-test
+  (testing "A run that is canceled while its write fails does not move its checkpoint"
+    (mt/test-drivers (test-drivers)
+      (mt/with-premium-features #{:transforms-basic}
+        (mt/dataset transforms-test
+          (with-transform-cleanup! [target-table (target-table-gen "canceled_no_write")]
+            (let [checkpoint-config (get checkpoint-configs :integer)
+                  field-name        (:field-name checkpoint-config)
+                  run!              (fn [transform-id]
+                                      (execute-transform-with-ordering!
+                                       (t2/select-one :model/Transform :id transform-id)
+                                       :mbql field-name {:run-method :manual}))]
+              (mt/with-temp [:model/Transform {transform-id :id}
+                             (make-incremental-transform-payload "Canceled No Write" target-table :mbql
+                                                                 checkpoint-config)]
+                (run! transform-id)
+                (transforms.tu/wait-for-table (:name target-table) 10000)
+                (with-insert-test-products!
+                  [{:name       "Canceled No Write Product"
+                    :category   "Gadget"
+                    :price      379.99
+                    :created-at "2024-01-20T10:00:00"}]
+                  (let [checkpoint-before (get-checkpoint-value transform-id)]
+                    (with-redefs [driver/run-transform! (fn [& _]
+                                                          (let [run (t2/select-one :model/TransformRun
+                                                                                   :transform_id transform-id
+                                                                                   :is_active true)]
+                                                            (canceling/cancel-run! run (OffsetDateTime/now)))
+                                                          (throw (ex-info "the write failed" {})))]
+                      (is (thrown-with-msg? Exception #"the write failed" (run! transform-id))))
+                    (is (= 16 (get-table-row-count target-table)))
+                    (is (= checkpoint-before (get-checkpoint-value transform-id)))
+                    (run! transform-id)
+                    (is (= 17 (get-table-row-count target-table))
+                        "the next run appends the rows that were not written")))))))))))
 
 (deftest reset-checkpoint-endpoint-test
   (testing "POST /api/transform/:id/reset-checkpoint clears the checkpoint and forces a full reprocess"
