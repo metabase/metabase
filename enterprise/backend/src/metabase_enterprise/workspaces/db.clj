@@ -77,6 +77,15 @@
   [database-id :- ::lib.schema.id/database]
   (t2/select-fn-set :schema :model/Table :db_id database-id :active true))
 
+(mu/defn active-table-names-in-schema
+  "The set of those of `table-names` that name an active Table of the Database with `database-id` in `schema`."
+  [database-id :- ::lib.schema.id/database
+   schema      :- :string
+   table-names :- [:sequential :string]]
+  (set (app-db/select-batched-set #(t2/select-fn-set :name :model/Table
+                                                     :db_id database-id :schema schema :active true :name [:in %])
+                                  table-names)))
+
 (mu/defn sample-database-exists?
   "Whether the sample Database exists."
   []
@@ -339,6 +348,13 @@
        (when (not= to-columns (select-keys existing (keys to-columns)))
          to-columns)))))
 
+(mu/defn set-source-database-of-table-remappings!
+  "Set `from_db` to `source-database` on the TableRemappings of the Database with `database-id` that have none. Returns
+  the number of rows updated."
+  [database-id     :- ::lib.schema.id/database
+   source-database :- :string]
+  (t2/update! :model/TableRemapping {:database_id database-id :from_db ""} {:from_db source-database}))
+
 (mu/defn delete-table-remapping!
   "Delete the TableRemapping of the Database with `database-id` whose source is `from-spec`. Returns the number of
   rows deleted."
@@ -349,6 +365,11 @@
               :from_db         (:db from-spec)
               :from_schema     (:schema from-spec)
               :from_table_name (:table from-spec)))
+
+(mu/defn delete-table-remappings-by-id!
+  "Delete the TableRemappings with `ids`. Returns the number of rows deleted."
+  [ids :- [:sequential ms/PositiveInt]]
+  (app-db/sum-batched app-db/delete-partition-size #(t2/delete! :model/TableRemapping :id [:in %]) ids))
 
 (mu/defn delete-table-remappings-of-database!
   "Delete the TableRemappings of the Database with `database-id`. Returns the number of rows deleted."

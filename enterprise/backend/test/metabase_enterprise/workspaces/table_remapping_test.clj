@@ -14,6 +14,8 @@
    [metabase.driver.connection.workspaces :as driver.conn.w]
    [metabase.driver.util :as driver.u]
    [metabase.events.test-util :as events.tu]
+   [metabase.query-processor.error-type :as qp.error-type]
+   [metabase.sql-tools.core :as sql-tools]
    [metabase.sync.fetch-metadata :as fetch-metadata]
    [metabase.sync.sync-metadata :as sync-metadata]
    [metabase.sync.sync-metadata.fields :as sync-fields]
@@ -650,6 +652,7 @@
    [:redshift             [:schema]        {:name "analytics"}                              {:schema "public"  :name "orders"} {:db ""              :schema "public"   :table "orders"}]
    [:h2                   [:schema]        {:name "mem:test"}                               {:schema "PUBLIC"  :name "ORDERS"} {:db ""              :schema "PUBLIC"   :table "ORDERS"}]
    [:mysql                [:db]            {:name "ignored" :details {:db "analytics"}}     {:schema nil      :name "orders"} {:db "analytics"     :schema ""         :table "orders"}]
+   [:mysql                [:db]            {:name "ignored" :details {:dbname "analytics"}}    {:schema nil      :name "orders"} {:db "analytics"     :schema ""         :table "orders"}]
    [:clickhouse           [:schema]        {:name "ignored"}                                {:schema "analytics" :name "events"} {:db ""              :schema "analytics" :table "events"}]
    [:sqlserver            [:db :schema]    {:name "ignored" :details {:db "AnalyticsDB"}}   {:schema "dbo"    :name "orders"} {:db "AnalyticsDB"   :schema "dbo"      :table "orders"}]
    [:bigquery-cloud-sdk   [:db :schema]    {:name "ignored" :details {:project-id "metabase-prod"}} {:schema "core"   :name "orders"} {:db "metabase-prod" :schema "core"     :table "orders"}]])
@@ -1115,3 +1118,104 @@
              "pk-side schema rewrites to canonical (denormalized nil)")
          (is (= "users" (:pk-table-name out))
              "pk-side name rewrites to canonical"))))))
+
+;;; ------------------------------------- Names without a schema in native SQL -------------------------------------
+
+(defn- tables-read
+  "The `[schema table]` of each table that `sql` reads once it is rewritten with the remappings of the Database with
+  `db-id`."
+  [driver db-id sql]
+  (->> (ws.table-remapping/table-replacements driver
+                                              (t2/select-one :model/Database :id db-id)
+                                              (ws.table-remapping/all-mappings-for-db db-id))
+       (ws.table-remapping/rewrite-sql driver sql)
+       (sql-tools/referenced-tables-raw driver)
+       (mapv (juxt :schema :table))))
+
+(deftest a-name-without-a-schema-is-in-the-default-schema-test
+  (doseq [[engine default details] [[:postgres "public" {}]
+                                    [:redshift "public" {}]
+                                    [:sqlserver "dbo" {:db "appdata"}]
+                                    [:clickhouse "appdata" {:dbname "appdata"}]]
+          :when (workspaces.tu/driver-loadable? engine)]
+    (testing engine
+      (mt/with-temp [:model/Database {db-id :id} {:engine engine :details details :default_schema default}]
+        (ws.table-remapping/add-mapping! db-id
+                                         {:db (:db details) :schema default :table "orders"}
+                                         {:db (:db details) :schema "ws" :table "copy_of_orders"})
+        (is (= [["ws" "copy_of_orders"]] (tables-read engine db-id "SELECT orders.id FROM orders")))
+        (is (= [["ws" "copy_of_orders"]] (tables-read engine db-id (str "SELECT id FROM " default ".orders"))))
+        (is (= [["sales" "orders"]] (tables-read engine db-id "SELECT orders.id FROM sales.orders")))
+        (is (= [] (tables-read engine db-id "WITH orders AS (SELECT 1 AS id) SELECT id FROM orders")))))))
+
+(deftest a-name-without-a-schema-that-may-be-a-copied-table-is-refused-test
+  (mt/with-temp [:model/Database {db-id :id} {:engine :postgres :default_schema "public"}]
+    (ws.table-remapping/add-mapping! db-id {:schema "sales" :table "orders"} {:schema "ws" :table "sales__orders"})
+    (testing "the query names no table without its schema"
+      (is (= [["ws" "sales__orders"]] (tables-read :postgres db-id "SELECT orders.id FROM sales.orders")))
+      (is (= [["archive" "orders"]] (tables-read :postgres db-id "SELECT orders.id FROM archive.orders")))
+      (is (= [[nil "people"]] (tables-read :postgres db-id "SELECT orders.id FROM people AS orders"))))
+    (testing "the query names a table without its schema, and no table of that name is known in the default schema"
+      (doseq [sql ["SELECT id FROM orders" "SELECT id FROM ORDERS"
+                   "SELECT 1 WHERE EXISTS (SELECT 1 FROM \"orders\")"]]
+        (let [e (is (thrown-with-msg? clojure.lang.ExceptionInfo #"orders without its schema.*sales\.orders"
+                                      (tables-read :postgres db-id sql)))]
+          (is (= qp.error-type/invalid-query (:type (ex-data e)))))))
+    (testing "the default schema has a table of that name"
+      (mt/with-temp [:model/Table _ {:db_id db-id :schema "public" :name "orders" :active true}]
+        (is (= [[nil "orders"]] (tables-read :postgres db-id "SELECT id FROM orders")))))
+    (testing "a table of the default schema whose name differs in case is another table"
+      (mt/with-temp [:model/Table _ {:db_id db-id :schema "public" :name "Orders" :active true}]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"without its schema"
+                              (tables-read :postgres db-id "SELECT id FROM orders")))))
+    (testing "a copied table of the default schema comes before one of another schema"
+      (ws.table-remapping/add-mapping! db-id {:schema "public" :table "orders"} {:schema "ws" :table "public__orders"})
+      (is (= [["ws" "public__orders"]] (tables-read :postgres db-id "SELECT id FROM orders")))
+      (ws.table-remapping/remove-mapping! db-id {:schema "public" :table "orders"}))
+    (testing "a table of the default schema that is gone does not count"
+      (mt/with-temp [:model/Table _ {:db_id db-id :schema "public" :name "orders" :active false}]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"without its schema"
+                              (tables-read :postgres db-id "SELECT id FROM orders")))))))
+
+(deftest mysql-copy-replaces-only-the-table-of-its-own-database-test
+  (doseq [details-key [:db :dbname]]
+    (testing (str "with the name of the database in the details as " details-key)
+      (mt/with-temp [:model/Database {db-id :id} {:engine :mysql :details {details-key "appdata"}}]
+        (with-provisioned-workspace-db!
+          db-id "appdata_ws"
+          (fn []
+            (ws.table-remapping/add-transform-target-mapping! db-id {:schema nil :name "orders" :type :table})
+            (is (= [["appdata_ws" "__orders"]] (tables-read :mysql db-id "SELECT id FROM orders")))
+            (is (= [["appdata_ws" "__orders"]] (tables-read :mysql db-id "SELECT id FROM appdata.orders")))
+            (is (= [["elsewhere" "orders"]] (tables-read :mysql db-id "SELECT id FROM elsewhere.orders")))))))))
+
+(deftest name-remapping-source-databases-test
+  (testing "a remapping stored without the name of its MySQL database gets it"
+    (mt/with-temp [:model/Database {db-id :id}       {:engine :mysql :details {:dbname "appdata"}}
+                   :model/Database {pg-id :id}       {:engine :postgres :details {:dbname "appdata"}}
+                   :model/Database {nameless-id :id} {:engine :mysql :details {}}]
+      (let [from     {:schema "" :table "orders"}
+            to       {:db "appdata_ws" :schema "" :table "__orders"}
+            mappings (fn [db-id] (update-keys (ws.table-remapping/all-mappings-for-db db-id) (juxt :db :schema :table)))]
+        (doseq [id [db-id pg-id nameless-id]]
+          (ws.table-remapping/add-mapping! id from to))
+        (dotimes [_ 2]
+          (ws/name-remapping-source-databases!)
+          (is (= {["appdata" "" "orders"] to} (mappings db-id))))
+        (testing "other remappings stay as they are"
+          (is (= {["" "" "orders"] to} (mappings pg-id)))
+          (is (= {["" "" "orders"] to} (mappings nameless-id))))
+        (testing "so that another run of its transform finds it"
+          (with-provisioned-workspace-db!
+            db-id "appdata_ws"
+            (fn []
+              (is (= {:db "appdata_ws" :schema nil :name "__orders"}
+                     (ws.table-remapping/add-transform-target-mapping! db-id {:schema nil :name "orders" :type :table})))
+              (is (= 1 (count (mappings db-id))))))))))
+  (testing "a remapping stored twice, without and with the name, is left once"
+    (mt/with-temp [:model/Database {db-id :id} {:engine :mysql :details {:dbname "appdata"}}]
+      (ws.table-remapping/add-mapping! db-id {:table "orders"} {:db "old_ws" :table "__orders"})
+      (ws.table-remapping/add-mapping! db-id {:db "appdata" :table "orders"} {:db "appdata_ws" :table "__orders"})
+      (ws/name-remapping-source-databases!)
+      (is (= {{:db "appdata" :schema "" :table "orders"} {:db "appdata_ws" :schema "" :table "__orders"}}
+             (ws.table-remapping/all-mappings-for-db db-id))))))

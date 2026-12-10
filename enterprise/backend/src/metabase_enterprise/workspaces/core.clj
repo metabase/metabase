@@ -289,6 +289,16 @@
       (ws.settings/instance-workspace! nil)))
   nil)
 
+(defn name-remapping-source-databases!
+  "Startup step for TableRemappings stored without the name of their source database, which an earlier version did on a
+  Database that names it `:dbname` in its details, such as a MySQL one made in the admin form. Store the name, so that
+  the remapping stands for that table only, and so that another run of the transform finds it."
+  []
+  (doseq [database (ws.db/databases (vec (ws.db/table-remapping-database-ids)))
+          :let     [source-database (:db (engine-namespace-positions database))]
+          :when    (not (str/blank? source-database))]
+    (table-remapping/set-source-database! (:id database) source-database)))
+
 (defenterprise workspace-mode?
   "EE impl: true iff this instance is a workspace (the `workspaces-enabled` setting
    is on). Single source of truth for gating features that conflict with workspace

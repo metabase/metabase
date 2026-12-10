@@ -612,7 +612,8 @@ def replace_names(sql: str, replacements_json: str, dialect: str = None) -> str:
         sql: SQL query string
         replacements_json: JSON-encoded map with keys:
             - schemas: {old_schema: new_schema}
-            - tables: list of [[{schema?, table}, new_name], ...]
+            - tables: list of [[{schema?, table}, new_name], ...]. A key without a schema matches the table in any
+              schema, and a key with the schema "" only a reference written without one.
             - columns: list of [[{schema?, table?, column}, new_name], ...]
         dialect: SQL dialect string
 
@@ -640,6 +641,9 @@ def replace_names(sql: str, replacements_json: str, dialect: str = None) -> str:
         # Names a bare column qualifier may refer to instead of a table: table and subquery aliases and CTE names. Folded,
         # because a reference matches a name whatever its case.
         aliases = {node.alias.lower() for node in ast.find_all(exp.Table, exp.Subquery, exp.CTE) if node.alias}
+        # The replacement, or None, of each table reference without an alias, by the folded table name: what a column
+        # qualifier without a schema names.
+        unaliased = {}
 
         def rename_fn(node):
             if isinstance(node, exp.Table):
@@ -649,12 +653,17 @@ def replace_names(sql: str, replacements_json: str, dialect: str = None) -> str:
                 new_schema = schemas.get(schema) or fold_lookup(folded_schemas, (schema,)) if schema else None
                 if new_schema:
                     _set_identifier(node, "db", new_schema, dialect)
+                # SQLGlot keeps the prefix of a T-SQL temp table out of its name, and `#orders` is not `orders`.
+                if temp_table_prefix(node):
+                    return node
                 # A CTE name shadows a real table of the same name, so an unqualified reference to one declared in an
                 # enclosing query names the CTE and must be left alone — renaming it would point the query at the
                 # replacement table and silently skip the CTE.
                 if not db and not schema and resolved_name(node, dialect) in shadowing_cte_names(node, dialect):
                     return node
                 replacement = _find_table_replacement(table_map, db, schema, table, _quoted_parts(node, "this"))
+                if not node.alias:
+                    unaliased.setdefault(table.lower(), []).append(replacement)
                 if replacement:
                     _replace_table(node, replacement, "catalog", "db", "this", dialect)
 
@@ -662,13 +671,18 @@ def replace_names(sql: str, replacements_json: str, dialect: str = None) -> str:
                 # SQLGlot uses "" (not None) for a missing qualifier part.
                 column, table = node.name, node.table
                 # A qualifier naming a replaced table (e.g. `public.orders.id`) follows the table. A qualifier without a
-                # schema may name an alias instead, which is left alone.
-                if table and (node.db or table.lower() not in aliases):
+                # schema follows the references to a table of that name, whatever their schema, when all of them are
+                # replaced alike. It may name an alias, or a nested column, instead, which is left alone.
+                replacement = None
+                if table and node.db:
                     replacement = _find_table_replacement(
                         table_map, node.catalog or None, node.db, table, _quoted_parts(node, "table")
                     )
-                    if replacement:
-                        _replace_table(node, replacement, "catalog", "db", "table", dialect)
+                elif table and table.lower() not in aliases:
+                    named = unaliased.get(table.lower()) or [None]
+                    replacement = named[0] if all(other == named[0] for other in named) else None
+                if replacement:
+                    _replace_table(node, replacement, "catalog", "db", "table", dialect)
                 # A column key matches a column qualified by the key's table, or an unqualified column with any table
                 # (the common case: "SELECT id FROM orders" with key {:table "orders" :column "id"}).
                 def column_matches(key_table, key_column):

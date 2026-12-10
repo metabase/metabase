@@ -26,7 +26,7 @@
    | Driver                              | db          | schema       | table_name |
    |-------------------------------------|-------------|--------------|------------|
    | Postgres / Redshift / H2            | \"\"        | schema       | table      |
-   | MySQL                               | \"\"        | \"\"         | table      |
+   | MySQL                               | database    | \"\"         | table      |
    | ClickHouse                          | \"\"        | db-name      | table      |
    | SQL Server                          | database    | schema       | table      |
    | BigQuery                            | project     | dataset      | table      |
@@ -46,12 +46,15 @@
    right slots from a `:model/Database` and `:model/Table` row."
   (:require
    [clojure.set :as set]
+   [clojure.string :as str]
    [metabase-enterprise.workspaces.core :as ws]
    [metabase-enterprise.workspaces.db :as ws.db]
    [metabase-enterprise.workspaces.models.table-remapping]
    [metabase-enterprise.workspaces.remapping.core :as ws.remapping]
    [metabase.driver :as driver]
    [metabase.driver.connection :as driver.conn]
+   [metabase.driver.sql :as driver.sql]
+   [metabase.driver.sql.util :as sql.u]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.query-processor.error-type :as qp.error-type]
    [metabase.sql-tools.core :as sql-tools]
@@ -271,25 +274,88 @@
                 (table-spec->sqlglot-key to-spec)]))
         remappings))
 
+(defn- unqualified-from-specs
+  "The from-specs of `remappings` that a table name without a namespace in front can name in `database`, as
+  `{:named [...] :unresolved [...]}`: such a name is certainly a table of `:named`, and may be one of `:unresolved`.
+
+  A name without a namespace is in the database that the connection opens for a driver without schemas, such as MySQL.
+  For any other driver it is in the default schema, but a warehouse can look in other schemas too (the `search_path` of
+  Postgres) when the default one has no table of that name. So a copied table of another schema is `:unresolved`,
+  unless Metabase knows an active Table of its name in the default schema. Every copied table is, when the default
+  schema is not known."
+  [driver database remappings]
+  (if (= :table-qualification-style/db-table (driver.sql/table-qualification-style driver))
+    {:named (filter #(= (:db %) (driver.sql/db-slot-value driver database)) (keys remappings))}
+    (let [default-schema (:default_schema database)
+          from-specs     (remove #(= no-level (:schema %)) (keys remappings))
+          {named true others false} (group-by #(= default-schema (:schema %)) from-specs)
+          ;; The parser matches an unquoted name whatever its case, and leaves one alone that matches two names.
+          named?         (into #{} (map (comp u/lower-case-en :table)) named)
+          others         (remove (comp named? u/lower-case-en :table) others)
+          known?         (if (and default-schema (seq others))
+                           (ws.db/active-table-names-in-schema (:id database) default-schema
+                                                               (into [] (comp (map :table) (distinct)) others))
+                           #{})]
+      {:named      named
+       :unresolved (remove (comp known? :table) others)})))
+
+(defn table-replacements
+  "What [[rewrite-sql]] needs to point the SQL that runs on `database` at the copies in `remappings`, a
+  `{from-spec to-spec}` map of `::table-spec`s (typically of `ws.remapping/remappings-for-db`):
+
+    - `:tables`, the replacement of each table reference, as `sql-tools/replace-names` takes it.
+    - `:unresolved`, a map of placeholder to from-specs. SQL that holds the placeholder after the replacement names a
+      table without its schema, and it is not known whether that is one of the from-specs.
+
+  Reads the app DB, so call it once for all the SQL of a query."
+  [driver database remappings]
+  (let [{:keys [named unresolved]} (unqualified-from-specs driver database remappings)
+        ;; an empty schema matches only a reference without one
+        unqualified-key            (fn [from-spec] {:schema "" :table (:table from-spec)})
+        ;; The parser quotes a name as the part that it replaces was, and here there is no schema to go by.
+        quoted                     (fn [table-key] (update-vals table-key #(sql.u/quote-name driver :table %)))
+        placeholder->from-specs    (into {}
+                                         (map-indexed (fn [i [_ from-specs]]
+                                                        [(format "__mb_unresolved_%d__" i) from-specs]))
+                                         (group-by (comp u/lower-case-en :table) unresolved))]
+    {:tables     (into (build-table-replacements remappings)
+                       (concat
+                        (for [from-spec named]
+                          [(unqualified-key from-spec) (quoted (table-spec->sqlglot-key (get remappings from-spec)))])
+                        (for [[placeholder from-specs] placeholder->from-specs
+                              from-spec                from-specs]
+                          [(unqualified-key from-spec) {:table placeholder}])))
+     :unresolved placeholder->from-specs}))
+
+(defn- check-resolved!
+  "Throw when `rewritten` SQL holds a placeholder of `unresolved`, see [[table-replacements]]."
+  [rewritten unresolved]
+  (doseq [[placeholder from-specs] unresolved
+          :when                    (str/includes? rewritten placeholder)]
+    (throw (ex-info (tru "This query names the table {0} without its schema, so Metabase can''t tell whether it means a table that has a copy in this workspace. Add the schema to the name: {1}."
+                         (:table (first from-specs))
+                         (str/join ", " (sort (map #(str (:schema %) "." (:table %)) from-specs))))
+                    {:type qp.error-type/invalid-query}))))
+
 (defn rewrite-sql
-  "Parse `sql` and rewrite every table reference whose `(schema, table)`, in any catalog, matches a
-   `from-spec` key in `remappings` to its `to-spec` counterpart. Returns the rewritten SQL.
+  "Parse `sql` and replace every reference to a table that has a copy with the copy, as `replacements` of
+  [[table-replacements]] say: a reference whose `(schema, table)`, in any catalog, is that of the table, and one without
+  a schema that resolves to the table. Returns the rewritten SQL.
 
-   `remappings` is a `{from-spec to-spec}` map of `::table-spec`s. Caller is responsible for
-   fetching it (typically `ws.remapping/remappings-for-db`).
-
-   Fail-closed: throws `ex-info` with `:type qp.error-type/qp` on parse failure. A workspace
-   child must not silently pass canonical refs through to the warehouse."
-  [driver sql remappings]
-  (try
-    (let [replacements {:tables (build-table-replacements remappings)}]
-      (sql-tools/replace-names driver sql replacements {:allow-unused? true}))
-    (catch Exception e
-      (throw (ex-info "Workspace table remapping failed: cannot parse SQL"
-                      {:type   qp.error-type/qp
-                       :sql    sql
-                       :driver driver}
-                      e)))))
+  Fail-closed, since a workspace child must not silently pass canonical refs through to the warehouse: throws `ex-info`
+  with `:type qp.error-type/qp` on parse failure, and with `:type qp.error-type/invalid-query` when a reference without
+  a schema may name a table that has a copy."
+  [driver sql {:keys [tables unresolved]}]
+  (let [rewritten (try
+                    (sql-tools/replace-names driver sql {:tables tables} {:allow-unused? true})
+                    (catch Exception e
+                      (throw (ex-info "Workspace table remapping failed: cannot parse SQL"
+                                      {:type   qp.error-type/qp
+                                       :sql    sql
+                                       :driver driver}
+                                      e))))]
+    (check-resolved! rewritten unresolved)
+    rewritten))
 
 ; TODO Is this the same as prune-no-level?
 (defn- spec->consumer-shape

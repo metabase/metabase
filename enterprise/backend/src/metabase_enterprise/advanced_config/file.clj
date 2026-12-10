@@ -305,10 +305,12 @@
 
 (defenterprise boot-initialize!
   "Read the config file from disk and run [[initialize!]] on it with `{{env VAR}}` templates expanded.
-  Does nothing when there is no config file, except the startup step for the removed `instance-workspace` setting
-  ([[ws/translate-instance-workspace-setting!]]). That step runs first, so that a `workspace` section naming the
-  schemas the old setting held finds them stored, and keeps their remap rows."
+  Does nothing when there is no config file, except two startup steps: the one for the removed `instance-workspace`
+  setting ([[ws/translate-instance-workspace-setting!]]), and [[ws/name-remapping-source-databases!]]. The first runs
+  before the file is read, so that a `workspace` section naming the schemas the old setting held finds them stored, and
+  keeps their remap rows."
   :feature :none
   []
   (ws/translate-instance-workspace-setting!)
+  (ws/name-remapping-source-databases!)
   (initialize! (config-from-disk) {:expand-templates? true}))

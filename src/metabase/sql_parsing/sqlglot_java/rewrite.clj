@@ -236,9 +236,12 @@
   "Port of `rewrite` and `rename_fn` in `replace_names`."
   [stmt {:keys [schemas folded-schemas table-map column-map]} dialect]
   ;; Names a bare column qualifier may refer to instead of a table: table and subquery aliases and CTE names.
-  (let [aliases (into #{}
-                      (keep #(ast/lower (not-empty (ast/node-alias %))))
-                      (ast/find-all stmt Expressions$Table Expressions$Subquery Expressions$CTE))]
+  (let [aliases   (into #{}
+                        (keep #(ast/lower (not-empty (ast/node-alias %))))
+                        (ast/find-all stmt Expressions$Table Expressions$Subquery Expressions$CTE))
+        ;; The replacement, or nil, of each table reference without an alias, by the folded table name: what a column
+        ;; qualifier without a schema names.
+        unaliased (volatile! {})]
     ;; Mutated in place, not through a transform whose copy detaches a node from its parents: a CTE only shadows a
     ;; table for the query that declares it, which is a question about ancestors.
     (doseq [table (vec (ast/find-all stmt Expressions$Table))]
@@ -250,26 +253,40 @@
         (when (seq new-schema)
           (set-identifier! table "db" new-schema dialect))
         ;; A CTE name shadows a real table of the same name, so an unqualified reference to one declared in an
-        ;; enclosing query names the CTE and is left alone.
-        (when-not (and (nil? db) (empty? schema)
-                       (contains? (references/shadowing-cte-names table dialect)
-                                  (references/resolved-name table dialect)))
-          ;; The schema is "" when the reference has none, as in sqlglot, so it only matches a key without one
-          ;; through the bare-table shape.
-          (when-let [replacement (usable (find-table-replacement table-map db schema table-name
-                                                                 (quoted-parts table "this")))]
-            (replace-table! table replacement "this" dialect)))))
+        ;; enclosing query names the CTE and is left alone. So is a T-SQL temp table: the parser keeps its prefix out
+        ;; of its name, and `#orders` is not `orders`.
+        (when-not (or (seq (references/temp-table-prefix table))
+                      (and (nil? db) (empty? schema)
+                           (contains? (references/shadowing-cte-names table dialect)
+                                      (references/resolved-name table dialect))))
+          ;; The schema is "" when the reference has none, as in sqlglot, so it only matches a key whose schema is ""
+          ;; or, through the bare-table shape, one without a schema.
+          (let [replacement (usable (find-table-replacement table-map db schema table-name (quoted-parts table "this")))]
+            (when (empty? (ast/node-alias table))
+              (vswap! unaliased update (ast/lower table-name) (fnil conj []) replacement))
+            (when replacement
+              (replace-table! table replacement "this" dialect))))))
     (doseq [column (vec (ast/find-all stmt Expressions$Column))]
       (let [column-name (ast/node-name column)
             table-ref   (ast/text column "table")
             column-db   (ast/text column "db")]
-        ;; A qualifier naming a replaced table follows the table. One without a schema may name an alias instead,
-        ;; which is left alone.
-        (when (and (seq table-ref) (or (seq column-db) (not (contains? aliases (ast/lower table-ref)))))
-          (when-let [replacement (usable (find-table-replacement table-map (not-empty (ast/text column "catalog"))
+        ;; A qualifier naming a replaced table follows the table. One without a schema follows the references to a table
+        ;; of that name, whatever their schema, when all of them are replaced alike. It may name an alias, or a nested
+        ;; column, instead, which is left alone.
+        (when-let [replacement (cond
+                                 (empty? table-ref)
+                                 nil
+
+                                 (seq column-db)
+                                 (usable (find-table-replacement table-map (not-empty (ast/text column "catalog"))
                                                                  column-db table-ref
-                                                                 (quoted-parts column "table")))]
-            (replace-table! column replacement "table" dialect)))
+                                                                 (quoted-parts column "table")))
+
+                                 (not (contains? aliases (ast/lower table-ref)))
+                                 (let [named (get @unaliased (ast/lower table-ref))]
+                                   (when (and (seq named) (apply = named))
+                                     (first named))))]
+          (replace-table! column replacement "table" dialect))
         ;; A column key matches a column qualified by the key's table, or an unqualified column with any table. The
         ;; first matching key decides.
         (let [[_ new-column] (first (filter (fn [[[_ key-table key-column]]]

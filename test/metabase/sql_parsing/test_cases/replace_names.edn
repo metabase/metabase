@@ -161,4 +161,35 @@
    :dialect      "snowflake"
    :sql          "SELECT \"Weird Name\".\"Col A\" FROM \"Weird Name\""
    :replacements {:tables [[{:table "Weird Name"} {:db nil :schema nil :table "TMP_T"}]]}
-   :expected     "SELECT \"TMP_T\".\"Col A\" FROM \"TMP_T\""}]}
+   :expected     "SELECT \"TMP_T\".\"Col A\" FROM \"TMP_T\""}
+
+  {:name         "a key with an empty schema replaces only a reference without a schema"
+   :dialect      "postgres"
+   :sql          "SELECT kpi.v, s.v FROM kpi JOIN sales.kpi AS s ON kpi.id = s.id"
+   :replacements {:tables [[{:schema "" :table "kpi"} {:schema "ws" :table "public__kpi"}]]}
+   :expected     "SELECT ws.public__kpi.v, s.v FROM ws.public__kpi JOIN sales.kpi AS s ON ws.public__kpi.id = s.id"}
+
+  {:name         "a column qualifier without a schema follows the replaced table it names"
+   :dialect      "postgres"
+   :sql          "SELECT kpi.v FROM sales.kpi"
+   :replacements {:tables [[{:schema "sales" :table "kpi"} {:schema "ws" :table "sales__kpi"}]
+                           [{:schema "" :table "kpi"} {:schema "ws" :table "public__kpi"}]]}
+   :expected     "SELECT ws.sales__kpi.v FROM ws.sales__kpi"}
+
+  {:name         "a column qualifier without a schema that names a table with no replacement is left alone"
+   :dialect      "mysql"
+   :sql          "SELECT kpi.v FROM sales.kpi"
+   :replacements {:tables [[{:schema "" :table "kpi"} {:schema "ws" :table "__kpi"}]]}
+   :expected     "SELECT kpi.v FROM sales.kpi"}
+
+  {:name         "a qualifier that names no table of the query, such as a nested column, is left alone"
+   :dialect      "clickhouse"
+   :sql          "SELECT kpi.v FROM events"
+   :replacements {:tables [[{:schema "" :table "kpi"} {:schema "ws" :table "public__kpi"}]]}
+   :expected     "SELECT kpi.v FROM events"}
+
+  {:name         "a T-SQL temp table is not the table of its name"
+   :dialect      "tsql"
+   :sql          "SELECT v FROM #kpi"
+   :replacements {:tables [[{:schema "" :table "kpi"} {:schema "ws" :table "dbo__kpi"}]]}
+   :expected     "SELECT v FROM #kpi"}]}

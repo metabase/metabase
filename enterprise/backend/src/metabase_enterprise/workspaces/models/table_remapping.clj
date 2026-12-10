@@ -113,6 +113,20 @@
     (u/prog1 (ws.db/upsert-table-remapping! database-id from-spec to-spec)
       (invalidate! [database-id]))))
 
+(mu/defn set-source-database!
+  "Set the source database of the TableRemappings of the Database with `database-id` that were stored without one to
+  `source-database`. One that repeats a TableRemapping stored with it is deleted."
+  [database-id     :- ms/PositiveInt
+   source-database :- :string]
+  (t2/with-transaction [_conn]
+    (let [{nameless "" named source-database} (group-by :from_db (ws.db/table-remappings-of-database database-id))
+          source                              (juxt :from_schema :from_table_name)
+          named?                              (into #{} (map source) named)]
+      (when (seq nameless)
+        (ws.db/delete-table-remappings-by-id! (into [] (comp (filter (comp named? source)) (map :id)) nameless))
+        (ws.db/set-source-database-of-table-remappings! database-id source-database)
+        (invalidate! [database-id])))))
+
 (mu/defn delete-table-remapping!
   "Delete the TableRemapping of the Database with `database-id` whose source is `from-spec`, returning the number of
   rows deleted."
