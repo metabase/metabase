@@ -60,9 +60,10 @@
                            "know is ignored, so that a newer receiver is not refused")}
    [:database        ms/NonBlankString]
    [:engine          ms/NonBlankString]
-   ;; optional, so that the request of a version 1 receiver, which has none, gets the refusal of its format version;
-   ;; an answer must repeat it
+   ;; these two are optional, so that the request of a version 1 receiver, which has neither, gets the refusal of its
+   ;; format version; an answer must repeat both
    [:receiver_database_id {:optional true} ms/PositiveInt]
+   [:receiver_instance_id {:optional true} ms/NonBlankString]
    [:format_versions [:sequential {:min 1} :int]]
    [:schema_filters  {:optional true} [:maybe ::tables/schema-filter]]
    [:known           {:optional true} [:maybe ::known]]])
@@ -120,20 +121,21 @@
                          [:type ms/NonBlankString]]]])
 
 (mr/def ::envelope
-  "What a receiver needs of an answer before it reads its entries: the format version, the Database it is for, a type
-  for each batch, and whether there is more. It refuses an answer without them."
+  "What a receiver needs of an answer before it reads its entries: the format version, the Database and the Metabase it
+  is for, a type for each batch, and whether there is more. It refuses an answer without them."
   [:map
    [:format_version :int]
    [:database       ms/NonBlankString]
    [:engine         ms/NonBlankString]
    [:receiver_database_id ms/PositiveInt]
+   [:receiver_instance_id ms/NonBlankString]
    [:batches        [:sequential [:map [:type ms/NonBlankString]]]]
    [:more           :boolean]])
 
 (mr/def ::response
   "An answer. It names the Database of its request, by `database` and `engine`, and repeats the request's
-  `receiver_database_id`, so that a receiver can refuse an answer that is for another Database, also one of its own
-  with the same name and engine."
+  `receiver_database_id` and `receiver_instance_id`. So a receiver can refuse an answer that is for another Database
+  with the same name and engine, also one of its own, and one of another Metabase with the same id."
   [:merge
    ::envelope
    [:map

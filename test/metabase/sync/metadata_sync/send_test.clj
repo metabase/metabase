@@ -59,6 +59,7 @@
    (through-json (send/changes-response! (through-json (merge {:database             database-name
                                                                :engine               "h2"
                                                                :receiver_database_id 1
+                                                               :receiver_instance_id "receiver"
                                                                :format_versions      [wire/format-version]}
                                                               more))))))
 
@@ -122,6 +123,7 @@
 (defn- error-data! [database-name more]
   (try
     (send/changes-response! (u/remove-nils (merge {:database database-name :engine "h2" :receiver_database_id 1
+                                                   :receiver_instance_id "receiver"
                                                    :format_versions [wire/format-version]}
                                                   more)))
     nil

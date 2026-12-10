@@ -9,6 +9,7 @@
    [metabase.sync.metadata-sync.receive :as receive]
    [metabase.sync.metadata-sync.send :as send]
    [metabase.sync.metadata-sync.wire :as wire]
+   [metabase.sync.settings :as sync.settings]
    [metabase.sync.util :as sync-util]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -79,6 +80,7 @@
      :database             db-name
      :engine               (name engine)
      :receiver_database_id database-id
+     :receiver_instance_id (sync.settings/site-uuid-for-metadata-sync)
      :batches              (mapv with-hashes batches)
      :more                 false}))
 
@@ -176,11 +178,12 @@
                  :model/Database {pg-id :id}               {:engine  :postgres
                                                             :details {:schema-filters-type     "inclusion"
                                                                       :schema-filters-patterns "PUBLIC"}}]
-    (testing (str "a request names the Database by name and engine, and its own Database by id, the format versions "
-                  "this receiver reads, and what it has: no blocks, and the hash of its database values")
+    (testing (str "a request names the Database by name and engine, its own Database and Metabase by id, the format "
+                  "versions this receiver reads, and what it has: no blocks, and the hash of its database values")
       (is (= {:database             db-name
               :engine               "h2"
               :receiver_database_id db-id
+              :receiver_instance_id (sync.settings/site-uuid-for-metadata-sync)
               :format_versions      [wire/format-version]
               :known                {:tables [] :links [] :stats [] :database (wire/database-hash {})}}
              (receive/request! db-id))))
@@ -541,6 +544,9 @@
       (testing "an answer that names no receiver Database is malformed"
         (is (= {:status-code 422 :error-code "metadata-sync-malformed-response"}
                (refusal! receiver-id (dissoc good :receiver_database_id)))))
+      (testing "an answer that names no receiver Metabase is malformed"
+        (is (= {:status-code 422 :error-code "metadata-sync-malformed-response"}
+               (refusal! receiver-id (dissoc good :receiver_instance_id)))))
       (testing "an answer that names no Database is malformed"
         (is (= {:status-code 422 :error-code "metadata-sync-malformed-response"}
                (refusal! receiver-id (dissoc good :database)))))
@@ -550,6 +556,24 @@
       (testing "the message does not repeat the name"
         (is (not (re-find #"Some other"
                           (refusal-message! receiver-id (assoc good :database "Some other Database")))))))))
+
+(deftest an-answer-to-another-metabase-is-refused-test
+  (do-with-sender-and-receiver!
+   (fn [_tables sender-name receiver-id _sender]
+     (seed! sender-name receiver-id)
+     (let [before       (metadata receiver-id)
+           ;; the other Metabase has a Database of the same id, name and engine
+           other-answer (-> (mt/with-temporary-setting-values [site-uuid-for-metadata-sync (str (random-uuid))]
+                              (sender-answer! sender-name (receive/request! receiver-id)))
+                            (assoc :batches [{:type "tables" :covers [{:from nil :to nil}] :tables []}]))
+           own-answer   (assoc other-answer :receiver_instance_id (sync.settings/site-uuid-for-metadata-sync))]
+       (testing "an answer to the request of another Metabase is refused, and retires no Table"
+         (is (= {:status-code 422 :error-code "metadata-sync-answer-of-another-database"}
+                (refusal! receiver-id other-answer)))
+         (is (= before (metadata receiver-id))))
+       (testing "the same answer to this Metabase's own request retires the Tables that it does not list"
+         (is (=? {:counts {:tables_retired pos-int?}}
+                 (receive/apply-response! receiver-id own-answer))))))))
 
 (deftest values-the-receiver-does-not-accept-are-dropped-test
   (let [in-table (fn [answer column value] (assoc-in answer [:batches 0 :tables 0 column] value))

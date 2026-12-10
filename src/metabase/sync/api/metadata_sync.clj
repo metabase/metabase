@@ -7,7 +7,8 @@
 
   The app repeats `request`, `changes` and `apply` while the result of `apply` has `more`, and stops with an error
   when it has `more` and no `progress`. After a lost response of `apply`, the app sends a new request, not the same
-  answer again: an answer applied again writes nothing, so it has no `progress`.
+  answer again. The first `apply` after that can have no `progress` although the copy can go on, so the app does not
+  stop there. The app never applies an answer after a later one: that would undo what the later one did.
 
   The routes read and write the metadata of the default remote sync worktree, as sync does."
   (:require
@@ -31,7 +32,7 @@
   soft limit: the tables (each Table with its Fields) while a tables block differs, else the links (FK targets) while a
   links block differs, else the stats (row counts and field values). Each batch names the key ranges it describes in
   full (`covers`), and each entry has a `hash`. `more` says whether to ask again. Every answer names the `database` and
-  `engine` of its request. Needs a superuser.
+  `engine` of its request, and repeats its `receiver_database_id` and `receiver_instance_id`. Needs a superuser.
 
   Errors, each with an `error-code` in the body, so that a caller can tell them from a 404 of a Metabase without this
   endpoint:
@@ -43,8 +44,8 @@
   - 409 `metadata-sync-database-ambiguous`: several Databases have this name and engine.
   - 422 `metadata-sync-database-not-ready`: the Database's first sync is not complete.
 
-  A request that names the version this Metabase writes and has no `receiver_database_id` gets a 400 with no error
-  code."
+  A request that names the version this Metabase writes and has no `receiver_database_id` or no `receiver_instance_id`
+  gets a 400 with no error code."
   [_route-params
    _query-params
    body :- ::wire/request]
@@ -54,7 +55,8 @@
 
 (api.macros/defendpoint :post "/metadata/request" :- ::wire/request
   "The request to send to the other Metabase's `POST /api/warehouse/metadata/changes` for the metadata of the Database
-  with `database_id`, with what this Metabase has of it, as blocks of hashes. Needs a superuser. No sync of the
+  with `database_id`, with what this Metabase has of it, as blocks of hashes. `receiver_instance_id` names this
+  Metabase, so that it can refuse an answer to the request of another one. Needs a superuser. No sync of the
   Database may run until the copy ends: the caller sees to that, for example with `disable-auto-sync` on.
 
   Errors, each with an `error-code` in the body:
@@ -88,8 +90,10 @@
   default schema, and whether each Table is writable, with one query for each of the two values, not one per Table.
   Needs a superuser.
 
-  An answer is applied in one transaction, so a refused answer writes nothing and can be sent again. An answer
-  applied again writes nothing, and so it has no `progress`: after a lost response, send a new request.
+  An answer is applied in one transaction, so a refused answer writes nothing and can be sent again. `more` with no
+  `progress` means that the copy cannot finish. After a lost response, send a new request: the first answer applied
+  after that can have no `progress` although the copy can go on. Never apply an answer after a later one, which would
+  undo what the later one did.
 
   What only a newer sender sends is left out: a key, a batch type or a link kind that this version does not know, a
   value it does not take, such as a type that only a newer Metabase knows or a name longer than its column, and an
@@ -104,9 +108,9 @@
 
   - `metadata-sync-format-version-differs`: the answer has a format version that this version does not read.
   - `metadata-sync-malformed-response`: the answer has no format version, Database, engine, `receiver_database_id`,
-    `more`, or list of batches with a type each.
+    `receiver_instance_id`, `more`, or list of batches with a type each.
   - `metadata-sync-answer-of-another-database`: the answer names another Database or engine than this one, or is the
-    answer to a request for another Database of this Metabase.
+    answer to a request for another Database of this Metabase or to a request of another Metabase.
 
   And `metadata-sync-apply-failed` for a write that failed. No 422 message holds a value of the answer other than its
   format version."

@@ -4,8 +4,9 @@
   A copy is a loop that something outside Metabase runs, since no Metabase calls another: build a request with
   [[request!]], send it to the other Metabase's `POST /api/warehouse/metadata/changes`, and give the answer to
   [[apply-response!]], again while its result has `more`. The receiver's stored hashes of what it merged are the only
-  state: each request is built from them, so a copy that was cut short goes on from what was applied, and an answer
-  applied again writes nothing.
+  state: each request is built from them, so a copy that was cut short goes on from what was applied. An answer
+  is compared with what the receiver has now, not with the request that it answers: applied again it writes nothing,
+  but applied after a later answer it undoes what the later one did.
 
   A copy into a Database with no Tables fills it; a copy into one that has the sender's metadata from an earlier copy
   makes it equal to the sender's again. How an answer is merged is in [[metabase.sync.metadata-sync.merge]],
@@ -30,6 +31,7 @@
    [metabase.sync.metadata-sync.pages :as pages]
    [metabase.sync.metadata-sync.tables :as tables]
    [metabase.sync.metadata-sync.wire :as wire]
+   [metabase.sync.settings :as sync.settings]
    [metabase.sync.util :as sync-util]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
@@ -147,15 +149,16 @@
 
 (mu/defn request! :- ::wire/request
   "The request to send to the other Metabase for the metadata of the Database with `database-id`. It names the Database
-  by name and engine, and by its id here, which the answer repeats, with its schema filters, and what the receiver has
-  of it. First it deletes the stored hashes of what a write that was not a merge's changed since the last merge (see
-  [[forget-changed!]])."
+  by name and engine, and by its id and the id of this Metabase, which the answer repeats, with its schema filters,
+  and what the receiver has of it. First it deletes the stored hashes of what a write that was not a merge's changed
+  since the last merge (see [[forget-changed!]])."
   [database-id :- ::lib.schema.id/database]
   (let [database (receiving-database database-id)]
     (u/remove-nils
      {:database             (:name database)
       :engine               (u/qualified-name (:engine database))
       :receiver_database_id database-id
+      :receiver_instance_id (sync.settings/site-uuid-for-metadata-sync)
       :format_versions      [wire/format-version]
       :schema_filters       (schema-filters database-id)
       :known                (known! database)})))
@@ -224,6 +227,7 @@
 
 (defn- check-database [database response]
   (when-not (and (= (:id database) (:receiver_database_id response))
+                 (= (sync.settings/site-uuid-for-metadata-sync) (:receiver_instance_id response))
                  (= (:name database) (:database response))
                  (= (u/qualified-name (:engine database)) (:engine response)))
     (throw (refused (tru "The answer of the other Metabase is for another Database than {0}."
@@ -232,9 +236,9 @@
 
 (defn- check-response
   "Throw unless `response` is an answer this version can apply to `database`: of its format version, with the envelope
-  of an answer, and for this Database by id, name and engine. An entry it cannot read, and what it does not know or
-  take, is left out, not refused (see [[accept/accepted-response]]). No error repeats a value of the answer other than
-  its format version: the values are warehouse metadata."
+  of an answer, and for this Database of this Metabase, by id, name and engine. An entry it cannot read, and what
+  it does not know or take, is left out, not refused (see [[accept/accepted-response]]). No error repeats a value
+  of the answer other than its format version: the values are warehouse metadata."
   [database response]
   (check-format-version response)
   (check-shape response)
@@ -291,13 +295,15 @@
 (mu/defn apply-response! :- ::result
   "Apply the other Metabase's `response` to a [[request!]] for the Database with `database-id`, and return whether
   there is more to ask for (`:more`), whether the answer changed what the next request is built from (`:progress`),
-  and counts of what it did. A caller asks again while `:more`; when `:more` is true and `:progress` false, the next
-  answer would be the same, and the caller stops with an error. An answer applied again writes nothing, so it has no
-  `:progress`: after a lost response, the caller sends a new request.
+  and counts of what it did. A caller asks again while `:more`. `:more` with no `:progress` means that the copy cannot
+  finish, and the caller stops with an error, except for the first apply after a lost response. There the caller sends
+  a new request, which can get the same answer again while the first apply of it still runs: the second apply then has
+  no `:progress`, and the copy can go on. A caller never applies an answer after a later one, which would undo what the
+  later one did.
 
-  Before any write it refuses, with an `:error-code` in the ex-data, an answer of a format version it does not read,
-  one without the envelope of an answer, and one that is for another Database. It leaves out what only a newer sender
-  sends, what it does not take, and what it cannot read, and counts it:
+  Before any write it refuses, with an `:error-code` in the ex-data, an answer of a format version it does not read, one
+  without the envelope of an answer, and one that is for another Database or another Metabase. It leaves out what only
+  a newer sender sends, what it does not take, and what it cannot read, and counts it:
 
   - a key that it does not know: not counted. A null is a key left out.
   - a value that it does not take, such as one longer than its column: `values_dropped`.

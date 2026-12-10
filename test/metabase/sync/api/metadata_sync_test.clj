@@ -3,6 +3,7 @@
    [clojure.test :refer :all]
    [metabase.sync.metadata-sync.blocks :as blocks]
    [metabase.sync.metadata-sync.wire :as wire]
+   [metabase.sync.settings :as sync.settings]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.warehouse-schema.models.table :as table]
@@ -39,7 +40,12 @@
   ([database-name]
    (request database-name {}))
   ([database-name more]
-   (merge {:database database-name :engine "h2" :receiver_database_id 1 :format_versions [wire/format-version]} more)))
+   (merge {:database             database-name
+           :engine               "h2"
+           :receiver_database_id 1
+           :receiver_instance_id "receiver"
+           :format_versions      [wire/format-version]}
+          more)))
 
 ;;; ------------------------------------------------ Sender ------------------------------------------------
 
@@ -49,7 +55,7 @@
     (let [{:keys [batches] :as response} (mt/user-http-request :crowberto :post 200 changes-url (request db-name))]
       (testing "the answer names the format version and its Database, and says there is more"
         (is (= {:format_version wire/format-version :database db-name :engine "h2" :receiver_database_id 1
-                :batches ["database" "tables"] :more true}
+                :receiver_instance_id "receiver" :batches ["database" "tables"] :more true}
                (update response :batches #(mapv :type %)))))
       (testing "the tables are every Table, in key order"
         (is (= [[nil "loose"] ["public" "orders"] ["public" "people"]]
@@ -97,14 +103,15 @@
     [status (:error-code body)]))
 
 (deftest sender-errors-test
-  (testing "a request of a version 1 receiver, which has no `receiver_database_id`, gets 400 with its own error code"
+  (testing "a request of a version 1 receiver, which names no receiver, gets 400 with its own error code"
     (is (= [400 "metadata-sync-format-version-not-read"]
            (error-code changes-url (-> (request (mt/random-name))
-                                       (dissoc :receiver_database_id)
+                                       (dissoc :receiver_database_id :receiver_instance_id)
                                        (assoc :format_versions [1]))))))
   (mt/with-temp [:model/Database {database-name :name} {:initial_sync_status "complete"}]
-    (testing "a request of this version with no `receiver_database_id` gets 400"
-      (is (= 400 (first (error-code changes-url (dissoc (request database-name) :receiver_database_id)))))))
+    (doseq [k [:receiver_database_id :receiver_instance_id]]
+      (testing (format "a request of this version with no `%s` gets 400" (name k))
+        (is (= 400 (first (error-code changes-url (dissoc (request database-name) k))))))))
   (testing "a name that no Database has gets 404 with its own error code"
     (is (= [404 "metadata-sync-database-not-found"] (error-code changes-url (request (mt/random-name))))))
   (let [database-name (mt/random-name)]
@@ -125,6 +132,7 @@
    :database             (t2/select-one-fn :name :model/Database :id db-id)
    :engine               "h2"
    :receiver_database_id db-id
+   :receiver_instance_id (sync.settings/site-uuid-for-metadata-sync)
    :batches              (vec batches)
    :more                 false})
 
@@ -165,6 +173,11 @@
       (is (= [422 "metadata-sync-answer-of-another-database"]
              (error-code apply-url {:database_id db-id
                                     :response    (assoc (answer-of db-id one-table) :database "Another")}))))
+    (testing "an answer to the request of another Metabase gets 422"
+      (is (= [422 "metadata-sync-answer-of-another-database"]
+             (error-code apply-url {:database_id db-id
+                                    :response    (assoc (answer-of db-id one-table)
+                                                        :receiver_instance_id "another")}))))
     (testing "a write that fails gets 422, and the body says nothing of the cause"
       (mt/with-dynamic-fn-redefs [table/create-tables! (fn [_rows]
                                                          (throw (ex-info "the app DB refused wrens" {})))]

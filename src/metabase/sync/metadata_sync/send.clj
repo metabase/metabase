@@ -58,14 +58,15 @@
 (mu/defn changes-response! :- ::wire/response
   "The answer to `request`: what differs between the Database it names and the receiver's blocks in `known`, up to a
   soft limit, and whether there is more. The database values come first, when their hash differs from the
-  receiver's. Every answer names the request's Database and engine, and repeats its `receiver_database_id`."
-  [{database-name :database receiver-id :receiver_database_id format-versions :format_versions
-    schema-filter :schema_filters :keys [engine known]} :- ::wire/request]
+  receiver's. Every answer names the request's Database and engine, and repeats its `receiver_database_id`
+  and `receiver_instance_id`."
+  [{database-name :database receiver-id :receiver_database_id instance-id :receiver_instance_id
+    format-versions :format_versions schema-filter :schema_filters :keys [engine known]} :- ::wire/request]
   (check-format-versions format-versions)
-  (when-not receiver-id
+  (when-not (and receiver-id instance-id)
     (throw (ex-info
-            (tru "This request names no Database of its receiver: format version {0} needs `receiver_database_id`."
-                 (str wire/format-version))
+            (tru "This request does not name its receiver: format version {0} needs {1} and {2}."
+                 (str wire/format-version) "`receiver_database_id`" "`receiver_instance_id`")
             {:status-code 400})))
   (let [{database-id :id :as database} (served-database database-name engine)
         {:keys [batches more]}         (changes/changes! database-id
@@ -75,5 +76,6 @@
      :database             database-name
      :engine               engine
      :receiver_database_id receiver-id
+     :receiver_instance_id instance-id
      :batches              (into (vec (database-batch database (:database known))) batches)
      :more                 more}))
