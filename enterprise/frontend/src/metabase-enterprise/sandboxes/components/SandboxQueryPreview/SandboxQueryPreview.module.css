@@ -1,0 +1,8 @@
+.preview {
+  height: 20rem;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--mb-color-border-neutral);
+  border-radius: var(--mantine-radius-md);
+  overflow: hidden;
+}

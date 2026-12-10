@@ -9,6 +9,7 @@ import {
   setupRecentViewsAndSelectionsEndpoints,
   setupTokenStatusEndpoint,
   setupUserAttributesEndpoint,
+  setupValidateSandboxEndpoint,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
@@ -557,7 +558,7 @@ function setupSandboxingModalEndpoints(
   });
   setupRecentViewsAndSelectionsEndpoints([]);
   setupAdhocQueryMetadataEndpoint(createMockCardQueryMetadata({ databases }));
-  fetchMock.post("path:/api/mt/gtap/validate", 204);
+  setupValidateSandboxEndpoint();
   groups.forEach((group) => {
     fetchMock.get(`path:/api/permissions/group/${group.id}`, {
       ...group,

@@ -1,33 +1,31 @@
-/* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- FIXME: any-typed values */
 import cx from "classnames";
-import { useState } from "react";
-import { useAsyncFn } from "react-use";
+import { useId, useMemo, useState } from "react";
 import { c, jt, t } from "ttag";
 import _ from "underscore";
 
 import {
-  skipToken,
-  useGetCardQuery,
+  useCopySandboxQuestionsMutation,
   useGetPermissionsGroupQuery,
   useGetTableQuery,
   useValidateGroupTableAccessPolicyMutation,
 } from "metabase/api";
 import { getErrorMessage } from "metabase/api/utils/errors";
-import { ActionButton } from "metabase/common/components/ActionButton";
-import {
-  QuestionPickerModal,
-  getQuestionPickerValue,
-} from "metabase/common/components/Pickers/QuestionPicker";
-import { QuestionName } from "metabase/common/components/QuestionName";
+import { shouldDisableItemNotInDb } from "metabase/common/components/Pickers/DataPicker";
+import { QuestionPickerModal } from "metabase/common/components/Pickers/QuestionPicker";
 import { useToggle } from "metabase/common/hooks/use-toggle";
 import { useTranslateContent } from "metabase/content-translation/hooks";
 import CS from "metabase/css/core/index.css";
+import {
+  CardMetadataOverridesContext,
+  useMetadataProvider,
+} from "metabase/metadata-store";
 import { QuestionLoader } from "metabase/questions/components/QuestionLoader";
 import {
-  ActionIcon,
-  Box,
+  Alert,
   Button,
   Center,
+  Code,
+  Group,
   Icon,
   Loader,
   Menu,
@@ -35,131 +33,311 @@ import {
   Radio,
   Stack,
   Text,
+  Title,
 } from "metabase/ui";
-import * as Urls from "metabase/urls";
 import { getName } from "metabase/utils/name";
+import { useShownSandboxQuery } from "metabase-enterprise/sandboxes/hooks/use-shown-sandbox-query";
 import { useTableCard } from "metabase-enterprise/sandboxes/hooks/use-table-card";
 import type {
-  GroupTableAccessPolicyDraft,
-  GroupTableAccessPolicyParams,
+  AttributeRemappingsDraft,
+  SandboxDraft,
+  SandboxQueryDraft,
 } from "metabase-enterprise/sandboxes/types";
+import {
+  EMPTY_REMAPPINGS,
+  getColumnRemappings,
+  getNewNativeSandboxQuery,
+  getReachedQuestions,
+  getSandboxQueryCard,
+  setsSandboxQuery,
+} from "metabase-enterprise/sandboxes/utils";
 import * as Lib from "metabase-lib";
 import type {
+  CardId,
+  DatabaseId,
+  DatasetQuery,
   GroupId,
   GroupTableAccessPolicy,
+  GroupTableAccessPolicyWrite,
   IconName,
+  ParameterTarget,
   Table,
+  TableId,
+  UnsavedCard,
   UserAttributeKey,
 } from "metabase-types/api";
+import {
+  isStructuredDimensionTarget,
+  isTemplateTagTarget,
+} from "metabase-types/guards";
 
 import {
   AttributeOptionsEmptyState,
   DataAttributeMappingEditor,
 } from "../AttributeMappingEditor";
+import {
+  SandboxQueryEditor,
+  type SandboxQueryEditorResult,
+} from "../SandboxQueryEditor";
+import { SandboxQueryPreview } from "../SandboxQueryPreview";
 
-import S from "./EditSandboxingModal.module.css";
+type PolicyMode = "column" | "query";
 
-const getNormalizedPolicy = (
-  policy: GroupTableAccessPolicy | GroupTableAccessPolicyDraft,
-  shouldUseSavedQuestion: boolean,
-): GroupTableAccessPolicy => {
-  // Unjustified type cast. FIXME
-  return {
-    ...policy,
-    card_id: shouldUseSavedQuestion ? policy.card_id : null,
-    attribute_remappings: _.pick(
-      policy.attribute_remappings,
-      (value, key) => value != null && key != null,
-    ),
-  } as GroupTableAccessPolicy;
+type StagedQuery = SandboxQueryDraft & {
+  /** The saved question `query` was copied from; `undefined` keeps the one the sandbox has. */
+  sourceQuestionId: CardId | null | undefined;
 };
 
-const getDraftPolicy = ({
-  tableId,
-  groupId,
-}: GroupTableAccessPolicyParams): GroupTableAccessPolicyDraft => {
-  return {
-    table_id: parseInt(String(tableId)),
-    group_id: parseInt(String(groupId)),
-    card_id: null,
-    attribute_remappings: { "": null },
-  };
-};
+const getStoredQuery = (policy: GroupTableAccessPolicy | undefined) =>
+  policy?.questions[0]?.query ?? null;
 
-const isPolicyValid = (
-  policy: GroupTableAccessPolicy,
-  shouldUseSavedQuestion: boolean,
-) => {
-  if (shouldUseSavedQuestion) {
-    return policy.card_id != null;
+const getDraftQuery = (draft: SandboxDraft | undefined): StagedQuery | null =>
+  draft?.write.query != null
+    ? {
+        query: draft.write.query,
+        questions: draft.questions,
+        sourceQuestionId: draft.write.source_question_id,
+      }
+    : null;
+
+const getInitialMode = (
+  policy: GroupTableAccessPolicy | undefined,
+  draft: SandboxDraft | undefined,
+): PolicyMode => {
+  if (draft?.write.query != null) {
+    return "query";
   }
+  if (draft?.write.query === null) {
+    return "column";
+  }
+  return getStoredQuery(policy) != null ? "query" : "column";
+};
 
-  return Object.entries(policy.attribute_remappings).length > 0;
+type PolicyForm = Pick<
+  GroupTableAccessPolicyWrite,
+  "query" | "source_question_id"
+>;
+
+/** The keys of a write that set the sandbox's query. Without them, the stored query stays. */
+const getPolicyForm = (
+  mode: PolicyMode,
+  staged: StagedQuery | null,
+  policy: GroupTableAccessPolicy | undefined,
+): PolicyForm => {
+  if (mode === "query") {
+    if (staged == null) {
+      return {};
+    }
+    return {
+      query: staged.query,
+      ...(staged.sourceQuestionId !== undefined && {
+        source_question_id: staged.sourceQuestionId,
+      }),
+    };
+  }
+  return getStoredQuery(policy) != null ? { query: null } : {};
+};
+
+const getCompleteRemappings = (
+  remappings: AttributeRemappingsDraft,
+): GroupTableAccessPolicy["attribute_remappings"] =>
+  Object.fromEntries(
+    Object.entries(remappings).filter(
+      (entry): entry is [UserAttributeKey, ParameterTarget] =>
+        entry[0] !== "" && Array.isArray(entry[1]),
+    ),
+  );
+
+type EditorStart = SandboxQueryDraft & {
+  remappings: AttributeRemappingsDraft;
+  isNew: boolean;
 };
 
 export interface EditSandboxingModalProps {
   policy?: GroupTableAccessPolicy;
+  /** The sandbox as the permissions page has it staged. */
+  draft?: SandboxDraft;
   attributes: UserAttributeKey[];
-  params: GroupTableAccessPolicyParams;
+  params: { groupId: GroupId; tableId: TableId };
   onCancel: () => void;
-  onSave: (policy: GroupTableAccessPolicy) => void;
+  /** Stages the sandbox on the permissions page. */
+  onSave: (draft: SandboxDraft) => void;
+  onEditingChange?: (isEditing: boolean) => void;
 }
 
 const EditSandboxingModal = ({
-  policy: originalPolicy,
+  policy,
+  draft,
   attributes,
   params,
   onCancel,
   onSave,
+  onEditingChange,
 }: EditSandboxingModalProps) => {
-  const [policy, setPolicy] = useState<
-    GroupTableAccessPolicy | GroupTableAccessPolicyDraft
-  >(originalPolicy ?? getDraftPolicy(params));
-  const [shouldUseSavedQuestion, setShouldUseSavedQuestion] = useState(
-    policy.card_id != null,
+  const [mode, setMode] = useState<PolicyMode>(() =>
+    getInitialMode(policy, draft),
   );
+  const [staged, setStaged] = useState<StagedQuery | null>(() =>
+    getDraftQuery(draft),
+  );
+  const [copyError, setCopyError] = useState<string | null>(null);
+  const isColumnDraft = draft?.write.query === null;
+  const [queryRemappings, setQueryRemappings] =
+    useState<AttributeRemappingsDraft>(
+      () =>
+        (isColumnDraft ? undefined : draft?.write.attribute_remappings) ??
+        policy?.attribute_remappings ??
+        EMPTY_REMAPPINGS,
+    );
+  // The column filter has remappings of its own once they are edited, so that those of the query are still there when
+  // the admin goes back to it. Until then they are those of the query that target a column.
+  const [editedColumnRemappings, setEditedColumnRemappings] =
+    useState<AttributeRemappingsDraft | null>(() =>
+      isColumnDraft ? (draft.write.attribute_remappings ?? null) : null,
+    );
+  const [editorStart, setEditorStart] = useState<EditorStart | null>(null);
+  const usesQuery = mode === "query";
+  const attributeRemappings = usesQuery
+    ? queryRemappings
+    : (editedColumnRemappings ?? getColumnRemappings(queryRemappings));
 
-  const normalizedPolicy = getNormalizedPolicy(policy, shouldUseSavedQuestion);
-  const isValid = isPolicyValid(normalizedPolicy, shouldUseSavedQuestion);
+  const policyId = policy?.id ?? draft?.write.id;
+  const storedQuery = getStoredQuery(policy);
+  const sandboxQuery = usesQuery ? (staged?.query ?? storedQuery) : null;
+  const sandboxQuestions = useMemo(
+    () => staged?.questions ?? policy?.questions.slice(1) ?? [],
+    [staged, policy],
+  );
+  const write: GroupTableAccessPolicyWrite = {
+    ...(policyId != null && { id: policyId }),
+    table_id: params.tableId,
+    group_id: params.groupId,
+    attribute_remappings: getCompleteRemappings(attributeRemappings),
+    ...getPolicyForm(mode, staged, policy),
+  };
+  const hasValidMappings =
+    Object.keys(write.attribute_remappings ?? {}).length > 0;
+  const isValid = usesQuery ? sandboxQuery != null : hasValidMappings;
 
-  const [showPickerModal, { turnOn: showModal, turnOff: hideModal }] =
+  const [isPickerOpen, { turnOn: openPicker, turnOff: closePicker }] =
     useToggle(false);
 
-  const [validatePolicy] = useValidateGroupTableAccessPolicyMutation();
+  const [copySandboxQuestions, { isLoading: isCopying }] =
+    useCopySandboxQuestionsMutation();
+  const [validateWrite, { isLoading: isValidating }] =
+    useValidateGroupTableAccessPolicyMutation();
+  const [saveError, setSaveError] = useState<string | null>(null);
 
-  const [{ error }, savePolicy] = useAsyncFn(async () => {
-    const shouldValidate = normalizedPolicy.card_id != null;
-    if (shouldValidate) {
-      await validatePolicy(normalizedPolicy).unwrap();
+  const copyQuestion = async (questionId: CardId) => {
+    closePicker();
+    setCopyError(null);
+    try {
+      const { questions } = await copySandboxQuestions({
+        card_ids: [questionId],
+      }).unwrap();
+      const [copy] = questions;
+      if (copy?.query == null) {
+        setCopyError(t`This question has no query to copy.`);
+        return;
+      }
+      setStaged({
+        query: copy.query,
+        questions: getReachedQuestions(copy.question_ids, questions),
+        sourceQuestionId: questionId,
+      });
+      setQueryRemappings(EMPTY_REMAPPINGS);
+    } catch (error) {
+      setCopyError(getErrorMessage(error, t`An error occurred.`));
     }
-    onSave(normalizedPolicy);
-  }, [normalizedPolicy, validatePolicy]);
+  };
+
+  const save = async () => {
+    setSaveError(null);
+    try {
+      await validateWrite(write).unwrap();
+    } catch (error) {
+      setSaveError(getErrorMessage(error, t`An error occurred.`));
+      return;
+    }
+    onSave({ write, questions: usesQuery ? sandboxQuestions : [] });
+  };
 
   const remainingAttributesOptions = attributes.filter(
-    (attribute) => !(attribute in policy.attribute_remappings),
+    (attribute) => !(attribute in attributeRemappings),
   );
 
   const hasAttributesOptions = attributes.length > 0;
-  const hasValidMappings =
-    Object.keys(normalizedPolicy.attribute_remappings || {}).length > 0;
 
+  // A staged draft can always be saved again, also with the values the sandbox has stored, which undoes it.
   const canSave =
     isValid &&
-    (!_.isEqual(originalPolicy, normalizedPolicy) ||
-      normalizedPolicy.id == null);
+    !isCopying &&
+    (policy == null ||
+      draft != null ||
+      setsSandboxQuery(write) ||
+      !_.isEqual(policy.attribute_remappings, write.attribute_remappings));
 
-  const { data: policyCard, isFetching: loadingCard } = useGetCardQuery(
-    policy.card_id != null ? { id: policy.card_id } : skipToken,
-  );
-  const { data: policyTable, isFetching: loadingTabe } = useGetTableQuery(
-    policy.table_id != null ? { id: policy.table_id } : skipToken,
-  );
+  const { data: policyTable, isFetching: loadingTable } = useGetTableQuery({
+    id: write.table_id,
+  });
 
   const hasSavedQuestionSandboxingFeature = policyTable?.db?.features?.includes(
     "saved-question-sandboxing",
   );
 
-  if (loadingCard || loadingTabe) {
+  const metadataProvider = useMetadataProvider(policyTable?.db_id ?? null);
+  const snapshotIds = useMemo(
+    () => sandboxQuestions.map(({ id }) => id),
+    [sandboxQuestions],
+  );
+  const shown = useShownSandboxQuery(sandboxQuery, snapshotIds);
+  const shownQueryCard = useMemo(
+    () => (shown.query != null ? getSandboxQueryCard(shown.query) : null),
+    [shown.query],
+  );
+  const isShownQueryLoading =
+    sandboxQuery != null && shown.query == null && shown.error == null;
+
+  const openEditor = (start: EditorStart) => {
+    setCopyError(null);
+    setEditorStart(start);
+    onEditingChange?.(true);
+  };
+
+  const tableCard = useTableCard(policyTable);
+
+  const openNewQueryEditor = (query: DatasetQuery) =>
+    openEditor({
+      query,
+      questions: [],
+      remappings: EMPTY_REMAPPINGS,
+      isNew: true,
+    });
+
+  const closeEditor = () => {
+    setEditorStart(null);
+    onEditingChange?.(false);
+  };
+
+  const stageEditedQuery = ({
+    query,
+    questions,
+    remappings,
+  }: SandboxQueryEditorResult) => {
+    if (editorStart?.isNew) {
+      setStaged({ query, questions, sourceQuestionId: null });
+    } else if (!_.isEqual(query, editorStart?.query)) {
+      setStaged({
+        query,
+        questions,
+        sourceQuestionId: staged?.sourceQuestionId,
+      });
+    }
+    setQueryRemappings(remappings);
+    closeEditor();
+  };
+
+  if (loadingTable) {
     return (
       <Center>
         <Loader />
@@ -183,9 +361,9 @@ const EditSandboxingModal = ({
                 className={CS.pb1}
               >{t`How do you want to filter this table?`}</h4>
               <Radio.Group
-                value={shouldUseSavedQuestion ? "saved-question" : "column"}
+                value={mode}
                 onChange={(value) =>
-                  setShouldUseSavedQuestion(value === "saved-question")
+                  setMode(value === "column" ? "column" : "query")
                 }
               >
                 <Stack gap="sm">
@@ -194,8 +372,8 @@ const EditSandboxingModal = ({
                     label={t`Filter by a column in the table`}
                   />
                   <Radio
-                    value="saved-question"
-                    label={t`Use a saved question to create a custom view for this table`}
+                    value="query"
+                    label={t`Use a query to create a custom view for this table`}
                   />
                 </Stack>
               </Radio.Group>
@@ -209,129 +387,114 @@ const EditSandboxingModal = ({
             </div>
           )}
         </div>
-        {shouldUseSavedQuestion && (
-          <div>
-            <div className={CS.pb2}>
-              {t`Pick a saved question that returns the custom view of this table that these users should see.`}
-            </div>
-            <Box pos="relative">
-              <Button
-                data-testid="custom-view-picker-button"
-                onClick={showModal}
-                fullWidth
-                rightSection={policyCard ? undefined : <Icon name="ellipsis" />}
-                classNames={{
-                  root: S.policyCardButton,
-                  inner: S.policyCardButtonInner,
-                  label: policyCard ? S.policyCardLabel : undefined,
-                }}
-              >
-                {policyCard?.name ?? t`Select a question`}
-              </Button>
-              {policyCard && (
-                <Menu position="bottom-end">
-                  <Menu.Target>
-                    <ActionIcon
-                      variant="subtle"
-                      size="sm"
-                      aria-label={t`Question options`}
-                      className={S.optionsButton}
-                    >
-                      <Icon name="ellipsis" />
-                    </ActionIcon>
-                  </Menu.Target>
-                  <Menu.Dropdown>
-                    <Menu.Item
-                      component="a"
-                      href={Urls.card(policyCard)}
-                      target="_blank"
-                      rel="noreferrer"
-                      leftSection={<Icon name="external" />}
-                    >
-                      {t`Go to question`}
-                    </Menu.Item>
-                    <Menu.Item
-                      onClick={showModal}
-                      leftSection={<Icon name="refresh" />}
-                    >
-                      {t`Replace`}
-                    </Menu.Item>
-                  </Menu.Dropdown>
-                </Menu>
-              )}
-            </Box>
-            {showPickerModal && (
-              <QuestionPickerModal
-                value={
-                  policyCard && policy.card_id != null
-                    ? getQuestionPickerValue(policyCard)
-                    : undefined
-                }
-                onChange={(newCard) => {
-                  setPolicy({ ...policy, card_id: newCard.id });
-                  hideModal();
-                }}
-                onClose={hideModal}
-                models={["card", "dataset"]}
-                namespaces={[null]}
-                options={{
-                  hasLibrary: false,
-                  hasRootCollection: true,
-                  hasPersonalCollections: true,
-                  hasConfirmButtons: true,
-                }}
-              />
+        {usesQuery && policyTable != null && (
+          <>
+            <SandboxQuerySection
+              databaseId={policyTable.db_id}
+              sandboxQuery={sandboxQuery}
+              snapshotIds={snapshotIds}
+              canStartNotebookQuery={tableCard != null}
+              isCopying={isCopying}
+              copyError={copyError}
+              onEditQuery={() =>
+                sandboxQuery != null &&
+                openEditor({
+                  query: sandboxQuery,
+                  questions: sandboxQuestions,
+                  remappings: attributeRemappings,
+                  isNew: false,
+                })
+              }
+              onStartNotebookQuery={() =>
+                tableCard != null && openNewQueryEditor(tableCard.dataset_query)
+              }
+              onStartNativeQuery={() =>
+                openNewQueryEditor(
+                  getNewNativeSandboxQuery(policyTable.db_id, metadataProvider),
+                )
+              }
+              onOpenQuestionPicker={openPicker}
+            />
+            {sandboxQuery != null && (
+              <CardMetadataOverridesContext.Provider value={shown.cards}>
+                <SandboxAttributeRemappings
+                  remappings={write.attribute_remappings ?? {}}
+                  card={shownQueryCard}
+                  isLoading={isShownQueryLoading}
+                />
+              </CardMetadataOverridesContext.Provider>
             )}
-          </div>
+          </>
         )}
-        {(!shouldUseSavedQuestion || policy.card_id != null) &&
+        {!usesQuery &&
           (hasAttributesOptions || hasValidMappings ? (
-            <div>
-              {shouldUseSavedQuestion && (
-                <div className={CS.pb2}>
-                  {t`You can optionally add additional filters here based on user attributes. These filters will be applied on top of any filters that are already in this saved question.`}
-                </div>
-              )}
-              <DataAttributeMappingEditor
-                value={policy.attribute_remappings}
-                policyTable={policyTable}
-                onChange={(attribute_remappings) =>
-                  setPolicy({ ...policy, attribute_remappings })
-                }
-                shouldUseSavedQuestion={shouldUseSavedQuestion}
-                policy={policy}
-                attributesOptions={remainingAttributesOptions}
-              />
-            </div>
+            <DataAttributeMappingEditor
+              value={attributeRemappings}
+              policyTable={policyTable}
+              onChange={setEditedColumnRemappings}
+              shouldUseSavedQuestion={false}
+              queryCard={null}
+              attributesOptions={remainingAttributesOptions}
+            />
           ) : (
             <AttributeOptionsEmptyState
-              title={
-                shouldUseSavedQuestion
-                  ? t`To add additional filters, your users need to have some attributes`
-                  : t`For this option to work, your users need to have some attributes`
-              }
+              title={t`For this option to work, your users need to have some attributes`}
             />
           ))}
-        {isValid && (
-          <PolicySummary policy={normalizedPolicy} policyTable={policyTable} />
+        {!usesQuery && isValid && (
+          <PolicySummary
+            write={write}
+            policyTable={policyTable}
+            tableCard={tableCard}
+          />
         )}
       </Stack>
 
       <Modal.Footer>
-        {error && (
+        {saveError != null && (
           <Text c="feedback-negative" flex={1}>
-            {getErrorMessage(error, t`An error occurred.`)}
+            {saveError}
           </Text>
         )}
         <Button onClick={onCancel}>{t`Cancel`}</Button>
-        <ActionButton
-          actionFn={savePolicy}
+        <Button
           variant="filled"
           disabled={!canSave}
+          loading={isValidating}
+          onClick={save}
         >
           {t`Save`}
-        </ActionButton>
+        </Button>
       </Modal.Footer>
+      {isPickerOpen && policyTable != null && (
+        <QuestionPickerModal
+          title={t`Copy a query from a question`}
+          onChange={(question) => copyQuestion(question.id)}
+          onClose={closePicker}
+          models={["card", "dataset"]}
+          namespaces={[null]}
+          searchParams={{ table_db_id: policyTable.db_id }}
+          isHiddenItem={shouldDisableItemNotInDb(policyTable.db_id)}
+          options={{
+            hasLibrary: false,
+            hasRootCollection: true,
+            hasPersonalCollections: true,
+            hasConfirmButtons: true,
+            confirmButtonText: t`Copy query`,
+          }}
+        />
+      )}
+      {editorStart != null && policyTable != null && (
+        <SandboxQueryEditor
+          query={editorStart.query}
+          questions={editorStart.questions}
+          remappings={editorStart.remappings}
+          attributes={attributes}
+          policyTable={policyTable}
+          onCancel={closeEditor}
+          onDone={stageEditedQuery}
+        />
+      )}
     </>
   );
 };
@@ -356,12 +519,154 @@ const PermissionsGroupName = ({ groupId }: { groupId: GroupId }) => {
   return group ? <span>{group.name}</span> : null;
 };
 
-interface PolicySummaryProps {
-  policy: GroupTableAccessPolicy;
-  policyTable: Table | undefined;
+interface SandboxQuerySectionProps {
+  databaseId: DatabaseId;
+  sandboxQuery: DatasetQuery | null;
+  snapshotIds: CardId[];
+  canStartNotebookQuery: boolean;
+  isCopying: boolean;
+  copyError: string | null;
+  onEditQuery: () => void;
+  onStartNotebookQuery: () => void;
+  onStartNativeQuery: () => void;
+  onOpenQuestionPicker: () => void;
 }
 
-const PolicySummary = ({ policy, policyTable }: PolicySummaryProps) => {
+const SandboxQuerySection = ({
+  databaseId,
+  sandboxQuery,
+  snapshotIds,
+  canStartNotebookQuery,
+  isCopying,
+  copyError,
+  onEditQuery,
+  onStartNotebookQuery,
+  onStartNativeQuery,
+  onOpenQuestionPicker,
+}: SandboxQuerySectionProps) => {
+  const headingId = useId();
+
+  return (
+    <Stack component="section" gap="sm" aria-labelledby={headingId}>
+      <Group justify="space-between">
+        <Title order={4} id={headingId}>
+          {t`Sandbox query`}
+        </Title>
+        <Group gap="sm">
+          {sandboxQuery != null && (
+            <Button
+              size="compact-sm"
+              leftSection={<Icon name="pencil" />}
+              onClick={onEditQuery}
+            >
+              {t`Edit query`}
+            </Button>
+          )}
+          <Menu position="bottom-end">
+            <Menu.Target>
+              <Button size="compact-sm" leftSection={<Icon name="add" />}>
+                {t`New query`}
+              </Button>
+            </Menu.Target>
+            <Menu.Dropdown>
+              <Menu.Item
+                leftSection={<Icon name="notebook" />}
+                disabled={!canStartNotebookQuery}
+                onClick={onStartNotebookQuery}
+              >
+                {t`Use the notebook editor`}
+              </Menu.Item>
+              <Menu.Item
+                leftSection={<Icon name="sql" />}
+                onClick={onStartNativeQuery}
+              >
+                {t`Use a native query`}
+              </Menu.Item>
+              <Menu.Item
+                leftSection={<Icon name="copy" />}
+                onClick={onOpenQuestionPicker}
+              >
+                {t`Copy a query from an existing question`}
+              </Menu.Item>
+            </Menu.Dropdown>
+          </Menu>
+        </Group>
+      </Group>
+      {isCopying && <Loader size="sm" />}
+      {copyError != null && (
+        <Alert color="error" icon={<Icon name="warning" />}>
+          {copyError}
+        </Alert>
+      )}
+      {sandboxQuery != null && (
+        <SandboxQueryPreview
+          databaseId={databaseId}
+          query={sandboxQuery}
+          snapshotIds={snapshotIds}
+        />
+      )}
+    </Stack>
+  );
+};
+
+interface SandboxAttributeRemappingsProps {
+  remappings: GroupTableAccessPolicy["attribute_remappings"];
+  card: UnsavedCard | null;
+  isLoading?: boolean;
+}
+
+const SandboxAttributeRemappings = ({
+  remappings,
+  card,
+  isLoading = false,
+}: SandboxAttributeRemappingsProps) => {
+  const headingId = useId();
+  const entries = Object.entries(remappings);
+
+  return (
+    <Stack component="section" gap="xs" aria-labelledby={headingId}>
+      <Title order={4} id={headingId}>
+        {t`Attribute remappings`}
+      </Title>
+      {entries.length === 0 ? (
+        <Text size="sm" c="text-secondary">
+          {t`None`}
+        </Text>
+      ) : (
+        <Stack gap="xs" role="list">
+          {entries.map(([attribute, target]) => (
+            <Group
+              key={attribute}
+              gap="xs"
+              align="center"
+              wrap="nowrap"
+              role="listitem"
+            >
+              <Icon name="funnel_outline" color="text-secondary" />
+              <Text size="sm">
+                <TargetName card={card} target={target} isLoading={isLoading} />
+                {" = "}
+                <Code>{attribute}</Code>
+              </Text>
+            </Group>
+          ))}
+        </Stack>
+      )}
+    </Stack>
+  );
+};
+
+interface PolicySummaryProps {
+  write: GroupTableAccessPolicyWrite;
+  policyTable: Table | undefined;
+  tableCard: UnsavedCard | null;
+}
+
+const PolicySummary = ({
+  write,
+  policyTable,
+  tableCard,
+}: PolicySummaryProps) => {
   const tc = useTranslateContent();
   const headingId = _.uniqueId();
   return (
@@ -376,25 +681,17 @@ const PolicySummary = ({ policy, policyTable }: PolicySummaryProps) => {
         icon="group"
         content={jt`Users in ${(
           <strong key="group-name">
-            <PermissionsGroupName groupId={policy.group_id} />
+            <PermissionsGroupName groupId={write.group_id} />
           </strong>
         )} can view`}
       />
       <SummaryRow
         icon="table"
-        content={
-          policy.card_id
-            ? jt`rows in the ${(
-                <strong key="question-name">
-                  <QuestionName id={policy.card_id} />
-                </strong>
-              )} question`
-            : jt`rows in the ${(
-                <strong key="table-name">{tc(getName(policyTable))}</strong>
-              )} table`
-        }
+        content={jt`rows in the ${(
+          <strong key="table-name">{tc(getName(policyTable))}</strong>
+        )} table`}
       />
-      {Object.entries(policy.attribute_remappings).map(
+      {Object.entries(write.attribute_remappings ?? {}).map(
         ([attribute, target], index) => (
           <SummaryRow
             key={attribute}
@@ -402,24 +699,14 @@ const PolicySummary = ({ policy, policyTable }: PolicySummaryProps) => {
             content={
               index === 0
                 ? jt`where ${(
-                    <TargetName
-                      key="target"
-                      policy={policy}
-                      policyTable={policyTable}
-                      target={target}
-                    />
+                    <TargetName key="target" card={tableCard} target={target} />
                   )} equals ${(
                     <span key="attr" className={CS.textCode}>
                       {attribute}
                     </span>
                   )}`
                 : jt`and ${(
-                    <TargetName
-                      key="target"
-                      policy={policy}
-                      policyTable={policyTable}
-                      target={target}
-                    />
+                    <TargetName key="target" card={tableCard} target={target} />
                   )} equals ${(
                     <span key="attr" className={CS.textCode}>
                       {attribute}
@@ -433,19 +720,27 @@ const PolicySummary = ({ policy, policyTable }: PolicySummaryProps) => {
   );
 };
 
+const resolveTargetStageIndex = (
+  stageCount: number,
+  targetStageNumber: number | undefined,
+): number | null => {
+  if (targetStageNumber == null) {
+    return stageCount > 0 ? stageCount - 1 : null;
+  }
+  const index =
+    targetStageNumber < 0 ? stageCount + targetStageNumber : targetStageNumber;
+  return index >= 0 && index < stageCount ? index : null;
+};
+
 interface TargetNameProps {
-  policy: GroupTableAccessPolicy;
-  policyTable: Table | undefined;
-  target: any[];
+  card: UnsavedCard | null;
+  target: ParameterTarget;
+  isLoading?: boolean;
 }
 
-const TargetName = ({ policy, policyTable, target }: TargetNameProps) => {
-  const tableCard = useTableCard(policyTable);
+const TargetName = ({ card, target, isLoading = false }: TargetNameProps) => {
   if (Array.isArray(target)) {
-    if (
-      (target[0] === "variable" || target[0] === "dimension") &&
-      target[1][0] === "template-tag"
-    ) {
+    if (isTemplateTagTarget(target)) {
       return (
         <span>
           {c(
@@ -454,22 +749,47 @@ const TargetName = ({ policy, policyTable, target }: TargetNameProps) => {
         </span>
       );
     } else if (target[0] === "dimension") {
+      if (isLoading) {
+        return <Text span c="text-secondary">{t`Loading…`}</Text>;
+      }
+      if (card == null) {
+        return <Text span c="text-secondary">{t`Unknown field`}</Text>;
+      }
+
       const fieldRef = target[1];
+      const targetStageNumber = isStructuredDimensionTarget(target)
+        ? target[2]?.["stage-number"]
+        : undefined;
 
       return (
         <QuestionLoader
           questionHash={undefined}
-          questionId={policy.card_id}
-          questionObject={policy.card_id == null ? tableCard : null}
+          questionId={undefined}
+          questionObject={card}
           includeSensitiveFields
         >
-          {({ question }) => {
+          {({ question, loading }) => {
+            if (loading) {
+              return <Text span c="text-secondary">{t`Loading…`}</Text>;
+            }
             if (!question) {
-              return null;
+              return <Text span c="text-secondary">{t`Unknown field`}</Text>;
             }
 
-            const query = question.query();
-            const stageIndex = -1;
+            const rawQuery = question.query();
+            if (Lib.queryDisplayInfo(rawQuery).isNative) {
+              return <Text span c="text-secondary">{t`Unknown field`}</Text>;
+            }
+
+            const query = Lib.ensureFilterStage(rawQuery);
+            const stageIndex = resolveTargetStageIndex(
+              Lib.stageCount(query),
+              targetStageNumber,
+            );
+            if (stageIndex == null) {
+              return <Text span c="text-secondary">{t`Unknown field`}</Text>;
+            }
+
             const columns = Lib.filterableColumns(query, stageIndex, {
               includeSensitiveFields: true,
             });
@@ -481,7 +801,7 @@ const TargetName = ({ policy, policyTable, target }: TargetNameProps) => {
             );
             const column = columns[index];
             if (!column) {
-              return null;
+              return <Text span c="text-secondary">{t`Unknown field`}</Text>;
             }
 
             const columnInfo = Lib.displayInfo(query, stageIndex, column);

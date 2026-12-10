@@ -47,11 +47,11 @@ const createOrdersPolicy = (
   policy: Pick<GroupTableAccessPolicy, "id" | "group_id">,
 ): GroupTableAccessPolicy => ({
   table_id: ORDERS_ID,
-  card_id: null,
   attribute_remappings: {
     region: ["dimension", ["field", ORDERS.USER_ID, null]],
   },
   permission_id: null,
+  questions: [],
   ...policy,
 });
 
@@ -120,7 +120,6 @@ describe("useUpsertGroupTableAccessPolicies", () => {
           {
             table_id: ORDERS_ID,
             group_id: ALL_TENANT_USERS_GROUP.id,
-            card_id: null,
             attribute_remappings: TENANT_ORDERS_REMAPPINGS,
           },
         ],
@@ -147,7 +146,6 @@ describe("useUpsertGroupTableAccessPolicies", () => {
             id: TENANT_ORDERS_POLICY.id,
             table_id: ORDERS_ID,
             group_id: ALL_TENANT_USERS_GROUP.id,
-            card_id: null,
             attribute_remappings: TENANT_ORDERS_REMAPPINGS,
           },
         ],
