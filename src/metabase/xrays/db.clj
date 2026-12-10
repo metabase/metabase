@@ -3,7 +3,9 @@
   additional logic, so the rest of the module only touches `toucan2.core` for hydration."
   (:require
    [metabase.app-db.core :as mdb]
+   [metabase.collections.core :as collections]
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [metabase.warehouse-schema.core :as warehouse-schema]
@@ -172,28 +174,36 @@
   [collection-id :- ::lib.schema.id/collection]
   (t2/select :model/Card :collection_id collection-id))
 
+(defn- unarchived-cards-where
+  [table-clause card-types]
+  (t2/select :model/Card {:where [:and
+                                  table-clause
+                                  [:in :type (mapv u/qualified-name card-types)]
+                                  [:= :archived false]
+                                  (collections/not-sandbox-question-clause :collection_id)]}))
+
 (mu/defn unarchived-cards-for-table-of-types
-  "The unarchived Cards of the Table with `table-id` whose type is one of `card-types`. `table-id` may be nil
-  (a native-query or nested-query Card has no resolved table id)."
+  "The unarchived Cards of the Table with `table-id` whose type is one of `card-types`, but for sandbox questions.
+  `table-id` may be nil (a native-query or nested-query Card has no resolved table id)."
   [table-id   :- [:maybe ::lib.schema.id/table]
    card-types :- [:sequential :keyword]]
-  (t2/select :model/Card :table_id table-id :type [:in card-types] :archived false))
+  (unarchived-cards-where [:= :table_id table-id] card-types))
 
 (mu/defn unarchived-cards-for-tables-of-types
-  "The unarchived Cards of the Tables with `table-ids` whose type is one of `card-types`, a nil among `table-ids`
-  standing for the Cards without a resolved table id."
+  "The unarchived Cards of the Tables with `table-ids` whose type is one of `card-types`, but for sandbox questions, a
+  nil among `table-ids` standing for the Cards without a resolved table id."
   [table-ids  :- [:sequential [:maybe ::lib.schema.id/table]]
    card-types :- [:sequential :keyword]]
   (let [ids (into [] (comp (remove nil?) (distinct)) table-ids)]
-    (concat (mdb/select-batched #(t2/select :model/Card :table_id [:in %] :type [:in card-types] :archived false) ids)
+    (concat (mdb/select-batched #(unarchived-cards-where [:in :table_id %] card-types) ids)
             (when (some nil? table-ids)
-              (t2/select :model/Card :table_id nil :type [:in card-types] :archived false)))))
+              (unarchived-cards-where [:= :table_id nil] card-types)))))
 
 (mu/defn unarchived-metrics-for-table
-  "The unarchived metric Cards of the Table with `table-id`. `table-id` may be nil (the caller's Table is
-  itself sometimes absent)."
+  "The unarchived metric Cards of the Table with `table-id`, but for sandbox questions. `table-id` may be nil (the
+  caller's Table is itself sometimes absent)."
   [table-id :- [:maybe ::lib.schema.id/table]]
-  (t2/select :model/Card :table_id table-id :type :metric :archived false))
+  (unarchived-cards-where [:= :table_id table-id] [:metric]))
 
 (mu/defn card-ids-in-collection
   "The IDs of the Cards in the Collection with `collection-id`."

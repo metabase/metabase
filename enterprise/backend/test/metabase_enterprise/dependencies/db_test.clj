@@ -5,6 +5,7 @@
    [metabase-enterprise.dependencies.models.analysis-finding :as models.analysis-finding]
    [metabase-enterprise.dependencies.models.analysis-finding-error :as models.analysis-finding-error]
    [metabase-enterprise.dependencies.models.analysis-finding-status :as models.analysis-finding-status]
+   [metabase.collections.core :as collections]
    [metabase.events.test-util :as events.tu]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
@@ -140,3 +141,22 @@
           (dependencies.db/mark-dependents-of-type-analysis-finding-statuses-stale! :card :table (set tables)))
         (testing "the dependents of every partition of the entities are marked, and nothing else"
           (is (= {card1 1 card2 1 card3 1 other 0} (stale-of (cons other card-ids)))))))))
+
+(deftest job-and-failure-lists-leave-sandbox-questions-out-test
+  (mt/with-temp [:model/Card {card :id}    {:collection_id (collections/sandbox-questions-collection-id)}
+                 :model/Card {control :id} {}]
+    (t2/with-transaction [_conn nil {:rollback-only true}]
+      (t2/delete! :model/DependencyStatus :entity_type :card :entity_id [:in [card control]])
+      (t2/insert! :model/DependencyStatus (for [id [card control]]
+                                            {:entity_type :card, :entity_id id, :terminal true}))
+      (testing "the entities whose analysis failed"
+        (let [found (into #{} (map :id) (dependencies.db/failed-analysis-entities :card {}))]
+          (is (contains? found control))
+          (is (not (contains? found card)))))
+      (testing "the entities the jobs take"
+        (doseq [opts [{:reported-only? true} {:user-mbql-only? true}]]
+          (testing opts
+            (let [found (into #{} (map :entity_id) (#'dependencies.db/pending-statuses
+                                                    :card :model/AnalysisFindingStatus 100000 1 opts))]
+              (is (contains? found control))
+              (is (not (contains? found card))))))))))

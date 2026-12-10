@@ -6,9 +6,10 @@
    [metabase-enterprise.audit-app.pages.common.cards :as cards]
    [metabase.app-db.core :as mdb]
    [metabase.audit-app.core :as audit]
+   [metabase.collections.core :as collections]
    [toucan2.core :as t2]))
 
-;; List of all failing questions
+;; List of all failing questions, but for sandbox questions, which only admins may know of
 (defmethod audit.i/internal-query ::bad-table
   ([_]
    (audit.i/internal-query ::bad-table nil nil nil))
@@ -84,7 +85,8 @@
                     :where     [:and
                                 [:= :card.archived false]
                                 [:<> :latest_qe.error nil]
-                                [:not= :card.database_id audit/audit-db-id]]}
+                                [:not= :card.database_id audit/audit-db-id]
+                                (collections/not-sandbox-question-clause :card.collection_id)]}
                    (common/add-search-clause search-term :card.name :latest_qe.error :db.name coll-name)
                    (common/add-sort-clause
                     (or sort-column "card.name")

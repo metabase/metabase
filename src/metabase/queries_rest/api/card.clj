@@ -116,7 +116,9 @@
   (cards-for-segment-or-metric :segment model-id card-type))
 
 (defn- cards-for-filter-option [filter-option opts]
-  (-> (cards-for-filter-option* filter-option opts)
+  (-> (into []
+            (remove queries/sandbox-question?)
+            (cards-for-filter-option* filter-option opts))
       (t2/hydrate :creator :collection)))
 
 ;;; -------------------------------------------- List of public or embeddable cards -----------------------------------
