@@ -288,7 +288,7 @@ jobs:
     if: >-
       ${{ github.event.pull_request.head.repo.full_name == github.repository
       && github.head_ref == 'experiment/app-db-jdbc-snapshot-yaml-pool' }}
-    runs-on: ${{ fromJSON('"blacksmith-8vcpu-ubuntu-2604"') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -301,6 +301,13 @@ jobs:
             cache-yaml: "false"
             temp-db-pool: "false"
             java-opts: ""
+          - name: compact-g1
+            mysql-mode: stock
+            snapshot-coalesce: "false"
+            disable-compression: "false"
+            cache-yaml: "false"
+            temp-db-pool: "false"
+            java-opts: "-Xms4g -Xmx8g -XX:+UseCompactObjectHeaders"
           - name: snap-nocomp-c3p0
             mysql-mode: stock
             snapshot-coalesce: "true"
@@ -315,13 +322,13 @@ jobs:
             cache-yaml: "true"
             temp-db-pool: "true"
             java-opts: "-Dc3p0.debugUnreturnedConnectionStackTraces=false"
-          - name: all-plus-tuned-v2
+          - name: all-plus-tuned-v2-compact
             mysql-mode: tuned-v2
             snapshot-coalesce: "true"
             disable-compression: "true"
             cache-yaml: "true"
             temp-db-pool: "true"
-            java-opts: "-Dc3p0.debugUnreturnedConnectionStackTraces=false"
+            java-opts: "-Xms4g -Xmx8g -XX:+UseCompactObjectHeaders -Dc3p0.debugUnreturnedConnectionStackTraces=false"
         shard:
           - name: "EE App DB Tests (Part 1)"
             build-static-viz: false
@@ -331,7 +338,7 @@ jobs:
             build-static-viz: true
             snapshot-drift: "false"
             test-args: ":only '\"test\"' :partition/total 2 :partition/index 1 :exclude-tags '[:mb/driver-tests :mb/transforms-python-test :mb/old-migrations-test :mb/app-db-migrations-test]'"
-    name: "MySQL 9 ${{ matrix.shard.name }} (8vCPU ${{ matrix.arm.name }})"
+    name: "MySQL 9 ${{ matrix.shard.name }} (ubuntu-latest ${{ matrix.arm.name }})"
     env:
       CI: 'true'
       MB_APP_DB_SNAPSHOT_DRIFT_TEST: ${{ matrix.shard.snapshot-drift }}
@@ -416,7 +423,7 @@ jobs:
           _JAVA_OPTIONS: ${{ matrix.arm.java-opts }}
         with:
           build-static-viz: ${{ matrix.shard.build-static-viz }}
-          junit-name: mysql-9-8vcpu-driver-opt-${{ matrix.arm.name }}
+          junit-name: mysql-9-ubuntu-driver-opt-${{ matrix.arm.name }}
           artifact-suffix: ${{ matrix.shard.name }} (${{ matrix.arm.name }})
           test-args: ${{ matrix.shard.test-args }}
       - name: Stop MySQL 9 container
