@@ -103,18 +103,22 @@
     (write-lines! file (with-block file (without-block file (read-lines file)) (process/full-env settings)))
     {:file file}))
 
-(defn- on?
-  "Whether the component wrote to the file, or the saved options turn it on. Nothing else lets `stop` and
-  `down` read the file."
+(defn- recorded?
+  "Whether the saved files say that the component wrote to the file."
   [{:keys [settings state]}]
   (boolean (or state (some #{component-name} (get-in settings [:options :with])))))
 
 (defn- stop! [{:keys [settings] :as ctx}]
-  (when (on? ctx)
-    (let [file (mise-file settings)]
-      (when (fs/exists? file)
-        (let [lines   (read-lines file)
-              cleaned (without-block file lines)]
+  (let [file (mise-file settings)]
+    (when (fs/exists? file)
+      ;; The saved files can be lost while the block still holds a licence token, so the block is looked for
+      ;; without them. A file that cannot be read then is a file that the component did not write.
+      (when-let [lines (try
+                         (read-lines file)
+                         (catch java.io.IOException e
+                           (when (recorded? ctx)
+                             (throw e))))]
+        (let [cleaned (without-block file lines)]
           (when (not= lines cleaned)
             (write-lines! file cleaned)))))))
 
@@ -125,8 +129,9 @@
   in `[env]`. Its stop step removes the block, on `stop` as well as on `down`, and deletes the file when
   nothing else is left in it. It rewrites the block when the environment changes.
 
-  While the component is off it does not read or write the file. `stop` and `down` treat it as on when it has
-  written the block or the saved options name it."
+  `stop` and `down` look for the block in the file whether or not the component is on, and whether or not the
+  instance's saved files exist. Nothing else reads the file while the component is off, and nothing writes
+  to a file that has no block."
   {:name       component-name
    :default?   false
    :start      start!

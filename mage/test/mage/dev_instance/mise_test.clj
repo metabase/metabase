@@ -49,8 +49,27 @@
        "[settings]\n"
        "experimental = true\n"))
 
-(deftest the-file-is-never-read-or-written-while-the-component-is-off-test
-  (testing "a file that cannot be read or written does not stop any command, and is not changed"
+(deftest stop-and-down-remove-the-block-without-the-saved-files-test
+  (doseq [subcommand ["stop" "down"]]
+    (testing subcommand
+      (fs/with-temp-dir [root {}]
+        (let [file       (mise-file root)
+              components [(assoc (env-component (atom instance-env))
+                                 :configure (fn [settings]
+                                              (assoc settings
+                                                     :env        instance-env
+                                                     :secret-env {"MB_STAND_IN_SECRET" "secret-token-value"})))
+                          mise/component]]
+          (spit file existing-content)
+          (mage! root components "up" "--with" "mise")
+          (is (str/includes? (slurp file) "secret-token-value"))
+          (fs/delete-tree (fs/path root "local" "dev-instance"))
+          (mage! root components subcommand)
+          (is (= existing-content (slurp file))))))))
+
+(deftest the-file-is-never-written-while-the-component-is-off-test
+  (testing (str "a file that cannot be read or written does not stop any command, and is not changed: up, status"
+                " and restart do not read it, and stop and down, which only look for the block, go on without it")
     (fs/with-temp-dir [root {}]
       (let [file       (mise-file root)
             components (components (atom instance-env))]
