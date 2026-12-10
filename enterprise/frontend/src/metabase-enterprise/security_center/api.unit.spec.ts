@@ -8,7 +8,10 @@ import {
   setupSyncSecurityAdvisoriesEndpoint,
 } from "__support__/server-mocks";
 import { renderHookWithProviders, waitFor } from "__support__/ui";
-import { createAdvisory } from "metabase-types/api/mocks/security-center";
+import {
+  createAdvisory,
+  createMockAcknowledgeAdvisoryResponse,
+} from "metabase-types/api/mocks/security-center";
 
 import {
   useAcknowledgeAdvisoriesMutation,
@@ -38,7 +41,10 @@ describe("security-center cache invalidation", () => {
   });
 
   it("should refresh the subscribed list after acknowledging an advisory", async () => {
-    setupAcknowledgeAdvisoryEndpoint("SA-001", advisory);
+    setupAcknowledgeAdvisoryEndpoint(
+      "SA-001",
+      createMockAcknowledgeAdvisoryResponse({ advisory_id: "SA-001" }),
+    );
     const { result } = renderHookWithProviders(() => {
       const query = useListSecurityAdvisoriesQuery();
       const [acknowledge] = useAcknowledgeAdvisoryMutation();
@@ -61,7 +67,9 @@ describe("security-center cache invalidation", () => {
   });
 
   it("should refresh the subscribed list after acknowledging advisories in bulk", async () => {
-    setupAcknowledgeAdvisoriesEndpoint([advisory]);
+    setupAcknowledgeAdvisoriesEndpoint([
+      createMockAcknowledgeAdvisoryResponse({ advisory_id: "SA-001" }),
+    ]);
     const { result } = renderHookWithProviders(() => {
       const query = useListSecurityAdvisoriesQuery();
       const [acknowledgeAll] = useAcknowledgeAdvisoriesMutation();

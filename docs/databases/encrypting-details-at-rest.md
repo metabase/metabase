@@ -47,6 +47,8 @@ If you're adding an encryption key to a Metabase that already has data, you need
 MB_ENCRYPTION_SECRET_KEY=your-key java -jar metabase.jar enable-encryption
 ```
 
+If you copied your application database with `dump-to-h2`, or rotated its encryption key, in an older version of Metabase, some people's user settings might still be encrypted with an earlier key. Metabase can't read those settings anyway, so `enable-encryption` resets each one to empty and logs a warning. Nothing usable is lost. If any other data can't be decrypted, the command stops.
+
 If Metabase reports that the database isn't encrypted but you didn't just add the key, don't run `enable-encryption`: someone has changed the application database directly. Restore it from a backup. (A wrong key is reported separately, as a key mismatch.)
 
 ## Rotating an encryption key

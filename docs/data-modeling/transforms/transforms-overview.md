@@ -57,13 +57,16 @@ Permission configuration for transform depends on your plan.
 - **Metabase Pro/Enterprise** comes with additional permission controls for transforms: a special [Data Analysts](../../people-and-groups/managing.md) group for non-Admins with potential transform access, and granular transform permissions for each database:
 
   - To **see** the list of transforms on your instance, people need to be able to access Data Studio, so they need to be either an Admin or a member of the special [Data Analyst group](../../people-and-groups/managing.md).
-  - To **execute** transforms on a database, people need to be either Admins or belong to the [Data Analyst group](../../people-and-groups/managing.md). Data Analysts also need [Transform permissions](../../permissions/data.md) for that database.
+  - To **run** a transform, people need to be either Admins or Data Analysts who can query the transform's source data. Running a transform doesn't need [Transform permissions](../../permissions/data.md).
+  - To **create** or **edit** transforms on a database, people need to be either Admins or belong to the [Data Analyst group](../../people-and-groups/managing.md). Data Analysts also need [Transform permissions](../../permissions/data.md) for that database.
+  - To **run** a [job](jobs-and-runs.md), people need to be either Admins or Data Analysts.
+  - To **create** or **edit** a job, Data Analysts need to be able to edit every transform that has one of the job's tags.
 
 ## Set up transforms on a self-hosted Metabase
 
 If you run Metabase yourself, here's the path to working transforms:
 
-1. **Check your plan.** [Basic transforms](addons.md#basic-transforms) (query-based) are included on self-hosted Metabase. [Advanced transforms](addons.md#advanced-transforms) — Python transforms, the [transform inspector](inspector.md), and [writable connections](../../databases/writable-connection.md) — need a self-hosted Pro or Enterprise plan with the Advanced transforms add-on.
+1. **Check your plan.** [Basic transforms](addons.md#basic-transforms) (query-based) are included on self-hosted Metabase. [Advanced transforms](addons.md#advanced-transforms) --- Python transforms and the [transform inspector](inspector.md) --- need a self-hosted Pro or Enterprise plan with the Advanced transforms add-on. [Writable connections](../../databases/writable-connection.md) are included in Pro and Enterprise plans.
 2. **Connect a database that can write.** Transforms create and replace tables in your database, so the database user needs create, drop, and write privileges. See [Database users, roles, and privileges](../../databases/users-roles-privileges.md). For cleaner isolation, point the transform at a [writable connection](../../databases/writable-connection.md). Only some databases [support transforms](#databases-that-support-transforms).
 3. **For Python transforms, set up a runner.** Query-based transforms need nothing extra — they run inside your database. Python transforms run in a separate execution environment, so you'll point Metabase at a [self-hosted Python runner](python-runner.md) backed by S3-compatible storage (AWS S3, MinIO, and so on).
 4. **[Enable transforms](#enable-transforms)** in Data Studio.

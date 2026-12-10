@@ -22,6 +22,17 @@ summary: Breaking changes to the Metabase API, listed by release.
   `authoritative`. Uploads are created as `ingested`. Table results from `GET /api/search` no longer contain
   `data_authority`.
 
+- The endpoints that copy warehouse metadata now read and write only format version 2:
+  - `POST /api/warehouse/metadata/request` no longer accepts `after`: the request body is only `database_id`. The
+    response has `receiver_database_id` and `known`, which describes the metadata that the receiver already has, in
+    place of `after`.
+  - `POST /api/warehouse/metadata/changes` requires `format_versions`, and returns `400 Bad Request` with the error code
+    `metadata-sync-format-version-not-read` when it does not include version 2. The request has
+    `receiver_database_id`, which is required, and `known` in place of `after`. The response has
+    `receiver_database_id`, and `more` in place of `next`. Each batch of tables, links or stats has `covers`, the
+    ranges of tables that it describes in full, and each of its entries has a `hash`.
+  - `POST /api/warehouse/metadata/apply` returns `more` and `progress` in place of `next`.
+
 ## Metabase 0.66.0
 
 - `GET /api/search` with `verified=true` needs the Content verification feature, and returns `402 Payment Required`

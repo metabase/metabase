@@ -284,6 +284,7 @@
           :model/MetabotSourceFeedback
           :model/MetabotToolCall
           :model/MetabotUsedTable
+          :model/MetadataSyncMergedHash
           :model/ModelIndex
           :model/ModelIndexValue
           :model/ModerationReview

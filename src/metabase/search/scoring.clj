@@ -91,27 +91,55 @@
     [:collate [:cast column :char] "utf8mb4_unicode_ci"]
     [:cast column :text]))
 
+(def ^:private recent-view-model
+  [:case
+   [:= :search_index.model "dataset"] "card"
+   [:= :search_index.model "metric"] "card"
+   :else :search_index.model])
+
+(defn- last-viewed-at [timestamp-expr]
+  ;; Transforms have no recent views. Score them as if viewed yesterday.
+  [:case
+   [:= :search_index.model "transform"] [:date-add [:now] -1 :day]
+   :else timestamp-expr])
+
+(def ^:private recent-view-join :user_recency)
+(def ^:private recent-view-column :viewed_at)
+
+(def joined-recency-timestamp
+  "The latest-view column supplied by [[join-user-recency]]."
+  (u/qualified-key recent-view-join recent-view-column))
+
 (defn user-recency-expr
-  "Expression to select the `:user-recency` timestamp for the `current-user-id`."
-  [{:keys [current-user-id]}]
-  (let [one-day-ago [:date-add [:now] -1 :day]]
-    ^:allow-subquery
-    {:select [[[:case
-                ;; Transforms get a hardcoded 1-day last_viewed_at because we don't track views on them
-                [:= :search_index.model "transform"]
-                one-day-ago
-                :else
-                [:max (u/qualified-key (t2/table-name :model/RecentViews) :timestamp)]]
-               :last_viewed_at]]
-     :from   [(t2/table-name :model/RecentViews)]
-     :where  [:and
-              [:= (u/qualified-key (t2/table-name :model/RecentViews) :user_id) current-user-id]
-              [:= (cast-to-text (u/qualified-key (t2/table-name :model/RecentViews) :model_id)) :search_index.model_id]
-              [:= (u/qualified-key (t2/table-name :model/RecentViews) :model)
-               [:case
-                [:= :search_index.model "dataset"] "card"
-                [:= :search_index.model "metric"] "card"
-                :else :search_index.model]]]}))
+  "Expression for the current user's latest view, or yesterday for transforms.
+  Supply [[joined-recency-timestamp]] instead of the correlated lookup when the query uses [[join-user-recency]]."
+  ([{:keys [current-user-id]}]
+   (let [views (t2/table-name :model/RecentViews)]
+     ^:allow-subquery
+     {:select [[(last-viewed-at [:max (u/qualified-key views :timestamp)]) :last_viewed_at]]
+      :from   [views]
+      :where  [:and
+               [:= (u/qualified-key views :user_id) current-user-id]
+               [:= (cast-to-text (u/qualified-key views :model_id)) :search_index.model_id]
+               [:= (u/qualified-key views :model) recent-view-model]]}))
+  ([_search-ctx timestamp-expr]
+   (last-viewed-at timestamp-expr)))
+
+(defn join-user-recency
+  "Join each candidate to its latest view by `user-id`, across view contexts.
+  Read the timestamp with [[joined-recency-timestamp]]."
+  [query user-id]
+  (sql.helpers/left-join
+   query
+   [^:allow-subquery
+    {:select   [:model [(cast-to-text :model_id) :model_id] [[:max :timestamp] recent-view-column]]
+     :from     [(t2/table-name :model/RecentViews)]
+     :where    [:= :user_id user-id]
+     :group-by [:model :model_id]}
+    recent-view-join]
+   [:and
+    [:= (u/qualified-key recent-view-join :model_id) :search_index.model_id]
+    [:= (u/qualified-key recent-view-join :model) recent-view-model]]))
 
 (defn official-collection-columns
   "The index columns that rank a result higher for its collection: `official_collection` with the official collections
@@ -189,6 +217,26 @@
 (def ^:private bookmark-models
   {:card :model/CardBookmark, :collection :model/CollectionBookmark, :dashboard :model/DashboardBookmark})
 
+(defn bookmark-membership-expr
+  "Score membership in the current user's bookmarks, restricted to the requested models."
+  [{:keys [current-user-id models]}]
+  (let [requested-models (some-> models seq set)
+        cases (for [model bookmarked-models
+                    :let [model-names (mapv name (get bookmarked-sub-models model [model]))
+                          table (t2/table-name (bookmark-models model))]
+                    :when (or (nil? requested-models) (some requested-models model-names))]
+                [[:and
+                  [:in :search_index.model model-names]
+                  [:in :search_index.model_id
+                   ^:allow-subquery
+                   {:select [[(cast-to-text (u/qualified-key table (str (name model) "_id"))) :model_id]]
+                    :from   [table]
+                    :where  [:= (u/qualified-key table :user_id) current-user-id]}]]
+                 [:inline 1]])]
+    (if (seq cases)
+      (into (into [:case] cat cases) [:else [:inline 0]])
+      [:inline 0])))
+
 (defn- bookmark-join [model user-id]
   (let [model-name (name model)
         alias      (keyword (str model-name "_bookmark"))]
@@ -232,6 +280,13 @@
   "Add a bunch of SELECT columns for the individual and total scores."
   [search-ctx scorers qry]
   (apply sql.helpers/select qry (select-items search-ctx scorers)))
+
+(defn order-by-score
+  "Order `qry` by descending `:total_score`, then ascending model and model ID. `(model, model_id)` is unique in the
+  index, so a limit cuts a tie the same way every time. The columns are qualified with `search_index` because the
+  `:model` scorer is also an output column named `model`."
+  [qry]
+  (sql.helpers/order-by qry [:total_score :desc] [:search_index.model :asc] [:search_index.model_id :asc]))
 
 (defn all-scores
   "Scoring stats for each `index-row`."
