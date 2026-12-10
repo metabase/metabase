@@ -1,8 +1,9 @@
 (ns metabase.search.worktree
-  "The search indexes of remote sync worktrees other than the default one, which are built on demand: when a worktree
-  is created, and after the default worktree's indexes are initialized or rebuilt for those that have no index for this
-  spec version and locale, as after an upgrade or a change of the site locale. Once built, the writes made in the
-  worktree keep its index current."
+  "The search indexes of remote sync worktrees other than the default one.
+  A worktree's index is built when the worktree is created, and after the default worktree's index is initialized or
+  rebuilt, as after an upgrade or a change of the site locale.
+  A search that finds no index of its worktree also requests the build.
+  Once built, the writes made in the worktree keep its index current."
   (:require
    [metabase.app-db.cluster-lock :as cluster-lock]
    [metabase.app-db.core :as mdb]
@@ -103,9 +104,10 @@
 
 (defn request-index-build!
   "Start building the indexes of the remote sync worktree, other than the default one, that this thread works in, on
-  another thread, unless this node is building them already, or the delay after a failed build has not passed. The
-  build gives up when another build holds the lock, and does nothing when another node has built the indexes
-  meanwhile. Returns the `Future` of the build, or nil."
+  another thread, unless this node is building them already, or the delay after a failed build has not passed.
+  The build gives up when another build holds the lock, and does nothing when an active engine serves the worktree
+  already, as when another node has built the indexes meanwhile.
+  Returns the `Future` of the build, or nil."
   []
   (when (mdb/non-default-worktree?)
     (let [worktree-id (mdb/worktree-id)]
@@ -128,8 +130,9 @@
                  (release-build! worktree-id @failed?))))))))))
 
 (defn request-index-builds!
-  "Start building, on other threads, the indexes of the remote sync worktrees other than the default one that have none
-  for this spec version and locale. Logs and returns nil when the worktrees cannot be read."
+  "Request, with [[request-index-build!]], the build of the indexes of every remote sync worktree but the default one.
+  Each build skips a worktree that an active engine serves already.
+  Logs and returns nil when the worktrees cannot be read."
   []
   (try
     (doseq [worktree-id (search.db/non-default-worktree-ids)]
@@ -141,7 +144,7 @@
 (defn index-not-found-exception
   "The exception a search throws in a remote sync worktree whose index is still being built."
   []
-  (ex-info (tru "Search is unavailable in this worktree while its search index is built. Try again in a moment.")
+  (ex-info (tru "Search is unavailable in this worktree while its search index is being built. Try again in a moment.")
            {:search/index-not-found? true
             :status-code             503
             :worktree-id             (mdb/worktree-id)}))

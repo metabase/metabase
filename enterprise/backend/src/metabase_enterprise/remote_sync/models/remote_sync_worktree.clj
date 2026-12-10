@@ -111,7 +111,8 @@
 
 (mu/defn create-remote-sync-worktree! :- ::remote-sync.schema/worktree
   "Inserts `new-worktree` and returns it, after creating in it the built-in rows that the main app's migrations create
-  and the remote sync specs ensure. Publishes `:event/remote-sync-worktree-create`."
+  and the remote sync specs ensure.
+  Publishes `:event/remote-sync-worktree-create`."
   [new-worktree :- ::remote-sync.schema/worktree.update]
   (let [created (remote-sync.db/insert-worktree! new-worktree)]
     (mdb/with-worktree-scope (:id created)

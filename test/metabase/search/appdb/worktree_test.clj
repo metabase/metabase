@@ -400,29 +400,25 @@
   (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
     (search.index/ensure-ready!)
     (worktree.tu/with-worktree [worktree-id]
-      ;; the build stays requested, so the worktree has no index
+      ;; no build starts, so the worktree has no index
       (mt/with-dynamic-fn-redefs [search.worktree/request-index-build! (constantly nil)]
         (testing "app search in a worktree whose index is being built is unavailable, and says so"
-          (is (= "Search is unavailable in this worktree while its search index is built. Try again in a moment."
+          (is (= "Search is unavailable in this worktree while its search index is being built. Try again in a moment."
                  (mt/user-http-request :crowberto :get 503 "search" (worktree.tu/worktree-request-options worktree-id)
                                        :q "orders"))))))))
 
 (deftest ^:synchronized requested-builds-test
   (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
     (search.index/ensure-ready!)
-    (let [worktree-id (t2/insert-returning-pk! :model/RemoteSyncWorktree {:branch (str "search-test-" (random-uuid))})]
-      (try
-        (mdb/with-worktree-scope worktree-id
-          (let [build (search.worktree/request-index-build!)
-                again (search.worktree/request-index-build!)]
-            (testing "a worktree's index is built on another thread, once however often it is requested meanwhile"
-              (is (= {:first-build? true, :second-build? false, :served? true}
-                     {:first-build?  (future? build)
-                      :second-build? (future? again)
-                      :served?       (do @build (search.worktree/served?))})))))
-        (finally
-          (t2/delete! :model/RemoteSyncWorktree :id worktree-id)
-          (search.index/delete-obsolete-tables!))))))
+    (worktree.tu/with-committed-worktree [worktree-id]
+      (mdb/with-worktree-scope worktree-id
+        (let [build (search.worktree/request-index-build!)
+              again (search.worktree/request-index-build!)]
+          (testing "a worktree's index is built on another thread, once however often it is requested meanwhile"
+            (is (= {:first-build? true, :second-build? false, :served? true}
+                   {:first-build?  (future? build)
+                    :second-build? (future? again)
+                    :served?       (do @build (search.worktree/served?))}))))))))
 
 (defn- build-requests!
   "The worktrees in which [[search.worktree/request-index-build!]] is called while `thunk` runs."
@@ -435,30 +431,29 @@
 (deftest ^:synchronized builds-requested-ahead-test
   (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
     (search.index/ensure-ready!)
-    (let [worktree-ids (vec (repeatedly 2 #(t2/insert-returning-pk! :model/RemoteSyncWorktree
-                                                                    {:branch (str "search-test-" (random-uuid))})))]
-      (try
-        (testing "creating a worktree requests its index's build"
-          (is (= [(first worktree-ids)]
-                 (build-requests! #(events/publish-event! :event/remote-sync-worktree-create
-                                                          {:worktree-id (first worktree-ids)})))))
-        (testing "a worktree created in a transaction is built once it commits, and not when it rolls back"
-          (let [create! #(events/publish-event! :event/remote-sync-worktree-create {:worktree-id (first worktree-ids)})]
-            (is (= {:committed [(first worktree-ids)], :rolled-back []}
-                   {:committed   (build-requests! #(t2/with-transaction [_conn] (create!)))
-                    :rolled-back (build-requests! #(t2/with-transaction [_conn nil {:rollback-only true}]
-                                                     (create!)))}))))
-        (testing "initializing or rebuilding main's index requests the build of each other worktree's index"
-          (is (=? {:init    (every-pred #(every? (set %) worktree-ids) #(not-any? #{mdb/default-worktree-id} %))
-                   :reindex (every-pred #(every? (set %) worktree-ids) #(not-any? #{mdb/default-worktree-id} %))}
-                  {:init    (build-requests! #(search/init-index!))
-                   :reindex (build-requests! #(deref (search/reindex! {:async? false})))})))
-        (when (contains? #{:mysql :postgres} (mdb/db-type))
-          (testing "changing the site locale requests the build of each other worktree's index"
-            (is (every? (set (build-requests! #(binding [search.ingestion/*force-sync* true]
-                                                 (events/publish-event! :event/setting-update
-                                                                        {:details {:key :site-locale}}))))
-                        worktree-ids))))
-        (finally
-          (t2/delete! :model/RemoteSyncWorktree :id [:in worktree-ids])
-          (search.index/delete-obsolete-tables!))))))
+    (worktree.tu/with-committed-worktree [worktree-id]
+      (worktree.tu/with-committed-worktree [other-worktree-id]
+        (let [worktree-ids                   [worktree-id other-worktree-id]
+              requests-every-other-worktree? (every-pred #(every? (set %) worktree-ids)
+                                                         #(not-any? #{mdb/default-worktree-id} %))]
+          (testing "creating a worktree requests its index's build"
+            (is (= [worktree-id]
+                   (build-requests! #(events/publish-event! :event/remote-sync-worktree-create
+                                                            {:worktree-id worktree-id})))))
+          (testing "a worktree created in a transaction is built once it commits, and not when it rolls back"
+            (let [create! #(events/publish-event! :event/remote-sync-worktree-create {:worktree-id worktree-id})]
+              (is (= {:committed [worktree-id], :rolled-back []}
+                     {:committed   (build-requests! #(t2/with-transaction [_conn] (create!)))
+                      :rolled-back (build-requests! #(t2/with-transaction [_conn nil {:rollback-only true}]
+                                                       (create!)))}))))
+          (testing "initializing or rebuilding main's index requests the build of each other worktree's index"
+            (is (=? {:init    requests-every-other-worktree?
+                     :reindex requests-every-other-worktree?}
+                    {:init    (build-requests! #(search/init-index!))
+                     :reindex (build-requests! #(deref (search/reindex! {:async? false})))})))
+          (when (contains? #{:mysql :postgres} (mdb/db-type))
+            (testing "changing the site locale requests the build of each other worktree's index"
+              (is (every? (set (build-requests! #(binding [search.ingestion/*force-sync* true]
+                                                   (events/publish-event! :event/setting-update
+                                                                          {:details {:key :site-locale}}))))
+                          worktree-ids)))))))))

@@ -780,6 +780,7 @@
    metabase.query-processor.expressions-test/calculate-bird-scarcity                                                         hooks.metabase.query-processor.expressions-test/calculate-bird-scarcity
    metabase.query-processor.filter-test/count-with-filter-clause                                                             hooks.metabase.test.data/$ids
    metabase.query-processor.middleware.cache-test/with-mock-cache!                                                           hooks.common/with-two-bindings
+   metabase.remote-sync.worktree-test-util/with-committed-worktree                                                           hooks.common/with-one-binding
    metabase.remote-sync.worktree-test-util/with-worktree                                                                     hooks.common/with-one-binding
    metabase.request.core/with-current-request                                                                                hooks.common/with-used-first-arg
    metabase.request.core/with-current-user                                                                                   hooks.common/with-used-first-arg

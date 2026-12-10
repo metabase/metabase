@@ -430,7 +430,7 @@
           (mt/with-temp [:model/Card {card-id :id} {:name search-term}]
             ;; a real build would run on another thread, outside the transaction that holds this test's rows
             (mt/with-dynamic-fn-redefs [search.worktree/request-index-build! #(swap! requests inc)]
-              (testing "search in a worktree with no index throws as with no index in main, and requests the index's build"
+              (testing "search in a worktree with no index throws, as in main, and requests the index's build"
                 (is (= {:index-not-found? true, :requests 1}
                        {:index-not-found? (try (#'search.impl/parse-engine "appdb")
                                                false

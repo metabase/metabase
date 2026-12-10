@@ -237,16 +237,11 @@
 
     :else
     (or (u/seek search.engine/serves-worktree? (cons engine (search.engine/active-engines)))
-        ;; Why not serve the worktree from the default worktree's index until its own is built: that index holds the
+        ;; Don't serve the worktree from the default worktree's index until its own is built: that index holds the
         ;; default worktree's rows. A worktree's copy of an entity has an id of its own, so a hit there names a row this
         ;; worktree cannot read or link to, shows the default worktree's version of anything the worktree changed, and
         ;; misses what only the worktree has. The gap is short, since a worktree's index is built when the worktree is
-        ;; created (empty until its first pull), and otherwise only after an upgrade or a change of the site locale.
-        ;; To serve from the default worktree's index instead, return an engine here that queries
-        ;; `(mdb/with-default-worktree-scope (search.index/active-table))`, keeps Database and Table hits, which every
-        ;; worktree shares, and maps each other hit to this worktree's row with the `entity_id` of the default
-        ;; worktree's row, dropping hits with none, before the results are hydrated in this worktree's scope. The index
-        ;; holds no `entity_id`, so that takes a lookup in each model's table.
+        ;; created, and otherwise only after an upgrade or a change of the site locale.
         (do (search.worktree/request-index-build!)
             (throw (search.worktree/index-not-found-exception))))))
 
