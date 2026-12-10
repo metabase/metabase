@@ -2,6 +2,7 @@ import cx from "classnames";
 import { type ReactNode, useEffect, useState } from "react";
 import { t } from "ttag";
 
+import { PROTOTYPE_VERSION, usePrototypeSetting } from "metabase/prototype";
 import { useDispatch, useSelector } from "metabase/redux";
 import {
   ActionIcon,
@@ -90,8 +91,13 @@ function CardPanel({
   const dispatch = useDispatch();
   const draft = useCardDraft(dashcard);
   const isStyling = useDashboardMode() === "style";
-  const [isWritingQuery, setIsWritingQuery] = useState(startsWithNewQuery);
-  const isEditingQuery = isWritingQuery && !isStyling;
+  const [version] = usePrototypeSetting(PROTOTYPE_VERSION);
+  // The query open in the notebook: a new one (`seriesId: null`), or in Version B a series',
+  // from "Edit in the notebook" on its data pill
+  const [queryEditor, setQueryEditor] = useState<{
+    seriesId: string | null;
+  } | null>(startsWithNewQuery ? { seriesId: null } : null);
+  const isEditingQuery = queryEditor != null && !isStyling;
 
   const handleChange = (nextDraft: CardDraft) =>
     dispatch(applyCardDraft({ dashcardId: dashcard.id, draft: nextDraft }));
@@ -124,14 +130,20 @@ function CardPanel({
       data-testid="card-query-sidebar"
     >
       <PanelHeader
-        title={isEditingQuery ? t`New query` : t`Card`}
+        title={
+          !isEditingQuery
+            ? t`Card`
+            : queryEditor.seriesId == null
+              ? t`New query`
+              : t`Edit query`
+        }
         onClose={onClose}
       >
         {isEditingQuery && (
           <Button
             variant="subtle"
             size="compact-md"
-            onClick={() => setIsWritingQuery(false)}
+            onClick={() => setQueryEditor(null)}
           >{t`Done`}</Button>
         )}
         {/* PROTOTYPE: the card's overflow menu comes later; the button does nothing yet */}
@@ -146,15 +158,21 @@ function CardPanel({
       <ScrollArea className={S.TabPanel}>
         {isEditingQuery ? (
           <SeriesQueryEditor
+            key={queryEditor.seriesId ?? "new"}
             dashcardId={dashcard.id}
             draft={draft}
-            seriesId={null}
+            seriesId={queryEditor.seriesId}
           />
         ) : (
           <CardDataEditor
             dashcardId={dashcard.id}
             draft={draft}
             onChange={handleChange}
+            onEditQuery={
+              version === "b"
+                ? (seriesId) => setQueryEditor({ seriesId })
+                : undefined
+            }
           />
         )}
       </ScrollArea>

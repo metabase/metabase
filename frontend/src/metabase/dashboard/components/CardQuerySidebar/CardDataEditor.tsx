@@ -116,8 +116,13 @@ type EditorProps = {
  */
 export function CardDataEditor({
   dashcardId,
+  onEditQuery,
   ...props
-}: EditorProps & { dashcardId: DashCardId }) {
+}: EditorProps & {
+  dashcardId: DashCardId;
+  /** Version B: opens a series' query in the notebook */
+  onEditQuery?: (seriesId: string) => void;
+}) {
   const { draft } = props;
   const [version] = usePrototypeSetting(PROTOTYPE_VERSION);
   const isVersionB = version === "b";
@@ -128,7 +133,12 @@ export function CardDataEditor({
         {draft.series.length > 0 && (
           <Box className={S.Well}>
             {draft.series.map((series) => (
-              <DataPill key={series.id} series={series} {...props} />
+              <DataPill
+                key={series.id}
+                series={series}
+                onEditQuery={onEditQuery}
+                {...props}
+              />
             ))}
           </Box>
         )}
@@ -262,7 +272,11 @@ function DataPill({
   series,
   draft,
   onChange,
-}: EditorProps & { series: SeriesDraft }) {
+  onEditQuery,
+}: EditorProps & {
+  series: SeriesDraft;
+  onEditQuery?: (seriesId: string) => void;
+}) {
   const [isPickingSegment, setIsPickingSegment] = useState(false);
   const label = getSeriesLabel(series);
   const { icon, origin } = getPillParts(series);
@@ -307,6 +321,23 @@ function DataPill({
           <PrototypeIcon name={icon} size={SMALL_ICON_SIZE} />
           <Text className={S.PillLabel}>{label}</Text>
           {origin != null && <Text className={S.PillOrigin}>{origin}</Text>}
+          {onEditQuery && (
+            <Tooltip
+              label={
+                series.kind === "linked"
+                  ? t`Edit in the notebook. The dashboard gets its own copy, and the saved question doesn't change.`
+                  : t`Edit in the notebook`
+              }
+            >
+              <UnstyledButton
+                className={S.PillButton}
+                aria-label={t`Edit ${label} in the notebook`}
+                onClick={() => onEditQuery(series.id)}
+              >
+                <Icon name="notebook" size={SMALL_ICON_SIZE} />
+              </UnstyledButton>
+            </Tooltip>
+          )}
           <Tooltip label={noSegmentReason ?? t`Filter by a segment`}>
             <UnstyledButton
               className={S.PillButton}
