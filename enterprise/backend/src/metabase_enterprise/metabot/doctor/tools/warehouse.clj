@@ -190,20 +190,26 @@
        (remove str/blank?)
        distinct))
 
-(def ^:private max-root-cause-length
-  "The most characters of the innermost exception that the error of a failed connection test keeps."
+(def ^:private min-root-cause-length
+  "The characters that the error of a failed connection test reserves for the innermost exception."
   150)
 
 (defn- connection-error-text
   "The message of the driver and the exception `chain` (outermost first) of a failed connection test, as one line of
-  at most [[doctor.common/max-error-length]] characters. The innermost exception is usually the cause, so the line
-  keeps it, up to [[max-root-cause-length]] characters, and shortens the message and the outer exceptions instead."
+  at most [[doctor.common/max-error-length]] characters. The innermost exception is usually the cause, so it has
+  [[min-root-cause-length]] characters reserved, and it also gets the room that the rest leaves. The message is
+  shortened on its own, so that a long one does not push out the label of the exceptions."
   [message chain]
-  (if-let [root (some-> (last chain) (doctor.common/error-text max-root-cause-length))]
-    (let [outer (butlast chain)
-          head  (str message " Exceptions, outermost first:"
-                     (when (seq outer) (str " " (str/join " <- " outer) " <-")))]
-      (str (doctor.common/error-text head (- doctor.common/max-error-length 1 (count root))) " " root))
+  (if-let [root (last chain)]
+    (let [label      "Exceptions, outermost first:"
+          exceptions (str/join " " (cons label (map #(str % " <-") (butlast chain))))
+          ;; The line without the two spaces between its three parts.
+          room       (- doctor.common/max-error-length 2)
+          reserved   (min min-root-cause-length (count (doctor.common/error-text root)))
+          ;; The 3 characters are the `...` of shortened exceptions, so that the cut is after the label.
+          message    (doctor.common/error-text message (- room reserved (count label) 3))
+          exceptions (doctor.common/error-text exceptions (- room reserved (count message)))]
+      (str/join " " [message exceptions (doctor.common/error-text root (- room (count message) (count exceptions)))]))
     (doctor.common/error-text message)))
 
 (defn- connection-error

@@ -292,24 +292,51 @@
             (is (= (str "Metabase cannot connect to Remote (id " db-id "): " message
                         " Exceptions, outermost first: " expected)
                    (run-tool doctor.warehouse/check-database-connection-tool db-id))))))))
-  (testing "a long error keeps its innermost exception, which is usually the cause, and shortens the rest"
-    (mt/with-temp [:model/Database {db-id :id} {:name "Remote" :engine :h2 :details {:db "mem:remote"}}]
-      (let [pkix    (str "PKIX path building failed: " (apply str (repeat 200 "x")))
-            message "SSL error."
-            cause   (javax.net.ssl.SSLHandshakeException.
-                     pkix
-                     (java.security.cert.CertificateException.
-                      (str "nested " pkix)
-                      (java.security.cert.CertPathValidatorException. "unable to find valid certification path")))]
-        (mt/with-dynamic-fn-redefs [driver.u/can-connect-with-details? (fn [& _]
-                                                                         (throw (ex-info message {:message message}
-                                                                                         cause)))]
-          (let [out (run-tool doctor.warehouse/check-database-connection-tool db-id)]
-            (is (str/starts-with? out (str "Metabase cannot connect to Remote (id " db-id "): SSL error.")))
-            (is (str/includes? out "..."))
-            (is (str/ends-with? out " CertPathValidatorException: unable to find valid certification path"))
-            (is (>= 500 (count (str/replace out (str "Metabase cannot connect to Remote (id " db-id "): ") "")))))))))
   (testing "a stub database is not tested"
     (mt/with-temp [:model/Database {db-id :id} {:name "Stub" :engine :h2 :details {:db "mem:stub"} :is_stub true}]
       (is (str/includes? (run-tool doctor.warehouse/check-database-connection-tool db-id)
                          "placeholder connection details")))))
+
+(defn- connection-error-of
+  "The error that `check_database_connection` gives when the driver fails with `message` and `cause`."
+  [message cause]
+  (mt/with-temp [:model/Database {db-id :id} {:name "Remote" :engine :h2 :details {:db "mem:remote"}}]
+    (mt/with-dynamic-fn-redefs [driver.u/can-connect-with-details? (fn [& _]
+                                                                     (throw (ex-info message {:message message} cause)))]
+      (let [out    (run-tool doctor.warehouse/check-database-connection-tool db-id)
+            prefix (str "Metabase cannot connect to Remote (id " db-id "): ")]
+        (is (str/starts-with? out prefix))
+        (subs out (count prefix))))))
+
+(deftest check-database-connection-long-error-test
+  (testing "a long error keeps its innermost exception, which is usually the cause, and shortens the outer ones"
+    (let [pkix  (str "PKIX path building failed: " (apply str (repeat 200 "x")))
+          error (connection-error-of
+                 "SSL error."
+                 (javax.net.ssl.SSLHandshakeException.
+                  pkix
+                  (java.security.cert.CertificateException.
+                   (str "nested " pkix)
+                   (java.security.cert.CertPathValidatorException. "unable to find valid certification path"))))]
+      (is (str/starts-with? error "SSL error. Exceptions, outermost first: SSLHandshakeException: PKIX"))
+      (is (str/ends-with? error "... CertPathValidatorException: unable to find valid certification path"))
+      (is (= 500 (count error)))))
+  (testing "the innermost exception uses the room that the rest of the line leaves"
+    (let [root (str "{\"error\": \"" (apply str (repeat 300 "x")) "\"}")]
+      (is (= (str "Access denied. Exceptions, outermost first: IOException: " root)
+             (connection-error-of "Access denied." (java.io.IOException. root))))))
+  (testing "a long message of the driver keeps the label of the exceptions and the innermost exception"
+    (let [error (connection-error-of
+                 (apply str (repeat 600 "m"))
+                 (java.sql.SQLException. "the outer exception"
+                                         (java.net.UnknownHostException. "warehouse.example.invalid")))]
+      (is (str/ends-with? error (str "m... Exceptions, outermost first:... "
+                                     "UnknownHostException: warehouse.example.invalid")))
+      (is (= 500 (count error)))))
+  (testing "when every part is long, the innermost exception keeps its 150 characters"
+    (let [long-text #(apply str (repeat 600 %))
+          error     (connection-error-of
+                     (long-text "m")
+                     (java.sql.SQLException. ^String (long-text "o") (java.io.IOException. ^String (long-text "r"))))]
+      (is (re-find #"m\.\.\. Exceptions, outermost first:\.\.\. IOException: r{134}\.\.\.$" error))
+      (is (= 500 (count error))))))
