@@ -60,3 +60,10 @@ export type DraftPick<F> =
   | ColumnItem<F>
   | { type: "operator"; operator: FilterOperator }
   | { type: "boolOp"; boolOp: BoolOpToken["type"] };
+
+export type ValuePickerInfo = {
+  targetTree: number;
+  parts: FilterParts;
+  query: string;
+  inputIndex: number;
+};

@@ -1,5 +1,5 @@
 import userEvent from "@testing-library/user-event";
-import { createRef } from "react";
+import { type ReactNode, createRef, useImperativeHandle } from "react";
 
 import {
   focusBar,
@@ -15,6 +15,7 @@ import {
   waitFor,
   within,
 } from "__support__/ui";
+import { checkNotNull } from "metabase/utils/types";
 
 import {
   MOCK_ADAPTER,
@@ -31,6 +32,8 @@ import type {
   FilterBarAdapter,
   FilterBarHandle,
   FilterTrees,
+  KeyHandler,
+  ValuePickerProps,
 } from "../../types";
 
 import { FilterBar } from "./FilterBar";
@@ -54,7 +57,20 @@ const renderMockExternalEditor = ({
   </>
 );
 
-const ADAPTER: FilterBarAdapter<MockFilter> = {
+const PICKER_COLUMN = "status";
+
+type MockValuePickerProps = ValuePickerProps & {
+  onKeyDown: KeyHandler;
+};
+
+const MockValuePicker = ({ keys, onKeyDown }: MockValuePickerProps) => {
+  useImperativeHandle(keys, () => onKeyDown);
+  return <div data-testid="value-picker" />;
+};
+
+const createAdapter = (
+  renderValuePicker: (props: ValuePickerProps) => ReactNode,
+): FilterBarAdapter<MockFilter> => ({
   tree: (treeIndex) => {
     const mockTreeAdapter = MOCK_ADAPTER.tree(treeIndex);
     return {
@@ -77,25 +93,36 @@ const ADAPTER: FilterBarAdapter<MockFilter> = {
         },
       ],
       renderExternalEditor: renderMockExternalEditor,
+      renderValuePicker,
     };
   },
-};
+});
 
 type Trees = FilterTrees<MockFilter>;
 
 type SetupOpts = {
   value?: Trees;
   autoFocus?: boolean;
+  onPickerKeyDown?: KeyHandler;
 };
 
-const setup = async ({ value = [], autoFocus }: SetupOpts = {}) => {
+const setup = async ({
+  value = [],
+  autoFocus,
+  onPickerKeyDown = () => false,
+}: SetupOpts = {}) => {
   const onChange = jest.fn<void, [Trees]>();
+  const renderValuePicker = jest.fn<ReactNode, [ValuePickerProps]>((props) =>
+    props.parts.column.value === PICKER_COLUMN ? (
+      <MockValuePicker {...props} onKeyDown={onPickerKeyDown} />
+    ) : null,
+  );
   const ref = createRef<FilterBarHandle<MockFilter>>();
   renderWithProviders(
     <FilterBar
       ref={ref}
       defaultValue={value}
-      adapter={ADAPTER}
+      adapter={createAdapter(renderValuePicker)}
       autoFocus={autoFocus}
       onChange={onChange}
     />,
@@ -103,7 +130,7 @@ const setup = async ({ value = [], autoFocus }: SetupOpts = {}) => {
   await act(() => Promise.resolve());
   const sendValue = (next: Trees) =>
     act(async () => ref.current?.setValue(next));
-  return { onChange, sendValue };
+  return { onChange, sendValue, renderValuePicker };
 };
 
 const getErrorElements = () =>
@@ -263,9 +290,9 @@ describe("FilterBar", () => {
         value: [or(leaf(mockSegment("A")), leaf(mockSegment("B")))],
       });
       act(() => {
-        const editor = getTiptapEditor();
-        editor?.view.focus();
-        editor?.state.doc.descendants((node, pos) => {
+        const editor = checkNotNull(getTiptapEditor());
+        editor.view.focus();
+        editor.state.doc.descendants((node, pos) => {
           if (node.type.name === "connector") {
             editor.commands.setNodeSelection(pos);
           }
@@ -517,9 +544,9 @@ describe("FilterBar", () => {
     it("moves the draft after then once a Summaries column is picked", async () => {
       await setup({ value: [leaf(mockSegment("Active users"))] });
       act(() => {
-        const editor = getTiptapEditor();
-        editor?.view.focus();
-        editor?.commands.setTextSelection(editor.state.doc.content.size);
+        const editor = checkNotNull(getTiptapEditor());
+        editor.view.focus();
+        editor.commands.setTextSelection(editor.state.doc.content.size);
       });
       await typeText("count");
       await userEvent.keyboard("{Enter}");
@@ -544,6 +571,140 @@ describe("FilterBar", () => {
         expect(getPillTexts()).toEqual(["Statusis empty"]);
       },
     );
+  });
+
+  describe("value picker", () => {
+    const goToValues = async (column: string, operator: string) => {
+      await focusBar();
+      await typeText(column);
+      await userEvent.keyboard("{Enter}");
+      await click(screen.getByText(operator));
+    };
+
+    it("renders the picker only at the value step", async () => {
+      await setup();
+
+      await focusBar();
+      expect(screen.queryByTestId("value-picker")).not.toBeInTheDocument();
+
+      await goToValues(PICKER_COLUMN, "is");
+      expect(screen.getByTestId("value-picker")).toBeInTheDocument();
+    });
+
+    it("passes the draft parts and the typed text", async () => {
+      const { renderValuePicker } = await setup();
+      await goToValues(PICKER_COLUMN, "is");
+
+      expect(renderValuePicker.mock.lastCall?.[0]).toMatchObject({
+        parts: {
+          column: { value: PICKER_COLUMN },
+          operator: { operator: "=" },
+          values: [],
+        },
+        inputIndex: 0,
+        query: "",
+      });
+
+      await typeText("pe");
+
+      expect(renderValuePicker.mock.lastCall?.[0]).toMatchObject({
+        query: "pe",
+      });
+    });
+
+    it("sets the draft values without committing", async () => {
+      const { onChange, renderValuePicker } = await setup();
+      await goToValues(PICKER_COLUMN, "is");
+
+      await act(async () =>
+        renderValuePicker.mock.lastCall?.[0].onChange({
+          values: ["paid", "refunded"],
+          shouldCommit: false,
+        }),
+      );
+
+      expect(renderValuePicker.mock.lastCall?.[0]).toMatchObject({
+        parts: { values: ["paid", "refunded"] },
+      });
+      expect(screen.getByTestId("value-picker")).toBeInTheDocument();
+      expect(getPillTexts()).toEqual([]);
+      expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it("commits the draft with the picked values", async () => {
+      const { onChange, renderValuePicker } = await setup();
+      await goToValues(PICKER_COLUMN, "is");
+
+      await act(async () =>
+        renderValuePicker.mock.lastCall?.[0].onChange({
+          values: ["paid"],
+          shouldCommit: true,
+        }),
+      );
+
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(onChange).toHaveBeenLastCalledWith([
+        leaf(mockFilter(PICKER_COLUMN, "=", "paid")),
+      ]);
+      expect(screen.queryByTestId("value-picker")).not.toBeInTheDocument();
+    });
+
+    it("lets the picker handle keys before the bar", async () => {
+      const onPickerKeyDown = jest
+        .fn<boolean, [KeyboardEvent]>()
+        .mockReturnValue(true);
+      const { onChange } = await setup({ onPickerKeyDown });
+      await goToValues(PICKER_COLUMN, "is");
+      await typeText("re");
+
+      await userEvent.keyboard("{Enter}");
+
+      expect(onPickerKeyDown).toHaveBeenLastCalledWith(
+        expect.objectContaining({ key: "Enter" }),
+      );
+      expect(onChange).not.toHaveBeenCalled();
+      expect(screen.getByTestId("value-picker")).toBeInTheDocument();
+    });
+
+    it("handles keys the picker does not", async () => {
+      const onPickerKeyDown = jest
+        .fn<boolean, [KeyboardEvent]>()
+        .mockReturnValue(false);
+      const { onChange } = await setup({ onPickerKeyDown });
+      await goToValues(PICKER_COLUMN, "is");
+      await typeText("re");
+
+      await userEvent.keyboard("{Enter}");
+
+      expect(onPickerKeyDown).toHaveBeenLastCalledWith(
+        expect.objectContaining({ key: "Enter" }),
+      );
+      expect(onChange).toHaveBeenLastCalledWith([
+        leaf(mockFilter(PICKER_COLUMN, "=", "re")),
+      ]);
+    });
+
+    it("shows no popover when the adapter has no picker for the column", async () => {
+      const { onChange } = await setup();
+
+      await goToValues("subtotal", "greater than");
+
+      expect(screen.queryByTestId("value-picker")).not.toBeInTheDocument();
+      await typeText("10");
+      await userEvent.keyboard("{Enter}");
+      expect(onChange).toHaveBeenLastCalledWith([
+        leaf(mockFilter("subtotal", ">", "10")),
+      ]);
+    });
+
+    it("hides the picker when the bar loses focus", async () => {
+      await setup();
+      await goToValues(PICKER_COLUMN, "is");
+
+      await blur();
+
+      expect(screen.queryByTestId("value-picker")).not.toBeInTheDocument();
+    });
   });
 
   describe("focus", () => {

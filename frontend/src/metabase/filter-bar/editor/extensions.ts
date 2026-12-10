@@ -1,7 +1,7 @@
 import type { AnyExtension } from "@tiptap/core";
 import { UndoRedo } from "@tiptap/extensions";
 
-import type { FilterBarAdapter } from "../types";
+import type { FilterBarAdapter, KeyHandler } from "../types";
 
 import { createDraftClick } from "./draft/plugins/click";
 import { createDraftKeys } from "./draft/plugins/keys";
@@ -12,7 +12,8 @@ import {
   type DraftSuggestion,
   createDraftSuggestion,
 } from "./draft/plugins/suggestion";
-import type { ExternalEditorRequest } from "./draft/types";
+import { createDraftValuePicker } from "./draft/plugins/value-picker";
+import type { ExternalEditorRequest, ValuePickerInfo } from "./draft/types";
 import { type NodeViews, createNodesDefinitions } from "./nodes/nodes";
 import { createBlankClick } from "./plugins/blank-click";
 import { createCaret } from "./plugins/caret";
@@ -26,7 +27,8 @@ export type ExtensionContext<F> = {
   getAdapter: () => FilterBarAdapter<F>;
   openExternalEditor: (request: ExternalEditorRequest<F>) => void;
   onSuggestionChange: (suggestion: DraftSuggestion<F> | null) => void;
-  onSuggestionKeyDown: (event: KeyboardEvent) => boolean;
+  onValuePickerChange: (info: ValuePickerInfo | null) => void;
+  onPopoverKeyDown: KeyHandler;
 };
 
 type EditorExtensionsOptions<F> = {
@@ -56,6 +58,7 @@ export const createEditorExtensions = <F>({
     createDraftKeys(),
     createDraftSuggestion(context),
     createDraftKeysBeforeSuggestion(context),
+    createDraftValuePicker(context),
     createDraftClick(context),
   ];
 };

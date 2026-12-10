@@ -11,9 +11,11 @@ export type {
   FilterColumn,
   ExternalEditorProps,
   FilterTree,
+  KeyHandler,
   FilterOperator,
   FilterParts,
   FilterTrees,
   PillContent,
   ValueKind,
+  ValuePickerProps,
 } from "./types";
