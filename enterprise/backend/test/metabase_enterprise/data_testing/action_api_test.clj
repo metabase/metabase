@@ -380,8 +380,8 @@
         (thunk)))))
 
 (defn- schema-qualified-action
-  "The default query action, with its SQL naming the categories table with its schema: the workspace remapping rewrites
-  only a name written with its schema."
+  "The default query action, with its SQL naming the categories table with its schema, which the workspace remapping
+  always rewrites."
   []
   (data-testing.test-util/query-action-with-sql
    (data-testing.test-util/renames-category-sql (data-testing.test-util/qualified :categories) "\n" "")))
@@ -410,11 +410,12 @@
                   (testing "the run passes: the action's SQL ran on the temp table, not on the real table or its workspace copy"
                     (is (=? {:status "passed" :expectations [{:status "passed"}]}
                             (mt/user-http-request :crowberto :post 200 (str "ee/action-test/" (:id created) "/run")))))
-                  (testing "the real table is not written"
-                    (is (= [] (data-testing.test-util/renamed-categories "Wood Shop"))))
                   (finally
                     (t2/delete! :model/DataTestRun :test_type "action" :test_id (:id created))
-                    (t2/delete! :model/ActionTest :id (:id created)))))))))))))
+                    (t2/delete! :model/ActionTest :id (:id created)))))))
+           ;; in workspace mode, a query of the table reads its copy
+           (testing "the real table is not written"
+             (is (= [] (data-testing.test-util/renamed-categories "Wood Shop"))))))))))
 
 (defn- do-with-saved-test-and-no-permissions!
   "Call `f` with the ids of a new collection, of an action in it that [[do-with-action!]] makes with `action-fn`, and of
