@@ -12,9 +12,9 @@ import type { KeyHandler } from "metabase/filter-bar";
 import {
   Checkbox,
   Combobox,
+  Ellipsified,
   Flex,
   ScrollArea,
-  Text,
   useCombobox,
 } from "metabase/ui";
 
@@ -63,9 +63,7 @@ const Row = ({
         aria-hidden
         tabIndex={-1}
       />
-      <Text c="inherit" truncate>
-        {label}
-      </Text>
+      <Ellipsified>{label}</Ellipsified>
     </Flex>
   </Combobox.Option>
 );

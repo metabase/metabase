@@ -12,7 +12,7 @@ import {
   canShowSearchPicker,
 } from "metabase/querying/common/components/FieldValuePicker/utils";
 import { getFieldOptions } from "metabase/querying/common/utils";
-import { Center, Loader, Text } from "metabase/ui";
+import { Center, Ellipsified, Loader } from "metabase/ui";
 import type { FieldId, FieldValue } from "metabase-types/api";
 
 import { CheckboxValueList } from "./CheckboxValueList";
@@ -20,9 +20,15 @@ import { CheckboxValueList } from "./CheckboxValueList";
 const PICKER_MESSAGE_HEIGHT = "3.5rem";
 
 const PickerMessage = ({ children }: { children: string }) => (
-  <Text h={PICKER_MESSAGE_HEIGHT} c="text-secondary" px="lg" py="lg" truncate>
+  <Ellipsified
+    h={PICKER_MESSAGE_HEIGHT}
+    lh={PICKER_MESSAGE_HEIGHT}
+    fz="md"
+    c="text-secondary"
+    px="lg"
+  >
     {children}
-  </Text>
+  </Ellipsified>
 );
 
 const PickerLoader = () => (

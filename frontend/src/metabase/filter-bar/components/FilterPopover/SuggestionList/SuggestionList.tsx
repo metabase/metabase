@@ -8,7 +8,15 @@ import {
 import { useLatest } from "react-use";
 import { match } from "ts-pattern";
 
-import { Box, Combobox, Flex, Icon, Text, useCombobox } from "metabase/ui";
+import {
+  Box,
+  Combobox,
+  Ellipsified,
+  Flex,
+  Icon,
+  Text,
+  useCombobox,
+} from "metabase/ui";
 import type { IconName } from "metabase-types/api";
 
 import type { KeyHandler } from "../../../types";
@@ -44,9 +52,9 @@ const GroupHeader = ({
   >
     <Flex align="center" gap="sm" flex={1} miw={0}>
       <Icon name={icon} className={S.groupIcon} />
-      <Text fw="bold" c="inherit" flex={1} truncate>
+      <Ellipsified fw="bold" flex={1}>
         {label}
-      </Text>
+      </Ellipsified>
       <Icon name={isCollapsed ? "chevronright" : "chevrondown"} size={12} />
     </Flex>
   </Combobox.Option>
@@ -60,17 +68,15 @@ type GroupRowProps<T> = {
 const GroupRow = <T,>({ row, onHover }: GroupRowProps<T>) =>
   match(row)
     .with({ type: "label" }, ({ label }) => (
-      <Text size="sm" c="text-secondary" px="sm" py="xs" truncate>
+      <Ellipsified fz="sm" lh="sm" c="text-secondary" px="sm" py="xs">
         {label}
-      </Text>
+      </Ellipsified>
     ))
     .with({ type: "item" }, ({ key, label, icon, hint }) => (
       <Combobox.Option value={key} onMouseEnter={onHover}>
         <Flex align="center" gap="sm" flex={1} miw={0}>
           {icon && <Icon name={icon} />}
-          <Text c="inherit" flex={1} truncate>
-            {label}
-          </Text>
+          <Ellipsified flex={1}>{label}</Ellipsified>
           {hint && <Text className={S.hint}>{hint}</Text>}
         </Flex>
       </Combobox.Option>
