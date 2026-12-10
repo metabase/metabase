@@ -9,7 +9,8 @@
   display: flex;
   flex-direction: column;
   gap: var(--mantine-spacing-lg);
-  padding: 0 var(--mantine-spacing-lg) var(--mantine-spacing-xl);
+  padding: var(--mantine-spacing-sm) var(--mantine-spacing-lg)
+    var(--mantine-spacing-xl);
 
   /* "Group by" has a line above it and room between the line and its label */
   & + & {
@@ -20,9 +21,38 @@
 
 /* A part's label ("Data") */
 .SectionLabel {
-  font-size: var(--mantine-font-size-sm);
-  line-height: 1.15;
+  font-size: var(--mantine-font-size-md);
+  line-height: 1.22;
   color: var(--mb-color-text-secondary);
+}
+
+/* The row of the "Data" label, with "Filter" at its other end. Figma: node 188:19105 */
+.SectionHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+/* "Filter": opens the segments to filter the card's data by */
+.FilterButton {
+  flex: none;
+  border-radius: var(--mantine-radius-xs);
+  font-size: var(--mantine-font-size-md);
+  font-weight: bold;
+  line-height: 1rem;
+  color: var(--mb-color-core-purple-saturated);
+
+  &:hover,
+  &[data-active] {
+    color: var(--mb-color-core-filter-strong);
+  }
+
+  /* Can't be used now; its tooltip says why */
+  &[data-disabled] {
+    cursor: not-allowed;
+    opacity: 0.4;
+    color: var(--mb-color-core-purple-saturated);
+  }
 }
 
 /* The grey container of "Data"; `gap` is the space between two pills */
@@ -233,7 +263,7 @@
   }
 }
 
-/* PROTOTYPE: the "Filter" button of a data pill, next to "Remove": hidden until the pill is pointed at */
+/* PROTOTYPE: the "Edit in the notebook" button of a data pill, next to "Remove": hidden until the pill is pointed at */
 .PillButton {
   display: flex;
   flex: none;
@@ -250,27 +280,54 @@
   background-color: var(--mb-color-background_surface-hover);
 }
 
-/* Can't be used now; its tooltip says why */
-.PillButton[data-disabled] {
-  cursor: not-allowed;
-  opacity: 0.4;
-}
-
 .Well .Pill .PillButton {
   display: none;
 }
 
 .Well .Pill:hover .PillButton,
-.Well .Pill:focus-within .PillButton,
-.Well .Pill[data-active] .PillButton {
+.Well .Pill:focus-within .PillButton {
   display: flex;
 }
 
-/* A segment that filters the series above it: a little to the right of it */
-.Well .SegmentPill {
-  width: calc(100% - var(--mantine-spacing-lg));
-  margin-left: var(--mantine-spacing-lg);
-  color: var(--mb-color-text-secondary);
+/*
+ * A segment that filters the series above it: under it, to the right of its icon; `gap` is the
+ * space between its icon and its name. Figma: "Replace the visualizer", node 190:19585.
+ */
+.SegmentPill {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+  width: calc(100% - 1.75rem);
+  height: 1.5rem;
+  margin-left: 1.75rem;
+  padding: 0 var(--mantine-spacing-sm);
+  border-radius: var(--mantine-radius-xs);
+  background-color: var(--mb-color-button-light-filter-default);
+
+  /* The "x" keeps its place, and shows while the segment is pointed at */
+  & .RemoveButton {
+    margin-left: calc(var(--mantine-spacing-xl) - var(--mantine-spacing-xs));
+    opacity: 0;
+    color: var(--mb-color-core-purple-saturated);
+  }
+
+  &:hover .RemoveButton,
+  &:focus-within .RemoveButton {
+    opacity: 1;
+  }
+}
+
+/* A segment's name; a long one is cut with "…" */
+.SegmentLabel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--mantine-font-size-sm);
+  line-height: 1.15;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--mb-color-core-purple-saturated);
 }
 
 /*

@@ -39,6 +39,8 @@ type PickerMenuProps = {
   renderDetails?: (item: PickerItem, onBack: () => void) => ReactNode;
   /** An item with details is only a step: a click anywhere on it opens it, and picks nothing */
   opensDetailsOnClick?: boolean;
+  /** A short list that needs no search field */
+  hasSearch?: boolean;
 };
 
 const ICON_SIZE = 16;
@@ -57,6 +59,7 @@ function PickerMenu({
   onPick,
   renderDetails,
   opensDetailsOnClick = false,
+  hasSearch = true,
 }: PickerMenuProps) {
   const [searchText, setSearchText] = useState("");
   const [openedItem, setOpenedItem] = useState<PickerItem | null>(null);
@@ -82,15 +85,17 @@ function PickerMenu({
 
   return (
     <Box data-testid="card-picker-menu">
-      <Box
-        component="input"
-        className={S.Search}
-        autoFocus
-        aria-label={t`Search`}
-        placeholder={t`Search`}
-        value={searchText}
-        onChange={(event) => setSearchText(event.currentTarget.value)}
-      />
+      {hasSearch && (
+        <Box
+          component="input"
+          className={S.Search}
+          autoFocus
+          aria-label={t`Search`}
+          placeholder={t`Search`}
+          value={searchText}
+          onChange={(event) => setSearchText(event.currentTarget.value)}
+        />
+      )}
       <ScrollArea.Autosize mah={LIST_MAX_HEIGHT} scrollbars="y">
         <Box role="listbox">
           {isLoading && (

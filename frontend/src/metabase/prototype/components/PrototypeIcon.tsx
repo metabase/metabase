@@ -37,6 +37,7 @@ import replaceIcon from "metabase/prototype_img/icons/Icon=replace.svg?source";
 import sankeyIcon from "metabase/prototype_img/icons/Icon=sankey.svg?source";
 import searchSmallIcon from "metabase/prototype_img/icons/Icon=search-small.svg?source";
 import sectionIcon from "metabase/prototype_img/icons/Icon=section.svg?source";
+import segmentSmallIcon from "metabase/prototype_img/icons/Icon=segment-small.svg?source";
 import settingsSmallIcon from "metabase/prototype_img/icons/Icon=settings-small.svg?source";
 import slidersSmallIcon from "metabase/prototype_img/icons/Icon=sliders-small.svg?source";
 import smartscalarIcon from "metabase/prototype_img/icons/Icon=smartscalar.svg?source";
@@ -65,6 +66,7 @@ const ICONS = {
   pin: pinIcon,
   pin_small: pinSmallIcon,
   search_small: searchSmallIcon,
+  segment_small: segmentSmallIcon,
   settings_small: settingsSmallIcon,
   sliders_small: slidersSmallIcon,
   warning_small: warningSmallIcon,

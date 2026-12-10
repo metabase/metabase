@@ -1,4 +1,3 @@
-import cx from "classnames";
 import { type ReactNode, useContext, useMemo, useState } from "react";
 import { t } from "ttag";
 
@@ -106,6 +105,8 @@ const SMALL_ICON_SIZE = 12;
 // The menu of an "Add" button opens over the button, a little above it
 const ADD_MENU_OFFSET = -40;
 const SELECT_MENU_OFFSET = 4;
+// The menu of "Filter" opens under the row of the "Data" label
+const FILTER_MENU_OFFSET = 12;
 // Version C: the menu of a small "+" button, which is too narrow to give the menu its width
 const CHIP_MENU_WIDTH = 300;
 
@@ -177,7 +178,7 @@ export function CardDataEditor({
       {/* Version C shows Data, like the other sections, once the card has something in it */}
       {(!isCompact || draft.series.length > 0) && (
         <Box className={S.Section} data-testid="card-data-section">
-          <Text className={S.SectionLabel}>{t`Data`}</Text>
+          <DataHeader {...props} />
           {draft.series.length > 0 && (
             <Box className={S.Well}>
               {draft.series.map((series) => (
@@ -408,10 +409,130 @@ function getNoSegmentReason(
   return null;
 }
 
+type SegmentChoice = ReturnType<typeof getSeriesSegments>["available"][number];
+
+/** A series, with the segments it can still be filtered by, or why it has none */
+type FilterTarget = {
+  series: SeriesDraft;
+  available: SegmentChoice[];
+  noSegmentReason: string | null;
+};
+
+function getFilterTargets(draft: CardDraft): FilterTarget[] {
+  return draft.series.map((series) => {
+    const { applied, available } =
+      series.kind === "built"
+        ? getSeriesSegments(series)
+        : { applied: [], available: [] };
+    return {
+      series,
+      available,
+      noSegmentReason: getNoSegmentReason(
+        series,
+        available.length,
+        applied.length,
+      ),
+    };
+  });
+}
+
+const toSegmentItems = (segments: SegmentChoice[]): PickerItem[] =>
+  segments.map(({ name }, index) => ({
+    key: String(index),
+    label: name,
+    icon: "filter",
+    appIcon: "segment",
+  }));
+
 /**
- * One thing the card measures. Pointing at it swaps where it comes from for "Filter" and
- * "Remove". "Filter" picks a segment of its table; each segment it is filtered by is a row under
- * it, a little to the right.
+ * PROTOTYPE: the "Data" label and, at the other end of its row, "Filter": it filters one of the
+ * things the card measures by a segment of its table. With several things, it first asks which.
+ * Figma: "Replace the visualizer", nodes 188:19105, 191:22154, 191:20541 and 191:20759.
+ */
+function DataHeader({ draft, onChange }: EditorProps) {
+  const [isOpen, setIsOpen] = useState(false);
+  const targets = getFilterTargets(draft);
+  const [onlyTarget] = targets;
+  const isTwoStep = targets.length > 1;
+  const hasSegments = targets.some(({ available }) => available.length > 0);
+  const disabledReason = hasSegments
+    ? null
+    : isTwoStep
+      ? t`None of these can be filtered by a segment`
+      : (onlyTarget?.noSegmentReason ?? null);
+  const pickSegment = ({ series, available }: FilterTarget, key: string) => {
+    const picked = available[Number(key)];
+    if (picked != null) {
+      onChange(addSeriesSegment(draft, series.id, picked.segment));
+    }
+  };
+  const items = isTwoStep
+    ? targets.map(({ series }) => ({
+        key: series.id,
+        label: getSeriesLabel(series),
+        icon: getPillParts(series).menuIcon,
+        hasDetails: true,
+      }))
+    : toSegmentItems(onlyTarget?.available ?? []);
+
+  return (
+    <PickerPopover
+      isOpen={isOpen}
+      offset={FILTER_MENU_OFFSET}
+      sections={[{ key: "filter", items }]}
+      hasSearch={isTwoStep}
+      opensDetailsOnClick={isTwoStep}
+      onOpenChange={setIsOpen}
+      onPick={(key) => {
+        if (!isTwoStep && onlyTarget != null) {
+          pickSegment(onlyTarget, key);
+        }
+      }}
+      renderDetails={(item, onBack) => {
+        const target = targets.find(({ series }) => series.id === item.key);
+        return target == null ? null : (
+          <PickerDetails
+            title={item.label}
+            items={toSegmentItems(target.available)}
+            isLoading={false}
+            emptyMessage={target.noSegmentReason ?? ""}
+            onBack={onBack}
+            onPick={(key) => {
+              setIsOpen(false);
+              pickSegment(target, key);
+            }}
+          />
+        );
+      }}
+    >
+      <Box className={S.SectionHeader}>
+        <Text className={S.SectionLabel}>{t`Data`}</Text>
+        {targets.length > 0 && (
+          <Tooltip label={disabledReason} disabled={disabledReason == null}>
+            <UnstyledButton
+              className={S.FilterButton}
+              aria-label={t`Filter by a segment`}
+              aria-disabled={disabledReason != null}
+              data-disabled={disabledReason != null || undefined}
+              data-active={isOpen || undefined}
+              onClick={
+                disabledReason == null
+                  ? () => setIsOpen((isOpen) => !isOpen)
+                  : undefined
+              }
+            >
+              {t`Filter`}
+            </UnstyledButton>
+          </Tooltip>
+        )}
+      </Box>
+    </PickerPopover>
+  );
+}
+
+/**
+ * One thing the card measures. Pointing at it swaps where it comes from for "Remove". Each
+ * segment it is filtered by is a row under it, a little to the right: Figma, node 190:19585.
  */
 function DataPill({
   series,
@@ -422,96 +543,47 @@ function DataPill({
   series: SeriesDraft;
   onEditQuery?: (seriesId: string) => void;
 }) {
-  const [isPickingSegment, setIsPickingSegment] = useState(false);
   const label = getSeriesLabel(series);
   const { icon, origin } = getPillParts(series);
-  const { applied, available } =
-    series.kind === "built"
-      ? getSeriesSegments(series)
-      : { applied: [], available: [] };
-  const noSegmentReason = getNoSegmentReason(
-    series,
-    available.length,
-    applied.length,
-  );
+  const applied =
+    series.kind === "built" ? getSeriesSegments(series).applied : [];
 
   return (
     <>
-      <PickerPopover
-        isOpen={isPickingSegment}
-        offset={SELECT_MENU_OFFSET}
-        sections={[
-          {
-            key: "segments",
-            items: available.map(({ name }, index) => ({
-              key: String(index),
-              label: name,
-              icon: "filter",
-            })),
-          },
-        ]}
-        onOpenChange={setIsPickingSegment}
-        onPick={(key) => {
-          const picked = available[Number(key)];
-          if (picked != null) {
-            onChange(addSeriesSegment(draft, series.id, picked.segment));
-          }
-        }}
-      >
-        <Box
-          className={S.Pill}
-          data-active={isPickingSegment || undefined}
-          data-testid="data-pill"
-        >
-          <PrototypeIcon name={icon} size={SMALL_ICON_SIZE} />
-          <Text className={S.PillLabel}>{label}</Text>
-          {origin != null && <Text className={S.PillOrigin}>{origin}</Text>}
-          {onEditQuery && (
-            <Tooltip
-              label={
-                series.kind === "linked"
-                  ? t`Edit in the notebook. The dashboard gets its own copy, and the saved question doesn't change.`
-                  : t`Edit in the notebook`
-              }
-            >
-              <UnstyledButton
-                className={S.PillButton}
-                aria-label={t`Edit ${label} in the notebook`}
-                onClick={() => onEditQuery(series.id)}
-              >
-                <Icon name="notebook" size={SMALL_ICON_SIZE} />
-              </UnstyledButton>
-            </Tooltip>
-          )}
-          <Tooltip label={noSegmentReason ?? t`Filter by a segment`}>
+      <Box className={S.Pill} data-testid="data-pill">
+        <PrototypeIcon name={icon} size={SMALL_ICON_SIZE} />
+        <Text className={S.PillLabel}>{label}</Text>
+        {origin != null && <Text className={S.PillOrigin}>{origin}</Text>}
+        {onEditQuery && (
+          <Tooltip
+            label={
+              series.kind === "linked"
+                ? t`Edit in the notebook. The dashboard gets its own copy, and the saved question doesn't change.`
+                : t`Edit in the notebook`
+            }
+          >
             <UnstyledButton
               className={S.PillButton}
-              aria-label={t`Filter ${label} by a segment`}
-              aria-disabled={noSegmentReason != null}
-              data-disabled={noSegmentReason != null || undefined}
-              onClick={
-                noSegmentReason == null
-                  ? () => setIsPickingSegment((isOpen) => !isOpen)
-                  : undefined
-              }
+              aria-label={t`Edit ${label} in the notebook`}
+              onClick={() => onEditQuery(series.id)}
             >
-              <PrototypeIcon name="filter" size={SMALL_ICON_SIZE} />
+              <Icon name="notebook" size={SMALL_ICON_SIZE} />
             </UnstyledButton>
           </Tooltip>
-          <RemoveButton
-            label={t`Remove ${label}`}
-            onClick={() => onChange(removeSeries(draft, series.id))}
-          />
-        </Box>
-      </PickerPopover>
+        )}
+        <RemoveButton
+          label={t`Remove ${label}`}
+          onClick={() => onChange(removeSeries(draft, series.id))}
+        />
+      </Box>
       {applied.map(({ name, filterIndex }) => (
         <Box
           key={filterIndex}
-          className={cx(S.Pill, S.SegmentPill)}
+          className={S.SegmentPill}
           data-testid="segment-pill"
         >
-          <PrototypeIcon name="filter" size={SMALL_ICON_SIZE} />
-          <Text className={S.PillLabel}>{name}</Text>
+          <PrototypeIcon name="segment_small" size={SMALL_ICON_SIZE} />
+          <Text className={S.SegmentLabel}>{name}</Text>
           <RemoveButton
             label={t`Remove the segment ${name} from ${label}`}
             onClick={() =>
