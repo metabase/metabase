@@ -444,6 +444,7 @@
                     :model/MeasureTest
                     :model/Notification
                     :model/NotificationHandler
+                    :model/OAuthClient
                     :model/PermissionsGroup
                     :model/PermissionsGroupMembership
                     :model/Pulse
@@ -1681,6 +1682,7 @@
    :model-imports #{:model/User}
    :model-exports #{:model/OAuthAccessToken
                     :model/OAuthAuthorizationCode
+                    :model/OAuthClient
                     :model/OAuthClientEvent
                     :model/OAuthRefreshToken}}
 
