@@ -37,7 +37,3 @@
    [:duration_ms   [:maybe :int]]
    [:ip_address    {:optional true} [:maybe :string]]
    [:error_message [:maybe :string]]])
-
-(mr/def ::query-object
-  "A query a client sends as a JSON object, validated by the representations pipeline that reads it."
-  [:map {:closed false, :description "a query as a JSON object"}])
