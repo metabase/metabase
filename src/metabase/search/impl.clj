@@ -228,8 +228,8 @@
 
 (defn- worktree-engine
   "The engine that serves a search asking for `engine` in a remote sync worktree other than the default one: in-place
-  when asked for, else one that serves the worktree from an index of it. Without one, requests the index's build and
-  throws, as a search with no index does in the default worktree."
+  when asked for, else one that serves the worktree from an index of it.
+  Without one, requests the index's build and throws, as a search with no index does in the default worktree."
   [engine]
   (cond
     (= :search.engine/in-place engine)
