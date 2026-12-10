@@ -1,13 +1,16 @@
 import type {
   ActionTest,
   ActionTestId,
+  CreateActionTestRequest,
   ListActionTestsRequest,
   RunActionTestResponse,
+  UpdateActionTestRequest,
 } from "metabase-types/api";
 
 import { EnterpriseApi } from "./api";
 import {
   idTag,
+  invalidateTags,
   listTag,
   provideActionTestListTags,
   provideActionTestTags,
@@ -41,6 +44,38 @@ export const actionTestApi = EnterpriseApi.injectEndpoints({
         listTag("data-test-run"),
       ],
     }),
+    createActionTest: builder.mutation<ActionTest, CreateActionTestRequest>({
+      query: (body) => ({
+        method: "POST",
+        url: "/api/ee/action-test",
+        body,
+      }),
+      invalidatesTags: (_, error) =>
+        invalidateTags(error, [listTag("action-test")]),
+    }),
+    updateActionTest: builder.mutation<ActionTest, UpdateActionTestRequest>({
+      query: ({ id, ...body }) => ({
+        method: "PUT",
+        url: `/api/ee/action-test/${id}`,
+        body,
+      }),
+      invalidatesTags: (_, error, { id }) =>
+        invalidateTags(error, [
+          listTag("action-test"),
+          idTag("action-test", id),
+        ]),
+    }),
+    deleteActionTest: builder.mutation<void, ActionTestId>({
+      query: (id) => ({
+        method: "DELETE",
+        url: `/api/ee/action-test/${id}`,
+      }),
+      invalidatesTags: (_, error, id) =>
+        invalidateTags(error, [
+          listTag("action-test"),
+          idTag("action-test", id),
+        ]),
+    }),
   }),
 });
 
@@ -48,4 +83,7 @@ export const {
   useListActionTestsQuery,
   useGetActionTestQuery,
   useRunActionTestMutation,
+  useCreateActionTestMutation,
+  useUpdateActionTestMutation,
+  useDeleteActionTestMutation,
 } = actionTestApi;

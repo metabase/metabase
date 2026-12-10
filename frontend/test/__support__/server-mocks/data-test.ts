@@ -86,3 +86,47 @@ export function setupRunDataTestEndpointError(
 ) {
   fetchMock.post(`${getTestsPath(testType)}/${testId}/run`, { status, body });
 }
+
+export function setupCreateDataTestEndpoint(
+  testType: DataTestType,
+  test: MockDataTest,
+) {
+  fetchMock.post(getTestsPath(testType), test);
+}
+
+export function setupCreateDataTestEndpointError(
+  testType: DataTestType,
+  { status, body }: ErrorResponse,
+) {
+  fetchMock.post(getTestsPath(testType), { status, body });
+}
+
+export function setupUpdateDataTestEndpoint(
+  testType: DataTestType,
+  test: MockDataTest,
+) {
+  fetchMock.put(`${getTestsPath(testType)}/${test.id}`, test);
+}
+
+export function setupUpdateDataTestEndpointError(
+  testType: DataTestType,
+  testId: DataTestId,
+  { status, body }: ErrorResponse,
+) {
+  fetchMock.put(`${getTestsPath(testType)}/${testId}`, { status, body });
+}
+
+export function setupDeleteDataTestEndpoint(
+  testType: DataTestType,
+  testId: DataTestId,
+) {
+  fetchMock.delete(`${getTestsPath(testType)}/${testId}`, 204);
+}
+
+export function setupDeleteDataTestEndpointError(
+  testType: DataTestType,
+  testId: DataTestId,
+  { status, body }: ErrorResponse,
+) {
+  fetchMock.delete(`${getTestsPath(testType)}/${testId}`, { status, body });
+}

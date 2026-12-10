@@ -1,13 +1,16 @@
 import type {
+  CreateMeasureTestRequest,
   ListMeasureTestsRequest,
   MeasureTest,
   MeasureTestId,
   RunMeasureTestResponse,
+  UpdateMeasureTestRequest,
 } from "metabase-types/api";
 
 import { EnterpriseApi } from "./api";
 import {
   idTag,
+  invalidateTags,
   listTag,
   provideMeasureTestListTags,
   provideMeasureTestTags,
@@ -41,6 +44,38 @@ export const measureTestApi = EnterpriseApi.injectEndpoints({
         listTag("data-test-run"),
       ],
     }),
+    createMeasureTest: builder.mutation<MeasureTest, CreateMeasureTestRequest>({
+      query: (body) => ({
+        method: "POST",
+        url: "/api/ee/measure-test",
+        body,
+      }),
+      invalidatesTags: (_, error) =>
+        invalidateTags(error, [listTag("measure-test")]),
+    }),
+    updateMeasureTest: builder.mutation<MeasureTest, UpdateMeasureTestRequest>({
+      query: ({ id, ...body }) => ({
+        method: "PUT",
+        url: `/api/ee/measure-test/${id}`,
+        body,
+      }),
+      invalidatesTags: (_, error, { id }) =>
+        invalidateTags(error, [
+          listTag("measure-test"),
+          idTag("measure-test", id),
+        ]),
+    }),
+    deleteMeasureTest: builder.mutation<void, MeasureTestId>({
+      query: (id) => ({
+        method: "DELETE",
+        url: `/api/ee/measure-test/${id}`,
+      }),
+      invalidatesTags: (_, error, id) =>
+        invalidateTags(error, [
+          listTag("measure-test"),
+          idTag("measure-test", id),
+        ]),
+    }),
   }),
 });
 
@@ -48,4 +83,7 @@ export const {
   useListMeasureTestsQuery,
   useGetMeasureTestQuery,
   useRunMeasureTestMutation,
+  useCreateMeasureTestMutation,
+  useUpdateMeasureTestMutation,
+  useDeleteMeasureTestMutation,
 } = measureTestApi;

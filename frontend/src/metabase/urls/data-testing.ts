@@ -44,3 +44,11 @@ export function dataTest(subjectUrl: string, testId: DataTestId) {
 export function dataTestRun(testUrl: string, runId: DataTestRunId) {
   return `${testUrl}/runs/${runId}`;
 }
+
+export function newDataTest(testListUrl: string) {
+  return `${testListUrl}/new`;
+}
+
+export function dataTestEdit(testUrl: string) {
+  return `${testUrl}/edit`;
+}
