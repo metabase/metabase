@@ -233,6 +233,32 @@
                 (is (nil? (:entity_id row)))
                 (is (= "Doomed Transform" (:name row)))))))))))
 
+(deftest unified-runs-can-cancel-agrees-with-cancel-endpoints-test
+  (testing "GET /api/transform/runs says whether the user may cancel each run, as the run's cancel endpoint answers"
+    (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+      (mt/with-premium-features #{:advanced-permissions :transforms-basic}
+        (with-runs-fixture! [{:keys [ta-id job-id job-run-id dag-run-id standalone-id]}]
+          (let [can-cancel (fn [user]
+                             (let [rows (rows-by-type (get-runs user))]
+                               (mapv #(:can_cancel (rows %)) [["job" job-run-id] ["dag" dag-run-id] ["transform" standalone-id]])))]
+            (testing "a superuser cancels the transform and DAG runs, and not the run of a job without tags"
+              (is (= [false true true] (can-cancel :crowberto)))
+              (mt/user-http-request :crowberto :post 403 (str "transform-job/" job-id "/runs/" job-run-id "/cancel"))
+              (mt/user-http-request :crowberto :post 404 (str "transform/" ta-id "/cancel")))
+            (mt/when-ee-evailable
+             (mt/with-data-analyst-role! (mt/user->id :lucky)
+               (testing "a data analyst without the transforms permission on the target database cancels none"
+                 (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/transforms :no}
+                   (is (= [false false false] (can-cancel :lucky)))
+                   (mt/user-http-request :lucky :post 403 (str "transform/" ta-id "/cancel"))
+                   (mt/user-http-request :lucky :post 403 (str "transform-dag-run/" dag-run-id "/cancel"))))
+               (testing "a data analyst with that permission cancels the transform and DAG runs"
+                 (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/transforms     :yes
+                                                                               :perms/create-queries :query-builder-and-native}
+                   (is (= [false true true] (can-cancel :lucky)))
+                   (mt/user-http-request :lucky :post 404 (str "transform/" ta-id "/cancel"))
+                   (mt/user-http-request :lucky :post 400 (str "transform-dag-run/" dag-run-id "/cancel"))))))))))))
+
 (deftest unified-runs-requires-data-analyst-test
   (testing "GET /api/transform/runs requires the data-analyst role"
     (mt/with-premium-features #{:transforms-basic}

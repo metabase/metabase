@@ -90,9 +90,9 @@
 (deftest tag-writable-by-tag-id-test
   (mt/with-temp [:model/TransformTag tag {}]
     (testing "a tag no transform carries is writable"
-      (is (= {(:id tag) true} (transform-tag/tag-id->writable #{(:id tag)}))))
+      (is (= {(:id tag) true} (transform-tag/tag-id->permitted #{(:id tag)} :can_write))))
     (testing "no tags answer an empty map"
-      (is (= {} (transform-tag/tag-id->writable #{}))))))
+      (is (= {} (transform-tag/tag-id->permitted #{} :can_write))))))
 
 (defn- tag-names
   "`n` distinct tag names."

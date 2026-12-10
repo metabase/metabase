@@ -260,6 +260,11 @@
   [job-id :- ms/PositiveInt]
   (t2/select-one :model/TransformJob :id job-id))
 
+(mu/defn jobs
+  "The TransformJobs with `job-ids`."
+  [job-ids :- [:sequential ms/PositiveInt]]
+  (mdb/select-batched #(t2/select :model/TransformJob :id [:in %]) job-ids))
+
 (mu/defn active-jobs
   "The active TransformJobs."
   []

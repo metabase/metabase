@@ -211,13 +211,19 @@
                        (perms/every-table-in-database-permissions-for-user (perms/user-info api/*current-user-id*) :perms/create-queries [source-db-id]))
                    source-db-id)))))
 
+(mu/defn- transforms-permission? :- :boolean
+  "Whether the current user holds the transforms permission on the Database with `db-id`, as `db-perms` answers it when
+  it holds that Database."
+  [db-perms :- [:maybe ::database-permissions]
+   db-id    :- ::lib.schema.id/database]
+  (if-some [answer (get-in db-perms [:transforms db-id])]
+    answer
+    (perms/user-has-transforms-permission-for-database? (perms/user-info api/*current-user-id*) db-id)))
+
 (mu/defn- transform-database-permissions? :- :boolean
   [instance :- ::instance
    db-perms :- [:maybe ::database-permissions]]
-  (every? #(if-some [answer (get-in db-perms [:transforms %])]
-             answer
-             (perms/user-has-transforms-permission-for-database? (perms/user-info api/*current-user-id*) %))
-          (database-ids instance)))
+  (every? #(transforms-permission? db-perms %) (database-ids instance)))
 
 (mu/defn- transform-writable? :- [:maybe :boolean]
   "Whether the current user can write `instance`, with its source looked up in `models-cache` and the permissions on
@@ -270,22 +276,29 @@
                   (native-transform-write-allowed? instance source-db-id nil))))))
 
 (defn current-user-can-access-transforms?
-  "Whether the current user is a superuser, or an entitled data analyst with the transforms permission on a Database
-  other than the audit one. Ignores whether transforms are enabled."
+  "Whether the current user is a superuser or an entitled data analyst, whom `GET /api/transform` serves. Ignores
+  whether transforms are enabled."
   []
-  (boolean
-   (or api/*is-superuser?*
-       (and (api/entitled-data-analyst?)
-            (perms/user-has-highest-permission-anywhere? (perms/user-info api/*current-user-id*)
-                                                         :perms/transforms
-                                                         :exclude-db-ids [audit/audit-db-id])))))
+  (boolean (api/entitled-data-analyst?)))
+
+(defn current-user-can-create-transform-collections?
+  "Whether the current user may create a Collection at the root of the transforms namespace, as `POST /api/collection`
+  checks it."
+  []
+  (boolean (mi/can-create? :model/Collection {:namespace "transforms"})))
 
 (defn current-user-can-create-transforms?
-  "Whether `current-user-can-access-transforms?` is true and synced content is not read-only where the current user
-  works. Ignores whether transforms are enabled."
+  "Whether synced content is not read-only where the current user works, and they are a superuser or an entitled data
+  analyst with the transforms permission on a Database other than the audit one. Ignores whether transforms are
+  enabled."
   []
-  (and (not (remote-sync/current-worktree-read-only?))
-       (current-user-can-access-transforms?)))
+  (boolean
+   (and (not (remote-sync/current-worktree-read-only?))
+        (or api/*is-superuser?*
+            (and (api/entitled-data-analyst?)
+                 (perms/user-has-highest-permission-anywhere? (perms/user-info api/*current-user-id*)
+                                                              :perms/transforms
+                                                              :exclude-db-ids [audit/audit-db-id]))))))
 
 ;;; --------------------------------------------------- Hydration ----------------------------------------------------
 
@@ -307,9 +320,11 @@
   {:can_read    (fn [transform models-cache _db-perms] (transform-readable? transform models-cache))
    :can_write   transform-deletable?
    :can_query   (fn [transform models-cache _db-perms] (transform-readable? transform models-cache))
-   :can_run     (fn [transform models-cache _db-perms]
+   :can_run     (fn [transform models-cache db-perms]
                   (and (not (mdb/non-default-worktree?))
-                       (transform-readable? transform models-cache)))})
+                       (transform-readable? transform models-cache)
+                       (or api/*is-superuser?*
+                           (some->> (transforms-base.i/target-db-id transform) (transforms-permission? db-perms)))))})
 
 (mr/def ::permission-key
   (into [:enum] (keys permission-preds)))
@@ -321,7 +336,7 @@
   [transforms   :- [:sequential [:maybe ::instance]]
    models-cache :- ::transforms.u/source-models
    ks           :- [:sequential ::permission-key]]
-  (let [db-perms (if (or api/*is-superuser?* (not-any? #{:can_write} ks))
+  (let [db-perms (if (or api/*is-superuser?* (not-any? #{:can_write :can_run} ks))
                    {:transforms {} :create-queries {}}
                    (prefetch-database-permissions (into [] (remove nil?) transforms)))]
     (reduce (fn [acc k]
@@ -352,8 +367,8 @@
   (hydrate-permissions transforms [:can_query]))
 
 (methodical/defmethod t2/batched-hydrate [:model/Transform :can_run]
-  "Whether the current user may run each of `transforms`: they can query it, and the request is in the default remote
-  sync worktree, the only one where transforms run."
+  "Whether the current user may run each of `transforms`: they can query it and hold the transforms permission on its
+  target Database, and the request is in the default remote sync worktree, the only one where transforms run."
   [_model _k transforms]
   (hydrate-permissions transforms [:can_run]))
 

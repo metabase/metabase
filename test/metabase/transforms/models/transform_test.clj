@@ -770,8 +770,8 @@
                                     (transforms.core/execute! transform {:run-method :manual}))))))))))
 
 (mt/when-ee-evailable
- (deftest can-run-hydration-skips-database-permission-prefetch-test
-   (testing "a non-admin's `:can_run` reads no Database permissions, while `:can_write` reads them once"
+ (deftest can-run-hydration-reads-database-permissions-once-test
+   (testing "a non-admin's `:can_run` and `:can_write` each read the Database permissions once"
      (mt/with-premium-features #{:transforms-basic :hosting :advanced-permissions}
        (mt/with-temp [:model/PermissionsGroup {group-id :id} {}
                       :model/PermissionsGroupMembership _ {:user_id (mt/user->id :rasta) :group_id group-id}
@@ -796,8 +796,11 @@
                                                (swap! prefetches inc)
                                                (prefetch transforms)))]
                  (mt/with-current-user (mt/user->id :rasta)
-                   (is (= [true 0] (hydrate :can_run)))
-                   (is (= [true 1] (hydrate :can_write)))))))))))))
+                   (is (= [true 1] (hydrate :can_run)))
+                   (is (= [true 1] (hydrate :can_write)))
+                   (testing "and `:can_run` is false without the transforms permission on the target Database"
+                     (data-perms/set-database-permission! group-id (mt/id) :perms/transforms :no)
+                     (is (= [false 1] (hydrate :can_run))))))))))))))
 
 (deftest import-of-changed-transform-restores-its-tags-test
   (mt/with-model-cleanup [:model/Transform :model/TransformTag]

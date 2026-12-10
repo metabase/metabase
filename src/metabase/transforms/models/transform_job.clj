@@ -97,7 +97,7 @@
 (mu/defn- tags-writable? :- :boolean
   "Whether the current user writes every Transform tagged with one of `tag-ids`."
   [tag-ids :- [:maybe [:sequential ms/PositiveInt]]]
-  (every? true? (vals (transform-tag/tag-id->writable (set tag-ids)))))
+  (every? true? (vals (transform-tag/tag-id->permitted (set tag-ids) :can_write))))
 
 (mu/defn- job-writable? :- :boolean
   "Whether the current user writes a job carrying `tag-ids`."
@@ -110,6 +110,11 @@
 (defmethod mi/can-create? :model/TransformJob
   [_model instance]
   (job-writable? (:tag_ids instance)))
+
+(defn current-user-can-create-transform-jobs?
+  "Whether the current user may create a TransformJob with no tags, as `POST /api/transform-job` checks it."
+  []
+  (boolean (mi/can-create? :model/TransformJob {})))
 
 (defmethod mi/can-update? :model/TransformJob
   [job changes]
@@ -125,20 +130,31 @@
     (mapv #(vary-meta % assoc k answer) jobs)))
 
 (methodical/defmethod t2/batched-hydrate [:model/TransformJob :can_run]
-  "Whether the current user can run each of `jobs`: the job has tags, the user can read it, and the request is in the
-  default remote sync worktree."
+  "Whether the current user can run each of `jobs`: the job has tags, the user can read it and run every Transform its
+  tags hold, and the request is in the default remote sync worktree."
   [_model k jobs]
-  (for [job (t2/hydrate jobs :can_read :tag_ids)]
-    (when job
-      (assoc job k (boolean (and (not (mdb/non-default-worktree?))
-                                 (seq (:tag_ids job))
-                                 (mi/can-read? job)))))))
+  (let [jobs   (t2/hydrate jobs :can_read :tag_ids)
+        by-tag (transform-tag/tag-id->permitted (into #{} (mapcat :tag_ids) jobs) :can_run)]
+    (for [job jobs]
+      (when job
+        (assoc job k (boolean (and (not (mdb/non-default-worktree?))
+                                   (seq (:tag_ids job))
+                                   (mi/can-read? job)
+                                   (every? #(get by-tag % true) (:tag_ids job)))))))))
+
+(defn- check-can-write-keys
+  "Throws unless `job` has the `:tag_ids` its `:can_write` hydration reads."
+  [job]
+  (api/check-500 (contains? job :tag_ids) "No :tag_ids is set for a TransformJob."))
 
 (methodical/defmethod t2/batched-hydrate [:model/TransformJob :can_write]
+  "Whether the current user can write each of `jobs`, which must carry their `:tag_ids`: always for a superuser, and
+  for an entitled data analyst when they write every Transform the job's tags hold."
   [_model k jobs]
+  (run! check-can-write-keys (remove nil? jobs))
   (let [lookup? (and (not api/*is-superuser?*) (api/entitled-data-analyst?) (seq jobs))
         by-tag  (when lookup?
-                  (transform-tag/tag-id->writable (into #{} (mapcat :tag_ids) jobs)))]
+                  (transform-tag/tag-id->permitted (into #{} (mapcat :tag_ids) jobs) :can_write))]
     (mapv (fn [job]
             (assoc job k (boolean (or api/*is-superuser?*
                                       (and lookup? (every? #(get by-tag % true) (:tag_ids job)))))))

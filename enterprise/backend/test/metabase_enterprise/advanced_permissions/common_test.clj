@@ -64,19 +64,19 @@
           (mt/with-all-users-data-perms-graph! {(mt/id) {:details :yes}}
             (is (partial= {:can_access_db_details true}
                           (user-permissions :rasta)))))
-        (testing "can_access_transforms requires the transforms permission, not just view-data"
+        (testing "a data analyst reaches transforms with or without the transforms permission, and creates them only with it"
           (perms.test-util/with-data-analyst-role! (mt/user->id :rasta)
-            (testing "false when the user has view-data but no transforms permission on any database"
+            (testing "without the transforms permission on any database"
               (mt/with-all-users-data-perms-graph! {(mt/id) {:view-data      :unrestricted
                                                              :create-queries :query-builder-and-native
                                                              :transforms     :no}}
-                (is (partial= {:can_access_transforms false}
+                (is (partial= {:can_access_transforms true :can_create_transforms false}
                               (user-permissions :rasta)))))
-            (testing "true when the user has the transforms permission on a database"
+            (testing "with the transforms permission on a database"
               (mt/with-all-users-data-perms-graph! {(mt/id) {:view-data      :unrestricted
                                                              :create-queries :query-builder-and-native
                                                              :transforms     :yes}}
-                (is (partial= {:can_access_transforms true}
+                (is (partial= {:can_access_transforms true :can_create_transforms true}
                               (user-permissions :rasta)))))))
         (testing "can_access_transforms is true for superusers regardless of the transforms permission"
           (is (partial= {:can_access_transforms true}

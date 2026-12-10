@@ -38,7 +38,12 @@
  [metabase.transforms.models.transform
   assoc-permissions
   current-user-can-access-transforms?
+  current-user-can-create-transform-collections?
   current-user-can-create-transforms?]
+ [metabase.transforms.models.transform-job
+  current-user-can-create-transform-jobs?]
+ [metabase.transforms.models.transform-tag
+  current-user-can-create-transform-tags?]
  [metabase.transforms.util
   add-source-readable
   is-temp-transform-table?]

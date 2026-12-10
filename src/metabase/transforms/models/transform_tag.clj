@@ -77,17 +77,18 @@
 
 ;;; ------------------------------------------------- Permissions --------------------------------------------------
 
-(mu/defn tag-id->writable :- [:map-of ms/PositiveInt :boolean]
-  "The map from each of `tag-ids` to whether the current user writes every Transform it tags, a tag of no Transform
-  being writable, in a fixed number of queries."
-  [tag-ids :- [:set ms/PositiveInt]]
+(mu/defn tag-id->permitted :- [:map-of ms/PositiveInt :boolean]
+  "The map from each of `tag-ids` to whether `permission`, `:can_write` or `:can_run`, is true for the current user on
+  every Transform it tags, a tag of no Transform being permitted, in a fixed number of queries."
+  [tag-ids    :- [:set ms/PositiveInt]
+   permission :- [:enum :can_write :can_run]]
   (let [links      (when (seq tag-ids)
                      (transforms.db/transform-tag-links-for-tags tag-ids))
         transforms (when (seq links)
                      (transforms.db/transforms (into #{} (map :transform_id) links)))
-        writable   (into {} (map (juxt :id mi/can-write?)) (t2/hydrate transforms :can_write))]
+        permitted  (into {} (map (juxt :id #(boolean (get % permission)))) (t2/hydrate transforms permission))]
     (reduce (fn [acc {:keys [tag_id transform_id]}]
-              (update acc tag_id #(and (not (false? %)) (get writable transform_id false))))
+              (update acc tag_id #(and (not (false? %)) (get permitted transform_id false))))
             (zipmap tag-ids (repeat true))
             links)))
 
@@ -95,6 +96,11 @@
   [_model _instance]
   (and (not (remote-sync/current-worktree-read-only?))
        (api/entitled-data-analyst?)))
+
+(defn current-user-can-create-transform-tags?
+  "Whether the current user may create a TransformTag, as `POST /api/transform-tag` checks it."
+  []
+  (boolean (mi/can-create? :model/TransformTag {})))
 
 (defmethod mi/can-update? :model/TransformTag
   [tag _changes]
@@ -112,16 +118,17 @@
   (let [open?       (and (not (remote-sync/current-worktree-read-only?))
                          (or api/*is-superuser?* (api/entitled-data-analyst?)))
         by-transform (when (and open? (not api/*is-superuser?*) (seq tags))
-                       (tag-id->writable (into #{} (map :id) tags)))]
+                       (tag-id->permitted (into #{} (map :id) tags) :can_write))]
     (mapv #(assoc % k (boolean (and open? (or api/*is-superuser?* (get by-transform (:id %) false))))) tags)))
 
 (methodical/defmethod t2/batched-hydrate [:model/TransformTag :can_run]
-  "Add :can_run to transform tags. Returns true if all transforms associated with the tag can be written by the current user."
-  [_model _k tags]
-  (if-not (seq tags)
-    tags
-    (let [tag-id->can-run (tag-id->writable (into #{} (map :id) tags))]
-      (mapv #(assoc % :can_run (get tag-id->can-run (:id %) true)) tags))))
+  "Whether a job may carry each of `tags` for the current user, as the job endpoints check it: always for a superuser,
+  and otherwise when they write every Transform the tag holds."
+  [_model k tags]
+  (if api/*is-superuser?*
+    (mi/assoc-each tags k true)
+    (let [tag-id->permitted (when (seq tags) (tag-id->permitted (into #{} (map :id) tags) :can_write))]
+      (mapv #(assoc % k (get tag-id->permitted (:id %) true)) tags))))
 
 ;;; ---------------------------------------------------- Writes ----------------------------------------------------
 

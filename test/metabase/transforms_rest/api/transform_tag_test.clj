@@ -3,6 +3,7 @@
   (:require
    [clojure.test :refer :all]
    [metabase.permissions.models.permissions-group :as perms-group]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.transforms.models.transform-tag]
@@ -118,6 +119,35 @@
                (testing "an analyst who does not write a transform the tag holds"
                  (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/transforms :no}
                    (is (false? (can-write :lucky)))))))))))))
+
+(deftest tag-can-run-agrees-with-job-update-for-superuser-test
+  (testing "GET /api/transform-tag gives a superuser can_run true on every tag that PUT /api/transform-job/:id accepts from them"
+    (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+      (mt/with-premium-features #{:advanced-permissions :transforms-basic :transforms-python}
+        (mt/with-temp [:model/Transform             {query-id :id}   {}
+                       :model/Transform             {python-id :id}  {:source {:type :python :source-tables [] :body "pass"}
+                                                                      :target {:type "table" :name "tag_can_run_python_target"}}
+                       :model/TransformTag          {query-tag :id}  {:name "tag can run query"}
+                       :model/TransformTag          {python-tag :id} {:name "tag can run python"}
+                       :model/TransformTransformTag _                {:transform_id query-id :tag_id query-tag :position 0}
+                       :model/TransformTransformTag _                {:transform_id python-id :tag_id python-tag :position 0}
+                       :model/TransformJob          {job-id :id}     {:name "tag can run job" :schedule "0 0 0 * * ?"}]
+          (let [can-run    (fn [tag-id]
+                             (:can_run (some #(when (= tag-id (:id %)) %)
+                                             (mt/user-http-request :crowberto :get 200 "transform-tag"))))
+                add-to-job (fn [tag-id]
+                             (mt/user-http-request :crowberto :put 200 (str "transform-job/" job-id) {:tag_ids [tag-id]}))]
+            (testing "where synced content is editable and every transform type is available"
+              (is (true? (can-run query-tag)))
+              (is (true? (can-run python-tag))))
+            (testing "where synced content is read-only"
+              (mt/with-dynamic-fn-redefs [remote-sync/current-worktree-read-only? (constantly true)]
+                (is (=? {:tag_ids [query-tag]} (add-to-job query-tag)))
+                (is (true? (can-run query-tag)))))
+            (testing "on the tag of a Python transform while Python transforms are unavailable"
+              (mt/with-premium-features #{:advanced-permissions :transforms-basic}
+                (is (=? {:tag_ids [python-tag]} (add-to-job python-tag)))
+                (is (true? (can-run python-tag)))))))))))
 
 (deftest permissions-test
   (testing "Transform tag endpoints require data-analyst permissions"
