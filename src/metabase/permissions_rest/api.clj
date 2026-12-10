@@ -54,8 +54,14 @@
 (defenterprise upsert-sandboxes-for-graph!
   "OSS implementation of `upsert-sandboxes-for-graph!`. Errors since this is an enterprise feature."
   metabase-enterprise.sandbox.models.sandbox
-  [_sandboxes]
+  [_sandboxes _native-columns]
   (throw (premium-features/ee-feature-error (tru "Sandboxes"))))
+
+(defenterprise native-query-columns-for-graph
+  "OSS implementation of `native-query-columns-for-graph`. Returns nil: OSS saves no sandboxes."
+  metabase-enterprise.sandbox.models.sandbox
+  [_sandboxes]
+  nil)
 
 (defenterprise upsert-connection-impersonations-for-graph!
   "OSS implementation of `upsert-connection-impersonations-for-graph!`. Errors since this is an enterprise feature."
@@ -90,28 +96,30 @@
    new-graph :- ::permissions-rest.schema/graph-update-request]
   (api/check-superuser)
   (perms/check-tenant-groups-visible (keys (:groups new-graph)))
-  (t2/with-transaction [_conn]
-    (let [group-ids (-> new-graph :groups keys)
-          old-graph (data-perms.graph/api-graph {:group-ids group-ids})
-          [old new] (data/diff (:groups old-graph)
-                               (:groups new-graph))
-          old       (or old {})
-          new       (or new {})]
-      (perms/log-permissions-changes old new)
-      (when-not force (perms/check-revision-numbers old-graph new-graph))
-      (data-perms.graph/update-data-perms-graph! {:groups new})
-      (perms/save-perms-revision! :model/PermissionsRevision (:revision old-graph) old new)
-      (let [sandbox-updates        (:sandboxes new-graph)
-            sandboxes              (when sandbox-updates
-                                     (upsert-sandboxes-for-graph! sandbox-updates))
-            impersonation-updates  (:impersonations new-graph)
-            impersonations         (when impersonation-updates
-                                     (upsert-connection-impersonations-for-graph! impersonation-updates))
-            group-ids (-> new-graph :groups keys)]
-        (merge {:revision (perms/latest-permissions-revision-id)}
-               (when-not skip-graph {:groups (:groups (data-perms.graph/api-graph {:group-ids group-ids}))})
-               (when sandboxes {:sandboxes sandboxes})
-               (when impersonations {:impersonations impersonations}))))))
+  ;; before the transaction, since this can run native queries against a warehouse
+  (let [native-columns (some-> (:sandboxes new-graph) native-query-columns-for-graph)]
+    (t2/with-transaction [_conn]
+      (let [group-ids (-> new-graph :groups keys)
+            old-graph (data-perms.graph/api-graph {:group-ids group-ids})
+            [old new] (data/diff (:groups old-graph)
+                                 (:groups new-graph))
+            old       (or old {})
+            new       (or new {})]
+        (perms/log-permissions-changes old new)
+        (when-not force (perms/check-revision-numbers old-graph new-graph))
+        (data-perms.graph/update-data-perms-graph! {:groups new})
+        (perms/save-perms-revision! :model/PermissionsRevision (:revision old-graph) old new)
+        (let [sandbox-updates        (:sandboxes new-graph)
+              sandboxes              (when sandbox-updates
+                                       (upsert-sandboxes-for-graph! sandbox-updates native-columns))
+              impersonation-updates  (:impersonations new-graph)
+              impersonations         (when impersonation-updates
+                                       (upsert-connection-impersonations-for-graph! impersonation-updates))
+              group-ids (-> new-graph :groups keys)]
+          (merge {:revision (perms/latest-permissions-revision-id)}
+                 (when-not skip-graph {:groups (:groups (data-perms.graph/api-graph {:group-ids group-ids}))})
+                 (when sandboxes {:sandboxes sandboxes})
+                 (when impersonations {:impersonations impersonations})))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                          PERMISSIONS GROUP ENDPOINTS                                           |
