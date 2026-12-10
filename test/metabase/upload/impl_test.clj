@@ -26,6 +26,7 @@
    [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
    [metabase.queries.core :as queries]
    [metabase.query-processor.test :as qp]
+   [metabase.sync.core :as sync]
    [metabase.sync.sync-metadata.tables :as sync-tables]
    [metabase.test :as mt]
    [metabase.test.data.impl :as data.impl]
@@ -127,8 +128,7 @@
                         (sql.tx/session-schema driver/*driver*))
         table       (sync-tables/create-or-reactivate-table! (driver.u/lib-database (:id database)) {:name table-name :schema schema-name})]
     (t2/update! :model/Table :id (:id table) {:is_upload true})
-    (binding [upload/*auxiliary-sync-steps* :synchronous]
-      (#'upload/scan-and-sync-table! table))
+    (sync/sync-table! table)
     (t2/select-one :model/Table :id (:id table))))
 
 (defn- tmp-file [prefix extension]
@@ -2179,11 +2179,14 @@
                     (testing (str "\nTry to upload an invalid value for " upload-type)
                       (with-upload-table!
                         [table (create-upload-table!
-                                {:col->upload-type (columns-with-auto-pk
-                                                    (ordered-map/ordered-map
-                                                     :test_column upload-type
-                                                     :name        vchar-type))
+                                {:col->upload-type (cond-> (ordered-map/ordered-map
+                                                            :test_column upload-type
+                                                            :name        vchar-type)
+                                                     auto-pk-column? (#'upload/columns-with-auto-pk))
                                  :rows             [[valid "Obi-Wan Kenobi"]]})]
+                        (is (= (if auto-pk-column? #{upload/auto-pk-column-name} #{})
+                               (set (map u/lower-case-en
+                                         (t2/select-fn-set :name :model/Field :table_id (:id table) :database_is_pk true)))))
                         (let [;; The CSV contains 3 valid rows and 1 invalid row
                               csv-rows `["test_column,name" ~@(repeat 3 (str valid ",Darth Vadar")) ~(str invalid ",Luke Skywalker")]
                               file  (csv-file-with csv-rows)]
