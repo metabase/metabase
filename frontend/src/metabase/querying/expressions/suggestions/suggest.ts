@@ -18,7 +18,7 @@ export type SuggestOptions = {
   availableColumns: Lib.ColumnMetadata[];
   availableMetrics?: Lib.MetricMetadata[];
   hasCodeAssistance?: boolean;
-  /** Adds an option that opens the list of expressions. Needs `hasCodeAssistance`. */
+  /** Only used with `hasCodeAssistance`. */
   openExpressionList?: OpenExpressionList;
 };
 
@@ -85,7 +85,7 @@ function assistedSuggestions(options: SuggestOptions): Extension {
   const completion = autocompletion({
     ...AUTOCOMPLETION_CONFIG,
     override: [
-      options.openExpressionList != null
+      options.openExpressionList !== undefined
         ? withExpressionListOption(complete, options.openExpressionList)
         : complete,
     ],

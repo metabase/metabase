@@ -11,16 +11,13 @@ export type FunctionSummaryOptions = {
   reportTimezone?: string;
 };
 
-/**
- * A one-line description of a function, for the suggestions and the list of expressions. It's
- * the short copy written for the function, or else the first sentence of its description.
- */
+/** The short copy written for the function, or else the first sentence of its description. */
 export function getFunctionSummary(
   name: Lib.DefinedClauseName,
   { database, reportTimezone }: FunctionSummaryOptions,
 ): string | undefined {
   const summary = getShortSummaries()[name];
-  if (summary != null) {
+  if (summary !== undefined) {
     return summary;
   }
   const description = getClauseDefinition(name).description?.(

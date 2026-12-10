@@ -1,4 +1,4 @@
-import { Icon, UnstyledButton } from "metabase/ui";
+import { Box, Flex, Icon, UnstyledButton } from "metabase/ui";
 
 import type { SnippetRowItem } from "../utils";
 
@@ -9,23 +9,36 @@ type SnippetRowProps = {
   onInsert: (row: SnippetRowItem) => void;
 };
 
-/** A snippet with its description. An unsupported snippet is a disabled button, so it can't be inserted. */
 export function SnippetRow({ row, onInsert }: SnippetRowProps) {
   return (
     <UnstyledButton
       className={S.root}
+      w="100%"
+      px="xl"
+      py="md"
       data-testid="expression-list-snippet"
       disabled={!row.isSupported}
       onClick={() => onInsert(row)}
     >
-      <span className={S.header}>
-        <span className={S.icon}>
+      <Flex component="span" align="center" gap="sm" miw={0}>
+        <Flex component="span" className={S.icon}>
           <Icon name="snippet" className={S.defaultIcon} />
           <Icon name="arrow_left_to_line" className={S.hoverIcon} />
-        </span>
-        <span className={S.name}>{row.name}</span>
-      </span>
-      <span className={S.description}>{row.description}</span>
+        </Flex>
+        <Box
+          component="span"
+          className={S.name}
+          miw={0}
+          fz="md"
+          fw={700}
+          lh="md"
+        >
+          {row.name}
+        </Box>
+      </Flex>
+      <Box component="span" className={S.description} pl="xl" fz="sm" lh="sm">
+        {row.description}
+      </Box>
     </UnstyledButton>
   );
 }

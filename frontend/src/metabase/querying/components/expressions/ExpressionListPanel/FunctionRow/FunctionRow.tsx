@@ -1,6 +1,6 @@
 import cx from "classnames";
 
-import { Icon, NavLink } from "metabase/ui";
+import { Box, Icon, NavLink } from "metabase/ui";
 
 import type { FunctionRowItem } from "../utils";
 
@@ -11,7 +11,7 @@ type FunctionRowProps = {
   onOpen: (row: FunctionRowItem) => void;
 };
 
-/** A function with its summary. Unsupported functions stay clickable, as their details say why. */
+/** Unsupported functions stay clickable, because their details say why they are unsupported. */
 export function FunctionRow({ row, onOpen }: FunctionRowProps) {
   return (
     <NavLink
@@ -27,8 +27,17 @@ export function FunctionRow({ row, onOpen }: FunctionRowProps) {
       label={
         <>
           {row.displayName}
-          {row.matchedAlias != null && (
-            <span className={S.alias}>{row.matchedAlias}</span>
+          {row.matchedAlias !== undefined && (
+            <Box
+              component="span"
+              className={S.alias}
+              ml="auto"
+              pl="sm"
+              fz="0.75rem"
+              c="text-secondary"
+            >
+              {row.matchedAlias}
+            </Box>
           )}
         </>
       }

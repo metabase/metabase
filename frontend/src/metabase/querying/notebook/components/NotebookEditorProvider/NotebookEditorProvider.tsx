@@ -26,7 +26,6 @@ const NotebookEditorContext = createContext<NotebookEditorContextValue | null>(
 
 type NotebookEditorProviderProps = {
   rootRef?: RefObject<HTMLElement | null>;
-  /** Where the editor shows its side panel. Without it, the editor has no side panel. */
   sidePanelContainer?: HTMLElement | null;
   children: ReactNode;
 };

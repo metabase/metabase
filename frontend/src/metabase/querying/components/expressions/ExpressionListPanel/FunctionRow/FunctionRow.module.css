@@ -3,8 +3,8 @@
   text-align: left;
 }
 
-/* keeps the icons on the line of the name in a two-line row */
 .section {
+  /* keeps the icons on the line of the name in a two-line row */
   height: calc(var(--mantine-font-size-md) * 1.22);
 }
 
@@ -22,8 +22,8 @@
 .description {
   display: flex;
   align-items: center;
-  min-height: 16px;
-  margin-top: 4px;
+  min-height: 1rem;
+  margin-top: 0.25rem;
   font-size: var(--mantine-font-size-sm);
   line-height: var(--mantine-line-height-sm);
   color: var(--mb-color-text-secondary);
@@ -31,10 +31,6 @@
 
 .alias {
   flex-shrink: 0;
-  margin-left: auto;
-  padding-left: var(--mantine-spacing-sm);
-  color: var(--mb-color-text-secondary);
-  font-size: 12px;
   white-space: nowrap;
 }
 

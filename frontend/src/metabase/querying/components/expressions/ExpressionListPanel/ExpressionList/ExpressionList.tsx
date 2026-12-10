@@ -1,8 +1,7 @@
-import cx from "classnames";
 import { Fragment } from "react";
 import { t } from "ttag";
 
-import { ScrollArea } from "metabase/ui";
+import { Box, ScrollArea, Stack } from "metabase/ui";
 
 import { FunctionRow } from "../FunctionRow";
 import { SnippetRow } from "../SnippetRow";
@@ -34,19 +33,19 @@ export function ExpressionList({
       scrollbars="y"
     >
       {sections.length === 0 && (
-        <div className={S.empty}>{t`Didn't find any results`}</div>
+        <Box px="xl" c="text-secondary">{t`Didn't find any results`}</Box>
       )}
       {sections.map((section, index) => (
         <Fragment key={section.name}>
-          {index > 0 && <div className={S.divider} />}
+          {index > 0 && <Box className={S.divider} h="0.5rem" my="xxl" />}
           <section className={S.section} aria-label={section.name}>
             <h5 className={S.sectionTitle}>{section.name}</h5>
             {section.blocks.map((rows, blockIndex) => (
-              <div
+              <Stack
                 key={blockIndex}
-                className={cx(S.block, {
-                  [S.functionBlock]: rows[0]?.type === "function",
-                })}
+                className={S.block}
+                gap="1px"
+                px={rows[0]?.type === "function" ? "lg" : undefined}
               >
                 {rows.map((row) => (
                   <Row
@@ -56,7 +55,7 @@ export function ExpressionList({
                     onSnippetInsert={onSnippetInsert}
                   />
                 ))}
-              </div>
+              </Stack>
             ))}
           </section>
         </Fragment>

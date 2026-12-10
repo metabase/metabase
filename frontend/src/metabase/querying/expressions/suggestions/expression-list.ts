@@ -19,10 +19,9 @@ const EXPRESSION_LIST_SECTION = {
   rank: Number.MAX_SAFE_INTEGER,
 };
 
-/** Opens the list of expressions, at the page of the function around the cursor when there is one. */
 export type OpenExpressionList = (functionName?: Lib.DefinedClauseName) => void;
 
-/** Adds the "Open list of expressions" option below the options of `complete`, never on its own. */
+/** The option goes after the options of `complete`, and never shows on its own. */
 export function withExpressionListOption(
   complete: (context: CompletionContext) => CompletionResult | null,
   openExpressionList: OpenExpressionList,
@@ -45,7 +44,7 @@ export function withExpressionListOption(
 
   return (context: CompletionContext): CompletionResult | null => {
     const result = complete(context);
-    if (result == null || result.options.length === 0) {
+    if (result === null || result.options.length === 0) {
       return result;
     }
     return { ...result, options: [...result.options, option] };

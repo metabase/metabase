@@ -1,9 +1,7 @@
 .root {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  width: 100%;
-  padding: var(--mantine-spacing-md) var(--mantine-spacing-xl);
+  gap: 0.25rem;
   text-align: left;
 
   &:hover:not(:disabled) {
@@ -34,15 +32,7 @@
   }
 }
 
-.header {
-  display: flex;
-  align-items: center;
-  gap: var(--mantine-spacing-sm);
-  min-width: 0;
-}
-
 .icon {
-  display: flex;
   flex-shrink: 0;
   color: var(--mb-color-text-secondary);
 }
@@ -52,19 +42,12 @@
 }
 
 .name {
-  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--mantine-font-size-md);
-  font-weight: 700;
-  line-height: var(--mantine-line-height-md);
   color: var(--mb-color-text-primary);
 }
 
 .description {
-  padding-left: var(--mantine-spacing-xl);
-  font-size: var(--mantine-font-size-sm);
-  line-height: var(--mantine-line-height-sm);
   color: var(--mb-color-text-secondary);
 }

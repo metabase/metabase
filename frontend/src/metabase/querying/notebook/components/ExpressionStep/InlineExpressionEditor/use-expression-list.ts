@@ -7,14 +7,10 @@ import type * as Lib from "metabase-lib";
 
 export type ExpressionListState = {
   initialFunctionName?: Lib.DefinedClauseName;
-  /** Changes on each request to open the list, so that it starts over. */
   key: number;
 };
 
-/**
- * The open state of the list of expressions, and how it changes the formula. Opening and using
- * the list never applies the formula.
- */
+/** Opening and using the list of expressions never applies the formula. */
 export function useExpressionList(editorRef: RefObject<CodeMirrorRef | null>) {
   const [state, setState] = useState<ExpressionListState | null>(null);
 
@@ -28,18 +24,17 @@ export function useExpressionList(editorRef: RefObject<CodeMirrorRef | null>) {
   }, [editorRef]);
 
   const toggle = useCallback(() => {
-    if (state != null) {
+    if (state !== null) {
       close();
     } else {
       open();
     }
   }, [state, open, close]);
 
-  /** Replaces the selection, or the cursor, that the formula had before the list took the focus. */
   const insert = useCallback(
     (code: string) => {
       const view = editorRef.current?.view;
-      if (view == null) {
+      if (view === undefined) {
         return;
       }
       const { from, to } = view.state.selection.main;

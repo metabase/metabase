@@ -22,7 +22,6 @@ type Options = {
   database: Pick<Database, "features"> | undefined;
   hasLinter?: boolean;
   hasCodeAssistance?: boolean;
-  /** See `SuggestOptions.openExpressionList`. */
   openExpressionList?: OpenExpressionList;
   extensions?: Extension[];
 };

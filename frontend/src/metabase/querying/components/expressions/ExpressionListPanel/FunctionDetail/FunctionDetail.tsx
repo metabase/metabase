@@ -5,7 +5,7 @@ import { ExternalLink } from "metabase/common/components/ExternalLink";
 import { Markdown } from "metabase/common/components/Markdown";
 import { useDocsUrl } from "metabase/common/hooks";
 import { getHelpText } from "metabase/querying/expressions";
-import { Icon } from "metabase/ui";
+import { Box, Icon, Stack } from "metabase/ui";
 import type * as Lib from "metabase-lib";
 import type { Database } from "metabase-types/api";
 
@@ -40,7 +40,6 @@ type FunctionDetailProps = {
   isSupported: boolean;
 };
 
-/** The signature, description, arguments, example and docs link of a function. */
 export function FunctionDetail({
   name,
   database,
@@ -51,57 +50,67 @@ export function FunctionDetail({
   const { url: docsUrl, showMetabaseLinks } = useDocsUrl(
     helpText?.docsUrl ?? "",
   );
-  if (helpText == null) {
+  if (helpText === null) {
     return null;
   }
 
   const { displayName, args, description, example } = helpText;
 
   return (
-    <div className={S.detail} data-testid="expression-list-function-detail">
+    <Stack
+      gap="lg"
+      px="xl"
+      pb="xl"
+      fz="md"
+      lh="1.25rem"
+      c="text-primary"
+      data-testid="expression-list-function-detail"
+    >
       {!isSupported && (
-        <div className={S.notice}>
+        <Box className={S.notice} px="md" py="sm" c="text-secondary">
           {t`This database doesn't support ${displayName}.`}
-        </div>
+        </Box>
       )}
 
-      <div className={S.signature}>
+      <Box className={S.signature} pb="lg" fz="md" c="text-secondary">
         {displayName}(
         {args.map((arg, index) => (
           <Fragment key={index}>
-            <span className={S.argName}>{arg.name}</span>
+            <Box component="span" className={S.argName}>
+              {arg.name}
+            </Box>
             {index < args.length - 1 && ", "}
           </Fragment>
         ))}
         )
-      </div>
+      </Box>
 
-      <div className={S.text}>
+      <Box className={S.text}>
         <Markdown components={MARKDOWN_COMPONENTS}>{description}</Markdown>
-      </div>
+      </Box>
 
       {args.length > 0 && (
-        <div className={S.arguments}>
+        <Box className={S.arguments}>
           {args.map((arg, index) => (
             <Fragment key={index}>
-              <div className={S.argName}>{arg.name}</div>
-              <div className={S.text}>
+              <Box className={S.argName}>{arg.name}</Box>
+              <Box className={S.text}>
                 <Markdown components={MARKDOWN_COMPONENTS}>
                   {arg.description ?? ""}
                 </Markdown>
-              </div>
+              </Box>
             </Fragment>
           ))}
-        </div>
+        </Box>
       )}
 
-      <div className={S.example}>
-        <div className={S.exampleTitle}>{t`Example`}</div>
+      <Stack gap="sm">
+        <Box c="text-secondary">{t`Example`}</Box>
         <HighlightExpressionParts
           expression={example}
           printWidth={EXAMPLE_PRINT_WIDTH}
         />
-      </div>
+      </Stack>
 
       {showMetabaseLinks && (
         <ExternalLink className={S.learnMore} href={docsUrl} target="_blank">
@@ -109,6 +118,6 @@ export function FunctionDetail({
           {t`Learn more`}
         </ExternalLink>
       )}
-    </div>
+    </Stack>
   );
 }

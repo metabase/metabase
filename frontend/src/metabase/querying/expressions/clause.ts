@@ -1,6 +1,7 @@
 import { hasRequiredFeature } from "metabase/databases";
 import { memoize } from "metabase/utils/memoize";
 import { isNotNull } from "metabase/utils/types";
+import { isEmpty } from "metabase/utils/validate";
 import type * as Lib from "metabase-lib";
 import {
   AGGREGATION_FUNCTIONS,
@@ -81,7 +82,6 @@ export const clausesForMode = memoize((expressionMode: Lib.ExpressionMode) => {
     .sort((a, b) => a.name.localeCompare(b.name));
 });
 
-/** True when the database has the features that the function needs. */
 export function isClauseSupported(
   name: Lib.DefinedClauseName,
   database: Pick<Database, "features">,
@@ -101,7 +101,8 @@ export function getSupportedClauses({
 }) {
   return clausesForMode(expressionMode)
     .filter(
-      (clause) => database != null && isClauseSupported(clause.name, database),
+      (clause) =>
+        !isEmpty(database) && isClauseSupported(clause.name, database),
     )
     .filter(function disableOffsetInFilterExpressions(clause) {
       const isOffset = clause.name === "offset";

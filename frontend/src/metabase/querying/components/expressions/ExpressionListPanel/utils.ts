@@ -28,14 +28,12 @@ export type FunctionRowItem = {
   icon: IconName;
   summary: string | undefined;
   isSupported: boolean;
-  /** The alias that the search matched, which the name doesn't show. */
   matchedAlias?: string;
 };
 
 export type SnippetRowItem = SnippetItem & {
   type: "snippet";
   key: string;
-  /** False when the snippet calls a function that the database doesn't support. */
   isSupported: boolean;
 };
 
@@ -49,11 +47,8 @@ export type ExpressionListSection = {
 type DatabaseFeatures = Pick<Database, "engine" | "features"> | undefined;
 
 /**
- * The sections of a tab, filtered by the search. Unsupported functions, and the snippets that
- * call one, stay in the list as unsupported.
- *
- * Functions match like in autocomplete: by name, with the letters in order, or by alias. Rows
- * also match by their description.
+ * Unsupported functions, and the snippets that call one, stay in the list as unsupported.
+ * Functions match by name, with the letters in order, or by alias. Rows also match by description.
  */
 export function getExpressionListSections({
   tab,
@@ -90,7 +85,7 @@ export function getExpressionListSections({
       return isMatch ? [row] : [];
     }
     const match = matchedFunctions.get(row.name);
-    if (match != null) {
+    if (match !== undefined) {
       return [{ ...row, matchedAlias: match.matchedAlias }];
     }
     return describes(row) ? [row] : [];
@@ -158,7 +153,7 @@ export function isFunctionSupported(
   database: DatabaseFeatures,
   name: Lib.DefinedClauseName,
 ) {
-  return database == null || isClauseSupported(name, database);
+  return database === undefined || isClauseSupported(name, database);
 }
 
 const FUNCTION_CALL = /([A-Za-z]+)\(/g;
@@ -166,7 +161,7 @@ const FUNCTION_CALL = /([A-Za-z]+)\(/g;
 function isSnippetSupported(database: DatabaseFeatures, code: string) {
   return Array.from(code.matchAll(FUNCTION_CALL)).every(([, displayName]) => {
     const name = getMBQLName(displayName);
-    return name == null || isFunctionSupported(database, name);
+    return name === undefined || isFunctionSupported(database, name);
   });
 }
 
@@ -188,10 +183,8 @@ function toSuggestion(row: ExpressionListRow): ExpressionSuggestion[] {
 const STRING_OR_REFERENCE = /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\[[^\]]+\]/g;
 
 /**
- * The snippet to insert for a formula, with each column reference as a field to fill in. The
- * same reference in several places is one field, so a column picked for it fills all of them.
- *
- * Brackets inside a string, like the `[0-9]` of a regular expression, stay text.
+ * Each column reference becomes a snippet field. A repeated reference is one field, so a column
+ * picked for it fills all of them. Brackets inside a string, like `"[0-9]+"`, stay text.
  */
 export function getSnippetTemplate(code: string) {
   return code.replace(STRING_OR_REFERENCE, (match) =>

@@ -6,18 +6,16 @@ import type { IconName } from "metabase-types/api";
 export type SnippetItem = {
   name: string;
   description: string;
-  /** Column references, like `[Text]`, become the blanks to fill in. */
+  /** Column references in brackets, like `[Text]`, become the snippet fields. */
   code: string;
 };
 
 export type ExpressionListGroup<T> = {
   name: string;
   icon: IconName;
-  /** Groups of rows, with a line between them. */
   blocks: T[][];
 };
 
-/** The functions of a custom column, by section, in the order of the docs. */
 export function getFunctionGroups(): ExpressionListGroup<Lib.DefinedClauseName>[] {
   return [
     {
@@ -123,7 +121,6 @@ export function getFunctionIcon(
   return TIME_FUNCTIONS.has(name) ? "clock" : groupIcon;
 }
 
-/** Ready-made formulas for a custom column. */
 export function getSnippetGroups(): ExpressionListGroup<SnippetItem>[] {
   return [
     {

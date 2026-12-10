@@ -26,7 +26,6 @@ export type NotebookProps = {
   readOnly?: boolean;
   modelsFilterList?: DataPickerValue["model"][];
   dataPickerOptions?: NotebookDataPickerOptions;
-  /** Where the custom column editor shows the list of expressions, next to the notebook. */
   sidePanelContainer?: HTMLElement | null;
 };
 

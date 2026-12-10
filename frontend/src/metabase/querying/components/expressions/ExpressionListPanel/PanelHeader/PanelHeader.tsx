@@ -1,6 +1,6 @@
 import { t } from "ttag";
 
-import { ActionIcon, Icon } from "metabase/ui";
+import { ActionIcon, Flex, Icon } from "metabase/ui";
 
 import S from "./PanelHeader.module.css";
 
@@ -12,9 +12,9 @@ type PanelHeaderProps = {
 
 export function PanelHeader({ title, onBack, onClose }: PanelHeaderProps) {
   return (
-    <div className={S.header}>
-      <div className={S.start}>
-        {onBack != null && (
+    <Flex align="center" justify="space-between" p="xl">
+      <Flex align="center" gap="lg" miw={0}>
+        {onBack !== undefined && (
           <ActionIcon
             variant="default"
             size="sm"
@@ -25,7 +25,7 @@ export function PanelHeader({ title, onBack, onClose }: PanelHeaderProps) {
           </ActionIcon>
         )}
         <h4 className={S.title}>{title}</h4>
-      </div>
+      </Flex>
       <ActionIcon
         variant="subtle"
         color="neutral"
@@ -35,6 +35,6 @@ export function PanelHeader({ title, onBack, onClose }: PanelHeaderProps) {
       >
         <Icon name="close" size={12} />
       </ActionIcon>
-    </div>
+    </Flex>
   );
 }

@@ -1,22 +1,8 @@
-.header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--mantine-spacing-xl);
-}
-
-.start {
-  display: flex;
-  align-items: center;
-  gap: var(--mantine-spacing-lg);
-  min-width: 0;
-}
-
 .title {
   margin: 0;
-  font-size: 17px;
+  font-size: 1.0625rem;
   font-weight: 700;
-  line-height: 20px;
+  line-height: 1.25rem;
   letter-spacing: 0.17px;
   color: var(--mb-color-text-primary);
 }

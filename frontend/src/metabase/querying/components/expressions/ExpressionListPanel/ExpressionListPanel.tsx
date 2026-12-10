@@ -2,7 +2,15 @@ import { type KeyboardEvent, type MouseEvent, useMemo, useState } from "react";
 import { t } from "ttag";
 
 import { getClauseDefinition } from "metabase/querying/expressions";
-import { Icon, ScrollArea, SegmentedControl, TextInput } from "metabase/ui";
+import {
+  Box,
+  Flex,
+  Icon,
+  ScrollArea,
+  SegmentedControl,
+  Stack,
+  TextInput,
+} from "metabase/ui";
 import type * as Lib from "metabase-lib";
 import type { Database } from "metabase-types/api";
 
@@ -20,16 +28,11 @@ import {
 export type ExpressionListPanelProps = {
   database: Pick<Database, "engine" | "features"> | undefined;
   reportTimezone?: string;
-  /** Opens the panel at the details of this function. */
   initialFunctionName?: Lib.DefinedClauseName;
   onSnippetInsert: (code: string) => void;
   onClose: () => void;
 };
 
-/**
- * The functions that a custom column can use, and ready-made snippets, with a search. A function
- * opens its details, and a snippet goes into the formula.
- */
 export function ExpressionListPanel({
   database,
   reportTimezone,
@@ -53,7 +56,7 @@ export function ExpressionListPanel({
     [],
   );
 
-  const isDetailOpen = openFunctionName != null && database != null;
+  const isDetailOpen = openFunctionName !== undefined && database !== undefined;
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     // the panel is in the editor's React tree, whose keys would apply or close the formula
@@ -64,16 +67,25 @@ export function ExpressionListPanel({
   };
 
   return (
-    <div
+    <Box
       className={S.panel}
+      pos="relative"
+      w="22.5rem"
+      miw={0}
+      h="100%"
       data-testid="expression-list-panel"
       onMouseDown={keepEditorFocus}
       onKeyDown={handleKeyDown}
     >
       {/* the list stays mounted under the details, so going back keeps its scroll position */}
-      <div className={S.page} aria-hidden={isDetailOpen}>
+      <Flex
+        className={S.page}
+        direction="column"
+        h="100%"
+        aria-hidden={isDetailOpen}
+      >
         <PanelHeader title={t`List of expressions`} onClose={onClose} />
-        <div className={S.controls}>
+        <Stack gap="md" px="xl">
           <TextInput
             value={search}
             placeholder={t`Search`}
@@ -89,16 +101,22 @@ export function ExpressionListPanel({
             classNames={{ root: S.tabs, label: S.tabLabel }}
             onChange={setTab}
           />
-        </div>
+        </Stack>
         <ExpressionList
           sections={sections}
           onFunctionOpen={(row) => setOpenFunctionName(row.name)}
           onSnippetInsert={(row: SnippetRowItem) => onSnippetInsert(row.code)}
         />
-      </div>
+      </Flex>
 
       {isDetailOpen && (
-        <div className={S.detailPage}>
+        <Flex
+          className={S.detailPage}
+          direction="column"
+          pos="absolute"
+          inset={0}
+          h="100%"
+        >
           <PanelHeader
             title={getClauseDefinition(openFunctionName).displayName}
             onBack={() => setOpenFunctionName(undefined)}
@@ -117,18 +135,21 @@ export function ExpressionListPanel({
               isSupported={isFunctionSupported(database, openFunctionName)}
             />
           </ScrollArea>
-        </div>
+        </Flex>
       )}
-    </div>
+    </Box>
   );
 }
 
-/** Clicks in the panel keep the cursor of the formula, except in the search and on the details, whose text can be copied. */
+/**
+ * Keeps the cursor of the formula on a click in the panel, except in the search and in the
+ * details, whose text can be selected and copied.
+ */
 function keepEditorFocus(event: MouseEvent<HTMLDivElement>) {
   const target = event.target;
   const canFocus =
     target instanceof HTMLInputElement ||
-    (target instanceof Element && target.closest("[data-selectable]") != null);
+    (target instanceof Element && target.closest("[data-selectable]") !== null);
   if (!canFocus) {
     event.preventDefault();
   }
