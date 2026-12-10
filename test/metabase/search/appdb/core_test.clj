@@ -71,6 +71,25 @@
             (is (= "Boom" (ex-message e)))
             (is (= ["Sync failed"] (map ex-message (.getSuppressed e))))))))))
 
+(deftest stale-index-recovery-inside-transaction-test
+  (when (= :postgres (mdb/db-type))
+    (search.tu/with-temp-index-table
+      (let [table (search.index/active-table)
+            gone  :search_index__gone]
+        (testing "a search that queries a gone index recovers, and the transaction goes on"
+          (t2/with-transaction [_conn]
+            (is (vector? (search-with-tracking! {:active gone} {:active table})))
+            (is (= [{:ok 1}] (t2/query {:select [[[:inline 1] :ok]]})))))
+        (testing "any caller of do-with-active-table recovers from a gone index, and the transaction goes on"
+          (t2/with-transaction [_conn]
+            (mc/reset! (search.index/indexes-handle) {:active gone})
+            (mt/with-dynamic-fn-redefs [search.index/sync-tracking-atoms!
+                                        (fn [] (mc/reset! (search.index/indexes-handle) {:active table}))]
+              (is (= {:count [{:n 0}], :ok [{:ok 1}]}
+                     {:count (search.index/do-with-active-table
+                              #(t2/query {:select [[[:count :*] :n]], :from [%], :where [:= :model "no-such-model"]}))
+                      :ok    (t2/query {:select [[[:inline 1] :ok]]})})))))))))
+
 (deftest ^:parallel keyword-queries-run-as-separate-searches-test
   (testing "appdb keeps Metabot's keyword queries apart, so each is searched, scored and prefixed on its own"
     (is (= ["orders" "monthly revenue"]

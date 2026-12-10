@@ -118,14 +118,18 @@
   (mdb/streaming-reducible-query (legacy/full-search-query search-ctx)))
 
 (mu/defn scored-search-rows
-  "The scored, filtered rows of the search index for the query, best first.
+  "At most [[search.config/*db-max-results*]] scored, filtered index rows, best first.
   The prepared `scorers` map supplies each score's SQL expression."
   [index-table   :- [:or :keyword :string]
    search-ctx    :- search.config/SearchContext
    search-string :- [:maybe :string]
    scorers       :- [:map-of (into [:enum] search.config/known-rankers) vector?]]
-  (t2/query (search.scoring/with-scores search-ctx scorers
-              (appdb.query/base-filtered-query index-table search-ctx search-string [:legacy_input]))))
+  ;; A SQL LIMIT can produce a slower PostgreSQL join plan. In simple query mode, the JDBC cap
+  ;; limits the rows returned to Metabase but PostgreSQL still sends every matching row.
+  (when (pos? search.config/*db-max-results*)
+    (mdb/query (search.scoring/with-scores search-ctx scorers
+                 (appdb.query/base-filtered-query index-table search-ctx search-string [:legacy_input]))
+               :max-rows search.config/*db-max-results*)))
 
 (mu/defn distinct-model-rows
   "The distinct `:model` rows of the search index `index-table` with at least one visible result for `search-ctx`."
