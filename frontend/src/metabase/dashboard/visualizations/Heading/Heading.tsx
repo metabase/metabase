@@ -30,6 +30,8 @@ import type {
   VisualizationSettings,
 } from "metabase-types/api";
 
+import { useClickToEdit } from "../use-click-to-edit";
+
 import S from "./Heading.module.css";
 
 const HEADING_FONT_SIZE = "1.375rem";
@@ -75,6 +77,8 @@ export function Heading({
   const preventDragging = (e: MouseEvent) => {
     e.stopPropagation();
   };
+
+  const clickToEdit = useClickToEdit(toggleFocusOn);
 
   const isEditingParameter = useSelector(getIsEditingParameter);
 
@@ -145,7 +149,6 @@ export function Heading({
       <HeadingContent
         data-testid="editing-dashboard-heading-preview"
         isEditing={isEditing}
-        onMouseDown={preventDragging}
         hasFilters={inlineParameters.length > 0}
       >
         {hasContent ? content : placeholder}
@@ -198,7 +201,7 @@ export function Heading({
         h="100%"
         justify="space-between"
         align="center"
-        onClick={toggleFocusOn}
+        {...clickToEdit}
         ref={containerRef}
         style={{
           paddingRight: shouldCollapseList && isShort ? "2.5rem" : undefined,
