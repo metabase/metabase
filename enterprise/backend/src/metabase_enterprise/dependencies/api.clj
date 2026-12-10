@@ -1,6 +1,7 @@
 (ns metabase-enterprise.dependencies.api
   (:require
    [clojure.string :as str]
+   [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.dependencies.db :as dependencies.db]
    [metabase-enterprise.dependencies.dependency-types :as deps.dependency-types]
    [metabase-enterprise.dependencies.models.analysis-finding-error :as analysis-finding-error]
@@ -275,11 +276,6 @@
    [:dependents_count  {:optional true} [:maybe [:ref ::usages]]]
    [:dependents_errors {:optional true} [:set [:ref ::dependent-error]]]])
 
-(mr/def ::data-testing-entity
-  "A saved test, with its creator, its newest run, and its subject's id and name, or a test fixture, with its creator,
-  as the dependency graph responses show them."
-  [:map [:id ms/PositiveInt]])
-
 (def ^:private Entity
   "Any dependency-tracked entity `entity-value` accepts, hydrated the way `hydrate-entities` hydrates it."
   [:or
@@ -294,7 +290,8 @@
    :metabase.measures.schema/measure
    ::actions.schema/action
    :metabase.data-apps.schema/data-app
-   ::data-testing-entity])
+   ::data-testing.schema/saved-test.graph-node
+   ::data-testing.schema/test-fixture.graph-node])
 
 (mu/defn- entity-value :- ::entity
   [entity-type :- ::deps.dependency-types/dependency-types

@@ -30,6 +30,7 @@
    [metabase.test.util :as tu]
    [metabase.users.models.user :as user]
    [metabase.util :as u]
+   [metabase.util.malli.registry :as mr]
    [toucan2.core :as t2]))
 
 (defn- card-with-query
@@ -3608,3 +3609,11 @@
                                       (into #{} (map :id))))]
                 (is (= (set readable) (ids :rasta)))
                 (is (= (into (set readable) unreadable) (ids :crowberto)))))))))))
+
+(deftest entity-schema-refuses-a-malformed-card-test
+  (let [entity @#'deps.api/Entity]
+    (testing "a map with an `:id` and a key that no entity schema has matches no entity"
+      (is (not (mr/validate entity {:id 1 :name "Orders card" :not_a_card_column 1}))))
+    (testing "a saved test and a fixture as the graph reads them match"
+      (is (mr/validate entity {:id 1 :name "Orders test" :card_id 2 :card {:id 2 :name "Orders card"} :last_run nil}))
+      (is (mr/validate entity {:id 1 :name "Orders fixture" :creator_id 1})))))
