@@ -87,6 +87,13 @@
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permissions"
                               (api/update-check tag {:name "renamed"})))))))
 
+(deftest tag-writable-by-tag-id-test
+  (mt/with-temp [:model/TransformTag tag {}]
+    (testing "a tag no transform carries is writable"
+      (is (= {(:id tag) true} (transform-tag/tag-id->writable #{(:id tag)}))))
+    (testing "no tags answer an empty map"
+      (is (= {} (transform-tag/tag-id->writable #{}))))))
+
 (defn- tag-names
   "`n` distinct tag names."
   [n]

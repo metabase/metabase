@@ -70,10 +70,9 @@
   (mi/vary-meta-each libraries k (can-access?)))
 
 (methodical/defmethod t2/batched-hydrate [:model/PythonLibrary :can_write]
-  "Whether the current user can write each of `libraries`, answered once for all of them by
-  [[current-user-can-write?]]."
+  "Whether the current user can write each of `libraries`, answered once for all of them."
   [_model k libraries]
-  (mi/assoc-each libraries k (current-user-can-write?)))
+  (mi/assoc-each libraries k (can-access?)))
 
 ;;; ---------------------------------------------------- Library -----------------------------------------------------
 

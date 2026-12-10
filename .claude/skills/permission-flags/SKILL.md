@@ -6,9 +6,10 @@ description: Hard rule shared by the backend and the frontend for what the curre
 # Permission flags
 
 Whether the current user may do something is decided by the backend. The frontend reads it from flags and selectors,
-never from a guess in a component. A flag and its endpoint never disagree: when the flag is false the endpoint answers
-403, and when it is true the endpoint accepts the request, unless the request changes something that needs more than
-the flag covers (`mi/can-update?`, below).
+never from a guess in a component. An entity's flag and its endpoint never disagree: when the flag is false the
+endpoint answers 403, and when it is true the endpoint accepts the request, unless the request changes something that
+needs more than the flag covers (`mi/can-update?`, below). A user's `can_create_<entities>` flag is the exception: it
+leaves out the read-only state of remote sync, which the frontend's `canCreate<X>` selector adds.
 
 ## Backend
 
