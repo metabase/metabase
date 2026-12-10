@@ -19,7 +19,8 @@
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
-   [toucan2.core :as t2])
+   [toucan2.core :as t2]
+   [toucan2.jdbc.options :as jdbc.options])
   (:import
    (java.sql Connection)))
 
@@ -748,21 +749,23 @@
               :engine engine :version version :lang_code lang-code :owner owner))
 
 (defn collect-expired-leases!
-  "Collect at most eight expired leases other than `coordinate`."
+  "Collect at most eight expired leases other than `coordinate`, with a one-second query timeout.
+  Servers that reject the JDBC timeout get MySQL's native session limits instead; see `metabase.app-db.setup`."
   [conn {engine :engine, version :version, lang-code :lang_code}]
   (let [now [:clock-timestamp]]
-    (doseq [{expired-engine :engine, expired-version :version, expired-locale :lang_code, owner :owner}
-            (t2/query conn {:select [:engine :version :lang_code :owner]
-                            :from   [:search_index_lease]
-                            :where  [:and [:<= :expires_at now]
-                                     [:not [:and [:= :engine engine]
-                                            [:= :version version]
-                                            [:= :lang_code lang-code]]]]
-                            :limit  8})]
-      ;; An owner may have renewed or been replaced since the SELECT ran.
-      (t2/delete! :conn conn :search_index_lease
-                  :engine expired-engine :version expired-version :lang_code expired-locale
-                  :owner owner :expires_at [:<= now]))))
+    (binding [jdbc.options/*options* (assoc jdbc.options/*options* :timeout 1)]
+      (doseq [{expired-engine :engine, expired-version :version, expired-locale :lang_code, owner :owner}
+              (t2/query conn {:select [:engine :version :lang_code :owner]
+                              :from   [:search_index_lease]
+                              :where  [:and [:<= :expires_at now]
+                                       [:not [:and [:= :engine engine]
+                                              [:= :version version]
+                                              [:= :lang_code lang-code]]]]
+                              :limit  8})]
+        ;; An owner may have renewed or been replaced since the SELECT ran.
+        (t2/delete! :conn conn :search_index_lease
+                    :engine expired-engine :version expired-version :lang_code expired-locale
+                    :owner owner :expires_at [:<= now])))))
 
 (mu/defn non-destination-database-ids
   "The ids of the Databases that are not routing destinations, or nil."
