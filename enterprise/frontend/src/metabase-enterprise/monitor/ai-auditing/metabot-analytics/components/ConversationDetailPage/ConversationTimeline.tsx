@@ -1,15 +1,24 @@
 import { dayjs } from "metabase/dayjs";
 import { useSetting } from "metabase/settings";
-import { Text, Tooltip } from "metabase/ui";
+import { Flex, Icon, Text, Tooltip } from "metabase/ui";
 import {
   DEFAULT_DATE_STYLE,
   DEFAULT_TIME_STYLE,
   getTimeFormatFromStyle,
 } from "metabase/utils/formatting/datetime-utils";
-import type { ToolCallTiming } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/types";
+import type {
+  LlmCallTiming,
+  ToolCallTiming,
+} from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/types";
 import type { DateFormattingSettings } from "metabase-types/api";
 
 import S from "./ConversationTimeline.module.css";
+import {
+  getLlmCallModelLabel,
+  getLlmCallTimingDetail,
+  getLlmCallTimingSummary,
+  getLlmCallTokensLabel,
+} from "./llm-call-timing";
 import type { TimelineRow } from "./timeline";
 import {
   getToolCallTimingDetail,
@@ -93,5 +102,66 @@ export function ToolCallRowTiming({ timing }: { timing: ToolCallTiming }) {
         {summary}
       </Text>
     </Tooltip>
+  );
+}
+
+/**
+ * The transcript row of one LLM call attempt: the model, the tokens, and the
+ * time the call took.
+ */
+export function LlmCallRow({ call }: { call: LlmCallTiming }) {
+  const { prefix, name } = getLlmCallModelLabel(call);
+  const tokens = getLlmCallTokensLabel(call);
+  const summary = getLlmCallTimingSummary(call);
+  const detail = getLlmCallTimingDetail(call);
+
+  return (
+    <Flex
+      className={S.llmCall}
+      p="sm"
+      pl="lg"
+      bd="1px solid var(--mb-color-border-neutral)"
+      bdrs="xs"
+      align="center"
+      justify="space-between"
+      gap="sm"
+      data-testid="llm-call-row"
+    >
+      <Flex align="center" gap="sm" miw={0}>
+        <Icon name="sparkles" c="text-secondary" flex="0 0 auto" />
+        <Flex miw={0} title={`${prefix}${name}`} data-testid="llm-call-model">
+          {prefix && (
+            <Text c="text-secondary" truncate className={S.llmCallProvider}>
+              {prefix}
+            </Text>
+          )}
+          <Text fw="bold" truncate className={S.llmCallModel}>
+            {name}
+          </Text>
+        </Flex>
+        {tokens && (
+          <Text
+            size="sm"
+            c="text-secondary"
+            className={S.nowrap}
+            data-testid="llm-call-tokens"
+          >
+            {tokens}
+          </Text>
+        )}
+      </Flex>
+      {summary && (
+        <Tooltip label={detail} disabled={detail == null}>
+          <Text
+            size="sm"
+            c="text-secondary"
+            className={S.llmCallTiming}
+            data-testid="llm-call-row-timing"
+          >
+            {summary}
+          </Text>
+        </Tooltip>
+      )}
+    </Flex>
   );
 }

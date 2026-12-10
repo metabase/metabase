@@ -91,6 +91,7 @@ export type ConversationFeedback = MetabotFeedback & {
 };
 
 export type LlmCallTiming = {
+  id: number;
   iteration: number | null;
   attempt: number;
   provider: string | null;
@@ -101,10 +102,16 @@ export type LlmCallTiming = {
   error_class: string | null;
   retry_delay_ms: number | null;
   trace_id: string | null;
+  /** Input and output tokens not served from the provider cache; null with no usage record. */
+  tokens: number | null;
+  /** Cache read tokens; null with no usage record. */
+  cached_tokens: number | null;
 };
 
 export type ToolCallTiming = {
   call_id: string;
+  /** The id of the LLM call attempt that asked for the tool call. */
+  llm_call_id: number | null;
   tool_name: string;
   status: "running" | "ok" | "error" | "skipped" | "aborted";
   created_at: string;
