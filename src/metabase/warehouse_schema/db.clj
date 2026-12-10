@@ -1149,6 +1149,11 @@
   [rows :- [:sequential :map]]
   (run! #(t2/insert! :model/FieldWorkspaceCopy %) (partition-all app-db/create-partition-size rows)))
 
+(mu/defn field-workspace-copies :- [:sequential (ms/InstanceOf :model/FieldWorkspaceCopy)]
+  "The copy records of the Fields with `field-ids` in the remote sync worktree this thread works in."
+  [field-ids :- [:sequential ::lib.schema.id/field]]
+  (app-db/select-batched #(t2/select :model/FieldWorkspaceCopy :field_id [:in %]) field-ids))
+
 (mu/defn table-workspace-copies :- [:sequential [:map
                                                  [:id      ::lib.schema.id/table]
                                                  [:schema  [:maybe :string]]

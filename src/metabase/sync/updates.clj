@@ -3,6 +3,7 @@
   initial sync of each Table."
   (:require
    [malli.util :as mut]
+   [metabase.app-db.core :as mdb]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.sync.db :as sync.db]
    [metabase.util :as u]
@@ -11,6 +12,7 @@
    [metabase.warehouse-schema.models.field :as field]
    [metabase.warehouse-schema.models.field-values :as field-values]
    [metabase.warehouse-schema.models.table :as table]
+   [metabase.warehouse-schema.models.table-workspace-copy :as table-workspace-copy]
    [metabase.warehouse-schema.schema :as warehouse-schema.schema]
    [metabase.warehouse-schema.user-settings :as warehouse-schema.user-settings]
    [metabase.warehouses.models.database :as database]
@@ -33,13 +35,17 @@
 
 (defn update-fields!
   "Apply the Field update `rows` with `opts` through [[field/update-fields!]] in a transaction that first locks their
-  Databases, as a Database delete does, so that sync never holds some of its Fields while waiting for that delete."
+  Databases, as a Database delete does, so that sync never holds some of its Fields while waiting for that delete.
+  In a remote sync worktree other than the default one, where only the analysis of the worktree's own copy of a table
+  runs, the rows go to the copy's records through [[table-workspace-copy/update-analysis!]]."
   ([rows]
    (update-fields! rows nil))
   ([rows opts]
    (let [rows (vec rows)]
-     (database/call-locking-databases #(when (seq rows) (sync.db/database-ids-of-fields (mapv :id rows)))
-                                      #(field/update-fields! rows opts)))))
+     (if (mdb/non-default-worktree?)
+       (table-workspace-copy/update-analysis! rows)
+       (database/call-locking-databases #(when (seq rows) (sync.db/database-ids-of-fields (mapv :id rows)))
+                                        #(field/update-fields! rows opts))))))
 
 (defn create-fields!
   "Insert the Field `rows` through [[field/create-fields!]] in a transaction that first locks their Databases, returning

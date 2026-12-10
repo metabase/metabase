@@ -2,8 +2,8 @@
   "Toucan 2 model for `metabase_table_workspace_copy`, and the writes of the copy records of a remote sync worktree.
   A transform run in a worktree that is a workspace of its own writes a copy of its target table into the worktree's
   output schema. A Table record says that the worktree has the copy; the records of
-  [[metabase.warehouse-schema.models.field-workspace-copy]] say which columns the copy has, with their names and
-  types. `v_worktree_table` and `v_worktree_field` read them, so that in that worktree the Table is active, and its
+  [[metabase.warehouse-schema.models.field-workspace-copy]] say which columns the copy has, with their names, types
+  and flags, and what analysis found in them. `v_worktree_table` and `v_worktree_field` read them, so that in that worktree the Table is active, and its
   top-level Fields are active only when the copy has them. The Table and Field rows stay shared by every worktree."
   (:require
    [metabase.app-db.copy-spec :as app-db-copy]
@@ -57,13 +57,23 @@
                     {:status-code 400}))))
 
 (mr/def ::field-copy
-  "What the copy of a table has of one column: the shared Field row of the column, and its name and types in the copy."
+  "What the copy of a table has of one column: the shared Field row of the column, its name, types and flags in the copy,
+  and the semantic type and kind of field values that follow from those."
   [:map {:closed true}
-   [:field_id          ::lib.schema.id/field]
-   [:name              :string]
-   [:base_type         :keyword]
-   [:database_type     [:maybe :string]]
-   [:database_position [:maybe :int]]])
+   [:field_id                   ::lib.schema.id/field]
+   [:name                       :string]
+   [:base_type                  :keyword]
+   [:database_type              [:maybe :string]]
+   [:database_position          [:maybe :int]]
+   [:database_is_pk             {:optional true} [:maybe :boolean]]
+   [:database_is_nullable       {:optional true} [:maybe :boolean]]
+   [:database_is_generated      {:optional true} [:maybe :boolean]]
+   [:database_is_auto_increment {:optional true} :boolean]
+   [:database_required          {:optional true} :boolean]
+   [:database_partitioned       {:optional true} [:maybe :boolean]]
+   [:database_default           {:optional true} [:maybe :string]]
+   [:semantic_type              {:optional true} [:maybe :keyword]]
+   [:has_field_values           {:optional true} [:maybe :keyword]]])
 
 ;; The records of a Table are written whole, from one description of the copy, so a write replaces them all.
 
@@ -83,6 +93,40 @@
       (warehouse-schema.db/insert-table-workspace-copies! [{:table_id table-id, :active true}])
       (when (seq field-copies)
         (warehouse-schema.db/insert-field-workspace-copies! (mapv #(assoc % :active true) field-copies)))))
+  nil)
+
+(def ^:private analysis-columns
+  "The columns of a Field that analysis finds in the values of a table, which a copy record has of the copy."
+  #{:fingerprint :fingerprint_version :last_analyzed :semantic_type :has_field_values :preview_display
+    :dimension_interestingness})
+
+(defn- check-analysis-columns
+  "Throw a 400 when one of `updates` changes a column that only the Field row, which every worktree reads, has."
+  [updates]
+  (when-let [others (not-empty (into #{} (comp (mapcat keys) (remove analysis-columns) (remove #{:id})) updates))]
+    (throw (ex-info (tru "A remote sync worktree can change only the analysis of the Fields of its copies.")
+                    {:status-code 400, :columns others}))))
+
+(mu/defn update-analysis! :- :nil
+  "Apply `updates`, each the `:id` of a Field and the [[analysis-columns]] to change, to the copy records of the remote
+  sync worktree this thread works in, which must not be the default one. Leaves out a Field that has no record, such as
+  a nested one, since the worktree reads the shared row for it. Writes the records whole, so that the number of
+  statements does not grow with the Fields. Throws a 400 for any other column."
+  [updates :- [:sequential [:map [:id ::lib.schema.id/field]]]]
+  (check-non-default-worktree)
+  (check-analysis-columns updates)
+  (when (seq updates)
+    (let [field-id->changes (reduce (fn [acc {:keys [id] :as update-row}]
+                                      (update acc id merge (dissoc update-row :id)))
+                                    {}
+                                    updates)]
+      (t2/with-transaction [_conn]
+        (let [copies (warehouse-schema.db/field-workspace-copies (vec (keys field-id->changes)))]
+          (warehouse-schema.db/delete-field-workspace-copies! (mapv :id copies))
+          (warehouse-schema.db/insert-field-workspace-copies!
+           (mapv (fn [{:keys [field_id] :as copy}]
+                   (merge (dissoc (into {} copy) :id :created_at :updated_at) (field-id->changes field_id)))
+                 copies))))))
   nil)
 
 (mu/defn delete-copies-of-databases! :- :nil

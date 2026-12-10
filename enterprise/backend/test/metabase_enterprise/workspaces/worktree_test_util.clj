@@ -1,9 +1,17 @@
 (ns metabase-enterprise.workspaces.worktree-test-util
-  "Helpers for tests of what a remote sync worktree may change in the app DB."
+  "Helpers for tests of remote sync worktrees that have a workspace of their own in an H2 warehouse, and of what a
+  worktree may change in the app DB."
   (:require
+   [clojure.java.jdbc :as jdbc]
+   [metabase-enterprise.workspaces.core :as ws]
+   [metabase-enterprise.workspaces.table-remapping :as ws.table-remapping]
    [metabase.app-db.core :as mdb]
    [metabase.app-db.worktree :as mdb.worktree]
+   [metabase.lib-be.core :as lib-be]
+   [metabase.lib.metadata :as lib.metadata]
+   [metabase.sync.core :as sync]
    [metabase.test :as mt]
+   [metabase.util :as u]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -70,3 +78,52 @@
                                     (some->> (shared-write query scoped-table?) (swap! writes conj)))
                                   (sandbox-query query))]
       (f #(into #{} (remove expected-shared-writes) @writes)))))
+
+(defn exec!
+  "Run the SQL `statements` in the H2 warehouse with connection `details`, each on a plain connection of its own, which
+  may create the warehouse: the connections of the H2 driver refuse to."
+  [details & statements]
+  (doseq [statement statements]
+    (jdbc/execute! {:classname "org.h2.Driver" :subprotocol "h2" :subname (:db details)}
+                   [statement]
+                   {:transaction? false})))
+
+(defn do-with-warehouse!
+  "Call `f` with a new Database of an in-memory H2 warehouse in which `statements` ran, and drop the warehouse after."
+  [statements f]
+  (let [details {:db (str "mem:wtws_" (u/generate-nano-id) ";DB_CLOSE_DELAY=-1")}]
+    (apply exec! details statements)
+    (try
+      (mt/with-temp [:model/Database database {:engine :h2 :details details}]
+        (f database))
+      (finally
+        (exec! details "SHUTDOWN")))))
+
+(defn own-workspace!
+  "Give the worktree with `worktree-id` a workspace whose output schema in `database` is `schema`."
+  [worktree-id database schema]
+  (mdb/with-worktree-scope worktree-id
+    (ws/set-worktree-workspace! [{:database_id (:id database) :schema schema :details (:details database)}])))
+
+(defn remap!
+  "Remap `PUBLIC.<table-name>` to `<schema>.PUBLIC__<table-name>` in the worktree with `worktree-id`."
+  [worktree-id database schema table-name]
+  (mdb/with-worktree-scope worktree-id
+    (ws.table-remapping/add-mapping! (:id database)
+                                     {:db "" :schema "PUBLIC" :table table-name}
+                                     {:db "" :schema schema :table (str "PUBLIC__" table-name)})))
+
+(defn record-copy!
+  "What a run in the worktree with `worktree-id` does after it wrote its copy of `PUBLIC.<table-name>`."
+  [worktree-id database table-name]
+  (mdb/with-worktree-scope worktree-id
+    (sync/record-worktree-copy! (lib.metadata/database (lib-be/application-database-metadata-provider (:id database)))
+                                {:schema "PUBLIC" :name table-name})))
+
+(defn statement-count
+  "The number of app-DB statements that `thunk` runs: the least of three calls, since a cache that expires by time, such
+  as that of the driver of a Database, adds some to a call now and then."
+  [thunk]
+  (apply min (repeatedly 3 #(t2/with-call-count [call-count]
+                              (thunk)
+                              (call-count)))))

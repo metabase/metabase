@@ -136,6 +136,14 @@
   (mdb/with-worktree-scope worktree-id
     (into {} (map (juxt :name :base_type)) (t2/select :model/Field :table_id table-id :active true))))
 
+(defn- greatest-value
+  "The greatest value of the numeric column `column-name` of the Table with `table-id`, by its fingerprint, in the
+  worktree with `worktree-id`."
+  [worktree-id table-id column-name]
+  (mdb/with-worktree-scope worktree-id
+    (get-in (t2/select-one-fn :fingerprint :model/Field :table_id table-id :name column-name)
+            [:type :type/Number :max])))
+
 (defn- table-active? [worktree-id table-id]
   (mdb/with-worktree-scope worktree-id
     (t2/select-one-fn :active :model/Table :id table-id)))
@@ -166,6 +174,9 @@
                 (testing "the worktree sees the columns of its copy, and the default worktree sees none"
                   (is (= {"v" :type/Text "extra_col" :type/Integer} (active-columns a-id table-id)))
                   (is (= {} (active-columns mdb/default-worktree-id table-id))))
+                (testing "the worktree has a fingerprint of its copy, and the default worktree has none"
+                  (is (= 1.0 (greatest-value a-id table-id "extra_col")))
+                  (is (nil? (greatest-value mdb/default-worktree-id table-id "extra_col"))))
                 (testing "an MBQL query of the Table in the worktree reads the copy"
                   (is (= [["a" 1]]
                          (rows-in a-id #(let [mp (mt/metadata-provider)]

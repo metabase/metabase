@@ -5031,6 +5031,110 @@
             (is (= [] (t2/select :v_worktree_table :id table-id)))
             (is (= [] (t2/select :v_worktree_field :table_id table-id)))))))))
 
+(deftest workspace-copy-analysis-test
+  (testing "bx4wnz..7yfpy2: a worktree's view of a Field has the flags and the analysis of the worktree's copy, and the
+            rollback puts back a view that reads those of the shared row"
+    (impl/test-migrations ["bx4wnz" "7yfpy2"] [migrate!]
+      (let [db-id       (t2/insert-returning-pk! :metabase_database {:name       "Copy DB"
+                                                                     :engine     "h2"
+                                                                     :created_at [:now]
+                                                                     :updated_at [:now]
+                                                                     :details    "{}"})
+            table-id    (t2/insert-returning-pk! :metabase_table {:db_id       db-id
+                                                                  :schema      "PUBLIC"
+                                                                  :name        "ORDERS"
+                                                                  :active      true
+                                                                  :created_at  [:now]
+                                                                  :updated_at  [:now]})
+            field       (fn [field-name semantic-type]
+                          (t2/insert-returning-pk! :metabase_field {:table_id            table-id
+                                                                    :name                field-name
+                                                                    :base_type           "type/Text"
+                                                                    :database_type       "VARCHAR"
+                                                                    :active              true
+                                                                    :semantic_type       semantic-type
+                                                                    :has_field_values    "search"
+                                                                    :fingerprint         "{\"production\":1}"
+                                                                    :fingerprint_version 5
+                                                                    :preview_display     true
+                                                                    :database_is_pk      true
+                                                                    :database_required   true
+                                                                    :created_at          [:now]
+                                                                    :updated_at          [:now]}))
+            typed-id    (field "TYPED" "type/Email")
+            untyped-id  (field "UNTYPED" nil)
+            cleared-id  (field "CLEARED" nil)
+            retyped-id  (field "RETYPED" "type/Email")
+            own-id      (field "OWN" "type/Email")
+            uncopied-id (field "UNCOPIED" "type/Email")
+            worktree-id (t2/insert-returning-pk! :remote_sync_worktree {:branch "analysis-branch"})
+            settings!   (fn [worktree-id field-id more]
+                          (t2/insert! :metabase_field_user_settings (merge {:field_id          field-id
+                                                                            :worktree_id       worktree-id
+                                                                            :semantic_type_set true
+                                                                            :created_at        [:now]
+                                                                            :updated_at        [:now]}
+                                                                           more)))
+            boundary    (deployment-boundary)]
+        (t2/insert! :metabase_table_workspace_copy {:table_id table-id :worktree_id worktree-id :active true})
+        (doseq [[field-id base-type] {typed-id   "type/Text"
+                                      untyped-id "type/Text"
+                                      cleared-id "type/Text"
+                                      retyped-id "type/Integer"
+                                      own-id     "type/Integer"}]
+          (t2/insert! :metabase_field_workspace_copy {:field_id    field-id
+                                                      :worktree_id worktree-id
+                                                      :active      true
+                                                      :name        "COPY"
+                                                      :base_type   base-type}))
+        (settings! 1 cleared-id {:semantic_type nil})
+        (settings! worktree-id own-id {:semantic_type "type/City" :has_field_values "none"})
+        (migrate!)
+        (let [boolean-out (:out mi/transform-boolean)
+              row         (fn [worktree-id field-id]
+                            (t2/select-one :v_worktree_field :worktree_id worktree-id :id field-id))
+              analysis    (fn [worktree-id field-id]
+                            (let [{:keys [fingerprint fingerprint_version preview_display database_is_pk
+                                          database_required]} (row worktree-id field-id)]
+                              [(boolean (some-> fingerprint str (str/includes? "production"))) fingerprint_version
+                               (boolean-out preview_display) (boolean-out database_is_pk)
+                               (boolean-out database_required)]))
+              types       (fn [worktree-id]
+                            (into {}
+                                  (map (juxt :id (juxt :semantic_type :has_field_values)))
+                                  (t2/select :v_worktree_field :worktree_id worktree-id :table_id table-id)))]
+          (testing "a record from before the migration has no analysis and no flags"
+            (is (= [false 0 true nil false] (analysis worktree-id typed-id))))
+          (t2/update! :metabase_field_workspace_copy {:worktree_id worktree-id}
+                      {:semantic_type "type/Category" :has_field_values "auto-list" :preview_display false
+                       :database_is_pk false :fingerprint "{}" :fingerprint_version 6})
+          (testing "the worktree reads those of its copy, and production's for a Field that it has no copy of"
+            (is (= [false 6 false false false] (analysis worktree-id typed-id)))
+            (is (= [true 5 true true true] (analysis worktree-id uncopied-id))))
+          (testing "the semantic type and the kind of field values are the worktree's own, else production's when the
+                    copy has production's type, else the copy's"
+            (is (= {typed-id    ["type/Email" "search"]
+                    untyped-id  ["type/Category" "search"]
+                    cleared-id  [nil "search"]
+                    retyped-id  ["type/Category" "auto-list"]
+                    own-id      ["type/City" "none"]
+                    uncopied-id ["type/Email" "search"]}
+                   (types worktree-id))))
+          (testing "another worktree reads the shared rows"
+            (is (= [true 5 true true true] (analysis 1 typed-id)))
+            (is (= {typed-id    ["type/Email" "search"]
+                    untyped-id  [nil "search"]
+                    cleared-id  [nil "search"]
+                    retyped-id  ["type/Email" "search"]
+                    own-id      ["type/Email" "search"]
+                    uncopied-id ["type/Email" "search"]}
+                   (types 1))))
+          (roll-back-to-deployment! boundary)
+          (testing "the rollback drops the columns, keeps the records, and puts back the view before"
+            (is (not (contains? (t2/select-one :metabase_field_workspace_copy :field_id typed-id) :fingerprint)))
+            (is (= [true 5 true true true] (analysis worktree-id typed-id)))
+            (is (= "COPY" (:name (row worktree-id typed-id))))))))))
+
 (deftest recreate-workspace-tables-test
   (testing "ucb8em..xj2pfn recreate workspace and workspace_database as 064's drop left them"
     (impl/test-migrations ["ucb8em" "xj2pfn"] [migrate!]

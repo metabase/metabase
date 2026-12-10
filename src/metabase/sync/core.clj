@@ -1,7 +1,8 @@
 (ns metabase.sync.core
   "API namespace for the `sync` module. Sync is in charge of taking a connected Database and recording metadata about it
   -- Tables and Fields. Each of its functions runs in the default remote sync worktree, the main app, whatever
-  worktree its caller works in, since the metadata it records belongs to every worktree."
+  worktree its caller works in, since the metadata it records belongs to every worktree, but for those that say
+  otherwise, which record the metadata of a worktree's own copies of tables."
   (:require
    [metabase.app-db.core :as mdb]
    [metabase.lib.schema.id :as lib.schema.id]
@@ -73,10 +74,14 @@
     (sync.field-values/update-field-values-for-table! table)))
 
 (mu/defn refingerprint-field!
-  "Refingerprint a field, usually after its type changes."
+  "Refingerprint a field, usually after its type changes. In a remote sync worktree other than the default one, whose
+  users can give the field a type of its own, it refingerprints only the worktree's copy of the field's Table, for that
+  worktree, and returns nil when there is none."
   [field :- ::warehouse-schema.schema/field]
-  (mdb/with-default-worktree-scope
-    (sync.sync/refingerprint-field! field)))
+  (if (mdb/non-default-worktree?)
+    (worktree-copy/refingerprint-copied-field! field)
+    (mdb/with-default-worktree-scope
+      (sync.sync/refingerprint-field! field))))
 
 (mu/defn start-initial-sync!
   "Start the first sync of `database`, which a user created through the API when `previous-database` is nil, or

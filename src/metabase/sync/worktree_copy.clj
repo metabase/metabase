@@ -2,18 +2,25 @@
   "The metadata of the copy that a transform run in a remote sync worktree wrote into the worktree's own workspace.
   Sync, in the default worktree, never sees that copy. So the run describes it with the worktree's connection, makes
   sure the Table and its columns have shared rows (new ones inactive, so that no other worktree lists them), and
-  records which columns the copy has, with their names and types, for the worktree only."
+  records which columns the copy has, with their names, types and flags, for the worktree only. Then it analyzes the copy
+  in the worktree, so that the worktree reads the copy's fingerprints and semantic types too."
   (:require
    [metabase.app-db.core :as mdb]
+   [metabase.database-routing.core :as database-routing]
+   [metabase.driver.util :as driver.u]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
+   [metabase.sync.analyze :as analyze]
+   [metabase.sync.analyze.fingerprint :as sync.fingerprint]
    [metabase.sync.db :as sync.db]
    [metabase.sync.fetch-metadata :as fetch-metadata]
    [metabase.sync.sync-metadata.fields.common :as common]
    [metabase.sync.sync-metadata.fields.sync-instances :as sync-instances]
    [metabase.sync.sync-metadata.tables :as sync-metadata.tables]
    [metabase.sync.updates :as sync.updates]
+   [metabase.sync.util :as sync-util]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
+   [metabase.warehouse-schema.models.field :as field]
    [metabase.warehouse-schema.models.table :as table]
    [metabase.warehouse-schema.models.table-workspace-copy :as table-workspace-copy]
    [metabase.warehouse-schema.schema :as warehouse-schema.schema]))
@@ -90,24 +97,43 @@
                                                                (sync-instances/new-field-rows table missing nil)))))))))
 
 (defn- field-copy
-  "The copy record of the column `field-metadata`, whose shared Field row is `field`."
-  [[{:keys [base-type database-type database-position] column-name :name} field]]
-  {:field_id          (:id field)
-   :name              column-name
-   :base_type         base-type
-   :database_type     (or database-type "NULL")
-   :database_position database-position})
+  "The copy record of the column `field-metadata` of `table`, whose shared Field row is `field`: what sync would store
+  of the column if it were new."
+  [table [field-metadata field]]
+  (-> (first (sync-instances/new-field-rows table [field-metadata] nil))
+      (select-keys [:name :base_type :database_type :database_position :database_is_pk :database_is_nullable
+                    :database_is_generated :database_is_auto_increment :database_required :database_partitioned
+                    :database_default :semantic_type :has_field_values])
+      (assoc :field_id (:id field))))
+
+(defn- copy-spec
+  "The `:schema` and `:name` of the copy of `table`, or of a map with its `:schema` and `:name`, that `remap-table` gives,
+  or nil when the worktree reads the table itself."
+  [remap-table table]
+  (some-> (remap-table {:schema (:schema table) :name (:name table)})
+          (select-keys [:schema :name])))
+
+(defn- analyze-copy!
+  "Analyze the copy of `table` at `spec`, its [[copy-spec]]. The run that wrote the copy succeeded, so a failure is only
+  logged: the worktree then has no fingerprints of the copy."
+  [table spec]
+  (try
+    (database-routing/with-anonymous-router-access
+      (analyze/analyze-worktree-copy! (merge table spec)))
+    (catch Exception e
+      (log/warnf e "Error analyzing the copy of %s.%s: %s" (:schema table) (:name table) (ex-message e)))))
 
 (mu/defn record-worktree-copy! :- [:maybe ::warehouse-schema.schema/table]
   "Record the copy of `target`, a table of `database`, that a transform run in the remote sync worktree this thread
-  works in wrote into the worktree's own workspace, and return the shared Table row of `target`. Describes the copy
-  with the worktree's connection and remappings. Records nothing, and returns nil, when the worktree has no remapping
-  of `target` (a schema change deleted it during the run, so the worktree reads the canonical table), or when the
-  copy has no columns."
+  works in wrote into the worktree's own workspace, analyze it, and return the shared Table row of `target`. Describes
+  and samples the copy with the worktree's connection and remappings. Records nothing, and returns nil, when the
+  worktree has no remapping of `target` (a schema change deleted it during the run, so the worktree reads the canonical
+  table), or when the copy has no columns."
   [database :- ::lib.schema.metadata/database
    target   :- [:map [:schema {:optional true} [:maybe :string]] [:name :string]]]
-  (let [remap-table (fetch-metadata/table-remapper database)]
-    (if-not (remap-table {:schema (:schema target) :name (:name target)})
+  (let [remap-table (fetch-metadata/table-remapper database)
+        spec        (copy-spec remap-table target)]
+    (if-not spec
       (log/warnf "The worktree has no remapping of %s.%s in Database %d, so no copy is recorded"
                  (:schema target) (:name target) (:id database))
       (let [table           (mdb/with-default-worktree-scope (shared-table! database target))
@@ -117,5 +143,18 @@
           (log/warnf "The copy of %s.%s in Database %d has no columns, so nothing is recorded"
                      (:schema target) (:name target) (:id database))
           (let [matched (mdb/with-default-worktree-scope (shared-fields! table field-metadatas))]
-            (table-workspace-copy/replace-table-copy! (:id table) (mapv field-copy matched))
+            (table-workspace-copy/replace-table-copy! (:id table) (mapv (partial field-copy table) matched))
+            (analyze-copy! table spec)
             table))))))
+
+(mu/defn refingerprint-copied-field!
+  "Refingerprint `field`, as the remote sync worktree this thread works in types it, from the worktree's copy of its
+  Table, for the worktree only, and return the stats, or the Exception that it threw. Does nothing, and returns nil,
+  when the worktree has no copy of the Table: every worktree reads the fingerprint then, and it is the default
+  worktree's to make."
+  [field :- ::warehouse-schema.schema/field]
+  (let [table (field/table field)]
+    (when-let [spec (copy-spec (fetch-metadata/table-remapper (driver.u/lib-database (:db_id table))) table)]
+      (sync-util/with-error-handling (format "Error refingerprinting the copy of field %s" (sync-util/name-for-logging field))
+        (database-routing/with-anonymous-router-access
+          (sync.fingerprint/refingerprint-field! field (merge table spec)))))))

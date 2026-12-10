@@ -2,35 +2,21 @@
   "The list values of the Fields of a table that a remote sync worktree has a copy of: the worktree gets the copy's
   values, and no other worktree does."
   (:require
-   [clojure.java.jdbc :as jdbc]
    [clojure.set :as set]
    [clojure.test :refer [deftest is testing use-fixtures]]
-   [metabase-enterprise.workspaces.core :as ws]
-   [metabase-enterprise.workspaces.table-remapping :as ws.table-remapping]
    [metabase-enterprise.workspaces.worktree-test-util :as ws.worktree.tu]
    [metabase.app-db.core :as mdb]
-   [metabase.lib-be.core :as lib-be]
-   [metabase.lib.metadata :as lib.metadata]
    [metabase.parameters.chain-filter :as chain-filter]
    [metabase.parameters.field-values :as params.field-values]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.sync.core :as sync]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
-   [metabase.util :as u]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
 (use-fixtures :once (fixtures/initialize :db :test-users))
-
-(defn- exec!
-  "Run the SQL `statements` in the H2 warehouse with connection `details`, each on a plain connection of its own."
-  [details & statements]
-  (doseq [statement statements]
-    (jdbc/execute! {:classname "org.h2.Driver" :subprotocol "h2" :subname (:db details)}
-                   [statement]
-                   {:transaction? false})))
 
 (def ^:private warehouse
   "Two canonical tables, and a copy of ORDERS with other values in each of two workspace schemas."
@@ -47,52 +33,32 @@
 (defn- do-with-orders!
   "Call `f` with a Database of [[warehouse]], synced, and the ids of its Fields by name, STATUS and CITY having lists."
   [f]
-  (let [details {:db (str "mem:wtws_fv_" (u/generate-nano-id) ";DB_CLOSE_DELAY=-1")}]
-    (apply exec! details warehouse)
-    (try
-      (mt/with-premium-features #{:workspaces :transforms-basic}
-        (mt/with-temp [:model/Database database {:engine :h2 :details details}]
-          (sync/sync-database! (:id database))
-          (let [table-ids (t2/select-pks-vec :model/Table :db_id (:id database))
-                field-ids (into {} (map (fn [table-id]
-                                          [(t2/select-one-fn :name :model/Table :id table-id)
-                                           (t2/select-fn->pk :name :model/Field :table_id table-id)]))
-                                table-ids)
-                fields    {:status    (get-in field-ids ["ORDERS" "STATUS"])
-                           :person-id (get-in field-ids ["ORDERS" "PERSON_ID"])
-                           :city      (get-in field-ids ["PEOPLE" "CITY"])}]
-            (t2/update! :model/Field :id [:in [(:status fields) (:city fields)]] {:has_field_values :list})
-            (t2/delete! :model/FieldValues :field_id [:in (vals fields)])
-            (f database fields))))
-      (finally
-        (exec! details "SHUTDOWN")))))
+  (mt/with-premium-features #{:workspaces :transforms-basic}
+    (ws.worktree.tu/do-with-warehouse!
+     warehouse
+     (fn [database]
+       (sync/sync-database! (:id database))
+       (let [table-ids (t2/select-pks-vec :model/Table :db_id (:id database))
+             field-ids (into {} (map (fn [table-id]
+                                       [(t2/select-one-fn :name :model/Table :id table-id)
+                                        (t2/select-fn->pk :name :model/Field :table_id table-id)]))
+                             table-ids)
+             fields    {:status    (get-in field-ids ["ORDERS" "STATUS"])
+                        :person-id (get-in field-ids ["ORDERS" "PERSON_ID"])
+                        :city      (get-in field-ids ["PEOPLE" "CITY"])}]
+         (t2/update! :model/Field :id [:in [(:status fields) (:city fields)]] {:has_field_values :list})
+         (t2/delete! :model/FieldValues :field_id [:in (vals fields)])
+         (f database fields))))))
 
 (defn- table-id [database table-name]
   (t2/select-one-pk :model/Table :db_id (:id database) :name table-name))
 
-(defn- own-workspace! [worktree-id database schema]
-  (mdb/with-worktree-scope worktree-id
-    (ws/set-worktree-workspace! [{:database_id (:id database) :schema schema :details (:details database)}])))
-
-(defn- remap-orders! [worktree-id database schema]
-  (mdb/with-worktree-scope worktree-id
-    (ws.table-remapping/add-mapping! (:id database)
-                                     {:db "" :schema "PUBLIC" :table "ORDERS"}
-                                     {:db "" :schema schema :table "PUBLIC__ORDERS"})))
-
-(defn- record-copy!
-  "What a run in the worktree with `worktree-id` does after it wrote its copy of ORDERS."
-  [worktree-id database]
-  (mdb/with-worktree-scope worktree-id
-    (sync/record-worktree-copy! (lib.metadata/database (lib-be/application-database-metadata-provider (:id database)))
-                                {:schema "PUBLIC" :name "ORDERS"})))
-
 (defn- copy-orders!
   "Give the worktree with `worktree-id` a workspace with the output schema `schema` and its copy of ORDERS."
   [worktree-id database schema]
-  (own-workspace! worktree-id database schema)
-  (remap-orders! worktree-id database schema)
-  (record-copy! worktree-id database))
+  (ws.worktree.tu/own-workspace! worktree-id database schema)
+  (ws.worktree.tu/remap! worktree-id database schema "ORDERS")
+  (ws.worktree.tu/record-copy! worktree-id database "ORDERS"))
 
 (defn- request
   "The response of an admin's request in the worktree with `worktree-id`."
@@ -144,7 +110,7 @@
                        ["search"
                         #(request worktree-id :get 200 "search?q=orders")]
                        ["the record of a run"
-                        #(record-copy! worktree-id database)]
+                        #(ws.worktree.tu/record-copy! worktree-id database "ORDERS")]
                        ["an edit of a Field"
                         #(request worktree-id :put 200 (str "field/" status) {:display_name "Order status"})]
                        ["an edit of a Table"
@@ -189,8 +155,8 @@
              (is (= ["Oslo" "Rome"] (listed-values a-id city)))
              (is (= [:full] (t2/select-fn-vec :type :model/FieldValues :field_id city))))
            (testing "after another run in a worktree, that worktree gets the new values"
-             (exec! (:details database) "UPDATE WS_A.PUBLIC__ORDERS SET STATUS = 'copy a, run 2'")
-             (record-copy! a-id database)
+             (ws.worktree.tu/exec! (:details database) "UPDATE WS_A.PUBLIC__ORDERS SET STATUS = 'copy a, run 2'")
+             (ws.worktree.tu/record-copy! a-id database "ORDERS")
              (is (= ["copy a, run 2"] (listed-values a-id status)))
              (is (= ["copy b"] (listed-values b-id status))))))))))
 
@@ -200,11 +166,11 @@
     (do-with-orders!
      (fn [database {:keys [status]}]
        (worktree.tu/with-worktree [worktree-id]
-         (own-workspace! worktree-id database "WS_A")
+         (ws.worktree.tu/own-workspace! worktree-id database "WS_A")
          (testing "with no remapping it reads the production table, and shares its values"
            (is (= ["production"] (listed-values worktree-id status)))
            (is (= ["production"] (shared-values status))))
-         (remap-orders! worktree-id database "WS_A")
+         (ws.worktree.tu/remap! worktree-id database "WS_A" "ORDERS")
          (is (= ["copy a"] (listed-values worktree-id status)))
          (is (= ["production"] (shared-values status))))))))
 
