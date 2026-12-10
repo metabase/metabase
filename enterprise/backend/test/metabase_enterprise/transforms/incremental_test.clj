@@ -56,6 +56,12 @@
   [_checkpoint-type _transform-type]
   true)
 
+(def ^:private switch-test-combinations
+  "Each checkpoint type and each transform type once. [[run-incremental-transform-twice-test]] has all the pairs."
+  [[:integer :native]
+   [:float :mbql]
+   [:temporal :python]])
+
 (defn- build-table-query-with-order-by
   "Wraps the original build-table-query to add ORDER BY for deterministic test results."
   [original-fn table-id source-incremental-strategy transform-id limit checkpoint-field]
@@ -372,9 +378,7 @@
 
 (deftest switch-incremental-to-non-incremental-test
   (testing "Switching an incremental transform to non-incremental overwrites data"
-    (doseq [checkpoint-type [:integer :float :temporal]
-            transform-type [:native :mbql :python]
-            :when (valid-checkpoint-transform-combo? checkpoint-type transform-type)]
+    (doseq [[checkpoint-type transform-type] switch-test-combinations]
       (testing (format "with %s checkpoint on %s transform" (name checkpoint-type) (name transform-type))
         (mt/test-drivers (test-drivers)
           (mt/with-premium-features #{:transforms-basic :transforms-python :hosting}
@@ -425,9 +429,7 @@
 
 (deftest switch-non-incremental-to-incremental-test
   (testing "Switching a non-incremental transform to incremental computes checkpoint from existing data"
-    (doseq [checkpoint-type [:integer :float :temporal]
-            transform-type [:native :mbql :python]
-            :when (valid-checkpoint-transform-combo? checkpoint-type transform-type)]
+    (doseq [[checkpoint-type transform-type] switch-test-combinations]
       (testing (format "with %s checkpoint on %s transform" (name checkpoint-type) (name transform-type))
         (mt/test-drivers (test-drivers)
           (mt/with-premium-features #{:transforms-basic :transforms-python :hosting}
