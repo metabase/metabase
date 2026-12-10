@@ -9,10 +9,13 @@
    [metabase.events.core :as events]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.logger.core :as logger]
    [metabase.query-processor :as qp]
    [metabase.sync.core :as sync]
    [metabase.sync.sync-metadata :as sync-metadata]
    [metabase.sync.sync-metadata.fields :as sync-fields]
+   [metabase.sync.task.sync-database :as task.sync-database]
+   [metabase.sync.task.sync-databases :as task.sync-databases]
    [metabase.sync.util :as sync-util]
    [metabase.task-history.models.task-history :as task-history]
    [metabase.test :as mt]
@@ -23,7 +26,7 @@
    [metabase.util.quick-task :as quick-task]
    [toucan2.core :as t2])
   (:import
-   (org.apache.logging.log4j ThreadContext)))
+   (org.apache.logging.log4j Level ThreadContext)))
 
 (set! *warn-on-reflection* true)
 
@@ -534,3 +537,19 @@
              (sync-util/sync-operation ::log-context database "log context test"
                (select-keys (ThreadContext/getImmutableContext) ["mb-db-id" "mb-db-name"]))))
       (is (nil? (ThreadContext/get "mb-db-id"))))))
+
+(deftest sync-error-log-context-test
+  (mt/with-temp [:model/Database {db-id :id} {:name "Toucans", :engine :h2, :details (:details (mt/db)), :is_full_sync true}]
+    (doseq [[label sync!]      {"scheduled sync"    #(#'task.sync-databases/sync-and-analyze-database*! db-id)
+                                "manual sync"       #(#'task.sync-database/sync-database! db-id)
+                                "field values scan" #(sync/update-field-values! db-id)}
+            [make-error level] [[#(java.net.ConnectException. ^String %) Level/WARN]
+                                [#(Exception. ^String %) Level/ERROR]]]
+      (testing (format "a %s whose driver cannot open its connection logs the error at %s with its database" label level)
+        (let [marker (str "sync-error-log-context-test " (random-uuid))]
+          (with-redefs [driver/sync-in-context (fn [& _] (throw (make-error marker)))]
+            (is (thrown-with-msg? Exception (re-pattern marker) (sync!))))
+          (is (= [[level {"db-id" (str db-id), "db-name" "Toucans"}]]
+                 (for [event (logger/messages)
+                       :when (str/includes? (str (:msg event)) marker)]
+                   [(:level event) (select-keys (:context event) ["db-id" "db-name"])]))))))))

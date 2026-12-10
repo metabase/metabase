@@ -318,6 +318,14 @@
 
 (declare set-initial-database-sync-aborted!)
 
+(defn- log-escaped-error
+  "Logs `e`, which stopped the sync operation that `message` describes: at WARN when the cause is the connection or the
+  customer's environment, else at ERROR."
+  [message e]
+  (if (or (transient-exception? e) (customer-environment-exception? e))
+    (log/warnf "Error in %s: %s" message (ex-message e))
+    (log/errorf "Error in %s: %s" message (ex-message e))))
+
 (mu/defn- do-sync-operation*
   "Shared core of [[do-sync-operation]] and [[do-explicit-sync-operation]]. Runs the sync work `f`
   wrapped in the surrounding machinery (task-history, events, logging, duplicate-op prevention).
@@ -347,6 +355,7 @@
                 result (try
                          (database-routing/with-anonymous-router-access (sync-fn))
                          (catch Throwable e
+                           (log-escaped-error message e)
                            (when (#{:sync :sync-metadata} operation)
                              (set-initial-database-sync-aborted! database e))
                            (throw e)))]
