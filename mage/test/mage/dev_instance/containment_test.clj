@@ -1,0 +1,80 @@
+(ns mage.dev-instance.containment-test
+  "Runs the same tests against both containment implementations, with real (small) processes."
+  (:require
+   [babashka.fs :as fs]
+   [babashka.process :as p]
+   [clojure.string :as str]
+   [clojure.test :refer [deftest is testing]]
+   [mage.dev-instance.containment :as containment]))
+
+(set! *warn-on-reflection* true)
+
+(def ^:private wait-timeout-ms (* 10 1000))
+
+(def ^:private poll-interval-ms 50)
+
+(defn- wait-for
+  "Calls `f` until it returns a truthy value or [[wait-timeout-ms]] passes. Returns the last value."
+  [f]
+  (let [deadline (+ (System/currentTimeMillis) wait-timeout-ms)]
+    (loop []
+      (let [result (f)]
+        (if (or result (> (System/currentTimeMillis) deadline))
+          result
+          (do (Thread/sleep (long poll-interval-ms)) (recur)))))))
+
+(defn- running?
+  "Returns true if `pid` is a process that has not exited. A zombie has exited."
+  [pid]
+  (let [state (str/trim (:out (p/sh "ps" "-o" "stat=" "-p" (str pid))))]
+    (not (or (str/blank? state) (str/starts-with? state "Z")))))
+
+(defn- new-identity []
+  (str "mage-test-" (random-uuid)))
+
+(defn- sleepers
+  "Returns the members of `identity` that are `sleep` processes."
+  [identity opts]
+  (filter #(str/starts-with? (:command %) "sleep ") (containment/members identity opts)))
+
+;; A shell that starts one sleep in a new session, and then becomes a second sleep.
+(def ^:private escaping-argv
+  ["sh" "-c" "perl -MPOSIX -e 'setsid(); exec \"sleep\", \"300\"' & exec sleep 300"])
+
+(defn- do-with-each-implementation
+  "Calls `(f opts)` once for each implementation, where `opts` forces that implementation.
+  Prints a line and does not call `f` for the systemd implementation where it cannot run."
+  [f]
+  (doseq [implementation [:process-group :systemd]]
+    (if (and (= implementation :systemd) (not (containment/systemd-available?)))
+      (println "SKIPPED: no systemd user session here, so the systemd containment was not tested in"
+               (str (ns-name *ns*)))
+      (testing (str "implementation " implementation)
+        (f {:implementation implementation})))))
+
+(deftest stop-kills-a-member-that-started-its-own-session-test
+  (do-with-each-implementation
+   (fn [opts]
+     (fs/with-temp-dir [dir {}]
+       (let [identity (new-identity)
+             outside  (p/process {:dir (str dir) :out :discard :err :discard} "sleep" "300")
+             outside-pid (.pid ^Process (:proc outside))]
+         (try
+           (containment/start! identity (assoc opts
+                                               :argv     escaping-argv
+                                               :dir      (str dir)
+                                               :log-file (str (fs/path dir "out.log"))))
+           (let [members (wait-for #(let [found (sleepers identity opts)]
+                                      (when (= 2 (count found)) found)))]
+             (is (= 2 (count members))
+                 "both sleeps are members, including the one that started its own session")
+             (is (not (contains? (set (map :pid (containment/members identity opts))) outside-pid))
+                 "a process started outside the containment in the same directory is not a member")
+             (containment/stop! identity opts)
+             (is (empty? (containment/members identity opts)))
+             (doseq [{:keys [pid]} members]
+               (is (not (running? pid)) (str "member " pid " did not survive the stop")))
+             (is (running? outside-pid) "the outside process was not killed"))
+           (finally
+             (containment/stop! identity opts)
+             (p/destroy-tree outside))))))))
