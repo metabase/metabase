@@ -1278,7 +1278,10 @@
                     :later-stage-fields
                     "The notebook's Data step can select columns only in the first stage."
                     :join-source
-                    "To make this join input editable, save its steps as a question and join to that question."
+                    (str "To make it editable, join the table itself rather than a query of it. A filter inside the "
+                         "join becomes a filter on the joined column in this stage. For a summary inside the join, "
+                         "start from the table it summarizes, join the other table to it, summarize in this stage, "
+                         "and filter on the summary in a later stage.")
                     :after-ungrouped-summary
                     "This step follows a summary with no grouping columns."
                     :ungrouped-summary
@@ -1525,10 +1528,12 @@
     :visualization_settings {:chart_type (if chart-type (name chart-type) "table")}}))
 
 (def ^:private notebook-warnings-lead
-  (str "Notebook editing notes. The user cannot see or change these parts of the query in the notebook. Prefer a "
-       "query they can edit: if you can get the same result without these parts, call this tool again with the "
-       "rewritten query. If you cannot, keep this query and tell the user which part they cannot edit in the "
-       "notebook. Do not save a question to work around this unless the user asks."))
+  (str "Notebook editing notes. The user cannot see or change these parts of the query in the notebook. When a "
+       "query of another shape gives the same result, call this tool again with that query. Do this even when the "
+       "user described the query this way: they asked for its result, and a query they can edit serves them better. "
+       "Tell them in your reply that you built it differently and why. If no other shape gives the same result, "
+       "keep this query and tell the user which part they cannot edit in the notebook. Do not save a question to "
+       "work around this unless the user asks."))
 
 (defn notebook-query-output
   "Wrap the rendered result and instructions for the model, appending XML-escaped warning text to the instructions."
