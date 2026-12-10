@@ -581,4 +581,3 @@
                        #(data-testing.models/update-transform-tests! (mapv (fn [id] {:id id :transform_id to-id}) ids)))))]
         (move! 1)
         (is (= (move! 2) (move! 6)))))))
-
