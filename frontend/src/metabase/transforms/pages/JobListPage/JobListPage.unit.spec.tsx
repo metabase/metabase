@@ -210,9 +210,16 @@ describe("JobListPage", () => {
     expect(router?.location.pathname).toBe(Urls.transformJobList());
   });
 
-  it("hides the row action menu for non-admin users", async () => {
+  it("hides the row action menu for users who cannot edit the job", async () => {
     await setup({
-      jobs: [createMockTransformJob({ id: 1, name: "Job", active: true })],
+      jobs: [
+        createMockTransformJob({
+          id: 1,
+          name: "Job",
+          active: true,
+          can_write: false,
+        }),
+      ],
       isAdmin: false,
     });
 
@@ -225,8 +232,18 @@ describe("JobListPage", () => {
   it("hides the bulk-action menu for non-admin users even with jobs", async () => {
     await setup({
       jobs: [
-        createMockTransformJob({ id: 1, name: "Job A", active: true }),
-        createMockTransformJob({ id: 2, name: "Job B", active: true }),
+        createMockTransformJob({
+          id: 1,
+          name: "Job A",
+          active: true,
+          can_write: false,
+        }),
+        createMockTransformJob({
+          id: 2,
+          name: "Job B",
+          active: true,
+          can_write: false,
+        }),
       ],
       isAdmin: false,
     });

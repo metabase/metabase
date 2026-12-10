@@ -72,22 +72,28 @@ describe("JobPage", () => {
     expect(within(header).getByDisplayValue("My Job")).toBeInTheDocument();
     expect(screen.getByText("Transforms")).toBeInTheDocument();
 
-    // The transforms list hasn't loaded yet, and editing stays locked while
-    // permissions are still being checked.
     expect(
       screen.queryByText("There are no transforms for this job."),
     ).not.toBeInTheDocument();
-    expect(screen.getByLabelText("Tags")).toBeDisabled();
+    expect(screen.getByLabelText("Tags")).toBeEnabled();
 
     act(() => {
       jest.advanceTimersByTime(TRANSFORMS_DELAY);
     });
 
-    // Once the plan resolves, the transforms list renders and editing unlocks.
     expect(
       await screen.findByText("There are no transforms for this job."),
     ).toBeInTheDocument();
-    expect(screen.getByLabelText("Tags")).toBeEnabled();
+  });
+
+  it("locks editing when the user cannot edit the job", async () => {
+    setup({
+      job: createMockTransformJob({ id: 1, name: "My Job", can_write: false }),
+    });
+
+    const header = await screen.findByTestId("jobs-header");
+    expect(within(header).getByDisplayValue("My Job")).toBeDisabled();
+    expect(screen.getByLabelText("Tags")).toBeDisabled();
   });
 });
 

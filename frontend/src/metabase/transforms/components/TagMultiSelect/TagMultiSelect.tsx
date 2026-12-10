@@ -213,14 +213,14 @@ function ExistingTagSelectItem({
 
   return (
     <SelectItem
-      className={cx(S.selectItem, { [S.editable]: tag.can_run })}
+      className={cx(S.selectItem, { [S.editable]: tag.can_write })}
       selected={selected}
     >
       <Text c="inherit" lh="inherit" flex={1}>
         {tag.name}
         {!selectable && (
           <Tooltip
-            label={t`This tag contains a transform you don't have permission to run.`}
+            label={t`This tag contains a transform you don't have permission to edit.`}
           >
             <Icon
               className={S.lockIcon}

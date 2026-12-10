@@ -88,20 +88,17 @@ export const JobListPage = () => {
             </TransformBadge>
           ) : null,
       },
-      ...(isAdmin
-        ? ([
-            {
-              id: "actions",
-              header: "",
-              width: 48,
-              cell: ({ row }) => (
-                <JobMoreMenu job={row.original} onOpenModal={setJobModal} />
-              ),
-            },
-          ] satisfies TreeTableColumnDef<TransformJob>[])
-        : []),
+      {
+        id: "actions",
+        header: "",
+        width: 48,
+        cell: ({ row }) =>
+          row.original.can_write ? (
+            <JobMoreMenu job={row.original} onOpenModal={setJobModal} />
+          ) : null,
+      },
     ],
-    [isMeterLocked, isAdmin],
+    [isMeterLocked],
   );
 
   const treeTableInstance = useTreeTableInstance({
