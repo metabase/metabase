@@ -402,13 +402,16 @@ export const AnalysisWorkspace = ({
             )}
           </Group>
         )}
-        {settings?.drill != null && drill !== undefined && (
-          <DrillModal
-            title={config.describeDrill(settings, settings.drill)}
-            drill={drill}
-            onClose={() => onChangeSettings({ drill: null })}
-          />
-        )}
+        {settings?.drill != null &&
+          drill !== undefined &&
+          eventTable !== undefined && (
+            <DrillModal
+              title={config.describeDrill(settings, settings.drill)}
+              table={eventTable}
+              drill={drill}
+              onClose={() => onChangeSettings({ drill: null })}
+            />
+          )}
         {saveModal !== undefined && (
           <SaveQuestionModal
             opened
