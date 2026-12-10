@@ -9,7 +9,10 @@
    [mage.dev-instance.backend :as backend]
    [mage.dev-instance.core :as dev-instance]
    [mage.dev-instance.edition :as edition]
-   [mage.dev-instance.ports :as ports]))
+   [mage.dev-instance.ports :as ports])
+  (:import
+   (java.io StringReader)
+   (java.net ServerSocket)))
 
 (set! *warn-on-reflection* true)
 
@@ -45,9 +48,12 @@
    :status (constantly {:state :stopped})})
 
 (defn- recording-backend
-  "The backend component, except that it starts nothing and keeps the settings of its last start in `received`."
+  "The backend component, except that it starts nothing and keeps the settings of its last start in `received`.
+  It listens on no port, so it claims none: `up` must not fail because another program on this machine holds a
+  port of the temporary worktree's slot."
   [received]
-  (backend/component (dissoc (recorder "backend" received) :name)))
+  (update (backend/component (dissoc (recorder "backend" received) :name))
+          :configure (fn [configure] #(update (configure %) :ports dissoc "backend"))))
 
 (defn- backend-argv [root]
   (get-in (saved root "state.edn") ["backend" :restart-on :argv]))
@@ -77,6 +83,16 @@
           (is (= "ee" (get-in @other [:env "MB_EDITION"])))))
       (testing "an unknown edition is refused"
         (is (re-find #"--edition.*must be oss or ee" (error-message! root components {} "up" "--edition" "pro")))))))
+
+(deftest the-recording-backend-needs-no-free-port-test
+  (fs/with-temp-dir [root {}]
+    (let [received   (atom nil)
+          components [(recording-backend received)]]
+      (mage! root components {} "up")
+      (let [port (parse-long (get-in @received [:env "MB_JETTY_PORT"]))]
+        ;; When the bind fails, another program holds the port, which is the same condition.
+        (with-open [_holder (try (ServerSocket. (int port)) (catch java.io.IOException _ (StringReader. "")))]
+          (is (nil? (error-message! root components {} "up"))))))))
 
 (deftest token-from-the-environment-test
   (fs/with-temp-dir [root {}]
