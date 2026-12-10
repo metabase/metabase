@@ -5,6 +5,7 @@
    [metabase.app-db.core :as mdb]
    [metabase.collections.models.collection :as collection]
    [metabase.funnysql.util :as funnysql.util]
+   [metabase.premium-features.core :as premium-features]
    [metabase.search.config :as search.config]
    [metabase.util :as u]
    [toucan2.core :as t2]))
@@ -112,17 +113,34 @@
                 [:= :search_index.model "metric"] "card"
                 :else :search_index.model]]]}))
 
-(defn library-score-expr
-  "Score expression: 1 when `:root_collection_type` is one of the library collection types, else 0."
+(defn official-collection-columns
+  "The index columns that rank a result higher for its collection: `official_collection` with the official collections
+  feature, and `is_remote_synced` with the remote sync feature."
   []
-  ;; `:root-collection-type` is set at ingestion via `collection/root-collection-types` (walks the
-  ;; materialized path), so deeply nested items in a library tree still match.
-  [:case
-   (into [:or]
-         (for [t (sort collection/library-collection-types)]
-           [:= :root_collection_type t]))
-   [:inline 1]
-   :else [:inline 0]])
+  (cond-> []
+    (premium-features/has-feature? :official-collections) (conj :official_collection)
+    (premium-features/has-feature? :remote-sync)          (conj :is_remote_synced)))
+
+(defn library-collection-type?
+  "Whether `collection-type`, the `type` of a Collection, puts it in the Library."
+  [collection-type]
+  (contains? collection/library-collection-types collection-type))
+
+(defn- in-library-expr
+  "Whether an index row is in the Library, by the `:root_collection_type` that ingestion sets from its path."
+  []
+  (into [:or]
+        (for [t (sort collection/library-collection-types)]
+          [:= :root_collection_type t])))
+
+(defn official-collection-score-expr
+  "Score expression for `search-ctx`: the `:official-collection/library` weight (0 when unset) in the Library, else the
+  `:official-collection/official` weight (1 when unset) when any of `columns` is true, else 0."
+  [search-ctx columns]
+  (let [tier-weight (fn [tier unset] (or (search.config/scorer-param search-ctx :official-collection tier) unset))]
+    (-> [:case (in-library-expr) [:inline (tier-weight :library 0)]]
+        (cond-> (seq columns) (conj (into [:or] columns) [:inline (tier-weight :official 1)]))
+        (conj :else [:inline 0]))))
 
 (defn data-layer-score-expr
   "Score expression: per-tier weight when `:data_layer` is `final`/`internal`/`hidden`, else 0.

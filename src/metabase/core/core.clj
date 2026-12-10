@@ -26,6 +26,7 @@
    [metabase.oauth-server.api :as oauth-server.api]
    [metabase.plugins.core :as plugins]
    [metabase.premium-features.core :as premium-features :refer [defenterprise]]
+   [metabase.queue-listener.core :as queue-listener]
    [metabase.sample-data.core :as sample-data]
    [metabase.search.embeddings.startup :as embeddings.startup]
    [metabase.server.core :as server]
@@ -38,7 +39,6 @@
    [metabase.tracing.core :as tracing]
    [metabase.util :as u]
    [metabase.util.log :as log]
-   [metabase.util.queue :as queue]
    [metabase.util.system-info :as u.system-info]
    [metabase.warehouses.models.database :as database])
   (:import
@@ -103,39 +103,98 @@
   (setup/create-token!)   ; we need this here to create the initial token
   (print-setup-url))
 
-;; Named here because no one module can see both sides: the web server's requests run queries on warehouse pools and
-;; record traces.
-;; For now the explicit steps in [[destroy!]] stop the server and tracing before this halt runs, so these edges take
-;; effect as those steps move into the halt.
+;; Named here because no one module can see both sides of an edge: the web server's requests, for one, run queries on
+;; warehouse pools and record traces and metrics.
+;; The halt orders only what it stops. While a step in [[shutdown-steps]] stops a component before the halt, that list's
+;; order decides for it, so these edges take effect as steps move into the halt.
 (def ^:private system-dependencies
   "Component key -> the keys of the components it uses, each of which [[global-system/halt!]] stops after it."
-  {:metabase.server.instance/server #{:metabase.driver.sql-jdbc.connection/pools
-                                      :metabase.tracing.core/otel-sdk}})
+  {:metabase.server.instance/server #{:metabase.analytics.prometheus/system
+                                      :metabase.driver.sql-jdbc.connection/pools
+                                      :metabase.tracing.core/otel-sdk}
+   ;; scheduled jobs run queries and record traces and metrics
+   :metabase.task.impl/scheduler    #{:metabase.analytics.prometheus/system
+                                      :metabase.driver.sql-jdbc.connection/pools
+                                      :metabase.tracing.core/otel-sdk}
+   ;; the field-value listener runs warehouse queries, and the search listener records traces and metrics
+   :metabase.queue-listener.core/listeners #{:metabase.analytics.prometheus/system
+                                             :metabase.driver.sql-jdbc.connection/pools
+                                             :metabase.tracing.core/otel-sdk}})
+
+;; Named here because only this namespace sees every step. Each entry says which other steps' stops a step's work still
+;; needs. Requests queue search updates, MQ messages, API key usage and notifications, and schedule jobs.
+;; Queue listeners and notification sends record metrics and traces, MQ runs on the scheduler, and scheduled jobs send
+;; notifications and run queries.
+;; [[shutdown-steps]] must run each step before every step it uses, which a test checks.
+;; Public only so the test can read it; nothing else should.
+(def shutdown-step-uses
+  "Shutdown step label -> the labels of the steps whose stops it uses, each of which must run after it."
+  {;; scheduled jobs feed the queue listeners, MQ and notifications, so no job may start once those stop
+   "put the scheduler in standby" #{"stop queue listeners" "run shutdown logic" "shut down notifications"}
+   "stop the web server"          #{"stop queue listeners"
+                                    "run shutdown logic"
+                                    "stop the scheduler"
+                                    "shut down notifications"
+                                    "shut down tracing"
+                                    "shut down analytics"
+                                    "halt the global system"}
+   ;; the field-value listener runs warehouse queries on pools the halt closes
+   "stop queue listeners"         #{"shut down tracing" "shut down analytics" "halt the global system"}
+   "stop the token refresher"     #{"shut down analytics"}
+   "run shutdown logic"           #{"stop the scheduler"}
+   "stop the scheduler"           #{"shut down notifications"
+                                    "shut down tracing"
+                                    "shut down analytics"
+                                    "halt the global system"}
+   "shut down notifications"      #{"shut down tracing" "shut down analytics" "halt the global system"}
+   "release migration locks"      #{"halt the global system"}})
+
+;; how long the halt waits for a start in flight, out of the 30 seconds the process has to shut down
+(def ^:private halt-options {:start-timeout-ms 5000})
+
+(defn- halt-global-system!
+  "Halt the global system with [[system-dependencies]], or with none if they form a cycle."
+  []
+  (try
+    (global-system/halt! system-dependencies halt-options)
+    (catch clojure.lang.ExceptionInfo e
+      ;; a test fails on a cycle, but shutdown must not skip the halt if one ships anyway
+      (if (= :weavejester.dependency/circular-dependency (:reason (ex-data e)))
+        (do (log/error e "Shutdown dependencies form a cycle, so halting with none")
+            (global-system/halt! {} halt-options))
+        (throw e)))))
 
 ;; TODO (Chris 2026-11-13) -- Move these stops into the halt one component at a time, until the halt stops them all.
 ;; A component can move once it is started through the global system and what it uses is in [[system-dependencies]],
 ;; since the halt takes its order from those edges and not from this list.
+;; Keep the web server stop before the flushes until the flushes are also part of the halt.
+;; Requests can still add work for those steps until the server stops.
 ;; Two limits of the halt matter more as steps move in.
 ;; It does not wait for a stop already running on another thread.
-;; It waits for a start in flight with no timeout, while the process has about 30 seconds to shut down.
+;; It waits only a few seconds for a start in flight, then leaves that component running.
 (defn- shutdown-steps
   "The steps [[destroy!]] runs, in order, as `[label thunk]` pairs."
   []
-  [["stop queue listeners"        #(queue/stop-listeners!)]
-   ["stop the token refresher"    #(premium-features/stop-refresher!)]
-   ["run shutdown logic"          #(startup/run-shutdown-logic!)]
-   ["stop the scheduler"          #(task/stop-scheduler!)]
-   ["stop the web server"         #(server/stop-web-server!)]
-   ["shut down tracing"           #(tracing/shutdown!)]
-   ["shut down analytics"         #(analytics.core/shutdown!)]
-   ["shut down notifications"     #(notification/shutdown!)]
+  [;; a running scheduler starts no new job from here on, so none starts against what the steps below stop
+   ["put the scheduler in standby" #(task/standby-scheduler!)]
+   ;; before the steps that flush what requests produce, such as queued messages and API key usage, so nothing
+   ;; arrives after its flush; the requests in flight get up to MB_JETTY_STOP_TIMEOUT to finish
+   ["stop the web server"          #(server/stop-web-server!)]
+   ["stop queue listeners"         #(queue-listener/stop-listeners!)]
+   ["stop the token refresher"     #(premium-features/stop-refresher!)]
+   ["run shutdown logic"           #(startup/run-shutdown-logic!)]
+   ["stop the scheduler"           #(task/stop-scheduler!)]
+   ["shut down notifications"      #(notification/shutdown!)]
+   ;; after notifications, whose sends record traces and metrics while they drain
+   ["shut down tracing"            #(tracing/shutdown!)]
+   ["shut down analytics"          #(analytics.core/shutdown!)]
    ;; This timeout was chosen based on a 30s default termination grace period in Kubernetes.
-   ["release migration locks"     #(mdb/release-migration-locks! 20)]
+   ["release migration locks"      #(mdb/release-migration-locks! 20)]
    ;; whatever else the global system started, such as warehouse connection pools, each before the components it uses;
    ;; after the migration locks are released, since a component this halts could be one that release needs
-   ["halt the global system"      #(global-system/halt! system-dependencies)]
-   ["stop performance monitoring" #(perf/stop-monitoring!)]
-   ["shut down agents"            shutdown-agents]])
+   ["halt the global system"       #(halt-global-system!)]
+   ["stop performance monitoring"  #(perf/stop-monitoring!)]
+   ["shut down agents"             shutdown-agents]])
 
 ;; Every step runs even when an earlier one throws, so one failed stop skips neither the web server nor the locks.
 ;; Each failure is logged as it happens, so a later step that outlasts the shutdown time cannot lose it.
@@ -285,7 +344,7 @@
   (setting/log-deprecated-env-var-usage!)
   (init-status/set-progress! 0.95)
   (task/start-scheduler!)
-  (queue/start-listeners!)
+  (queue-listener/start-listeners!)
   (init-status/set-complete!)
   (log/info "Metabase Initialization COMPLETE"))
 

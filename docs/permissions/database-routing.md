@@ -9,7 +9,7 @@ summary: Route queries to different databases based on who's viewing them. Great
 
 With database routing, an admin can build a question once using one database, and the question will run its query against a different database with the same schema depending on who is viewing the question.
 
-![Database routing diagram](./images/database-routing-diagram.png)
+![Database routing diagram](https://cdn.metabase.com/docs/7c4e83c3fec1d2df9e22715b9841b03631cf83fbfa689edd7208a93ca369f2ef/database-routing-diagram.png)
 
 Database routing is useful for:
 
@@ -62,7 +62,7 @@ With the router database set up with its destination databases, an admin can the
 
 ## Setting up database routing
 
-![Database routing](./images/database-routing.png)
+![Database routing](https://cdn.metabase.com/docs/08f2ba201548bb541d2e0fc85b4b8e6f8256f534c9218f36474583879534d259/database-routing.png)
 
 1. [Connect to a database](../databases/connecting.md) that has _the same schema as all of your customer's databases_. This database should be a mock/dev database, ideally with some fake data. The name used for this router database will be the name all users will see, regardless of which destination database they're routed to, so make sure the name makes sense for everyone. (You can change the display name at any time).
 2. Once connected to this initial database (the "Router database"), go to its Database routing section and toggle on **Enable database routing**.

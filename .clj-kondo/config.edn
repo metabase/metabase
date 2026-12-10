@@ -849,10 +849,10 @@
    metabase.util.log/tracef                                                                                                  hooks.metabase.util.log/infof
    metabase.util.log/warn                                                                                                    hooks.metabase.util.log/info
    metabase.util.log/warnf                                                                                                   hooks.metabase.util.log/infof
-   metabase.util.malli.defn/defn                                                                                             hooks.clojure.core.def/lint-dynamic
+   metabase.util.malli.defn/defn                                                                                             hooks.metabase.util.malli.defn/lint-defn
    metabase.util.malli.defn/defn-                                                                                            hooks.clojure.core.def/lint-dynamic
    metabase.util.malli.registry/def                                                                                          hooks.metabase.util.malli.registry/def
-   metabase.util.malli/defn                                                                                                  hooks.clojure.core.def/lint-dynamic
+   metabase.util.malli/defn                                                                                                  hooks.metabase.util.malli.defn/lint-defn
    metabase.util.malli/defn-                                                                                                 hooks.clojure.core.def/lint-dynamic
    metabase.util.match/match-one                                                                                             hooks.metabase.util.match/match-one
    metabase.util.match/match-many                                                                                            hooks.metabase.util.match/match-many
@@ -939,6 +939,11 @@
  ;; fix those namespaces than it is to make this regex super hairy.
  [{:pattern "(?:.*-test(?:\\..*)?$)|(?:.*test-util)|(?:^metabase\\.test.*)"
    :name    test-namespaces}
+  ;;
+  ;; MB Doctor source namespaces (not their tests): every public function states its contract with Malli schemas.
+  ;;
+  {:pattern "^metabase-enterprise\\.metabot\\.doctor(?:\\.(?!.*-test$).*)?$"
+   :name    doctor-namespaces}
   {:pattern "^(?!.*-test(?:\\..*)?$)(?!.*test-util)(?!^metabase\\.test.*).*$"
    :name    source-namespaces}
   ;;
@@ -1005,7 +1010,12 @@
    :name    agent-exit-namespaces}]
 
  :config-in-ns
- {dev.search-semantics-report
+ {doctor-namespaces
+  {:linters
+   {:discouraged-var           {clojure.core/defn {:message "Write a public function in doctor code with mu/defn and schemas"}}
+    :metabase/mu-defn-schemas {:level :warning}}}
+
+  dev.search-semantics-report
   {:linters
    ;; Babashka bundles Cheshire; metabase.util.json is not on the report's classpath.
    {:discouraged-namespace {cheshire.core {:level :off}}}}

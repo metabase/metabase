@@ -1714,10 +1714,10 @@
                            (->> (:data resp)
                                 (map (juxt :id :model :name))
                                 set)))))))
-            (testing "error if doesn't have premium-features"
-              (mt/with-premium-features #{}
+            (testing "error with official collections and without content verification"
+              (mt/with-premium-features #{:official-collections}
                 (mt/assert-has-premium-feature-error
-                 "Content Management or Official Collections"
+                 "Content verification"
                  (mt/user-http-request :crowberto :get 402 "search" :q search-term :verified true))))))))))
 
 (deftest created-at-api-test

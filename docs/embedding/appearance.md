@@ -65,7 +65,7 @@ _Embedding hub > Appearance_
 
 {% include plans-blockquote.html feature="Saved embedding themes" is_plural=true %}
 
-![Embedding themes](./images/themes.png)
+![Embedding themes](https://cdn.metabase.com/docs/c02124c6d64b2e0922e350fe4370528b6805c875af4649da64fee0e17dd8944c/themes.png)
 
 A saved theme is a named set of colors and fonts that you set in **Embedding hub** > **Appearance**. When you select a saved theme in the embed wizard, the wizard copies it into the embed's code.
 
@@ -77,7 +77,7 @@ Metabase includes a light and a dark theme that use the [appearance settings](..
 - **Duplicate a theme:** Useful for varying an existing theme.
 - **Delete a theme:** Deleting is permanent.
 
-![Theme editor](./images/theme-editor.png)
+![Theme editor](https://cdn.metabase.com/docs/761d8f08711c0c7480df1269cf3b82af67eb3e952787f490ac8629fef614c1ea/theme-editor.png)
 
 Use **Branding elements** to set the [loading message](../configuring-metabase/appearance.md#loading-message) and the [illustrations](../configuring-metabase/appearance.md#metabase-illustrations) for empty results. These settings apply to your whole Metabase, not just embeds. Change them in the Embedding hub or in **Admin** > **Settings** > **Appearance**.
 
@@ -89,7 +89,7 @@ In the last step of the [embed wizard](./modular-embedding.md#3-customize-your-e
 - **Instance theme** to use your Metabase's defaults.
 - **Custom** to set colors on this embed only, without saving a theme.
 
-![Embed wizard appearance](./images/embed-wizard-appearance.png)
+![Embed wizard appearance](https://cdn.metabase.com/docs/19eaf5d6243be025d7afe96dcf2cc3bc8c0859e25cb68f7a50277568b6a52610/embed-wizard-appearance.png)
 
 The wizard copies the theme's values into the generated `theme` object. The generated code is a copy, not a reference to the saved theme. Editing or deleting the saved theme doesn't change embeds you already generated. To apply changes, create a new embed in the wizard or edit the `theme` object in your code.
 

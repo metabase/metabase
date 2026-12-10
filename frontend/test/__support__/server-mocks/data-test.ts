@@ -10,6 +10,10 @@ type ResponseOpts = {
   delay?: number;
 };
 
+type GetResponseOpts = ResponseOpts & {
+  repeat?: number;
+};
+
 type ErrorResponse = {
   status: number;
   body: unknown;
@@ -41,9 +45,12 @@ export function setupListDataTestsEndpointError(
 export function setupGetDataTestEndpoint(
   testType: DataTestType,
   test: MockDataTest,
-  { delay }: ResponseOpts = {},
+  { delay, repeat }: GetResponseOpts = {},
 ) {
-  fetchMock.get(`${getTestsPath(testType)}/${test.id}`, test, { delay });
+  fetchMock.get(`${getTestsPath(testType)}/${test.id}`, test, {
+    delay,
+    repeat,
+  });
 }
 
 export function setupGetDataTestEndpointWithResponse<T extends MockDataTest>(

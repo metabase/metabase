@@ -3,6 +3,7 @@ import fetchMock from "fetch-mock";
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
 import type { StaleCollectionItem } from "metabase-enterprise/collection-cleanup/types";
 import type {
+  BaseEntityId,
   Collection,
   CollectionId,
   CollectionItem,
@@ -19,7 +20,7 @@ import {
 } from "metabase-types/api/mocks";
 
 import { PERMISSION_ERROR } from "./constants";
-import type { MockResponse } from "./types";
+import type { MockRequestOpts, MockResponse } from "./types";
 import { parseObjectRequestBody } from "./util";
 
 const mockTrashCollection = createMockCollection({
@@ -59,7 +60,6 @@ export function setupCollectionsEndpoints({
 
       const excludeOtherUserCollections =
         url.searchParams.get("exclude-other-user-collections") === "true";
-      const authorityLevel = url.searchParams.get("authority-level");
       const namespace = url.searchParams.get("namespace");
 
       return collections.filter((collection) => {
@@ -69,13 +69,6 @@ export function setupCollectionsEndpoints({
           excludeOtherUserCollections &&
           typeof collection.personal_owner_id === "number" &&
           collection.personal_owner_id !== currentUserId
-        ) {
-          return false;
-        }
-
-        if (
-          authorityLevel != null &&
-          collection.authority_level !== authorityLevel
         ) {
           return false;
         }
@@ -593,6 +586,13 @@ export function setupUnauthorizedCollectionEndpoints(
   }
 }
 
+export function setupCollectionByEntityIdEndpoint(
+  entityId: BaseEntityId,
+  collection: Collection,
+) {
+  fetchMock.get(`path:/api/collection/${entityId}`, collection);
+}
+
 export function setupCollectionByIdEndpoint({
   collections,
   error,
@@ -820,9 +820,11 @@ export function setupCreateCollectionEndpoint(
 export function setupUpdateCollectionEndpoint(
   collection: Collection,
   response: Collection | Promise<Collection> = collection,
+  opts: MockRequestOpts = {},
 ) {
   fetchMock.put(`path:/api/collection/${collection.id}`, response, {
     name: `update-collection-${collection.id}`,
+    ...opts,
   });
 }
 
@@ -842,10 +844,19 @@ export function setupCreateCollectionEndpointWithError({
 
 export function setupUpdateCollectionEndpointWithError(
   collectionId: CollectionId,
+  {
+    error = "Something went wrong",
+    status = 500,
+  }: {
+    error?: string;
+    status?: number;
+  } = {},
 ) {
-  fetchMock.put(`path:/api/collection/${collectionId}`, 500, {
-    name: `update-collection-${collectionId}`,
-  });
+  fetchMock.put(
+    `path:/api/collection/${collectionId}`,
+    { body: error, status },
+    { name: `update-collection-${collectionId}` },
+  );
 }
 
 export function setupDeleteCollectionEndpoint(collectionId: number) {

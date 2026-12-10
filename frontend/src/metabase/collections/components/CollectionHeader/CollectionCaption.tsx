@@ -117,10 +117,7 @@ const CollectionCaptionIcon = ({ collection }: { collection: Collection }) => {
     return <Icon name="trash" size={24} c="text-secondary" />;
   }
 
-  if (
-    collection.archived &&
-    isRegularCollection(collection, { isRemoteSyncEnabled })
-  ) {
+  if (collection.archived && isRegularCollection(collection)) {
     return <Icon name="folder" size={24} c="text-secondary" />;
   }
 
