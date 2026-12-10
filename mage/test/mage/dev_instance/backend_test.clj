@@ -39,6 +39,7 @@
         "  (spit db \"data\"))"
         "(server/run-server (fn [_] {:status 200 :body \"ok\"})"
         "                   {:port (parse-long (System/getenv \"MB_JETTY_PORT\"))})"
+        "(spit \".nrepl-port\" (System/getenv \"NREPL_PORT\"))"
         "(println \"first line\")"
         "(println \"listening on\" (System/getenv \"MB_JETTY_PORT\"))"
         "@(promise)")))
@@ -141,6 +142,8 @@
              (is (= [] processes))
              (is (= "stopped" (:state (first components)))))
            (is (true? (ports/free? jetty)))
+           (is (not (fs/exists? (fs/path root ".nrepl-port")))
+               "the file in which the backend left its nREPL port is gone")
            (is (fs/exists? h2-file))
            (is (fs/exists? (fs/path dir "options.edn"))))
          (testing "down removes the H2 file with the rest of the instance directory"

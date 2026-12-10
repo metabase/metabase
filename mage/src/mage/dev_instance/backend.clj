@@ -3,6 +3,7 @@
   (:require
    [babashka.fs :as fs]
    [babashka.http-client :as http]
+   [clojure.string :as str]
    [mage.dev-instance.ports :as ports]
    [mage.dev-instance.process :as process]))
 
@@ -56,6 +57,16 @@
     (catch Exception _
       false)))
 
+(defn- stop!
+  "Kills the backend, and removes the `.nrepl-port` file that the backend wrote in the worktree, unless the file
+  now holds the port of another nREPL server."
+  [{:keys [settings]}]
+  (process/stop! settings component-name)
+  (let [file (fs/path (:root settings) ".nrepl-port")]
+    (when (and (fs/exists? file)
+               (= (str (:nrepl (backend-ports settings))) (str/trim (slurp (str file)))))
+      (fs/delete file))))
+
 (defn component
   "The backend component. `overrides` replaces keys of the component; a test passes `:argv`, a function of the
   settings that returns a command to run in place of the backend."
@@ -64,6 +75,7 @@
    (let [base (process/component (merge {:name      component-name
                                          :argv      argv
                                          :configure configure
+                                         :stop      stop!
                                          :ready?    ready?}
                                         overrides))]
      (assoc base :status (fn [{:keys [settings] :as ctx}]
