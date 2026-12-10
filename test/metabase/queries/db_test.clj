@@ -60,6 +60,9 @@
                    :model/QueryExecution _ (run card-id 3 nil)
                    :model/QueryExecution _ (run card-id 2 "older error")
                    :model/QueryExecution _ (run card-id 1 "newest error")
+                   ;; A run that only computes the goal of a chart is not a run of the card itself.
+                   :model/QueryExecution _ (assoc (run card-id 0 "goal error") :context :dynamic-goal)
+                   :model/QueryExecution _ (assoc (run card-id 0 nil) :context :dynamic-goal)
                    :model/QueryExecution _ (run other-id 0 nil)]
       (testing "the newest runs of the card, newest first, up to the limit"
         (is (= ["newest error" "older error"]

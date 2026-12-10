@@ -2,8 +2,9 @@
   "The one point where the text that a doctor tool sends to the AI provider is redacted. Metabot also saves each tool
   output in the app DB and shows it in AI auditing, so each tool returns its output through [[redact]].
 
-  The shared `read_resource` and `search` tools of the doctor profile do not pass through [[redact]]. Their output is
-  the same as in each other Metabot profile, so redaction here would not keep that data from the provider.
+  The `read_resource` and `search` tools of the doctor profile do not pass through [[redact]]. They are general Metabot
+  tools, and other profiles send the same kinds of data to the provider. The doctor's `search` and `read_resource` also
+  reach content that is not curated when the Metabot is limited to curated content.
 
   Two kinds of data are not redacted, on purpose:
 

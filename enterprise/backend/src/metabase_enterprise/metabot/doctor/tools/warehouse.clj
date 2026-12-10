@@ -203,13 +203,13 @@
   (if-let [root (last chain)]
     (let [label      "Exceptions, outermost first:"
           exceptions (str/join " " (cons label (map #(str % " <-") (butlast chain))))
-          ;; The line without the two spaces between its three parts.
-          room       (- doctor.common/max-error-length 2)
-          reserved   (min min-root-cause-length (count (doctor.common/error-text root)))
+          ;; The room for the message and the exceptions, without the two spaces between the three parts.
+          room       (- doctor.common/max-error-length 2
+                        (min min-root-cause-length (count (doctor.common/error-text root))))
           ;; The 3 characters are the `...` of shortened exceptions, so that the cut is after the label.
-          message    (doctor.common/error-text message (- room reserved (count label) 3))
-          exceptions (doctor.common/error-text exceptions (- room reserved (count message)))]
-      (str/join " " [message exceptions (doctor.common/error-text root (- room (count message) (count exceptions)))]))
+          message    (doctor.common/error-text message (- room (count label) 3))
+          exceptions (doctor.common/error-text exceptions (- room (count message)))]
+      (doctor.common/error-text (str/join " " [message exceptions root])))
     (doctor.common/error-text message)))
 
 (defn- connection-error

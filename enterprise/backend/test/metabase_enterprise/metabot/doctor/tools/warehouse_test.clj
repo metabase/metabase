@@ -256,6 +256,18 @@
         (testing "destination databases of database routing are not listed"
           (is (nil? (position dest-id))))))))
 
+(defn- connection-error-of
+  "The error that `check_database_connection` gives when the driver fails with `message` and `cause`."
+  [message cause]
+  (mt/with-temp [:model/Database {db-id :id} {:name "Remote" :engine :h2 :details {:db "mem:remote"}}]
+    ;; The shape that `can-connect-with-details?` throws: the message of the driver, with the original cause.
+    (mt/with-dynamic-fn-redefs [driver.u/can-connect-with-details? (fn [& _]
+                                                                     (throw (ex-info message {:message message} cause)))]
+      (let [out    (run-tool doctor.warehouse/check-database-connection-tool db-id)
+            prefix (str "Metabase cannot connect to Remote (id " db-id "): ")]
+        (is (str/starts-with? out prefix))
+        (subs out (count prefix))))))
+
 (deftest check-database-connection-test
   (testing "the test database connects"
     (is (= (str "Metabase connects to " (:name (mt/db)) " (id " (mt/id) ").")
@@ -273,40 +285,23 @@
                     "Exceptions, outermost first: NullPointerException")
                (run-tool doctor.warehouse/check-database-connection-tool db-id))))))
   (testing "after the message of the driver come the exceptions of the chain, which can show the cause"
-    (mt/with-temp [:model/Database {db-id :id} {:name "Remote" :engine :h2 :details {:db "mem:remote"}}]
-      (doseq [[desc message cause expected]
-              [["a password that the database refuses"
-                "Looks like your Password is incorrect."
-                (java.sql.SQLException. "FATAL: password authentication failed for user \"metabase\"")
-                "SQLException: FATAL: password authentication failed for user \"metabase\""]
-               ["a host that does not resolve, where the driver repeats its own message"
-                "The connection attempt failed."
-                (java.sql.SQLException. "The connection attempt failed."
-                                        (java.net.UnknownHostException. "warehouse.example.invalid"))
-                "UnknownHostException: warehouse.example.invalid"]]]
-        (testing desc
-          ;; The shape that `can-connect-with-details?` throws: the message of the driver, with the original cause.
-          (mt/with-dynamic-fn-redefs [driver.u/can-connect-with-details? (fn [& _]
-                                                                           (throw (ex-info message {:message message}
-                                                                                           cause)))]
-            (is (= (str "Metabase cannot connect to Remote (id " db-id "): " message
-                        " Exceptions, outermost first: " expected)
-                   (run-tool doctor.warehouse/check-database-connection-tool db-id))))))))
+    (doseq [[desc message cause expected]
+            [["a password that the database refuses"
+              "Looks like your Password is incorrect."
+              (java.sql.SQLException. "FATAL: password authentication failed for user \"metabase\"")
+              "SQLException: FATAL: password authentication failed for user \"metabase\""]
+             ["a host that does not resolve, where the driver repeats its own message"
+              "The connection attempt failed."
+              (java.sql.SQLException. "The connection attempt failed."
+                                      (java.net.UnknownHostException. "warehouse.example.invalid"))
+              "UnknownHostException: warehouse.example.invalid"]]]
+      (testing desc
+        (is (= (str message " Exceptions, outermost first: " expected)
+               (connection-error-of message cause))))))
   (testing "a stub database is not tested"
     (mt/with-temp [:model/Database {db-id :id} {:name "Stub" :engine :h2 :details {:db "mem:stub"} :is_stub true}]
       (is (str/includes? (run-tool doctor.warehouse/check-database-connection-tool db-id)
                          "placeholder connection details")))))
-
-(defn- connection-error-of
-  "The error that `check_database_connection` gives when the driver fails with `message` and `cause`."
-  [message cause]
-  (mt/with-temp [:model/Database {db-id :id} {:name "Remote" :engine :h2 :details {:db "mem:remote"}}]
-    (mt/with-dynamic-fn-redefs [driver.u/can-connect-with-details? (fn [& _]
-                                                                     (throw (ex-info message {:message message} cause)))]
-      (let [out    (run-tool doctor.warehouse/check-database-connection-tool db-id)
-            prefix (str "Metabase cannot connect to Remote (id " db-id "): ")]
-        (is (str/starts-with? out prefix))
-        (subs out (count prefix))))))
 
 (deftest check-database-connection-long-error-test
   (testing "a long error keeps its innermost exception, which is usually the cause, and shortens the outer ones"

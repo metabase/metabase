@@ -251,29 +251,6 @@
   [card-id :- ::lib.schema.id/card]
   (t2/select-one [:model/Card :id :name :type :query_type :database_id :table_id :archived] :id card-id))
 
-(mu/defn card-newest-runs
-  "The `limit` newest QueryExecutions of the Card with `card-id`, newest first: when each started, its context, the
-  `:database_id` that it ran on, whether database routing chose that database (`:is_db_routed`), and its `:error`,
-  which is nil for a run that succeeded. The `:database_id` is not the database of the Card when the run was routed to
-  a destination database, or when the Card moved to another database after the run."
-  [card-id :- ::lib.schema.id/card
-   limit   :- ms/PositiveInt]
-  (t2/select [:model/QueryExecution :started_at :context :database_id :is_db_routed :error]
-             :card_id card-id
-             {:order-by [[:started_at :desc]]
-              :limit    limit}))
-
-(mu/defn card-newest-success-started-at
-  "When the newest QueryExecution of the Card with `card-id` that succeeded started, or nil."
-  [card-id :- ::lib.schema.id/card]
-  ;; The order and the limit, not `max`, let the database walk the `(card_id, started_at)` index back and stop at the
-  ;; first success.
-  (t2/select-one-fn :started_at [:model/QueryExecution :started_at]
-                    :card_id card-id
-                    :error   nil
-                    {:order-by [[:started_at :desc]]
-                     :limit    1}))
-
 (def ^:private referenced-run-contexts
   "Contexts of runs of a Card made to feed another entity, not to show the Card's own results."
   ["dynamic-goal"])
@@ -283,6 +260,30 @@
   `query_execution.context` column, qualified as the query needs."
   [context-column]
   [:or [:= context-column nil] [:not-in context-column referenced-run-contexts]])
+
+(mu/defn card-newest-runs
+  "The `limit` newest QueryExecutions of the Card with `card-id`, newest first: when each started, its context, the
+  `:database_id` that it ran on, whether database routing chose that database (`:is_db_routed`), and its `:error`,
+  which is nil for a run that succeeded. The `:database_id` is not the database of the Card when the run was routed to
+  a destination database, or when the Card moved to another database after the run. Runs in `referenced-run-contexts`
+  don't count."
+  [card-id :- ::lib.schema.id/card
+   limit   :- ms/PositiveInt]
+  (t2/select [:model/QueryExecution :started_at :context :database_id :is_db_routed :error]
+             {:where    [:and [:= :card_id card-id] (not-referenced-run :context)]
+              :order-by [[:started_at :desc]]
+              :limit    limit}))
+
+(mu/defn card-newest-success-started-at
+  "When the newest QueryExecution of the Card with `card-id` that succeeded started, or nil. Runs in
+  `referenced-run-contexts` don't count."
+  [card-id :- ::lib.schema.id/card]
+  ;; The order and the limit, not `max`, let the database walk the `(card_id, started_at)` index back and stop at the
+  ;; first success.
+  (t2/select-one-fn :started_at [:model/QueryExecution :started_at]
+                    {:where    [:and [:= :card_id card-id] [:= :error nil] (not-referenced-run :context)]
+                     :order-by [[:started_at :desc]]
+                     :limit    1}))
 
 (defn- own-uncached-runs
   "Where-clause for the uncached executions of `card-ids`. Runs in `referenced-run-contexts` don't count."
