@@ -602,7 +602,7 @@
 
 (mu/defn- mark-dependents-stale!
   "Count one more write in the statuses in the status `model` of the entities directly depending on the entities
-  `entity-type` `entity-ids`, or only of those of `dependent-type`, in one UPDATE per 1,000 of them."
+  `entity-type` `entity-ids`, in one UPDATE per 1,000 of them. With `dependent-type`, only the dependents of that type."
   ([model       :- StatusModel
     entity-type :- ::dependencies.schema/entity-type
     entity-ids  :- [:set ms/PositiveInt]]

@@ -4,6 +4,7 @@
    [java-time.api :as t]
    [medley.core :as m]
    [metabase-enterprise.data-testing.models :as data-testing.models]
+   [metabase-enterprise.data-testing.models.action-test :as action-test]
    [metabase-enterprise.data-testing.models.card-test :as card-test]
    [metabase-enterprise.data-testing.models.measure-test :as measure-test]
    [metabase-enterprise.data-testing.models.segment-test :as segment-test]
@@ -455,8 +456,7 @@
                 (:nodes (mt/user-http-request user :get 200 "ee/dependencies/graph" :id id :type (name entity-type)))))
 
 (deftest ^:synchronized dependents-count-of-hidden-dependents-test
-  (testing "GET /graph gives a card whose only dependent is a test the dependents_count of a card with no dependents,
-            and a card with a test and a question the count of the question alone"
+  (testing "GET /graph leaves tests out of a card's dependents_count"
     (mt/with-premium-features #{:dependencies :transforms-testing}
       (mt/with-temp [:model/Card     {lone-id :id}   {:dataset_query (data-testing.test-util/table-query :orders)}
                      :model/Card     {tested-id :id} {:dataset_query (data-testing.test-util/table-query :orders)}
@@ -479,15 +479,14 @@
               (is (some? mixed)))
             (testing "a card with no dependents has a null dependents_count"
               (is (nil? (:dependents_count lone))))
-            (testing "a card whose only dependent is a test has no entry, and is null like that card"
+            (testing "a card whose only dependent is a test has the dependents_count of a card with no dependents"
               (is (= (contains? lone :dependents_count) (contains? tested :dependents_count)))
               (is (nil? (:dependents_count tested))))
             (testing "a card with a test and a question counts the question only"
               (is (= {:question 1} (:dependents_count mixed))))))))))
 
 (deftest ^:synchronized fixture-listed-to-data-analyst-test
-  (testing "GET /graph/unreferenced lists a fixture to a data analyst while advanced permissions are on, and not to a
-            user without the role"
+  (testing "with advanced permissions, GET /graph/unreferenced lists a fixture to a data analyst, not to a plain user"
     (mt/with-temp [:model/TestFixture {fixture-id :id} {:name         "Analyst fixture qd"
                                                         :columns      id-columns
                                                         :fixture_rows [{"id" 1}]}]
@@ -532,8 +531,7 @@
             (t2/delete! test-model :id [:in (map :id tests)])))))))
 
 (deftest distinct-subjects-statement-count-test
-  (testing "computing the dependencies of tests of distinct cards reads the app DB a number of times that does not grow
-            with them"
+  (testing "the dependencies of tests of distinct cards take a number of app DB reads that does not grow with them"
     (let [spec {:test-model :model/CardTest :entity-type :card-test :subject-model :model/Card
                 :subject-attrs #(hash-map :dataset_query (data-testing.test-util/table-query :orders))
                 :subject-key :card_id}
@@ -542,8 +540,7 @@
       (is (= (hydration-statements! spec input 2) (hydration-statements! spec input 6))))))
 
 (deftest other-subject-types-statement-count-test
-  (testing "computing the dependencies of transform, segment and measure tests of distinct subjects reads the app DB a
-            number of times that does not grow with them"
+  (testing "the app DB reads for tests of distinct transforms, segments and measures do not grow with them"
     (data-testing.test-util/with-transforms-enabled #{:transforms :transforms-testing :dependencies}
       (let [input (rows-input (table-ref :orders))]
         (doseq [[description spec]
@@ -561,8 +558,7 @@
             (is (= (hydration-statements! spec input 2) (hydration-statements! spec input 6)))))))))
 
 (deftest action-tests-statement-count-test
-  (testing "computing the dependencies of action tests of distinct actions reads the app DB a number of times that does
-            not grow with them"
+  (testing "the dependencies of tests of distinct actions take a number of app DB reads that does not grow with them"
     (mt/with-actions-test-data-and-actions-enabled
       (let [input   (rows-input (table-ref :categories))
             counted (fn counted [n action-ids]
@@ -587,21 +583,33 @@
         (is (= (counted 2 []) (counted 6 [])))))))
 
 (deftest ^:synchronized batched-writes-recompute-test
-  (testing "for each subject type, the job stores the edges of a test that a batched write function created, and
-            computes them again after a batched update of its inputs"
+  (testing "for each subject type, the job computes the edges of a test after a batched create and a batched update"
     (data-testing.test-util/with-transforms-enabled #{:transforms :transforms-testing :dependencies}
-      (mt/with-temp [:model/Transform {transform-id :id} (data-testing.test-util/id-transform :venues)
-                     :model/Segment   {segment-id :id}   (data-testing.test-util/from-google-segment)
-                     :model/Measure   {measure-id :id}   (data-testing.test-util/from-google-measure)]
-        (mt/with-model-cleanup [:model/TransformTest :model/SegmentTest :model/MeasureTest
-                                :model/Dependency :model/DependencyStatus]
+      (mt/with-temp [:model/Card           {card-id :id}      {:dataset_query (data-testing.test-util/table-query
+                                                                               :orders)}
+                     :model/Transform      {transform-id :id} (data-testing.test-util/id-transform :venues)
+                     :model/Segment        {segment-id :id}   (data-testing.test-util/from-google-segment)
+                     :model/Measure        {measure-id :id}   (data-testing.test-util/from-google-measure)
+                     :model/Action         {action-id :id}    {:name                   "batched"
+                                                               :type                   :implicit
+                                                               :parameters             []
+                                                               :visualization_settings {}}
+                     :model/ImplicitAction _                  {:action_id action-id
+                                                               :kind      "row/create"
+                                                               :table_id  (mt/id :orders)}]
+        (mt/with-model-cleanup [:model/CardTest :model/TransformTest :model/SegmentTest :model/MeasureTest
+                                :model/ActionTest :model/Dependency :model/DependencyStatus]
           (doseq [[entity-type subject-type subject-key subject-id create! update!]
-                  [[:transform-test :transform :transform_id transform-id
+                  [[:card-test :card :card_id card-id
+                    card-test/create-card-tests! card-test/update-card-tests!]
+                   [:transform-test :transform :transform_id transform-id
                     data-testing.models/create-transform-tests! data-testing.models/update-transform-tests!]
                    [:segment-test :segment :segment_id segment-id
                     segment-test/create-segment-tests! segment-test/update-segment-tests!]
                    [:measure-test :measure :measure_id measure-id
-                    measure-test/create-measure-tests! measure-test/update-measure-tests!]]]
+                    measure-test/create-measure-tests! measure-test/update-measure-tests!]
+                   [:action-test :action :action_id action-id
+                    action-test/create-action-tests! action-test/update-action-tests!]]]
             (testing entity-type
               (let [[{test-id :id}] (create! [{subject-key   subject-id
                                                :creator_id   (mt/user->id :crowberto)
@@ -760,8 +768,7 @@
               (is (zero? (apply dependency-stale (tests-b kind)))))))))))
 
 (deftest ^:synchronized default-schema-change-statement-count-test
-  (testing "marking the saved tests of Databases whose default schema changed runs a number of statements that does not
-            grow with the Databases and their saved tests"
+  (testing "the statements that mark saved tests on a default-schema change do not grow with the Databases or tests"
     (mt/with-premium-features #{:dependencies :transforms-testing}
       (data-testing.test-util/with-subject-cleanup
         (let [counted (fn [n]

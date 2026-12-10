@@ -36,10 +36,15 @@
    k   :- :keyword]
   (let [value (get (meta row) k ::missing)]
     (cond
-      (= ::missing value)         (throw (ex-info "The row was not hydrated: its metadata holds no value under the key"
-                                                  {:id (:id row) :key k}))
-      (instance? Throwable value) (throw value)
-      :else                       value)))
+      (= ::missing value)
+      (throw (ex-info (format "The row was not hydrated: its metadata holds no value under %s" k)
+                      {:id (:id row) :key k}))
+
+      (instance? Throwable value)
+      (throw value)
+
+      :else
+      value)))
 
 (mu/defn with-native-dependencies :- [:sequential :map]
   "`rows` with the dependencies of the native-only query that `query-fn` returns of each, or the exception that
