@@ -131,11 +131,17 @@ Reference items using: [name](metabase://type/id)")
 (defn- delivery-instruction
   "The delivery line for an updated query, by how it reached the user.
    That is `:editor` when it is proposed in their open editor buffer for them to accept or reject.
-   It is `:link` when it is handed back as a query they open themselves, and `:hidden` when it is not shown at all."
+   It is `:link` when it is handed back as a query they open themselves, and `:hidden` when it is not shown at all.
+   When `create-chart?`, the create_chart tool is offered: an editor proposal points at it for a chart the user asked
+   for, since the proposal sets only the SQL, and a hidden query points at it to be shown without being built again."
   [query-id delivery create-chart?]
   (case delivery
     :editor (str "- The updated query is proposed in the user's SQL editor for them to accept or reject — "
-                 "tell them it's waiting there, do not offer a link")
+                 "tell them it's waiting there, do not offer a link"
+                 (when create-chart?
+                   (str "\n- The proposal changes only the SQL, not how the results are displayed. If the user asked "
+                        "for a chart or a chart type, also call `create_chart` with `query_id` `" query-id "` in "
+                        "`data_source` and that `chart_type` in `viz_settings`.")))
     :link   (str "- Always provide a direct link using: "
                  "`[Updated Query](metabase://query/" query-id ")` "
                  "where Updated Query is a meaningful link text\n"
