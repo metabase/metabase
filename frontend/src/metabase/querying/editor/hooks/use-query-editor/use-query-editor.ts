@@ -14,6 +14,7 @@ type UseQueryEditorProps = {
   onChangeQuery: (newQuery: Lib.Query) => void;
   onChangeUiState: (newUiState: QueryEditorUiState) => void;
   onRunQueryStart?: (query: DatasetQuery) => boolean | void;
+  transformRunQuery?: (query: DatasetQuery) => Promise<DatasetQuery>;
 };
 
 export function useQueryEditor({
@@ -23,6 +24,7 @@ export function useQueryEditor({
   onChangeQuery,
   onChangeUiState,
   onRunQueryStart,
+  transformRunQuery,
 }: UseQueryEditorProps) {
   const { question, setQuestion, setParameterValues, parameterValues } =
     useQueryQuestion(query, uiOptions, onChangeQuery);
@@ -35,7 +37,13 @@ export function useQueryEditor({
     isResultDirty,
     runQuery,
     cancelQuery,
-  } = useQueryResults(question, uiState, onChangeUiState, onRunQueryStart);
+  } = useQueryResults(
+    question,
+    uiState,
+    onChangeUiState,
+    onRunQueryStart,
+    transformRunQuery,
+  );
   const {
     selectedText,
     openModal,
