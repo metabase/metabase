@@ -7,8 +7,13 @@ import {
   useState,
 } from "react";
 
+import { ConfirmModal } from "metabase/common/components/ConfirmModal";
 import { ListSearchField } from "metabase/common/components/ListSearchField";
-import { useIsReadOnly } from "metabase/common/metrics/definition-prototype";
+import { useConfirmRouteLeaveModal } from "metabase/common/hooks/use-confirm-route-leave-modal";
+import {
+  useDefinitionVariant,
+  useIsReadOnly,
+} from "metabase/common/metrics/definition-prototype";
 import {
   ActionIcon,
   Box,
@@ -76,6 +81,17 @@ export function V5SideBySide({ example }: { example: SideBySideExample }) {
   const isNoOpDrop = dropIndex === movingIndex || dropIndex === movingIndex + 1;
   const lineIndex = isNoOpDrop ? null : dropIndex;
   const hasEmptyRow = dimensions.some(isEmpty);
+  // Iteration 6: leaving with unnamed or partly mapped dimensions discards them.
+  const isV6 = useDefinitionVariant() === "v6";
+  const hasInvalidRows = dimensions.some(
+    (dimension) =>
+      !isEmpty(dimension) &&
+      (!dimension.name.trim() ||
+        terms.some(({ id }) => dimension.members[id] == null)),
+  );
+  const leaveModal = useConfirmRouteLeaveModal({
+    isEnabled: isV6 && !isReadOnly && hasInvalidRows,
+  });
   const showNewRow = dragging != null && !hasEmptyRow;
   const taken = new Set(
     dimensions.flatMap(({ members }) => Object.values(members)),
@@ -296,6 +312,16 @@ export function V5SideBySide({ example }: { example: SideBySideExample }) {
 
   return (
     <Box className={S.root} onWheel={handleWheel}>
+      <ConfirmModal
+        opened={leaveModal.opened}
+        title="Some dimensions aren't fully mapped"
+        message="Some dimension mappings are incomplete or not valid. If you leave this page, they'll be discarded."
+        confirmButtonText="Discard changes"
+        closeButtonText="Stay on this page"
+        confirmButtonProps={{ color: "danger" }}
+        onConfirm={leaveModal.confirm}
+        onClose={leaveModal.close}
+      />
       <Box className={S.row}>
         <Box className={S.left} />
         <Box ref={headerRef} className={S.components}>
