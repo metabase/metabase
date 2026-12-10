@@ -73,6 +73,17 @@ export type BreakoutDraft = {
   columns: Record<string, Lib.ColumnMetadata | null>;
 };
 
+/**
+ * PROTOTYPE (Version B): what one series is broken out by, under "Break out by". Unlike a
+ * grouping, it is the series' own: the other series aren't matched against it. On the chart it
+ * splits the series into one line or set of bars per value, named in the legend.
+ */
+export type SplitDraft = {
+  id: string;
+  seriesId: string;
+  column: Lib.ColumnMetadata;
+};
+
 export const TIME_UNITS = [
   "minute",
   "hour",
@@ -106,6 +117,7 @@ export type CardView = { unit: TimeUnit; range: TimeRange };
 export type CardDraft = {
   series: SeriesDraft[];
   breakouts: BreakoutDraft[];
+  splits: SplitDraft[];
   view: CardView;
 };
 
@@ -114,6 +126,7 @@ export const DEFAULT_VIEW: CardView = { unit: "month", range: "all" };
 export const EMPTY_DRAFT: CardDraft = {
   series: [],
   breakouts: [],
+  splits: [],
   view: DEFAULT_VIEW,
 };
 
@@ -459,25 +472,32 @@ export function guessColumn(
 function getSeriesDefinition(
   series: BuiltSeries,
   breakouts: BreakoutDraft[],
+  splits: SplitDraft[],
 ): SummaryDefinition | null {
   if (series.value == null) {
     return null;
   }
-  return breakouts.reduce<SummaryDefinition | null>(
-    (definition, breakout) => {
-      const column = breakout.columns[series.id];
-      return definition == null || column == null
+  // the groupings come first: reading a card back tells the two apart by position
+  const columns = [
+    ...breakouts.map((breakout) => breakout.columns[series.id]),
+    ...getSeriesSplits(splits, series.id).map((split) => split.column),
+  ];
+  return columns.reduce<SummaryDefinition | null>(
+    (definition, column) =>
+      definition == null || column == null
         ? null
         : dropOnWell(
             series.base,
             definition,
             { kind: "column", column, label: "" },
             "columns",
-          );
-    },
+          ),
     { ...EMPTY_DEFINITION, values: [series.value] },
   );
 }
+
+export const getSeriesSplits = (splits: SplitDraft[], seriesId: string) =>
+  splits.filter((split) => split.seriesId === seriesId);
 
 /**
  * The question a built series shows on the chart. `null` while the series can't be on the chart:
@@ -487,8 +507,9 @@ export function getSeriesQuestion(
   series: BuiltSeries,
   breakouts: BreakoutDraft[],
   view: CardView = DEFAULT_VIEW,
+  splits: SplitDraft[] = [],
 ): Question | null {
-  const definition = getSeriesDefinition(series, breakouts);
+  const definition = getSeriesDefinition(series, breakouts, splits);
   if (definition == null) {
     return null;
   }
@@ -638,6 +659,17 @@ export function getBreakoutType(
   return reference == null ? "other" : getDimensionType(reference.column);
 }
 
+/** A column's kind as a name ("Time", "State"); the column's own name when it is no kind. */
+export function getColumnKindLabel(
+  base: SummaryBase,
+  column: Lib.ColumnMetadata,
+) {
+  const type = getDimensionType(column);
+  return type === "other"
+    ? getColumnName(base, column)
+    : getDimensionTypeLabel(type);
+}
+
 function getDimensionTypeLabel(type: Exclude<DimensionType, "other">) {
   switch (type) {
     case "time":
@@ -742,6 +774,7 @@ export function removeSeries(draft: CardDraft, seriesId: string): CardDraft {
   return {
     ...draft,
     series: draft.series.filter((series) => series.id !== seriesId),
+    splits: draft.splits.filter((split) => split.seriesId !== seriesId),
     // a grouping that no series uses any more goes away
     breakouts: draft.breakouts
       .map((breakout) => {
@@ -988,4 +1021,72 @@ export function setView(
   change: Partial<CardView>,
 ): CardDraft {
   return { ...draft, view: { ...draft.view, ...change } };
+}
+
+// ── breaking a series out ──
+
+// by name: the column of a grouping carries the card's time unit, and the series' own doesn't
+const hasSameColumn = (
+  base: SummaryBase,
+  a: Lib.ColumnMetadata,
+  b: Lib.ColumnMetadata,
+) => getColumnName(base, a) === getColumnName(base, b);
+
+/** The columns a series can be broken out by: its columns that it isn't grouped by already. */
+export function getSplitColumns(draft: CardDraft, series: BuiltSeries) {
+  const used = draft.breakouts.flatMap((breakout) => {
+    const column = breakout.columns[series.id];
+    return column == null ? [] : [column];
+  });
+  return getGroupingColumns(series.base).filter(
+    (column) =>
+      !used.some((usedColumn) =>
+        hasSameColumn(series.base, usedColumn, column),
+      ),
+  );
+}
+
+/**
+ * The series that can still be broken out. A chart splits a series by one column, so a series
+ * that is broken out already isn't one of them.
+ */
+export function getSplittableSeries(draft: CardDraft) {
+  return draft.series
+    .filter(isBuiltSeries)
+    .filter((series) => getSeriesSplits(draft.splits, series.id).length === 0);
+}
+
+/** Breaks one series out by one of its columns. The other series stay as they are. */
+export function addSplit(
+  draft: CardDraft,
+  series: BuiltSeries,
+  column: Lib.ColumnMetadata,
+): CardDraft {
+  return {
+    ...draft,
+    splits: [
+      ...draft.splits,
+      { id: createDraftId("split"), seriesId: series.id, column },
+    ],
+  };
+}
+
+export function removeSplit(draft: CardDraft, splitId: string): CardDraft {
+  return {
+    ...draft,
+    splits: draft.splits.filter((split) => split.id !== splitId),
+  };
+}
+
+export function setSplitColumn(
+  draft: CardDraft,
+  splitId: string,
+  column: Lib.ColumnMetadata,
+): CardDraft {
+  return {
+    ...draft,
+    splits: draft.splits.map((split) =>
+      split.id === splitId ? { ...split, column } : split,
+    ),
+  };
 }

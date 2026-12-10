@@ -53,7 +53,7 @@ export function SeriesQueryEditor({
     }
     return series.kind === "linked"
       ? buildQuestion(series.card)
-      : (getSeriesQuestion(series, draft.breakouts, draft.view) ??
+      : (getSeriesQuestion(series, draft.breakouts, draft.view, draft.splits) ??
           series.sourceQuestion);
     // only the series that the editor opened on
     // eslint-disable-next-line react-hooks/exhaustive-deps

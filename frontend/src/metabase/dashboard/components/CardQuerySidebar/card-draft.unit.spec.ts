@@ -11,6 +11,7 @@ import {
   addMetricSeries,
   addQuestionSeries,
   addSeries,
+  addSplit,
   getBreakoutLabel,
   getColumnName,
   getColumnsOfType,
@@ -18,6 +19,8 @@ import {
   getGroupingColumns,
   getSeriesLabel,
   getSeriesQuestion,
+  getSplitColumns,
+  getSplittableSeries,
   getUnmatchedBreakouts,
   getValueChoices,
   hasTimeBreakout,
@@ -303,5 +306,73 @@ describe("card draft", () => {
           getUnmatchedBreakouts(series, restored.breakouts).length === 0,
       ),
     ).toBe(true);
+  });
+
+  it("breaks out one series only, by a column it isn't grouped by", () => {
+    const twoSeries = addSeries(addSeries(EMPTY_DRAFT, orders), people);
+    const grouped = addBreakout(
+      twoSeries,
+      orders,
+      findColumn(orders, "Created At"),
+    );
+    const names = getSplitColumns(grouped, orders).map((column) =>
+      getColumnName(orders.base, column),
+    );
+    expect(names).toContain("Product → Category");
+    expect(names).not.toContain("Created At");
+
+    const draft = addSplit(
+      grouped,
+      orders,
+      findColumn(orders, "Product → Category"),
+    );
+    const getNames = (series: BuiltSeries) =>
+      getBreakoutNames(
+        series,
+        getSeriesQuestion(series, draft.breakouts, draft.view, draft.splits),
+      );
+    expect(getNames(orders)).toEqual(["Created At: Month", "Category"]);
+    expect(getNames(people)).toEqual(["Created At: Month"]);
+    expect(getSplittableSeries(draft)).toEqual([people]);
+    expect(removeSeries(draft, orders.id).splits).toEqual([]);
+  });
+
+  it("reads back what a series is broken out by, apart from the groupings", () => {
+    const twoSeries = addSeries(addSeries(EMPTY_DRAFT, orders), people);
+    const draft = addSplit(
+      addBreakout(twoSeries, orders, findColumn(orders, "Created At")),
+      orders,
+      findColumn(orders, "Product → Category"),
+    );
+    const cards = [orders, people].map((series, index) => ({
+      ...getSeriesQuestion(
+        series,
+        draft.breakouts,
+        draft.view,
+        draft.splits,
+      )?.card(),
+      id: index + 1,
+      name: series.id,
+    }));
+    const restored = restoreCardDraft(
+      // only the fields a question is built from matter here
+      cards as Parameters<typeof restoreCardDraft>[0],
+      [],
+      (card) =>
+        Question.create({
+          metadata: SAMPLE_METADATA,
+          dataset_query: card.dataset_query,
+        }),
+      [1, 0],
+    );
+    const [restoredOrders] = restored.series;
+
+    expect(restored.breakouts).toHaveLength(1);
+    expect(restored.splits).toHaveLength(1);
+    expect(restored.splits[0].seriesId).toBe(restoredOrders.id);
+    expect(
+      restoredOrders.kind === "built" &&
+        getColumnName(restoredOrders.base, restored.splits[0].column),
+    ).toBe("Product → Category");
   });
 });

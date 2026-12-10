@@ -4,7 +4,7 @@ import type { PrototypeSetting, SegmentedPrototypeSetting } from "./types";
  * PROTOTYPE: which version of the dashboard editing prototype is shown. Code that differs
  * between versions reads this with `usePrototypeSetting(PROTOTYPE_VERSION)`.
  */
-export const PROTOTYPE_VERSION = {
+export const PROTOTYPE_VERSION: SegmentedPrototypeSetting = {
   type: "segmented",
   key: "prototype-version",
   label: "Version",
@@ -15,7 +15,7 @@ export const PROTOTYPE_VERSION = {
     { value: "b", label: "Version B" },
   ],
   defaultValue: "a",
-} as const satisfies SegmentedPrototypeSetting;
+};
 
 /**
  * The settings of the current prototype, in the order the prototype settings

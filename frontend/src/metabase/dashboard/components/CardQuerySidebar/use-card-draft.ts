@@ -4,7 +4,7 @@ import { useQuestionFromCardBuilder } from "metabase/metadata-store";
 import { isQuestionDashCard } from "metabase/utils/dashboard";
 import type { DashboardCard } from "metabase-types/api";
 
-import { LINKED_CARD_IDS_SETTING } from "./actions";
+import { LINKED_CARD_IDS_SETTING, getSplitCounts } from "./actions";
 import { type CardDraft, EMPTY_DRAFT } from "./card-draft";
 import { useRememberedCardDraft } from "./card-drafts";
 import { restoreCardDraft } from "./restore-session";
@@ -26,6 +26,7 @@ export function useCardDraft(dashcard: DashboardCard): CardDraft {
       [dashcard.card, ...(dashcard.series ?? [])],
       Array.isArray(linkedCardIds) ? linkedCardIds : [],
       buildQuestion,
+      getSplitCounts(dashcard.visualization_settings),
     );
   }, [buildQuestion, dashcard]);
   return rememberedDraft ?? restoredDraft;

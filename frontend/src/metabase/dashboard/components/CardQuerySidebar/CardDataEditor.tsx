@@ -4,9 +4,11 @@ import { t } from "ttag";
 
 import { useListCardsQuery, useListMeasuresQuery } from "metabase/api";
 import {
+  PROTOTYPE_VERSION,
   PrototypeIcon,
   type PrototypeIconName,
   getPrototypeIconName,
+  usePrototypeSetting,
 } from "metabase/prototype";
 import warningSmallIcon from "metabase/prototype_img/icons/Icon=warning-small.svg?source";
 import { useDispatch } from "metabase/redux";
@@ -36,19 +38,28 @@ import {
   type CardDraft,
   type DimensionType,
   type SeriesDraft,
+  type SplitDraft,
   addBreakout,
   addSeriesSegment,
+  addSplit,
   getBreakoutLabel,
   getBreakoutType,
+  getColumnKindLabel,
   getColumnName,
   getColumnsOfType,
+  getDimensionType,
   getGroupingChoices,
   getSeriesLabel,
   getSeriesSegments,
+  getSplitColumns,
+  getSplittableSeries,
+  isBuiltSeries,
   removeBreakout,
   removeSeries,
   removeSeriesSegment,
+  removeSplit,
   setBreakoutColumn,
+  setSplitColumn,
 } from "./card-draft";
 import type { QuestionPart } from "./question-parts";
 import { isSummarizedNotebookQuery } from "./summarized-query";
@@ -108,6 +119,8 @@ export function CardDataEditor({
   ...props
 }: EditorProps & { dashcardId: DashCardId }) {
   const { draft } = props;
+  const [version] = usePrototypeSetting(PROTOTYPE_VERSION);
+  const isVersionB = version === "b";
   return (
     <>
       <Box className={S.Section} data-testid="card-data-section">
@@ -119,7 +132,11 @@ export function CardDataEditor({
             ))}
           </Box>
         )}
-        <AddData dashcardId={dashcardId} draft={draft} />
+        <AddData
+          dashcardId={dashcardId}
+          draft={draft}
+          label={isVersionB ? t`Add data` : undefined}
+        />
       </Box>
       <Box className={S.Section} data-testid="card-grouping-section">
         <Text className={S.SectionLabel}>{t`Group by`}</Text>
@@ -130,17 +147,32 @@ export function CardDataEditor({
             {...props}
           />
         ))}
-        <AddGrouping {...props} />
+        <AddGrouping
+          {...props}
+          label={isVersionB ? t`Add dimension` : undefined}
+        />
       </Box>
+      {isVersionB && (
+        <Box className={S.Section} data-testid="card-breakout-section">
+          <Text className={S.SectionLabel}>{t`Break out by`}</Text>
+          {draft.splits.map((split) => (
+            <SplitContainer key={split.id} split={split} {...props} />
+          ))}
+          <AddSplit {...props} />
+        </Box>
+      )}
     </>
   );
 }
 
 function AddButton({
   isActive,
+  label = t`Add`,
   ...props
 }: {
   isActive: boolean;
+  /** Version B names what the button adds */
+  label?: string;
   disabled?: boolean;
   "aria-label": string;
   onClick: () => void;
@@ -150,7 +182,9 @@ function AddButton({
       className={S.AddButton}
       data-active={isActive || undefined}
       {...props}
-    >{t`Add`}</UnstyledButton>
+    >
+      {label}
+    </UnstyledButton>
   );
 }
 
@@ -177,18 +211,28 @@ function RemoveButton({
 /** The icon of a data pill and, on its right, where it comes from; a metric shows no origin. */
 function getPillParts(series: SeriesDraft): {
   icon: PrototypeIconName;
+  /** The same icon at the size of a menu's */
+  menuIcon: PrototypeIconName;
   origin: string | null;
 } {
   if (series.kind === "linked") {
-    return { icon: "table", origin: t`Question` };
+    return { icon: "table", menuIcon: "table", origin: t`Question` };
   }
   switch (series.value?.type) {
     case "metric":
-      return { icon: "metric_small", origin: null };
+      return { icon: "metric_small", menuIcon: "metric", origin: null };
     case "measure":
-      return { icon: "measure_small", origin: series.sourceName };
+      return {
+        icon: "measure_small",
+        menuIcon: "measure",
+        origin: series.sourceName,
+      };
     default:
-      return { icon: "aggregation_small", origin: series.sourceName };
+      return {
+        icon: "aggregation_small",
+        menuIcon: "aggregation",
+        origin: series.sourceName,
+      };
   }
 }
 
@@ -424,9 +468,11 @@ function useDataSources(draft: CardDraft) {
 function AddData({
   dashcardId,
   draft,
+  label,
 }: {
   dashcardId: DashCardId;
   draft: CardDraft;
+  label?: string;
 }) {
   const dispatch = useDispatch();
   const [isOpen, setIsOpen] = useState(draft.series.length === 0);
@@ -469,6 +515,7 @@ function AddData({
     >
       <AddButton
         aria-label={t`Add data`}
+        label={label}
         isActive={isOpen}
         onClick={() => setIsOpen((isOpen) => !isOpen)}
       />
@@ -498,9 +545,10 @@ function QuestionPartPicker({
     icon: PrototypeIconName,
   ) => ({ key: `${part.kind}:${part.index}`, part, label, icon });
   const choices = [
-    ...(parts?.columns ?? []).map(({ label, type }, index) =>
-      toChoice({ kind: "column", index }, label, DIMENSION_ICONS[type].menu),
-    ),
+    ...(parts?.columns ?? []).map(({ label, type }, index) => ({
+      ...toChoice({ kind: "column", index }, label, DIMENSION_ICONS[type].menu),
+      ...toColumnLabel(label),
+    })),
     ...(parts?.aggregations ?? []).map(({ label }, index) =>
       toChoice({ kind: "aggregation", index }, label, "aggregation"),
     ),
@@ -533,7 +581,11 @@ const isSameColumn = (
  * "Add" under "Group by": the columns of everything the card measures, by kind, without the ones
  * the card is grouped by already. The column picked is matched for the others.
  */
-function AddGrouping({ draft, onChange }: EditorProps) {
+function AddGrouping({
+  draft,
+  label,
+  onChange,
+}: EditorProps & { label?: string }) {
   const [isOpen, setIsOpen] = useState(false);
   const choices = getGroupingChoices(draft).filter(
     ({ series, column }) =>
@@ -547,7 +599,7 @@ function AddGrouping({ draft, onChange }: EditorProps) {
       .filter((choice) => choice.type === type)
       .map((choice) => ({
         key: choice.key,
-        label: choice.label,
+        ...toColumnLabel(choice.label),
         icon: DIMENSION_ICONS[type].menu,
       })),
   );
@@ -567,6 +619,7 @@ function AddGrouping({ draft, onChange }: EditorProps) {
     >
       <AddButton
         aria-label={t`Add a grouping`}
+        label={label}
         isActive={isOpen}
         disabled={choices.length === 0}
         onClick={() => setIsOpen((isOpen) => !isOpen)}
@@ -621,6 +674,151 @@ function DimensionContainer({
   );
 }
 
+const COLUMN_SOURCE_SEPARATOR = " → ";
+
+/**
+ * A column's name for a menu: the name alone, and what it comes from ("Product", for
+ * "Product → Category") apart, as the item's description.
+ */
+function toColumnLabel(columnName: string) {
+  const index = columnName.lastIndexOf(COLUMN_SOURCE_SEPARATOR);
+  return index < 0
+    ? { label: columnName }
+    : {
+        label: columnName.slice(index + COLUMN_SOURCE_SEPARATOR.length),
+        description: columnName.slice(0, index),
+      };
+}
+
+/** The columns of a series as menu items, by kind */
+function toColumnItems(series: BuiltSeries, columns: Lib.ColumnMetadata[]) {
+  return DIMENSION_TYPES.flatMap((type) =>
+    columns
+      .filter((column) => getDimensionType(column) === type)
+      .map((column) => ({
+        key: getItemKey(series.base, column),
+        ...toColumnLabel(getColumnName(series.base, column)),
+        icon: DIMENSION_ICONS[type].menu,
+      })),
+  );
+}
+
+/**
+ * PROTOTYPE (Version B): "Add breakout" under "Break out by". With one thing to break out, it
+ * lists that thing's columns. With several, it first asks which one, then lists its columns.
+ * Figma: "Replace the visualizer", nodes 180:16963, 180:17174 and 180:17434.
+ */
+function AddSplit({ draft, onChange }: EditorProps) {
+  const [isOpen, setIsOpen] = useState(false);
+  const candidates = getSplittableSeries(draft);
+  const [onlySeries] = candidates;
+  // a card that measures several things always asks which one, even when one is left to pick
+  const isTwoStep = draft.series.filter(isBuiltSeries).length > 1;
+  const pickColumn = (series: BuiltSeries, key: string) => {
+    const column = getSplitColumns(draft, series).find(
+      (candidate) => getItemKey(series.base, candidate) === key,
+    );
+    if (column != null) {
+      onChange(addSplit(draft, series, column));
+    }
+  };
+  const items = isTwoStep
+    ? candidates.map((series) => ({
+        key: series.id,
+        label: getSeriesLabel(series),
+        icon: getPillParts(series).menuIcon,
+        hasDetails: true,
+      }))
+    : onlySeries == null
+      ? []
+      : toColumnItems(onlySeries, getSplitColumns(draft, onlySeries));
+
+  return (
+    <PickerPopover
+      isOpen={isOpen}
+      offset={ADD_MENU_OFFSET}
+      sections={[{ key: "breakout", items }]}
+      opensDetailsOnClick={isTwoStep}
+      onOpenChange={setIsOpen}
+      onPick={(key) => {
+        if (!isTwoStep && onlySeries != null) {
+          pickColumn(onlySeries, key);
+        }
+      }}
+      renderDetails={(item, onBack) => {
+        const series = candidates.find((series) => series.id === item.key);
+        return series == null ? null : (
+          <PickerDetails
+            title={item.label}
+            items={toColumnItems(series, getSplitColumns(draft, series))}
+            isLoading={false}
+            emptyMessage={t`It has no columns to break it out by.`}
+            onBack={onBack}
+            onPick={(key) => {
+              setIsOpen(false);
+              pickColumn(series, key);
+            }}
+          />
+        );
+      }}
+    >
+      <AddButton
+        aria-label={t`Add a breakout`}
+        label={t`Add breakout`}
+        isActive={isOpen}
+        disabled={candidates.length === 0}
+        onClick={() => setIsOpen((isOpen) => !isOpen)}
+      />
+    </PickerPopover>
+  );
+}
+
+/**
+ * PROTOTYPE (Version B): what one thing the card measures is broken out by: the kind of the
+ * column on top, then the column, as a select of that thing's columns. Figma: node 180:17708.
+ */
+function SplitContainer({
+  split,
+  draft,
+  onChange,
+}: EditorProps & { split: SplitDraft }) {
+  const series = draft.series
+    .filter(isBuiltSeries)
+    .find((series) => series.id === split.seriesId);
+  if (series == null) {
+    return null;
+  }
+  const type = getDimensionType(split.column);
+  const label = getColumnKindLabel(series.base, split.column);
+  const seriesLabel = getSeriesLabel(series);
+  return (
+    <Box className={S.Dimension} data-testid="breakout-container">
+      <Box className={S.DimensionHeader}>
+        <PrototypeIcon
+          name={DIMENSION_ICONS[type].small}
+          size={SMALL_ICON_SIZE}
+        />
+        <Text className={S.DimensionTitle}>{label}</Text>
+        <RemoveButton
+          label={t`Stop breaking out ${seriesLabel} by ${label}`}
+          onClick={() => onChange(removeSplit(draft, split.id))}
+        />
+      </Box>
+      <Box className={S.DimensionColumns}>
+        <ColumnSelect
+          series={series}
+          type={type}
+          column={split.column}
+          columns={getSplitColumns(draft, series)}
+          onChange={(column) =>
+            onChange(setSplitColumn(draft, split.id, column))
+          }
+        />
+      </Box>
+    </Box>
+  );
+}
+
 /**
  * The column one thing the card measures uses for a grouping, with what it is on the right. It
  * is a select of that thing's columns of the grouping's kind. With no column, it asks for one,
@@ -630,19 +828,21 @@ function ColumnSelect({
   series,
   type,
   column,
+  columns = getColumnsOfType(series, type),
   onChange,
 }: {
   series: BuiltSeries;
   type: DimensionType;
   column: Lib.ColumnMetadata | null;
+  /** The columns to pick from, when they aren't the series' columns of the kind `type` */
+  columns?: Lib.ColumnMetadata[];
   onChange: (column: Lib.ColumnMetadata) => void;
 }) {
   const [isOpen, setIsOpen] = useState(false);
-  const columns = getColumnsOfType(series, type);
   const items = columns.map((candidate) => ({
     key: getItemKey(series.base, candidate),
-    label: getColumnName(series.base, candidate),
-    icon: DIMENSION_ICONS[type].menu,
+    ...toColumnLabel(getColumnName(series.base, candidate)),
+    icon: DIMENSION_ICONS[getDimensionType(candidate)].menu,
   }));
   const seriesLabel = getSeriesLabel(series);
   const columnLabel =

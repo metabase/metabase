@@ -63,6 +63,7 @@ import {
   getCountValue,
   getSeriesLabel,
   getSeriesQuestion,
+  getSeriesSplits,
   isBuiltSeries,
 } from "./card-draft";
 import { getRememberedCardDraft, rememberCardDraft } from "./card-drafts";
@@ -187,6 +188,24 @@ function withPickedDisplay(
 /** The setting, on the dashboard card, that lists which of its questions are linked ones. */
 export const LINKED_CARD_IDS_SETTING = "prototype.linked_card_ids";
 
+/**
+ * The setting, on the dashboard card, that says for each of its questions, by position, how many
+ * of the last columns it groups by are what its series is broken out by ("Break out by").
+ */
+export const SPLIT_COUNTS_SETTING = "prototype.split_counts";
+
+/** The setting's value on a dashboard card, when it is a list of numbers. */
+export function getSplitCounts(
+  settings: DashboardCard["visualization_settings"],
+): number[] {
+  const counts: unknown = settings?.[SPLIT_COUNTS_SETTING];
+  return Array.isArray(counts)
+    ? counts.filter((count): count is number => typeof count === "number")
+    : [];
+}
+
+type DraftCard = { card: Card; splitCount: number };
+
 function toCard(series: BuiltSeries, question: Question): EditedCard {
   return {
     ...question.card(),
@@ -201,15 +220,28 @@ function toCard(series: BuiltSeries, question: Question): EditedCard {
  * A series that can't be on the chart yet is left out. While no series can, the card shows the
  * rows of its first series' table.
  */
-function getDraftCards(draft: CardDraft, previousCard: Card | undefined) {
-  const cards = draft.series.flatMap((series): Card[] => {
+function getDraftCards(
+  draft: CardDraft,
+  previousCard: Card | undefined,
+): DraftCard[] {
+  const cards = draft.series.flatMap((series): DraftCard[] => {
     if (series.kind === "linked") {
-      return [series.card];
+      return [{ card: series.card, splitCount: 0 }];
     }
-    const question = getSeriesQuestion(series, draft.breakouts, draft.view);
+    const question = getSeriesQuestion(
+      series,
+      draft.breakouts,
+      draft.view,
+      draft.splits,
+    );
     return question == null
       ? []
-      : [toCard(series, withPickedDisplay(question, previousCard))];
+      : [
+          {
+            card: toCard(series, withPickedDisplay(question, previousCard)),
+            splitCount: getSeriesSplits(draft.splits, series.id).length,
+          },
+        ];
   });
   if (cards.length > 0) {
     return cards;
@@ -217,7 +249,12 @@ function getDraftCards(draft: CardDraft, previousCard: Card | undefined) {
   const firstBuiltSeries = draft.series.find(isBuiltSeries);
   return firstBuiltSeries == null
     ? []
-    : [toCard(firstBuiltSeries, firstBuiltSeries.sourceQuestion)];
+    : [
+        {
+          card: toCard(firstBuiltSeries, firstBuiltSeries.sourceQuestion),
+          splitCount: 0,
+        },
+      ];
 }
 
 /** Shows a card's series and groupings on its dashboard card, and runs their queries. */
@@ -230,10 +267,11 @@ export const applyCardDraft =
       return;
     }
     const wasQuestionCard = isQuestionDashCard(previous);
-    const [card, ...series] = getDraftCards(
+    const draftCards = getDraftCards(
       draft,
       wasQuestionCard ? previous.card : undefined,
     );
+    const [card, ...series] = draftCards.map((draftCard) => draftCard.card);
     if (card == null) {
       return;
     }
@@ -276,6 +314,9 @@ export const applyCardDraft =
               ? _.omit(previous.visualization_settings, "visualization")
               : {}),
             [LINKED_CARD_IDS_SETTING]: linkedCardIds,
+            [SPLIT_COUNTS_SETTING]: draftCards.map(
+              (draftCard) => draftCard.splitCount,
+            ),
           },
           parameter_mappings: parameterMappings,
         },
@@ -492,6 +533,7 @@ function getDashCardDraft(dashcardId: DashCardId, getState: GetState) {
       [dashcard.card, ...(dashcard.series ?? [])],
       Array.isArray(linkedCardIds) ? linkedCardIds : [],
       selectQuestionFromCardBuilder(getState()),
+      getSplitCounts(dashcard.visualization_settings),
     )
   );
 }

@@ -63,6 +63,26 @@
   white-space: nowrap;
 }
 
+/* Small text at the right end of an item: the table a column comes from. Figma: node 181:18045 */
+.ItemDescription {
+  flex: none;
+  max-width: 50%;
+  margin-left: auto;
+  overflow: hidden;
+  font-size: var(--mantine-font-size-sm);
+  line-height: 1.15;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--mb-color-text-secondary);
+}
+
+/* The mark, at the right end of an item, that a click on the item opens it */
+.ItemChevron {
+  flex: none;
+  margin-left: auto;
+}
+
 /* The message when the search finds nothing */
 .Empty {
   padding: var(--mantine-spacing-md) var(--mantine-spacing-lg);

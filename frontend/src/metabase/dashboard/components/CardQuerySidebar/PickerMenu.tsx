@@ -18,6 +18,8 @@ import S from "./PickerMenu.module.css";
 export type PickerItem = {
   key: string;
   label: string;
+  /** Small text at the right end of the item, e.g. the table a column comes from */
+  description?: string;
   icon: PrototypeIconName;
   /** One of the app's icons, shown in place of `icon` when there is no new icon for the item */
   appIcon?: IconName;
@@ -35,6 +37,8 @@ type PickerMenuProps = {
   onPick: (key: string) => void;
   /** The second step of the menu: what is inside the item that was opened */
   renderDetails?: (item: PickerItem, onBack: () => void) => ReactNode;
+  /** An item with details is only a step: a click anywhere on it opens it, and picks nothing */
+  opensDetailsOnClick?: boolean;
 };
 
 const ICON_SIZE = 16;
@@ -52,6 +56,7 @@ function PickerMenu({
   isLoading = false,
   onPick,
   renderDetails,
+  opensDetailsOnClick = false,
 }: PickerMenuProps) {
   const [searchText, setSearchText] = useState("");
   const [openedItem, setOpenedItem] = useState<PickerItem | null>(null);
@@ -68,7 +73,9 @@ function PickerMenu({
     .map((section) => ({
       ...section,
       items: section.items.filter((item) =>
-        item.label.toLowerCase().includes(needle),
+        `${item.label} ${item.description ?? ""}`
+          .toLowerCase()
+          .includes(needle),
       ),
     }))
     .filter((section) => section.items.length > 0);
@@ -102,31 +109,53 @@ function PickerMenu({
                     className={S.Item}
                     role="option"
                     aria-selected={item.key === selectedKey}
-                    onClick={() => onPick(item.key)}
+                    onClick={() =>
+                      opensDetailsOnClick && item.hasDetails
+                        ? setOpenedItem(item)
+                        : onPick(item.key)
+                    }
                   >
                     <ItemIcon item={item} />
                     <Box component="span" className={S.ItemLabel}>
                       {item.label}
                     </Box>
-                  </UnstyledButton>
-                  {item.hasDetails && renderDetails != null && (
-                    <UnstyledButton
-                      className={S.OpenButton}
-                      aria-label={t`Show what is in ${item.label}`}
-                      onClick={() => setOpenedItem(item)}
-                    >
+                    <ItemDescription item={item} />
+                    {opensDetailsOnClick && item.hasDetails && (
                       <PrototypeIcon
+                        className={S.ItemChevron}
                         name="chevronright_small"
                         size={SMALL_ICON_SIZE}
                       />
-                    </UnstyledButton>
-                  )}
+                    )}
+                  </UnstyledButton>
+                  {item.hasDetails &&
+                    renderDetails != null &&
+                    !opensDetailsOnClick && (
+                      <UnstyledButton
+                        className={S.OpenButton}
+                        aria-label={t`Show what is in ${item.label}`}
+                        onClick={() => setOpenedItem(item)}
+                      >
+                        <PrototypeIcon
+                          name="chevronright_small"
+                          size={SMALL_ICON_SIZE}
+                        />
+                      </UnstyledButton>
+                    )}
                 </Box>
               ))}
             </Box>
           ))}
         </Box>
       </ScrollArea.Autosize>
+    </Box>
+  );
+}
+
+function ItemDescription({ item }: { item: PickerItem }) {
+  return item.description == null ? null : (
+    <Box component="span" className={S.ItemDescription}>
+      {item.description}
     </Box>
   );
 }
@@ -205,6 +234,7 @@ export function PickerDetails({
                   <Box component="span" className={S.ItemLabel}>
                     {item.label}
                   </Box>
+                  <ItemDescription item={item} />
                 </UnstyledButton>
               ))}
             </Box>
