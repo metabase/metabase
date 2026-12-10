@@ -1,9 +1,9 @@
 (ns metabase.search.lease
   "An app-db-backed lease for full search reindexes.
 
-  Lease state is cross-process signal: lifecycle operations are short autocommit statements, written on the
-  isolated one-connection coordination pool whenever the calling thread owns an ambient app-db transaction,
-  so their commits are always immediately visible to other nodes.
+  Lease state is cross-process signal: each lifecycle operation commits before it returns, on the isolated
+  one-connection coordination pool whenever the calling thread owns an ambient app-db transaction, so other
+  nodes see it at once.
   Leases refuse to be acquired inside a caller's transaction (see [[do-with-lease]]); leased mutations
   therefore always fence ownership on their own connection, in the same transaction as the mutation (see
   [[do-with-mutation-connection]])."
@@ -103,7 +103,8 @@
     (f conn)))
 
 (defn- do-with-lifecycle-connection
-  "Run a short autocommit lease lifecycle operation.
+  "Run a short lease lifecycle operation on a connection that starts in autocommit.
+  The operation may open its own short transaction.
 
   An ambient app-db transaction already owns a main-pool connection, so use the isolated pool in that case.
   All SQL inside `f` resolves to the explicitly checked-out connection."
@@ -207,7 +208,8 @@
                         conn deadline
                         #(write-claim! conn coordinate owner lease-duration deadline written?))]
        ;; Past the deadline, confirm-owner! only removes the claim, so it still runs, with the shortest wait.
-       (mdb/do-with-lock-timeout conn (max 1 (u/deadline-remaining-ms deadline)) #(confirm-owner! conn claim deadline))))
+       (mdb/do-with-lock-timeout conn (max 1 (u/deadline-remaining-ms deadline))
+                                 #(confirm-owner! conn claim deadline))))
    deadline
    ::acquisition-timeout))
 
@@ -297,7 +299,7 @@
          (when-not (and (not @written?)
                         (or (= ::acquisition-timeout (:type (ex-data e)))
                             (transient-error/transient-error? (mdb/db-type) e)))
-           ;; Autocommit can write the new owner before verification or JDBC cleanup throws.
+           ;; The write can commit the new owner before verification or JDBC cleanup throws.
            (try
              (release! (assoc coordinate :owner owner))
              (catch Throwable cleanup-error
