@@ -1861,7 +1861,7 @@
             (let [counted (atom [])]
               (mt/with-dynamic-fn-redefs [analytics/inc! (fn [& args] (swap! counted conj (vec args)))]
                 ;; One search per path that takes a permit: a ranked query, as MCP runs, and a listing over the
-                ;; filters, which only Metabot runs.
+                ;; filters. Each caller label comes from the test.
                 (doseq [args [{:term-queries ["orders"], :telemetry-caller :mcp}
                               {:filters-only? true, :telemetry-caller :metabot}]]
                   (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Too many searches" (search/search args)))))
