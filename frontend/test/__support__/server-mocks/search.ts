@@ -1,5 +1,6 @@
 import fetchMock from "fetch-mock";
 import { match } from "ts-pattern";
+import _ from "underscore";
 
 import type { EmbeddingDataPicker } from "metabase/redux/store/embedding-data-picker";
 import type { CollectionItem, SearchResult } from "metabase-types/api";
@@ -68,14 +69,21 @@ export function setupSearchEndpoints(
         ...new Set(matchedItems.map(({ model }) => model)),
       ];
 
-      matchedItems = matchedItems.filter(
-        ({ model }) => !models.length || models.includes(model),
-      );
+      const isTypeFilter = url.searchParams.get("context") === "type-filter";
+      if (!isTypeFilter) {
+        matchedItems = matchedItems.filter(
+          ({ model }) => !models.length || models.includes(model),
+        );
+      }
+      const includeModelCounts =
+        isTypeFilter || url.searchParams.get("include_model_counts") === "true";
+      const modelCounts = _.countBy(matchedItems, "model");
       return {
-        data: matchedItems.slice(offset, offset + limit),
+        data: isTypeFilter ? [] : matchedItems.slice(offset, offset + limit),
         total: matchedItems.length,
         models,
         available_models: availableModels,
+        ...(includeModelCounts && { model_counts: modelCounts }),
         limit,
         offset,
         table_db_id,

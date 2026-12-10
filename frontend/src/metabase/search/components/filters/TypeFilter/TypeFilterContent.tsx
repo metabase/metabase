@@ -1,29 +1,58 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import _ from "underscore";
 
 import { useSearchQuery } from "metabase/api";
-import { enabledSearchTypes } from "metabase/common/search/constants";
+import {
+  getFiltersFromLocation,
+  getSearchTextFromLocation,
+} from "metabase/common/search";
+import {
+  SearchFilterKeys,
+  enabledSearchTypes,
+} from "metabase/common/search/constants";
 import type { SearchFilterDropdown } from "metabase/common/search/types";
 import { getTranslatedEntityName } from "metabase/common/utils/model-names";
+import type { Location } from "metabase/router";
+import { useLocation } from "metabase/router";
 import { SearchFilterPopoverWrapper } from "metabase/search/components/SearchFilterPopoverWrapper";
-import { Checkbox, Stack } from "metabase/ui";
-import type { EnabledSearchModel } from "metabase-types/api";
+import { getSearchAppQuery } from "metabase/search/containers/search-app-query";
+import { Checkbox, Group, Stack, Text } from "metabase/ui";
+import type { EnabledSearchModel, SearchRequest } from "metabase-types/api";
 
-const EMPTY_SEARCH_QUERY = {
-  models: ["dataset" as const],
-  limit: 1,
-  calculate_available_models: true as const,
-  context: "type-filter" as const,
-};
+/**
+ * The request that lists the types, with their counts, for the search on the page. With no type selected, the page's
+ * own search has them, so this is that request and the response comes from the cache. With a type selected, the
+ * page's search only has that type, so this asks for the types of the same search without it.
+ */
+function getTypesQuery(location: Location): SearchRequest {
+  const filters = getFiltersFromLocation(location);
+  if (filters[SearchFilterKeys.Type] == null) {
+    return getSearchAppQuery(location);
+  }
+  // URL filter values are untyped strings, as in the page's search; the API parses them.
+  return {
+    q: getSearchTextFromLocation(location),
+    ..._.omit(filters, SearchFilterKeys.Type),
+    include_dashboard_questions: true,
+    context: "type-filter",
+  } as SearchRequest;
+}
 
 export const TypeFilterContent: SearchFilterDropdown<"type">["ContentComponent"] =
   ({ value, onChange, width }) => {
-    const { data: response, isLoading } = useSearchQuery(EMPTY_SEARCH_QUERY);
+    const location = useLocation();
+    const query = useMemo(() => getTypesQuery(location), [location]);
+    const { data: response, isLoading } = useSearchQuery(query);
 
     const [selectedTypes, setSelectedTypes] = useState<EnabledSearchModel[]>(
       value ?? [],
     );
 
-    const availableModels = response?.available_models ?? [];
+    // The deprecated in-place engine lists the types without counts.
+    const modelCounts = response?.model_counts;
+    const availableModels: string[] = modelCounts
+      ? Object.keys(modelCounts)
+      : (response?.available_models ?? []);
     const typeFilters = enabledSearchTypes.filter((type) =>
       availableModels.includes(type),
     );
@@ -42,16 +71,29 @@ export const TypeFilterContent: SearchFilterDropdown<"type">["ContentComponent"]
           onChange={(value) => setSelectedTypes(value as EnabledSearchModel[])}
         >
           <Stack gap="lg" p="lg" justify="center" align="flex-start">
-            {typeFilters.map((model) => (
-              <Checkbox
-                wrapperProps={{
-                  "data-testid": "type-filter-checkbox",
-                }}
-                key={model}
-                value={model}
-                label={getTranslatedEntityName(model)}
-              />
-            ))}
+            {typeFilters.map((model) => {
+              const count = modelCounts?.[model];
+              return (
+                <Checkbox
+                  wrapperProps={{
+                    "data-testid": "type-filter-checkbox",
+                  }}
+                  key={model}
+                  value={model}
+                  aria-label={getTranslatedEntityName(model) ?? undefined}
+                  label={
+                    <Group gap="sm" wrap="nowrap">
+                      {getTranslatedEntityName(model)}
+                      {count != null && (
+                        <Text c="text-secondary" data-testid="type-count">
+                          {count}
+                        </Text>
+                      )}
+                    </Group>
+                  }
+                />
+              );
+            })}
           </Stack>
         </Checkbox.Group>
       </SearchFilterPopoverWrapper>

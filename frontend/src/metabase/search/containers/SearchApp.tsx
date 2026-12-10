@@ -1,6 +1,5 @@
 import { useCallback, useMemo } from "react";
 import { jt, t } from "ttag";
-import _ from "underscore";
 
 import { useSearchQuery } from "metabase/api";
 import { EmptyState } from "metabase/common/components/EmptyState";
@@ -8,31 +7,20 @@ import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErr
 import { PaginationControls } from "metabase/common/components/PaginationControls";
 import { NoObjectError } from "metabase/common/components/errors/NoObjectError";
 import {
-  filterEnabledSearchTypes,
   getFiltersFromLocation,
   getSearchTextFromLocation,
 } from "metabase/common/search";
-import {
-  SearchContextTypes,
-  SearchFilterKeys,
-} from "metabase/common/search/constants";
 import type { URLSearchFilterQueryParams } from "metabase/common/search/types";
 import { usePageTitle } from "metabase/hooks/use-page-title";
-import type { Location, To } from "metabase/router";
+import type { To } from "metabase/router";
 import { queryToSearch, useLocation, useNavigate } from "metabase/router";
 import { SearchSidebar } from "metabase/search/components/SearchSidebar";
 import { SearchResultSection } from "metabase/search/containers/SearchResultSection";
 import { PAGE_SIZE } from "metabase/search/containers/constants";
 import { Box, Flex, Group, Paper, Stack, Text } from "metabase/ui";
-import type { SearchRequest } from "metabase-types/api";
 
 import S from "./SearchApp.module.css";
-
-const getPageFromLocation = (location: Location) => {
-  const page = new URLSearchParams(location.search).get("page");
-  const maybePage = page ? parseInt(page, 10) : 0;
-  return maybePage || 0;
-};
+import { getPageFromLocation, getSearchAppQuery } from "./search-app-query";
 
 export function SearchApp() {
   const location = useLocation();
@@ -51,20 +39,7 @@ export function SearchApp() {
     () => getFiltersFromLocation(location),
     [location],
   );
-  const models = searchFilters[SearchFilterKeys.Type];
-
-  // Unjustified type cast. FIXME
-  const query = {
-    q: searchText,
-    ..._.omit(searchFilters, SearchFilterKeys.Type),
-    models: !models
-      ? undefined
-      : filterEnabledSearchTypes(Array.isArray(models) ? models : [models]),
-    limit: PAGE_SIZE,
-    offset: PAGE_SIZE * page,
-    context: SearchContextTypes.SEARCH_APP,
-    include_dashboard_questions: true,
-  } as SearchRequest;
+  const query = useMemo(() => getSearchAppQuery(location), [location]);
 
   const onChangeLocation = useCallback(
     (nextLocation: To) => navigate(nextLocation),

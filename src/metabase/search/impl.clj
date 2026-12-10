@@ -298,6 +298,7 @@
    [:curated                             {:optional true} [:maybe true?]]
    [:ids                                 {:optional true} [:maybe [:set ms/PositiveInt]]]
    [:calculate-available-models?         {:optional true} [:maybe :boolean]]
+   [:model-counts?                       {:optional true} [:maybe :boolean]]
    [:include-dashboard-questions?        {:optional true} [:maybe boolean?]]
    [:include-metadata?                   {:optional true} [:maybe boolean?]]
    [:display-type                        {:optional true} [:maybe [:set ms/NonBlankString]]]
@@ -326,6 +327,7 @@
            last-edited-by
            limit
            model-ancestors?
+           model-counts?
            models
            offset
            search-engine
@@ -364,6 +366,7 @@
                         :is-data-analyst?                    (boolean is-data-analyst?)
                         :models                              models
                         :model-ancestors?                    (boolean model-ancestors?)
+                        :model-counts?                       (boolean model-counts?)
                         :search-engine                       engine
                         :search-string                       search-string
                         :weights                             weights}
@@ -596,7 +599,8 @@
   the ranked set it was handed, so a caller that fuses rankings gets the total for the fused set.
 
   `model-set-fn` computes `:available_models` from the context, and is only called when the context
-  asks for them."
+  asks for them. When the context asks for `:model-counts?`, `:model_counts` maps each model to its number of results
+  in `ranked`."
   [search-ctx model-set-fn ranked]
   ;; Slice the ranked window down to the requested page *before* hydration/serialization so
   ;; display-only work (including the expensive per-row `:can_write` permission check) only runs
@@ -627,7 +631,10 @@
              :total       (count ranked)}
 
       (:calculate-available-models? search-ctx)
-      (assoc :available_models (model-set-fn search-ctx)))))
+      (assoc :available_models (model-set-fn search-ctx))
+
+      (:model-counts? search-ctx)
+      (assoc :model_counts (frequencies (map :model ranked))))))
 
 (mu/defn ranked-results
   "The scored, permission-filtered result set for `search-ctx`, ordered best-first and capped at
@@ -658,3 +665,24 @@
                                                :search/query-length (count (:search-string search-ctx))
                                                :search/model-count  (count (:models search-ctx))}
     (search-results search-ctx search.engine/model-set (ranked-results search-ctx))))
+
+(mu/defn available-models
+  "The search API response for the type filter: `:available_models`, the models with at least one result for
+  `search-ctx` whatever its `:models`, and `:model_counts`, the number of results of each. `:data` is empty.
+
+  The counts come from the ranked results, so they respect the semantic engine's selection and every permission
+  check, and they add up to `:total`. The in-place engine skips the ranked search and gives no counts."
+  [search-ctx :- SearchContext]
+  (tracing/with-span :search "search.available-models" {:search/engine       (name (:search-engine search-ctx))
+                                                        :search/query-length (count (:search-string search-ctx))}
+    (if (= :search.engine/in-place (:search-engine search-ctx))
+      (search-results (assoc search-ctx :calculate-available-models? true :model-counts? false)
+                      search.engine/model-set
+                      [])
+      (let [search-ctx (assoc search-ctx
+                              :models (set (search.filter/search-context->applicable-models
+                                            (assoc search-ctx :models search.config/all-models))))
+            ranked     (ranked-results search-ctx)]
+        (search-results (assoc search-ctx :limit-int 0 :calculate-available-models? true :model-counts? true)
+                        (fn [_] (into #{} (map :model) ranked))
+                        ranked)))))

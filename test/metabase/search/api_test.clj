@@ -32,6 +32,7 @@
    [metabase.search.config :as search.config]
    [metabase.search.core :as search]
    [metabase.search.engine :as search.engine]
+   [metabase.search.impl :as search.impl]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.test-util :as search.tu]
    [metabase.segments.models.segment :as segment]
@@ -1865,6 +1866,53 @@
                                            :calculate_available_models true)
                      :available_models
                      set))))))))
+
+(defn- result-model-counts
+  "The number of results of each model in a plain search for `search-term`."
+  [search-term & args]
+  (->> (apply mt/user-http-request :crowberto :get 200 "search" :q search-term args)
+       :data
+       (map :model)
+       frequencies))
+
+(deftest model-counts-test
+  (let [search-term "Model counts"]
+    (with-search-items-in-root-collection search-term
+      (doseq [engine ["appdb" "in-place"]]
+        (testing (str engine ": include_model_counts counts the results of each model")
+          (is (=? {:model_counts (update-keys (result-model-counts search-term :search_engine engine) keyword)}
+                  (mt/user-http-request :crowberto :get 200 "search" :q search-term :search_engine engine
+                                        :include_model_counts true :limit 1))))
+        (testing (str engine ": the counts follow the models filter, like the results")
+          (is (= {:card 1}
+                 (-> (mt/user-http-request :crowberto :get 200 "search" :q search-term :search_engine engine
+                                           :models "card" :include_model_counts true)
+                     :model_counts
+                     (select-keys [:card :dashboard])))))))))
+
+(deftest type-filter-context-test
+  (let [search-term "Type filter models"]
+    (with-search-items-in-root-collection search-term
+      (testing "the type-filter context lists the types of the search's results and counts them, whatever `models` says"
+        (let [counts (result-model-counts search-term :search_engine "appdb")]
+          (is (=? {:data             []
+                   :total            (reduce + (vals counts))
+                   :available_models #(= (set (keys counts)) (set %))
+                   :model_counts     (update-keys counts keyword)}
+                  (mt/user-http-request :crowberto :get 200 "search" :q search-term :search_engine "appdb"
+                                        :models "card" :context "type-filter")))))
+      (testing "a search with no results has no types"
+        (is (=? {:data [] :available_models [] :model_counts {}}
+                (mt/user-http-request :crowberto :get 200 "search" :q "no result matches this term"
+                                      :search_engine "appdb" :context "type-filter"))))
+      (testing "the in-place engine lists the types without running the search, and gives no counts"
+        (let [models   (set (keys (result-model-counts search-term :search_engine "in-place")))
+              response (mt/with-dynamic-fn-redefs [search.impl/ranked-results
+                                                   (fn [_] (throw (ex-info "ran the ranked search" {})))]
+                         (mt/user-http-request :crowberto :get 200 "search" :q search-term
+                                               :search_engine "in-place" :context "type-filter"))]
+          (is (=? {:data [] :available_models #(= models (set %))} response))
+          (is (not (contains? response :model_counts))))))))
 
 (deftest ^:synchronized search-native-query-test
   (let [search-term "search-native-query"]

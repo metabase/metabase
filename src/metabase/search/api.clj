@@ -231,6 +231,7 @@
    [:curated                             {:optional true} [:maybe true?]]
    [:ids                                 {:optional true} [:maybe (ms/QueryVectorOf ms/PositiveInt)]]
    [:calculate_available_models          {:optional true} [:maybe true?]]
+   [:include_model_counts                {:optional true} [:maybe true?]]
    [:include_dashboard_questions         {:default false} [:maybe :boolean]]
    [:include_metadata                    {:default false} [:maybe :boolean]]])
 
@@ -246,6 +247,7 @@
   "Build a search context from the raw `GET /api/search` query params. Shared by the search and debug endpoints."
   [{:keys                               [q context archived models verified curated ids]
     calculate-available-models          :calculate_available_models
+    include-model-counts                :include_model_counts
     collection                          :collection
     created-at                          :created_at
     created-by                          :created_by
@@ -297,6 +299,7 @@
     :curated                             curated
     :ids                                 (set ids)
     :calculate-available-models?         calculate-available-models
+    :model-counts?                       include-model-counts
     :include-dashboard-questions?        include-dashboard-questions
     :include-metadata?                   include-metadata
     :display-type                        (set display-type)}))
@@ -308,7 +311,9 @@
   For the list of supported models, check [[metabase.search.config/all-models]].
 
   `context` identifies the surface issuing the search; it selects the ranking weights and filter defaults.
-  It defaults to `api`, the value for programmatic callers.
+  It defaults to `api`, the value for programmatic callers. With `type-filter`, `data` is empty and the response
+  lists `available_models`, the types that have results for the search whatever `models` says, and `model_counts`,
+  the number of results of each type. The deprecated in-place engine gives no `model_counts`.
 
   Filters:
   - `archived`: set to true to search archived items only, default is false
@@ -332,6 +337,7 @@
     out Library cards and dashboards
   - `ids`: search for items with those ids, works iff single value passed to `models`
   - `display_type`: search for cards/models with specific display types
+  - `include_model_counts`: set to true to add `model_counts`, the number of results of each type
 
   Note that not all item types support all filters, and the results will include only models that support the provided
   filters. For example:
@@ -351,9 +357,12 @@
             (some? (:vector_search_explain query-params)))
     (api/check-superuser))
   (try
-    (u/prog1 (search/search (params->search-context query-params))
-      (analytics/inc! :metabase-search/response-ok)
-      (analytics/observe! :metabase-search/response-results (:total <>)))
+    (if (= :type-filter (:context query-params))
+      (u/prog1 (search/available-models (params->search-context query-params))
+        (analytics/inc! :metabase-search/response-ok))
+      (u/prog1 (search/search (params->search-context query-params))
+        (analytics/inc! :metabase-search/response-ok)
+        (analytics/observe! :metabase-search/response-results (:total <>))))
     (catch Exception e
       (let [status-code (:status-code (ex-data e))]
         (when (or (not status-code) (= 5 (quot status-code 100)))

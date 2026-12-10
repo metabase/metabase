@@ -516,6 +516,7 @@
    [:on-engine {:optional true} fn?]
    ;; display related
    [:calculate-available-models? {:optional true} :boolean]
+   [:model-counts? {:optional true} :boolean]
    ;;
    ;; required
    ;;

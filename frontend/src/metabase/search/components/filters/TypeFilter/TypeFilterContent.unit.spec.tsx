@@ -97,6 +97,7 @@ const setup = async ({
       onChangeFilters={onChangeFilters}
       initialValue={initialValue}
     />,
+    { withRouter: true, initialRoute: "/search" },
   );
 
   await waitForLoaderToBeRemoved();
@@ -134,6 +135,71 @@ describe("TypeFilterContent", () => {
 
     expect(getCheckboxes()).toHaveLength(1);
     expect(screen.getByLabelText(MODEL_NAME.exploration)).toBeInTheDocument();
+  });
+
+  it("should only offer the types the page's search has results for", async () => {
+    setupSearchEndpoints([
+      createMockSearchResult({ model: "dashboard", id: 1, name: "Revenue" }),
+      createMockSearchResult({ model: "card", id: 2, name: "Revenue by week" }),
+      createMockSearchResult({ model: "collection", id: 3, name: "Marketing" }),
+    ]);
+
+    renderWithProviders(
+      <TestTypeFilterComponent onChangeFilters={jest.fn()} />,
+      { withRouter: true, initialRoute: "/search?q=revenue" },
+    );
+    await waitForLoaderToBeRemoved();
+
+    expect(getCheckboxes().map((option) => option.value)).toEqual([
+      "dashboard",
+      "card",
+    ]);
+  });
+
+  it("should show how many results of each type the page's search has", async () => {
+    setupSearchEndpoints([
+      createMockSearchResult({ model: "dashboard", id: 1, name: "Revenue" }),
+      createMockSearchResult({ model: "card", id: 2, name: "Revenue by week" }),
+      createMockSearchResult({
+        model: "card",
+        id: 3,
+        name: "Revenue by month",
+      }),
+    ]);
+
+    renderWithProviders(
+      <TestTypeFilterComponent onChangeFilters={jest.fn()} />,
+      { withRouter: true, initialRoute: "/search?q=revenue" },
+    );
+    await waitForLoaderToBeRemoved();
+
+    const counts = screen
+      .getAllByTestId("type-filter-checkbox")
+      .map(
+        (checkbox) => within(checkbox).getByTestId("type-count").textContent,
+      );
+    expect(counts).toEqual(["1", "2"]);
+  });
+
+  it("should still offer the other types when a type is selected", async () => {
+    setupSearchEndpoints([
+      createMockSearchResult({ model: "dashboard", id: 1, name: "Revenue" }),
+      createMockSearchResult({ model: "card", id: 2, name: "Revenue by week" }),
+    ]);
+
+    renderWithProviders(
+      <TestTypeFilterComponent
+        onChangeFilters={jest.fn()}
+        initialValue={["card"]}
+      />,
+      { withRouter: true, initialRoute: "/search?q=revenue&type=card" },
+    );
+    await waitForLoaderToBeRemoved();
+
+    expect(getCheckboxes().map((option) => option.value)).toEqual([
+      "dashboard",
+      "card",
+    ]);
   });
 
   it("should only display available types", async () => {
