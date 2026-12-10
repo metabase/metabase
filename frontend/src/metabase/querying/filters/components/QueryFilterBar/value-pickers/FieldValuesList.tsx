@@ -49,65 +49,46 @@ const FreeTextMessage = ({
   return message ? <PickerMessage>{message}</PickerMessage> : null;
 };
 
+const SEARCH_LIMIT = 100;
+const SEARCH_DELAY_MS = 250;
+
 type FieldValuesListProps = ValuePickerProps & {
   fieldId: FieldId;
   canListValues: boolean;
   canSearchValues: boolean;
 };
 
-export const FieldValuesList = ({
+type FieldValuesState = {
+  values: FieldValue[];
+  isLoading: boolean;
+  isError: boolean;
+  canShowList: boolean;
+  canSelectAll: boolean;
+  shouldShowSearchPrompt: boolean;
+};
+
+// If we can list all field values, we fetch once and filter client-side.
+// If there's too many values to list or if a field is searchable but not listable,
+// we search server-side (with debounce).
+const useFieldValues = ({
   fieldId,
   canListValues,
   canSearchValues,
-  ...props
-}: FieldValuesListProps) => {
-  const {
-    data: fieldData,
-    isLoading,
-    isError,
-  } = useGetFieldValuesQuery(canListValues ? fieldId : skipToken);
+  parts,
+  query,
+}: FieldValuesListProps): FieldValuesState => {
+  const list = useGetFieldValuesQuery(canListValues ? fieldId : skipToken);
+  const fieldData = list.data;
+  const canShowFullList = fieldData != null && canShowListPicker(fieldData);
+  const canSearch =
+    !canShowFullList &&
+    canShowSearchPicker(canListValues, canSearchValues, fieldData);
 
-  const fieldValues = fieldData?.values ?? [];
-
-  if (isLoading) {
-    return <PickerLoader />;
-  } else if (isError) {
-    return (
-      <FreeTextMessage query={props.query} fallback={t`An error occurred.`} />
-    );
-  } else if (fieldData && canShowListPicker(fieldData)) {
-    return <ValueList {...props} values={fieldValues} allowSelectAll />;
-  } else if (canShowSearchPicker(canListValues, canSearchValues, fieldData)) {
-    return (
-      <SearchValueList
-        {...props}
-        fieldId={fieldId}
-        initialValues={fieldValues}
-      />
-    );
-  }
-  return <FreeTextMessage query={props.query} />;
-};
-
-type SearchValueListProps = ValuePickerProps & {
-  fieldId: FieldId;
-  initialValues: FieldValue[];
-};
-
-const SEARCH_LIMIT = 100;
-const SEARCH_DELAY_MS = 250;
-
-const SearchValueList = ({
-  fieldId,
-  initialValues,
-  ...props
-}: SearchValueListProps) => {
-  const { parts, query } = props;
   const searchText = query.trim();
   const searchQuery = useDebouncedValue(searchText, SEARCH_DELAY_MS);
-
-  const { data, isError, isFetching } = useSearchFieldValuesQuery(
-    searchText !== "" && searchQuery !== ""
+  const isSearching = canSearch && searchText !== "";
+  const search = useSearchFieldValuesQuery(
+    isSearching && searchQuery !== ""
       ? {
           fieldId,
           searchFieldId: fieldId,
@@ -116,52 +97,55 @@ const SearchValueList = ({
         }
       : skipToken,
   );
-  const isLoading =
-    searchText !== "" && (isFetching || searchQuery !== searchText);
+  const isSearchLoading =
+    isSearching && (search.isFetching || searchQuery !== searchText);
 
-  if (isError) {
-    return <FreeTextMessage query={query} fallback={t`An error occurred.`} />;
-  } else if (isLoading) {
+  const values =
+    isSearching && search.data ? search.data : (fieldData?.values ?? []);
+
+  return {
+    values,
+    isLoading: list.isLoading || isSearchLoading,
+    isError: list.isError || search.isError,
+    canShowList: canShowFullList || canSearch,
+    canSelectAll: canShowFullList,
+    shouldShowSearchPrompt:
+      values.length === 0 && parts.values.length === 0 && searchText === "",
+  };
+};
+
+export const FieldValuesList = (props: FieldValuesListProps) => {
+  const { parts, query, keys, onChange } = props;
+  const {
+    values,
+    isLoading,
+    isError,
+    canShowList,
+    canSelectAll,
+    shouldShowSearchPrompt,
+  } = useFieldValues(props);
+
+  if (isLoading) {
     return <PickerLoader />;
-  } else if (
-    initialValues.length === 0 &&
-    parts.values.length === 0 &&
-    searchText === ""
-  ) {
+  } else if (isError) {
+    return <FreeTextMessage query={query} fallback={t`An error occurred.`} />;
+  } else if (!canShowList) {
+    return <FreeTextMessage query={query} />;
+  } else if (shouldShowSearchPrompt) {
     return <PickerMessage>{t`Search by ${parts.column.label}`}</PickerMessage>;
   }
 
   return (
-    <ValueList
-      {...props}
-      values={searchText !== "" && data ? data : initialValues}
-      allowSelectAll={false}
+    <CheckboxValueList
+      options={getFieldOptions(values)}
+      selectedValues={parts.values.map(String)}
+      query={query}
+      keys={keys}
+      allowSelectAll={canSelectAll}
+      emptyMessage={<FreeTextMessage query={query} />}
+      onChange={(newValues) =>
+        onChange({ values: newValues, shouldCommit: false })
+      }
     />
   );
 };
-
-type ValueListProps = ValuePickerProps & {
-  values: FieldValue[];
-  allowSelectAll: boolean;
-};
-
-const ValueList = ({
-  values,
-  allowSelectAll,
-  parts,
-  query,
-  keys,
-  onChange,
-}: ValueListProps) => (
-  <CheckboxValueList
-    options={getFieldOptions(values)}
-    selectedValues={parts.values.map(String)}
-    query={query}
-    keys={keys}
-    allowSelectAll={allowSelectAll}
-    emptyMessage={<FreeTextMessage query={query} />}
-    onChange={(newValues) =>
-      onChange({ values: newValues, shouldCommit: false })
-    }
-  />
-);
