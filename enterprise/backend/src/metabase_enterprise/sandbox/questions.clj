@@ -5,14 +5,10 @@
    [metabase-enterprise.sandbox.schema :as sandbox.schema]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
-   [metabase.queries.core :as queries]
+   [metabase.queries.core :as queries :refer [refusal]]
    [metabase.util.i18n :refer [tru]]))
 
 (set! *warn-on-reflection* true)
-
-(defn- refusal
-  [reason message data]
-  (ex-info message (merge {:status-code 400, :reason reason, :error-code (name reason)} data)))
 
 (defn check-no-card-ids
   "Throws a 400 when one of `writes` gives a `card_id`, which a sandbox write no longer takes. A nil `card_id` is
@@ -24,8 +20,7 @@
                     {}))))
 
 (defn- with-database-metadata-provider
-  "`query` on the application database metadata provider of its Database, which the queries of one write share while
-  a metadata provider cache is bound."
+  "`query` on the application database metadata provider of its Database."
   [query]
   (lib/query (lib-be/application-database-metadata-provider (:database query)) query))
 
@@ -85,10 +80,10 @@
 (defn check-question-references
   "Throws a 400 with a `:reason` unless the query of each of `writes` that gives one reads, at any depth:
 
-  - only sandbox questions that its Sandbox owns or that no Sandbox uses
+  - only sandbox questions that its Sandbox owns or that no Sandbox owns
   - not the top sandbox question of its own Sandbox
   - at most one copy of each original
-  - no sandbox question that no Sandbox uses and that another of `writes` also reads
+  - no sandbox question that no Sandbox owns and that another of `writes` also reads
 
   `id->stored` holds the stored Sandboxes of the writes with an `:id`. Returns the ids of the sandbox questions the
   query of each such write reads at any depth, by the index of the write."
@@ -148,6 +143,70 @@
                            attribute)
                       {:attribute attribute})))))
 
+(defn- draft-snapshots
+  "The sandbox questions among `snapshot-ids` that were copied from a question, in id order."
+  [snapshot-ids]
+  (let [ids   (vec (distinct snapshot-ids))
+        cards (if (seq ids) (sandbox.db/card-rows-by-ids ids) {})]
+    (sort-by :id (filter #(and (queries/sandbox-question? %) (:source_question_id %)) (keep cards ids)))))
+
+(defn- shown-snapshots
+  "The snapshots among `snapshots` whose source question exists, each with it as `:source`."
+  [snapshots]
+  (let [source-ids (into [] (comp (map :source_question_id) (distinct)) snapshots)
+        sources    (if (seq source-ids) (sandbox.db/card-rows-by-ids source-ids) {})]
+    (keep (fn [{:keys [source_question_id] :as snapshot}]
+            (when-let [source (sources source_question_id)]
+              (assoc snapshot :source source)))
+          snapshots)))
+
+(defn- check-no-foreign-sandbox-questions
+  [query snapshot-ids]
+  (let [direct (vec (lib/all-source-card-ids query))
+        cards  (if (seq direct) (sandbox.db/card-rows-by-ids direct) {})]
+    (doseq [id    (sort direct)
+            :let  [card (cards id)]
+            :when (and card (queries/sandbox-question? card) (not (contains? snapshot-ids id)))]
+      (throw (refusal :foreign-reference
+                      (if-let [source (some-> (:source_question_id card) str)]
+                        (tru "Question {0} is a private copy of question {1} in a sandbox. Use question {2} instead."
+                             (str id) source source)
+                        (tru "Question {0} is the query of a sandbox or a copy in another sandbox, so it cannot be used here."
+                             (str id)))
+                      {:card-id id})))))
+
+(defn- shown-card
+  "The metadata of `snapshot` under the id and name of its source question."
+  [{:keys [source] :as snapshot}]
+  (-> (select-keys snapshot [:type :display :database_id :table_id :result_metadata])
+      (assoc :id            (:id source)
+             :name          (:name source)
+             :dataset_query (some-> (not-empty (:dataset_query snapshot)) lib/prepare-for-serialization))))
+
+(defn translate-query-ids
+  "`query`, the draft query of a top sandbox question, with its card ids translated between the snapshots
+  `snapshot-ids` of the draft and the questions they were copied from, and the metadata the editor shows for it.
+
+  - `:originals`, for the editor: each snapshot whose source question exists, archived or not, is replaced by it. A
+    snapshot whose source question was deleted keeps its own id. The result has `:cards`, the metadata of each
+    replaced snapshot, its columns as the snapshot has them, under the id and name of its source question.
+  - `:snapshots`, for a run or a save: each source question of a snapshot, deleted or not, is replaced by the
+    snapshot. Throws a 400 with `:reason` `:foreign-reference` when the query then reads a sandbox question that is
+    not one of `snapshot-ids`: the top sandbox question of a sandbox, a question of another sandbox, or a copy the draft
+    does not hold.
+
+  Other ids are left alone."
+  [query snapshot-ids to]
+  (let [query     (with-database-metadata-provider query)
+        snapshots (draft-snapshots snapshot-ids)]
+    (case to
+      :originals (let [shown (shown-snapshots snapshots)]
+                   {:query (lib/replace-card-ids query (into {} (map (juxt :id :source_question_id)) shown))
+                    :cards (mapv shown-card shown)})
+      :snapshots (let [translated (lib/replace-card-ids query (into {} (map (juxt :source_question_id :id)) snapshots))]
+                   (check-no-foreign-sandbox-questions translated (set snapshot-ids))
+                   {:query translated}))))
+
 (defn- question-node
   [card question-ids]
   {:id                 (:id card)
@@ -182,7 +241,7 @@
 
 (defn assoc-questions
   "`sandboxes` with `:questions`, the API form of the sandbox questions of each: its card, the top sandbox question,
-  first, then each sandbox question it reads at any depth, each before the questions it reads, all read together."
+  first, then each sandbox question it reads at any depth, in depth-first order from the top, each question once."
   [sandboxes]
   (let [card-ids    (into [] (comp (keep :card_id) (distinct)) sandboxes)
         tops        (if (seq card-ids) (sandbox.db/card-rows-by-ids card-ids) {})

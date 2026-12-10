@@ -137,6 +137,15 @@
    [:replacements {:optional true} [:map-of ::lib.schema.id/card ::lib.schema.id/card]]
    [:query        {:optional true} [:map [:database ::lib.schema.id/database]]]])
 
+(mr/def ::translate.response
+  "What the translation of a draft query returns; `:cards` only for a translation to original ids."
+  [:map {:closed true}
+   [:query [:map [:database ::lib.schema.id/database]]]
+   [:cards {:optional true} [:sequential [:map
+                                          [:id   ::lib.schema.id/card]
+                                          [:name :string]
+                                          [:type ::queries.schema/card.type]]]]])
+
 (mr/def ::sandbox.write
   "What a sandbox write takes, through the sandbox endpoints and the permissions graph: an existing Sandbox's `:id`, or
   the group and Table of a new one; the attribute remappings; and `:query`, the query of its top sandbox question.

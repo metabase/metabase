@@ -663,9 +663,7 @@
 
 (defenterprise upsert-sandboxes-for-graph!
   "Create new `sandboxes` or update existing ones, returning each as stored with its sandbox questions, in order. If a
-  sandbox has an `:id` it will be updated, otherwise it will be created. New sandboxes must have a `:table_id`
-  corresponding to a sandboxed query path in the `permissions` table; if this does not exist, the sandbox will not be
-  created."
+  sandbox has an `:id` it will be updated, otherwise it will be created."
   :feature :sandboxes
   [sandboxes]
   (sandbox.questions/assoc-questions (save-sandboxes! (mapv #(dissoc % :permission_id) sandboxes)

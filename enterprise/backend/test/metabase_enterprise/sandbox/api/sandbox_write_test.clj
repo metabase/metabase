@@ -1,6 +1,7 @@
 (ns metabase-enterprise.sandbox.api.sandbox-write-test
   (:require
    [clojure.test :refer :all]
+   [medley.core :as m]
    [metabase-enterprise.sandbox.models.params.field-values :as sandbox.field-values]
    [metabase-enterprise.sandbox.models.sandbox :as sandbox]
    [metabase-enterprise.sandbox.test-util :as met]
@@ -557,6 +558,99 @@
              (write! sandbox-id {:query nil})
              (is (=? {:upgrade_failure nil :card_id nil} (stored sandbox-id))))))))))
 
+;;; ------------------------------------------ Original ids in the editor ------------------------------------------
+
+(defn- translate!
+  ([query snapshot-ids to]
+   (translate! query snapshot-ids to 200))
+  ([query snapshot-ids to status]
+   (mt/user-http-request :crowberto :post status "mt/gtap/translate"
+                         {:query query, :snapshot_ids snapshot-ids, :to to})))
+
+(defn- response-query [response]
+  (lib/query (mt/metadata-provider) (:query response)))
+
+(defn- card-ids-of [response]
+  (lib/all-source-card-ids (response-query response)))
+
+(defn- join-card [query card-id]
+  (let [mp (mt/metadata-provider)]
+    (lib/join query (lib/join-clause (lib.metadata/card mp card-id)
+                                     [(lib/= (lib.metadata/field mp (mt/id :venues :id))
+                                             (lib.metadata/field mp (mt/id :venues :id)))]))))
+
+(defn- do-with-saved-snapshots!
+  "Calls `f` with a sandbox on Venues whose query reads the snapshots of x, built on y (venues of price 1), and of y."
+  [f]
+  (met/do-with-venues-sandbox!
+   (fn [sandbox-id _group-id]
+     (let [y        (met/create-question! (queries.tu/price-venues-query 1))
+           x        (met/create-question! (queries.tu/card-query y))
+           {[{x-copy :id}] :questions, copy-ids :copy_ids} (copy! [x])
+           y-copy   (copy-ids y)
+           query    (join-card (queries.tu/card-query x-copy) y-copy)
+           top      (:card_id (put-gtap! sandbox-id {:query query}))]
+       (f {:sandbox sandbox-id, :top top, :x x, :y y, :x-copy x-copy, :y-copy y-copy
+           :stored  (stored-card-query top)})))))
+
+(deftest translate-shows-original-ids-test
+  (do-with-saved-snapshots!
+   (fn [{:keys [sandbox top x y x-copy y-copy stored]}]
+     (let [snapshots [x-copy y-copy]
+           shown     (translate! stored snapshots "originals")
+           originals (join-card (queries.tu/card-query x) y)]
+       (testing "the editor is shown the id of each snapshot's original"
+         (is (= #{x y} (card-ids-of shown))))
+       (testing "with the snapshot's metadata under the original's id and name"
+         (t2/update! :model/Card :id y {:name "Renamed"})
+         (t2/update! :model/Card :id y-copy {:result_metadata (take 2 (t2/select-one-fn :result_metadata :model/Card :id y-copy))})
+         (let [cards (m/index-by :id (:cards (translate! stored snapshots "originals")))]
+           (is (= #{x y} (set (keys cards))))
+           (is (= (t2/select-one-fn :name :model/Card :id x) (:name (cards x))))
+           (is (= "Renamed" (:name (cards y))))
+           (is (= ["ID" "NAME"] (map :name (:result_metadata (cards y)))))))
+       (testing "translated back, it is the stored query, which is still the query of the top question"
+         (let [back (translate! (:query shown) snapshots "snapshots")]
+           (is (= #{x-copy y-copy} (card-ids-of back)))
+           (is (queries/query-of-card? (response-query back) (t2/select-one :model/Card :id top)))))
+       (testing "a snapshot named by its own id is kept"
+         (is (= #{x-copy y-copy} (card-ids-of (translate! (join-card (queries.tu/card-query x-copy) y)
+                                                          snapshots "snapshots")))))
+       (testing "an archived original is shown by its id"
+         (mt/user-http-request :crowberto :put 200 (str "card/" x) {:archived true})
+         (is (= #{x y} (card-ids-of (translate! stored snapshots "originals")))))
+       (testing "a deleted original: the snapshot is shown by its own id, and the original's id still maps to it"
+         (mt/user-http-request :crowberto :delete 204 (str "card/" y))
+         (let [shown (translate! stored snapshots "originals")]
+           (is (= #{x y-copy} (card-ids-of shown)))
+           (is (= [x] (map :id (:cards shown)))))
+         (is (= #{x-copy y-copy} (card-ids-of (translate! originals snapshots "snapshots")))))
+       (testing "nothing is written"
+         (is (= #{top x-copy y-copy} (met/sandbox-question-ids sandbox))))))))
+
+(deftest translate-refuses-sandbox-questions-the-draft-does-not-hold-test
+  (do-with-saved-snapshots!
+   (fn [{:keys [top x x-copy y-copy]}]
+     (let [snapshots [x-copy y-copy]
+           w         (met/create-question! (queries.tu/price-venues-query 2))
+           w-copy    (get (:copy_ids (copy! [w])) w)]
+       (testing "a copy the draft does not hold is refused, naming the original to use"
+         (is (=? {:error-code "foreign-reference"
+                  :message    (format "Question %d is a private copy of question %d in a sandbox. Use question %d instead." w-copy w w)}
+                 (translate! (queries.tu/card-query w-copy) snapshots "snapshots" 400))))
+       (testing "so is a question of another sandbox"
+         (mt/with-temp [:model/PermissionsGroup {group-id :id} {}
+                        :model/Sandbox          {other :id}    {:group_id group-id :table_id (mt/id :venues)}]
+           (put-gtap! other {:query (queries.tu/card-query w-copy)})
+           (is (=? {:error-code "foreign-reference", :message (re-pattern (format ".* Use question %d instead\\." w))}
+                   (translate! (queries.tu/card-query w-copy) snapshots "snapshots" 400)))))
+       (testing "and the top question of the sandbox"
+         (is (=? {:error-code "foreign-reference"
+                  :message    (format "Question %d is the query of a sandbox or a copy in another sandbox, so it cannot be used here." top)}
+                 (translate! (queries.tu/card-query top) snapshots "snapshots" 400))))
+       (testing "control: the original of a snapshot the draft holds is accepted"
+         (is (= #{x-copy} (card-ids-of (translate! (queries.tu/card-query x) snapshots "snapshots")))))))))
+
 (deftest remapping-to-a-column-the-query-lacks-is-refused-test
   (met/do-with-venues-sandbox!
    (fn [sandbox-id _group-id]
@@ -587,3 +681,41 @@
          (is (=? {:card_id top, :attribute_remappings (remap :name)} (stored sandbox-id))))
        (testing "control: a remapping to a column the snapshot has is saved"
          (is (some? (put-gtap! sandbox-id {:attribute_remappings (remap :id)}))))))))
+
+(deftest translate-native-round-trip-test
+  (met/do-with-venues-sandbox!
+   (fn [sandbox-id _group-id]
+     (let [y      (met/create-question! (queries.tu/price-venues-query 1))
+           y-copy (get (:copy_ids (copy! [y])) y)
+           native (lib/native-query (mt/metadata-provider)
+                                    (format "SELECT *\n  FROM {{ #%d-price-one }}\n WHERE ID > 0 [[AND ID < {{ max }}]]" y-copy))
+           top    (:card_id (put-gtap! sandbox-id {:query native}))
+           stored (stored-card-query top)
+           shown  (translate! stored [y-copy] "originals")
+           back   (translate! (:query shown) [y-copy] "snapshots")]
+       (testing "the editor shows the original's id, and nothing else of the SQL changes"
+         (is (= (format "SELECT *\n  FROM {{ #%d-price-one }}\n WHERE ID > 0 [[AND ID < {{ max }}]]" y)
+                (lib/raw-native-query (response-query shown)))))
+       (testing "back in snapshot ids, the SQL and the tags are as stored, so it is still the top question's query"
+         (is (= (lib/raw-native-query stored) (lib/raw-native-query (response-query back))))
+         (is (= (lib/template-tags stored) (lib/template-tags (response-query back))))
+         (is (queries/query-of-card? (response-query back) (t2/select-one :model/Card :id top))))))))
+
+(deftest validate-refuses-a-new-sandbox-without-a-group-test
+  (met/do-with-venues-sandbox!
+   (fn [old-sandbox-id group-id]
+     (mt/user-http-request :crowberto :delete 204 (str "mt/gtap/" old-sandbox-id))
+     (let [write    {:table_id (mt/id :venues), :query (queries.tu/price-venues-query 1)}
+           status   (fn [method url body]
+                      (:status (mt/user-http-request-full-response :crowberto method url body)))
+           validate #(status :post "mt/gtap/validate" %)
+           graph    (fn [write]
+                      {:groups {}, :revision (perms/latest-permissions-revision-id), :sandboxes [write]})]
+       (testing "premise: both saves refuse a new sandbox without a group_id"
+         (is (= 400 (status :post "mt/gtap" write)))
+         (is (= 400 (status :put "permissions/graph" (graph write)))))
+       (testing "the validation refuses it as the saves do"
+         (is (= 400 (validate write))))
+       (testing "control: with its group_id, the validation and the save accept it"
+         (is (= 204 (validate (assoc write :group_id group-id))))
+         (is (= 200 (status :put "permissions/graph" (graph (assoc write :group_id group-id))))))))))

@@ -9,9 +9,11 @@
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.open-api :as open-api]
+   [metabase.lib-be.core :as lib-be]
    [metabase.lib-be.schema :as lib-be.schema]
    [metabase.lib.core :as lib]
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.permissions.schema :as perms.schema]
    [metabase.premium-features.core :as premium-features]
    [metabase.queries.core :as queries]
    [metabase.util.i18n :refer [tru]]
@@ -59,8 +61,8 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :post "/"
   "Create a new GTAP. `query` is the query of its top sandbox question; leave it out, or send null, for a sandbox that
-  only remaps attributes. `source_question_id` records the saved question the query was copied from. `card_id` is
-  refused: copy a saved question with `POST /api/mt/gtap/copy` and send the copy's query."
+  only remaps attributes. `source_question_id` records the saved question the query was copied from. A `card_id` that is
+  not null is refused: copy a saved question with `POST /api/mt/gtap/copy` and send the copy's query."
   [_route-params
    _query-params
    body :- [:map {:closed true}
@@ -79,9 +81,9 @@
 (api.macros/defendpoint :put "/:id"
   "Update a GTAP entry: its attribute remappings, or `query`, the query of its top sandbox question. A key left out
   keeps its value; `query` null makes the sandbox attribute-only and deletes its sandbox questions.
-  `source_question_id` records the saved question the query was copied from. `card_id` is refused. Changing
-  `table_id` or `group_id` would effectively be deleting this entry and creating a new one. If that's what you want
-  to do, do so explicitly with appropriate calls to the `DELETE` and `POST` endpoints."
+  `source_question_id` records the saved question the query was copied from. A `card_id` that is not null is refused.
+  Changing `table_id` or `group_id` would effectively be deleting this entry and creating a new one. If that's what
+  you want to do, do so explicitly with appropriate calls to the `DELETE` and `POST` endpoints."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    _query-params
@@ -124,25 +126,47 @@
       query (merge (select-keys result [:replacements])
                    {:query (lib/prepare-for-serialization (:query result))}))))
 
+(api.macros/defendpoint :post "/translate" :- ::sandbox.schema/translate.response
+  "`query`, the draft query of a top sandbox question, with its card ids translated between `snapshot_ids`, the
+  sandbox questions of the draft, and the questions they were copied from.
+
+  - `to` `originals`, for what the editor shows: each snapshot whose source question exists, archived or not, is
+    replaced by it; one whose source question was deleted keeps its own id. The response also has `cards`, the
+    metadata of each replaced snapshot, with the snapshot's columns, under the id and name of its source question.
+  - `to` `snapshots`, for what runs and is saved: each source question of one of `snapshot_ids` is replaced by that
+    snapshot. A query that then reads a sandbox question that is not one of `snapshot_ids` is refused with a 400.
+
+  Other ids are left alone. Writes nothing."
+  [_route-params
+   _query-params
+   {:keys [query snapshot_ids to]} :- [:map {:closed true}
+                                       [:query        ::lib-be.schema/maybe-legacy-query]
+                                       [:snapshot_ids [:sequential ::lib.schema.id/card]]
+                                       [:to           [:enum "originals" "snapshots"]]]]
+  (-> (lib-be/with-metadata-provider-cache
+        (sandbox.questions/translate-query-ids query snapshot_ids (keyword to)))
+      (update :query lib/prepare-for-serialization)))
+
 (api.macros/defendpoint :post "/validate" :- ::api/generic-204-no-content
   "Check one sandbox write, in the shape of an element of `sandboxes` in a permissions graph save: the `id` of an
   existing sandbox, or the `group_id` and `table_id` of a new one, with `attribute_remappings`, `query` and
   `source_question_id`. Runs the checks the save runs before it writes, and writes nothing. Returns 204, or the 400,
-  with its `error_code` and message, that the save would return for the write. `card_id` is refused, as by the save."
+  with its message and any `error-code`, that the save would return for the write. `card_id` is refused, as by the save."
   [_route-params
    _query-params
-   body :- [:map {:closed true}
-            [:id                   {:optional true} ::lib.schema.id/sandbox]
-            [:group_id             {:optional true} ms/PositiveInt]
-            [:table_id             {:optional true} ms/PositiveInt]
-            [:card_id              {:optional true} [:maybe ms/PositiveInt]]
-            [:attribute_remappings {:optional true} ::sandbox.schema/attribute-remappings]
-            [:query                {:optional true} ::sandbox.schema/write-query]
-            [:source_question_id   {:optional true} [:maybe ::lib.schema.id/card]]
-            [:permission_id        {:optional true} [:maybe ms/PositiveInt]]]]
-  (if-let [id (:id body)]
-    (api/check-404 (sandbox.db/sandbox id))
-    (api/check-400 (:table_id body) (tru "A new sandbox needs a table_id.")))
+   body :- [:and
+            [:map {:closed true}
+             [:id                   {:optional true} ::lib.schema.id/sandbox]
+             [:group_id             {:optional true} ms/PositiveInt]
+             [:table_id             {:optional true} ms/PositiveInt]
+             [:card_id              {:optional true} [:maybe ms/PositiveInt]]
+             [:attribute_remappings {:optional true} ::sandbox.schema/attribute-remappings]
+             [:query                {:optional true} ::sandbox.schema/write-query]
+             [:source_question_id   {:optional true} [:maybe ::lib.schema.id/card]]
+             [:permission_id        {:optional true} [:maybe ms/PositiveInt]]]
+            ::perms.schema/sandbox-write-target]]
+  (when-let [id (:id body)]
+    (api/check-404 (sandbox.db/sandbox id)))
   (sandbox/check-sandbox-write (dissoc body :permission_id))
   api/generic-204-no-content)
 

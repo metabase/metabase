@@ -3,6 +3,7 @@
    [metabase.lib-be.schema :as lib-be.schema]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.parameter :as lib.schema.parameter]
+   [metabase.permissions.schema :as perms.schema]
    [metabase.util :as u]
    [metabase.util.i18n :refer [trs tru]]
    [metabase.util.malli :as mu]
@@ -173,9 +174,7 @@
                                              [false [:ref ::lib-be.schema/maybe-legacy-query]]]]
     [:source_question_id   {:optional true} [:maybe ::lib.schema.id/card]]
     [:permission_id        {:optional true} [:maybe ms/PositiveInt]]]
-   [:fn {:error/fn (fn [_ _] (trs "Invalid sandbox: an update needs an id, and a new sandbox needs a group_id and a table_id."))}
-    (fn [{:keys [id group_id table_id]}]
-      (boolean (or id (and group_id table_id))))]])
+   [:ref ::perms.schema/sandbox-write-target]])
 
 (mr/def ::impersonation-update
   "a connection impersonation policy to write alongside a permissions graph update"
