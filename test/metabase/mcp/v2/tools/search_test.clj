@@ -505,8 +505,8 @@
         outcomes    (fn [system]
                       (into {}
                             (for [outcome ["success" "error"]]
-                              [outcome (:count (mt/metric-value system :metabase-search/operation-duration-ms
-                                                                {:caller "mcp", :outcome outcome}))])))]
+                              [outcome (mt/metric-value system :metabase-search/operations
+                                                        {:caller "mcp", :outcome outcome})])))]
     (mt/with-prometheus-system! [_ system]
       (mt/with-dynamic-fn-redefs [metabot.search/search (fn [ctx]
                                                           (reset! seen-caller (:telemetry-caller ctx))
@@ -520,7 +520,8 @@
                                 (engine-results {:term_queries ["orders"]} ["question"] nil 20 0)))))
       (is (= :mcp @seen-caller))
       (is (= {"success" 1.0, "error" 1.0}
-             (outcomes system))))))
+             (outcomes system)))
+      (is (= 2.0 (:count (mt/metric-value system :metabase-search/operation-duration-ms {:caller "mcp"})))))))
 
 (deftest search-has-no-transform-type-test
   (testing "GHY-4746: MCP v2 has no transforms. search refuses the type, and a search that omits type never asks

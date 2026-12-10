@@ -355,7 +355,7 @@
                           :search-string    query
                           :models           models}
         :queue
-        #(when-not (search/with-permit-wait
+        #(when-not (search/with-permit-attempt
                      (fn [] (vreset! acquired? (.tryAcquire permits wait-ms TimeUnit/MILLISECONDS))))
            (throw (ex-info "Too many searches are running; try again shortly." {:status-code 503}))))
       (thunk)

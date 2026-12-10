@@ -1851,25 +1851,26 @@
 
 (deftest queue-timeout-metrics-test
   (mt/with-test-user :rasta
-    (mt/with-prometheus-system! [_ system]
-      (do-with-search-turns
-       0 0
-       (fn [_]
-         (do-with-search-stub!
-          [:search.engine/appdb] {}
-          (fn []
-            (let [counted (atom [])]
-              (mt/with-dynamic-fn-redefs [analytics/inc! (fn [& args] (swap! counted conj (vec args)))]
-                ;; One search per path that takes a permit: a ranked query, as MCP runs, and a listing over the
-                ;; filters. Each caller label comes from the test.
-                (doseq [args [{:term-queries ["orders"], :telemetry-caller :mcp}
-                              {:filters-only? true, :telemetry-caller :metabot}]]
-                  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Too many searches" (search/search args)))))
-              (is (=? [[:metabase-search/stage-ms {:caller "mcp", :stage "queue"} #(<= 0 %)]
-                       [:metabase-search/stage-ms {:caller "metabot", :stage "queue"} #(<= 0 %)]]
-                      (filter #(= :metabase-search/stage-ms (first %)) @counted))))
-            (is (= 2.0 (:count (mt/metric-value system :metabase-search/permit-wait-ms
-                                                {:outcome "timeout"})))))))))))
+    (do-with-search-turns
+     0 0
+     (fn [_]
+       (do-with-search-stub!
+        [:search.engine/appdb] {}
+        (fn []
+          (let [counted (atom [])
+                counts  (fn [metric] (filter #(= metric (first %)) @counted))]
+            (mt/with-dynamic-fn-redefs [analytics/inc! (fn [& args] (swap! counted conj (vec args)))]
+              ;; One search per path that takes a permit: a ranked query, as MCP runs, and a listing over the
+              ;; filters. Each caller label comes from the test.
+              (doseq [args [{:term-queries ["orders"], :telemetry-caller :mcp}
+                            {:filters-only? true, :telemetry-caller :metabot}]]
+                (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Too many searches" (search/search args)))))
+            (is (=? [[:metabase-search/stage-ms {:caller "mcp", :stage "queue"} #(<= 0 %)]
+                     [:metabase-search/stage-ms {:caller "metabot", :stage "queue"} #(<= 0 %)]]
+                    (counts :metabase-search/stage-ms)))
+            (is (= [[:metabase-search/permit-attempts {:outcome "timeout"} 1]
+                    [:metabase-search/permit-attempts {:outcome "timeout"} 1]]
+                   (counts :metabase-search/permit-attempts))))))))))
 
 (deftest search-permit-gauges-test
   (mt/with-prometheus-system! [_ system]
@@ -1907,8 +1908,8 @@
                 (future-cancel call)
                 (is (u/poll {:thunk #(.getQueueLength permits), :done? zero?, :timeout-ms 5000}))
                 ;; A worker leaves the queue just before it records its wait.
-                (is (u/poll {:thunk      #(:count (mt/metric-value system :metabase-search/permit-wait-ms
-                                                                   {:outcome "interrupted"}))
+                (is (u/poll {:thunk      #(mt/metric-value system :metabase-search/permit-attempts
+                                                           {:outcome "interrupted"})
                              :done?      #(= 5.0 %)
                              :timeout-ms 5000}))))))))))
   (testing "an interrupted filters-only search, which waits on the calling thread, keeps the interrupt flag set"
@@ -1961,10 +1962,9 @@
                   (get-in (invoke-search [#'search/search-tool] {:keyword_queries ["broken"]}) [:error :code])))
            (is (empty? (search/search {:term-queries ["orders"]})))
            (doseq [[outcome expected] [["partial" 1.0] ["rejected" 1.0] ["error" 1.0] ["success" 0.0]]]
-             (is (= expected (:count (mt/metric-value system :metabase-search/operation-duration-ms
-                                                      {:caller "metabot", :outcome outcome})))))
-           (is (= 4.0 (:count (mt/metric-value system :metabase-search/permit-wait-ms
-                                               {:outcome "acquired"}))))))))))
+             (is (= expected (mt/metric-value system :metabase-search/operations
+                                              {:caller "metabot", :outcome outcome}))))
+           (is (= 4.0 (mt/metric-value system :metabase-search/permit-attempts {:outcome "acquired"})))))))))
 
 (deftest tool-response-formatting-failure-counts-as-search-error-test
   (mt/with-test-user :crowberto
@@ -1972,8 +1972,7 @@
       (mt/with-dynamic-fn-redefs [search/search (constantly [])
                                   search/format-search-output (fn [& _] (throw (ex-info "Formatting failed" {})))]
         (is (= :internal (get-in (invoke-search [#'search/search-tool] {:keyword_queries ["orders"]}) [:error :code])))
-        (is (= 1.0 (:count (mt/metric-value system :metabase-search/operation-duration-ms
-                                            {:caller "metabot", :outcome "error"}))))))))
+        (is (= 1.0 (mt/metric-value system :metabase-search/operations {:caller "metabot", :outcome "error"})))))))
 
 (deftest portable-id-lookup-failure-propagates-test
   (mt/with-test-user :crowberto

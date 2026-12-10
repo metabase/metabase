@@ -26,6 +26,9 @@
 (defn- observe! [metric labels value]
   (record! analytics/observe! metric labels value))
 
+(defn- inc! [metric labels]
+  (record! analytics/inc! metric labels 1))
+
 (def ^:private instrumented-caller? #{:api :metabot :mcp})
 
 ;; Stages whose time is summed per caller. They do not nest, so their totals add up. The others overlap them:
@@ -51,15 +54,13 @@
         (vreset! outcome (exception-outcome e))
         (throw e))
       (finally
-        (observe! :metabase-search/operation-duration-ms
-                  {:caller (name caller), :outcome @outcome}
-                  (u/since-ms started))))))
+        (observe! :metabase-search/operation-duration-ms {:caller (name caller)} (u/since-ms started))
+        (inc! :metabase-search/operations {:caller (name caller), :outcome @outcome})))))
 
-(defn with-permit-wait
-  "Time one acquisition attempt. The thunk returns true if it acquired a permit and false on timeout."
+(defn with-permit-attempt
+  "Count one acquisition attempt by outcome. The thunk returns true if it acquired a permit and false on timeout."
   [thunk]
-  (let [started (u/start-timer)
-        outcome (volatile! "error")]
+  (let [outcome (volatile! "error")]
     (try
       (let [acquired? (thunk)]
         (vreset! outcome (if acquired? "acquired" "timeout"))
@@ -68,14 +69,14 @@
         (vreset! outcome "interrupted")
         (throw e))
       (finally
-        (observe! :metabase-search/permit-wait-ms {:outcome @outcome} (u/since-ms started))))))
+        (inc! :metabase-search/permit-attempts {:outcome @outcome})))))
 
 (mu/defn with-stage :- :any
   "Run `thunk` in a `search.<stage>` span, named `search.execute` for `:request`, and return its result.
   The engine label comes from `:telemetry-engine` when the context sets it, and from `:search-engine` otherwise.
   For an API, Metabot or MCP caller, a queue, rank, page, enrich or model-set stage adds to the stage total, failures
   included.
-  A rank of a nonblank query is also observed in the rank histogram, labeled with its outcome.
+  A successful rank of a nonblank query is also observed in the rank histogram.
   A failure to record a metric is logged, and never fails the search."
   [{:keys [search-engine telemetry-engine search-string telemetry-caller telemetry-query-length models]} :- :map
    stage :- [:enum :request :queue :rank :page :enrich :query :model-set]
@@ -111,8 +112,6 @@
               (record! analytics/inc! :metabase-search/stage-ms
                        {:caller caller, :stage (name stage)}
                        ms)
-              (when timed-rank?
-                (observe! :metabase-search/rank-duration-ms
-                          {:caller caller, :engine engine, :outcome @outcome}
-                          ms))))
+              (when (and timed-rank? (= "success" @outcome))
+                (observe! :metabase-search/rank-duration-ms {:engine engine} ms))))
           (tracing/add-span-attrs! :search {:search/outcome @outcome}))))))
