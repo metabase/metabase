@@ -343,6 +343,10 @@
                      (fn [] (vreset! acquired? (.tryAcquire permits wait-ms TimeUnit/MILLISECONDS))))
            (throw (ex-info "Too many searches are running; try again shortly." {:status-code 503}))))
       (thunk)
+      (catch InterruptedException e
+        ;; Waiting on the semaphore clears the flag, so restore it for the caller.
+        (.interrupt (Thread/currentThread))
+        (throw e))
       (finally
         (when @acquired?
           (.release permits))))))
@@ -359,7 +363,6 @@
                   (try
                     (with-search-turn query models #(search-fn query search-engine))
                     (catch InterruptedException e
-                      (.interrupt (Thread/currentThread))
                       (throw e))
                     (catch Exception e
                       {:error e})))
