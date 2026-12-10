@@ -71,22 +71,6 @@ Metabase checks these fields when you test or save a connection. For most databa
 2. Remove the character from the field that the error names.
 3. Click **Save**.
 
-### Potentially dangerous keys in additional options
-
-If you see the error `Potentially dangerous keys in additional options`, the additional connection string options of your database, like **Additional JDBC connection string options**, contain an option that Metabase refuses.
-
-For every JDBC database, Metabase refuses `socketFactory`, `sslfactory`, `hostnameverifier`, `sslpasswordcallback`, `xmlFactoryFactory`, `loggerFile`, `queryInterceptors`, and `dnsResolver`. Some databases refuse more options, like [Amazon Athena](../databases/connections/athena.md#additional-athena-connection-string-options), [Amazon Redshift](../databases/connections/redshift.md#additional-jdbc-connection-string-options), [SQL Server](../databases/connections/sql-server.md#additional-jdbc-connection-string-options), and [Vertica](../databases/connections/vertica.md#additional-jdbc-connection-string-options).
-
-Metabase refuses the options if a name appears anywhere in them, even inside a value or a longer name. For example, `socketFactory` matches `socketFactoryClass`. Case, percent-encoding, whitespace, and the characters `_ . - +` don't matter.
-
-Metabase checks the options when you test or save a connection. For most databases, Metabase also checks them when it connects, so a database that you saved earlier with one of these options stops connecting until you remove the option.
-
-1. Go to **Admin** > **Databases** and select your database.
-2. Remove the option from the additional connection string options.
-3. Click **Save**.
-
-If the error says `Potentially dangerous keys in connection details` instead, the name is in the **Host** field (SQL Server only), or in the name of a connection detail that someone set through the API.
-
 ## Testing a database connection
 
 As you work through the troubleshooting steps in this guide, you can check if each component is working as expected:

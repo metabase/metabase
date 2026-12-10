@@ -73,8 +73,6 @@ You can append options to the JDBC connection string. Separate options with `&`,
 connection_timeout=1000&socket_timeout=300000
 ```
 
-Metabase refuses options that contain any of these names: `socketFactory`, `sslfactory`, `hostnameverifier`, `sslpasswordcallback`, `xmlFactoryFactory`, `loggerFile`, `queryInterceptors`, `dnsResolver`. See [Potentially dangerous keys in additional options](../../troubleshooting-guide/db-connection.md#potentially-dangerous-keys-in-additional-options).
-
 ### Re-run queries for simple explorations
 
 Turn this option **OFF** if people want to click **Run** (the play button) before applying any [Summarize](../../questions/query-builder/summarizing-and-grouping.md) or filter selections.

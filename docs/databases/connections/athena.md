@@ -53,8 +53,6 @@ Part of IAM credentials for AWS. Metabase will encrypt these credentials.
 
 You can specify [additional options](https://docs.aws.amazon.com/athena/latest/ug/jdbc-v3-driver-advanced-connection-parameters.html) as a string, like `ResultFetcher=S3;`.
 
-Metabase refuses options that contain any of these names: `socketFactory`, `sslfactory`, `hostnameverifier`, `sslpasswordcallback`, `xmlFactoryFactory`, `loggerFile`, `queryInterceptors`, `dnsResolver`, `AdfsWiaEnabled`, `CredentialsProvider`, `ProfileName`, `LogPath`. See [Potentially dangerous keys in additional options](../../troubleshooting-guide/db-connection.md#potentially-dangerous-keys-in-additional-options).
-
 ### Include User ID and query hash in queries
 
 This can be useful for auditing and debugging, but prevents databases from caching results and may increase your costs. Enable this feature if you need to track which users are running specific queries.
