@@ -198,8 +198,9 @@
           (search.index/delete-obsolete-tables!))
         (when (or created? re-populate? (not (search.index/active-index-complete?)))
           (log/info "Populating index")
-          ;; The table is already active, so aborting on a batch that can never be written would only leave search on
-          ;; a partly filled index.
+          ;; Skip a batch that can never be written, so the later batches are indexed and completion is recorded; the
+          ;; skipped-batch counter reports the gap. Aborting would leave search querying a partly filled active table,
+          ;; and each later initialization would retry and stop at the same batch.
           (let [rebuild (search.index/rebuild-context (search.index/active-table))]
             (search.index/invalidate-completion! rebuild)
             (when-not created?
