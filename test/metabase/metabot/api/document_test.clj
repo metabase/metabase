@@ -61,10 +61,11 @@
                        (filter #(= "agent_turn_finished" (get % "event")))))))))))
 
 (deftest generate-content-permission-denied-body-test
-  (testing "the 403 body is the plain denial sentence, not a map carrying a stack trace"
+  (testing "the 403 body is the message and error code alone, not a map carrying a stack trace"
     (binding [scope/*current-user-metabot-permissions* {:permission/metabot             :yes
                                                         :permission/metabot-other-tools :no}]
-      (is (= "You do not have permission to use the document-generate-content assistant."
+      (is (= {:message    "You do not have permission to use the document-generate-content assistant."
+              :error-code "permission_denied"}
              (mt/user-http-request :rasta
                                    :post 403 "metabot/document/generate-content"
                                    {:instructions "Show me sales data"}))))))

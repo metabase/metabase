@@ -75,10 +75,14 @@
    changes :- (mut/select-keys ::security-center.schema/security-advisory.update [:match_status :acknowledged_by :acknowledged_at])]
   (t2/update! :model/SecurityAdvisory :id id (assoc changes :last_evaluated_at [:now])))
 
-(mu/defn record-advisory-notification!
-  "Set `last_notified_at` of the SecurityAdvisory with `id` to now, returning the number updated."
-  [id :- ms/PositiveInt]
-  (t2/update! :model/SecurityAdvisory :id id {:last_notified_at [:now]}))
+(mu/defn record-advisory-deliveries!
+  "Set `notification_deliveries` of the SecurityAdvisory with `id` to the `failed` channels, and `last_notified_at` to
+  now when `notified?`, returning the number updated."
+  [id         :- ms/PositiveInt
+   failed     :- ::security-center.schema/notification-deliveries
+   notified?  :- :boolean]
+  (t2/update! :model/SecurityAdvisory :id id (cond-> {:notification_deliveries failed}
+                                               notified? (assoc :last_notified_at [:now]))))
 
 (mu/defn upsert-advisory!
   "Insert or update a SecurityAdvisory by `:advisory_id`. On insert, `:match_status` starts as `:unknown` until the
@@ -98,6 +102,11 @@
   (mdb/select-batched-map #(t2/select-fn->fn :id identity [:model/User :id :first_name :last_name :email]
                                              :id [:in %])
                           user-ids))
+
+(mu/defn active-user-ids :- [:maybe [:set ::lib.schema.id/user]]
+  "The IDs of the active Users among `user-ids`, or nil when there are none."
+  [user-ids :- [:set ::lib.schema.id/user]]
+  (mdb/select-batched-set #(t2/select-pks-set :model/User :id [:in %] :is_active true) user-ids))
 
 (mu/defn group-queryable-databases :- [:sequential [:map [:id ms/PositiveInt] [:name :string]]]
   "The id and name, in name order, of the databases other than the Sample Database that the group with `group-id` can

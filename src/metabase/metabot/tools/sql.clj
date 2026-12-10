@@ -2,6 +2,7 @@
   "SQL tool wrappers."
   (:require
    [medley.core :as m]
+   [metabase.appearance.core :as appearance]
    [metabase.metabot.agent.links :as links]
    [metabase.metabot.agent.memory :as memory]
    [metabase.metabot.agent.streaming :as streaming]
@@ -77,7 +78,7 @@
   "The SQL targets the audit database, and the notebook builder is offered this turn."
   {:payload [:map {:closed true}]}
   [_]
-  {:message  "Metabase does not run SQL on the Internal Metabase Database, for any user."
+  {:message  (str (appearance/application-name) " does not run SQL on the Internal Metabase Database, for any user.")
    :recovery [sql.common/notebook-instead-step]})
 
 (defn- do-with-notebook-fallback

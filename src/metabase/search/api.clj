@@ -18,6 +18,7 @@
    [metabase.search.schema :as search.schema]
    [metabase.search.settings :as search.settings]
    [metabase.search.task.search-index :as task.search-index]
+   [metabase.settings.core :as setting]
    [metabase.task.core :as task]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
@@ -227,6 +228,7 @@
    [:vector_search_explain               {:optional true} [:maybe :boolean]]
    [:search_native_query                 {:optional true} [:maybe :boolean]]
    [:verified                            {:optional true} [:maybe true?]]
+   [:curated                             {:optional true} [:maybe true?]]
    [:ids                                 {:optional true} [:maybe (ms/QueryVectorOf ms/PositiveInt)]]
    [:calculate_available_models          {:optional true} [:maybe true?]]
    [:include_dashboard_questions         {:default false} [:maybe :boolean]]
@@ -236,11 +238,13 @@
   (conj search-request-schema
         [:expected_result_type                   search/SearchableModel]
         [:expected_result_id                     ms/PositiveInt]
-        [:for_user_id          {:optional true} [:maybe ms/PositiveInt]]))
+        [:for_user_id          {:optional true} [:maybe ms/PositiveInt]]
+        [:vector_selection     {:optional true} [:enum "cutoff" "floor"]]
+        [:vector_k             {:optional true} ms/PositiveInt]))
 
 (defn- params->search-context
   "Build a search context from the raw `GET /api/search` query params. Shared by the search and debug endpoints."
-  [{:keys                               [q context archived models verified ids]
+  [{:keys                               [q context archived models verified curated ids]
     calculate-available-models          :calculate_available_models
     collection                          :collection
     created-at                          :created_at
@@ -256,6 +260,8 @@
     vector-search-ef-search             :vector_search_ef_search
     vector-search-max-scan-tuples       :vector_search_max_scan_tuples
     vector-search-explain               :vector_search_explain
+    vector-selection                    :vector_selection
+    vector-k                            :vector_k
     search-native-query                 :search_native_query
     table-db-id                         :table_db_id
     include-metadata                    :include_metadata}]
@@ -282,10 +288,13 @@
     :vector-search-ef-search             vector-search-ef-search
     :vector-search-max-scan-tuples       vector-search-max-scan-tuples
     :vector-search-explain?              vector-search-explain
+    :vector-selection                    (some-> vector-selection keyword)
+    :vector-k                            vector-k
     :search-native-query                 search-native-query
     :search-string                       (some-> q str/trim not-empty)
     :table-db-id                         table-db-id
     :verified                            verified
+    :curated                             curated
     :ids                                 (set ids)
     :calculate-available-models?         calculate-available-models
     :include-dashboard-questions?        include-dashboard-questions
@@ -317,7 +326,10 @@
   - `vector_search_ef_search`: override pgvector's `hnsw.ef_search` (1-1000) for the iterative strategies; (admin only)
   - `vector_search_max_scan_tuples`: override pgvector's `hnsw.max_scan_tuples` for the iterative strategies; (admin only)
   - `vector_search_explain`: set to true to record vector-scan instrumentation for this search (expensive); (admin only)
-  - `verified`: set to true to search for verified items only (requires Content Management or Official Collections premium feature)
+  - `verified`: set to true to search for verified items only (requires the Content verification premium feature)
+  - `curated`: set to true to search for curated items only: verified items, items in official or remote-synced
+    collections, and Library content (a published table only at the `final` data layer); the in-place engine leaves
+    out Library cards and dashboards
   - `ids`: search for items with those ids, works iff single value passed to `models`
   - `display_type`: search for cards/models with specific display types
 
@@ -356,6 +368,12 @@
   returns `{:type ..., :details ...}` for the first stage that drops the item: `not-searchable`,
   `missing-from-index`, `not-permitted`, `filtered`, `not-matching`, or the terminal `matched` / `ranked-out`.
 
+  - `vector_selection`: use `floor` to diagnose a semantic search that retains weak hits.
+  - `vector_k`: minimum number of vector hits to keep under `floor`, when enough hits are available.
+  With `context=metabot`, this endpoint uses Metabot's configured vector settings to diagnose one query and one page.
+  On development and test instances with testing routes available, replay a full Metabot search tool call by passing
+  its arguments to `POST /api/testing/metabot/retrieve` with `debug` set to `true`.
+
   - `for_user_id`: diagnose from another user's perspective (defaults to you). Permission and visibility checks run
     as that user, so a `not-permitted` result means *they* can't see the item.
 
@@ -364,13 +382,22 @@
    {expected-result-type :expected_result_type
     expected-result-id   :expected_result_id
     for-user-id          :for_user_id
+    vector-selection     :vector_selection
+    vector-k             :vector_k
     :as                  query-params} :- search-debug-request-schema]
   (api/check-superuser)
   (api/check-valid-page-params (request/limit) (request/offset))
   (when (= "indexed-entity" expected-result-type)
     (throw (ex-info (tru "Search debug is not supported for the indexed-entity model.") {:status-code 400})))
-  (letfn [(diagnose [] (search/diagnose (params->search-context query-params)
-                                        expected-result-type expected-result-id))]
+  (letfn [(diagnose []
+            (let [metabot? (and (= :metabot (:context query-params))
+                                (setting/registered? :metabot-search-vector-selection))
+                  rule     (or (keyword vector-selection) (when metabot? (setting/get :metabot-search-vector-selection)))
+                  k        (or vector-k (when (and metabot? (= :floor rule)) (setting/get :metabot-search-vector-k)))]
+              (search/diagnose (params->search-context (cond-> query-params
+                                                         rule (assoc :vector_selection rule)
+                                                         k    (assoc :vector_k k)))
+                               expected-result-type expected-result-id)))]
     (if (and for-user-id (not= for-user-id api/*current-user-id*))
       ;; Build the context and run every permission/visibility check from the target user's perspective.
       (do (api/check-404 (search.db/user-exists? for-user-id))

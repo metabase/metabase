@@ -4,6 +4,12 @@
    [clojure.pprint]
    [clojure.set :as set]))
 
+(defn linter-on?
+  "Whether `linter-key` is on in the clj-kondo `config` that a hook gets: it has a level other than `:off`. A linter
+  with no level is off."
+  [config linter-key]
+  (not= :off (get-in config [:linters linter-key :level] :off)))
+
 (defn with-macro-meta
   "When introducing internal nodes (let, defn, etc) it is important to provide a meta of an existing token
    as the current version of kondo will use the whole form by default."

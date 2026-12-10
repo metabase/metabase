@@ -1,16 +1,18 @@
 (ns ^:mb/driver-tests metabase.test.data.redshift
   "We use a single redshift database for all test runs in CI, so to isolate test runs and test databases we:
-   1. Use a unique session schema for the test run (unique-session-schema), and only sync tables in that schema.
+   1. Put each dataset in a schema: a shared one of its own for a static dataset, which every test run on the cluster
+      reads, and otherwise a session schema unique to the test run. See [[dataset-schema]].
    2. Prefix table names with the database name, and for each database we only sync tables with the matching prefix.
 
    e.g.
    H2 Tests                                          | Redshift Tests
    --------------------------------------------------+------------------------------------------------
-   `test-data`            PUBLIC.VENUES.ID           | <unique-session-schema>.test_data_venues.id
-   `test-data`            PUBLIC.CHECKINS.USER_ID    | <unique-session-schema>.test_data_checkins.user_id
-   `sad-toucan-incidents` PUBLIC.INCIDENTS.TIMESTAMP | <unique-session-schema>.sad_toucan_incidents.timestamp"
+   `test-data`            PUBLIC.VENUES.ID           | <shared schema of test-data>.test_data_venues.id
+   `test-data`            PUBLIC.CHECKINS.USER_ID    | <shared schema of test-data>.test_data_checkins.user_id
+   `my-temp-dataset`      PUBLIC.INCIDENTS.TIMESTAMP | <unique-session-schema>.my_temp_dataset_incidents.timestamp"
   (:require
    [clojure.java.jdbc :as jdbc]
+   [clojure.set :as set]
    [clojure.string :as str]
    [clojure.test :refer :all]
    [com.climate.claypoole :as cp]
@@ -26,6 +28,8 @@
    [metabase.test.data.impl :as data.impl]
    [metabase.test.data.interface :as tx]
    [metabase.test.data.sql :as sql.tx]
+   [metabase.test.data.sql-jdbc.load-data :as load-data]
+   [metabase.test.data.sql-jdbc.spec :as spec]
    [metabase.test.data.sql.ddl :as ddl]
    [metabase.util :as u]
    [metabase.util.log :as log]
@@ -66,6 +70,94 @@
 
 (defn unique-session-schema []
   (sql.tu.unique-prefix/unique-prefix "schema"))
+
+;;; Static datasets
+;;;
+;;; A static dataset (`defdataset`, `defdataset-edn`, and the datasets derived from them) never changes once loaded,
+;;; so every test run on a cluster shares one copy of it, in a schema of its own named
+;;; `sha_<utc date>_v<loader version>_<hash>_<dataset>`. The hash covers the dataset's definition, so a changed
+;;; definition gets a new schema. The date is the UTC day the name was first used, so each copy lives for about a
+;;; day: the sweep ([[tx/gc-orphans!]] below) drops it once nothing can still be using it, and a copy that a test
+;;; damaged lasts a day rather than forever. Every test run connects as the same superuser, so nothing stronger than
+;;; that protects a shared schema.
+;;;
+;;; Every other dataset is private to its JVM and goes in the session schema, which is also where tests create tables
+;;; of their own ([[sql.tx/session-schema]]).
+
+(def ^:private loader-version
+  "Part of every shared schema name. Bump it when the way a dataset is created on Redshift changes (column types,
+  DDL), so that test runs with the new code do not read copies made by the old."
+  1)
+
+(defn- static? [dbdef]
+  (boolean (get-in dbdef [:options :static])))
+
+(def ^:private ^{:arglists '([dataset-hash database-name])} shared-schema-name
+  ;; Memoized, so a JVM that crosses midnight UTC keeps using the copy it already has rather than looking for a new
+  ;; one partway through.
+  (memoize
+   (fn [dataset-hash database-name]
+     (-> (format "sha_%s_v%d_%s_%s"
+                 (t/local-date (t/instant) (t/zone-id "UTC"))
+                 loader-version
+                 (subs dataset-hash 0 16)
+                 database-name)
+         (str/replace #"-" "_")
+         u/lower-case-en))))
+
+(defn- shared-schema
+  "Name of the schema every test run shares for the static dataset `dbdef`."
+  [dbdef]
+  (shared-schema-name (tx/hash-dataset (update dbdef :options dissoc :static))
+                      (:database-name dbdef)))
+
+(defn- schema-of [dbdef]
+  (if (static? dbdef)
+    (shared-schema dbdef)
+    (unique-session-schema)))
+
+;; [[sql.tx/qualified-name-components]] and [[tx/fake-sync-schema]] get a dataset's name without its definition, and
+;; only the definition says whether the dataset is static. So every method that is handed a definition records where
+;; its tables are.
+(defonce ^:private ^{:doc "Dataset name -> the schema its tables are in."}
+  dataset-schemas
+  (atom {}))
+
+(defn- remember-dataset-schema!
+  "Record the schema of `dbdef` under its name, and return the schema."
+  [dbdef]
+  (let [schema (schema-of dbdef)]
+    (swap! dataset-schemas assoc (:database-name dbdef) schema)
+    schema))
+
+(defn- definition-named
+  "A dataset definition named `database-name` that is in reach without having been handed one: the dataset that
+  `mt/dataset` bound, the default dataset, or one in [[metabase.test.data.dataset-definitions]]. Tests that name a
+  dataset before they use it, as in `(sql.tx/qualify-and-quote driver \"test-data\" \"venues\")`, need this."
+  [database-name]
+  (let [named? (fn [dbdef]
+                 (= (:database-name dbdef) database-name))
+        bound  data.impl/*dbdef-used-to-create-db*]
+    (if (and bound (named? bound))
+      bound
+      (let [default (tx/get-dataset-definition (tx/default-dataset :redshift))]
+        (if (named? default)
+          default
+          (try
+            (tx/get-dataset-definition
+             (data.impl/resolve-dataset-definition 'metabase.test.data.dataset-definitions (symbol database-name)))
+            (catch Exception _
+              nil)))))))
+
+(defn dataset-schema
+  "The schema that holds the tables of a dataset, given its definition or only its name: a shared schema for a static
+  dataset, the session schema for any other."
+  [dbdef-or-name]
+  (if (string? dbdef-or-name)
+    (or (get @dataset-schemas dbdef-or-name)
+        (some-> (definition-named dbdef-or-name) schema-of)
+        (unique-session-schema))
+    (schema-of dbdef-or-name)))
 
 ;;; `MB_REDSHIFT_TEST_HOSTS`
 ;;;
@@ -108,10 +200,16 @@
     (assoc @db-connection-details :db (tx/db-test-env-var :redshift :db-routing "dev"))))
 
 (defmethod tx/dbdef->connection-details :redshift
-  [& _]
-  (if tx/*use-routing-details*
-    @db-routing-connection-details
-    @db-connection-details))
+  [_driver & [_context dbdef]]
+  (let [details (if tx/*use-routing-details*
+                  @db-routing-connection-details
+                  @db-connection-details)]
+    (if (static? dbdef)
+      ;; the session schema too: tests create tables of their own in it and expect this Database to see them
+      (assoc details :schema-filters-patterns (str/join "," ["spectrum"
+                                                             (remember-dataset-schema! dbdef)
+                                                             (unique-session-schema)]))
+      details)))
 
 (defmethod sql.tx/create-db-sql :redshift [& _] nil)
 (defmethod sql.tx/drop-db-if-exists-sql :redshift [& _] nil)
@@ -120,8 +218,13 @@
 
 (defmethod sql.tx/session-schema :redshift [_driver] (unique-session-schema))
 
-(defmethod sql.tx/qualified-name-components :redshift [& args]
-  (apply tx/single-db-qualified-name-components (unique-session-schema) args))
+(defmethod sql.tx/qualified-name-components :redshift
+  ([_driver db-name]
+   [db-name])
+  ([_driver db-name table-name]
+   [(dataset-schema db-name) (tx/db-qualified-table-name db-name table-name)])
+  ([driver db-name table-name field-name]
+   (conj (sql.tx/qualified-name-components driver db-name table-name) field-name)))
 
 ;; don't use the Postgres implementation of `drop-db-ddl-statements` because it adds an extra statement to kill all
 ;; open connections to that DB, which doesn't work with Redshift
@@ -197,7 +300,7 @@
 (defn- orphan-schemas
   "Classify every schema in the connected Redshift DB into orphan buckets.
    Returns a map with possibly-empty vectors under each key:
-     :old                 -- pre-current-convention test data schemas
+     :old                 -- session schemas of earlier test runs, and shared schemas of earlier days
      :expired-cache       -- model-persistence cache schemas past TTL
      :lacking-created-at  -- cache schemas with no `cache_info.created-at`
      :old-style-cache     -- cache schemas without a `cache_info` table at all
@@ -205,12 +308,14 @@
    Pure: makes 1-2 catalog queries but does NOT drop anything. Use the
    `drop-orphan-*!` fns to act on the result.
 
-   `hours-threshold` is how old a test data schema must be to count as `:old`; nil for the usual default. Cache
-   schemas are classified by their own TTL and are unaffected by it."
+   `hours-threshold` is how old a test data schema must be to count as `:old`; nil for the usual default. A shared
+   schema is aged from the end of the UTC day in its name. Cache schemas are classified by their own TTL and are
+   unaffected by it."
   [^java.sql.Connection conn hours-threshold]
   (let [{old-convention   :old
          caches-with-info :cache} (reduce (fn [acc s]
-                                            (cond (sql.tu.unique-prefix/old-temp-dataset? hours-threshold s)
+                                            (cond (or (sql.tu.unique-prefix/old-temp-dataset? hours-threshold s)
+                                                      (sql.tu.unique-prefix/old-shared-dataset? hours-threshold s))
                                                   (update acc :old conj s)
                                                   (str/starts-with? s "metabase_cache_")
                                                   (update acc :cache conj s)
@@ -435,6 +540,83 @@
   ;; you create the tables with upper-case characters.
   (u/lower-case-en s))
 
+(defn- relation-missing? [^Throwable e]
+  (boolean (re-find #"relation .* does not exist" (or (ex-message e) ""))))
+
+(defn- probe-with-retry
+  "Call `probe`, once more after a second if it throws anything but a missing relation. A fresh connection can time
+  out or drop for reasons that have nothing to do with whether the data is there."
+  [description probe]
+  (try
+    (probe)
+    (catch Exception e
+      (if (relation-missing? e)
+        (throw e)
+        (do
+          (log/warnf e "%s failed, retrying" description)
+          (Thread/sleep 1000)
+          (probe))))))
+
+(defn- dataset-table-names
+  "Names of the tables in the definition of `dbdef`, as Redshift reports them."
+  [dbdef]
+  (into #{}
+        (map (fn [tabledef]
+               (ddl.i/format-name :redshift (tx/db-qualified-table-name (:database-name dbdef) (:table-name tabledef)))))
+        (:table-definitions dbdef)))
+
+(defn- schema-table-names
+  "Names of the tables in `schema`, read on `conn`. Empty when there is no such schema."
+  [^java.sql.Connection conn schema]
+  (into #{}
+        (map :relname)
+        (jdbc/query {:connection conn}
+                    [(str "select c.relname"
+                          " from pg_catalog.pg_class c"
+                          " join pg_catalog.pg_namespace n on n.oid = c.relnamespace"
+                          " where n.nspname = ? and c.relkind = 'r'")
+                     schema])))
+
+(defn- shared-dataset-complete?
+  "Does the shared schema of `dbdef` have every table of its definition? A shared schema is published whole, so one
+  that lacks a table was damaged later, and using it would fail every test run until the next UTC day."
+  [^java.sql.Connection conn dbdef]
+  (set/subset? (dataset-table-names dbdef)
+               (schema-table-names conn (shared-schema dbdef))))
+
+(defn- shared-dataset-loaded? [driver dbdef]
+  (probe-with-retry
+   (format "probe of shared schema %s" (shared-schema dbdef))
+   (fn []
+     (sql-jdbc.execute/do-with-connection-with-options
+      driver
+      (spec/dbdef->spec driver :db dbdef)
+      {:write? false}
+      (fn [^java.sql.Connection conn]
+        (shared-dataset-complete? conn dbdef))))))
+
+(defn- private-dataset-loaded?
+  "Is the first table of `dbdef` in the session schema?"
+  [driver dbdef]
+  (let [session-schema (unique-session-schema)
+        tabledef       (first (:table-definitions dbdef))
+        table-name     (tx/db-qualified-table-name (:database-name dbdef) (:table-name tabledef))
+        jdbc-spec      (sql-jdbc.conn/connection-details->spec driver (tx/dbdef->connection-details driver))
+        probe-sql      (format "SELECT 1 FROM \"%s\".\"%s\" LIMIT 0" session-schema table-name)]
+    (try
+      (probe-with-retry
+       (format "dataset-already-loaded? probe for %s.%s" session-schema table-name)
+       (fn []
+         (sql-jdbc.execute/do-with-connection-with-options
+          driver jdbc-spec {:write? false}
+          (fn [^java.sql.Connection conn]
+            (jdbc/query {:connection conn} [probe-sql])
+            true))))
+      (catch Exception e
+        (if (relation-missing? e)
+          false
+          (throw e))))))
+
 (mu/defmethod tx/dataset-already-loaded? :redshift
   [driver :- :keyword
    dbdef  :- [:map
@@ -442,39 +624,98 @@
               [:table-definitions [:sequential
                                    [:map
                                     [:table-name :string]]]]]]
-  (or
-   ;; if this is a dataset with no tables (for example when using [[metabase.actions.test-util/with-empty-db]]) then we
-   ;; can consider the dataset to already be loaded
-   (empty? (:table-definitions dbdef))
-   ;; otherwise, probe the first table directly. Retry a few times because fresh connections may be routed to
-   ;; Redshift compute nodes that haven't propagated DDL changes yet (eventual consistency).
-   (let [session-schema (unique-session-schema)
-         tabledef       (first (:table-definitions dbdef))
-         table-name     (tx/db-qualified-table-name (:database-name dbdef) (:table-name tabledef))
-         jdbc-spec      (sql-jdbc.conn/connection-details->spec driver (tx/dbdef->connection-details driver))
-         probe-sql      (format "SELECT 1 FROM \"%s\".\"%s\" LIMIT 0" session-schema table-name)
-         probe!         (fn []
-                          (sql-jdbc.execute/do-with-connection-with-options
-                           driver jdbc-spec {:write? false}
-                           (fn [^java.sql.Connection conn]
-                             (jdbc/query {:connection conn} [probe-sql])
-                             true)))]
+  (remember-dataset-schema! dbdef)
+  (cond
+    ;; if this is a dataset with no tables (for example when using [[metabase.actions.test-util/with-empty-db]]) then
+    ;; we can consider the dataset to already be loaded
+    (empty? (:table-definitions dbdef))
+    true
+
+    (static? dbdef)
+    (shared-dataset-loaded? driver dbdef)
+
+    :else
+    (private-dataset-loaded? driver dbdef)))
+
+;;; Loading a dataset
+;;;
+;;; A dataset is created and loaded in one transaction. Redshift's DDL is transactional, so other test runs see a
+;;; shared schema with all of its tables and rows or not at all, and a test run that is cancelled midway leaves
+;;; nothing behind. It is also one commit rather than one per statement, and a commit is the slow part of a small
+;;; statement on Redshift.
+
+(defmethod load-data/do-insert! :redshift
+  [driver conn table-identifier rows]
+  ;; no transaction per insert: it would commit the one that [[tx/create-db!]] has open for the whole dataset
+  (load-data/do-insert*! driver conn table-identifier rows {:transaction? false}))
+
+(defn- do-in-one-transaction!
+  "Call `(f conn)` on a connection for `dbdef` with a transaction open, and commit when it returns."
+  [driver dbdef f]
+  (sql-jdbc.execute/do-with-connection-with-options
+   driver
+   (spec/dbdef->spec driver :db dbdef)
+   {:write? true}
+   (fn [^java.sql.Connection conn]
+     (.setAutoCommit conn false)
      (try
-       (probe!)
-       (catch com.amazon.redshift.util.RedshiftException e
-         (if (re-find #"relation .* does not exist" (or (ex-message e) ""))
-           false
-           (throw e)))
-       (catch Exception e
-         ;; Transient error (timeout, network, etc.) - retry once after a short delay.
-         (log/warnf e "dataset-already-loaded? probe failed for %s.%s, retrying" session-schema table-name)
-         (Thread/sleep 1000)
+       (f conn)
+       (.commit conn)
+       (catch Throwable e
          (try
-           (probe!)
-           (catch com.amazon.redshift.util.RedshiftException e2
-             (if (re-find #"relation .* does not exist" (or (ex-message e2) ""))
-               false
-               (throw e2)))))))))
+           (.rollback conn)
+           (catch Throwable rollback-error
+             (.addSuppressed e rollback-error)))
+         (throw e))))))
+
+(defn- execute-on! [^java.sql.Connection conn ^String sql]
+  (log/info (u/format-color 'blue "[redshift] %s" sql))
+  (with-open [stmt (.createStatement conn)]
+    (.execute stmt sql)))
+
+(defn- create-shared-dataset!
+  "Create the shared schema of the static dataset `dbdef` and load it.
+
+  Test runs that miss the same dataset at the same time all try. The schema name can be created once, so one of them
+  wins and the others fail, some only after waiting for the winner to commit. A test run whose load failed looks
+  again, and uses the copy it finds.
+
+  A shared schema that exists but lacks tables of its definition is dropped and loaded again, in the same
+  transaction, so that no test run ever sees it missing."
+  [driver dbdef options]
+  (let [schema (shared-schema dbdef)]
+    (try
+      (do-in-one-transaction!
+       driver dbdef
+       (fn [^java.sql.Connection conn]
+         ;; look again on this connection: another test run may have published it since [[tx/dataset-already-loaded?]]
+         (when-not (shared-dataset-complete? conn dbdef)
+           (when (seq (jdbc/query {:connection conn}
+                                  ["select 1 from pg_catalog.pg_namespace where nspname = ?" schema]))
+             (log/warnf "Shared schema %s lacks tables of its dataset; replacing it" schema)
+             (execute-on! conn (format "DROP SCHEMA \"%s\" CASCADE" schema)))
+           ;; not IF NOT EXISTS: a test run that lost the race has to fail here rather than load into the winner's
+           ;; schema
+           (execute-on! conn (format "CREATE SCHEMA \"%s\"" schema))
+           (apply load-data/create-tables-and-load-data! driver conn dbdef options))))
+      (catch Throwable e
+        (if (try
+              (shared-dataset-loaded? driver dbdef)
+              (catch Throwable _
+                false))
+          (log/infof "Loading shared schema %s failed (%s), and another test run has published it; using that"
+                     schema (ex-message e))
+          (throw e))))))
+
+(defmethod tx/create-db! :redshift
+  [driver dbdef & options]
+  (remember-dataset-schema! dbdef)
+  (if (static? dbdef)
+    (create-shared-dataset! driver dbdef options)
+    (do-in-one-transaction!
+     driver dbdef
+     (fn [^java.sql.Connection conn]
+       (apply load-data/create-tables-and-load-data! driver conn dbdef options)))))
 
 (defmethod driver/database-supports? [:redshift :test/use-fake-sync]
   [_driver _feature _database]
@@ -483,8 +724,8 @@
   (not (tx/on-master-or-release-branch?)))
 
 (defmethod tx/fake-sync-schema :redshift
-  [_driver]
-  (unique-session-schema))
+  [_driver database-name]
+  (dataset-schema database-name))
 
 (defn drop-if-exists-and-create-roles!
   [driver details roles]
@@ -495,16 +736,32 @@
                            (format "CREATE USER %s WITH PASSWORD '%s';" role-name (:password details))]]
           (jdbc/execute! spec [statement] {:transaction? false}))))))
 
+(defn- table-schema
+  "The schema in a table name that [[sql.tx/qualify-and-quote]] made, like `\"schema\".\"table\"`."
+  [qualified-table-name]
+  (second (re-matches #"\"([^\"]+)\"\..+" qualified-table-name)))
+
+(defn- table-perms-schemas
+  "The schemas that the tables of `table-perms` are in: the session schema, or the shared schema of a static dataset."
+  [table-perms]
+  (into []
+        (comp (keep table-schema)
+              (distinct))
+        (keys table-perms)))
+
 (defn grant-table-perms-to-roles!
   [driver details roles]
-  (let [spec   (sql-jdbc.conn/connection-details->spec driver details)
-        schema (sql.tx/qualify-and-quote driver (unique-session-schema))]
+  (let [spec (sql-jdbc.conn/connection-details->spec driver details)]
     (doseq [[role-name table-perms] roles]
       (let [role-name (sql.tx/qualify-and-quote driver role-name)]
+        (doseq [schema (table-perms-schemas table-perms)]
+          (jdbc/execute! spec
+                         [(format "GRANT USAGE ON SCHEMA \"%s\" TO %s" schema role-name)]
+                         {:transaction? false}))
         (doseq [[table-name _perms] table-perms]
-          (doseq [statement [(format "GRANT USAGE ON SCHEMA %s TO %s" schema role-name)
-                             (format "GRANT SELECT ON %s TO %s" table-name role-name)]]
-            (jdbc/execute! spec [statement] {:transaction? false})))))))
+          (jdbc/execute! spec
+                         [(format "GRANT SELECT ON %s TO %s" table-name role-name)]
+                         {:transaction? false}))))))
 
 (defmethod tx/create-and-grant-roles! :redshift
   [driver details roles _user-name _default-role]
@@ -513,13 +770,24 @@
 
 (defmethod tx/drop-roles! :redshift
   [driver details roles _user-name]
-  (let [spec   (sql-jdbc.conn/connection-details->spec driver details)
-        schema (sql.tx/qualify-and-quote driver (unique-session-schema))]
-    (doseq [[role-name _table-perms] roles]
-      (let [role-name (sql.tx/qualify-and-quote driver role-name)]
-        (doseq [statement [(format "REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA %s FROM %s" schema role-name)
-                           (format "REVOKE ALL PRIVILEGES ON SCHEMA %s FROM %s;" schema role-name)
-                           (format "DROP USER IF EXISTS %s" role-name)]]
+  (let [spec           (sql-jdbc.conn/connection-details->spec driver details)
+        session-schema (unique-session-schema)]
+    (doseq [[role-name table-perms] roles]
+      (let [role-name      (sql.tx/qualify-and-quote driver role-name)
+            shared-schemas (remove #{session-schema} (table-perms-schemas table-perms))
+            shared-tables  (remove #(= session-schema (table-schema %)) (keys table-perms))
+            statements     (concat
+                            ;; In a shared schema, revoke only what was granted. Other test runs are reading the
+                            ;; other tables in it, and may be granting on them.
+                            (for [table-name shared-tables]
+                              (format "REVOKE ALL PRIVILEGES ON %s FROM %s" table-name role-name))
+                            (for [schema shared-schemas]
+                              (format "REVOKE ALL PRIVILEGES ON SCHEMA \"%s\" FROM %s" schema role-name))
+                            [(format "REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA \"%s\" FROM %s"
+                                     session-schema role-name)
+                             (format "REVOKE ALL PRIVILEGES ON SCHEMA \"%s\" FROM %s;" session-schema role-name)
+                             (format "DROP USER IF EXISTS %s" role-name)])]
+        (doseq [statement statements]
           (jdbc/execute! spec [statement] {:transaction? false}))))))
 
 (defmethod sql.tx/generated-column-sql :redshift [_ _] nil)

@@ -1,6 +1,10 @@
 import { createMockStoreDashboard } from "__support__/state";
 import { INITIALIZE, initialize, reset } from "metabase/redux/dashboard";
-import type { DashCardVisualizationSettings } from "metabase-types/api";
+import { LOCATION_CHANGE } from "metabase/router";
+import type {
+  DashCardVisualizationSettings,
+  DashboardId,
+} from "metabase-types/api";
 import {
   createMockCard,
   createMockDashboard,
@@ -25,6 +29,7 @@ import {
   selectTimelineEvents,
   setDashCardTimelineEventsEnabled,
   setDashCardTimelineEventsVisibility,
+  setPrefetchedDashboard,
 } from "./actions";
 import { SIDEBAR_NAME } from "./constants";
 import { dashboardReducers as reducer } from "./reducers";
@@ -49,6 +54,7 @@ describe("dashboard reducers", () => {
       linkTargets: { questions: {}, dashboards: {} },
       isAddParameterPopoverOpen: false,
       isNavigatingBackToDashboard: false,
+      prefetchedDashboard: null,
       editingDashboard: null,
       loadingDashCards: {
         loadingIds: [],
@@ -559,6 +565,100 @@ describe("dashboard reducers", () => {
     it("forgets the tracking when another dashboard is opened", () => {
       const state = reducer(trackedState(), { type: INITIALIZE });
       expect(state.timelineEvents.hasTrackedEventsShown).toBe(false);
+    });
+  });
+
+  describe("prefetchedDashboard", () => {
+    const dashboard = createMockDashboard({
+      id: 5,
+      name: "E-commerce insights",
+    });
+    const handedOverState = () =>
+      reducer(undefined, setPrefetchedDashboard(dashboard));
+    const locationChange = (pathname: string) => ({
+      type: LOCATION_CHANGE,
+      payload: { pathname, search: "", hash: "", state: undefined, key: "t" },
+    });
+
+    it("holds the dashboard that was handed over", () => {
+      const state = handedOverState();
+      expect(state.prefetchedDashboard?.dashboard).toEqual(dashboard);
+    });
+
+    it.each([
+      { name: "resets its state", action: reset() },
+      { name: "initializes", action: initialize() },
+    ])("keeps it when the dashboard page $name", ({ action }) => {
+      const state = reducer(handedOverState(), action);
+      expect(state.prefetchedDashboard?.dashboard).toEqual(dashboard);
+    });
+
+    it("keeps it through the navigation that opens the dashboard page, whatever address the router reports", () => {
+      const state = reducer(
+        handedOverState(),
+        locationChange("/metabase/dashboard/5"),
+      );
+      expect(state.prefetchedDashboard?.dashboard).toEqual(dashboard);
+    });
+
+    it("forgets it at the navigation after the one that opens the page", () => {
+      const openedState = reducer(
+        handedOverState(),
+        locationChange("/dashboard/5/no-such-page"),
+      );
+      const state = reducer(openedState, locationChange("/dashboard/5"));
+      expect(state.prefetchedDashboard).toBeNull();
+    });
+
+    describe("at the end of a load", () => {
+      const loadArg = (dashId: DashboardId) => ({ dashId, queryParams: {} });
+      const loadEnds = (dashId: DashboardId) => {
+        const loadedDashboard = createMockDashboard({
+          id: dashId,
+          name: "Orders overview",
+        });
+        return [
+          {
+            name: "succeeds",
+            action: fetchDashboard.fulfilled(
+              {
+                entities: {},
+                linkTargets: { questions: {}, dashboards: {} },
+                dashboard: loadedDashboard,
+                dashboardId: dashId,
+                parameterValues: {},
+                preserveParameters: false,
+              },
+              "load-request",
+              loadArg(dashId),
+            ),
+          },
+          {
+            name: "fails",
+            action: fetchDashboard.rejected(
+              new Error("Not found"),
+              "load-request",
+              loadArg(dashId),
+            ),
+          },
+        ];
+      };
+
+      it.each(loadEnds(7))(
+        "keeps it when a load of another dashboard $name",
+        ({ action }) => {
+          const state = reducer(handedOverState(), action);
+          expect(state.prefetchedDashboard?.dashboard).toEqual(dashboard);
+        },
+      );
+
+      it.each(loadEnds(dashboard.id))(
+        "forgets it when a load of the handed-over dashboard $name",
+        ({ action }) => {
+          const state = reducer(handedOverState(), action);
+          expect(state.prefetchedDashboard).toBeNull();
+        },
+      );
     });
   });
 

@@ -255,7 +255,7 @@ If your Metabase has [AI set up](../../ai/settings.md), you can describe a formu
 
 Metabase writes the formula, adds it to the section, and reruns the question. In **Summarize by**, the formula is an aggregation. In **Group by**, it's a custom column. You can edit the formula like any other.
 
-To generate formulas, you need the **Chat and NLQ** [AI feature access](../../ai/usage-controls.md#ai-feature-access). Metabase generates formulas with your [mini model](../../ai/settings.md#mini-model), and each formula counts toward your [AI message limits](../../ai/usage-controls.md#what-counts-as-a-message). If Metabase can't generate a formula, like when a description is too long, the list says why.
+For what you need to generate formulas, and the limits on them, see [Generate formulas in the summarize sidebar](../../ai/metabot.md#generate-formulas-in-the-summarize-sidebar). Each formula counts toward your [AI message limits](../../ai/usage-controls.md#what-counts-as-a-message).
 
 ### Pivot the summary into rows and columns
 

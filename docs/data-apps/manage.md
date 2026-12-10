@@ -18,7 +18,7 @@ Only admins can manage data apps.
 
 The list shows each app's **Name**, **Address**, **Status**, and **Last synced** time. The address, `/apps/<slug>`, is where people open the app. The slug is the app's short name. **Last synced** is the last time the app itself changed, like a new bundle or a status change. Edits to the app's questions and actions don't update it.
 
-![Data apps list](./images/data-apps-list.png)
+![Data apps list](https://cdn.metabase.com/docs/92d25927aeb2896781102a9466e89ca61d55d042c4c140daea8bb9c4ac83a881/data-apps-list.png)
 
 To open a live app, click the **three dots** on the app's row and select **Open app**.
 
@@ -26,11 +26,11 @@ To embed a live app in your own site, click the **three dots** and select **Embe
 
 ## See what an app reads and writes
 
-Before you let more people open an app, check which data the app reads and writes. In the list of data apps, click the app. The app's **Overview** tab has a preview of the app. The **Questions** and **Actions** tabs list the questions and actions in the app's collection, and the **Permissions** tab lists the groups that can open the app.
+Before you let more people open an app, check which data the app reads and writes. In the list of data apps, click the app. The app's **Overview** tab has a preview of the app. Beside the preview, the **External hosts** section lists the [sites in `allowed_hosts`](./build.md#let-an-app-fetch-data-from-other-sites) in the app's manifest in your repository, `data_apps/<slug>/data_app.yaml`. The app can get data from, and send data to, these sites. The **Questions** and **Actions** tabs list the questions and actions in the app's collection, and the **Permissions** tab lists the groups that can open the app.
 
-![Data app Overview tab](./images/data-apps-overview-tab.png)
+![Data app Overview tab](https://cdn.metabase.com/docs/a698b9e39c99befc900c6eacff7d8d5dd7e5b28649162fc99a01ecb2e9da5997/data-apps-overview-tab.png)
 
-These tabs don't show everything that the app can read. The app can also query any table that the person who opens it can access, and the metrics in your semantic layer. The app can also get data from, and send data to, the [sites in `allowed_hosts`](./build.md#let-an-app-fetch-data-from-other-sites) in its manifest in your repository, `data_apps/<slug>/data_app.yaml`. See [what a data app can read and write](./build.md#what-a-data-app-can-read-and-write).
+These tabs don't show everything that the app can read. The app can also query any table that the person who opens it can access, and the metrics in your semantic layer. See [what a data app can read and write](./build.md#what-a-data-app-can-read-and-write).
 
 To see what a question or action depends on, open the question or action, and go to its **Dependencies** tab. To see the whole app, look up the app in the [dependency graph](../data-modeling/tools/graph.md).
 
@@ -64,13 +64,15 @@ If you've [enabled tenants](../embedding/tenants.md#enable-multi-tenant-strategy
 
 Adding a group to an app lets people in that group open the app, and gives the group read access to the app's collection. Adding a group doesn't change their [data permissions](../permissions/data.md).
 
+Data permissions don't apply to data that the app gets from its external hosts, the [sites in `allowed_hosts`](./build.md#let-an-app-fetch-data-from-other-sites). Anyone who can open the app can see that data. If the app has external hosts, the **Permissions** tab shows a note about them.
+
 If the **Data access** column shows **Missing N tables**, that group lacks [Can view](../permissions/data.md#can-view-data-permission) access to some tables used by the app's questions and actions. Some notes on the permission check:
 
 - **Group scope:** The check includes the group's permissions plus All Users (or All tenant users for tenant groups), but excludes access from other groups.
 - **Row and column security:** Not checked. A group with [row and column security](../permissions/row-and-column-security.md) may show **All tables**, yet still be unable to run the app's actions on that database.
 - **Delay:** Warnings rely on the [dependency graph](../data-modeling/tools/graph.md), which updates in the background and may lag behind recent edits.
 
-![Data app Permissions tab](./images/data-apps-permissions-tab.png)
+![Data app Permissions tab](https://cdn.metabase.com/docs/9070e10acff6079715c41bee01b2864634583e12bdead5b23b8a265935c25759/data-apps-permissions-tab.png)
 
 To fix the group's access:
 
@@ -95,7 +97,7 @@ By default, an app's code runs in a sandbox at your [Site URL](../configuring-me
 
 People don't go to the second address themselves. They still open apps at your Site URL, like `https://metabase.example.com/apps/sales`. The Metabase page at your Site URL shows the app in a frame, and only that frame uses the second address. The app's code can't send requests to Metabase on its own. To read or write Metabase data, the app asks the Metabase page, and the page makes the request for the person who's logged in.
 
-![A flow diagram of app code on a separate domain. People open the app on a Metabase page at metabase.example.com, where they're logged in. The app's code runs in a frame in that page. The frame is at example-isolated.com, where no one is logged in. First, the app's code asks the page for data. Then the page reads and writes data in your Metabase. Direct requests from the app's code to your Metabase are blocked.](./images/data-app-separate-domain.png)
+![A flow diagram of app code on a separate domain. People open the app on a Metabase page at metabase.example.com, where they're logged in. The app's code runs in a frame in that page. The frame is at example-isolated.com, where no one is logged in. First, the app's code asks the page for data. Then the page reads and writes data in your Metabase. Direct requests from the app's code to your Metabase are blocked.](https://cdn.metabase.com/docs/fb03d9f788f389b85218d0ef54345b3cfa275a401c6c196180ba06c8597b642a/data-app-separate-domain.png)
 
 [What an app can read and write](./build.md#what-a-data-app-can-read-and-write) in Metabase stays the same. But requests to the [sites in `allowed_hosts`](./build.md#let-an-app-fetch-data-from-other-sites) go directly from the frame, so they come from the second address instead of your Site URL. If a site's [CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS) rules permit only your Site URL, add the second address to those rules. Otherwise, the browser blocks the app from reading the site's responses.
 

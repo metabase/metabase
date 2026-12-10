@@ -14,6 +14,11 @@ on:
         required: true
   workflow_call:
     inputs:
+      runner-map:
+        description: The caller's runners map. When set, this workflow makes no runner-select request of its own.
+        required: false
+        type: string
+        default: ""
       version:
         description: "Metabase version (e.g. v0.46.3)"
         type: string
@@ -24,8 +29,17 @@ on:
         required: true
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: pre-release.yml
+      map: ${{ inputs.runner-map }}
+
   test-mode-config:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['pre-release - test-mode-config'] }}
     timeout-minutes: 5
     outputs:
       run_mode: ${{ fromJson(steps.config.outputs.result).runMode }}
@@ -71,7 +85,8 @@ jobs:
             });
 
   release-artifact:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['pre-release - release-artifact'] }}
     timeout-minutes: 10
     strategy:
       matrix:
@@ -115,8 +130,8 @@ jobs:
             ./SHA256.sum
 
   check-uberjar-health:
-    needs: [release-artifact]
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: [release-artifact, runners]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['pre-release - check-uberjar-health'] }}
     name: Is ${{ matrix.edition }} (java ${{ matrix.java-version }}) healthy?
     timeout-minutes: 10
     strategy:
@@ -142,9 +157,9 @@ jobs:
         run: while ! curl -s 'http://localhost:3000/api/health' | grep '{"status":"ok"}'; do sleep 1; done
 
   run-sanity-check:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['pre-release - run-sanity-check'] }}
     timeout-minutes: 45
-    needs: [test-mode-config, release-artifact]
+    needs: [test-mode-config, release-artifact, runners]
     strategy:
       matrix:
         edition: [oss, ee]
@@ -268,10 +283,11 @@ jobs:
           if-no-files-found: ignore
 
   containerize-oss:
-    needs: release-artifact
+    needs: [release-artifact, runners]
     uses: ./.github/workflows/containerize-jar.yml
     secrets: inherit
     with:
+      runner-map: ${{ needs.runners.outputs.map }}
       edition: oss
       commit: ${{ inputs.commit }}
       repo: ${{ vars.DOCKERHUB_STAGING_REPO }}
@@ -279,10 +295,11 @@ jobs:
       release: true
 
   containerize-ee:
-    needs: release-artifact
+    needs: [release-artifact, runners]
     uses: ./.github/workflows/containerize-jar.yml
     secrets: inherit
     with:
+      runner-map: ${{ needs.runners.outputs.map }}
       edition: ee
       commit: ${{ inputs.commit }}
       repo: ${{ vars.DOCKERHUB_STAGING_REPO }}
@@ -290,13 +307,14 @@ jobs:
       release: true
 
   tests-complete-message:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['pre-release - tests-complete-message'] }}
     needs:
       [
         run-sanity-check,
         check-uberjar-health,
         containerize-ee,
         containerize-oss,
+        runners,
       ]
     timeout-minutes: 5
     steps:
@@ -326,6 +344,7 @@ jobs:
 
   notify-failure:
     needs:
+      - runners
       - test-mode-config
       - release-artifact
       - check-uberjar-health
@@ -334,7 +353,7 @@ jobs:
       - containerize-ee
       - tests-complete-message
     if: ${{ always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['pre-release - notify-failure'] }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7

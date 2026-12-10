@@ -352,3 +352,11 @@
                          (import-segment! (update-in entity [:definition :stages] conj {:lib/type :mbql.stage/mbql})
                                           "Imported segment with two stages")))
             (is (not (t2/exists? :model/Segment :name "Imported segment with two stages")))))))))
+
+(deftest hydrate-table-test
+  (testing "hydrating :table gives each Segment its whole Table, as callers such as the dependency graph read any of its columns"
+    (mt/with-temp [:model/Segment segment {}]
+      (let [table (t2/select-one :model/Table :id (:table_id segment))]
+        (is (some? (:display_name table)))
+        (is (= (into {} table)
+               (into {} (:table (t2/hydrate segment :table)))))))))

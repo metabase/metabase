@@ -24,7 +24,7 @@ To embed an existing chart instead, check out [Embed a chart](./chart.md).
 
 To let people build new questions with the visual query builder, use `new` as the question ID.
 
-![Query builder](./images/embedded-query-builder.png)
+![Query builder](https://cdn.metabase.com/docs/c534b6d28d366871927a62bcc6ff528e0ec3013f4d8c0bc969623f7c78f5413a/embedded-query-builder.png)
 
 As a web component:
 
@@ -53,7 +53,7 @@ To limit the picker to the tables and metrics published in the Library, use `ent
 
 ## Embed the SQL editor
 
-![Embedded SQL editor](./images/embedded-sql-editor.png)
+![Embedded SQL editor](https://cdn.metabase.com/docs/b9c6cc28853cb4b474c4554df5720fbe52148f601cd907c432111957790fb8a3/embedded-sql-editor.png)
 
 To let people write native SQL, use `new-native` as the question ID.
 

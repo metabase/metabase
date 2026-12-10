@@ -543,7 +543,7 @@ describe("scenarios > search", () => {
       });
     });
 
-    describe("verified filter", () => {
+    describe("curated filter", () => {
       beforeEach(() => {
         H.activateToken("pro-self-hosted");
         H.createModerationReview({
@@ -553,21 +553,19 @@ describe("scenarios > search", () => {
         });
       });
 
-      it("should filter results by verified items", () => {
+      it("should filter results by curated items", () => {
         cy.visit("/");
 
         H.commandPaletteSearch("e");
         cy.wait("@search");
 
-        cy.intercept("GET", "/api/search?q=*verified=true*").as(
-          "verifiedSearch",
-        );
-        cy.findByTestId("verified-search-filter")
-          .findByLabelText("Verified items only")
+        cy.intercept("GET", "/api/search?q=*curated=true*").as("curatedSearch");
+        cy.findByTestId("curated-search-filter")
+          .findByLabelText("Verified or curated items only")
           .click();
 
-        cy.url().should("include", "verified=true");
-        cy.wait("@verifiedSearch");
+        cy.url().should("include", "curated=true");
+        cy.wait("@curatedSearch");
 
         cy.findAllByTestId("search-result-item").each((result) => {
           cy.wrap(result).within(() => {

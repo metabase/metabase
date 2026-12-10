@@ -1,8 +1,10 @@
 import fetchMock from "fetch-mock";
 
 import type {
+  BaseEntityId,
   CollectionId,
   Timeline,
+  TimelineEvent,
   TimelineEventId,
 } from "metabase-types/api";
 import { createMockTimelineEvent } from "metabase-types/api/mocks";
@@ -13,6 +15,20 @@ type TimelineResponse = Timeline[] | (() => Promise<Timeline[]>);
 
 export function setupTimelinesEndpoints(response: TimelineResponse) {
   fetchMock.get("path:/api/timeline", response);
+}
+
+export function setupTimelineByEntityIdEndpoint(
+  entityId: BaseEntityId,
+  timeline: Timeline,
+) {
+  fetchMock.get(`path:/api/timeline/${entityId}`, timeline);
+}
+
+export function setupTimelineEventByEntityIdEndpoint(
+  entityId: BaseEntityId,
+  event: TimelineEvent,
+) {
+  fetchMock.get(`path:/api/timeline-event/${entityId}`, event);
 }
 
 export function setupCollectionTimelinesEndpoint(
