@@ -7,7 +7,9 @@ redirect_from:
 
 # Writable connection
 
-> Writable connection requires the [Advanced transforms add-on](../data-modeling/transforms/addons.md)
+{% include plans-blockquote.html feature="Writable connection" %}
+
+> Writable connection is also available with the [Advanced transforms add-on](../data-modeling/transforms/addons.md).
 
 _Admin > Databases > Writable connection_
 
