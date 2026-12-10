@@ -215,16 +215,17 @@
   [id   :- ::lib.schema.id/transform
    body :- ::update-body]
   (let [transform (t2/with-transaction [_conn]
-                    (let [old        (api/read-check :model/Transform id)
-                          new        (merge old body)
-                          definition (transforms.u/->definition new)]
+                    (let [old           (api/read-check :model/Transform id)
+                          new           (merge old body)
+                          definition    (transforms.u/->definition new)
+                          target-fields #(-> % :target (select-keys [:schema :name]))]
                       (api/update-check old body)
                       ;; we must validate on a full transform object
                       (check-feature-enabled! definition)
                       (check-references definition (written-parts body))
                       (transform.model/update-transform! id (cond-> (dissoc body :tag_ids)
                                                               (contains? body :tag_ids) (assoc :tag_ids (:tag_ids body))))
-                      (api/check (not (and (transforms-base.u/target-identifiers-changed? (:target old) (:target new))
+                      (api/check (not (and (not= (target-fields old) (target-fields new))
                                            (transforms-base.u/planned-target-table-exists? new)))
                                  409
                                  (deferred-tru "A table with that name already exists.")))

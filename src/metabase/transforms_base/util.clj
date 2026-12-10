@@ -39,6 +39,7 @@
    [metabase.util.i18n :as i18n]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
+   [metabase.util.malli.humanize :as mu.humanize]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [metabase.warehouse-schema.models.table :as table]
@@ -241,19 +242,13 @@
       default-schema)))
 
 (mu/defn check-target-identifiers :- :nil
-  "Throws a 400 when the `:schema` or the `:name` of `target` contains a `.` or a `/`."
+  "Throws a 400 unless the `:name` of `target`, and its `:schema` when it has one, are
+  `::transforms-base.schema/target-identifier`s."
   [{:keys [schema name]} :- ::transforms-base.schema/transform-target]
-  ;; The target travels as a `:schema/name` keyword, and drivers split that keyword into identifiers at each `.` and
-  ;; `/`, so such a name cannot be used as one identifier.
-  (when (some #(and % (re-find #"[./]" %)) [schema name])
-    (throw (ex-info (i18n/tru "A target schema or table name cannot contain a period or a slash.")
-                    {:status-code 400})))
+  (when-let [error (some #(mr/explain ::transforms-base.schema/target-identifier %)
+                         (cond-> [name] schema (conj schema)))]
+    (throw (ex-info (str (mu.humanize/humanize error)) {:status-code 400})))
   nil)
-
-(defn target-identifiers-changed?
-  "Whether targets `old` and `new` differ in schema or name, a missing `:schema` being a nil one."
-  [old new]
-  (not= ((juxt :schema :name) old) ((juxt :schema :name) new)))
 
 (mu/defn qualified-table-name :- :keyword
   "Return the transform target as a `:schema/name` (or bare `:name`) HoneySQL
@@ -616,10 +611,8 @@
             (t2/hydrate :db))))
 
 (mu/defn target-table-exists? :- :boolean
-  "Test if the target table of a transform already exists. Throws a 400 for a target that
-  [[check-target-identifiers]] refuses."
+  "Test if the target table of a transform already exists."
   [{:keys [target] :as transform} :- ::transforms-base.schema/transform]
-  (check-target-identifiers target)
   (let [db-id (transforms-base.i/target-db-id transform)
         {driver :engine :as database} (driver.u/lib-database db-id)]
     (driver/table-exists? driver database target)))

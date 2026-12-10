@@ -592,13 +592,11 @@
       (transform-transform-tag/create-transform-transform-tags! links))))
 
 (defn- check-new-transforms
-  "Throw unless every Transform of `rows` satisfies the rules of [[check-collections]] for its Collection, of
-  [[check-target-databases]] for its target Database and of [[transforms-base.u/check-target-identifiers]] for its
-  target."
+  "Throw unless every Transform of `rows` satisfies the rules of [[check-collections]] for its Collection and of
+  [[check-target-databases]] for its target Database."
   [rows]
   (check-collections (map :collection_id rows))
-  (check-target-databases (map (comp :target_db_id derived-columns) rows))
-  (run! transforms-base.u/check-target-identifiers (keep :target rows)))
+  (check-target-databases (map (comp :target_db_id derived-columns) rows)))
 
 (defn- create-transform-batch!
   "Check and insert `rows`, one batch of a call, link their tags, and return the inserted Transforms."
@@ -610,8 +608,8 @@
 
 (mu/defn create-transforms! :- [:sequential ::transforms.schema/transform]
   "Insert the Transform `rows` in one transaction, linking the `:tag_ids` of each and publishing their create event,
-  throwing unless the Collection of each can hold Transforms, its target Database can hold the tables of a transform
-  and its target satisfies [[transforms-base.u/check-target-identifiers]], and return the inserted Transforms."
+  throwing unless the Collection of each can hold Transforms and its target Database can hold the tables of a
+  transform, and return the inserted Transforms."
   [rows :- [:sequential ::transforms.schema/transform.create]]
   (t2/with-transaction [_conn]
     (let [created (into [] (mapcat (comp create-transform-batch! vec)) (partition-all mdb/create-partition-size rows))]
@@ -644,28 +642,18 @@
   [updates id->stored]
   (into {} (comp (filter (comp id->stored :id)) (map (juxt :id #(dissoc % :id)))) updates))
 
-(defn- renamed-targets
-  "The new targets of the Transforms of `id->stored` whose target schema or name `id->changes` changes."
-  [id->stored id->changes]
-  (for [[id changes] id->changes
-        :when        (and (:target changes)
-                          (transforms-base.u/target-identifiers-changed? (:target (id->stored id)) (:target changes)))]
-    (:target changes)))
-
 (defn- check-transform-updates
   "Throw unless these rules hold for the Transforms of `id->stored` that `updates` change:
 
   - the Collection that a Transform moves to can hold Transforms
   - the target Database of a changed definition can hold the tables of a transform
-  - the new definition of a query transform causes no cycle
-  - a new target schema or name satisfies [[transforms-base.u/check-target-identifiers]]; a stored one need not"
+  - the new definition of a query transform causes no cycle"
   [updates id->stored]
   (let [id->changes    (id->changes-of updates id->stored)
         id->definition (changed-definitions id->stored id->changes)]
     (check-collections (moved-collection-ids id->stored id->changes))
     (check-target-databases (map :target_db_id (vals id->definition)))
-    (check-cycles (vals id->definition))
-    (run! transforms-base.u/check-target-identifiers (renamed-targets id->stored id->changes))))
+    (check-cycles (vals id->definition))))
 
 (defn- mark-changed-definitions!
   "Mark the index requests of the Transforms of `id->stored` that `id->changes` gives another source or target for
@@ -698,10 +686,9 @@
 
 (mu/defn update-transforms! :- :nil
   "Apply `updates`, each the id of a Transform and the columns to change, in one transaction, publishing their update
-  event, throwing unless the new Collections and target Databases can hold Transforms, the new definitions of query
-  transforms cause no cycle and new target schemas and names satisfy [[transforms-base.u/check-target-identifiers]],
-  marking the index requests of a changed definition for revalidation, and filling the Field ids of a merge unique key
-  once its target table exists."
+  event, throwing unless the new Collections and target Databases can hold Transforms and the new definitions of query
+  transforms cause no cycle, marking the index requests of a changed definition for revalidation, and filling the
+  Field ids of a merge unique key once its target table exists."
   ([updates :- [:sequential ::transforms.schema/transform.update]]
    (update-transforms! updates nil))
   ([updates :- [:sequential ::transforms.schema/transform.update]

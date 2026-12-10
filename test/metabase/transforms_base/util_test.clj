@@ -34,37 +34,21 @@
         (is (= 1 @peak))
         (is (= 1 @calls))))))
 
-(deftest ^:parallel target-identifiers-changed?-test
-  (testing "a missing schema and a nil schema are the same schema (#75973)"
-    (is (false? (transforms-base.u/target-identifiers-changed? {:type "table" :name "t"}
-                                                               {:type "table" :schema nil :name "t"}))))
-  (testing "other keys of the target do not count"
-    (is (false? (transforms-base.u/target-identifiers-changed? {:type "table" :schema "s" :name "t"}
-                                                               {:type "table-incremental" :schema "s" :name "t"}))))
-  (testing "a changed schema or name counts"
-    (is (true? (transforms-base.u/target-identifiers-changed? {:schema "s" :name "t"} {:schema "s2" :name "t"})))
-    (is (true? (transforms-base.u/target-identifiers-changed? {:schema "s" :name "t"} {:schema "s" :name "t2"})))
-    (is (true? (transforms-base.u/target-identifiers-changed? {:name "t"} {:schema "s" :name "t"})))))
-
-(deftest target-table-exists?-refuses-separators-test
-  (testing "a target schema or name with a `.` or a `/` is refused before the warehouse is asked about it (#75973)"
-    (let [looked-up (atom [])
-          transform (fn [identifiers]
-                      {:source {:type :python :body "pass" :source-tables []}
-                       :target (merge {:type "table" :database (mt/id)} identifiers)})]
-      (with-redefs [driver/table-exists? (fn [_driver _database table]
-                                           (swap! looked-up conj (:name table))
-                                           false)]
-        (doseq [identifiers [{:schema "public" :name "new.transform"}
-                             {:schema "public/other" :name "transform"}]]
-          (testing (pr-str identifiers)
-            (is (= {:status-code 400}
-                   (try (transforms-base.u/target-table-exists? (transform identifiers))
-                        (catch clojure.lang.ExceptionInfo e (ex-data e)))))))
-        (is (= [] @looked-up))
-        (testing "an ordinary schema and name are looked up"
-          (is (false? (transforms-base.u/target-table-exists? (transform {:schema "public" :name "new_transform"}))))
-          (is (= ["new_transform"] @looked-up)))))))
+(deftest ^:parallel check-target-identifiers-test
+  (testing "a target schema or name with a `.` or a `/` is refused with a 400 (#75973)"
+    (doseq [identifiers [{:schema "public" :name "new.transform"}
+                         {:schema "public" :name "new/transform"}
+                         {:schema "public.other" :name "transform"}
+                         {:schema "public/other" :name "transform"}
+                         {:name "new.transform"}]]
+      (testing (pr-str identifiers)
+        (is (= [{:status-code 400} "A target schema or table name cannot contain a period or a slash."]
+               (try (transforms-base.u/check-target-identifiers (assoc identifiers :type "table"))
+                    nil
+                    (catch clojure.lang.ExceptionInfo e [(ex-data e) (ex-message e)])))))))
+  (testing "an ordinary schema and name, a nil schema and no schema pass"
+    (doseq [identifiers [{:schema "public" :name "new_transform"} {:schema nil :name "t"} {:name "t"}]]
+      (is (nil? (transforms-base.u/check-target-identifiers (assoc identifiers :type "table")))))))
 
 ;;; ------------------------------------------------- Merge target helpers -------------------------------------------------
 

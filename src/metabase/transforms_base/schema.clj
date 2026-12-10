@@ -8,6 +8,7 @@
    [metabase.indexes.schema :as indexes.schema]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
+   [metabase.util.i18n :as i18n]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms])
@@ -72,6 +73,16 @@
    [:unique-key {:optional true} [:sequential [:map {:closed true}
                                                [:name     {:optional true} :string]
                                                [:field-id {:optional true} [:maybe ::lib.schema.id/field]]]]]])
+
+(mr/def ::target-identifier
+  "The schema or table name of a transform target: a string with no `.` and no `/`."
+  ;; A target travels as a `:schema/name` keyword, and drivers split that keyword into identifiers at each `.` and
+  ;; `/`, so such a name cannot be used as one identifier.
+  [:and
+   :string
+   (mu/with-api-error-message
+    [:re #"^[^./]*$"]
+    (i18n/deferred-tru "A target schema or table name cannot contain a period or a slash."))])
 
 (mr/def ::transform-target
   "Target specification for a transform. Must include at least :type and :name."

@@ -6,6 +6,7 @@
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.schema :as models.schema]
+   [metabase.transforms-base.schema :as transforms-base.schema]
    [metabase.transforms-base.util :as transforms-base.u]
    [metabase.util.cron :as u.cron]
    [metabase.util.date-2 :as u.date]
@@ -79,19 +80,23 @@
    ["append" ::append-config]
    ["merge"  ::merge-config]])
 
+(mr/def ::target-schema
+  "The schema of a transform target."
+  [:maybe [:and ms/NonBlankString ::transforms-base.schema/target-identifier]])
+
 (mr/def ::table-target
   [:map {:closed true}
    [:database {:optional true} [:maybe ::lib.schema.id/database]]
    [:type [:= "table"]]
-   [:schema {:optional true} [:maybe ms/NonBlankString]]
-   [:name :string]])
+   [:schema {:optional true} ::target-schema]
+   [:name ::transforms-base.schema/target-identifier]])
 
 (mr/def ::table-incremental-target
   [:map {:closed true}
    [:database {:optional true} [:maybe ::lib.schema.id/database]]
    [:type [:= "table-incremental"]]
-   [:schema {:optional true} [:maybe ms/NonBlankString]]
-   [:name :string]
+   [:schema {:optional true} ::target-schema]
+   [:name ::transforms-base.schema/target-identifier]
    [:target-incremental-strategy ::target-incremental-strategy]])
 
 (mr/def ::transform-target
