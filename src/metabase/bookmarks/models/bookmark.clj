@@ -103,6 +103,7 @@
         collections (collection/collections-for-content-checks ids)]
     (doseq [id ids]
       (collection/check-allowed-content :model/CollectionBookmark (or (get collections id) id))))
+  (collection/check-not-sandbox-questions (into [] (comp (filter #(= "card" (:type %))) (map :item_id)) rows))
   (bookmarks.db/insert-bookmarks! rows))
 
 (mu/defn delete-bookmarks! :- :nil

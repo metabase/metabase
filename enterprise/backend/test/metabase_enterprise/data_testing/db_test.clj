@@ -6,6 +6,9 @@
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase.actions.models :as actions.models]
+   [metabase.collections.core :as collections]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.test :as mt]
    [metabase.util :as u]
    [methodical.core :as methodical]
@@ -199,3 +202,14 @@
       (is (= {test1 :question test2 :model test3 :model}
              (data-testing.db/card-types-of-card-tests [test1 test2 test3])
              (mt/with-partition-size 2 (data-testing.db/card-types-of-card-tests [test1 test2 test3])))))))
+
+(deftest untested-cards-leave-sandbox-questions-out-test
+  (let [mp    (mt/metadata-provider)
+        model {:type          :model
+               :database_id   (mt/id)
+               :dataset_query (lib/query mp (lib.metadata/table mp (mt/id :venues)))}]
+    (mt/with-temp [:model/Card {card :id}    (assoc model :collection_id (collections/sandbox-questions-collection-id))
+                   :model/Card {control :id} model]
+      (let [found (into #{} (map :id) (data-testing.db/untested-cards {:database-ids [(mt/id)], :synced-only? false}))]
+        (is (contains? found control))
+        (is (not (contains? found card)))))))

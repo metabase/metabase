@@ -75,6 +75,7 @@
   batch-fetch-query-metadata]
  [metabase.queries.models.card
   model?
+  sandbox-question?
   native-audit-db-query?
   sole-dashboard-id
   timeline-events-supported-display?
