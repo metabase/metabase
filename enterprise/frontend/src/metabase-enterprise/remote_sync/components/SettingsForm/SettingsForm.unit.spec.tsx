@@ -250,6 +250,9 @@ describe("SettingsForm", () => {
       await screen.findByLabelText("Repository URL"),
       REPOSITORY_URL,
     );
+    await userEvent.click(
+      screen.getByRole("radio", { name: /Use git-backed version control/ }),
+    );
     await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
     expect(
       await screen.findByRole("switch", { name: /Protect the main branch/ }),
@@ -284,6 +287,9 @@ describe("SettingsForm", () => {
     await userEvent.type(
       await screen.findByLabelText("Repository URL"),
       REPOSITORY_URL,
+    );
+    await userEvent.click(
+      screen.getByRole("radio", { name: /Use git-backed version control/ }),
     );
     await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
     await userEvent.click(
@@ -401,13 +407,11 @@ describe("SettingsForm", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("sets up read-write sync by default while sync is off, whatever type is saved", async () => {
-    setup({ syncType: "read-only" });
+  it("sets up read-only sync by default while sync is off, whatever type is saved", async () => {
+    setup({ syncType: "read-write" });
 
     expect(
-      await screen.findByRole("radio", {
-        name: /Use git-backed version control/,
-      }),
+      await screen.findByRole("radio", { name: /Publish from Git/ }),
     ).toBeChecked();
   });
 
@@ -438,25 +442,25 @@ describe("SettingsForm", () => {
     expect(screen.queryByLabelText("Repository URL")).not.toBeInTheDocument();
   });
 
-  it("sets up read-write sync after switching back from read-only", async () => {
+  it("sets up read-only sync after switching back from read-write", async () => {
     const { onSaved } = setup();
 
     await userEvent.type(
       await screen.findByLabelText("Repository URL"),
       REPOSITORY_URL,
     );
-    await userEvent.click(screen.getByLabelText(/Publish from Git/));
     await userEvent.click(
       screen.getByLabelText(/Use git-backed version control/),
     );
+    await userEvent.click(screen.getByLabelText(/Publish from Git/));
     await userEvent.click(
       screen.getByRole("button", { name: "Set up git integration" }),
     );
 
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
     expect(await getSettingsRequestBody()).toMatchObject({
-      "git-sync-type": "read-write",
-      "git-sync-branch-read-only": false,
+      "git-sync-type": "read-only",
+      collections: null,
     });
   });
 
@@ -509,9 +513,6 @@ describe("SettingsForm", () => {
     await userEvent.type(
       await screen.findByLabelText("Repository URL"),
       REPOSITORY_URL,
-    );
-    await userEvent.click(
-      screen.getByRole("radio", { name: /Publish from Git/ }),
     );
     await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
 

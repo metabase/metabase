@@ -65,7 +65,7 @@ function getInitialType(settings: EnterpriseSettings): RemoteSyncType {
     .returnType<RemoteSyncType>()
     .with({ mode: "folder" }, () => "read-only")
     .with({ isEnabled: true }, () => settings["git-sync-type"] ?? "read-write")
-    .otherwise(() => "read-write");
+    .otherwise(() => "read-only");
 }
 
 export function canChangeSyncedCollections(
