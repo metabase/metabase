@@ -49,7 +49,7 @@ Each visualization type has its own advanced options. To change the settings for
 
 ## Area charts
 
-[Area charts](./line-bar-and-area-charts.md) are useful when comparing the proportions of two metrics over time. Both bar and area charts can be stacked.
+[Area charts](./line-bar-and-area-charts.md) are useful when comparing the proportions of two metrics over time. Both bar and area charts can be [stacked](./visualization-settings/series.md#stack-rows-bars-or-areas).
 
 ![Stacked area chart](https://cdn.metabase.com/docs/68285fc86a09537a72d8c24bb5edfc16ca49639a99c2f4651be66ebcd374e031/area.png)
 
@@ -93,7 +93,7 @@ The [Detail](./detail.md) visualization shows a single result record (row) in an
 
 [Line charts](./line-bar-and-area-charts.md) are best for displaying the trend of a number over time, especially when you have lots of x-axis values. For more, check out our [Time series analysis](https://www.metabase.com/learn/metabase-basics/querying-and-dashboards/time-series) tutorial.
 
-![Trend lines](https://cdn.metabase.com/docs/bc5c081fb8e13790ee9b500ba06917f4557ff60d1b1c093fc107e97248e71c68/trend-lines.png)
+![Trend lines](https://cdn.metabase.com/docs/7c3dd78f0b16c36d548d21de3e58be931715012d4b75f86edd747daf43651a7b/trend-lines.png)
 
 ## Maps
 
@@ -135,7 +135,7 @@ A [sunburst chart](./pie-or-donut-chart.md) is a pie chart with more than one ri
 
 ## Row charts
 
-[Row charts](./line-bar-and-area-charts.md) are good for visualizing data grouped by a column that has a lot of possible values, like a Vendor or Product Title field.
+[Row charts](./line-bar-and-area-charts.md#row-charts) are good for visualizing data grouped by a column that has a lot of possible values, like a Vendor or Product Title field.
 
 ![Row chart](https://cdn.metabase.com/docs/6abe810b3520c0e95f2bebfa1f4dd71de4d0c85b27a73236c61fd07b72626d1a/row.png)
 
@@ -153,7 +153,7 @@ The [Trend](./trend.md) visualization is great for displaying how a single numbe
 
 ## Histograms
 
-If you have a bar chart like Count of Users by Age, where the x-axis is a number, you'll get a special kind of bar chart called a [histogram](./line-bar-and-area-charts.md) where each bar represents a range of values (called a "bin").
+If you have a bar chart like Count of Users by Age, where the x-axis is a number, you'll get a special kind of bar chart called a [histogram](./line-bar-and-area-charts.md#histograms) where each bar represents a range of values (called a "bin").
 
 ![Histogram](https://cdn.metabase.com/docs/47263a46303685db6b76e6d4ab01ce87629a60819d3c815fd9b2839328bbba24/histogram.png)
 
@@ -181,11 +181,19 @@ On [Pro and Enterprise plans](https://www.metabase.com/pricing), admins can add 
 
 ## Styling and formatting data in charts
 
-![Chart formatting options](https://cdn.metabase.com/docs/ea0ad362d078306488e9416b369b470c87d64a756e3d14e36a2beae45b676126/chart-formatting-options.png)
+![Chart formatting options](https://cdn.metabase.com/docs/3a9b7e440eebf966a4f690972c09830cae1327c5cb8c2f6d387d3c569c1d2e99/chart-formatting-options.png)
 
 You can access formatting options for the columns used in a chart. Just open the visualization settings by clicking on the **Gear** icon in bottom left.
 
-Options differ depending on the chart, and can include settings for the chart's data, its display, and its axes.
+Options differ depending on the chart, and can include settings for the chart's data, its display, and its axes. Many charts share the same settings:
+
+- [Formatting values on a chart](./visualization-settings/formatting.md)
+- [Chart axes](./visualization-settings/axes.md)
+- [Chart legends](./visualization-settings/legend.md)
+- [Series and display settings](./visualization-settings/series.md)
+- [Goal lines](./visualization-settings/goal-lines.md)
+- [Trend lines](./visualization-settings/trend-lines.md)
+- [Tooltips](./visualization-settings/tooltips.md)
 
 See also [Formatting defaults](../../data-modeling/metadata/formatting.md).
 
