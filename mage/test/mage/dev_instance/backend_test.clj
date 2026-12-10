@@ -162,6 +162,25 @@
          (mage! root components "stop")
          (is (= [] (:processes (status! root components)))))))))
 
+(deftest stop-kills-processes-that-no-component-stops-test
+  (let [;; A component that starts a process in the instance's containment and never stops it.
+        careless   {:name   "careless"
+                    :start  (fn [{:keys [settings]}]
+                              (containment/start! (:identity settings)
+                                                  {:argv     ["sleep" "300"]
+                                                   :dir      (:root settings)
+                                                   :log-file (str (fs/path (:dir settings) "careless.log"))}))
+                    :stop   (constantly nil)
+                    :status (constantly {:state :stopped})}
+        components [careless]]
+    (do-with-instance!
+     components
+     (fn [root]
+       (mage! root components "up")
+       (is (= ["sleep 300"] (map :command (:processes (status! root components)))))
+       (mage! root components "stop")
+       (is (= [] (:processes (status! root components))))))))
+
 (deftest port-clash-test
   (let [components [health-server]
         slot       (free-slot)]

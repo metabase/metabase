@@ -320,8 +320,9 @@
         (println (str (:name component) " is ready."))))))
 
 (defn- stop!
-  "Stops every component, in the reverse of the start order, whether or not it reports that it is running. Goes
-  on after a component fails to stop, and fails at the end. With `down?`, also removes the instance directory."
+  "Stops every component, in the reverse of the start order, whether or not it reports that it is running. Then
+  kills every process still in the instance's containment. Goes on after a component fails to stop, and fails at
+  the end. With `down?`, also removes the instance directory."
   [{:keys [dir components] :as env} down?]
   (let [settings (stored-settings env)
         state    (read-edn (state-file dir))
@@ -333,7 +334,12 @@
                                  nil
                                  (catch clojure.lang.ExceptionInfo e
                                    (ex-message e)))))
-                       (reverse components))]
+                       (reverse components))
+        failures (try
+                   (process/stop! settings)
+                   failures
+                   (catch clojure.lang.ExceptionInfo e
+                     (conj failures (ex-message e))))]
     (when (seq failures)
       (fail (str/join "\n" failures)))
     (if down?
@@ -493,7 +499,8 @@
   `stop`, `down` and `status` do not run `:configure`. They pass the settings and state of the last `up`, or only
   the engine's own settings and a nil state when those files are missing. `stop` and `down` call `:stop` on every
   component, in reverse dependency order, including those that are off, so `:stop` and `:status` must find what
-  the component started without the saved files. `down` then deletes `<dir>`."
+  the component started without the saved files. `stop` and `down` then kill every process that is still in the
+  containment, whichever component started it. `down` then deletes `<dir>`."
   [{:keys [args root components poll-ms task]
     :or   {root       u/project-root-directory
            components built-in-components

@@ -97,10 +97,11 @@
    (containment/members (:identity settings) (containment-opts settings component-name))))
 
 (defn stop!
-  "Kills the processes of the component named `component-name` and returns once they have exited. Does nothing
-  when it has none. Needs only the `:identity` of `settings`."
-  [settings component-name]
-  (containment/stop! (:identity settings) (containment-opts settings component-name)))
+  "Kills the processes of the component named `component-name`, or of the whole instance when no name is given,
+  and returns once they have exited. Does nothing when there are none. Needs only the `:identity` of `settings`."
+  ([settings] (stop! settings nil))
+  ([settings component-name]
+   (containment/stop! (:identity settings) (containment-opts settings component-name))))
 
 (defn component
   "A component that runs one command in the background. `spec` is a component map, as `mage.dev-instance.core`
