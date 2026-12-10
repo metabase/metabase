@@ -2,6 +2,7 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [metabase.analytics-interface.core :as analytics]
    [metabase.analytics.core :as analytics.core]
    [metabase.api.common :as api]
    [metabase.collections.models.collection :as collection]
@@ -1857,8 +1858,15 @@
          (do-with-search-stub!
           [:search.engine/appdb] {}
           (fn []
-            (doseq [args [{:term-queries ["orders"]} {:filters-only? true}]]
-              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Too many searches" (search/search args))))
+            (let [counted (atom [])]
+              (mt/with-dynamic-fn-redefs [analytics/inc! (fn [& args] (swap! counted conj (vec args)))]
+                ;; One search per path that takes a permit: a ranked query, and a listing over the filters.
+                (doseq [args [{:term-queries ["orders"], :telemetry-caller :metabot}
+                              {:filters-only? true, :telemetry-caller :mcp}]]
+                  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Too many searches" (search/search args)))))
+              (is (=? [[:metabase-search/stage-ms {:caller "metabot", :stage "queue"} #(<= 0 %)]
+                       [:metabase-search/stage-ms {:caller "mcp", :stage "queue"} #(<= 0 %)]]
+                      (filter #(= :metabase-search/stage-ms (first %)) @counted))))
             (is (= 2.0 (:count (mt/metric-value system :metabase-search/permit-wait-ms
                                                 {:outcome "timeout"})))))))))))
 
