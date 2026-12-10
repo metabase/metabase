@@ -802,7 +802,7 @@
                                   search.db/delete-lease! (fn [conn engine version lang-code owner]
                                                             (reset! committed-before? (committed-owner? owner))
                                                             (delete! conn engine version lang-code owner))]
-        (is (nil? (lease/try-acquire! coordinate {:deadline-ns deadline}))))
+        (is (nil? (lease/try-acquire! coordinate {:deadline deadline}))))
       (is (some? @owner))
       (is (true? @committed-before?) "the claim committed before its removal")
       (is (not (committed-owner? @owner)))

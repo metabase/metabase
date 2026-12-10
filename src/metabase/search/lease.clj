@@ -109,12 +109,12 @@
   All SQL inside `f` resolves to the explicitly checked-out connection."
   ([f]
    (do-with-lifecycle-connection f nil))
-  ([f lock-deadline-ns]
-   (do-with-lifecycle-connection f lock-deadline-ns ::release-timeout))
-  ([f lock-deadline-ns timeout-type]
+  ([f lock-deadline]
+   (do-with-lifecycle-connection f lock-deadline ::release-timeout))
+  ([f lock-deadline timeout-type]
    (let [read-lock (.readLock ^ReentrantReadWriteLock (:lock (mdb/app-db)))]
-     (if lock-deadline-ns
-       (when-not (.tryLock read-lock (max 0 (- lock-deadline-ns (System/nanoTime))) TimeUnit/NANOSECONDS)
+     (if lock-deadline
+       (when-not (.tryLock read-lock (long (u/deadline-remaining-ms lock-deadline)) TimeUnit/MILLISECONDS)
          (throw (ex-info "Search lease operation timed out waiting for restore" {:type timeout-type})))
        (.lockInterruptibly read-lock))
      (try
@@ -156,18 +156,15 @@
         false
         (throw e)))))
 
-(defn- time-left-ms ^long [deadline-ns]
-  (max 0 (.toMillis TimeUnit/NANOSECONDS (- deadline-ns (System/nanoTime)))))
-
 (defn- with-remaining-lock-wait
-  "Call `thunk` with `conn`'s lock waits limited to the time left before `deadline-ns`.
+  "Call `thunk` with `conn`'s lock waits limited to the time left before `deadline`.
   Returns nil without calling it once that time is up."
-  [conn deadline-ns thunk]
-  (let [remaining (time-left-ms deadline-ns)]
+  [conn deadline thunk]
+  (let [remaining (u/deadline-remaining-ms deadline)]
     (when (pos? remaining)
       (mdb/do-with-lock-timeout conn remaining thunk))))
 
-(defn- write-claim! [conn coordinate owner lease-duration deadline-ns written?]
+(defn- write-claim! [conn coordinate owner lease-duration deadline written?]
   (let [attempt-start-ns (System/nanoTime)
         where            (where-coordinate coordinate)
         {:keys [now expires_at]} (search.db/lease-times conn (.toMillis ^java.time.Duration lease-duration))
@@ -184,7 +181,7 @@
     ;; The reads above spend part of the budget, so bound the write's lock wait by what is left now.
     ;; Record the write inside the bound: restoring the limit can throw after the write.
     (when (with-remaining-lock-wait
-            conn deadline-ns
+            conn deadline
             #(when (case status
                      "expired" (pos? (search.db/take-over-expired-lease! conn where now row))
                      nil       (try-insert-claim! conn claim)
@@ -192,26 +189,26 @@
                (vreset! written? true)))
       (cond-> claim (= status "expired") (assoc :taken-over? true)))))
 
-(defn- confirm-owner! [conn {:keys [engine version lang_code owner] :as claim} deadline-ns]
+(defn- confirm-owner! [conn {:keys [engine version lang_code owner] :as claim} deadline]
   ;; A lock wait can use up the acquisition budget or the new lease's lifetime before the write returns.
-  (if (and (pos? (time-left-ms deadline-ns))
+  (if (and (pos? (u/deadline-remaining-ms deadline))
            (search.db/live-lease? conn (where-coordinate claim) owner)
-           (pos? (time-left-ms deadline-ns)))
+           (pos? (u/deadline-remaining-ms deadline)))
     claim
     (do
       (search.db/delete-lease! conn engine version lang_code owner)
       nil)))
 
-(defn- acquire-claim! [coordinate owner lease-duration deadline-ns written?]
+(defn- acquire-claim! [coordinate owner lease-duration deadline written?]
   (do-with-lifecycle-connection
    (fn [conn]
      ;; Confirm after the write commits. On PostgreSQL each bounded call is its own transaction.
      (when-let [claim (with-remaining-lock-wait
-                        conn deadline-ns
-                        #(write-claim! conn coordinate owner lease-duration deadline-ns written?))]
+                        conn deadline
+                        #(write-claim! conn coordinate owner lease-duration deadline written?))]
        ;; Past the deadline, confirm-owner! only removes the claim, so it still runs, with the shortest wait.
-       (mdb/do-with-lock-timeout conn (max 1 (time-left-ms deadline-ns)) #(confirm-owner! conn claim deadline-ns))))
-   deadline-ns
+       (mdb/do-with-lock-timeout conn (max 1 (u/deadline-remaining-ms deadline)) #(confirm-owner! conn claim deadline))))
+   deadline
    ::acquisition-timeout))
 
 (defn- tighter-timeout-ms [configured limit]
@@ -255,23 +252,23 @@
   Restore and DB lock waits share a five-second budget across interrupted retries.
   Database errors propagate."
   [{:keys [owner] :as claim}]
-  (let [deadline-ns  (+ (System/nanoTime) (.toNanos TimeUnit/SECONDS 5))
+  (let [deadline     (u/deadline-in 5000)
         interrupted? (volatile! (Thread/interrupted))]
     (try
       (loop []
-        (when (>= (System/nanoTime) deadline-ns)
+        (when (u/deadline-passed? deadline)
           (throw (ex-info "Search lease release exhausted its interruption retry budget" {:type ::release-timeout})))
         (let [result (try
                        (do-with-lifecycle-connection
                         (fn [conn]
                           (let [{:keys [engine version lang_code]} (where-coordinate claim)
-                                remaining (time-left-ms deadline-ns)]
+                                remaining (u/deadline-remaining-ms deadline)]
                             (when-not (pos? remaining)
                               (throw (ex-info "Search lease release timed out" {:type ::release-timeout})))
                             (mdb/do-with-lock-timeout
                              conn remaining
                              #(pos? (search.db/delete-lease! conn engine version lang_code owner)))))
-                        deadline-ns)
+                        deadline)
                        (catch InterruptedException _
                          (vreset! interrupted? true)
                          ::interrupted))]
@@ -288,15 +285,14 @@
   Connection checkout and network waits follow the app DB's configuration."
   ([coordinate]
    (try-acquire! coordinate {}))
-  ([coordinate {:keys [lease-duration deadline-ns]
+  ([coordinate {:keys [lease-duration deadline]
                 :or   {lease-duration (:lease-duration default-timings)}}]
-   (let [deadline-ns (or deadline-ns (+ (System/nanoTime) (.toNanos TimeUnit/MILLISECONDS
-                                                                    (:acquire-timeout-ms default-timings))))
-         owner       (str (random-uuid))
-         written?    (volatile! false)]
+   (let [deadline (or deadline (u/deadline-in (:acquire-timeout-ms default-timings)))
+         owner    (str (random-uuid))
+         written? (volatile! false)]
      (try
-       (when (pos? (time-left-ms deadline-ns))
-         (acquire-claim! coordinate owner lease-duration deadline-ns written?))
+       (when (pos? (u/deadline-remaining-ms deadline))
+         (acquire-claim! coordinate owner lease-duration deadline written?))
        (catch Throwable e
          (when-not (and (not @written?)
                         (or (= ::acquisition-timeout (:type (ex-data e)))
@@ -498,14 +494,14 @@
 
 (defn- wait-for-claim
   [coordinate {:keys [wait? acquire-timeout-ms acquire-retry-interval-ms lease-duration]}]
-  (let [deadline-ns (+ (System/nanoTime) (.toNanos TimeUnit/MILLISECONDS (long acquire-timeout-ms)))]
+  (let [deadline (u/deadline-in acquire-timeout-ms)]
     (loop [reported-busy? false]
-      (if-let [claim (try-acquire! coordinate {:lease-duration lease-duration, :deadline-ns deadline-ns})]
+      (if-let [claim (try-acquire! coordinate {:lease-duration lease-duration, :deadline deadline})]
         claim
         (do
           (when-not reported-busy?
             (record-event! (where-coordinate coordinate) :busy))
-          (let [remaining (time-left-ms deadline-ns)]
+          (let [remaining (u/deadline-remaining-ms deadline)]
             (when (and wait? (pos? remaining))
               (try
                 (Thread/sleep (long (min remaining acquire-retry-interval-ms)))
