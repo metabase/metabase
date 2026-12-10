@@ -8,8 +8,10 @@ import {
   MetabaseUIProvider,
   Modal,
   QuarterPicker,
+  SegmentedControl,
   Select,
   Stack,
+  Table,
   Text,
   Tooltip,
   color,
@@ -45,6 +47,7 @@ export const App = () => {
     initialColorScheme,
   );
   const [modalOpened, setModalOpened] = useState(false);
+  const [highlightRows, setHighlightRows] = useState(false);
 
   const params = new URLSearchParams(window.location.search);
   const highOverlay = params.has("high-overlay");
@@ -129,6 +132,41 @@ export const App = () => {
             Tooltip target
           </Button>
         </Tooltip>
+
+        {params.has("table-and-segments") && (
+          <>
+            <SegmentedControl
+              aria-label="Verdict"
+              data={[
+                { value: "none", label: "No verdict" },
+                {
+                  value: "false",
+                  label: "False positive",
+                  icon: "warning",
+                  tooltip: "This alert was not a threat",
+                },
+              ]}
+            />
+            <Button onClick={() => setHighlightRows(true)}>
+              Highlight rows
+            </Button>
+            <Table aria-label="Incidents" highlightOnHover={highlightRows}>
+              <Table.Thead>
+                <Table.Tr>
+                  <Table.Th scope="col">Incident</Table.Th>
+                </Table.Tr>
+              </Table.Thead>
+              <Table.Tbody>
+                <Table.Tr>
+                  <Table.Td>Export alert</Table.Td>
+                </Table.Tr>
+                <Table.Tr>
+                  <Table.Td>Login alert</Table.Td>
+                </Table.Tr>
+              </Table.Tbody>
+            </Table>
+          </>
+        )}
 
         <QuarterPicker
           data-testid="quarter-picker"
