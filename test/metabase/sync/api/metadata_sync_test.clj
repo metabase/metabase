@@ -2,6 +2,7 @@
   (:require
    [clojure.test :refer :all]
    [metabase.app-db.core :as mdb]
+   [metabase.config.core :as config]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.sync.metadata-sync.blocks :as blocks]
    [metabase.sync.metadata-sync.wire :as wire]
@@ -131,22 +132,23 @@
                          [(into [(:name table)] (:path field)) (:base_type field)])))]))
 
 (deftest changes-in-a-worktree-do-not-hold-its-copies-test
-  (worktree.tu/with-worktree [worktree-id]
-    (mt/with-temp [:model/Database {db-id :id db-name :name} {:initial_sync_status "complete"}]
-      (let [{table-id "orders"} (add-tables! db-id [["public" "orders" ["id" "total"]]])
-            production          {["orders" "id"] "type/Text", ["orders" "total"] "type/Text"}]
-        (mdb/with-worktree-scope worktree-id
-          (table-workspace-copy/replace-table-copy!
-           table-id
-           [{:field_id          (field-id table-id "total")
-             :name              "Total"
-             :base_type         :type/Integer
-             :database_type     "INTEGER"
-             :database_position 0}]))
-        (testing "in the default worktree, the answer has production's columns"
-          (is (= [200 production] (columns-answered mdb/default-worktree-id db-name))))
-        (testing "in a worktree with a copy, the answer has production's columns too"
-          (is (= [200 production] (columns-answered worktree-id db-name))))))))
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mt/with-temp [:model/Database {db-id :id db-name :name} {:initial_sync_status "complete"}]
+        (let [{table-id "orders"} (add-tables! db-id [["public" "orders" ["id" "total"]]])
+              production          {["orders" "id"] "type/Text", ["orders" "total"] "type/Text"}]
+          (mdb/with-worktree-scope worktree-id
+            (table-workspace-copy/replace-table-copy!
+             table-id
+             [{:field_id          (field-id table-id "total")
+               :name              "Total"
+               :base_type         :type/Integer
+               :database_type     "INTEGER"
+               :database_position 0}]))
+          (testing "in the default worktree, the answer has production's columns"
+            (is (= [200 production] (columns-answered mdb/default-worktree-id db-name))))
+          (testing "in a worktree with a copy, the answer has production's columns too"
+            (is (= [200 production] (columns-answered worktree-id db-name)))))))))
 
 ;;; ------------------------------------------------ Receiver ------------------------------------------------
 
