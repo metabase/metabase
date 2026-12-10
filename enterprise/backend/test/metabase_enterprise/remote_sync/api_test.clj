@@ -118,14 +118,14 @@
     (remote-sync.tu/with-remote-sync [url :read-write]
       (mt/with-temporary-setting-values [git-sync-mark-official nil]
         (let [mark-official #(:git-sync-mark-official (mt/user-http-request :rasta :get 200 "session/properties"))]
-          (testing "synced content is marked as official by default"
+          (testing "git-sync-mark-official is on by default"
             (is (true? (mark-official))))
-          (testing "saving the settings can stop marking synced content as official"
+          (testing "saving the git integration settings can turn git-sync-mark-official off"
             (is (= {:success true}
                    (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings"
                                          {:git-sync-mark-official false})))
             (is (false? (mark-official))))
-          (testing "turning git sync off marks synced content as official again"
+          (testing "turning git sync off turns git-sync-mark-official back on"
             (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings" {:git-sync-url ""})
             (is (true? (mark-official)))))))))
 
@@ -134,14 +134,14 @@
     (mt/with-user-in-groups [group   {:name "Settings managers"}
                              manager [group]]
       (perms/grant-application-permissions! group :setting)
-      (testing "a settings manager can change the settings that settings managers manage"
+      (testing "a settings manager can change site-name"
         (mt/with-temporary-setting-values [site-name "Metabase"]
           (mt/user-http-request manager :put 204 "setting/site-name" {:value "Test Site"})))
       (testing "a settings manager who isn't an admin can't change whether synced content is marked as official"
         (mt/with-temporary-setting-values [git-sync-mark-official true]
           (mt/user-http-request manager :put 403 "setting/git-sync-mark-official" {:value false})
           (is (true? (remote-sync.settings/git-sync-mark-official)))))
-      (testing "an admin can"
+      (testing "an admin can change whether synced content is marked as official"
         (mt/with-temporary-setting-values [git-sync-mark-official true]
           (mt/user-http-request :crowberto :put 204 "setting/git-sync-mark-official" {:value false})
           (is (false? (remote-sync.settings/git-sync-mark-official))))))))

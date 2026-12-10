@@ -2396,8 +2396,7 @@
   (rename-setting-rows! (set/map-invert remote-sync-setting-renames)))
 
 (defn- verified-item-exists?
-  "Whether a non-archived row of `table` exists whose most recent moderation review, with `item-type` for its moderated
-  item type, verified it."
+  "Whether `table` has a non-archived row whose most recent `item-type` moderation review has the status `verified`."
   [table item-type]
   (t2/exists? :moderation_review
               {:join  [[table :item] [:= :item.id :moderation_review.moderated_item_id]]

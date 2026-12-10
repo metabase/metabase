@@ -254,8 +254,9 @@
 
 (defn save!
   "Saves the remote sync `settings`, except those set by environment variables, in the default worktree only, checking
-  the repository first when they change it, refusing a switch to read-only while there are worktrees, turning remote
-  sync off and deleting the worktrees for a blank URL and syncing `default-branch` when they name none."
+  the repository first when they change it, refusing a switch to read-only while there are worktrees, and syncing
+  `default-branch` when they name none. A blank URL turns remote sync off: it deletes the worktrees, clears the URL,
+  token, branch and `git-sync-branch-read-only`, and resets `git-sync-mark-official` to on."
   [settings default-branch]
   (mdb/check-default-worktree (tru "Git integration settings can only be changed in the default worktree."))
   (let [settings (into {} (remove #(= :env (setting/get-raw-value-source (key %)))) (select-keys settings setting-keys))]

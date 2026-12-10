@@ -3276,7 +3276,7 @@
 
 (defn- insert-reviewed-item!
   "Inserts a card or dashboard, as `item-type` says, with the column values `values`, and a moderation review of it for
-  each of `statuses`, the last one most recent."
+  each of `statuses`, the last one most recent, all by one new user with a fixed email: call it once per app DB."
   [item-type values statuses]
   (let [user-id (t2/insert-returning-pk! :core_user {:first_name  "Test"
                                                      :last_name   "User"
