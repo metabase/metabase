@@ -131,6 +131,7 @@ To configure default currency settings:
 
    - **Unit of currency:** if you do most of your business in a particular currency, you can specify that here.
    - **Currency label style:** whether you want to have your currencies labeled with a symbol, a code (like "USD"), or its full name.
+   - **Currency label position:** whether to show the currency label before or after the amount. Currency names always appear after the amount.
 
 ## Configure localization with environment variables
 
