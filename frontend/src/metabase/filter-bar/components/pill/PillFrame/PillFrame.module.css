@@ -1,12 +1,45 @@
 .frame {
+  gap: var(--filter-bar-pill-gap, var(--mantine-spacing-xxs));
   height: var(--pill-height);
+  padding: var(
+    --filter-bar-pill-padding,
+    var(--mantine-spacing-xxs) var(--mantine-spacing-xs)
+      var(--mantine-spacing-xxs) var(--mantine-spacing-xxs)
+  );
+  border-radius: var(--filter-bar-pill-radius, var(--mantine-radius-lg));
+  background-color: var(
+    --filter-bar-pill-bg,
+    var(--mb-color-background_surface-primary)
+  );
+  color: var(--filter-bar-pill-color, inherit);
   box-shadow: var(--filter-bar-pill-shadow, var(--mantine-shadow-xs_outline));
   cursor: pointer;
-  transition: box-shadow 120ms;
+  transition:
+    background-color 120ms,
+    box-shadow 120ms;
 
-  &:hover,
-  &[data-selected],
-  &[data-editing] {
+  &[data-pl="sm"] {
+    padding-left: var(--mantine-spacing-sm);
+  }
+
+  &:hover {
+    background-color: var(
+      --filter-bar-pill-hover-bg,
+      var(--filter-bar-pill-bg, var(--mb-color-background_surface-primary))
+    );
+    box-shadow: var(
+      --filter-bar-pill-hover-shadow,
+      var(--filter-bar-pill-shadow, var(--mantine-shadow-xs_outline)),
+      0 0 0 1px
+        var(
+          --filter-bar-ring-gap-color,
+          var(--mb-color-background_page-secondary)
+        ),
+      0 0 0 2px var(--mb-color-core-filter)
+    );
+  }
+
+  &[data-selected] {
     box-shadow:
       var(--filter-bar-pill-shadow, var(--mantine-shadow-xs_outline)),
       0 0 0 1px
@@ -18,6 +51,21 @@
   }
 
   &[data-editing] {
+    background-color: var(
+      --filter-bar-draft-bg,
+      var(--filter-bar-pill-bg, var(--mb-color-background_surface-primary))
+    );
+    color: var(--filter-bar-draft-color, inherit);
+    box-shadow: var(
+      --filter-bar-draft-shadow,
+      var(--filter-bar-pill-shadow, var(--mantine-shadow-xs_outline)),
+      0 0 0 1px
+        var(
+          --filter-bar-ring-gap-color,
+          var(--mb-color-background_page-secondary)
+        ),
+      0 0 0 2px var(--mb-color-core-filter)
+    );
     cursor: text;
     transition: none;
   }
@@ -31,5 +79,9 @@
           var(--mb-color-background_page-secondary)
         ),
       0 0 0 2px var(--mb-color-feedback-negative);
+  }
+
+  & .remove:not(:hover) {
+    color: var(--filter-bar-pill-remove-color, var(--ai-color));
   }
 }

@@ -18,6 +18,31 @@
   }
 }
 
+[data-editing] .part[data-part]:hover {
+  background-color: var(
+    --filter-bar-draft-part-hover-bg,
+    var(
+      --filter-bar-part-hover-bg,
+      var(--mb-color-background_surface-secondary)
+    )
+  );
+}
+
+.part.column,
+.part.expression {
+  color: var(--filter-bar-column-color, var(--mb-color-text-primary));
+}
+
+.part.value {
+  color: var(--filter-bar-value-color, var(--mb-color-core-filter-strong));
+}
+
+.part.operator {
+  color: var(--filter-bar-operator-color, var(--mb-color-text-secondary));
+  font-weight: var(--filter-bar-operator-font-weight, normal);
+  opacity: var(--filter-bar-operator-opacity, 1);
+}
+
 .column {
   border-radius: var(--mantine-radius-sm) var(--mantine-radius-xxxs)
     var(--mantine-radius-xxxs) var(--mantine-radius-sm);

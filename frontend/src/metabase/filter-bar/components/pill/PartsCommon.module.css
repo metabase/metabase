@@ -53,3 +53,7 @@
       var(--mantine-radius-xxxs) var(--mantine-radius-sm);
   }
 }
+
+.icon {
+  color: var(--filter-bar-value-color, var(--mb-color-core-filter-strong));
+}

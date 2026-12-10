@@ -1,3 +1,7 @@
+.root {
+  padding-right: var(--filter-bar-padding-right, var(--mantine-spacing-xxl));
+}
+
 .editor {
   --row-height: var(--filter-bar-row-height, 2.125rem);
   --pill-height: var(--filter-bar-pill-height, 1.625rem);
