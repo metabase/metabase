@@ -280,6 +280,38 @@ describe("TypeFilterContent", () => {
     expect(screen.getByLabelText("Question")).toBeChecked();
   });
 
+  it("should keep an unapplied selection when the applied types only change order", async () => {
+    setupSearchEndpoints([
+      createMockSearchResult({ model: "dashboard", id: 1, name: "Revenue" }),
+      createMockSearchResult({ model: "card", id: 2, name: "Revenue by week" }),
+      createMockSearchResult({ model: "table", id: 3, name: "Revenue" }),
+    ]);
+
+    const Harness = () => {
+      const [value, setValue] = useState<EnabledSearchModel[]>([
+        "card",
+        "table",
+      ]);
+      return (
+        <>
+          <button onClick={() => setValue(["table", "card"])}>Reorder</button>
+          <TypeFilterContent value={value} onChange={jest.fn()} />
+        </>
+      );
+    };
+
+    renderWithProviders(<Harness />, {
+      withRouter: true,
+      initialRoute: "/search?q=revenue&type=card&type=table",
+    });
+    await waitForLoaderToBeRemoved();
+    await userEvent.click(screen.getByLabelText("Dashboard"));
+
+    await userEvent.click(screen.getByText("Reorder"));
+
+    expect(screen.getByLabelText("Dashboard")).toBeChecked();
+  });
+
   it("should only display available types", async () => {
     await setup({ availableModels: TEST_TYPE_SUBSET });
 

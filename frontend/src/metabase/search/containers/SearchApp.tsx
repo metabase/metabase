@@ -108,7 +108,7 @@ export function SearchApp() {
               />
               <Group justify="flex-end" align="center" my="1rem">
                 <PaginationControls
-                  showTotal
+                  showTotal={!data?.model_counts_capped}
                   pageSize={PAGE_SIZE}
                   page={page}
                   itemsLength={list.length}

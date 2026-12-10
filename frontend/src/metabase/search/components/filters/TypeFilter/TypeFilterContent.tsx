@@ -48,8 +48,8 @@ export const TypeFilterContent: SearchFilterDropdown<"type">["ContentComponent"]
       value ?? [],
     );
     // When the applied types change while the popover is open, as on browser Back, drop the unapplied selection.
-    // Compared by contents, since the parent can pass a new array on every render.
-    const valueKey = (value ?? []).join(",");
+    // Compared as a set, since the parent can pass a new array on every render, in URL order.
+    const valueKey = [...(value ?? [])].sort().join(",");
     const [appliedKey, setAppliedKey] = useState(valueKey);
     if (valueKey !== appliedKey) {
       setAppliedKey(valueKey);
