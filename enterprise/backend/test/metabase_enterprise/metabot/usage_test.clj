@@ -265,9 +265,10 @@
                                                                                  :completionTokens 30}}]))]
           (try
             (is (= "Orders by month"
-                   (#'conversation-title/generate! conversation-id "internal" "Show orders by month")))
-            (is (= ["conversation_title"]
-                   (t2/select-fn-vec :source :model/AiUsageLog :conversation_id conversation-id)))
+                   (#'conversation-title/generate! conversation-id {:audience :internal, :profile-id :internal}
+                                                   "Show orders by month")))
+            (is (= [{:source "conversation_title", :profile_id "internal"}]
+                   (t2/select [:model/AiUsageLog :source :profile_id] :conversation_id conversation-id)))
             (finally
               (t2/delete! :model/AiUsageLog :conversation_id conversation-id))))))))
 
@@ -655,7 +656,7 @@
     (let [;; `user-intent-classification` is short-circuited in `log-ai-usage!` and never written to
           ;; ai_usage_log, so the views don't need a CASE branch for it.
           sources  (disj @#'ee.usage/known-sources "user-intent-classification")
-          profiles @#'ee.usage/known-profile-ids]
+          profiles (#'ee.usage/known-profile-ids)]
       (doseq [[view expected] {"ai_usage_log"          sources
                                ;; v_metabot_conversations maps both the source and the profile id, never takes a
                                ;; conversation's source from its title call, and never sees custom expression generation calls,

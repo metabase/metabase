@@ -613,6 +613,16 @@
   [driver database f]
   ((get-method driver/do-with-test-connection :sql-jdbc) driver database f))
 
+;; Not the Postgres impls, which set `standard_conforming_strings` before each statement. Redshift has no such
+;; parameter and refuses the `SET`.
+(defmethod driver/execute-on-connection! :redshift
+  [driver conn query]
+  ((get-method driver/execute-on-connection! :sql-jdbc) driver conn query))
+
+(defmethod driver/query-on-connection :redshift
+  [driver conn query opts]
+  ((get-method driver/query-on-connection :sql-jdbc) driver conn query opts))
+
 (defn- prepare-statement ^PreparedStatement [^Connection conn sql]
   (.prepareStatement conn
                      sql
@@ -792,7 +802,8 @@
     {:classname                     "com.amazon.redshift.jdbc42.Driver"
      ;; https://docs.aws.amazon.com/redshift/latest/mgmt/jdbc20-configure-authentication-ssl.html#jdbc20-configure-iam-authentication
      :subprotocol                   (if (and (string? auth-mode)
-                                             (re-find #"^iam" auth-mode))
+                                             (re-find #"^iam" auth-mode)
+                                             (not (driver-api/is-hosted?)))
                                       "redshift:iam"
                                       "redshift")
      :subname                       (str "//" host ":" port "/" (or db dbname))
@@ -1591,8 +1602,8 @@
       (str "%," esc "=%")])))
 
 (defn- revoke-read-access-sqls
-  "The statements that revoke every grant `username` holds in `schemas`, found as [[driver/destroy-workspace-isolation!]]
-  finds them, so a schema without a grant, or one that no longer exists, gets none."
+  "The statements that revoke every grant `username` holds in `schemas`, from its schema, table and column grants and
+  its default privileges. A schema without a grant, or one that no longer exists, gets none."
   [conn username schemas]
   (let [quoted-user (quote-field username)]
     (concat
@@ -1604,7 +1615,15 @@
            :when  (contains? schemas schema)
            fmt    ["REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA %s FROM %s"
                    "REVOKE ALL PRIVILEGES ON SCHEMA %s FROM %s"]]
-       (format fmt (quote-schema schema) quoted-user)))))
+       (format fmt (quote-schema schema) quoted-user))
+     ;; column privileges are listed apart from relation privileges, and a REVOKE on a table may not reach them
+     (for [{:keys [namespace_name relation_name column_name privilege_type]}
+           (jdbc/query conn [(str "SELECT namespace_name, relation_name, column_name, privilege_type "
+                                  "FROM svv_column_privileges WHERE identity_name = ? AND identity_type = 'user'")
+                             username])
+           :when (contains? schemas namespace_name)]
+       (format "REVOKE %s (%s) ON TABLE %s.%s FROM %s" privilege_type (quote-field column_name)
+               (quote-schema namespace_name) (quote-field relation_name) quoted-user)))))
 
 (defmethod driver/revoke-workspace-read-access! :redshift
   [_driver database workspace schemas]
@@ -1626,7 +1645,9 @@
     (when-let [left (seq (jdbc/with-db-transaction [t-conn spec]
                            (start-workspace-transaction! t-conn)
                            (doall (revoke-read-access-sqls t-conn username schemas))))]
-      (throw (ex-info (format "Workspace user %s keeps privileges this login could not revoke. Have their grantor run: %s"
+      (throw (ex-info (format (str "Workspace user %s keeps privileges that other users granted, and this login cannot "
+                                   "revoke them. The privileges this login could revoke are revoked. Have each "
+                                   "grantor run its statement, then retry: %s")
                               (quote-field username) (str/join "; " left))
                       {:status-code 412, :user username})))
     nil))

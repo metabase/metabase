@@ -1,4 +1,4 @@
-# Widen and narrow a live workspace (hardening, #88664)
+# Widen and narrow a live workspace (master, #88664)
 // MB Code adds an input schema to one database of a live workspace, downloads the new config, then removes the
 // schema again. A parent sync before the add, and the sidecar's schema filter update and sync after it, are not
 // operations of these specs, so they are not steps.

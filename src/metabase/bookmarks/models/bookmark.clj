@@ -50,6 +50,7 @@
    [:name                                ms/NonBlankString]
    [:authority_level    {:optional true} [:maybe :string]]
    [:is_remote_synced   {:optional true} :boolean]
+   [:collection_type    {:optional true} :string]
    [:card_type          {:optional true} [:maybe ::queries.schema/card.type]]
    [:description        {:optional true} [:maybe :string]]
    [:display            {:optional true} [:maybe :string]]])
@@ -62,7 +63,7 @@
                             ;; If not a collection then remove collection properties
                             ;; to avoid shadowing the "real" properties.
                             (not= (:type result) "collection")
-                            (dissoc :collection.description :collection.name)
+                            (dissoc :collection.description :collection.name :collection.collection_type)
                             ;; If not a document then remove document properties
                             ;; to avoid shadowing the "real" properties.
                             (not= (:type result) "document")
@@ -77,7 +78,7 @@
                             (:card_type normalized-result) (update :card_type keyword))]
     (-> normalized-result
         (select-keys [:item_id :type :name :card_type :description :display
-                      :authority_level :is_remote_synced])
+                      :authority_level :is_remote_synced :collection_type])
         (assoc :id id-str))))
 
 (mu/defn bookmarks-for-user :- [:sequential BookmarkResult]

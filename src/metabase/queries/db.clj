@@ -8,7 +8,6 @@
    [metabase.collections.listing :as collections.listing]
    [metabase.collections.models.collection :as collection]
    [metabase.collections.models.collection.root :as collection.root]
-   [metabase.collections.schema :as collections.schema]
    [metabase.embedding.settings :as embed.settings]
    [metabase.funnysql.schema :as funnysql.schema]
    [metabase.lib-be.schema :as lib-be.schema]
@@ -246,6 +245,12 @@
                                   :group-by [:card_id]})
                       card-ids))
 
+(mu/defn card-summary
+  "The name, kind, database, table and trash state of the Card with `card-id`, or nil. It reads none of the query
+  columns, so the card schema upgrade does not run."
+  [card-id :- ::lib.schema.id/card]
+  (t2/select-one [:model/Card :id :name :type :query_type :database_id :table_id :archived] :id card-id))
+
 (def ^:private referenced-run-contexts
   "Contexts of runs of a Card made to feed another entity, not to show the Card's own results."
   ["dynamic-goal"])
@@ -255,6 +260,30 @@
   `query_execution.context` column, qualified as the query needs."
   [context-column]
   [:or [:= context-column nil] [:not-in context-column referenced-run-contexts]])
+
+(mu/defn card-newest-runs
+  "The `limit` newest QueryExecutions of the Card with `card-id`, newest first: when each started, its context, the
+  `:database_id` that it ran on, whether database routing chose that database (`:is_db_routed`), and its `:error`,
+  which is nil for a run that succeeded. The `:database_id` is not the database of the Card when the run was routed to
+  a destination database, or when the Card moved to another database after the run. Runs in `referenced-run-contexts`
+  don't count."
+  [card-id :- ::lib.schema.id/card
+   limit   :- ms/PositiveInt]
+  (t2/select [:model/QueryExecution :started_at :context :database_id :is_db_routed :error]
+             {:where    [:and [:= :card_id card-id] (not-referenced-run :context)]
+              :order-by [[:started_at :desc]]
+              :limit    limit}))
+
+(mu/defn card-newest-success-started-at
+  "When the newest QueryExecution of the Card with `card-id` that succeeded started, or nil. Runs in
+  `referenced-run-contexts` don't count."
+  [card-id :- ::lib.schema.id/card]
+  ;; The order and the limit, not `max`, let the database walk the `(card_id, started_at)` index back and stop at the
+  ;; first success.
+  (t2/select-one-fn :started_at [:model/QueryExecution :started_at]
+                    {:where    [:and [:= :card_id card-id] [:= :error nil] (not-referenced-run :context)]
+                     :order-by [[:started_at :desc]]
+                     :limit    1}))
 
 (defn- own-uncached-runs
   "Where-clause for the uncached executions of `card-ids`. Runs in `referenced-run-contexts` don't count."
@@ -384,6 +413,21 @@
   "The DashboardCards showing the Cards with `card-ids`."
   [card-ids :- [:sequential ::lib.schema.id/card]]
   (mdb/select-batched #(t2/select :model/DashboardCard :card_id [:in %]) card-ids))
+
+(mu/defn dashcards-showing-cards
+  "The DashboardCards that have one of the Cards with `card-ids` as their card, or as a series when they have no card:
+  a series Card draws its goals only there."
+  [card-ids :- [:sequential ::lib.schema.id/card]]
+  (mdb/select-batched #(t2/select :model/DashboardCard
+                                  {:where [:or
+                                           [:in :card_id %]
+                                           [:and
+                                            [:= :card_id nil]
+                                            [:in :id ^:allow-subquery
+                                             {:select [:dashboardcard_id]
+                                              :from   [(t2/table-name :model/DashboardCardSeries)]
+                                              :where  [:in :card_id %]}]]]})
+                      card-ids))
 
 (mu/defn dashcard-series-for-cards
   "The `:id`, `:card_id` and `:dashboard_id` of each DashboardCardSeries showing one of the Cards with `card-ids`, with
@@ -894,23 +938,6 @@
   [card-id      :- ::lib.schema.id/card
    last-used-at :- ms/TemporalInstant]
   (t2/update! :model/Card :id card-id {:last_used_at last-used-at}))
-
-(mu/defn shift-card-positions! :- :int
-  "Add or subtract one from the `collection_position` of the Cards in the Collection with `collection-id` whose position is
-  in `positions`, `{:from n :to m}` with either bound left out, as `direction` says, returning the number updated."
-  [collection-id :- [:maybe ::lib.schema.id/collection]
-   positions     :- ::collections.schema/positions
-   direction     :- ::collections.schema/position-direction]
-  (t2/update! :model/Card {:collection_id       collection-id
-                           :collection_position (collection/position-clause positions)}
-              {:collection_position [direction :collection_position 1]}))
-
-(mu/defn cards-at-positions
-  "The Cards in the Collection with `collection-id` whose `collection_position` is in `positions`, `{:from n :to m}` with
-  either bound left out."
-  [collection-id :- [:maybe ::lib.schema.id/collection]
-   positions     :- ::collections.schema/positions]
-  (t2/select :model/Card :collection_id collection-id :collection_position (collection/position-clause positions)))
 
 (mu/defn positioned-cards-in-collections :- [:sequential [:map {:closed true}
                                                           [:id                  ms/PositiveInt]

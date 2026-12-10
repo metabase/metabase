@@ -418,7 +418,7 @@ describe("TablePicker", () => {
         schema: SINGLE_SCHEMA.name,
         name: "HIDDEN",
         display_name: "Hidden",
-        visibility_type: "hidden",
+        data_layer: "hidden",
         initial_sync_status: "complete",
       });
       const { onChange } = setup({ searchTables: [hiddenTable] });

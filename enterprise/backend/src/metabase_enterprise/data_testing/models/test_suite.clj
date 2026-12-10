@@ -4,13 +4,14 @@
   (:require
    [malli.util :as mut]
    [metabase-enterprise.data-testing.db :as data-testing.db]
+   [metabase-enterprise.data-testing.permissions :as data-testing.permissions]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.data-testing.serialization :as data-testing.serialization]
    [metabase-enterprise.data-testing.suite :as data-testing.suite]
-   [metabase.api.common :as api]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as mdb]
    [metabase.audit-app.core :as audit]
+   [metabase.eid-translation.spec :as eid-translation]
    [metabase.events.core :as events]
    [metabase.models.interface :as mi]
    [metabase.remote-sync.core :as remote-sync]
@@ -40,16 +41,9 @@
 
 ;;; ------------------------------------------------- Permissions --------------------------------------------------
 
-(defn- may-change-suites?
-  "Whether the current user may create, change, or delete test suites: they may enter Data Studio, and remote sync,
-  which syncs every suite, does not keep synced content read-only."
-  []
-  (and (api/entitled-data-analyst?)
-       (not (remote-sync/read-only?))))
-
 (defmethod mi/can-create? :model/TestSuite
   [_model _suite]
-  (may-change-suites?))
+  (data-testing.permissions/may-change?))
 
 (defmethod mi/can-update? :model/TestSuite
   [suite _changes]
@@ -60,14 +54,12 @@
 (methodical/defmethod t2/batched-hydrate [:model/TestSuite :can_read]
   "Whether the current user may read each suite: any suite, when they may enter Data Studio."
   [_model k suites]
-  (let [answer (boolean (api/entitled-data-analyst?))]
-    (mapv #(vary-meta % assoc k answer) suites)))
+  (data-testing.permissions/hydrate-can-read k suites))
 
 (methodical/defmethod t2/batched-hydrate [:model/TestSuite :can_write]
   "Whether the current user may change or delete each suite."
   [_model k suites]
-  (let [answer (may-change-suites?)]
-    (mapv #(assoc % k answer) suites)))
+  (data-testing.permissions/hydrate-can-write k suites))
 
 (methodical/defmethod t2/batched-hydrate [:model/TestSuite :can_query]
   "Whether the current user may run each suite: they may read it and run every one of its members, which an empty suite
@@ -277,7 +269,7 @@
    :transform     {:creator_id serialization/user-transform}
    :children      {:members :model/TestSuiteMember}
    :insert!       #(create-test-suites! % {:writer :import})
-   :update!       #(update-test-suites! % {:writer :import})
+   :update!       #(do (update-test-suites! % {:writer :import}) %)
    :delete!       delete-test-suites!
    :storage-paths data-testing.serialization/test-suite-storage-paths})
 
@@ -302,3 +294,6 @@
   ;; No filter clause: every suite syncs, whatever its members, and a run reports a member the instance lacks as
   ;; missing.
   {:synced-items data-testing.db/synced-test-suite-items})
+
+(defmethod eid-translation/spec :model/TestSuite [_model]
+  {:names [:test-suite]})

@@ -7,6 +7,7 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
    [metabase.queries.models.card :as card]
+   [metabase.queue-listener.core :as queue-listener]
    [metabase.search.appdb.index :as search.index]
    [metabase.search.core :as search]
    [metabase.search.engine :as search.engine]
@@ -19,6 +20,7 @@
    [metabase.util.json :as json]
    [metabase.util.queue :as queue]
    [metabase.warehouse-schema.models.table :as table]
+   [metabase.warehouse-schema.models.table-user-settings :as table-user-settings]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -342,17 +344,18 @@
     (search.tu/with-appdb-search-if-available-without-fallback
       (mt/with-temp [:model/Database {db-id :id} {}]
         (mt/with-model-cleanup [:model/Table]
-          (table/create-tables! [(assoc (dissoc (mt/with-temp-defaults :model/Table) :created_at :updated_at)
-                                        :db_id          db-id
-                                        :name           "Curatedgoldtbl"
-                                        :active         true
-                                        :data_authority :authoritative
-                                        :data_layer     :final)])
-          (let [result (->> (search.tu/search-results "Curatedgoldtbl")
-                            (filter (comp #{"table"} :model))
-                            first)]
-            (is (=? {:model "table" :curated true :data_authority "authoritative" :data_layer "final"}
-                    result))))))))
+          (let [[{table-id :id}] (table/create-tables! [(assoc (dissoc (mt/with-temp-defaults :model/Table)
+                                                                       :created_at :updated_at)
+                                                               :db_id      db-id
+                                                               :name       "Curatedgoldtbl"
+                                                               :active     true
+                                                               :data_layer :final)])]
+            (table-user-settings/create-table-user-settings! [{:table_id table-id :is_published true}])
+            (let [result (->> (search.tu/search-results "Curatedgoldtbl")
+                              (filter (comp #{"table"} :model))
+                              first)]
+              (is (=? {:model "table", :curated true, :data_layer "final"}
+                      result)))))))))
 
 (defn- queued-updates!
   "Run `f` with a fresh ingestion queue swapped in, and return the updates that end up on it."
@@ -405,7 +408,7 @@
             (is (= [update later-update] @indexed)))
           (finally
             (deliver release-batch true)
-            (queue/stop-listening! listener-name)))))))
+            (queue-listener/stop-listening! listener-name)))))))
 
 (deftest await-pending-updates-after-ingestion-error-test
   (let [listener-name (str (random-uuid))
@@ -424,7 +427,7 @@
           (is (true? (search.ingestion/await-pending-updates! 2000)))
           (is (true? (deref attempted 2000 ::timeout)))
           (finally
-            (queue/stop-listening! listener-name)))))))
+            (queue-listener/stop-listening! listener-name)))))))
 
 (deftest after-commit-runs-steps-on-the-committing-thread-test
   (testing "after-commit! steps run on the thread that commits, before the transaction returns, and start no thread"

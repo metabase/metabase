@@ -5,6 +5,7 @@ import { screen, waitFor, within } from "__support__/ui";
 import { dayjs } from "metabase/dayjs";
 import { reinitialize } from "metabase/plugins";
 import type { TokenFeatures } from "metabase-types/api";
+import { createMockUser } from "metabase-types/api/mocks";
 
 import {
   CREATED_GRANT_ID,
@@ -25,6 +26,10 @@ const PRO_CLOUD_FEATURES: Partial<TokenFeatures> = {
   sandboxes: true,
   whitelabel: true,
   audit_app: true,
+};
+
+const DOCTOR_FEATURES: Partial<TokenFeatures> = {
+  "metabot-doctor": true,
 };
 
 const PRO_SELF_HOSTED_FEATURES: Partial<TokenFeatures> = {
@@ -62,6 +67,42 @@ describe("Help (EE)", () => {
     ).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Request a helping hand" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows the troubleshooting chat with the `metabot-doctor` feature", async () => {
+    setup({ tokenFeatures: DOCTOR_FEATURES });
+
+    expect(
+      await screen.findByRole("heading", { name: "Troubleshoot with Metabot" }),
+    ).toBeInTheDocument();
+  });
+
+  it("does not show the troubleshooting chat without the `metabot-doctor` feature", async () => {
+    setup({ tokenFeatures: PRO_CLOUD_FEATURES });
+
+    expect(
+      await screen.findByRole("heading", { name: "Diagnostic info" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: /Troubleshoot with/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("does not show the troubleshooting chat to a non-admin with the Monitoring permission", async () => {
+    setup({
+      tokenFeatures: DOCTOR_FEATURES,
+      currentUser: createMockUser({
+        is_superuser: false,
+        permissions: { can_access_monitoring: true },
+      }),
+    });
+
+    expect(
+      await screen.findByRole("heading", { name: "Diagnostic info" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: /Troubleshoot with/ }),
     ).not.toBeInTheDocument();
   });
 

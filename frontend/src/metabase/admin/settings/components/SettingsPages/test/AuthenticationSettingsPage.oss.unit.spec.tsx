@@ -1,11 +1,27 @@
-import { screen } from "__support__/ui";
+import fetchMock from "fetch-mock";
+
+import { screen, waitFor, within } from "__support__/ui";
+import { apiKeyApi } from "metabase/admin/settings/api/api-key";
+import { settingsApi } from "metabase/settings";
+import type { ApiKey } from "metabase-types/api";
 
 import {
   type AuthCardCase,
   pauseResumeAndDeactivate,
   setup,
   setupStatefulAuthCards,
+  testApiKeys,
 } from "./AuthenticationSettingsPage.setup";
+
+const [developmentKey, productionKey] = testApiKeys;
+
+function createApiKeys(count: number): ApiKey[] {
+  return Array.from({ length: count }, (_, index) => ({
+    ...productionKey,
+    id: index + 1,
+    name: `API key ${index + 1}`,
+  }));
+}
 
 const GOOGLE_CARD: AuthCardCase = {
   name: "Google",
@@ -44,10 +60,12 @@ describe("AuthenticationSettingsPage (OSS)", () => {
 
   it("should render active badges for enabled and configured auth providers", async () => {
     await setup({
-      "google-auth-enabled": true,
-      "ldap-enabled": true,
-      "ldap-configured?": true,
-      "google-auth-configured": true,
+      extraSettings: {
+        "google-auth-enabled": true,
+        "ldap-enabled": true,
+        "ldap-configured?": true,
+        "google-auth-configured": true,
+      },
     });
 
     expect(await screen.findAllByText("Active")).toHaveLength(2);
@@ -55,10 +73,12 @@ describe("AuthenticationSettingsPage (OSS)", () => {
 
   it("should show paused badges for configured but not enabled auth providers", async () => {
     await setup({
-      "google-auth-enabled": false,
-      "ldap-enabled": false,
-      "ldap-configured?": true,
-      "google-auth-configured": true,
+      extraSettings: {
+        "google-auth-enabled": false,
+        "ldap-enabled": false,
+        "ldap-configured?": true,
+        "google-auth-configured": true,
+      },
     });
 
     expect(await screen.findAllByText("Paused")).toHaveLength(2);
@@ -71,12 +91,14 @@ describe("AuthenticationSettingsPage (OSS)", () => {
     "pauses, resumes and deactivates $card.name and leaves $otherCard.name alone",
     async ({ card, otherCard }) => {
       const { settings } = await setup({
-        "google-auth-enabled": true,
-        "google-auth-configured": true,
-        "google-auth-client-id": "example.apps.googleusercontent.com",
-        "ldap-enabled": true,
-        "ldap-configured?": true,
-        "ldap-host": "ldap.example.test",
+        extraSettings: {
+          "google-auth-enabled": true,
+          "google-auth-configured": true,
+          "google-auth-client-id": "example.apps.googleusercontent.com",
+          "ldap-enabled": true,
+          "ldap-configured?": true,
+          "ldap-host": "ldap.example.test",
+        },
       });
       setupStatefulAuthCards(settings, [GOOGLE_CARD, LDAP_CARD]);
 
@@ -88,4 +110,59 @@ describe("AuthenticationSettingsPage (OSS)", () => {
       });
     },
   );
+
+  it("should show the API keys card without a count when there are no keys", async () => {
+    const { store } = await setup({ apiKeys: [] });
+
+    const card = await screen.findByTestId("api-keys-setting");
+    expect(within(card).getByText("API Keys")).toBeInTheDocument();
+    expect(fetchMock.callHistory.calls("path:/api/api-key/count")).toHaveLength(
+      1,
+    );
+    // a count of 0 changes nothing visible, so wait for it before the negative check
+    await waitFor(() => {
+      expect(
+        apiKeyApi.endpoints.countApiKeys.select()(store.getState()).data,
+      ).toBe(0);
+    });
+    expect(within(card).queryByTestId("card-badge")).not.toBeInTheDocument();
+    expect(
+      within(card).getByRole("button", { name: "Set up" }),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    { apiKeys: [developmentKey], badge: "1 API Key" },
+    { apiKeys: createApiKeys(3), badge: "3 API Keys" },
+  ])(
+    "should show the number of API keys on the API keys card ($badge)",
+    async ({ apiKeys, badge }) => {
+      await setup({ apiKeys });
+
+      const card = await screen.findByTestId("api-keys-setting");
+      expect(await within(card).findByTestId("card-badge")).toHaveTextContent(
+        new RegExp(`^${badge}$`),
+      );
+      expect(
+        within(card).getByRole("button", { name: "Manage" }),
+      ).toBeInTheDocument();
+    },
+  );
+
+  it("should fall back to the authentication tab on the user provisioning tab", async () => {
+    const { store } = await setup({ tab: "user-provisioning" });
+
+    expect(await screen.findByTestId("google-setting")).toBeInTheDocument();
+    // the page picks its providers from the settings, so wait for them before the negative checks
+    await waitFor(() => {
+      expect(
+        settingsApi.endpoints.getSessionProperties.select()(store.getState())
+          .isSuccess,
+      ).toBe(true);
+    });
+    expect(screen.getByTestId("ldap-setting")).toBeInTheDocument();
+    expect(screen.getByTestId("api-keys-setting")).toBeInTheDocument();
+    expect(screen.queryByTestId("saml-setting")).not.toBeInTheDocument();
+    expect(screen.queryByText("User provisioning")).not.toBeInTheDocument();
+  });
 });

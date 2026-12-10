@@ -4,20 +4,23 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [compojure.response]
+   [java-time.api :as t]
    [metabase.api.common :as mb.api]
    [metabase.api.macros :as api.macros]
    [metabase.config.core :as config]
-   [metabase.lib.convert :as lib.convert]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.test-metadata :as meta]
    [metabase.llm.settings :as llm.settings]
    [metabase.llm.test-util :as llm.tu]
    [metabase.metabot.agent.core :as agent]
+   [metabase.metabot.agent.prompt-fingerprint :as prompt-fingerprint]
+   [metabase.metabot.ai :as metabot.ai]
    [metabase.metabot.api :as api]
    [metabase.metabot.config :as metabot.config]
    [metabase.metabot.context :as metabot.context]
    [metabase.metabot.conversation-title :as conversation-title]
+   [metabase.metabot.db :as metabot.db]
    [metabase.metabot.feedback :as metabot.feedback]
    [metabase.metabot.persistence :as metabot.persistence]
    [metabase.metabot.scope :as scope]
@@ -26,6 +29,8 @@
    [metabase.metabot.self.openrouter :as openrouter]
    [metabase.metabot.settings :as metabot.settings]
    [metabase.metabot.test-util :as mut]
+   [metabase.permissions.core :as perms]
+   [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.premium-features.core :as premium-features]
    [metabase.search.test-util :as search.tu]
    [metabase.server.streaming-response :as sr]
@@ -144,6 +149,13 @@
                                                :contextWindowTokens 1000}}
                             (u/seek #(= "finish" (:type %)) events))
                         "finish event carries accumulated and final-call context usage"))
+                  (testing "the finish event carries the server's elapsed time, and the stored reply gives the same number"
+                    (let [elapsed (get-in (u/seek #(= "finish" (:type %)) events) [:messageMetadata :elapsedMs])
+                          reply   (u/seek #(= :assistant (:role %)) messages)]
+                      (is (nat-int? elapsed))
+                      (is (= elapsed (metabot.persistence/elapsed-ms (:created_at reply) (:finished_at reply))))
+                      (is (= elapsed (:elapsedMs (u/seek #(= "agent" (:role %))
+                                                         (metabot.persistence/messages->client-messages messages)))))))
                   (is (=? {:user_id (mt/user->id :rasta)}
                           conv))
                   ;; Native agent stores parts in the v2 at-rest format
@@ -203,6 +215,54 @@
                         (t2/select-one :model/MetabotMessage
                                        :conversation_id conversation-id :role "assistant")))))))))))
 
+(deftest native-agent-streaming-elapsed-time-of-one-clock-test
+  (testing "with the app database's clock two days behind this server's, the finish event's elapsed time holds no part
+            of those days"
+    (mt/with-temporary-setting-values [llm.settings/llm-providers llm.tu/default-connections
+                                       metabot.settings/llm-metabot-provider test-provider]
+      (binding [scope/*current-user-metabot-permissions* scope/all-yes-permissions]
+        (let [conversation-id (str (random-uuid))
+              app-db-now      (mt/original-fn #'metabot.db/app-db-now)
+              start-turn!     (mt/original-fn #'metabot.persistence/start-turn!)]
+          (mt/with-dynamic-fn-redefs [openrouter/openrouter (fn [_]
+                                                              (mut/mock-llm-response
+                                                               [{:type :start :id "msg-1"}
+                                                                {:type :text :text "Hello"}
+                                                                {:type  :usage       :usage {:promptTokens 10 :completionTokens 5}
+                                                                 :model "test-model" :id    "msg-1"}]))
+                                      conversation-title/ensure-title! (constantly {:status :missing})
+                                      ;; Both of the app database's times are two days behind: the time that it gives
+                                      ;; now, and the `created_at` that it stamped. Two days are more than the
+                                      ;; difference between any two zones, so no zone setting can hide them.
+                                      metabot.db/app-db-now #(t/minus (app-db-now) (t/days 2))
+                                      metabot.persistence/start-turn!
+                                      (fn [& args]
+                                        (let [turn       (apply start-turn! args)
+                                              created-at (t/minus (:assistant-created-at turn) (t/days 2))]
+                                          (t2/update! :model/MetabotMessage :id (:assistant-msg-id turn)
+                                                      {:created_at created-at})
+                                          (assoc turn :assistant-created-at created-at)))]
+            (mt/with-model-cleanup [:model/MetabotMessage
+                                    [:model/MetabotConversation :created_at]]
+              (let [response (mt/user-http-request :rasta :post 202 "metabot/agent-streaming"
+                                                   {:message         "Test one clock"
+                                                    :context         {}
+                                                    :conversation_id conversation-id
+                                                    :state           {}})
+                    elapsed  (->> (str/split-lines response)
+                                  (filter #(str/starts-with? % "data: "))
+                                  (remove #(= "data: [DONE]" %))
+                                  (map #(json/decode+kw (subs % 6)))
+                                  (u/seek #(= "finish" (:type %)))
+                                  :messageMetadata
+                                  :elapsedMs)
+                    reply    (t2/select-one :model/MetabotMessage :conversation_id conversation-id :role "assistant")]
+                (is (nat-int? elapsed))
+                (is (< elapsed 60000)
+                    "a time of this server's clock in the number makes it two days")
+                (is (= elapsed (metabot.persistence/elapsed-ms (:created_at reply) (:finished_at reply)))
+                    "the stored reply gives the same number")))))))))
+
 (deftest agent-streaming-offers-run-query-only-in-a-private-conversation-test
   (let [rasta (mt/user->id :rasta)]
     (mt/with-temporary-setting-values [llm.settings/llm-providers                       llm.tu/default-connections
@@ -234,6 +294,56 @@
                 (is (false? (offered? joined))))
               (testing "a Slack thread does not"
                 (is (false? (offered? thread)))))))))))
+
+(deftest agent-streaming-sql-editor-request-follows-native-query-permission-test
+  (mt/with-temp [:model/Database {other-db :id} {:engine :h2}]
+    (mt/with-no-data-perms-for-all-users!
+      (doseq [db-id [(mt/id) other-db]]
+        (perms/set-database-permission! (perms-group/all-users) db-id :perms/view-data :unrestricted)
+        (perms/set-database-permission! (perms-group/all-users) db-id :perms/create-queries :query-builder))
+      (mt/with-temporary-setting-values [llm.settings/llm-providers           llm.tu/default-connections
+                                         metabot.settings/llm-metabot-provider test-provider]
+        (binding [scope/*current-user-metabot-permissions* scope/all-yes-permissions]
+          (mt/with-model-cleanup [:model/MetabotMessage [:model/MetabotConversation :created_at]]
+            (let [ask! (fn []
+                         (let [requests (atom [])
+                               response (mt/with-dynamic-fn-redefs
+                                          [openrouter/openrouter
+                                           (fn [request]
+                                             (mut/mock-llm-response
+                                              (if (= 1 (count (swap! requests conj request)))
+                                                [{:type      :tool-input
+                                                  :id        "t1"
+                                                  :function  "create_sql_query"
+                                                  :arguments {:database_id (mt/id)
+                                                              :sql_query   "SELECT 1"
+                                                              :title       "SQL editor"}}]
+                                                [{:type :text :text "Done."}])))
+                                           conversation-title/ensure-title!
+                                           (constantly {:status :ready, :title "SQL editor"})]
+                                          (mt/user-http-request :rasta :post 202 "metabot/agent-streaming"
+                                                                {:message         "Open the SQL editor"
+                                                                 :context         {:capabilities ["permission:save_questions"
+                                                                                                  "permission:write_sql_queries"]}
+                                                                 :conversation_id (str (random-uuid))
+                                                                 :state           {}}))]
+                           {:sql-tool-offered? (contains? (set (map :tool-name (:tools (first @requests))))
+                                                          "create_sql_query")
+                            :sql-query-sent?   (str/includes? response "mbql.stage/native")}))]
+              (testing "a user who may not write SQL on any database is offered no SQL tool and sent no SQL query"
+                (let [{:keys [sql-tool-offered? sql-query-sent?]} (ask!)]
+                  (is (false? sql-tool-offered?))
+                  (is (false? sql-query-sent?))))
+              (testing "a user who may write SQL only on another database is sent no SQL query for this one"
+                (perms/set-database-permission! (perms-group/all-users) other-db
+                                                :perms/create-queries :query-builder-and-native)
+                (let [{:keys [sql-tool-offered? sql-query-sent?]} (ask!)]
+                  (is (true? sql-tool-offered?) "native permission on another database keeps the SQL tools")
+                  (is (false? sql-query-sent?))))
+              (testing "a user who may write SQL on this database is sent the SQL query"
+                (perms/set-database-permission! (perms-group/all-users) (mt/id)
+                                                :perms/create-queries :query-builder-and-native)
+                (is (true? (:sql-query-sent? (ask!))))))))))))
 
 (deftest native-agent-streaming-context-overflow-error-test
   (testing "an OpenRouter 400 for a request over the window streams the \"full\" copy and error code"
@@ -421,12 +531,12 @@
 
 (deftest conversation-title-generation-persists-title-test
   (mt/with-temp [:model/MetabotConversation {conversation-id :id} {:user_id (mt/user->id :rasta)}]
-    (let [generate-title! #(#'conversation-title/generate! conversation-id "default" "Show orders by month")
+    (let [generate-title! #(#'conversation-title/generate! conversation-id {:audience :internal} "Show orders by month")
           stored-title    #(t2/select-one-fn :title :model/MetabotConversation :id conversation-id)]
-      (mt/with-dynamic-fn-redefs [metabot.self/call-llm-structured (constantly {:title "\"Orders by Month!\""})]
+      (mt/with-dynamic-fn-redefs [metabot.ai/call-llm! (constantly {:title "\"Orders by Month!\""})]
         (is (= "Orders by Month" (generate-title!)))
         (is (= "Orders by Month" (stored-title))))
-      (mt/with-dynamic-fn-redefs [metabot.self/call-llm-structured (constantly {:title "Different title"})]
+      (mt/with-dynamic-fn-redefs [metabot.ai/call-llm! (constantly {:title "Different title"})]
         (is (nil? (generate-title!)))
         (is (= "Orders by Month" (stored-title)))))))
 
@@ -434,10 +544,10 @@
   (mt/with-temp [:model/MetabotConversation {conversation-id :id} {:user_id (mt/user->id :rasta)
                                                                    :title   "Existing Title"}]
     (mt/with-dynamic-fn-redefs
-      [metabot.self/call-llm-structured (fn [& _]
-                                          (throw (ex-info "should not generate" {})))]
+      [metabot.ai/call-llm! (fn [& _]
+                              (throw (ex-info "should not generate" {})))]
       (is (= {:status :ready :title "Existing Title"}
-             (conversation-title/ensure-title! conversation-id "default" "Show orders by month")))
+             (conversation-title/ensure-title! conversation-id {:audience :internal} "Show orders by month")))
       (is (= {:status "ready" :title "Existing Title"}
              (conversation-title/title-status conversation-id))))))
 
@@ -446,12 +556,12 @@
     (let [gate       (promise)
           call-count (atom 0)]
       (mt/with-dynamic-fn-redefs
-        [metabot.self/call-llm-structured (fn [& _]
-                                            (swap! call-count inc)
-                                            @gate
-                                            {:title "Recovered Title"})]
-        (let [future-1 (conversation-title/submit! conversation-id "default" "Show orders by month")
-              future-2 (conversation-title/submit! conversation-id "default" "Use a different prompt")]
+        [metabot.ai/call-llm! (fn [& _]
+                                (swap! call-count inc)
+                                @gate
+                                {:title "Recovered Title"})]
+        (let [future-1 (conversation-title/submit! conversation-id {:audience :internal} "Show orders by month")
+              future-2 (conversation-title/submit! conversation-id {:audience :internal} "Use a different prompt")]
           (is (some? future-1))
           (is (identical? future-1 future-2))
           (is (= {:status "pending" :title nil}
@@ -598,6 +708,12 @@
                  "finalize-assistant-turn! was called even though the client disconnected")
              (is (false? (:finished? stored-kwargs))
                  "the finalized turn is marked :finished? false — the cancel was detected")
+             (is (=? {:prompt-template          "internal.selmer"
+                      :prompt-template-hash     #"[0-9a-f]{64}"
+                      :custom-instructions-hash nil
+                      :tools-hash               #"[0-9a-f]{64}"}
+                     (:prompt-fingerprint stored-kwargs))
+                 "the aborted turn stores its prompt fingerprint")
              (is (= 2 (count (t2/select :model/MetabotMessage
                                         :conversation_id conversation-id)))
                  "start-turn! inserted exactly user + placeholder; no extra row from finalize"))))))))
@@ -757,6 +873,8 @@
                     "finalize-assistant-turn! is called from the finally even when setup threw")
                 (is (true? (:finished? @stored-kwargs))
                     "a thrown turn is :finished? true — `finished=false` is reserved for client aborts")
+                (is (nil? (:prompt-fingerprint @stored-kwargs))
+                    "a turn that failed before the agent built its prompt has no prompt fingerprint")
                 (is (=? {:message #"(?i)agent setup exploded"
                          :type    "clojure.lang.ExceptionInfo"
                          :data    {:status 503 :provider :test}}
@@ -768,6 +886,10 @@
                   (is (re-find #"(?i)agent setup exploded" response))
                   (is (str/includes? response "\"finishReason\":\"error\"")
                       "the errored stream is closed with a finish event")
+                  (is (re-find #"\"messageMetadata\":\{\"elapsedMs\":\d+\}" response)
+                      "that finish event carries the server's elapsed time")
+                  (is (some? (:finished-at @stored-kwargs))
+                      "the time it counts to goes into the row")
                   (is (str/includes? response "data: [DONE]")
                       "the stream terminates with [DONE]"))))))))))
 
@@ -922,33 +1044,16 @@
   [response]
   (get-in (streamed-start-event response) [:messageMetadata :userMessageId]))
 
-(def ^:private default-mock-parts
-  [{:type :start :id "msg-1"}
-   {:type :text :text "hi"}
-   {:type  :usage :usage {:promptTokens 1 :completionTokens 1}
-    :model "test-model" :id "msg-1"}])
-
 (def ^:private error-mock-parts
   [{:type :start :id "msg-1"}
    {:type :error :error {:message "boom"}}])
 
 (defn- with-mock-streaming-provider!
   "Runs `thunk` with the LLM provider mocked. Each provider call consumes the next
-  parts vector from `responses`, falling back to `default-mock-parts` once exhausted."
+  parts vector from `responses`, falling back to `mut/default-streaming-parts` once exhausted."
   ([thunk] (with-mock-streaming-provider! [] thunk))
   ([responses thunk]
-   (let [queue (atom (vec responses))]
-     (mt/with-temporary-setting-values [llm.settings/llm-providers llm.tu/default-connections
-                                        metabot.settings/llm-metabot-provider test-provider]
-       (binding [scope/*current-user-metabot-permissions* scope/all-yes-permissions]
-         (mt/with-dynamic-fn-redefs [openrouter/openrouter
-                                     (fn [_]
-                                       (let [[[parts]] (swap-vals! queue (comp vec rest))]
-                                         (mut/mock-llm-response (or parts default-mock-parts))))
-                                     conversation-title/submit! (constantly nil)]
-           (mt/with-model-cleanup [:model/MetabotMessage [:model/MetabotConversation :created_at]]
-             (thunk)
-             (is (empty? @queue) "unconsumed mock LLM responses"))))))))
+   (mut/do-with-mock-streaming-provider! responses (fn [_sent] (thunk)))))
 
 (deftest agent-streaming-rejects-unknown-profile-test
   (testing "agent-streaming rejects an unregistered profile, and an eval-only one where evals don't run, before starting a turn"
@@ -1100,7 +1205,7 @@
 (deftest agent-streaming-replaces-trailing-failed-turn-test
   (testing "a resubmit whose parent points before a mid-stream-errored turn replaces the failed pair"
     (with-mock-streaming-provider!
-      [default-mock-parts error-mock-parts default-mock-parts]
+      [mut/default-streaming-parts error-mock-parts mut/default-streaming-parts]
       (fn []
         (let [conversation-id (str (random-uuid))
               first-response  (mt/user-http-request :rasta :post 202 "metabot/agent-streaming"
@@ -1301,7 +1406,7 @@
                                                    :parent_message_id parent-id))
               (is (= [[conversation-id "first prompt"]
                       [conversation-id "first prompt"]]
-                     (mapv (fn [[conversation-id _profile-id message]]
+                     (mapv (fn [[conversation-id _audience message]]
                              [conversation-id message])
                            @title-requests))))))))))
 
@@ -1639,8 +1744,8 @@
   (testing "Native queries are properly adjusted"
     (let [mp (mt/metadata-provider)
           native (lib/native-query mp "select * from orders")
-          ;; existing usage -- do not use going forward
-          legacy #_{:clj-kondo/ignore [:deprecated-var]} (lib.convert/->legacy-MBQL native)
+          ;; legacy MBQL, written by hand: this test is about upgrading it
+          legacy {:database (mt/id), :type :native, :native {:query "select * from orders"}}
           items  [{:type "adhoc" :query legacy}
                   {:type "dashboard"}
                   {:type "model" :query legacy :chart_configs [{:query legacy}]}]
@@ -1924,3 +2029,74 @@
         (is (not (preloaded? (llm-request-for! "embedding_next"
                                                {"x-metabase-client" "embedding-iframe-full-app"}
                                                {:user_is_viewing [native-item]}))))))))
+
+;;; ------------------------------------------- Prompt fingerprint -------------------------------------------
+
+(def ^:private fingerprint-columns
+  [:prompt_template :prompt_template_hash :custom_instructions_hash :tools_hash])
+
+(defn- fingerprint-rows
+  "The role, deletion and prompt fingerprint columns of the conversation's messages, oldest first."
+  [conversation-id]
+  (t2/select (into [:model/MetabotMessage :id :role :deleted_at :error :finished] fingerprint-columns)
+             :conversation_id conversation-id
+             {:order-by [[:created_at :asc] [:id :asc]]}))
+
+(deftest agent-streaming-stores-prompt-fingerprint-test
+  (testing "a finished web chat turn holds the four fingerprint values on its assistant row"
+    (mt/with-premium-features #{:ai-controls}
+      (mt/with-temporary-setting-values [metabot-chat-system-prompt "Answer in French."]
+        (with-mock-streaming-provider!
+          (fn []
+            (let [conversation-id (str (random-uuid))]
+              (mt/user-http-request :rasta :post 202 "metabot/agent-streaming"
+                                    (agent-request conversation-id "hello"))
+              (let [[user assistant] (fingerprint-rows conversation-id)]
+                (is (=? {:role                     :assistant
+                         :prompt_template          "internal.selmer"
+                         :prompt_template_hash     #"[0-9a-f]{64}"
+                         :custom_instructions_hash (prompt-fingerprint/sha256-hex "Answer in French.")
+                         :tools_hash               #"[0-9a-f]{64}"}
+                        assistant))
+                (testing "the user row holds NULL"
+                  (is (= :user (:role user)))
+                  (is (= {} (u/remove-nils (select-keys user fingerprint-columns)))))))))))))
+
+(deftest agent-streaming-failed-setup-stores-no-prompt-fingerprint-test
+  (testing "a turn that fails before the agent is initialized stores NULL, and the row still records the failure"
+    (with-mock-streaming-provider!
+      (fn []
+        (let [conversation-id (str (random-uuid))
+              calls           (atom 0)]
+          (mt/with-dynamic-fn-redefs [agent/init-agent (fn [_]
+                                                         (swap! calls inc)
+                                                         (throw (ex-info "profile store down" {})))]
+            (mt/with-log-level [metabase.metabot.agent.core :fatal]
+              (mt/user-http-request :rasta :post 202 "metabot/agent-streaming"
+                                    (agent-request conversation-id "hello"))))
+          (is (= 1 @calls))
+          (let [[_user assistant] (fingerprint-rows conversation-id)]
+            (is (= {} (u/remove-nils (select-keys assistant fingerprint-columns))))
+            (is (true? (:finished assistant)))
+            (is (some? (:error assistant)))))))))
+
+(deftest agent-streaming-retry-stores-the-new-prompt-fingerprint-test
+  (testing "a retry writes the fingerprint of the new turn on the new assistant row"
+    (mt/with-premium-features #{:ai-controls}
+      (with-mock-streaming-provider!
+        (fn []
+          (let [conversation-id (str (random-uuid))
+                first-response  (mt/with-temporary-setting-values [metabot-chat-system-prompt "Answer in French."]
+                                  (mt/user-http-request :rasta :post 202 "metabot/agent-streaming"
+                                                        (agent-request conversation-id "hello")))]
+            (mt/with-temporary-setting-values [metabot-chat-system-prompt "Answer in Czech."]
+              (mt/user-http-request :rasta :post 202 "metabot/agent-streaming"
+                                    (agent-request conversation-id "hello"
+                                                   :retry_message_id (streamed-user-message-id first-response))))
+            (let [[superseded retried] (filter #(= :assistant (:role %)) (fingerprint-rows conversation-id))]
+              (is (some? (:deleted_at superseded)))
+              (is (nil? (:deleted_at retried)))
+              (is (= (prompt-fingerprint/sha256-hex "Answer in French.") (:custom_instructions_hash superseded)))
+              (is (= (prompt-fingerprint/sha256-hex "Answer in Czech.") (:custom_instructions_hash retried)))
+              (is (= (select-keys superseded [:prompt_template :prompt_template_hash :tools_hash])
+                     (select-keys retried [:prompt_template :prompt_template_hash :tools_hash]))))))))))

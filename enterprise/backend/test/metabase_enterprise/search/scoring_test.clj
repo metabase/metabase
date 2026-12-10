@@ -9,7 +9,9 @@
    [metabase-enterprise.search.scoring :as ee-scoring]
    [metabase.app-db.core :as mdb]
    [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.search.appdb.scoring-test :as appdb.scoring-test]
+   [metabase.search.core :as search]
    [metabase.search.in-place.scoring :as scoring]
    [metabase.search.scoring :as search.scoring]
    [metabase.search.test-util :as search.tu]
@@ -168,12 +170,11 @@
         (is (set/subset? #{"official collection score" "verified"} (score-result-names)))))))
 
 (deftest additional-scorers-follow-the-app-db-type-test
-  (testing "The curation scorers cast for the app DB type of the search, not of the one the namespace loaded with"
+  (testing "The verified scorer casts for the app DB type of the search, not of the one the namespace loaded with"
     (mt/with-premium-features #{:official-collections :content-verification}
       (doseq [db-type [:mysql :postgres]]
         (mt/with-dynamic-fn-redefs [mdb/db-type (constantly db-type)]
-          (is (= {:official-collection (search.scoring/truthy db-type :official_collection)
-                  :verified            (search.scoring/truthy db-type :verified)}
+          (is (= {:verified (search.scoring/truthy db-type :verified)}
                  (#'ee-scoring/additional-scorers))))))))
 
 (deftest appdb-official-collection-test
@@ -190,6 +191,75 @@
         (is (= [["collection" 1 "collection normal"]
                 ["collection" 2 "collection official"]]
                (appdb.scoring-test/search-results* "collection")))))))
+
+(deftest appdb-remote-synced-collection-test
+  (appdb.scoring-test/with-index-contents
+    [{:model "card" :id 1 :name "card normal"}
+     {:model "card" :id 2 :name "card synced" :is_remote_synced true}
+     {:model "card" :id 3 :name "card official" :official_collection true}
+     {:model "card" :id 4 :name "card official and synced" :official_collection true :is_remote_synced true}]
+    (let [scores (fn []
+                   (into {}
+                         (map (fn [{:keys [id all-scores]}]
+                                [id (some #(when (= :official-collection (:name %)) (:score %)) all-scores)]))
+                         (appdb.scoring-test/search-results** "card" {})))]
+      (testing "remote-synced items score as official ones, and a row with both flags scores 1"
+        (mt/with-premium-features #{:official-collections :remote-sync}
+          (is (= {1 0, 2 1, 3 1, 4 1} (scores)))))
+      (testing "items in remote-synced collections score only with the remote sync feature"
+        (mt/with-premium-features #{:official-collections}
+          (is (= {1 0, 2 0, 3 1, 4 1} (scores)))))
+      (testing "items in official collections score only with the official collections feature"
+        (mt/with-premium-features #{:remote-sync}
+          (is (= {1 0, 2 1, 3 0, 4 1} (scores))))))))
+
+(deftest data-picker-exact-name-match-outranks-library-metric-test
+  (mt/id)
+  (search.tu/with-temp-index-table
+    (let [mp    (mt/metadata-provider)
+          query (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                    (lib/aggregate (lib/count)))]
+      (mt/with-temp [:model/Collection library          {:name "Library" :type "library" :location "/" :is_remote_synced true}
+                     :model/Collection {metrics-id :id} {:name             "Metrics"
+                                                         :type             "library-metrics"
+                                                         :location         (str "/" (:id library) "/")
+                                                         :is_remote_synced true}
+                     :model/Card       {model-id :id}   {:name "Revenue" :type :model :dataset_query query}
+                     :model/Card       {metric-id :id}  {:name          "Revenue by month"
+                                                         :type          :metric
+                                                         :collection_id metrics-id
+                                                         :dataset_query query}]
+        (search/reindex! {:async? false :in-place? true})
+        (let [top-id (fn []
+                       (->> (appdb.scoring-test/search-results** "revenue" {:context :data-picker
+                                                                            :models  #{"dataset" "metric"}})
+                            (filter (comp #{model-id metric-id} :id))
+                            first
+                            :id))]
+          (testing "In the data picker, the item named exactly the search text ranks above a Library metric that contains it"
+            (testing "without remote sync"
+              (mt/with-premium-features #{}
+                (is (= model-id (top-id)))))
+            (testing "with remote sync"
+              (mt/with-premium-features #{:remote-sync}
+                (is (= model-id (top-id)))))))))))
+
+(deftest remote-synced-collection-score-test
+  (let [score (fn [item] (#'ee-scoring/official-collection-score item))
+        items [{}
+               {:collection_is_remote_synced true}
+               {:collection_is_remote_synced 1}
+               {:collection_is_remote_synced 1M}
+               {:collection_is_remote_synced (.getBytes "1")}
+               {:collection_authority_level "official"}
+               {:collection_authority_level "official" :collection_is_remote_synced true}
+               {:collection_is_remote_synced true :collection_type "library-metrics"}]]
+    (testing "in-place search scores a remote-synced item as an official one, and an item with both flags scores 1"
+      (mt/with-premium-features #{:official-collections :remote-sync}
+        (is (= [0 1 1 1 1 1 1 0] (mapv score items)))))
+    (testing "an item in a remote-synced collection scores only with the remote sync feature"
+      (mt/with-premium-features #{:official-collections}
+        (is (= [0 0 0 0 0 1 1 0] (mapv score items)))))))
 
 (deftest appdb-verified-test
   (appdb.scoring-test/with-index-contents

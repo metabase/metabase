@@ -11,7 +11,7 @@ Metabase provides tools for organizing your data and making it easier for people
 
 - [Transform your data into a shape appropriate for analytics](transforms/transforms-overview.md)
 - [Create authoritative, validated data sources](semantic-layer/library.md)
-- [Build a semantic layer to standardize definitions and metrics for people and AI](semantic-layer/metrics.md)
+- [Build a semantic layer to standardize definitions and metrics for people and AI](guide.md)
 - [Track lineage and dependencies of data and queries](tools/graph.md)
 - [Configure metadata, formatting, and display options for columns and tables](metadata/metadata-editing.md)
 - [Swap data sources in bulk](tools/replace-data-sources.md)

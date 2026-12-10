@@ -11,9 +11,9 @@ import { useLocation } from "metabase/router";
 import { Flex } from "metabase/ui";
 import { useLazyListMetabotAnalyticsConversationsQuery } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/api";
 import {
-  ConversationFilters,
+  MonitorFilters,
   useFilterOptions,
-} from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/components/ConversationFilters";
+} from "metabase-enterprise/monitor/components/MonitorFilters";
 
 import { ConversationsTable } from "./ConversationsTable";
 import { urlStateConfig } from "./utils";
@@ -67,7 +67,7 @@ export function ConversationsPage() {
       <MonitorMain>
         <MonitorHeaderTitle mb="sm">{t`Conversations`}</MonitorHeaderTitle>
 
-        <ConversationFilters
+        <MonitorFilters
           date={date}
           onDateChange={(val) => patchUrlState({ date: val, page: 0 })}
           userFilter={{

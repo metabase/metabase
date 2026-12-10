@@ -5,11 +5,11 @@
   A Table's entry holds nothing that belongs to one instance. A Table is its schema and name, and a Field is a name
   path in its Table, so two instances with different ids describe the same warehouse table with the same entry."
   (:require
-   [medley.core :as m]
    [metabase.driver.sync :as driver.s]
    [metabase.driver.util :as driver.u]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.sync.db :as sync.db]
+   [metabase.sync.metadata-sync.blocks :as blocks]
    [metabase.sync.metadata-sync.pages :as pages]
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
@@ -23,9 +23,9 @@
 (set! *warn-on-reflection* true)
 
 (def table-columns
-  "The Table columns an entry carries. `data_authority` is carried also when `data_source` is not (see
-  [[sent-data-sources]]): it is a curation of the Table that Metabot reads, and a seeded Metabase should treat the
-  Table as its sender does."
+  "The Table columns an entry carries.
+  The data authority is carried also when `data_source` is not (see [[sent-data-sources]]): it is a curation of the
+  Table, and a seeded Metabase should treat the Table as its sender does."
   [:schema :name :display_name :description :entity_type :data_layer :data_source :data_authority
    :field_order :caveats :points_of_interest :show_in_getting_started :owner_email :database_require_filter])
 
@@ -68,14 +68,21 @@
    :name   "sent as the last name of `:path`"})
 
 (mr/def ::schema-filter
-  "Which schemas of a Database to send, in the form of a Database's own schema filters."
-  [:map {:closed true}
+  "Which schemas of a Database to send, in the form of a Database's own schema filters. Open, as the maps of the wire
+  are."
+  [:map
    [:type     [:enum "inclusion" "exclusion"]]
    [:patterns :string]])
 
-(def max-path-length
+(def ^:private max-path-length
   "The most names a Field's path has: a Field nested deeper is not sent."
   50)
+
+(def max-table-name-length
+  "The most characters of a Table name that every app DB holds: 256 on H2 and Postgres, and 254 on MySQL. A Table
+  with a longer name is not sent, since a MySQL receiver cannot store it or its hash. The limit is part of the format:
+  a receiver takes every Table name that a sender of its format version sends."
+  254)
 
 (mr/def ::field
   [:map {:description "a Field's entry: its name path, and each of `field-columns` that has a value"}
@@ -104,10 +111,11 @@
     :else                      value))
 
 (defn- coercion-pair
-  "`field` with its effective type only when a coercion produces it: without one it repeats the base type."
-  [field]
+  "`field` with its effective type only when a coercion produces it, or when `user-set` (column names) names it:
+  otherwise it repeats the base type."
+  [field user-set]
   (cond-> field
-    (not (:coercion_strategy field)) (dissoc :effective_type)))
+    (not (or (:coercion_strategy field) (some #{"effective_type"} user-set))) (dissoc :effective_type)))
 
 (defn- user-set
   "The names of the columns of `sent` (names) that `user-set-columns` (the columns a user set) names, in a fixed order,
@@ -120,8 +128,8 @@
   and the greatest, and sync no longer keeps it up to date, so the analysis columns go with it."
   [:fingerprint :fingerprint_version :last_analyzed])
 
-(defn- without-analysis-of-sensitive
-  "`field` without the [[sensitive-left-out-columns]] when it is sensitive."
+(defn without-analysis-of-sensitive
+  "`field`, a Field or a Field entry, without the [[sensitive-left-out-columns]] when it is sensitive."
   [field]
   (if (= :sensitive (keyword (:visibility_type field)))
     (apply dissoc field sensitive-left-out-columns)
@@ -137,20 +145,27 @@
     (not-empty (vec (cond->> names
                       (some? (:fk_target_field_id field)) (remove #{"fk_target_field_id"}))))))
 
-(defn- field-entry [field path settings]
-  (-> (select-keys field field-columns)
-      without-analysis-of-sensitive
-      coercion-pair
-      (update-vals wire-value)
-      (assoc :path path
-             :user_set (field-user-set field settings))
-      u/remove-nils))
+(defn- column-values
+  "The values of `columns` in `row`, as a plain map. On a Toucan instance, a `get` of each column costs far less than
+  `select-keys`."
+  [row columns]
+  (zipmap columns (map #(get row %) columns)))
 
-(defn- field-paths
+(defn- field-entry [field path settings]
+  (let [user-set (field-user-set field settings)]
+    (-> (column-values field field-columns)
+        without-analysis-of-sensitive
+        (coercion-pair user-set)
+        (update-vals wire-value)
+        (assoc :path path
+               :user_set user-set)
+        u/remove-nils)))
+
+(defn field-paths
   "The name path of each of `fields`, the Fields of one Table, by Field id: the names of its parents, top-level first,
   then its own. A Field with a parent that is not in `fields` has none."
   [fields]
-  (let [by-id (m/index-by :id fields)]
+  (let [by-id (u/index-by :id fields)]
     (letfn [(path [{:keys [parent_id] field-name :name} depth]
               (cond
                 (nil? parent_id)            [field-name]
@@ -159,7 +174,8 @@
       (into {} (keep (fn [field] (some->> (path field 1) (vector (:id field))))) fields))))
 
 (defn- field-entries
-  "The entries of `fields`, the Fields of one Table, parents before their children. A Field with a parent that is not
+  "The entries of `fields`, the Fields of one Table, parents before their children, in an order that depends neither on
+  the order of `fields` nor on the app DB's collation, so that the hash does not. A Field with a parent that is not
   sent is not sent. `settings-by-field` holds the settings row of each Field that has one."
   [fields settings-by-field]
   (let [paths (field-paths fields)]
@@ -167,7 +183,7 @@
          (keep (fn [{field-id :id :as field}]
                  (when-let [path (paths field-id)]
                    (field-entry field path (settings-by-field field-id)))))
-         (sort-by (comp count :path))
+         (sort-by (juxt (comp count :path) :database_position :path))
          vec)))
 
 (defn- without-unsent-data-source
@@ -179,7 +195,7 @@
         (update :user_set #(not-empty (vec (remove #{"data_source"} %)))))))
 
 (defn- table-entry [table field-entries settings]
-  (-> (select-keys table table-columns)
+  (-> (column-values table table-columns)
       (update-vals wire-value)
       (assoc :fields   field-entries
              :user_set (when settings
@@ -196,37 +212,49 @@
     "exclusion" [nil patterns]
     [nil nil]))
 
-(defn- sent-schema?
-  "Whether Tables in `schema` are sent: never the ones in a workspace's own schema, which no other instance has."
-  [inclusion-patterns exclusion-patterns schema]
+(mu/defn sendable? :- :boolean
+  "Whether a sender can send `table`, a Table or an entry: never one in a workspace's own schema, which no other
+  instance has, or one with a name longer than [[max-table-name-length]]."
+  [{:keys [schema name]} :- [:map [:schema {:optional true} [:maybe :string]] [:name :string]]]
   (and (not (driver.u/workspace-isolated-schema? schema))
-       (driver.s/include-schema? inclusion-patterns exclusion-patterns schema)))
+       (<= (count name) max-table-name-length)))
 
 (mu/defn selection :- [:sequential ::sync.db/described-table]
   "The Tables of the Database with `database-id` that are sent, as `id`, `schema`, `name` and `estimated_row_count`:
-  the active ones in the schemas `schema-filter` allows, or in every schema when it is nil, and never one in a
-  workspace's own schema. A Database whose driver has no schemas ignores the filter. They are in key order: by schema,
-  nil first, then by name, compared in Clojure and not by the app DB's collation."
+  the active ones that are [[sendable?]], in the schemas `schema-filter` allows, or in every schema when it is nil. A
+  Database whose driver has no schemas ignores the filter. They are in key order: by schema, nil first, then by name,
+  compared in Clojure and not by the app DB's collation."
   [database-id   :- ::lib.schema.id/database
    schema-filter :- [:maybe ::schema-filter]]
   (let [database    (sync.db/database database-id)
         [incl excl] (when (driver.u/supports? (:engine database) :schemas database)
                       (filter-patterns schema-filter))]
     (->> (sync.db/described-tables database-id)
-         (filter #(sent-schema? incl excl (:schema %)))
+         (filter sendable?)
+         (filter #(driver.s/include-schema? incl excl (:schema %)))
          (sort-by pages/table-key)
          vec)))
+
+(def ^:private unhashed-field-keys
+  "The Field keys an entry carries that are not part of its hash: they move when nothing else does."
+  [:last_analyzed])
+
+(mu/defn entry-hash :- ::blocks/hash
+  "The hash of the content of the Table entry `entry`, as lowercase hex. Two entries with the same content have the
+  same hash, on any instance."
+  [entry :- ::table]
+  (blocks/content-hash (update entry :fields (fn [fields] (mapv #(apply dissoc % unhashed-field-keys) fields)))))
 
 (mu/defn entries :- [:sequential ::table]
   "The entries of `tables`, which are rows from [[selection]], in the same order."
   [tables :- [:sequential ::sync.db/described-table]]
   (let [table-ids       (mapv :id tables)
-        rows            (u/index-by :id (pages/in-batches sync.db/tables-with-ids table-ids))
-        fields-by-table (group-by :table_id (pages/in-batches sync.db/described-fields table-ids))
-        settings-by-table (m/index-by :table_id (pages/in-batches sync.db/table-user-settings-of-tables table-ids))
-        settings-by-field (m/index-by :field_id (pages/in-batches sync.db/field-user-settings-of-fields
-                                                                  (into [] (comp cat (map :id))
-                                                                        (vals fields-by-table))))]
+        rows            (u/index-by :id (sync.db/tables-with-ids table-ids))
+        fields-by-table (group-by :table_id (sync.db/described-fields table-ids))
+        settings-by-table (u/index-by :table_id (sync.db/table-user-settings-for-tables table-ids))
+        settings-by-field (u/index-by :field_id (sync.db/field-user-settings-for-fields
+                                                 (into [] (comp cat (map :id))
+                                                       (vals fields-by-table))))]
     (into []
           (keep (fn [{table-id :id}]
                   (when-let [table (rows table-id)]

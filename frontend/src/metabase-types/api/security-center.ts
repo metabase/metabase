@@ -33,7 +33,8 @@ export type Advisory = {
   published_at: string;
   match_status: AdvisoryMatchStatus;
   last_evaluated_at: string | null;
-  acknowledged_by: { id: number; common_name: string; email: string } | null;
+  /** Only admins get this key. */
+  acknowledged_by?: { id: number; common_name: string; email: string } | null;
   acknowledged_at: string | null;
   affected_versions: AdvisoryVersionRange[];
   download_jar_urls: AdvisoryDownloadJarUrl[];
@@ -70,7 +71,8 @@ export type HealthCheckId =
   | "sso-login"
   | "scim-provisioning"
   | "mfa-required"
-  | "all-users-permissions";
+  | "all-users-permissions"
+  | "notification-channels";
 
 export const HEALTH_CHECK_STATUSES = ["pass", "fail", "unknown"] as const;
 export type HealthCheckStatus = (typeof HEALTH_CHECK_STATUSES)[number];
@@ -120,4 +122,5 @@ export type HealthCheck = {
 
 export type ListHealthChecksResponse = {
   checks: HealthCheck[];
+  refreshing: boolean;
 };

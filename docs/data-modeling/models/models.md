@@ -61,17 +61,25 @@ You can only turn a question saved to a [collection](../../exploration-and-organ
 2. Save the question.
 3. Click on the **...** > **Turn this into a model**.
 
-![Turn a saved question into a model](../../data-modeling/images/turn-into-a-model.png)
+![Turn a saved question into a model](https://cdn.metabase.com/docs/7d3b5508cb0f6bcffc33590df6b3400a818e58eb37dc01b9a77ebec0cc47844f/turn-into-a-model.png)
 
 ## Model details
 
-To view a model's details, visit the model and click on the **info** button in the upper right. Here you'll see several tabs:
+To view a model's details, visit the model and click the **info** button in the upper right. The info panel has these sections:
 
-- **Overview**: Includes the description, Creator and Last Editor, and the list of fields included in the model. As well as the model's [Entity ID](../../installation-and-operation/serialization.md#metabase-uses-entity-ids-to-identify-metabase-items).
+- **Description**: The model's description.
+- **Details**: Who created the model and who edited it last, and where the model is saved.
+- **_N_ fields**: The list of fields included in the model.
+- **Used by**: Lists which questions use the model.
+- **Linked tables**: Lists which tables the model is linked to.
 - **History**: Lists changes to the model, and by whom.
-- **Relationships**: Lists which questions use the model, and which tables the model is linked to.
-- **Actions**: Lists actions created based on the model.
-- **Insights**: Info about the [model's usage](../../usage-and-performance-tools/usage-analytics.md). Only visible to admins on a [Pro or Enterprise plan](https://www.metabase.com/pricing).
+
+At the top of the info panel, you'll also find:
+
+- **Actions** icon: Goes to the list of actions created based on the model.
+- **Insights** icon: Goes to info about the model's usage. See [who can view usage insights](../../usage-and-performance-tools/usage-analytics.md#viewing-usage-insights-for-a-question-dashboard-or-model).
+
+On Pro and Enterprise plans, click **Entity ID info** at the bottom of the info panel to see the model's [Entity ID](../../installation-and-operation/serialization.md#metabase-uses-entity-ids-to-identify-metabase-items).
 
 ## Add metadata to columns in a model
 
@@ -131,13 +139,13 @@ You can edit a model's query by clicking on the down arrow next to the model's n
 
 When you save changes to a model, Metabase will try to detect whether your changes would break any other entities that depend on that model. For example, if you remove a column from the model, but other questions based on that model rely on that column, Metabase will warn you that those downstream questions will break.
 
-![Check dependencies](../../data-modeling/images/check-dependencies.png)
+![Check dependencies](https://cdn.metabase.com/docs/9c3cbc3ed7c581453c2d9a708e81f8c4e82b3a5aea7beaa9b8f4ab97dd243dbe/check-dependencies.png)
 
 Currently, Metabase will look for broken column references. If you rename or remove a column, Metabase will likely flag the change as breaking downstream entities. But Metabase can't detect other types of changes like changing the column type or computation logic as breaking changes.
 
 ## Model list view
 
-![Viewing a model as a list](../../data-modeling/images/model-list.png)
+![Viewing a model as a list](https://cdn.metabase.com/docs/2ab9484f001b9ae85f9dc39a3a70993a654b21ee2a33d5224db54386944b3d07/model-list.png)
 
 List view helps you explore records one by one instead of sorting through big tables. You can customize the layout to highlight the most important fields.
 
@@ -149,11 +157,11 @@ To view a model as a list:
 4. Navigate to the **Settings** tab.
 5. Under "What should the default view of this data be?", toggle to **List**.
 
-![Model list edit](../../data-modeling/images/model-list-edit.png)
+![Model list edit](https://cdn.metabase.com/docs/ad8589e5a9adbed314e96442711a1816dbc47139bfc7bfb984cd8fd5826fc557/model-list-edit.png)
 
 ### Customize model list view
 
-![Customize list layout](../../data-modeling/images/customize-list.png)
+![Customize list layout](https://cdn.metabase.com/docs/4b9ee204b51e6206b618b9993ce650c25d5761a2021552eb9a18cab82ff828b6/customize-list.png)
 
 You can customize how the data appears by clicking **Customize the List layout**.
 

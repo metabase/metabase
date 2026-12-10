@@ -190,6 +190,13 @@
    [:type [:= "code_editor"]]
    [:buffers [:sequential CodeEditorBufferSchema]]])
 
+(def ^:private DashboardFilterValueSchema
+  "The value of one dashboard filter on the user's screen."
+  [:map {:closed true}
+   [:id    ms/NonBlankString]
+   ;; Optional so that a value the browser left undefined, and so out of the JSON, doesn't fail the whole request
+   [:value {:optional true} [:maybe [:ref :metabase.lib.schema.parameter/parameter.value]]]])
+
 (def ^:private item-entries
   "The keys of a viewing context item this code reads. The rest of the item is the shape of one of
   `MetabotEntityInfo`'s variants (card/dashboard/adhoc/document) or `MetabotCodeEditorContext`, so
@@ -210,7 +217,10 @@
    [:query           {:optional true} ItemQuerySchema]
    [:chart_configs   {:optional true} [:maybe [:vector ChartConfigSchema]]]
    ;; The open tab, sent with a dashboard
-   [:tab_id          {:optional true} [:maybe :int]]])
+   [:tab_id          {:optional true} [:maybe :int]]
+   ;; The value of each dashboard filter as the dashboard's cards ran with it, sent with a dashboard. A nil value is a
+   ;; cleared filter. Without this key the values are unknown, which is not the same as none being set.
+   [:parameters      {:optional true} [:maybe [:sequential DashboardFilterValueSchema]]]])
 
 (def DefaultItemSchema
   "Default schema of viewing context item."
@@ -384,7 +394,7 @@
     context))
 
 (defn- filter-recents-to-curated
-  "Keep only recents that are curated (verified, official-collection, library/published, or authoritative)."
+  "Keep only recents that are curated (verified, official or remote-synced collection, or library/published)."
   [recents]
   ;; Delegates to `curation/curated-ids`, the source-of-truth check, so recent-view filtering can't drift from the
   ;; canonical rule and doesn't depend on the search index. A metric needs its own curation signal here, as in search
@@ -408,9 +418,8 @@
   Includes the 5 most recent items across cards, datasets, metrics, dashboards, and tables.
   (Excludes collections and documents for now, which aren't searchable by Metabot.)
 
-  When the Metabot has `use_verified_content` enabled, filters recents down
-  to curated content (verified, official-collection, library/published, or authoritative) before taking
-  the top 5, matching how search filters answer sources.
+  When the search of the profile returns only curated content (see [[curation/curated-search?]]), filters recents down
+  to curated content (verified, official or remote-synced collection, or library/published) before taking the top 5.
 
   Skips recents entirely for profiles in [[profiles-excluding-recent-views]]."
   [context {:keys [metabot profile-id] :as _opts}]
@@ -432,7 +441,7 @@
                                                                 [:views :selections]
                                                                 {:models [:card :dataset :metric :dashboard :table]}))
                    recents (cond->> recents
-                             (:use_verified_content metabot)
+                             (curation/curated-search? metabot profile-id)
                              filter-recents-to-curated)]
                (mapv (fn [item]
                        (let [item-type

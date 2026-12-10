@@ -28,6 +28,7 @@
    [metabase.metabot.envelope :as metabot.envelope]
    [metabase.metabot.feedback :as metabot.feedback]
    [metabase.metabot.persistence :as metabot.persistence]
+   [metabase.metabot.scope :as metabot.scope]
    [metabase.metabot.self :as metabot.self]
    [metabase.metabot.self.core :as self.core]
    [metabase.metabot.settings :as metabot.settings]
@@ -201,16 +202,20 @@
   `start` event's `messageId` so a client that omitted one can still tell what
   was persisted. `:user-external-id` is the turn's user row `external_id`,
   emitted as the `start` event's `messageMetadata.userMessageId`.
+  `:assistant-created-at` is the `created_at` of that row, the start of the turn: the `finish`
+  event's `messageMetadata.elapsedMs` counts from it, and the row's `finished_at` gets the time
+  it counts to, so a reload shows the client the same number. The app database's clock gives both.
   `:state` is the reconstructed [[metabot.persistence/conversation-state]] —
   it seeds the agent loop as the immutable baseline for this turn's state.
   `:full-context-replayed?` is true when `:history` replays a full `<context>` block
   (see [[metabot.persistence/replays-full-context?]]), so this turn sends only the time
   and what the user is viewing.
   `:preloaded-skill-ids` holds the SQL dialect skills that `:history` already preloads
-  (see [[metabot.persistence/replayed-skill-preloads]]), so this turn does not preload them again."
+  (see [[metabot.persistence/replayed-skill-preloads]]), so this turn does not preload them again.
+  `:metabot-permissions` are the current user's Metabot permissions, as the profile check read them."
   [{:keys [metabot profile-id message context history conversation-id state debug?
            eval-session-id assistant-msg-id external-id user-external-id title-job full-context-replayed?
-           preloaded-skill-ids]}]
+           preloaded-skill-ids assistant-created-at metabot-permissions]}]
   (let [enriched-context (metabot.context/create-context
                           ;; Server-authoritative: decided from the request's client header here, on the
                           ;; handler thread, before the agent moves to the streaming thread.
@@ -231,12 +236,28 @@
             ;; this, such turns finalize as `:finished true :error nil` — indistinguishable
             ;; from a clean success.
             thrown     (volatile! nil)
+            ;; When the turn ended, set by the first call of `elapsed-ms!`.
+            finished-at (volatile! nil)
+            ;; How long the turn took, for the `finish` event. The same two times go into the row, so
+            ;; `elapsedMs` of the stored message is the same number. Both are times of the app database's
+            ;; clock: a difference between that clock and the clock of this server has no part in the
+            ;; number. Nil when the app database gave no time; the stream then goes on with no number.
+            elapsed-ms! (fn []
+                          (metabot.persistence/elapsed-ms
+                           assistant-created-at
+                           (or @finished-at
+                               (try
+                                 (vreset! finished-at (metabot.persistence/turn-finished-at))
+                                 (catch Exception e
+                                   (log/warn e "Failed to read the end time of a turn from the app database")
+                                   nil)))))
             ;; Read once, so the stream reports the same window the row's verdict is judged against.
             window     (metabot.self/context-window-tokens (metabot.settings/llm-metabot-provider))
             xf         (comp (u/tee-xf parts-atom)
                              (self.core/parts->aisdk-sse-xf
                               (cond-> {:message-id            external-id
-                                       :context-window-tokens window}
+                                       :context-window-tokens window
+                                       :elapsed-ms            elapsed-ms!}
                                 user-external-id (assoc :message-metadata {:userMessageId user-external-id})))
                              (inject-title-events-xf title-job conversation-id))]
         (try
@@ -251,6 +272,7 @@
                                :context                enriched-context
                                :full-context-replayed? (boolean full-context-replayed?)
                                :preloaded-skill-ids    (set preloaded-skill-ids)
+                               :metabot-permissions    metabot-permissions
                                :eval-session-id        eval-session-id
                                :memory-atom            memory-atom
                                :tracking-opts          {:session-id conversation-id
@@ -281,7 +303,8 @@
             ;; client this very event.
             (try
               (.write os (.getBytes ^String (self.core/format-error-frames
-                                             {:error (metabot.persistence/throwable->error-payload t)})
+                                             {:error (metabot.persistence/throwable->error-payload t)}
+                                             (elapsed-ms!))
                                     "UTF-8"))
               (.flush os)
               (catch org.eclipse.jetty.io.EofException _
@@ -308,7 +331,10 @@
                  :context-block         (some-> @memory-atom memory/context-block)
                  :full-context?         (some-> @memory-atom memory/context-block-full?)
                  :preload-parts         (some-> @memory-atom memory/dialect-preload)
-                 :context-window-tokens window))
+                 :prompt-fingerprint    (some-> @memory-atom memory/prompt-fingerprint)
+                 :prompt-snapshots      (some-> @memory-atom memory/prompt-snapshots)
+                 :context-window-tokens window
+                 :finished-at           @finished-at))
               (catch Exception e
                 (log/error "Failed to finalize assistant turn"
                            {:conversation-id  conversation-id
@@ -330,10 +356,7 @@
         _          (metabot.config/check-metabot-enabled! metabot)
         _          (metabot.usage/check-metabase-managed-free-limit!)
         profile-id (metabot.config/resolve-dynamic-profile-id profile_id (:entity_id metabot))
-        ;; reject before `start-turn!` persists anything or the title job calls the LLM. An eval-only profile on an
-        ;; instance that doesn't run evals gets the same refusal, so nobody can tell it exists.
-        _          (when-not (profiles/profile-available? (keyword profile-id))
-                     (throw (ex-info (tru "Unknown profile") {:status-code 400 :profile-id profile-id})))
+        perms      (metabot.scope/current-user-metabot-permissions)
         ;; Only allow debug mode in dev — never in production
         debug?     (and config/is-dev? (boolean debug))
         hostname   (analytics.core/extract-hostname (:origin request-info))
@@ -342,6 +365,10 @@
     (let [out-of-sync! (make-out-of-sync-fn conversation_id parent_message_id retry_message_id)
           {:keys [messages message-ids turn]}
           (metabot.persistence/with-conversation-lock conversation_id
+            ;; Refuse before `start-turn!` persists anything or the title job calls the LLM, and in the lock, so that
+            ;; nobody joins the conversation between the check and the save. The agent loop makes this check too,
+            ;; with the same `perms`.
+            (profiles/check-profile-access! (keyword profile-id) perms conversation_id)
             (let [messages (metabot.persistence/live-messages conversation_id)
                   {:keys [action message-ids]} (check-turn! messages parent_message_id retry_message_id out-of-sync!)
                   turn     (try
@@ -360,7 +387,7 @@
                                  (out-of-sync! :external-id-taken e)
                                  (throw e))))]
               {:messages messages :message-ids message-ids :turn turn}))
-          {:keys [assistant-msg-id assistant-external-id user-external-id]} turn
+          {:keys [assistant-msg-id assistant-external-id user-external-id assistant-created-at]} turn
           deleted?  (set message-ids)
           live      (remove #(deleted? (:id %)) messages)
           history   (metabot.persistence/history live)
@@ -371,7 +398,8 @@
                         (:content message))
           title-job (conversation-title/ensure-title!
                      conversation_id
-                     (metabot.usage/valid-usage-profile-id profile-id)
+                     {:audience   (metabot.config/metabot-audience metabot)
+                      :profile-id (some-> (metabot.usage/valid-usage-profile-id profile-id) keyword)}
                      first-msg)]
       (log/info "Using native Clojure agent" {:profile-id profile-id :debug? debug?})
       (native-agent-streaming-request
@@ -389,7 +417,9 @@
         :assistant-msg-id       assistant-msg-id
         :external-id            assistant-external-id
         :user-external-id       user-external-id
-        :title-job              title-job}))))
+        :assistant-created-at   assistant-created-at
+        :title-job              title-job
+        :metabot-permissions    perms}))))
 
 (defn- legacy->modern-query
   [query]

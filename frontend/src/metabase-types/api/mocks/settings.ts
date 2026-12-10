@@ -129,6 +129,7 @@ export const createMockTokenFeatures = (
   hosting: false,
   "metabase-ai-managed": false,
   "metabot-v3": false,
+  "metabot-doctor": false,
   "multi-factor-auth": false,
   "offer-metabase-ai-managed": false,
   official_collections: false,
@@ -167,6 +168,7 @@ export const createMockTokenFeatures = (
   writable_connection: false,
   admin_security_center: false,
   ai_controls: false,
+  workspaces: false,
   ...opts,
 });
 

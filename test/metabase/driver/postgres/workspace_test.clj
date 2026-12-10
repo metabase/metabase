@@ -688,11 +688,16 @@
      (let [workspace (new-workspace! spec database 2205)
            bad       "workspace_isolation_bad?name"]
        (tx/drop-if-exists-and-create-db! :postgres bad)
-       (mt/with-dynamic-fn-redefs [postgres/connectable-databases (constantly [db-name bad])]
-         (testing "a database whose name the connection guard refuses is listed as unverifiable"
-           (let [e (is (thrown? clojure.lang.ExceptionInfo
-                                (provisioning #(driver/init-workspace-isolation! :postgres database workspace))))]
-             (is (= {:status-code 412, :workspace/cleanup? false, :databases [], :schemas [], :unverifiable [bad]} (ex-data e))))))))))
+       (try
+         (mt/with-dynamic-fn-redefs [postgres/connectable-databases (constantly [db-name bad])]
+           (testing "a database whose name the connection guard refuses is listed as unverifiable"
+             (let [e (is (thrown? clojure.lang.ExceptionInfo
+                                  (provisioning #(driver/init-workspace-isolation! :postgres database workspace))))]
+               (is (= {:status-code 412, :workspace/cleanup? false, :databases [], :schemas [], :unverifiable [bad]}
+                      (ex-data e))))))
+         ;; while it exists, every workspace create on this server answers 412
+         (finally
+           (jdbc/execute! spec [(str "DROP DATABASE IF EXISTS \"" bad "\"")] {:transaction? false})))))))
 
 (deftest connectable-databases-test
   (do-with-warehouse!
@@ -1092,4 +1097,55 @@
            (is (= [{:count 2}] (as-workspace-user workspace "SELECT count(*) FROM sales.orders"))))
          (finally
            (exec! spec (map #(str/replace (str "REVOKE " %) " TO " " FROM ") others))
+           (provisioning #(driver/destroy-workspace-isolation! :postgres database workspace))))))))
+
+(defn- column-grants-to [spec role]
+  (jdbc/query spec [(str "SELECT c.relname AS object, att.attname AS column, pg_get_userbyid(a.grantor) AS grantor "
+                         "FROM pg_attribute att JOIN pg_class c ON c.oid = att.attrelid, aclexplode(att.attacl) a "
+                         "WHERE a.grantee = (SELECT oid FROM pg_roles WHERE rolname = ?)")
+                    role]))
+
+(deftest revoke-takes-back-a-column-grant-test
+  ;; the input owner takes back the user's table-level SELECT on one table and grants one of its columns instead. The
+  ;; user then holds no table-level grant there, so only the column REVOKE can take that grant; the admin login acts as
+  ;; the owner, whose role it is a member of.
+  (do-with-warehouse!
+   (fn [spec database]
+     (let [workspace (new-workspace! spec database 2122)
+           user      (-> workspace :database_details :user)]
+       (provisioned! database workspace)
+       (exec! spec [(format (str "SET ROLE mb_ws_test_etl; REVOKE SELECT ON sales.orders FROM \"%1$s\"; "
+                                 "GRANT SELECT (id) ON sales.orders TO \"%1$s\"; RESET ROLE")
+                            user)])
+       (try
+         (is (= [{:object "orders", :column "id", :grantor "mb_ws_test_etl"}] (column-grants-to spec user)) "premise")
+         (is (nil? (provisioning #(driver/revoke-workspace-read-access! :postgres database workspace ["sales"]))))
+         (is (= [] (column-grants-to spec user)))
+         (is (str/includes? (as-workspace-user workspace "SELECT id FROM sales.orders") "permission denied"))
+         (finally
+           (provisioning #(driver/destroy-workspace-isolation! :postgres database workspace))))))))
+
+(deftest revoke-reports-a-column-grant-another-role-made-test
+  ;; the admin login also holds its grant options directly, so Postgres's best-grantor rule makes it the grantor of
+  ;; each REVOKE, which then cannot reach the column grant the input owner made
+  (do-with-warehouse!
+   (fn [spec database]
+     (let [workspace (new-workspace! spec database 2123)
+           user      (-> workspace :database_details :user)
+           column    (format "SELECT (id) ON sales.orders TO \"%s\"" user)]
+       (exec! spec [(format "GRANT USAGE ON SCHEMA sales TO %s WITH GRANT OPTION" (:user admin-login))
+                    (format "GRANT SELECT ON ALL TABLES IN SCHEMA sales TO %s WITH GRANT OPTION" (:user admin-login))])
+       (provisioned! database workspace)
+       (exec! spec [(str "SET ROLE mb_ws_test_etl; GRANT " column "; RESET ROLE")])
+       (try
+         (testing "revoke throws a 412 naming the column REVOKE, and rolls back"
+           (let [e (is (thrown? clojure.lang.ExceptionInfo
+                                (provisioning #(driver/revoke-workspace-read-access! :postgres database workspace
+                                                                                     ["sales"]))))]
+             (is (= 412 (:status-code (ex-data e))))
+             (is (str/includes? (ex-message e) (format "REVOKE SELECT (\"id\") ON TABLE \"sales\".\"orders\" FROM \"%s\""
+                                                       user))))
+           (is (= [{:count 2}] (as-workspace-user workspace "SELECT count(*) FROM sales.orders"))))
+         (finally
+           (exec! spec [(str "SET ROLE mb_ws_test_etl; REVOKE " (str/replace column " TO " " FROM ") "; RESET ROLE")])
            (provisioning #(driver/destroy-workspace-isolation! :postgres database workspace))))))))

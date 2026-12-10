@@ -21,14 +21,13 @@
    [metabase.metabot.self.registry :as registry]
    [metabase.metabot.settings :as metabot.settings]
    [metabase.metabot.usage :as usage]
+   [metabase.metabot.util :as metabot.u]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
    [metabase.util.malli.registry :as mr]
-   [metabase.util.o11y :refer [with-span]])
-  (:import
-   (java.time OffsetDateTime)))
+   [metabase.util.o11y :refer [with-span]]))
 
 (set! *warn-on-reflection* true)
 
@@ -377,7 +376,7 @@
   (fn [rf]
     (fn
       ([] (rf))
-      ([acc] (vswap! observed assoc :finished-at (OffsetDateTime/now)) (rf acc))
+      ([acc] (vswap! observed assoc :finished-at (call-records/now)) (rf acc))
       ([acc x] (rf acc x)))))
 
 (defn- llm-call-outcome
@@ -422,13 +421,19 @@
 
   `retry?` is an optional predicate on the caught exception, ANDed with
   [[retryable-error?]]; returning false surfaces the error without retrying. The
-  streaming path passes one to avoid replaying a partially-consumed response."
+  streaming path passes one to avoid replaying a partially-consumed response.
+
+  `:max-attempts` in `tracking-opts` replaces `max-llm-retries` as the attempt count.
+
+  With `:deadline-nanos` in `tracking-opts`, a retry whose wait (backoff or Retry-After) would end at or past the
+  deadline fails at once with the error that caused it."
   ([tracking-opts thunk]
    (with-retries tracking-opts thunk (constantly true)))
   ([tracking-opts thunk retry?]
-   (let [labels {:model    (:model tracking-opts)
-                 :source   (:tag tracking-opts)
-                 :provider (provider-label tracking-opts)}]
+   (let [labels       {:model    (:model tracking-opts)
+                       :source   (:tag tracking-opts)
+                       :provider (provider-label tracking-opts)}
+         max-attempts (long (or (:max-attempts tracking-opts) max-llm-retries))]
      (loop [attempt 1]
        (analytics/inc! :metabase-metabot/llm-requests labels)
        (let [timer  (u/start-timer)
@@ -439,13 +444,17 @@
                         (call-records/record-llm-call-end! (:id call) (llm-call-outcome @(:observed call)))
                         {:ok value})
                       (catch Exception e
-                        (if (and (< attempt max-llm-retries)
-                                 (retry? e)
-                                 (retryable-error? e))
-                          (let [delay (retry-delay-ms attempt e)]
+                        (if-let [delay (when (and (< attempt max-attempts)
+                                                  (retry? e)
+                                                  (retryable-error? e))
+                                         (let [delay (retry-delay-ms attempt e)
+                                               left  (core/deadline-remaining-ms (:deadline-nanos tracking-opts))]
+                                           (when (or (nil? left) (< delay (long left)))
+                                             delay)))]
+                          (do
                             (log/warn "LLM call failed with retryable error, retrying"
                                       {:attempt attempt
-                                       :max     max-llm-retries
+                                       :max     max-attempts
                                        :delay   delay
                                        :status  (:status (ex-data e))
                                        :error   (ex-message e)})
@@ -688,12 +697,15 @@
                                        (tru "The AI provider rejected the request because of a billing issue. Please contact your administrator."))}
            :rate-limit  {:error-code "ai_provider_rate_limit"
                          :message    (if admin?
-                                       (tru "{0} is rate limiting requests from Metabase. Try again in a moment, and if it keeps happening, check the rate limits for your account." provider-name)
+                                       (metabot.u/apply-application-name
+                                        (tru "{0} is rate limiting requests from Metabase. Try again in a moment, and if it keeps happening, check the rate limits for your account." provider-name))
                                        (tru "The AI provider is rate limiting requests right now. Please try again in a moment."))}
            :auth        {:error-code "ai_provider_auth"
                          :message    (if admin?
-                                       (tru "{0} rejected the API key or credentials that Metabase sent. Check them in the AI settings." provider-name)
-                                       (tru "The AI provider rejected the credentials that Metabase sent. Please contact your administrator."))}
+                                       (metabot.u/apply-application-name
+                                        (tru "{0} rejected the API key or credentials that Metabase sent. Check them in the AI settings." provider-name))
+                                       (metabot.u/apply-application-name
+                                        (tru "The AI provider rejected the credentials that Metabase sent. Please contact your administrator.")))}
            :unavailable {:error-code "ai_provider_unavailable"
                          :message    (if admin?
                                        (tru "{0} is having problems right now. Try again in a few minutes." provider-name)
@@ -732,7 +744,7 @@
            (classified-error-part provider part)
            part))))
 
-(defn- missing-required-permission
+(defn missing-required-permission
   "Returns the metabot permission keyword that the current user is missing
   (the base `:permission/metabot` or `required-perm`), or nil when granted.
   The base `:permission/metabot` is always checked even when `required-perm`
@@ -925,14 +937,19 @@
 (defn- structured-output-in-text
   "JSON matching `json-schema` in the text reply of a model that didn't call the structured-output tool.
   Tries the whole reply, then each fenced code block in it from the last one back. Nil when none of them matches.
-  Keys below the top level are strings, as in a tool call's arguments ([[core/stringify-nested-keys]])."
-  [parts json-schema]
+  Keys below the top level are strings, as in a tool call's arguments ([[core/stringify-nested-keys]]).
+
+  [[json-schema->malli]] reads only part of JSON Schema, so a caller that knows the full rule passes it as `valid?`,
+  a predicate of the value in that form, which then replaces it."
+  [parts json-schema valid?]
   (let [text   (str/join (keep #(when (= :text (:type %)) (:text %)) parts))
         schema (json-schema->malli json-schema)]
     (some (fn [candidate]
             (let [value (try (json/decode-document+kw candidate) (catch Exception _ nil))]
-              (when (mr/validate schema value)
-                (core/stringify-nested-keys value))))
+              (when (map? value)
+                (let [stringified (core/stringify-nested-keys value)]
+                  (when (if valid? (valid? stringified) (mr/validate schema value))
+                    stringified)))))
           (cons text (reverse (map second (re-seq #"(?is)```(?:json)?\s*(.*?)```" text)))))))
 
 (defn- incomplete-structured-output-error
@@ -961,33 +978,15 @@
     (incomplete-structured-output-error parts incomplete-reason)
     (ex-info "LLM returned no tool call in structured response" {:parts parts})))
 
-(defn call-llm-structured-with-trace
-  "Like [[call-llm-structured]], but returns `{:result <map> :parts [<part>...]}`
-  so callers can inspect everything the model emitted — any non-tool text, the
-  structured tool call itself, and usage. Useful for debugging *why* the model
-  produced what it did.
+(defn call-llm-structured-unchecked
+  "[[call-llm-structured-with-trace]] without its usage-limit and permission checks, for a caller that has run its own
+  checks first, such as [[metabase.metabot.ai/call-llm!]].
 
-  Unlike [[call-llm]], the usage-limit and permission gates THROW here rather than
-  yielding an `:error` part — `ex-info` with `:type :metabot/usage-limit-reached`
-  or `:metabot/permission-denied`. Callers wanting to fall back silently must
-  catch them.
-
-  `opts` extends `tracking-opts` and may include:
-    :required-permission  - A `:permission/metabot-*` keyword that the current
-                            user must hold (as `:yes`) in addition to the base
-                            `:permission/metabot`, which is always checked.
-
-  A leading {:role \"system\" ...} message in `messages` is forwarded as the
-  provider system prompt, keeping untrusted content in the user channel."
+  `opts` also takes `:max-attempts`, the attempt count for transient failures, `:fast?`, which asks for the
+  provider's fast mode, `:deadline-nanos`, the `System/nanoTime` by which the call must finish: each request's
+  timeouts are no longer than the time left, and no retry waits past it, and `:answer-valid?`, a predicate that JSON
+  found in a text reply must pass in place of the JSON Schema check (see [[structured-output-in-text]])."
   [provider-and-model messages json-schema temperature max-tokens opts]
-  (warn-when-missing-required-permission "call-llm-structured-with-trace" opts)
-  (warn-when-missing-request-id "call-llm-structured-with-trace" opts)
-  (when-let [limit-msg (usage/check-usage-limits! (:request-id opts))]
-    (throw (ex-info limit-msg
-                    {:type       :metabot/usage-limit-reached
-                     :error-code "ai_usage_limit_reached"
-                     :message    limit-msg})))
-  (check-permission! (:required-permission opts))
   (let [{:keys [provider stream-fn model credentials ai-proxy?]} (parse-provider-model provider-and-model)
         [system-msg input] (if (= "system" (some-> messages first :role name))
                              [(:content (first messages)) (vec (rest messages))]
@@ -997,7 +996,7 @@
                                                            :msg-count (count input)
                                                            :ai-proxy? ai-proxy?})
         tracking-opts  (-> opts
-                           (dissoc :required-permission)
+                           (dissoc :required-permission :fast? :answer-valid?)
                            (assoc :model provider-and-model :provider provider :model-name model
                                   :ai-proxy? ai-proxy?))
         streaming-opts (cond-> {:model       model
@@ -1008,8 +1007,10 @@
                                 :credentials credentials
                                 :ai-proxy?   ai-proxy?}
                          system-msg                  (assoc :system system-msg)
+                         (:fast? opts)               (assoc :fast? true)
                          (contains? opts :cache?)    (assoc :cache? (:cache? opts))
-                         (:session-id tracking-opts) (assoc :prompt-cache-key (:session-id tracking-opts)))]
+                         (:session-id tracking-opts) (assoc :prompt-cache-key (:session-id tracking-opts))
+                         (:deadline-nanos opts)      (assoc :deadline-nanos (:deadline-nanos opts)))]
     (with-span :info {:name      :metabot.agent/call-llm-structured
                       :model     model
                       :msg-count (count input)}
@@ -1068,7 +1069,7 @@
               ;; stopped early: JSON that the model completed before the stop, in the whole reply or in
               ;; a fenced block, is usable.
               :else
-              (if-let [output (structured-output-in-text parts json-schema)]
+              (if-let [output (structured-output-in-text parts json-schema (:answer-valid? opts))]
                 (do (log/info "LLM answered in text instead of calling the structured-output tool"
                               {:provider          provider
                                :model             model
@@ -1077,6 +1078,35 @@
                                :raw-finish-reason (core/parts->raw-finish-reason parts)})
                     {:result output :parts parts})
                 (throw (no-structured-output-error parts incomplete-reason))))))))))
+
+(defn call-llm-structured-with-trace
+  "Like [[call-llm-structured]], but returns `{:result <map> :parts [<part>...]}`
+  so callers can inspect everything the model emitted — any non-tool text, the
+  structured tool call itself, and usage. Useful for debugging *why* the model
+  produced what it did.
+
+  Unlike [[call-llm]], the usage-limit and permission gates THROW here rather than
+  yielding an `:error` part — `ex-info` with `:type :metabot/usage-limit-reached`
+  or `:metabot/permission-denied`. Callers wanting to fall back silently must
+  catch them.
+
+  `opts` extends `tracking-opts` and may include:
+    :required-permission  - A `:permission/metabot-*` keyword that the current
+                            user must hold (as `:yes`) in addition to the base
+                            `:permission/metabot`, which is always checked.
+
+  A leading {:role \"system\" ...} message in `messages` is forwarded as the
+  provider system prompt, keeping untrusted content in the user channel."
+  [provider-and-model messages json-schema temperature max-tokens opts]
+  (warn-when-missing-required-permission "call-llm-structured-with-trace" opts)
+  (warn-when-missing-request-id "call-llm-structured-with-trace" opts)
+  (when-let [limit-msg (usage/check-usage-limits! (:request-id opts))]
+    (throw (ex-info limit-msg
+                    {:type       :metabot/usage-limit-reached
+                     :error-code "ai_usage_limit_reached"
+                     :message    limit-msg})))
+  (check-permission! (:required-permission opts))
+  (call-llm-structured-unchecked provider-and-model messages json-schema temperature max-tokens opts))
 
 (defn call-llm-structured
   "Make an LLM call that returns structured JSON output.

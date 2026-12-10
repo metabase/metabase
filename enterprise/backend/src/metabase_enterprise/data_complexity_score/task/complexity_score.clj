@@ -13,6 +13,7 @@
    [metabase.app-db.cluster-lock :as cluster-lock]
    [metabase.config.core :as config]
    [metabase.task.core :as task]
+   [metabase.util :as u]
    [metabase.util.log :as log]))
 
 (set! *warn-on-reflection* true)
@@ -85,8 +86,6 @@
 ;; scores immediately.
 (def ^:private cron-cooldown-hours 12)
 
-(defn- now-ms [] (System/currentTimeMillis))
-
 (defn- parse-scoring-claim
   "Parse the persisted claim string into `{:fingerprint <str> :claimed-at <long> :owner <str>}` or
   nil when the setting is empty/garbled."
@@ -107,7 +106,7 @@
         (= current-fp (:fingerprint claim))
         (when-let [ts (:claimed-at claim)]
           (and (int? ts)
-               (< (- (now-ms) (long ts)) scoring-claim-ttl-ms))))))
+               (< (u/since-ms-wall-clock (long ts)) scoring-claim-ttl-ms))))))
 
 (defn- claim-scoring-run!
   "Cluster-safe claim on one Data Complexity Score run — shared by the cron job and the boot-time
@@ -162,7 +161,7 @@
                          current)))
           (let [claim {:fingerprint current
                        :mode        mode
-                       :claimed-at  (now-ms)
+                       :claimed-at  (u/now-epoch-ms)
                        :owner       (str (random-uuid))}]
             (settings/data-complexity-scoring-claim! (pr-str claim))
             claim))))))

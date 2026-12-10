@@ -126,7 +126,7 @@ describe("DataStudioLayout", () => {
 
       const nav = await screen.findByTestId("data-studio-nav");
       const remoteSyncTab = within(nav).getByRole("link", {
-        name: /Remote sync/,
+        name: /Git integration/,
       });
       expect(
         within(remoteSyncTab).getByTestId("upsell-gem"),
