@@ -61,7 +61,7 @@
   receiver's. Every answer names the request's Database and engine, and repeats its `receiver_database_id`
   and `receiver_instance_id`."
   [{database-name :database receiver-id :receiver_database_id instance-id :receiver_instance_id
-    format-versions :format_versions schema-filter :schema_filters :keys [engine known]} :- ::wire/request]
+    format-versions :format_versions schema-filter :schema_filters :keys [engine known] :as request} :- ::wire/request]
   (check-format-versions format-versions)
   (when-not (and receiver-id instance-id)
     (throw (ex-info
@@ -72,10 +72,7 @@
         {:keys [batches more]}         (changes/changes! database-id
                                                          {:schema-filter schema-filter
                                                           :known         (select-keys known [:tables :links :stats])})]
-    {:format_version       wire/format-version
-     :database             database-name
-     :engine               engine
-     :receiver_database_id receiver-id
-     :receiver_instance_id instance-id
-     :batches              (into (vec (database-batch database (:database known))) batches)
-     :more                 more}))
+    (assoc (select-keys request wire/address-keys)
+           :format_version wire/format-version
+           :batches        (into (vec (database-batch database (:database known))) batches)
+           :more           more)))

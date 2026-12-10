@@ -41,15 +41,16 @@
   :encryption     :no)
 
 (defsetting site-uuid-for-metadata-sync
-  "A *different* site-wide UUID that names this Metabase in the metadata sync requests that it builds, so that it can
-  refuse an answer to the request of another Metabase. Do not use this for any other applications. (See
-  [[metabase.premium-features.settings/site-uuid-for-premium-features-token-checks]] for more reasoning.)"
-  :encryption :no
-  :visibility :internal
-  :base       setting/uuid-nonce-base
-  ;; a copy in another Metabase would make the two accept each other's answers
-  :export?    false
-  :doc        false)
+  "A random UUID that names this Metabase in the metadata sync requests that it builds, so that it can refuse an answer
+  to the request of another Metabase. It is separate from `site-uuid`, which identifies this Metabase in anonymous
+  stats."
+  :encryption         :no
+  :visibility         :internal
+  :base               setting/uuid-nonce-base
+  ;; the same id in another Metabase would make the two accept each other's answers
+  :export?            false
+  :can-read-from-env? false
+  :doc                false)
 
 (defsetting scan-max-fields-per-table
   "Maximum number of fields per table to scan for field values. If a table has more active fields than this, the rest

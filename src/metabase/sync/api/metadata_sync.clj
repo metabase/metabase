@@ -5,10 +5,8 @@
   - On the sender: `POST /metadata/changes` answers a request with the next part of what differs.
   - On the receiver: `POST /metadata/request` builds the next request, and `POST /metadata/apply` applies an answer.
 
-  The app repeats `request`, `changes` and `apply` while the result of `apply` has `more`, and stops with an error
-  when it has `more` and no `progress`. After a lost response of `apply`, the app sends a new request, not the same
-  answer again. The first `apply` after that can have no `progress` although the copy can go on, so the app does not
-  stop there. The app never applies an answer after a later one: that would undo what the later one did.
+  The app repeats `request`, `changes` and `apply` while the result of `apply` has `more`. The docstring of `apply`
+  says when the app stops with an error, and what it does after a lost response.
 
   The routes read and write the metadata of the default remote sync worktree, as sync does."
   (:require
@@ -90,10 +88,14 @@
   default schema, and whether each Table is writable, with one query for each of the two values, not one per Table.
   Needs a superuser.
 
-  An answer is applied in one transaction, so a refused answer writes nothing and can be sent again. `more` with no
-  `progress` means that the copy cannot finish. After a lost response, send a new request: the first answer applied
-  after that can have no `progress` although the copy can go on. Never apply an answer after a later one, which would
-  undo what the later one did.
+  An answer is applied in one transaction, so a refused answer writes nothing and can be sent again. After a lost
+  response, send a new request, not the same answer. Never apply an answer after a later one, which would undo what the
+  later one did.
+
+  `more` with no `progress` means that the answer had nothing new for the Database. Stop with an error then, except in
+  two cases: after a lost response of an earlier `apply`, which can still be running, and while another copy into this
+  Database runs. Until that `apply` or that copy ends, an answer can have no `progress`, or fail with
+  `metadata-sync-apply-failed`, although the copy can go on: send a new request.
 
   What only a newer sender sends is left out: a key, a batch type or a link kind that this version does not know, a
   value it does not take, such as a type that only a newer Metabase knows or a name longer than its column, and an

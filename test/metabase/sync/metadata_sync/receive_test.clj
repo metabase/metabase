@@ -3,6 +3,7 @@
    [clojure.test :refer :all]
    [metabase.config.core :as config]
    [metabase.search.core :as search]
+   [metabase.settings.core :as setting]
    [metabase.sync.db :as sync.db]
    [metabase.sync.metadata-sync.accept :as accept]
    [metabase.sync.metadata-sync.blocks :as blocks]
@@ -11,6 +12,7 @@
    [metabase.sync.metadata-sync.wire :as wire]
    [metabase.sync.settings :as sync.settings]
    [metabase.sync.util :as sync-util]
+   [metabase.system.core :as system]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
@@ -274,6 +276,33 @@
          (is (=? {:tables_inserted 0 :link_tables_updated 3 :stats_tables_updated 3} counts))
          (is (= 2 rounds))))
      (is (= (metadata sender) (metadata receiver-id))))))
+
+(deftest an-answer-applied-twice-has-no-progress-and-the-copy-goes-on-test
+  (do-with-sender-and-receiver!
+   (fn [_tables sender-name receiver-id sender]
+     (let [lost  (sender-answer! sender-name (receive/request! receiver-id))
+           ;; built before the first answer is applied, as after a lost response while the first apply still runs
+           again (sender-answer! sender-name (receive/request! receiver-id))]
+       (is (=? {:more true :progress true} (receive/apply-response! receiver-id lost)))
+       (testing "the same answer again has more and no progress"
+         (is (=? {:more true :progress false} (receive/apply-response! receiver-id again))))
+       (testing "and the copy goes on to its end"
+         (seed! sender-name receiver-id)
+         (is (= (metadata sender) (metadata receiver-id))))))))
+
+(deftest an-answer-applied-after-a-later-one-undoes-it-test
+  (do-with-sender-and-receiver!
+   (fn [tables sender-name receiver-id _sender]
+     (let [description #(t2/select-one-fn :description :model/Table :db_id receiver-id :name "orders")
+           old-answer  (sender-answer! sender-name (receive/request! receiver-id))]
+       ;; stamped later: a test runs in one transaction, where the app DB's now does not move
+       (t2/update! :model/Table :id (tables "orders")
+                   {:description "New text" :updated_at #t "2037-01-01T00:00:00Z"})
+       (receive/apply-response! receiver-id (sender-answer! sender-name (receive/request! receiver-id)))
+       (is (= "New text" (description)))
+       (testing "the old answer is applied, and the old description is back"
+         (is (=? {:progress true} (receive/apply-response! receiver-id old-answer)))
+         (is (= "All orders" (description))))))))
 
 (deftest a-second-seed-changes-nothing-test
   (do-with-sender-and-receiver!
@@ -571,9 +600,73 @@
          (is (= {:status-code 422 :error-code "metadata-sync-answer-of-another-database"}
                 (refusal! receiver-id other-answer)))
          (is (= before (metadata receiver-id))))
+       (testing "the message says whose request it is for, since the Database has the right name"
+         (is (re-find #"not for a request of this Metabase" (refusal-message! receiver-id other-answer))))
        (testing "the same answer to this Metabase's own request retires the Tables that it does not list"
          (is (=? {:counts {:tables_retired pos-int?}}
                  (receive/apply-response! receiver-id own-answer))))))))
+
+(deftest an-environment-variable-does-not-set-the-instance-id-test
+  (do-with-sender-and-receiver!
+   (fn [_tables sender-name receiver-id _sender]
+     (seed! sender-name receiver-id)
+     (let [own-id             (sync.settings/site-uuid-for-metadata-sync)
+           before             (metadata receiver-id)
+           refused            {:status-code 422 :error-code "metadata-sync-answer-of-another-database"}
+           instance-id!       #(:receiver_instance_id (receive/request! receiver-id))
+           ;; the other Metabase stores another id, and has a Database of the same id, name and engine
+           call-as-other      (fn [thunk]
+                                (mt/with-temporary-setting-values [site-uuid-for-metadata-sync (str (random-uuid))]
+                                  (thunk)))
+           call-with-variable (fn [thunk]
+                                (mt/with-temp-env-var-value! [mb-site-uuid-for-metadata-sync "the-same-value"]
+                                  (thunk)))
+           answer!            #(assoc (sender-answer! sender-name (receive/request! receiver-id))
+                                      :batches [{:type "tables" :covers [{:from nil :to nil}] :tables []}])]
+       (testing "without the variable, an answer to the request of another Metabase is refused, and writes nothing"
+         (is (= own-id (instance-id!)))
+         (is (= refused (refusal! receiver-id (call-as-other answer!))))
+         (is (= before (metadata receiver-id))))
+       (testing "with the variable set, a request has the stored id"
+         (is (= own-id (call-with-variable instance-id!))))
+       (testing "with the same variable on both, an answer to the other one's request is refused, and writes nothing"
+         (let [other-answer (call-as-other #(call-with-variable answer!))]
+           (is (= refused (call-with-variable #(refusal! receiver-id other-answer))))
+           (is (= before (metadata receiver-id)))))))))
+
+(deftest each-metabase-makes-its-own-instance-id-test
+  (mt/with-temp [:model/Database {db-id :id} {}]
+    (let [instance-id!     #(:receiver_instance_id (receive/request! db-id))
+          ;; a Metabase with no stored id builds two requests
+          ids-of-a-new-one #(mt/with-temporary-raw-setting-values [site-uuid-for-metadata-sync nil]
+                              [(instance-id!) (instance-id!)])
+          [id id-again]    (ids-of-a-new-one)
+          [other-id]       (ids-of-a-new-one)]
+      (testing "a Metabase with no stored id makes a UUID, and keeps it"
+        (is (some? (parse-uuid id)))
+        (is (= id id-again)))
+      (testing "another Metabase makes another one"
+        (is (not= id other-id)))
+      (testing "it is not the id of the anonymous stats"
+        (is (not= (system/site-uuid) id))))))
+
+(deftest the-instance-id-is-internal-and-not-exported-test
+  (testing "precondition: the setting has a value"
+    (is (some? (sync.settings/site-uuid-for-metadata-sync))))
+  (mt/with-temporary-setting-values [site-name "A name"]
+    (let [setting-names #(into #{} (map (comp name :key)) %)
+          exported      (setting-names (setting/exportable-settings))
+          listed        (setting-names (mt/user-http-request :crowberto :get 200 "setting"))
+          properties    (mt/user-http-request :crowberto :get 200 "session/properties")]
+      (testing "control: each of the three has another setting"
+        (is (contains? exported "site-name"))
+        (is (contains? listed "site-name"))
+        (is (contains? properties :site-name)))
+      (testing "the id is not exported"
+        (is (not (contains? exported "site-uuid-for-metadata-sync"))))
+      (testing "the settings routes do not show it to an admin"
+        (is (not (contains? listed "site-uuid-for-metadata-sync")))
+        (is (not (contains? properties :site-uuid-for-metadata-sync)))))))
 
 (deftest values-the-receiver-does-not-accept-are-dropped-test
   (let [in-table (fn [answer column value] (assoc-in answer [:batches 0 :tables 0 column] value))

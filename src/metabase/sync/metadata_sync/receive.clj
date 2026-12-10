@@ -4,9 +4,9 @@
   A copy is a loop that something outside Metabase runs, since no Metabase calls another: build a request with
   [[request!]], send it to the other Metabase's `POST /api/warehouse/metadata/changes`, and give the answer to
   [[apply-response!]], again while its result has `more`. The receiver's stored hashes of what it merged are the only
-  state: each request is built from them, so a copy that was cut short goes on from what was applied. An answer
-  is compared with what the receiver has now, not with the request that it answers: applied again it writes nothing,
-  but applied after a later answer it undoes what the later one did.
+  state: each request is built from them, so a copy that was cut short goes on from what was applied. An answer is
+  not checked against the request that it answers. Applied again, it writes nothing if nothing else wrote to the
+  Database in between. Applied later, it can undo a local change, or what a later answer wrote to the same Tables.
 
   A copy into a Database with no Tables fills it; a copy into one that has the sender's metadata from an earlier copy
   makes it equal to the sender's again. How an answer is merged is in [[metabase.sync.metadata-sync.merge]],
@@ -147,6 +147,14 @@
      :stats    (kind-blocks tables :stats_hash (constantly 1) :tables_hash)
      :database (wire/database-hash (wire/database-values database))}))
 
+(defn- address
+  "What says that a request is for `database`, a Database of this Metabase: its [[wire/address-keys]]."
+  [database]
+  {:database             (:name database)
+   :engine               (u/qualified-name (:engine database))
+   :receiver_database_id (:id database)
+   :receiver_instance_id (sync.settings/site-uuid-for-metadata-sync)})
+
 (mu/defn request! :- ::wire/request
   "The request to send to the other Metabase for the metadata of the Database with `database-id`. It names the Database
   by name and engine, and by its id and the id of this Metabase, which the answer repeats, with its schema filters,
@@ -155,13 +163,10 @@
   [database-id :- ::lib.schema.id/database]
   (let [database (receiving-database database-id)]
     (u/remove-nils
-     {:database             (:name database)
-      :engine               (u/qualified-name (:engine database))
-      :receiver_database_id database-id
-      :receiver_instance_id (sync.settings/site-uuid-for-metadata-sync)
-      :format_versions      [wire/format-version]
-      :schema_filters       (schema-filters database-id)
-      :known                (known! database)})))
+     (assoc (address database)
+            :format_versions [wire/format-version]
+            :schema_filters  (schema-filters database-id)
+            :known           (known! database)))))
 
 ;;; ------------------------------------------------ Batches ------------------------------------------------
 
@@ -226,11 +231,8 @@
                     "metadata-sync-malformed-response"))))
 
 (defn- check-database [database response]
-  (when-not (and (= (:id database) (:receiver_database_id response))
-                 (= (sync.settings/site-uuid-for-metadata-sync) (:receiver_instance_id response))
-                 (= (:name database) (:database response))
-                 (= (u/qualified-name (:engine database)) (:engine response)))
-    (throw (refused (tru "The answer of the other Metabase is for another Database than {0}."
+  (when (not= (address database) (select-keys response wire/address-keys))
+    (throw (refused (tru "The answer of the other Metabase is not for a request of this Metabase for the Database {0}."
                          (pr-str (:name database)))
                     "metadata-sync-answer-of-another-database"))))
 
@@ -295,11 +297,8 @@
 (mu/defn apply-response! :- ::result
   "Apply the other Metabase's `response` to a [[request!]] for the Database with `database-id`, and return whether
   there is more to ask for (`:more`), whether the answer changed what the next request is built from (`:progress`),
-  and counts of what it did. A caller asks again while `:more`. `:more` with no `:progress` means that the copy cannot
-  finish, and the caller stops with an error, except for the first apply after a lost response. There the caller sends
-  a new request, which can get the same answer again while the first apply of it still runs: the second apply then has
-  no `:progress`, and the copy can go on. A caller never applies an answer after a later one, which would undo what the
-  later one did.
+  and counts of what it did. A caller asks again while `:more`. The docstring of `POST /api/warehouse/metadata/apply`
+  has the rules for a caller, such as when `:more` with no `:progress` is an error.
 
   Before any write it refuses, with an `:error-code` in the ex-data, an answer of a format version it does not read, one
   without the envelope of an answer, and one that is for another Database or another Metabase. It leaves out what only
