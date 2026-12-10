@@ -9,6 +9,7 @@
    [mage.dev-instance.backend :as backend]
    [mage.dev-instance.core :as dev-instance]
    [mage.dev-instance.frontend :as frontend]
+   [mage.dev-instance.ports :as ports]
    [mage.dev-instance.user :as user]))
 
 (set! *warn-on-reflection* true)
@@ -119,6 +120,14 @@
         (mage! root user-dir [] "down")
         (is (= ["down route"] (journal root)))))))
 
+(defn- free-slot
+  "A slot in which the backend's ports are free on this machine."
+  []
+  (or (first (filter (fn [slot]
+                       (every? #(ports/free? (ports/port {:options {:slot slot}} %)) [:jetty :nrepl]))
+                     (shuffle (range ports/slot-count))))
+      (throw (ex-info "No slot has free backend ports." {}))))
+
 (deftest a-user-component-supplies-settings-that-built-in-components-use-test
   (fs/with-temp-dir [root {}]
     (fs/with-temp-dir [user-dir {}]
@@ -141,7 +150,7 @@
                        :status    (constantly {:state :stopped})})
         (write-config! user-dir {:components ["proxy.clj"]})
         (mage! root user-dir [(backend/component (record "backend")) (frontend/component (record "frontend"))]
-               "up" "--edition" "ee" "--token" "all-features")
+               "up" "--edition" "ee" "--token" "all-features" "--slot" (str (free-slot)))
         (testing "the backend gets the public site URL and the token secret"
           (is (= "https://dev.example.com" (get-in @received ["backend" :env "MB_SITE_URL"])))
           (is (= "a-secret-from-a-secret-store"
