@@ -11,9 +11,6 @@ post_create:
   - bash -c 'git rev-parse --abbrev-ref --symbolic-full-name @{u} >/dev/null 2>&1 && git pull --ff-only || echo "No upstream branch — skipping pull"'
   # Set up worktree (symlinks, copied files, postgres DB)
   - bash -c 'MAIN=$(git rev-parse --git-common-dir); MAIN=${MAIN%/.git}; "$MAIN/bin/mage" -bot-setup-worktree --worktree "$PWD"'
-  # Start the dev instance in the background: app DB container, backend, frontend. The mise component writes
-  # the instance's environment to mise.local.toml, where the pane shells and the bot tools read it. The autobot
-  # component adds the bot dirs, the Playwright paths, and the Linear key.
   # The dev-instance commands run the main checkout's mage too: the session's branch can be older than the task.
   - bash -c 'MAIN=$(git rev-parse --git-common-dir); MAIN=${MAIN%/.git}; "$MAIN/bin/mage" dev-instance --root "$PWD" up --edition ee --token all-features --app-db {{APP_DB}} --with mise --with autobot --bot {{BOT_NAME}}'
 

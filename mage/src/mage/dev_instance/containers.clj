@@ -21,7 +21,7 @@
 
 (def ^:private engines
   "What can run in a container. `:ports` maps the label of each port to the port inside the container and the
-  kind of host port, a key of `ports/port-bases`. `:default-version` is the image tag that `latest` stands for,
+  kind of host port, a key of [[ports/port-bases]]. `:default-version` is the image tag that `latest` stands for,
   for an image whose versions `mage.start-db` does not know."
   {"postgres"   {:image "postgres"
                  :ports {:port [5432 :postgres]}
@@ -53,8 +53,6 @@
 
 (def ^:private label-prefix "metabase.dev-instance.")
 
-;;; Docker
-
 (defn- run-docker
   "Runs `docker` with the arguments `args` and returns a map with its `:exit` status, and its output as `:out`
   and `:err`. With `:inherit?`, the output goes to this process's output instead. When `docker` is not
@@ -71,7 +69,6 @@
   (first (str/split-lines (str/trim (str s)))))
 
 (defn- docker!
-  "Runs `docker` with `args` through the runner `docker`. Throws with Docker's message when it fails."
   [docker args]
   (let [{:keys [exit err] :as result} (docker args nil)]
     (when-not (zero? exit)
@@ -104,7 +101,6 @@
       (throw (ex-info (str "Docker is not available: " (first-line err)) {::unavailable true})))))
 
 (defn- inspect-if-available
-  "Like [[inspect]], and nil when Docker cannot be asked."
   [docker container]
   (try
     (inspect docker container)
@@ -113,7 +109,6 @@
         (throw e)))))
 
 (defn- run-args
-  "The arguments of the `docker run` that creates the container `wanted` describes."
   [settings component-name {:keys [container engine version requested image ports]}]
   (let [spec (engines engine)]
     (-> ["run" "-d" "--name" container]
@@ -131,8 +126,6 @@
               (sort (:env spec)))
         (conj image))))
 
-;;; Versions
-
 (defn- image-of [engine version]
   (str (:image (engines engine)) ":" version))
 
@@ -144,8 +137,6 @@
       (not (re-find #"(?i)no such manifest|manifest unknown" (str (:err (docker ["manifest" "inspect" image] nil)))))))
 
 (defn- supported
-  "Calls `look-up`, which asks `mage.start-db` about the supported versions of `engine`. Throws, with a message
-  for the user, when it fails or finds nothing."
   [engine word look-up]
   (or (try
         (look-up)
@@ -159,9 +150,6 @@
                       {}))))
 
 (defn- with-image
-  "`version`, the `word` (\"oldest\" or \"latest\") supported version of `engine`, when its image exists. When
-  it does not, the newest supported version that has an image, for \"latest\", which this function prints for
-  the component named `component-name`. Throws when no version with an image is found."
   [{:keys [docker supported-versions]} component-name engine word version]
   (let [exists? #(image-exists? docker (image-of engine %))
         older   (when (and (= "latest" word) (not (exists? version)))
@@ -177,8 +165,6 @@
                                         {})))))
 
 (defn- look-up-version
-  "The image tag that `word`, \"oldest\" or \"latest\", stands for with `engine`: a supported version whose
-  image exists."
   [{:keys [supported-version] :as opts} component-name engine word]
   (let [{:keys [default-version]} (engines engine)]
     (cond
@@ -195,18 +181,13 @@
         (supported engine word #(supported-version (keyword engine) (keyword word)))))))
 
 (defn- split-value
-  "The engine and the version of an option value such as \"postgres:17\". The version is nil when none is given."
   [value]
   (str/split value #":" 2))
-
-;;; Ready check
 
 (defn- bytes-of ^bytes [& unsigned]
   (byte-array (map unchecked-byte unsigned)))
 
 (def ^:private first-messages
-  "For each engine that is checked over a socket: the bytes that make its server answer, or nil for a server
-  that speaks first."
   {"postgres" (bytes-of 0 0 0 8 4 0xd2 0x16 0x2f)                 ; SSLRequest
    "mysql"    nil
    "mariadb"  nil
@@ -242,27 +223,20 @@
       false)))
 
 (defn- accepts-connections?
-  "Whether the server of `engine` whose host ports are `ports` accepts connections from this machine."
   [engine ports]
   (case engine
     "clickhouse" (answers-http? (:http-port ports) "/ping")
     "maildev"    (answers-http? (:ui-port ports) "/healthz")
     (answers? (:port ports) (first-messages engine))))
 
-;;; Components
-
 (defn- describe [{:keys [engine version]}]
   (str engine " " version))
 
 (defn- same-version?
-  "Whether the version the user asked for, `requested`, which is nil when none was given, is the one that the
-  container `existing` runs."
   [existing requested]
   (contains? (set [nil (:requested existing) (:version existing)]) requested))
 
 (defn- difference
-  "How the container `existing` differs from the engine, version and host ports that this run asks for, as the
-  end of a sentence about the container. Nil when it does not differ."
   [existing engine requested host-ports]
   (let [ports-text (fn [ports]
                      (str/join ", " (map (fn [[label port]] (str (name label) " " port)) (sort ports))))]
@@ -273,9 +247,6 @@
                                                (ports-text host-ports)))))
 
 (defn- settle-version
-  "The `:requested` and `:version` of the container of `engine`: those of the container `existing` when it runs
-  that engine and the user asked for no other version, and otherwise the version the user asked for, with
-  \"oldest\" and \"latest\" looked up. Without `requested`, a new container gets the latest."
   [opts component-name existing engine requested]
   (if (and (= engine (:engine existing)) (same-version? existing requested))
     (select-keys existing [:version :requested])
@@ -286,10 +257,6 @@
                     requested)})))
 
 (defn- settle
-  "What the container of the component named `component-name` must be, given the engine and the version the
-  user asked for (`requested` is nil when no version was given) and the container that exists. An existing
-  container keeps its version. One that differs in engine, version or host ports from what this run asks for is
-  refused."
   [{:keys [docker] :as opts} settings component-name engine requested host-ports]
   (let [container (container-name settings component-name)
         existing  (inspect docker container)
@@ -304,16 +271,12 @@
     (assoc wanted :image (image-of engine (:version wanted)))))
 
 (defn- configure
-  "Returns `settings` with the container of the component named `component-name` described under `:containers`,
-  and its host ports claimed."
   [opts settings component-name engine requested host-ports]
   (-> settings
       (assoc-in [:containers component-name] (settle opts settings component-name engine requested host-ports))
       (ports/claim component-name host-ports)))
 
 (defn- start-container!
-  "Starts the container that the settings describe for the component named `component-name`: creates it, or
-  starts the one that exists."
   [docker component-name {:keys [settings]}]
   (let [{:keys [container image] :as wanted} (get-in settings [:containers component-name])
         existing                             (inspect docker container)
@@ -328,7 +291,6 @@
     {:container container}))
 
 (defn- stop-container!
-  "Stops the container of the component named `component-name`, and removes it with its volumes when `down?`."
   [docker component-name {:keys [settings state down?]}]
   (let [container (container-name settings component-name)
         existing  (try
@@ -380,8 +342,6 @@
       (flush))))
 
 (defn- container-component
-  "The parts that every container component shares. `spec` adds `:name`, `:configure`, and the keys that decide
-  when the component is on."
   [{:keys [docker] :as opts} {component-name :name :as spec}]
   (merge
    {:restart-on (fn [settings]
@@ -394,7 +354,6 @@
    spec))
 
 (defn- host-ports
-  "The host port of each port of `engine`. With `kind`, the engine's one port is of that kind instead."
   ([settings engine] (host-ports settings engine nil))
   ([settings engine kind]
    (into {}
@@ -424,8 +383,8 @@
 
   `opts` replaces what the component reaches outside with; tests pass these. `:docker` is a function of the
   arguments of a `docker` command and an options map that returns `:exit`, `:out` and `:err`.
-  `:supported-version` replaces `mage.start-db/supported-version`, and `:supported-versions`
-  `mage.start-db/supported-versions`.
+  `:supported-version` replaces [[start-db/supported-version]], and `:supported-versions`
+  [[start-db/supported-versions]].
   `:accepts-connections?` is a function of an engine and its host ports."
   ([] (app-db nil))
   ([opts]
@@ -450,9 +409,7 @@
                           (update :env merge (app-db-env engine (:port claimed))))))}))))
 
 (defn services
-  "The components that `--with` turns on: one for each of postgres, mysql, mariadb, mongo, clickhouse, ldap
-  and maildev, off by default. `--with mysql:oldest` gives the version; without one, an existing container keeps
-  its version and a new one gets the latest. `opts` is as for [[app-db]]."
+  "The components that `--with` turns on, one for each engine, off by default. `opts` is as for [[app-db]]."
   ([] (services nil))
   ([opts]
    (let [opts (default-opts opts)]

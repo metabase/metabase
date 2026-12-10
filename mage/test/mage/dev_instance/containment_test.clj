@@ -20,17 +20,13 @@
   (str "mage-test-" (random-uuid)))
 
 (defn- sleepers
-  "Returns the members of `id` that are `sleep` processes."
   [id opts]
   (filter #(str/starts-with? (:command %) "sleep ") (containment/members id opts)))
 
-;; A shell that starts one sleep in a new session, and then becomes a second sleep.
 (def ^:private escaping-argv
   ["sh" "-c" "perl -MPOSIX -e 'setsid(); exec \"sleep\", \"300\"' & exec sleep 300"])
 
 (defn- do-with-each-implementation
-  "Calls `(f opts)` once for each implementation, where `opts` forces that implementation.
-  Prints a line and does not call `f` for the systemd implementation where it cannot run."
   [f]
   (doseq [implementation [:process-group :systemd]]
     (if (and (= implementation :systemd) (not (containment/systemd-available?)))
@@ -158,7 +154,6 @@
              (containment/stop! id opts))))))))
 
 (defn- slices
-  "The systemd slices of the user session whose names hold `id`."
   [id]
   (->> (p/sh "systemctl" "--user" "list-units" "--all" "--plain" "--no-legend" "--type=slice")
        :out
@@ -263,13 +258,10 @@
             (finally
               (containment/stop! id opts))))))))
 
-;; Allocates 200 MB, writes to all of it, and then says so.
 (def ^:private allocating-argv
   ["perl" "-e" "my $block = \"a\" x (200 * 1024 * 1024); print \"allocated\\n\""])
 
 (defn- allocate!
-  "Runs [[allocating-argv]] in the containment of `id`, waits for it to end, and returns whether it got
-  its memory."
   [id opts dir]
   (let [log-file (fs/path dir (str (random-uuid) ".log"))
         opts     (assoc opts :group "hog")]

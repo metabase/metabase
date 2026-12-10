@@ -4,11 +4,7 @@
   It has two modes. In `:hot` mode a dev server on a port of the instance serves the bundles and reloads the
   page after an edit; the page that the backend serves loads its scripts from `localhost`, so only a browser on
   this machine can use it. In `:disk` mode the bundles are written to disk and rebuilt after an edit, the backend
-  serves them, and a page refresh picks up the edit.
-
-  The mode is the `:frontend-mode` key of the settings. A component chooses the mode by setting that key in its
-  configure step, which must run before this component's. When no component has set the key, the mode is the
-  `--frontend-mode` option."
+  serves them, and a page refresh picks up the edit."
   (:require
    [babashka.fs :as fs]
    [mage.dev-instance.ports :as ports]
@@ -23,8 +19,6 @@
   #{"MB_EDITION" "MB_FRONTEND_DEV_PORT" "MB_FRONTEND_DEV_HOST" "MB_TEST_CUSTOM_DOMAINS"})
 
 (defn- configure
-  "Settles the mode. In hot mode, claims the dev server's port and puts it in the instance's environment, where
-  the backend also reads it."
   [settings]
   (let [mode (or (:frontend-mode settings)
                  (keyword (get-in settings [:options :frontend-mode])))
@@ -36,8 +30,8 @@
                         (assoc-in [:env "MB_FRONTEND_DEV_PORT"] (str port))))))
 
 (defn- argv
-  "The build command for the mode. The build-to-disk command is written out here, and not a script of
-  `package.json`, so that it is the same on every branch."
+  "The build-to-disk command is written out here, and not a script of `package.json`, so that it is the same
+  on every branch."
   [settings]
   (case (:frontend-mode settings)
     :hot  ["bun" "run" "build-hot"]
@@ -46,7 +40,6 @@
                             " bun x rspack --watch")]))
 
 (defn- index-file
-  "The page that the build writes and the backend serves."
   [settings]
   (fs/path (:root settings) "resources" "frontend_client" "index.html"))
 
@@ -54,8 +47,6 @@
   (:dev-server (ports/claimed settings component-name)))
 
 (defn- ready?
-  "Whether the first build since the start has written the page, and in hot mode whether the dev server also
-  listens on its port. Throws when the frontend has no process left, because it cannot become ready then."
   [{:keys [settings]}]
   (process/ensure-running settings component-name)
   (boolean (and (fs/exists? (index-file settings))

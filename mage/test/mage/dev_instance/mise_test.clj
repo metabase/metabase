@@ -16,7 +16,6 @@
    "MB_DB_CONNECTION_URI" "jdbc:postgresql://localhost:15474/metabase?user=metabase&password=pass\"word\\"})
 
 (defn- env-component
-  "A component that starts nothing and makes the value of `env`, an atom, the instance's environment."
   [env]
   {:name      "env"
    :configure (fn [settings] (assoc settings :env @env))

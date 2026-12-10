@@ -13,7 +13,6 @@
 (set! *warn-on-reflection* true)
 
 (defn- new-world
-  "What the test components do to the outside: the calls they received, in order, and which are running."
   []
   (atom {:events [] :running #{}}))
 
@@ -24,7 +23,6 @@
   (swap! world assoc :events []))
 
 (defn- component
-  "A component named `component-name` that records its calls in `world`. `extra` overrides or adds keys."
   [world component-name & {:as extra}]
   (let [event! (fn [& event] (swap! world update :events conj (vec event)))]
     (merge {:name      component-name
@@ -128,7 +126,6 @@
           (is (re-find #"route\s+running\s+ready\s+port=7" (mage! root components "status"))))))))
 
 (defn- ready-after
-  "A ready check for `component-name` that records each call in `world` and answers true from call number `n` on."
   [world component-name n]
   (let [calls (atom 0)]
     (fn [_]
@@ -187,7 +184,6 @@
         (is (= [] (events world)))))))
 
 (defn- edition-component
-  "A backend whose `--edition` option reaches the settings as `:edition`, and which restarts when it changes."
   [world]
   (component world "backend"
              :options [[nil "--edition EDITION" "oss or ee" :default "oss"]]

@@ -15,14 +15,7 @@
   Under both implementations a command starts with an environment variable that names the identity.
   [[members]] and [[stop!]] find a process by that variable, and also in the slice when the systemd user
   session can be reached. So they find what either implementation started, whichever one [[implementation]]
-  returns when they are called.
-
-  A containment can be divided into groups. A command started with `:group` in `opts` belongs, with its
-  descendants, to that group of the containment. [[members]] and [[stop!]] given the same `:group` act on
-  that group alone, and without `:group` they act on the whole containment, groups included. A group name
-  has the same form as an identity.
-
-  [[start!]] and [[limit-memory!]] accept `:implementation` in `opts`, to force one implementation."
+  returns when they are called."
   (:require
    [babashka.fs :as fs]
    [babashka.process :as p]
@@ -30,7 +23,6 @@
 
 (set! *warn-on-reflection* true)
 
-;; A stopped member gets this long to exit after SIGTERM, and is then sent SIGKILL.
 (def ^:private stop-grace-period-ms (* 10 1000))
 
 (def ^:private poll-interval-ms 100)
@@ -38,7 +30,6 @@
 ;; After SIGKILL, [[stop!]] looks this many times for members that were forked while it was killing.
 (def ^:private kill-rounds 20)
 
-;; The environment variables that mark a member of a containment, and its group.
 (def ^:private tag-variable "MB_DEV_INSTANCE_CONTAINMENT")
 (def ^:private group-tag-variable "MB_DEV_INSTANCE_CONTAINMENT_GROUP")
 
@@ -52,8 +43,6 @@
   (and (string? s) (re-matches #"[A-Za-z0-9._-]+" s)))
 
 (defn- check-identity
-  "Throws unless `id`, and `group` when there is one, are safe to use in a unit name and as one word
-  of `ps` output."
   ([id] (check-identity id nil))
   ([id group]
    (when-not (safe-name? id)
@@ -104,8 +93,6 @@
        (throw (ex-info (str "Unknown containment implementation: " (pr-str forced)) {:implementation forced})))
      (or forced (if (systemd-available?) :systemd :process-group)))))
 
-;;; Launching
-
 (def ^:private detach-script
   ;; The fork makes sure that the process that calls setsid is not a process group leader, which setsid
   ;; refuses. It also means that the command is not a child of the mage process.
@@ -114,7 +101,6 @@
        "exec { $ARGV[0] } @ARGV or die \"exec $ARGV[0]: $!\";"))
 
 (defn- detach-argv
-  "Returns the start of an argv that runs the rest of the argv in a new session and returns at once."
   []
   (cond
     (fs/which "perl")   ["perl" "-MPOSIX" "-e" detach-script "--"]
@@ -130,8 +116,6 @@
     (str "mbdevinstance-" (encode id) (when group (str "-" (encode group))) ".slice")))
 
 (defn- systemd-run-argv
-  "Returns the start of an argv that runs the rest of the argv in a new scope of the slice of `id`
-  and `group`."
   [id group]
   ["systemd-run" "--user" "--scope" "--quiet" "--collect"
    ;; Without this option, systemd-run replaces `$NAME` and `${NAME}` in the arguments of the command.
@@ -186,8 +170,6 @@
                         {:identity id, :argv argv, :log-file (str log-file)})))
       nil)))
 
-;;; Limiting memory
-
 (defn limit-memory!
   "Sets the most memory that the processes in the containment of `id` may use together, groups
   included. `memory-limit` is a number of bytes, or a string of digits followed by K, M, G or T for
@@ -234,10 +216,7 @@
                          {:identity id, :memory-limit memory-limit})))
        true))))
 
-;;; Finding members
-
 (defn- parse-pid-lines
-  "Parses lines of the form `<pid> <text>` into a sequence of `[pid text]`."
   [output]
   (keep (fn [line]
           (when-let [[_ pid text] (re-matches #"\s*(\d+)\s+(.*)" line)]
@@ -245,7 +224,6 @@
         (str/split-lines output)))
 
 (defn- commands-by-pid
-  "Returns a map of pid to command line for every process on the machine."
   []
   (into {} (parse-pid-lines (:out (p/sh "ps" "-A" "-ww" "-o" "pid=" "-o" "command=")))))
 
@@ -264,7 +242,6 @@
   (fs/readable? "/proc/self/environ"))
 
 (defn- tagged-pids-from-proc
-  "Returns the pids whose environment, as /proc reports it, holds every one of `tags`."
   [tags]
   (for [^java.io.File dir (.listFiles (fs/file "/proc"))
         :when (re-matches #"\d+" (.getName dir))
@@ -301,10 +278,7 @@
 (defn members
   "Returns the processes that are in the containment of `id` now, as a sequence of maps with `:pid`
   (a number) and `:command` (the command line, a string), ordered by pid. Returns an empty sequence if
-  nothing was ever started under `id`.
-
-  Finds the processes from `id` alone: no pid or file from [[start!]] is needed.
-  `opts` may hold `:group`, to return the members of that group only."
+  nothing was ever started under `id`. `opts` may hold `:group`, to return the members of that group only."
   ([id] (members id nil))
   ([id {:keys [group]}]
    (check-identity id group)
@@ -316,10 +290,7 @@
            :when command]
        {:pid pid, :command command}))))
 
-;;; Stopping
-
 (defn- signal!
-  "Sends `signal` to each of `pids`, and to the process group that each of them leads."
   [signal pids]
   (when (seq pids)
     ;; The exit status is ignored: a pid that has exited, or that leads no group, is not an error.
@@ -337,12 +308,8 @@
       (recur (dec rounds)))))
 
 (defn stop!
-  "Kills every process in the containment of `id`, and returns nil once they have exited. Each
-  process is sent SIGTERM first, and SIGKILL if it has not exited 10 seconds later. Does nothing if the
-  containment has no members.
-
-  Finds the processes from `id` alone: no pid or file from [[start!]] is needed.
-  `opts` may hold `:group`, to kill the members of that group only.
+  "Kills every process in the containment of `id`, with SIGTERM and then SIGKILL, and returns nil once they
+  have exited. `opts` may hold `:group`, to kill the members of that group only.
 
   Throws if a member is still running afterwards. The exception data holds the survivors under `:members`."
   ([id] (stop! id nil))

@@ -15,8 +15,6 @@
   (tu/error-message #(apply mage! args)))
 
 (defn- write-marker-file!
-  "Writes, in `repository-dir`, the component file of a component named `component-name`. The component counts
-  as running while its marker file exists in the worktree."
   [repository-dir component-name]
   (spit (str (fs/path repository-dir (str component-name ".clj")))
         (str/join "\n"
@@ -31,7 +29,6 @@
                                     {:state (if (fs/exists? (marker settings)) :running :stopped)})}]))))
 
 (defn- built-in
-  "A component that starts nothing."
   [component-name]
   {:name   component-name
    :start  (constantly nil)

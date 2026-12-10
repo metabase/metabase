@@ -26,7 +26,6 @@
   (spit (str (fs/path user-dir file-name)) (str/join "\n" (map pr-str forms))))
 
 (defn- journal
-  "The lines that the components have written to the journal in the worktree `root`, in order."
   [root]
   (let [file (fs/path root "journal.txt")]
     (if (fs/exists? file) (fs/read-all-lines file) [])))
@@ -35,7 +34,6 @@
   (fs/delete-if-exists (fs/path root "journal.txt")))
 
 (defn- journal-component
-  "A component named `component-name` that writes each of its calls to the journal in the worktree."
   [component-name & {:as extra}]
   (let [write! (fn [settings step]
                  (spit (str (fs/path (:root settings) "journal.txt")) (str step " " component-name "\n") :append true))]
@@ -47,8 +45,6 @@
            extra)))
 
 (defn- journal-file-forms
-  "The forms of a component file whose component is named `component-name`, has the keys of `extra`, and writes
-  each of its calls to the journal in the worktree. It counts as running while its marker file exists."
   [component-name extra]
   [(list 'ns (symbol (str "user-test." component-name)) '(:require [babashka.fs :as fs]))
    (list 'def 'component-name component-name)
@@ -218,8 +214,6 @@
           (is (str/includes? (error-message! root user-dir [] "up") "yields a component named \"a\"")))))))
 
 (defn- option-component
-  "A component with a saved option `--flavor`, whose declared default is plain, that keeps the options of its
-  last start in `received`."
   [received]
   {:name    "backend"
    :options [[nil "--flavor FLAVOR" "A flavor"

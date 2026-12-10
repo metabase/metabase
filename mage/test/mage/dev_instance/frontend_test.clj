@@ -16,7 +16,6 @@
 (set! *warn-on-reflection* true)
 
 (def ^:private backend-stand-in
-  "A backend whose command answers every request with status 200 on the backend's port."
   (backend/component
    {:argv (constantly [tu/bb "-e" (str "(require '[org.httpkit.server :as server])"
                                        "(server/run-server (fn [_] {:status 200 :body \"ok\"})"
@@ -24,8 +23,6 @@
                                        "@(promise)")])}))
 
 (def ^:private frontend-stand-in
-  "A frontend whose command says which mode it was started in, serves on the dev server's port in hot mode, and
-  then writes the page."
   (frontend/component
    {:argv (fn [settings]
             [tu/bb "-e" (str "(require '[org.httpkit.server :as server] '[babashka.fs :as fs])"
@@ -46,7 +43,6 @@
   (tu/error-message #(apply mage! args)))
 
 (defn- status!
-  "What `status --json` reports: `:processes`, and `:components` as a map of name to status."
   [root components]
   (-> (json/parse-string (mage! root components "status" "--json") true)
       (update :components #(into {} (map (juxt :name identity)) %))))
@@ -61,8 +57,6 @@
   (tu/do-with-instance! #(mage! % components "down") f))
 
 (defn- setting
-  "A component that sets the settings key `k` to the current value of the atom `value` in its configure step,
-  when that value is not nil."
   [k value]
   {:name      "setting"
    :configure (fn [settings] (cond-> settings (some? @value) (assoc k @value)))

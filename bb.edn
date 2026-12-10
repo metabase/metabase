@@ -186,7 +186,6 @@
               ["./bin/mage dev-instance down" "Stop the instance, and remove its containers and local/dev-instance/"]
               ["./bin/mage dev-instance --root /path/to/worktree status" "Act on the instance of another worktree, whose branch need not have this task"]]
    :requires [[mage.dev-instance.core :as dev-instance]]
-   ;; Components add options of their own, so this task parses its command line itself.
    :task (dev-instance/main! (current-task) *command-line-args*)}
 
   tail-d

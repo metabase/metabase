@@ -18,13 +18,10 @@
 (set! *warn-on-reflection* true)
 
 (defn- stand-in
-  "A backend component whose command is a Babashka process that runs `code`."
   [code]
   (backend/component {:argv (constantly [tu/bb "-e" code])}))
 
 (def ^:private health-server
-  "A stand-in that says where its H2 file would be, creates it, and answers every request with status 200 on the
-  port a backend would serve on."
   (stand-in
    (str "(require '[org.httpkit.server :as server] '[babashka.fs :as fs])"
         "(let [db (str (System/getenv \"MB_DB_FILE\") \".mv.db\")]"

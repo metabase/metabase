@@ -1,17 +1,6 @@
 (ns mage.dev-instance.process
   "What the components that run a command share: the instance's environment and its sourceable file, one log
-  file per component, and starting, stopping and listing a component's processes in the instance's containment.
-
-  The containment of an instance is keyed by the instance identity, and each component's processes are one group
-  of it, named after the component.
-
-  The instance's environment is the `:env` key of the settings: a map of variable name to value, both strings,
-  that configure steps add to. Every process started here gets all of it. The `:secret-env` key is a second map
-  of the same form, for the variables whose values are secrets, such as a licence token. A process gets them too,
-  and they are in the sourceable file, but the engine keeps them out of every other file and out of what it
-  prints: see [[redact]]. The `:containment` key of the settings, when set, is a map of options passed on to
-  `mage.dev-instance.containment`, such as `:implementation`. Its `:memory-limit` is the memory limit of the
-  instance, which [[limit-memory!]] applies."
+  file per component, and starting, stopping and listing a component's processes in the instance's containment."
   (:require
    [babashka.fs :as fs]
    [babashka.process :as p]
@@ -21,8 +10,6 @@
    (java.security MessageDigest)))
 
 (set! *warn-on-reflection* true)
-
-;;; Environment
 
 (defn instance-variable?
   "Whether the environment variable named `variable` configures a Metabase instance. A process of the instance
@@ -37,7 +24,6 @@
   (apply str (map #(format "%02x" %) (.digest (MessageDigest/getInstance "SHA-256") (.getBytes s "UTF-8")))))
 
 (defn- fingerprint
-  "A short value that is the same for the same `secret`, and from which the secret cannot be found."
   [secret]
   (str "sha256:" (subs (sha-256-hex secret) 0 16)))
 
@@ -83,8 +69,6 @@
                     (str/join (for [[variable value] (sort (full-env settings))]
                                 (str "export " variable "=" (shell-quote value) "\n")))))))
 
-;;; Logs
-
 (defn log-file
   "The path of the file that receives the output of the component named `component-name`."
   [settings component-name]
@@ -105,8 +89,6 @@
       (p/shell {:continue true} "tail" "-n" (str line-count) "-F" file)
       (run! println (take-last line-count (fs/read-all-lines file))))
     nil))
-
-;;; Processes
 
 (defn- containment-opts [settings component-name]
   (cond-> (into {} (:containment settings))
@@ -173,7 +155,7 @@
 
 (defn ensure-running
   "Throws when the component named `component-name` has no process left, because it cannot become ready then.
-  For the `:ready?` of a component that runs a command."
+"
   [settings component-name]
   (when (empty? (members settings component-name))
     (throw (ex-info (str "its process has exited. The reason is in " (log-file settings component-name)) {}))))
@@ -188,10 +170,9 @@
    :update-fn #(conj (or % []) component-name)])
 
 (defn component
-  "A component that runs one command in the background. `spec` is a component map, as `mage.dev-instance.core`
-  describes it, with two more keys: `:argv`, a function of the settings that returns the command and its
-  arguments, and optionally `:reads-env?`, a function of a variable's name that returns whether the command reads
-  that variable of the instance's environment. This function supplies `:start`, `:stop`, `:status` and
+  "A component that runs one command in the background. `spec` is a component map with two more keys: `:argv`,
+  a function of the settings that returns the command and its arguments, and optionally `:reads-env?`,
+  a function of a variable's name that returns whether the command reads that variable of the instance's environment. This function supplies `:start`, `:stop`, `:status` and
   `:restart-on`, and a key of `spec` replaces the one supplied here. The component restarts when its command
   changes, or when a variable of the instance's environment that it reads changes, a secret variable included.
   Without `:reads-env?` it reads every variable."

@@ -16,14 +16,11 @@
    :nrepl (ports/port settings :nrepl)})
 
 (defn- backend-ports
-  "The ports the backend claimed, or the ones it would claim when `settings` are not those of an `up`."
   [settings]
   (or (ports/claimed settings component-name)
       (slot-ports settings)))
 
 (defn- configure
-  "Claims the backend's ports and adds its variables to the instance's environment. The app database is H2, in
-  a file under the instance directory, unless an earlier component has set `MB_DB_TYPE`."
   [settings]
   (let [{:keys [jetty nrepl] :as claimed} (slot-ports settings)
         settings                          (ports/claim settings component-name claimed)
@@ -39,13 +36,9 @@
                                  "NREPL_PORT"    (str nrepl)}))))
 
 (def ^:private frontend-only-variables
-  "Variables of the instance's environment that the frontend build reads and the backend does not."
   #{"MB_FRONTEND_DEV_HOST" "MB_TEST_CUSTOM_DOMAINS"})
 
 (defn- argv
-  "The command that starts the backend, with the aliases of the enterprise code when the edition is EE. Where
-  the instance has a memory limit that the containment cannot apply, the limit is the greatest size of the
-  JVM's heap."
   [settings]
   (into ["clojure"]
         cat
@@ -58,8 +51,6 @@
   (str "http://localhost:" (:jetty (backend-ports settings)) "/api/health"))
 
 (defn- ready?
-  "Whether the backend answers its health check. Throws when the backend has no process left, because it cannot
-  become ready then."
   [{:keys [settings]}]
   (process/ensure-running settings component-name)
   (try
@@ -68,8 +59,6 @@
       false)))
 
 (defn- stop!
-  "Kills the backend, and removes the `.nrepl-port` file that the backend wrote in the worktree, unless the file
-  now holds the port of another nREPL server."
   [{:keys [settings]}]
   (process/stop! settings component-name)
   (let [file (fs/path (:root settings) ".nrepl-port")]

@@ -1,9 +1,6 @@
 (ns mage.dev-instance.ports
   "The ports of a dev instance. Each instance has a slot from 0 to 99, and each of its ports is a fixed base
-  plus the slot, so instances in different slots do not share a port.
-
-  A component takes its ports in its configure step with [[port]] and records them with [[claim]]. Before `up`
-  starts anything, the engine checks that the claimed ports of the components it is about to start are free."
+  plus the slot, so instances in different slots do not share a port."
   (:require
    [clojure.string :as str])
   (:import

@@ -15,20 +15,15 @@
 (set! *warn-on-reflection* true)
 
 (defn- new-world
-  "What the components reach outside the task: `:containers` by name, the `docker` `:calls` in order, whether the
-  Docker daemon answers (`:docker` is `:up`, `:down` or `:missing`), how many more connection checks fail
-  (`:refusals`), the version `:lookups`, and the `:events` whose order a test checks."
   []
   (atom {:containers {} :calls [] :docker :up :refusals 0 :lookups [] :events [] :backend-running? false
          :local-images #{} :missing-images #{}}))
 
 (defn- arg-values
-  "The values that follow each `flag` in `args`."
   [args flag]
   (keep (fn [[a b]] (when (= flag a) b)) (partition 2 1 args)))
 
 (defn- fake-docker
-  "A `docker` that runs the commands the container components use, against the containers of `world`."
   [world]
   (fn [args _opts]
     (swap! world update :calls conj (vec args))
@@ -71,8 +66,6 @@
           "logs"      (if exists? (assoc ok :out "database system is ready\n") missing))))))
 
 (defn- components
-  "The components of a real instance, with the outside replaced by `world`: the containers are in `world`, and
-  the backend keeps its configure step and its place in the order, with its process replaced by a flag."
   [world]
   (let [opts {:docker               (fake-docker world)
               :supported-version    (fn [database version]
@@ -116,7 +109,6 @@
   (tu/free-slots (keys ports/port-bases)))
 
 (defn- calls
-  "The `docker` calls of `world` whose subcommand is one of `subcommands`."
   [world & subcommands]
   (filter (comp (set subcommands) first) (:calls @world)))
 
@@ -124,8 +116,6 @@
   (swap! world assoc :calls [] :lookups [] :events []))
 
 (defn- by-component
-  "The value of `k` for each container of `world`, keyed by the name of the container's component. The key is nil
-  for a container without the instance's labels."
   [world k]
   (into {}
         (map (fn [[_ container]] [(get-in container [:labels "metabase.dev-instance.component"]) (get container k)]))

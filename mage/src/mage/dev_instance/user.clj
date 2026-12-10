@@ -8,8 +8,8 @@
                  options that `up` saves.
 
   A component file is a Babashka Clojure file. The value of its last form is a component map, as
-  `mage.dev-instance.core/dev-instance!` describes it, or a vector of component maps. The file is loaded into the process that runs the task,
-  so its `ns` form can require the task's namespaces, such as `mage.dev-instance.process`."
+  docs/developers-guide/dev-instance-components.md describes it, or a vector of component maps. The file is
+  loaded into the process that runs the task, so its `ns` form can require the task's namespaces."
   (:require
    [babashka.fs :as fs]
    [clojure.edn :as edn]
@@ -38,7 +38,6 @@
   (and (vector? value) (every? string? value)))
 
 (defn- read-config
-  "The map in the `config.edn` of `user-dir`, or nil when there is no such file."
   [user-dir]
   (let [file (config-file user-dir)]
     (when (fs/regular-file? file)

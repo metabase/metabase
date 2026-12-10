@@ -508,11 +508,9 @@ if (isDevMode) {
     throw new Error("webpack config is missing configuration");
   }
 
-  // A plain dev build (no hot reload) gets stable bundle names too, like the
-  // CSS above and the hot build's "[name].hot.bundle.js". Production's
-  // content-hash names are wrong here: dev builds never clean the output dir,
-  // so every rebuild would add another set of bundles, and the backend caches
-  // the parsed index.html, so it would keep serving the previous build's names.
+  // Dev builds never clean the output dir, so content-hash names would add
+  // another set of bundles on every rebuild, and the backend caches the parsed
+  // index.html, so it would keep serving the previous build's names.
   if (!shouldEnableHotRefresh) {
     config.output.filename = "[name].bundle.js";
   }

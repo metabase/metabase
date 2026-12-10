@@ -1,17 +1,6 @@
 (ns mage.dev-instance.components.autobot
   "The autobot component of a dev instance: what an autobot session needs beyond the instance itself. It is off
-  unless `--with autobot` is given, and `--bot NAME` names the bot that the session runs.
-
-  It creates the directories under `.bot/` in which the bots keep their files, and the status file that the
-  session's status pane shows. It adds to the instance's environment the directories of the bot's Playwright
-  daemon, the Linear API key, and the variable that stops the frontend build's desktop notifications. It takes
-  the instance's licence token from `MB_PREMIUM_EMBEDDING_TOKEN`, where bot users keep it.
-
-  The Linear key and the token are read from the worktree's `.env`, then its `.lein-env`, then the environment
-  of the process that runs the task. `mise.local.toml` is not read.
-
-  The bot tools and the session's shells read the instance's environment from `mise.local.toml`, so a session
-  also turns on the mise component."
+  unless `--with autobot` is given, and `--bot NAME` names the bot that the session runs."
   (:require
    [babashka.fs :as fs]
    [clojure.string :as str]
@@ -21,7 +10,6 @@
 (set! *warn-on-reflection* true)
 
 (def ^:private bot-directories
-  "The directories of all bots, relative to the worktree. A session can run any of them."
   [[".bot" "autobot"]
    [".bot" "cibot"]
    [".bot" "fixbot" "playwright" "sessions"]

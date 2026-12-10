@@ -1,10 +1,6 @@
 (ns mage.dev-instance.edition
   "The options that decide what the backend of a dev instance runs: the edition, the licence token, and a
-  Metabase config file that preseeds users and settings.
-
-  The engine applies them around the configure steps of the components. [[configure]] runs before the first
-  step, so every component can read the `:edition` key of the settings. [[resolve-token]] runs after the last
-  step, so any component can supply the token's secret with [[supply-token]], whatever its place in the order."
+  Metabase config file that preseeds users and settings."
   (:require
    [babashka.fs :as fs]
    [clojure.string :as str]))
@@ -20,7 +16,6 @@
   (into ["none"] (keys token-variables)))
 
 (def ^:private backend-token-variable
-  "The variable in which a Metabase backend reads its licence token."
   "MB_PREMIUM_EMBEDDING_TOKEN")
 
 (def option-specs
@@ -37,8 +32,6 @@
                                   " Saved")]])
 
 (defn- config-file
-  "The canonical path of the file that `--config-file` names, or nil when there is none. Throws when the path is
-  not a file."
   [settings]
   (let [path (get-in settings [:options :config-file])]
     (when-not (contains? #{nil "none"} path)

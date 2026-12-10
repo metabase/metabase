@@ -1,10 +1,5 @@
 (ns mage.dev-instance.core
-  "The `dev-instance` task: one dev instance per worktree, built from components.
-
-  This namespace is the engine. It orders components, runs their operations, and keeps the instance's files under
-  `local/dev-instance/`. Components start the processes and containers. The engine only checks that the ports
-  they claim are free, writes the environment they build to a file, prints their logs, and lists the processes
-  of the instance."
+  "The `dev-instance` task: one dev instance per worktree, built from components."
   (:require
    [babashka.fs :as fs]
    [cheshire.core :as json]
@@ -26,9 +21,8 @@
 (set! *warn-on-reflection* true)
 
 (defn built-in-components
-  "The components every instance can use. The backend comes after the app
-  database, so it starts once a database in a container accepts connections. `container-opts` is passed to
-  [[containers/app-db]] and [[containers/services]]; tests use it."
+  "The components every instance can use. `container-opts` is passed to [[containers/app-db]] and
+  [[containers/services]]."
   ([] (built-in-components nil))
   ([container-opts]
    (vec (concat [(containers/app-db container-opts)
@@ -38,11 +32,8 @@
                 (containers/services container-opts)))))
 
 (defn- fail
-  "Stops the command with `message`, which the user reads."
   [message]
   (throw (ex-info message {::error true})))
-
-;;; ---------------------------------------------------- Files ----------------------------------------------------
 
 (defn- instance-identity
   "The worktree directory's name plus a short hash of its full path, so that two worktrees that share a directory
@@ -54,7 +45,6 @@
     (str safe-name "-" (subs (process/sha-256-hex path) 0 8))))
 
 (defn- read-edn
-  "The EDN value in `file`, or nil when the file is missing or cannot be read as EDN."
   [file]
   (when (fs/exists? file)
     (try
@@ -71,8 +61,6 @@
 (defn- options-file [dir] (fs/path dir "options.edn"))
 (defn- settings-file [dir] (fs/path dir "settings.edn"))
 (defn- state-file [dir] (fs/path dir "state.edn"))
-
-;;; --------------------------------------------------- Options ---------------------------------------------------
 
 (def ^:private core-option-specs
   [[nil "--wait" "up, restart: return only when every started component is ready"]
@@ -108,7 +96,6 @@
    ["-h" "--help" "Print this help"]])
 
 (def ^:private one-run-options
-  "Options that apply to one run and are never saved."
   #{:wait :timeout :without :json :tail :follow :help})
 
 (def ^:private default-timeout-seconds 300)
@@ -121,7 +108,6 @@
       (into (mapcat :options) components)))
 
 (defn- parse-args
-  "Splits `args` into the subcommand, its arguments, the options given, and the options' declared defaults."
   [components args]
   (let [specs                              (option-specs components)
         {:keys [options arguments errors]} (tools.cli/parse-opts args specs :no-defaults true)]
@@ -133,8 +119,6 @@
      :defaults   (tools.cli/get-default-options specs)}))
 
 (defn- parse-user-options
-  "The options that the command-line arguments `args` give, which the user's `config-file` holds as the defaults
-  of saved options. Fails with a message that names the file when they are not such options."
   [components config-file args]
   (let [{:keys [options arguments errors]} (tools.cli/parse-opts args (option-specs components) :no-defaults true)
         problem                            (cond
@@ -165,23 +149,18 @@
       :else               (str flag " " value))))
 
 (defn- options-text
-  "The command-line form of `options`, or nil when they hold nothing to print."
   [options]
   (not-empty (str/join " " (keep (comp not-empty option-text) (sort-by key options)))))
 
 (defn- with-name
-  "The component name in a value of `--with`, which is NAME or NAME:VERSION."
   [value]
   (first (str/split value #":" 2)))
 
 (defn- named?
-  "Whether one of the `--with` values `values` names the component that the `--with` value `value` names."
   [values value]
   (boolean (some #(= (with-name value) (with-name %)) values)))
 
 (defn- combine-with
-  "The `--with` values `values`, with each of `added` in the place of the value that names the same component,
-  or at the end when none does."
   [values added]
   (reduce (fn [values value]
             (if (named? values value)
@@ -201,8 +180,6 @@
       (seq values) (assoc :with values))))
 
 (defn- check-with-and-remove
-  "Fails when the `--with` and `--remove` values given on one command line, `given`, contradict each other or
-  the values in effect for the instance."
   [user-options saved given]
   (let [added     (remove #{"none"} (:with given))
         repeated  (first (filter next (vals (group-by with-name added))))
@@ -239,11 +216,7 @@
       (or (seq values) (:with saved) (:with given)) (assoc :with values)
       (seq removed)                                 (assoc :remove (vec (sort removed))))))
 
-;;; -------------------------------------------------- Components --------------------------------------------------
-
 (defn- unknown-names-message
-  "A message that says which of `names`, which `source` gave, no component in `components` has. Nil when each
-  is the name of a component."
   [components source names]
   (let [known   (set (map :name components))
         unknown (remove known names)]
@@ -252,13 +225,10 @@
            ". The components are: " (str/join ", " (sort known)) "."))))
 
 (defn- check-names
-  "Fails when `names`, which `source` gave, has a name that no component in `components` has."
   [components source names]
   (some-> (unknown-names-message components source names) fail))
 
 (defn- fold-before
-  "`components` with each `:before` turned into an `:after`: a component whose name is in the `:before` of
-  another gets that other's name in its `:after`."
   [components]
   (let [earlier (reduce (fn [earlier {:keys [before] component-name :name}]
                           (reduce #(update %1 %2 (fnil conj []) component-name) earlier before))
@@ -271,18 +241,12 @@
           components)))
 
 (defn- load-repository-components
-  "Loads the repository's component files: every `.clj` file directly in `dir`, in the order of the file names.
-  Returns what [[user/load-component-files]] returns, with each component off unless `--with` names it. Loads
-  nothing when `dir` is nil or does not exist."
   [dir]
   (-> (user/load-component-files (when (and dir (fs/directory? dir))
                                    (map str (sort (fs/glob dir "*.clj")))))
       (update :components (partial mapv #(assoc % :default? false)))))
 
 (defn- with-file-components
-  "`loaded`, a map of `:components` and `:problems`, with `file-components`, the components of component files,
-  after its components. A file component that has the name of another component is left out, and is one more
-  of the problems."
   [loaded file-components]
   (reduce (fn [loaded component]
             (if (some #(= (:name component) (:name %)) (:components loaded))
@@ -294,10 +258,6 @@
           file-components))
 
 (defn- load-all-components
-  "The built-in components `built-in`, then those of the repository's component files, then those of the user
-  directory: a map with `:components`, with `:args`, the user's default options, and with `:problems`, a message
-  for each file that did not load, each component that was left out, and each `:after` or `:before` that names
-  no component."
   [built-in repository-dir user-dir]
   (let [user       (user/load-config user-dir)
         repository (load-repository-components repository-dir)
@@ -317,8 +277,6 @@
                                  message)))))
 
 (defn- dependency-order
-  "`components` sorted so that each comes after the components its `:after` names. Components that are free to
-  start at the same point keep their given order. An `:after` name that is not among `components` is ignored."
   [components]
   (let [present (set (map :name components))]
     (loop [remaining components
@@ -332,7 +290,6 @@
                      (str/join ", " (map :name remaining)) ".")))))))
 
 (defn- with-names
-  "The component names in the values of `--with`, each of which is NAME or NAME:VERSION."
   [options]
   (map with-name (:with options)))
 
@@ -352,15 +309,10 @@
    :state    (get-in state [(:name component) :state])})
 
 (defn- runs?
-  "Whether `component` has a start, stop or status step. One with none of them only configures the instance:
-  `up` runs its configure step, and no subcommand starts, stops, lists or prints it."
   [component]
   (boolean (some component [:start :stop :status])))
 
 (defn- status
-  "What the status step of `component` returns. A component without one is running when `state`, the saved
-  state of all components, has an entry for it: from its start until `stop`, `down`, or the `up` that turns it
-  off."
   [component settings state]
   (if-let [status-step (:status component)]
     (try
@@ -407,14 +359,12 @@
   (edn/read-string (pr-str ((:restart-on component identity) (process/redact settings)))))
 
 (defn- initial-settings
-  "The settings that the engine supplies to the first configure step."
   [{:keys [root dir] instance-id :identity} options]
   (cond-> {:root root :dir dir :identity instance-id :options options}
     (not (contains? #{nil "NONE"} (:memory-limit options)))
     (assoc :containment {:memory-limit (:memory-limit options)})))
 
 (defn- configure-component
-  "`settings` as the configure step of `component` extends them."
   [settings {:keys [configure] component-name :name}]
   (if-not configure
     settings
@@ -428,9 +378,6 @@
       extended)))
 
 (defn- configure
-  "Runs the configure step of each of `components`, in order, starting from the settings the engine supplies.
-  Then finds the licence token, which fails when the instance needs one and none can be found. Records the
-  settings in `configured`, so that their secrets can be kept out of a later error message."
   [{:keys [caller-env configured] :as env} components options]
   (let [user-error #(try (%) (catch clojure.lang.ExceptionInfo e (fail (ex-message e))))
         settings   (reduce configure-component
@@ -439,14 +386,11 @@
     (reset! configured (user-error #(edition/resolve-token settings caller-env)))))
 
 (defn- stored-settings
-  "The settings of the last `up`, or the engine's own when none are saved."
   [{:keys [root dir] instance-id :identity}]
   (or (read-edn (settings-file dir))
       {:root root :dir dir :identity instance-id :options {}}))
 
 (defn- limit-memory!
-  "Applies the memory limit in `settings`, or removes the limit when they have none. Tells the user when the
-  limit covers less than the whole instance."
   [settings]
   (when (= :jvm-heap (try
                        (process/limit-memory! settings)
@@ -458,8 +402,6 @@
                             " no limit.")))))
 
 (defn- apply-settings!
-  "Saves `settings` in the instance directory `dir`, writes the instance's environment file, and applies the
-  memory limit."
   [dir settings]
   (write-edn! (settings-file dir) (process/redact settings))
   (process/write-env-file! settings)
@@ -473,8 +415,6 @@
       (fail (str "Could not stop " (:name component) ": " (ex-message e))))))
 
 (defn- start-component!
-  "Waits for the components that `component` comes after to be ready, starts it, and saves its state. Returns
-  the new state of all components."
   [{:keys [dir] :as env} running component settings state timeout]
   (doseq [dependency running
           :when      (some #{(:name dependency)} (:after component))]
@@ -489,12 +429,7 @@
     (write-edn! (state-file dir) state)
     state))
 
-;;; -------------------------------------------------- Subcommands --------------------------------------------------
-
 (defn- ports-to-check
-  "The claimed ports that must be free before the `:to-start` of `planned` are started: every port of each
-  component, except a port that the component already holds because it is running and claimed that port in
-  `old-settings`."
   [{:keys [to-start was-running]} old-settings settings]
   (for [{component-name :name} to-start
         :let                   [held (when (was-running component-name)
@@ -504,9 +439,6 @@
     {:component component-name :label label :port port}))
 
 (defn- print-inherited-options
-  "Says which of the options in effect, `options`, come from the last run and which from the user directory.
-  `saved` are the saved options before this run, `given` those on the command line, and `to-save` the saved
-  options after this run."
   [{:keys [user-options user-config-file]} saved given to-save options]
   (let [from-saved (-> (apply dissoc saved (keys given))
                        (merge (select-keys saved [:with :remove]))
@@ -543,7 +475,6 @@
      :to-start    (remove #(and (was-running (:name %)) (not (stopped (:name %)))) to-run)}))
 
 (defn- stop-planned!
-  "Stops the `:to-stop` of `planned`, and prints a line for each one that this run turned off."
   [{:keys [to-stop to-run]} old-settings old-state]
   (doseq [component to-stop]
     (stop-component! component (context component old-settings old-state))
@@ -551,8 +482,6 @@
       (println (str (:name component) ": stopped")))))
 
 (defn- start-planned!
-  "Starts the `:to-start` of `planned`, in order, and prints a line for each of its `:to-run`. Returns the new
-  state of all components."
   [env selected {:keys [was-running stopped to-run]} settings old-state timeout]
   (reduce (fn [state {component-name :name :as component}]
             (if (and (was-running component-name) (not (stopped component-name)))
@@ -587,7 +516,6 @@
         (println "Every component is ready.")))))
 
 (defn- off-message
-  "The error for a restart of `component`, which is off."
   [{:keys [on? off-message] component-name :name}]
   (cond
     off-message off-message
@@ -595,8 +523,6 @@
     :else       (str component-name " is off. Turn it on with up --with " component-name ".")))
 
 (defn- component-to-restart
-  "The component that the `arguments` of `restart` name. Fails when they name none of `selected`, the components
-  that are on, or one that cannot be restarted, or when `given` has an option that only `up` changes."
   [components selected arguments given]
   (when-not (= 1 (count arguments))
     (fail "restart takes one component name: restart <component>."))
@@ -628,8 +554,6 @@
         (println (str (:name component) " is ready."))))))
 
 (defn- stop-components!
-  "Stops every one of `components` that runs, in the reverse of the start order, whether or not it reports that
-  it is running. Goes on after one fails to stop. Returns the messages of the failures."
   [components settings state down?]
   (into []
         (keep (fn [component]
@@ -642,8 +566,6 @@
         (reverse (filter runs? components))))
 
 (defn- stop!
-  "Stops every component, then kills every process still in the instance's containment, and fails at the end
-  when any of that failed. With `down?`, also removes the instance directory."
   [{:keys [dir components] :as env} down?]
   (let [settings (stored-settings env)
         failures (stop-components! components settings (read-edn (state-file dir)) down?)
@@ -661,8 +583,6 @@
       (fs/delete-if-exists (state-file dir)))))
 
 (defn- component-status
-  "What `status` reports for `component`: its name, `:state`, `:ready`, and the other keys of its status step.
-  The state is `unknown`, with the `:error`, when the status step throws."
   [component settings state]
   (let [reported (try
                    (status component settings state)
@@ -684,7 +604,6 @@
                            (str (name k) "=" v)))))
 
 (def ^:private command-width
-  "The number of characters of a process's command line that `status` prints. `status --json` has all of it."
   120)
 
 (defn- shorten [s width]
@@ -770,8 +689,6 @@
                " Use one of: up, stop, down, status, logs <component>, restart <component>."))))
 
 (defn- instance-env
-  "What every subcommand gets: `env`, which has `:root`, `:components`, `:caller-env` and `:poll-ms`, with the
-  instance's directory and identity, and the default options that `user-args` give when `user-dir` is not nil."
   [{:keys [root components] :as env} user-dir user-args]
   (assoc env
          :root             (str root)
@@ -783,7 +700,6 @@
          :configured       (atom nil)))
 
 (defn- run-checked
-  "Runs the subcommand in `parsed` with the engine's `env`. No error leaves here with a secret in its message."
   [{:keys [components configured] :as env} parsed]
   (check-names components "--with" (remove #{"none"} (with-names (:given parsed))))
   (check-names components "--without" (:without (:given parsed)))
@@ -795,8 +711,6 @@
       (throw (ex-info (process/hide-secrets @configured (ex-message e)) (ex-data e))))))
 
 (defn- run-past-problems
-  "Runs `stop` or `down` although `problems` were found while the component files loaded, so that a broken file
-  strands no process or container. Fails afterwards with every problem."
   [problems env parsed]
   (let [failure (try
                   (run-checked env parsed)
@@ -810,108 +724,15 @@
                                        " and containers is still there.")])))))
 
 (defn dev-instance!
-  "Runs one `dev-instance` command: `args` is the command line after the task name, `root` the worktree, and
-  `components` every component the instance can use. `task` is the bb.edn task map, used by `--help`. `env` is
-  the environment of the caller, a map of variable name to value; the default is the environment of this
-  process, and the only thing read from it is the secret of a licence token. `user-dir` is the developer's
-  user directory, which `mage.dev-instance.user` describes: the components of its component files are added
-  after `components`, and its default options apply to every instance. Nothing is read when `user-dir` is nil,
-  the default. `repository-dir` is the directory of the repository's component files: every `.clj` file in it
-  is a component file as `mage.dev-instance.user` describes one, and its component is off unless `--with` names
-  it. Those components come after `components` and before the user's. Nothing is read when `repository-dir` is
-  nil, the default. Prints its output. Throws an `ExceptionInfo` whose message is for the user when the command
-  fails. Never prompts.
+  "Runs one `dev-instance` command, prints its output, and never prompts. Throws an `ExceptionInfo` whose
+  message is for the user when the command fails. docs/developers-guide/dev-instance-components.md describes
+  a component map and the settings.
 
-  Subcommands: `up`, `stop`, `down`, `status [--json]`, `logs <component>`, `restart <component>`.
-
-  A component is a map:
-
-    :name        String, unique. Required.
-    :after       Names of the components this one comes after. Each must be the name of a component; a name
-                 whose component is off for the run is ignored.
-    :before      Names of the components that come after this one. `:before [\"backend\"]` here means what
-                 `:after` with this component's name means on the backend, for the order and for the wait.
-    :default?    False for a component that is off unless `--with NAME` or `--with NAME:VERSION` is given; the
-                 component reads its version from the `:with` option. Default true. `--without NAME` turns a
-                 component off for one run. `--with none` drops the saved `--with` values.
-    :on?         (fn [options] boolean). Optional. Decides from the options whether the component is on, in
-                 place of `:default?` and `--with`. `--without NAME` still turns it off.
-    :off-message String. Optional. The error that `restart NAME` gives when `:on?` has turned the component
-                 off. It names the option that turns the component on.
-    :options     `clojure.tools.cli` option specs added to the command line. A `:default` here applies when the
-                 option is neither given nor saved.
-    :configure   (fn [settings] settings). Optional. Returns the settings with this component's keys added.
-    :start       (fn [ctx] state). Optional. Starts the component and returns at once; `state` is EDN data or nil.
-    :stop        (fn [ctx]). Optional. Stops the component. Must succeed when the component is not running.
-    :status      (fn [ctx] {:state :running|:stopped, ...}). Optional. Other keys are shown by `status`. Without
-                 it, the component is running from its start until `stop`, `down`, or the `up` that turns it
-                 off; the engine keeps that in `<dir>/state.edn`.
-    :ready?      (fn [ctx] boolean). Optional. Without it a component is ready as soon as it is started.
-    :restart-on  (fn [settings] value). Optional. Default: the whole settings map.
-    :logs        (fn [ctx {:keys [line-count follow?]}]). Optional. Prints the end of the component's log, for
-                 `logs <component>`. Without it, `logs` prints `<dir>/<component>.log`.
-
-  A component with none of `:start`, `:stop` and `:status` only configures the instance. `up` and `restart` run
-  its `:configure`. It is never started or stopped, `status` does not list it, no subcommand prints a line for
-  it, and `restart` refuses it.
-
-  `settings` is one EDN map shared by all components. The engine supplies `:root` (the worktree), `:dir`
-  (`<root>/local/dev-instance`, for the component's files), `:identity` (the directory name of the worktree plus
-  a hash of its path, made only of letters, digits, '.', '_' and '-') and `:options` (the options given, over the saved ones, over the default options of
-  the user directory, over the declared defaults, keyed as `clojure.tools.cli` keys them). `ctx` is `{:settings settings, :state state}`, where `state` is what this
-  component's `:start` last returned, or nil. `:stop` also gets `:down?`, true when `down` is removing the
-  instance. An operation reports failure by throwing; the message of the exception is shown to the user.
-
-  The engine also supplies `:edition`, \"oss\" or \"ee\", from the `--edition` option, before the first configure
-  step. Every component that runs or builds Metabase code follows it.
-
-  Four more keys of `settings` have a meaning to the engine. A configure step sets them through
-  `mage.dev-instance.ports`, `mage.dev-instance.process` and `mage.dev-instance.edition`:
-
-    :ports        The ports each component listens on: {component name {label port}}. Before `up` stops or starts
-                  anything, it checks that the ports of the components it is about to start are free, and fails
-                  with one message that names every port in use. A port that a running component already
-                  holds is not checked. The `--slot` option, in `:options`, moves all ports.
-    :env          The instance's environment: {variable name, value}, both strings. `up` and `restart` write it
-                  to `<dir>/env.sh`, which a shell can source.
-    :secret-env   Variables of the instance's environment whose values are secrets, in the form of `:env`. The
-                  processes of the instance get them, and `<dir>/env.sh` has them. The engine keeps them out of
-                  every other file it writes, where a fingerprint stands for each value, and out of its error
-                  messages. A component must not print or log them. The licence token of an EE instance is
-                  here: after the last configure step, the engine takes it from the caller's environment variable
-                  for the `--token` kind, unless a configure step has supplied it with
-                  `mage.dev-instance.edition/supply-token`, and `up` fails when it finds none.
-    :containment  Options for the containment that the instance's processes start in. Its `:memory-limit` is
-                  the most memory the instance may use: a number of bytes, or a string such as \"6G\". The
-                  engine sets it from the `--memory-limit` option, and a configure step may set it too. No
-                  limit applies without it.
-
-  Every process of the instance starts in the containment keyed by `:identity`, in the group named after its
-  component. `status` lists all of them.
-
-  `up` and `restart` apply the memory limit, and `up` removes a limit that is no longer set. On Linux with a
-  systemd user session the limit covers all processes of the instance together, and the kernel kills one that
-  takes them over it. Elsewhere the limit is only the greatest heap of the backend's JVM, and `up` says so.
-  `down` removes the limit.
-
-  `up` runs `:configure` for every component that is on, in dependency order, before anything starts. It then
-  starts them in dependency order. Before a component starts, the engine polls the `:ready?` of each component it
-  comes after until it returns true. `:ready?` returns false for \"not yet\" and throws when the component can no
-  longer become ready. A wait fails after `--timeout` seconds. `up --wait` also waits for every component.
-
-  `up` saves the options it is given in `<dir>/options.edn`, the settings in `<dir>/settings.edn`, and each
-  component's state and `:restart-on` value in `<dir>/state.edn`. The saved settings, and the settings that `:restart-on` receives, have
-  a fingerprint in place of each value of `:secret-env`. On a rerun, a component whose `:status` says
-  `:running` and whose `:restart-on` value equals the saved one is left alone. A running one whose value differs
-  is stopped and started. One that is not running is started. A running one that is now off is stopped. A
-  restart of one component does not restart the components that come after it: a component that must follow
-  another's setting includes that setting in its own `:restart-on` value.
-
-  `stop`, `down` and `status` do not run `:configure`. They pass the settings and state of the last `up`, or only
-  the engine's own settings and a nil state when those files are missing. `stop` and `down` call `:stop` on every
-  component, in reverse dependency order, including those that are off, so `:stop` and `:status` must find what
-  the component started without the saved files. `stop` and `down` then kill every process that is still in the
-  containment, whichever component started it. `down` then deletes `<dir>`."
+  `args` is the command line after the task name, `root` the worktree, `components` the built-in components,
+  and `task` the bb.edn task map, which `--help` prints. `env` is the caller's environment, from which only the
+  secret of a licence token is read. `repository-dir` and `user-dir` are the directories of the repository's
+  component files and of the user's; nothing is read from one that is nil. `poll-ms` is the time between two
+  readiness checks."
   [{:keys [args root components poll-ms task env user-dir repository-dir]
     :or   {root       u/project-root-directory
            components (built-in-components)
@@ -938,7 +759,6 @@
       :else          (run-checked (instance) parsed))))
 
 (def ^:private repository-component-directory
-  "The directory of the component files that ship in the repository."
   (str (fs/path u/project-root-directory "mage" "src" "mage" "dev_instance" "components")))
 
 (defn- root-and-args
@@ -954,7 +774,7 @@
     [u/project-root-directory (vec args)]))
 
 (defn main!
-  "The bb.edn task: runs `dev-instance!` for this worktree, or for the worktree that a leading `--root PATH`
+  "The bb.edn task: runs [[dev-instance!]] for this worktree, or for the worktree that a leading `--root PATH`
   names, and exits with status 1 on an error. The task and the built-in components are this worktree's in both
   cases, so `--root` works for a worktree whose branch does not have the task."
   [task args]

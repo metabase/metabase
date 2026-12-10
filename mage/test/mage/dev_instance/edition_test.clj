@@ -23,7 +23,6 @@
   (tu/error-message #(apply mage! args)))
 
 (defn- recorder
-  "A component named `component-name` that starts nothing and keeps the settings of its last start in `received`."
   [component-name received]
   {:name   component-name
    :start  (fn [{:keys [settings]}] (reset! received settings) nil)
@@ -31,9 +30,6 @@
    :status (constantly {:state :stopped})})
 
 (defn- recording-backend
-  "The backend component, except that it starts nothing and keeps the settings of its last start in `received`.
-  It listens on no port, so it claims none: `up` must not fail because another program on this machine holds a
-  port of the temporary worktree's slot."
   [received]
   (update (backend/component (dissoc (recorder "backend" received) :name))
           :configure (fn [configure] #(update (configure %) :ports dissoc "backend"))))
@@ -167,7 +163,6 @@
   (fs/with-temp-dir [root {}]
     (let [;; A backend that prints its environment in place of the JVM, in the real containment.
           printing   (backend/component {:argv (constantly ["sh" "-c" "env; exec sleep 300"])})
-          ;; A component that fails to start with the secret in its message, as a careless component could.
           failing    {:name     "failing"
                       :default? false
                       :start    (fn [{:keys [settings]}]

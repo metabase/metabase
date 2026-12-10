@@ -17,7 +17,6 @@
   (apply tu/mage! {:root root :components components :poll-ms 50} args))
 
 (defn- settings-component
-  "A component that starts nothing, and whose configure step is `configure`."
   [component-name configure]
   {:name      component-name
    :configure configure
@@ -26,8 +25,6 @@
    :status    (constantly {:state :stopped})})
 
 (defn- fake-clojure
-  "A component that puts a `clojure` command first on the instance's PATH. The command prints its arguments
-  and then stays alive."
   [bin-dir]
   (settings-component
    "fake-clojure"
@@ -38,11 +35,9 @@
        (assoc-in settings [:env "PATH"] (str bin-dir ":" (System/getenv "PATH")))))))
 
 (defn- with-implementation
-  "A component that makes the instance use the containment `implementation`."
   [implementation]
   (settings-component "implementation" #(assoc-in % [:containment :implementation] implementation)))
 
-;; Allocates 200 MB, writes to all of it, says so, and then stays alive.
 (def ^:private hog
   (process/component
    {:name "hog"
@@ -54,13 +49,10 @@
     (if (fs/exists? file) (slurp (str file)) "")))
 
 (defn- clojure-arguments
-  "The arguments that the backend component gave to the `clojure` command, as one line."
   [root]
   (tu/wait-for #(first (filter (fn [line] (str/starts-with? line "clojure ")) (str/split-lines (log root "backend"))))))
 
 (defn- do-with-instance!
-  "Calls `(f root components)` with a new worktree root and the backend component on a stand-in `clojure`, plus
-  `extra-components`. Takes the instance down afterwards."
   [extra-components f]
   (fs/with-temp-dir [root {}]
     (fs/with-temp-dir [bin-dir {}]
