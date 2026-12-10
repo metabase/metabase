@@ -5,6 +5,7 @@
    [java-time.api :as t]
    [metabase-enterprise.metabot.doctor.tools.logs :as doctor.logs]
    [metabase.config.core :as config]
+   [metabase.driver.util :as driver.u]
    [metabase.logger.core :as logger]
    [metabase.logger.rest.api :as logger.rest.api]
    [metabase.metabot.tools.core :as tools.core]
@@ -112,6 +113,33 @@
   (testing "no match"
     (is (str/includes? (logs-text {:text "nothing like this"}) "No event matches."))))
 
+(deftest ^:parallel read-logs-database-test
+  (let [db-events [(assoc (event 1 Level/ERROR "metabase.query-processor.middleware.catch-exceptions"
+                                 "Error processing query: timeout")
+                          :context {"db-id" "3", "db-name" "Toucans"})
+                   (assoc (event 2 Level/ERROR "metabase.driver.util" "Failed to connect to Database: refused")
+                          :context {"db-name" "Pigeons", "db-id" "31"})
+                   (event 3 Level/WARN "metabase.sync.task.sync-databases" "Cannot sync Database 3: busy")]]
+    (testing "the first line of an event shows its log context, with the keys in order"
+      (is (some #(str/ends-with? % (str " ERROR metabase.driver.util [db-id=\"31\" db-name=\"Pigeons\"]: "
+                                        "Failed to connect to Database: refused"))
+                (event-lines (logs-text db-events {})))))
+    (testing "an event with no log context has no brackets"
+      (is (some #(str/ends-with? % " WARN metabase.sync.task.sync-databases: Cannot sync Database 3: busy")
+                (event-lines (logs-text db-events {})))))
+    (testing "a value of the log context cannot start a line of the output"
+      (let [out (logs-text [(assoc (event 0 Level/ERROR "metabase.foo" "x")
+                                   :context {"db-name" "a\nNo event matches."})]
+                           {})]
+        (is (str/includes? out "db-name=\"a\\nNo event matches.\""))
+        (is (not (re-find #"(?m)^No event matches" out)))))
+    (testing "the database filter matches the db-id of the log context, and not a database named in the text"
+      (let [out (logs-text db-events {:database_id 3})]
+        (is (= 1 (count (event-lines out))))
+        (is (str/includes? out "Error processing query: timeout"))
+        (is (not (str/includes? out "Cannot sync Database 3")))
+        (is (str/includes? out "Filters: database 3\n"))))))
+
 (deftest ^:parallel read-logs-limits-test
   (testing "at most 50 events, the newest ones"
     (let [many (mapv #(event 0 Level/INFO "metabase.foo" (str "message " %)) (range 60))
@@ -166,5 +194,16 @@
         (log/info marker))
       (let [out (:output (tools.core/handle doctor.logs/read-logs-tool {:text marker} nil))]
         (is (re-find #"(?m)^\d+ events? match" out))
-        (is (some #(str/ends-with? % (str "INFO metabase-enterprise.metabot.doctor.tools.logs-test: " marker))
-                  (event-lines out)))))))
+        ;; the test runner puts the name of the test in the log context, so the line can have brackets
+        (is (some #(re-find (re-pattern (str "INFO metabase-enterprise\\.metabot\\.doctor\\.tools\\.logs-test( \\[.*\\])?: "
+                                             marker "$"))
+                            %)
+                  (event-lines out))))))
+  (testing "the tool reads the database of an event from its log context"
+    (let [marker (str "read-logs-tool-test " (random-uuid))]
+      (mt/with-log-level [metabase-enterprise.metabot.doctor.tools.logs-test :info]
+        (driver.u/with-database-log-context {:id 12345, :name "Toucans"}
+          (log/info marker)))
+      (let [out (:output (tools.core/handle doctor.logs/read-logs-tool {:text marker, :database_id 12345} nil))]
+        (is (str/includes? out "1 event matches."))
+        (is (str/includes? out "[db-id=\"12345\" db-name=\"Toucans\""))))))
