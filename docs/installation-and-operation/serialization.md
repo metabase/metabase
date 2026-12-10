@@ -78,6 +78,8 @@ Here's the list of the general settings Metabase exports in the `settings.yaml` 
 
 Metabase leaves out any setting that an [environment variable](../configuring-metabase/environment-variables.md) sets on the source Metabase, so an import doesn't change that setting on the target Metabase.
 
+If target Metabase has an environment variable that sets one of the exported settings, the import can fail. To avoid this, [exclude settings from the export](#skip-settings).
+
 ```
 aggregated-query-row-limit
 allowed-iframe-hosts
