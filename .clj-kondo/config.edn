@@ -1014,11 +1014,17 @@
   ;; module lint does not stop a `metabase-enterprise.metabot.doctor.db` namespace with its own app-DB queries, so these
   ;; linters do. They discourage all of `metabase.app-db.core`, not a list of its query functions, so that a new read
   ;; or write function there is covered too. A harmless use, such as `mdb/db-type`, gets an inline ignore with a reason.
+  ;; The module lint checks `require` and `requiring-resolve`, but not a var found at runtime, so these linters also
+  ;; stop `resolve`, `ns-resolve` and `find-var`. Doctor tools run no shell commands.
   doctor-namespaces
   {:linters
    {:discouraged-namespace    {toucan2.core         {:message "Read instance state through the :api of the module that owns it, not with app-DB queries in doctor code"}
-                               metabase.app-db.core {:message "Read instance state through the :api of the module that owns it, not with app-DB queries in doctor code"}}
-    :discouraged-var          {clojure.core/defn {:message "Write a public function in doctor code with mu/defn and schemas"}}
+                               metabase.app-db.core {:message "Read instance state through the :api of the module that owns it, not with app-DB queries in doctor code"}
+                               clojure.java.shell   {:message "Doctor tools run no shell commands"}}
+    :discouraged-var          {clojure.core/defn       {:message "Write a public function in doctor code with mu/defn and schemas"}
+                               clojure.core/resolve    {:message "Require the :api namespace of the module that owns the var, do not find the var at runtime"}
+                               clojure.core/ns-resolve {:message "Require the :api namespace of the module that owns the var, do not find the var at runtime"}
+                               clojure.core/find-var   {:message "Require the :api namespace of the module that owns the var, do not find the var at runtime"}}
     :metabase/mu-defn-schemas {:level :warning}}}
 
   dev.search-semantics-report
