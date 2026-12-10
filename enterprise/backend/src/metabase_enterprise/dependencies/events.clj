@@ -303,7 +303,8 @@
 
 (mu/defn- mark-update! :- :boolean
   "Mark the statuses the update `event` makes stale: the entity's own, by the columns each job reads or on any update of
-  an entity written with its parts, and what reads its output when that changes, returning whether it marked anything."
+  an entity written with its parts, what reads its output when that changes, and what reads a Database's default
+  schema when that changes. Returns whether it marked anything."
   [batched :- Marks
    lookups :- Lookups
    {:keys [model object previous-object] :as event} :- [:map]]
@@ -316,6 +317,7 @@
         part?       (u.events/changed-any? event (:part-columns spec))
         parts?      (boolean (:written-with-parts? spec))
         data-apps?  (data-apps-changed? event)
+        schema?     (u.events/changed-any? event (:default-schema-columns spec))
         dependents? (mark-dependents-of-change! batched lookups spec event)]
     (when (or dependency? parts?)
       (mark-own! batched :dependency own))
@@ -333,11 +335,10 @@
         nil))
     (when data-apps?
       (mark-data-apps! batched [(:collection_id previous-object) (:collection_id object)]))
-    (or dependency? parts? analysis? output? part? data-apps? dependents?
+    (when schema?
+      (swap! batched update :default-schema-databases (fnil conj #{}) (:id object)))
+    (or dependency? parts? analysis? output? part? data-apps? dependents? schema?
         (case model
-          :model/Database    (boolean (when (u.events/changed? event :default_schema)
-                                        (swap! batched update :default-schema-databases (fnil conj #{}) (:id object))
-                                        true))
           :model/Dimension   (boolean (when (u.events/changed-any? event dimension-columns)
                                         (run! #(mark-dimension! batched lookups %) (distinct [previous-object object]))
                                         true))
@@ -431,8 +432,8 @@
 
 (def ^:private spec-less-models
   "The models without a dependencies spec whose writes the jobs read all the same: the remaps of Dimensions and
-  FieldValues, which the marking above handles, and Databases, whose creation and deletion trigger the jobs."
-  #{:model/Database :model/Dimension :model/FieldValues})
+  FieldValues, which the marking above handles."
+  #{:model/Dimension :model/FieldValues})
 
 (defn- jobs-read?
   "Whether the jobs read the writes of the model of `event`: those with a dependencies spec and the

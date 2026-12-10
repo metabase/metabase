@@ -3742,6 +3742,7 @@
            app-db
            audit-app
            change-log
+           dependencies
            driver
            events
            lib

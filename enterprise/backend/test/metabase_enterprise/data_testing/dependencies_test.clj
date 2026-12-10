@@ -705,6 +705,9 @@
           (deps.test/synchronously-run-dependency-job!)
           (testing "premise: the dependency job leaves both saved tests up to date"
             (is (= [0 0] [(dependency-stale :card-test test-a) (dependency-stale :card-test test-b)])))
+          (database/update-databases! [{:id db-a :name "renamed A"}])
+          (testing "an update of database A outside its `:default-schema-columns` leaves the saved test on A up to date"
+            (is (zero? (dependency-stale :card-test test-a))))
           (database/update-databases! [{:id db-a :default_schema "PUBLIC"}])
           (testing "a change of the default schema of database A marks the saved test on A for recomputation"
             (is (pos? (dependency-stale :card-test test-a))))
