@@ -1,6 +1,11 @@
 import { Editor } from "@tiptap/core";
 
-import { AND, createTestExtensions, getStages, pill } from "../test-utils";
+import {
+  AND,
+  createTestExtensions,
+  getTokensByTree,
+  pill,
+} from "../test-utils";
 
 import { tokensToContent } from "./document";
 
@@ -24,6 +29,6 @@ describe("undo", () => {
     const { editor, removeFirstPill } = setup();
     removeFirstPill();
     editor.commands.undo();
-    expect(getStages(editor)[0][0]).toBe(A);
+    expect(getTokensByTree(editor)[0][0]).toBe(A);
   });
 });

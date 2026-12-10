@@ -9,13 +9,13 @@ const A = pill("A");
 const B = pill("B");
 
 type SetupOpts = {
-  stages: Token<string>[][];
+  tokensByTree: Token<string>[][];
 };
 
-const setup = ({ stages }: SetupOpts) => {
+const setup = ({ tokensByTree }: SetupOpts) => {
   const editor = new Editor({
     extensions: createTestExtensions(),
-    content: tokensToContent(stages),
+    content: tokensToContent(tokensByTree),
   });
   return { editor };
 };
@@ -23,17 +23,17 @@ const setup = ({ stages }: SetupOpts) => {
 const countHidden = (editor: Editor) =>
   editor.view.dom.querySelectorAll("[data-hidden]").length;
 
-const getHiddenCount = (...stages: Token<string>[][]) =>
-  countHidden(setup({ stages }).editor);
+const getHiddenCount = (...tokensByTree: Token<string>[][]) =>
+  countHidden(setup({ tokensByTree }).editor);
 
 describe("hidden then", () => {
   it.each([
-    { stages: [[], [A]], hidden: 1 },
-    { stages: [[], [], [A]], hidden: 2 },
+    { tokensByTree: [[], [A]], hidden: 1 },
+    { tokensByTree: [[], [], [A]], hidden: 2 },
   ])(
-    "hides every then with no row filters before it in $stages",
-    ({ stages, hidden }) => {
-      expect(getHiddenCount(...stages)).toBe(hidden);
+    "hides every then with no row filters before it in $tokensByTree",
+    ({ tokensByTree, hidden }) => {
+      expect(getHiddenCount(...tokensByTree)).toBe(hidden);
     },
   );
 
@@ -41,22 +41,22 @@ describe("hidden then", () => {
     expect(getHiddenCount([A], [B])).toBe(0);
   });
 
-  it("hides the then of an empty stage", () => {
+  it("hides the then of an empty tree", () => {
     expect(getHiddenCount([A], [], [B])).toBe(1);
   });
 
-  it("hides the then of an empty last stage", () => {
+  it("hides the then of an empty last tree", () => {
     expect(getHiddenCount([A], [])).toBe(1);
   });
 
   it("shows a then after a row filter that is being edited", () => {
-    const { editor } = setup({ stages: [[A], [B]] });
+    const { editor } = setup({ tokensByTree: [[A], [B]] });
     editPillAt(editor, 0, A);
     expect(countHidden(editor)).toBe(0);
   });
 
-  it("shows the then of a stage with only a draft in it", () => {
-    const { editor } = setup({ stages: [[A], []] });
+  it("shows the then of a tree with only a draft in it", () => {
+    const { editor } = setup({ tokensByTree: [[A], []] });
     insertDraftWithText(editor, { from: 2, to: 2 }, "co");
     expect(countHidden(editor)).toBe(0);
   });

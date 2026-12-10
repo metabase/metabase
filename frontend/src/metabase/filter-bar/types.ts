@@ -2,9 +2,9 @@ import type { ReactNode, Ref } from "react";
 
 import type { IconName } from "metabase-types/api";
 
-import type { FilterStages, FilterTree } from "./model/tree";
+import type { FilterTree, FilterTrees } from "./model/tree";
 
-export type { FilterStages, FilterTree };
+export type { FilterTree, FilterTrees };
 
 export type FilterColumn = {
   value: unknown;
@@ -48,14 +48,14 @@ export type PillContent =
   | ExpressionPillContent;
 
 export type ColumnItem<F> =
-  | { type: "column"; column: FilterColumn; targetStage?: number }
+  | { type: "column"; column: FilterColumn; targetTree?: number }
   | { type: "filter"; filter: F; label: string; icon: IconName }
   | {
       type: "externalEditor";
       editor: string;
       label: string;
       icon: IconName;
-      targetStage?: number;
+      targetTree?: number;
     };
 
 export type ColumnSection<F> = {
@@ -75,7 +75,7 @@ export type ExternalEditorProps<F> = {
   onClose: () => void;
 };
 
-export type FilterBarStageAdapter<F> = {
+export type FilterBarTreeAdapter<F> = {
   columnGroups: () => readonly ColumnGroup<F>[];
   operators: (column: FilterColumn) => readonly FilterOperatorGroup[];
   toFilter: (parts: FilterParts) => F | null;
@@ -85,16 +85,16 @@ export type FilterBarStageAdapter<F> = {
 };
 
 export type FilterBarAdapter<F> = {
-  stage: (index: number) => FilterBarStageAdapter<F>;
+  tree: (index: number) => FilterBarTreeAdapter<F>;
 };
 
 export type FilterBarHandle<F> = {
-  setValue: (stages: FilterStages<F>) => void;
+  setValue: (trees: FilterTrees<F>) => void;
 };
 
 export type FilterBarProps<F> = {
-  defaultValue?: FilterStages<F>;
-  onChange: (stages: FilterStages<F>) => void;
+  defaultValue?: FilterTrees<F>;
+  onChange: (trees: FilterTrees<F>) => void;
   adapter: FilterBarAdapter<F>;
   autoFocus?: boolean;
   ref?: Ref<FilterBarHandle<F>>;

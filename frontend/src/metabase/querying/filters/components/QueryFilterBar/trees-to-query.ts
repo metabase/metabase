@@ -1,7 +1,7 @@
-import type { FilterStages, FilterTree } from "metabase/filter-bar";
+import type { FilterTree, FilterTrees } from "metabase/filter-bar";
 import * as Lib from "metabase-lib";
 
-import { clearFilters } from "./query-to-stages";
+import { clearFilters } from "./query-to-trees";
 
 const treeToClause = (
   tree: FilterTree<Lib.FilterClause>,
@@ -23,16 +23,16 @@ const treeToClauses = (tree: FilterTree<Lib.FilterClause>) => {
   return trees.map(treeToClause).filter((clause) => clause !== null);
 };
 
-export const stagesToQuery = (
+export const treesToQuery = (
   query: Lib.Query,
-  stages: FilterStages<Lib.FilterClause>,
+  trees: FilterTrees<Lib.FilterClause>,
 ): Lib.Query => {
   const filterQuery = Lib.ensureFilterStage(query);
   const emptyQuery = Lib.stageIndexes(filterQuery).reduce(
     clearFilters,
     filterQuery,
   );
-  const nextQuery = stages.reduce(
+  const nextQuery = trees.reduce(
     (query, tree, stageIndex) =>
       treeToClauses(tree).reduce(
         (query, clause) => Lib.filter(query, stageIndex, clause),

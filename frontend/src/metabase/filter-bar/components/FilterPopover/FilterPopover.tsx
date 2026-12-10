@@ -10,7 +10,7 @@ import {
   type DraftStep,
   type DraftSuggestion,
   findDraftStartingAt,
-  getStageAt,
+  getTreeIndexAt,
   readDraft,
 } from "../../editor";
 import { BOOL_OP_TEXT, PAREN_TEXT } from "../../model";
@@ -49,15 +49,15 @@ const getDraftListView = <F,>(
       { step: "column" },
       (): DraftListView<F> =>
         getColumnSuggestions(
-          adapter.stage(getStageAt(doc, range.from)).columnGroups(),
+          adapter.tree(getTreeIndexAt(doc, range.from)).columnGroups(),
           query,
         ),
     )
     .with(
       { step: "operator", column: P.nonNullable },
-      ({ column: { column, targetStage } }): DraftListView<F> =>
+      ({ column: { column, targetTree } }): DraftListView<F> =>
         getOperatorSuggestions(
-          adapter.stage(targetStage).operators(column),
+          adapter.tree(targetTree).operators(column),
           query,
         ),
     )

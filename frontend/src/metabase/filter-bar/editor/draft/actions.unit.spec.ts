@@ -8,7 +8,7 @@ import {
   createTestExtensions,
   findDraft,
   getCaretDraft,
-  getStages,
+  getTokensByTree,
   mockExpression,
   mockFilter,
   mockSegment,
@@ -79,17 +79,17 @@ const IS_EMPTY: FilterOperator = {
 };
 
 const mockPill = (filter: MockFilter) =>
-  pillToken(filter, MOCK_ADAPTER.stage(0).toPill(filter));
+  pillToken(filter, MOCK_ADAPTER.tree(0).toPill(filter));
 
 const START = { from: 0, to: 0 };
 
 type SetupOpts = {
-  stages?: Token<MockFilter>[][];
+  tokensByTree?: Token<MockFilter>[][];
   adapter?: FilterBarAdapter<MockFilter>;
 };
 
 const setupEditor = ({
-  stages = [],
+  tokensByTree = [],
   adapter = MOCK_ADAPTER,
 }: SetupOpts = {}) => {
   const openExternalEditor = jest.fn();
@@ -99,7 +99,7 @@ const setupEditor = ({
   });
   const editor = new Editor({
     extensions: createTestExtensions(context),
-    content: tokensToContent(stages),
+    content: tokensToContent(tokensByTree),
   });
   return { editor, context, openExternalEditor };
 };
@@ -121,7 +121,7 @@ const setup = (
 };
 
 const setupPill = (filter: MockFilter) => {
-  const testEditor = setupEditor({ stages: [[mockPill(filter)]] });
+  const testEditor = setupEditor({ tokensByTree: [[mockPill(filter)]] });
   const read = () => {
     const draft = getCaretDraft(testEditor.editor);
     return readDraft(draft);
@@ -136,7 +136,7 @@ describe("draft actions", () => {
       type(editor, "10");
       press(editor, "Enter");
       expect(findDraft(editor)).not.toBeNull();
-      expect(getStages(editor)).toEqual([[]]);
+      expect(getTokensByTree(editor)).toEqual([[]]);
     });
 
     it("commits a filter with no values", () => {
@@ -145,13 +145,13 @@ describe("draft actions", () => {
       editPill(context, editor, 0);
       press(editor, "Enter");
       expect(findDraft(editor)).toBeNull();
-      expect(getStages(editor)).toEqual([[mockPill(filter)]]);
+      expect(getTokensByTree(editor)).toEqual([[mockPill(filter)]]);
     });
 
     it("keeps the draft when the adapter makes no filter", () => {
       const adapter: FilterBarAdapter<MockFilter> = {
-        stage: (stage) => ({
-          ...MOCK_ADAPTER.stage(stage),
+        tree: (treeIndex) => ({
+          ...MOCK_ADAPTER.tree(treeIndex),
           toFilter: () => null,
         }),
       };
@@ -159,7 +159,7 @@ describe("draft actions", () => {
       type(editor, "5");
       press(editor, "Enter");
       expect(findDraft(editor)).not.toBeNull();
-      expect(getStages(editor)).toEqual([[]]);
+      expect(getTokensByTree(editor)).toEqual([[]]);
     });
 
     it("adds the typed text to the list values", () => {
@@ -168,7 +168,7 @@ describe("draft actions", () => {
       press(editor, ",");
       type(editor, "2");
       press(editor, "Enter");
-      expect(getStages(editor)).toEqual([
+      expect(getTokensByTree(editor)).toEqual([
         [mockPill(mockFilter("subtotal", "=", "1", "2"))],
       ]);
     });
@@ -190,7 +190,7 @@ describe("draft actions", () => {
       expect(read()).toMatchObject({ texts: ["10", "20"] });
       press(editor, ",");
       expect(findDraft(editor)).toBeNull();
-      expect(getStages(editor)).toEqual([
+      expect(getTokensByTree(editor)).toEqual([
         [mockPill(mockFilter("subtotal", "between", "10", "20"))],
       ]);
     });
@@ -216,7 +216,7 @@ describe("draft actions", () => {
       type(editor, "1");
       press(editor, "Tab");
       press(editor, "Tab");
-      expect(getStages(editor)).toEqual([
+      expect(getTokensByTree(editor)).toEqual([
         [mockPill(mockFilter("subtotal", "=", "1"))],
       ]);
     });
@@ -228,7 +228,7 @@ describe("draft actions", () => {
       type(editor, "20");
       press(editor, "Tab");
       expect(findDraft(editor)).toBeNull();
-      expect(getStages(editor)).toEqual([
+      expect(getTokensByTree(editor)).toEqual([
         [mockPill(mockFilter("subtotal", "between", "10", "20"))],
       ]);
     });
@@ -237,7 +237,7 @@ describe("draft actions", () => {
       const { editor } = setup(SUBTOTAL, GREATER);
       type(editor, "5");
       press(editor, "Tab");
-      expect(getStages(editor)).toEqual([
+      expect(getTokensByTree(editor)).toEqual([
         [mockPill(mockFilter("subtotal", ">", "5"))],
       ]);
     });
@@ -323,7 +323,7 @@ describe("draft actions", () => {
     it("commits an operator with no values right away", () => {
       const { editor } = setup(STATUS, IS_EMPTY);
       expect(findDraft(editor)).toBeNull();
-      expect(getStages(editor)).toEqual([
+      expect(getTokensByTree(editor)).toEqual([
         [mockPill(mockFilter("status", "is-empty"))],
       ]);
     });
@@ -348,7 +348,7 @@ describe("draft actions", () => {
         editor: "custom-expression",
         filter,
         pos: 0,
-        targetStage: 0,
+        targetTree: 0,
       });
     });
 
@@ -386,7 +386,9 @@ describe("draft actions", () => {
       },
     ])("does nothing on ArrowDown with $name", ({ select }) => {
       const { editor } = setupEditor({
-        stages: [[mockPill(mockFilter("id", ">", "1")), boolOpToken("or")]],
+        tokensByTree: [
+          [mockPill(mockFilter("id", ">", "1")), boolOpToken("or")],
+        ],
       });
       select(editor);
       expect(press(editor, "ArrowDown")).toBe(false);

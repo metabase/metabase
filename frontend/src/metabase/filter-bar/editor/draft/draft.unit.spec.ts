@@ -7,7 +7,7 @@ import {
   createTestExtensions,
   findDraft,
   getCaretDraft,
-  getStages,
+  getTokensByTree,
   pill,
   press,
   type,
@@ -41,7 +41,7 @@ const BETWEEN: FilterOperator = {
 const COLUMN_PART: ColumnPart = {
   type: "column",
   column: COLUMN,
-  targetStage: 0,
+  targetTree: 0,
 };
 const toOperatorPart = (operator: FilterOperator): OperatorPart => ({
   type: "operator",
@@ -49,13 +49,13 @@ const toOperatorPart = (operator: FilterOperator): OperatorPart => ({
 });
 
 type SetupOpts = {
-  stages: Token<string>[][];
+  tokensByTree: Token<string>[][];
 };
 
-const setup = ({ stages }: SetupOpts) => {
+const setup = ({ tokensByTree }: SetupOpts) => {
   const editor = new Editor({
     extensions: createTestExtensions(),
-    content: tokensToContent(stages),
+    content: tokensToContent(tokensByTree),
   });
   return { editor };
 };
@@ -65,14 +65,14 @@ const createWithDraft = (
   gap: number,
   text: string,
 ) => {
-  const { editor } = setup({ stages: [tokens] });
+  const { editor } = setup({ tokensByTree: [tokens] });
   editor.commands.setTextSelection(gap);
   type(editor, text);
   return { editor };
 };
 
 const setupPillDraft = (operator: FilterOperator, values: unknown[]) => {
-  const { editor } = setup({ stages: [[A]] });
+  const { editor } = setup({ tokensByTree: [[A]] });
   const operatorPart = toOperatorPart(operator);
   insertPillDraft(
     editor,
@@ -95,7 +95,7 @@ describe("draft", () => {
       const { editor } = createWithDraft([A, AND, B], 2, "st");
       expect(findDraft(editor)).toEqual({ pos: 2, text: "st" });
       expect(editor.state.selection.from).toBe(6);
-      expect(getStages(editor)).toEqual([[A, AND, B]]);
+      expect(getTokensByTree(editor)).toEqual([[A, AND, B]]);
     });
 
     it("creates nothing for a space", () => {
@@ -117,7 +117,7 @@ describe("draft", () => {
     ])("turns $text into a bool op", ({ text, boolOp }) => {
       const { editor } = createWithDraft([A], 1, text);
       expect(findDraft(editor)).toBeNull();
-      expect(getStages(editor)).toEqual([[A, boolOp]]);
+      expect(getTokensByTree(editor)).toEqual([[A, boolOp]]);
       expect(editor.state.selection.from).toBe(2);
     });
 
@@ -127,7 +127,7 @@ describe("draft", () => {
     ])("puts $text in place of the bool op before it", ({ text, boolOp }) => {
       const { editor } = createWithDraft([A, AND, B], 2, text);
       expect(findDraft(editor)).toBeNull();
-      expect(getStages(editor)).toEqual([[A, boolOp, B]]);
+      expect(getTokensByTree(editor)).toEqual([[A, boolOp, B]]);
       expect(editor.state.selection.from).toBe(2);
     });
 
@@ -180,7 +180,7 @@ describe("draft", () => {
       const { editor } = createWithDraft([A], 1, "x");
       press(editor, "Escape");
       expect(findDraft(editor)).toBeNull();
-      expect(getStages(editor)).toEqual([[A]]);
+      expect(getTokensByTree(editor)).toEqual([[A]]);
     });
 
     it("removes the draft once its text is gone", () => {
@@ -192,7 +192,7 @@ describe("draft", () => {
 
   describe("findPartStep", () => {
     it("matches an empty query at a bare caret", () => {
-      const { editor } = setup({ stages: [[A, AND, B]] });
+      const { editor } = setup({ tokensByTree: [[A, AND, B]] });
       editor.commands.setTextSelection(2);
       expect(findPartStep(editor.state.selection.$from)).toEqual({
         range: { from: 2, to: 2 },
@@ -210,7 +210,7 @@ describe("draft", () => {
     });
 
     it("matches the operator step once the draft has a column", () => {
-      const { editor } = setup({ stages: [[A]] });
+      const { editor } = setup({ tokensByTree: [[A]] });
       insertDraftWithColumn(editor, { from: 1, to: 1 }, COLUMN_PART);
       type(editor, "is");
       expect(findPartStep(editor.state.selection.$from)).toMatchObject({
@@ -220,7 +220,7 @@ describe("draft", () => {
     });
 
     it("does not match once the draft has an operator", () => {
-      const { editor } = setup({ stages: [[A]] });
+      const { editor } = setup({ tokensByTree: [[A]] });
       insertDraftWithColumn(editor, { from: 1, to: 1 }, COLUMN_PART);
       placeDraftInput(
         editor,
@@ -251,14 +251,14 @@ describe("draft", () => {
     });
 
     it("keeps and / or as text after the column", () => {
-      const { editor } = setup({ stages: [[A]] });
+      const { editor } = setup({ tokensByTree: [[A]] });
       insertDraftWithColumn(editor, { from: 1, to: 1 }, COLUMN_PART);
       type(editor, "or ");
       expect(findDraft(editor)?.text).toBe("or ");
     });
 
     it("removes the column on Backspace right after it", () => {
-      const { editor } = setup({ stages: [[A]] });
+      const { editor } = setup({ tokensByTree: [[A]] });
       insertDraftWithColumn(editor, { from: 1, to: 1 }, COLUMN_PART);
       press(editor, "Backspace");
       expect(findDraft(editor)).toBeNull();
@@ -449,7 +449,7 @@ describe("draft", () => {
 
   describe("editing a pill", () => {
     const editA = () => {
-      const { editor } = setup({ stages: [[A, AND, B]] });
+      const { editor } = setup({ tokensByTree: [[A, AND, B]] });
       insertPillDraft(
         editor,
         { from: 0, to: 1 },
@@ -460,16 +460,16 @@ describe("draft", () => {
       return { editor };
     };
 
-    it("keeps the pill in the stages while it is edited", () => {
+    it("keeps the pill in the trees while it is edited", () => {
       const { editor } = editA();
-      expect(getStages(editor)).toEqual([[A, AND, B]]);
+      expect(getTokensByTree(editor)).toEqual([[A, AND, B]]);
     });
 
     it("puts the pill back when the caret leaves", () => {
       const { editor } = editA();
       editor.commands.setTextSelection(editor.state.doc.content.size);
       expect(findDraft(editor)).toBeNull();
-      expect(getStages(editor)).toEqual([[A, AND, B]]);
+      expect(getTokensByTree(editor)).toEqual([[A, AND, B]]);
     });
 
     it("removes the pill when its draft is erased", () => {
@@ -477,14 +477,14 @@ describe("draft", () => {
       press(editor, "Backspace");
       press(editor, "Backspace");
       expect(findDraft(editor)).toBeNull();
-      expect(getStages(editor)).toEqual([[AND, B]]);
+      expect(getTokensByTree(editor)).toEqual([[AND, B]]);
     });
 
     it("puts the pill back on Escape", () => {
       const { editor } = editA();
       press(editor, "Escape");
       expect(findDraft(editor)).toBeNull();
-      expect(getStages(editor)).toEqual([[A, AND, B]]);
+      expect(getTokensByTree(editor)).toEqual([[A, AND, B]]);
     });
   });
 });

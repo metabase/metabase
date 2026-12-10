@@ -4,7 +4,7 @@ import type { ConnectorToken } from "../../model";
 
 import { getConnectorToken } from "./nodes";
 
-// `then` and `draft` are not tokens: in the document `then` parts the stages,
+// `then` and `draft` are not tokens: in the document `then` parts the trees,
 // and `draft` is a filter being typed.
 export type NodeName =
   | "pill"

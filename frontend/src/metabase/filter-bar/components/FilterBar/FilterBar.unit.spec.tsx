@@ -30,7 +30,7 @@ import type {
   ExternalEditorProps,
   FilterBarAdapter,
   FilterBarHandle,
-  FilterStages,
+  FilterTrees,
 } from "../../types";
 
 import { FilterBar } from "./FilterBar";
@@ -55,12 +55,12 @@ const renderMockExternalEditor = ({
 );
 
 const ADAPTER: FilterBarAdapter<MockFilter> = {
-  stage: (stage) => {
-    const mockStage = MOCK_ADAPTER.stage(stage);
+  tree: (treeIndex) => {
+    const mockTreeAdapter = MOCK_ADAPTER.tree(treeIndex);
     return {
-      ...mockStage,
+      ...mockTreeAdapter,
       columnGroups: () => [
-        ...mockStage.columnGroups(),
+        ...mockTreeAdapter.columnGroups(),
         {
           sections: [
             {
@@ -81,15 +81,15 @@ const ADAPTER: FilterBarAdapter<MockFilter> = {
   },
 };
 
-type Stages = FilterStages<MockFilter>;
+type Trees = FilterTrees<MockFilter>;
 
 type SetupOpts = {
-  value?: Stages;
+  value?: Trees;
   autoFocus?: boolean;
 };
 
 const setup = async ({ value = [], autoFocus }: SetupOpts = {}) => {
-  const onChange = jest.fn<void, [Stages]>();
+  const onChange = jest.fn<void, [Trees]>();
   const ref = createRef<FilterBarHandle<MockFilter>>();
   renderWithProviders(
     <FilterBar
@@ -101,7 +101,7 @@ const setup = async ({ value = [], autoFocus }: SetupOpts = {}) => {
     />,
   );
   await act(() => Promise.resolve());
-  const sendValue = (next: Stages) =>
+  const sendValue = (next: Trees) =>
     act(async () => ref.current?.setValue(next));
   return { onChange, sendValue };
 };
@@ -232,9 +232,9 @@ describe("FilterBar", () => {
       expect(screen.getByLabelText("Clear all filters")).toBeInTheDocument();
     });
 
-    it.each<[string, Stages]>([
-      ["no stages", []],
-      ["only empty stages", [and(), and()]],
+    it.each<[string, Trees]>([
+      ["no trees", []],
+      ["only empty trees", [and(), and()]],
     ])("has no clear button with %s", async (_, value) => {
       await setup({ value });
 
@@ -245,7 +245,7 @@ describe("FilterBar", () => {
   });
 
   describe("host value", () => {
-    it("shows new stages from the host without calling onChange", async () => {
+    it("shows new trees from the host without calling onChange", async () => {
       const { onChange, sendValue } = await setup({
         value: [leaf(mockFilter("id", "=", "1"))],
       });
@@ -346,7 +346,7 @@ describe("FilterBar", () => {
       expect(getErrorElements()[0]).toHaveTextContent(")");
     });
 
-    it("hides a shown error when the host sends new stages", async () => {
+    it("hides a shown error when the host sends new trees", async () => {
       const { sendValue } = await setup({
         value: [leaf(mockSegment("Active users"))],
       });
@@ -499,7 +499,7 @@ describe("FilterBar", () => {
       expect(getPillTexts()).toEqual(["Statusis empty"]);
     });
 
-    it("puts a Summaries column into the next stage", async () => {
+    it("puts a Summaries column into the next tree", async () => {
       const { onChange } = await setup();
       await focusBar();
       await typeText("count");

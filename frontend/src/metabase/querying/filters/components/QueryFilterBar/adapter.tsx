@@ -22,7 +22,7 @@ import {
   toFilterColumn,
 } from "./columns";
 import { buildFilterClause, findOperator, getOperators } from "./operators";
-import { toFilterClause } from "./query-to-stages";
+import { toFilterClause } from "./query-to-trees";
 
 const toFilter = (
   query: Lib.Query,
@@ -146,7 +146,7 @@ export const createQueryAdapter = (
 ): FilterBarAdapter<Lib.FilterClause> => {
   const query = Lib.ensureFilterStage(sourceQuery);
   return {
-    stage: (stageIndex) => ({
+    tree: (stageIndex) => ({
       columnGroups: () => getColumnGroups(query, stageIndex),
       operators: ({ value: column }) =>
         Lib.isColumnMetadata(column) ? getOperators(column) : [],
