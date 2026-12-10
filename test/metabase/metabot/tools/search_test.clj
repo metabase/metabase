@@ -1845,7 +1845,7 @@
           (fn []
             (doseq [args [{:term-queries ["orders"]} {:filters-only? true}]]
               (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Too many searches" (search/search args))))
-            (is (= 2.0 (:count (mt/metric-value system :metabase-metabot/search-permit-wait-ms
+            (is (= 2.0 (:count (mt/metric-value system :metabase-search/permit-wait-ms
                                                 {:outcome "timeout"})))))))))))
 
 (deftest fused-page-query-spans-test
@@ -1881,7 +1881,7 @@
            (doseq [[outcome expected] [["partial" 1.0] ["rejected" 1.0] ["error" 1.0] ["success" 0.0]]]
              (is (= expected (:count (mt/metric-value system :metabase-search/operation-duration-ms
                                                       {:caller "metabot", :outcome outcome})))))
-           (is (= 4.0 (:count (mt/metric-value system :metabase-metabot/search-permit-wait-ms
+           (is (= 4.0 (:count (mt/metric-value system :metabase-search/permit-wait-ms
                                                {:outcome "acquired"}))))))))))
 
 (deftest tool-response-formatting-failure-counts-as-search-error-test

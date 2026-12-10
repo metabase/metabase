@@ -61,7 +61,7 @@
     (is (thrown? InterruptedException
                  (instrumentation/with-permit-wait #(throw (InterruptedException.)))))
     (doseq [outcome ["acquired" "timeout" "interrupted"]]
-      (is (= 1.0 (:count (mt/metric-value system :metabase-metabot/search-permit-wait-ms
+      (is (= 1.0 (:count (mt/metric-value system :metabase-search/permit-wait-ms
                                           {:outcome outcome})))))))
 
 (deftest stage-error-span-test

@@ -59,7 +59,7 @@
         (vreset! outcome "interrupted")
         (throw e))
       (finally
-        (observe! :metabase-metabot/search-permit-wait-ms {:outcome @outcome} (u/since-ms started))))))
+        (observe! :metabase-search/permit-wait-ms {:outcome @outcome} (u/since-ms started))))))
 
 (mu/defn with-stage :- :any
   "Run `thunk` in a `search.<stage>` span, named `search.execute` for `:request`, and return its result.
