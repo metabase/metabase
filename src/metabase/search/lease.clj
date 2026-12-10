@@ -175,15 +175,16 @@
                                 :last-renewal-start-ns attempt-start-ns)
         row              (select-keys claim [:owner :acquired_at :last_renewed_at :expires_at])]
     ;; The reads above spend part of the budget, so bound the write's lock wait by what is left now.
+    ;; Record the write inside the bound: restoring the session limit can throw after the row has committed.
     (when (let [remaining (time-left-ms deadline-ns)]
             (and (pos? remaining)
                  (mdb/do-with-lock-timeout
                   conn remaining
-                  #(case status
-                     "expired" (pos? (search.db/take-over-expired-lease! conn where now row))
-                     nil       (try-insert-claim! conn claim)
-                     false))))
-      (vreset! written? true)
+                  #(when (case status
+                           "expired" (pos? (search.db/take-over-expired-lease! conn where now row))
+                           nil       (try-insert-claim! conn claim)
+                           false)
+                     (vreset! written? true)))))
       (cond-> claim (= status "expired") (assoc :taken-over? true)))))
 
 (defn- confirm-owner! [conn {:keys [engine version lang_code owner] :as claim} deadline-ns]
