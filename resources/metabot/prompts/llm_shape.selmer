@@ -54,8 +54,7 @@ The following dimensions can be used for filter- or group-by operations:
 
 {{metric_dimensions_table|safe}}
 
-Before you filter on a categorical dimension, compare it with a fixed value, or choose between similar dimensions, check its sample values with the uri `metabase://metric/{{metric_id}}/dimensions/{field_id}`. A group-by alone does not need it.
-This will help avoid errors due to unexpected data types or formats.
+A group-by alone needs no sample values. Before you filter on a categorical dimension of this metric, compare it with a fixed value, or choose between similar dimensions, check its sample values with the uri `metabase://metric/{{metric_id}}/dimensions/{field_id}`, where `{field_id}` is one of the dimensions listed for this metric. A field that is not listed for this metric is not one of its dimensions.
 {% endif %}
 {% if metric_join_required_xml %}
 ### Dimensions that require an explicit join
@@ -103,8 +102,7 @@ These are business-defined filter conditions. Use them instead of creating custo
 {{table_segments_xml|safe}}
 {% endif %}
 
-Before you filter on a categorical field, compare it with a fixed value, or choose between similar fields, check its sample values with the uri `metabase://table/{{table_id}}/fields/{field_id}`. A group-by alone does not need it.
-This will help avoid errors due to unexpected data types or formats.
+A group-by alone needs no sample values. Before you filter on a categorical field of this table, compare it with a fixed value, or choose between similar fields, check its sample values with the uri `metabase://table/{{table_id}}/fields/{field_id}`{% if table_fields_xml %}, where `{field_id}` is one of the fields listed for this table. A field that is not listed for this table is not one of its fields.{% else %}.{% endif %}
 </table>
 {% endif %}
 {% if is_model %}
@@ -156,8 +154,7 @@ These are business-defined filter conditions. Use them instead of creating custo
 
 {{model_segments_xml|safe}}
 {% endif %}
-Before you filter on a categorical field, compare it with a fixed value, or choose between similar fields, check its sample values with the uri `metabase://model/{{model_id}}/fields/{field_id}`. A group-by alone does not need it.
-This will help avoid errors due to unexpected data types or formats.
+A group-by alone needs no sample values. Before you filter on a categorical field of this model, compare it with a fixed value, or choose between similar fields, check its sample values with the uri `metabase://model/{{model_id}}/fields/{field_id}`{% if model_fields_xml %}, where `{field_id}` is one of the fields listed for this model. A field that is not listed for this model is not one of its fields.{% else %}.{% endif %}
 </model>
 {% endif %}
 {% if is_query_results %}
