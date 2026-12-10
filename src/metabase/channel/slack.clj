@@ -7,6 +7,8 @@
    [medley.core :as m]
    [metabase.channel.settings :as channel.settings]
    [metabase.events.core :as events]
+   [metabase.global-system.mutable-component :as mc]
+   [metabase.global-system.system :as system]
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
    [metabase.util.i18n :refer [tru]]
@@ -14,7 +16,9 @@
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
-   [metabase.util.malli.schema :as ms]))
+   [metabase.util.malli.schema :as ms])
+  (:import
+   (java.io IOException)))
 
 (set! *warn-on-reflection* true)
 
@@ -197,14 +201,24 @@
    :name         (:name member)
    :id           (:id member)})
 
+(defn- users-seq
+  "The people among the `users.list` `members`, transformed with [[user-transform]]. Lazy, one member at a time."
+  [members]
+  (->> members
+       (remove :deleted)
+       (remove :is_bot)
+       (map user-transform)))
+
 (defn users-list
   "Calls Slack API `users.list` endpoint and returns the list of available users with their @ prefix. Note the call
   to [[paged-list-request]] will only fetch the first [[max-list-results]] items."
   [& {:as query-parameters}]
-  (->> (paged-list-request "users.list" :members query-parameters)
-       (remove :deleted)
-       (remove :is_bot)
-       (map user-transform)))
+  (users-seq (paged-list-request "users.list" :members query-parameters)))
+
+(def ^:private lookups
+  "Results of looking up names missing from the cache: the normalized name with its prefix (`\"#europe\"`, `\"@bob\"`)
+  -> `{:id id-or-nil, :at instant}`, where a nil `:id` means the name wasn't found."
+  (system/mutable-component-handle ::lookups (constantly {})))
 
 (defonce ^:private refresh-lock (Object.))
 
@@ -214,10 +228,12 @@
    (t/minutes 10)))
 
 (defn clear-channel-cache!
-  "Clear the Slack channels cache, and reset its last-updated timestamp to its default value (the Unix epoch)."
+  "Clear the Slack channels cache, and reset its last-updated timestamp to its default value (the Unix epoch). Also
+  forget the results of looking up names missing from the cache."
   []
   (channel.settings/slack-channels-and-usernames-last-updated! channel.settings/zoned-time-epoch)
-  (channel.settings/slack-cached-channels-and-usernames! {:channels []}))
+  (channel.settings/slack-cached-channels-and-usernames! {:channels []})
+  (mc/reset! lookups {}))
 
 (defn refresh-channels-and-usernames!
   "Refreshes users and conversations in slack-cache. finds both in parallel, sets
@@ -320,14 +336,31 @@
               :id file_id}
       (log/debug "Uploaded image" (:url <>)))))
 
+(def ^:private slack-temporary-error-codes
+  "Error codes for a request that Slack may accept on retry."
+  #{"ratelimited" "internal_error" "fatal_error" "service_unavailable" "request_timeout"})
+
+(defn- temporary-failure?
+  "Whether `e`, thrown by a Slack call, is an HTTP 429 or 5xx, a network I/O failure (such as a timeout or a refused
+  connection), or a temporary Slack error code."
+  [e]
+  (let [{:keys [status error-code]} (ex-data e)]
+    (boolean
+     (or (and (int? status) (or (= 429 status) (<= 500 status 599)))
+         (slack-temporary-error-codes error-code)
+         (instance? IOException (ex-cause e))))))
+
 (defn- join-channel!
   "Best-effort: have the bot join `channel-id`. Sharing a file into a channel requires membership (Slack returns
   `not_in_channel` otherwise); posting messages does not, since that uses `chat:write.public`. Joining only works for
-  public channels — private channels need the bot invited, so a failure here is logged and ignored."
+  public channels — private channels need the bot invited, so a failure here is logged and ignored. A temporary
+  failure is rethrown, so the send retries and joins again."
   [channel-id]
   (try
     (POST "conversations.join" {:query-params {:channel channel-id}})
     (catch Throwable e
+      (when (temporary-failure? e)
+        (throw e))
       (log/warnf "Could not join Slack channel %s; a file share may fail: %s" channel-id (ex-message e)))))
 
 (def ^:private slack-user-id-pattern
@@ -336,22 +369,103 @@
   #"^[UW][A-Z0-9]{8,}$")
 
 (defn- complete-upload!
-  "Get an upload URL from Slack, push the `file` bytes to it, and complete the upload — sharing it as described by
-  `share` (`{:channel-id …}` or `{:user-id …}`), with `initial-comment` as the message text when provided. Returns the
-  uploaded file URL."
-  [file filename share initial-comment]
+  "Get an upload URL from Slack, push the `file` bytes to it, and complete the upload with one
+  `files.completeUploadExternal` call — sharing it as described by `share` (`{:channel-id …}` or `{:user-id …}`), with
+  `initial-comment` as the message text when provided. Slack's docs say that method can only be called once, so its
+  reply is not polled."
+  [file filename {:keys [channel-id user-id]} initial-comment]
   (let [{:keys [upload_url file_id]} (get-upload-url! filename file)]
     (upload-file-to-url! upload_url file)
-    (complete! (assoc share
-                      :file-id         file_id
-                      :filename        filename
-                      :initial-comment initial-comment))))
+    (try
+      (POST "files.completeUploadExternal"
+        {:query-params (cond-> {:files (json/encode [{:id file_id, :title filename}])}
+                         channel-id      (assoc :channel_id channel-id)
+                         user-id         (assoc :channels user-id)
+                         initial-comment (assoc :initial_comment initial-comment))})
+      (catch Throwable e
+        (throw (ex-info (ex-message e) (assoc (ex-data e) :filename filename) e))))
+    nil))
+
+(def ^:private lookup-ttl
+  "How long a lookup result is remembered: the same window as [[needs-refresh?]]."
+  (t/minutes 10))
+
+(defn- prefixed-name
+  "For a `#channel` or `@user` value, the cache entry type, the name and the memory key. A `#` name is trimmed and
+  lowercased, as Slack channel names are lowercase; an `@` name is only trimmed. Nil for a value with no prefix."
+  [value]
+  (when-let [type ({\# "channel", \@ "user"} (first value))]
+    (let [name (cond-> (str/trim (subs value 1))
+                 (= type "channel") u/lower-case-en)]
+      {:type type, :name name, :key (str (first value) name)})))
+
+(defn- find-cached-by-type
+  "The ID of the cached entry of `type` (\"channel\" or \"user\") named `name`, if any."
+  [type name]
+  (some #(when (and (= type (:type %)) (= name (:name %))) (:id %))
+        (:channels (channel.settings/slack-cached-channels-and-usernames))))
+
+(defn- find-id
+  "Page through Slack's channels (`type` \"channel\") or users (\"user\") and return the ID of the first one named
+  `name`, or nil. Reads no page past the match. Private channels are included when the token has `groups:read`;
+  users need `users:read`. An HTTP 429 anywhere in the lookup throws `:slack/lookup-rate-limited`."
+  [type name]
+  (try
+    (let [scopes  (oauth-scopes)
+          entries (if (= type "channel")
+                    (map channel-transform
+                         (paged-list-request "conversations.list"
+                                             :channels
+                                             {:exclude_archived true
+                                              :types            (if (contains? scopes "groups:read")
+                                                                  "public_channel,private_channel"
+                                                                  "public_channel")}))
+                    (if (contains? scopes "users:read")
+                      (users-seq (paged-list-request "users.list" :members {}))
+                      (throw (ex-info (format "Can't look up Slack user @%s without the users:read scope." name)
+                                      {:error-type :slack/channel-not-found}))))]
+      (some #(when (= name (:name %)) (:id %)) entries))
+    (catch clojure.lang.ExceptionInfo e
+      (if (= 429 (:status (ex-data e)))
+        (throw (ex-info (format "Slack rate-limited the lookup of %s" name)
+                        (assoc (ex-data e) :error-type :slack/lookup-rate-limited)
+                        e))
+        (throw e)))))
+
+(defn- remembered-find-id
+  "[[find-id]], remembering each result, found or not, for [[lookup-ttl]] under `key`. A lookup that throws is not
+  remembered. Throws `:slack/channel-not-found` when there is no match."
+  [{:keys [type name key]}]
+  (let [now      (t/instant)
+        expired? (fn [{:keys [at]}] (t/before? at (t/minus now lookup-ttl)))
+        entry    (get @lookups key)
+        id       (if (and entry (not (expired? entry)))
+                   (:id entry)
+                   (let [id (find-id type name)]
+                     (mc/swap! lookups #(assoc (m/remove-vals expired? %) key {:id id, :at now}))
+                     id))]
+    (or id
+        (throw (ex-info (format "Slack %s not found: %s" type key)
+                        {:error-type :slack/channel-not-found})))))
+
+(defn- resolve-recipient
+  "The ID to share a file with for `value`. A `#channel` or `@user` name is searched in the cache by type, then looked
+  up in Slack. Any other value is searched in the cache by name or ID, and otherwise used as it is."
+  [value]
+  (if-let [prefixed (prefixed-name value)]
+    (if (str/blank? (:name prefixed))
+      (throw (ex-info (format "Slack %s name is empty: %s" (:type prefixed) value)
+                      {:error-type :slack/channel-not-found}))
+      (or (find-cached-by-type (:type prefixed) (:name prefixed))
+          (remembered-find-id prefixed)))
+    (or (:id (channel.settings/find-cached-slack-channel-or-username value)) value)))
 
 (mu/defn upload-file-to-channel!
-  "Upload `file` bytes to Slack and share them as a downloadable file; returns the file URL. `channel-id` may be a
-  channel ID, a user ID, or a legacy display name (\"#general\"/\"@bob\") resolved via the cached channel/user list.
-  Either way the file arrives as one message with `initial-comment` (mrkdwn, optional) as its caption. A channel is
-  joined first, since sharing into one requires membership; a user's DM is opened by Slack itself."
+  "Upload `file` bytes to Slack and share them as a downloadable file. `channel-id` may be a channel ID, a user ID, or
+  a legacy display name (\"#general\"/\"@bob\"), which is resolved through the cached channel/user list, or looked up
+  in Slack when it isn't cached. Either way the file arrives as one message with `initial-comment` (mrkdwn, optional)
+  as its caption. A channel is joined first, since sharing into one requires membership; a user's DM is opened by
+  Slack itself. Throws when the name can't be resolved or the share fails."
   ([file       :- NonEmptyByteArray
     filename   :- ms/NonBlankString
     channel-id :- ms/NonBlankString]
@@ -361,7 +475,7 @@
     channel-id      :- ms/NonBlankString
     initial-comment :- [:maybe :string]]
    {:pre [(channel.settings/slack-configured?)]}
-   (let [target (or (:id (channel.settings/find-cached-slack-channel-or-username channel-id)) channel-id)]
+   (let [target (resolve-recipient channel-id)]
      (if (re-matches slack-user-id-pattern target)
        (complete-upload! file filename {:user-id target} initial-comment)
        (do

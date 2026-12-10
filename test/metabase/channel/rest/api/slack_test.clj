@@ -10,6 +10,7 @@
    [metabase.channel.settings :as channel.settings]
    [metabase.channel.slack :as slack]
    [metabase.config.core :as config]
+   [metabase.global-system.test-util :as global-system.tu]
    [metabase.test :as mt]
    [metabase.util.json :as json]
    [metabase.util.match :as match]))
@@ -57,6 +58,19 @@
                  (channel.settings/slack-cached-channels-and-usernames)))
           (is (= original-last-updated
                  (channel.settings/slack-channels-and-usernames-last-updated))))))))
+
+(deftest update-slack-settings-new-token-clears-cache-test
+  (testing "PUT /api/slack/settings with a new token empties the channel cache and the name lookups, then reloads"
+    (let [refreshes (atom 0)]
+      (global-system.tu/with-root @#'slack/lookups {"#europe" {:id "C0EUROPE", :at (t/instant)}}
+        (mt/with-dynamic-fn-redefs [slack/refresh-channels-and-usernames! (fn [] (swap! refreshes inc))]
+          (mt/with-temporary-setting-values [slack-app-token                           "old-token"
+                                             slack-cached-channels-and-usernames       {:channels [{:name "europe"}]}
+                                             slack-channels-and-usernames-last-updated (t/zoned-date-time)]
+            (mt/user-http-request :crowberto :put 200 "slack/settings" {:slack-app-token "new-token"})
+            (is (= {:channels []} (channel.settings/slack-cached-channels-and-usernames)))
+            (is (= {} @@#'slack/lookups))
+            (is (= 1 @refreshes))))))))
 
 (deftest update-slack-settings-test-4
   (testing "PUT /api/slack/settings"

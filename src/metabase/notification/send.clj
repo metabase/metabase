@@ -45,7 +45,7 @@
 
 (defn- unretriable-error?
   [error]
-  (let [unretriable-errors #{:slack/invalid-token :slack/channel-not-found :slack/rejected}]
+  (let [unretriable-errors #{:slack/invalid-token :slack/channel-not-found :slack/rejected :slack/lookup-rate-limited}]
     (contains? unretriable-errors error)))
 
 (defn- should-skip-retry?

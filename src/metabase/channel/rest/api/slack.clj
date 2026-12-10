@@ -123,6 +123,7 @@
                             {:errors {:slack-app-token (tru "invalid token")}})))
           (setting/set-many! {:slack-app-token    slack-app-token
                               :slack-token-valid? true})
+          (slack/clear-channel-cache!)
           (slack/refresh-channels-and-usernames-when-needed!))))
     (when (contains? body :slack-bug-report-channel)
       (let [processed-bug-channel (channel.settings/process-files-channel-name slack-bug-report-channel)]
