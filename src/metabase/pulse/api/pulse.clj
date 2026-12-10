@@ -69,18 +69,19 @@
                      models.pulse/maybe-filter-pulses-recipients)
         pulses  (models.pulse/maybe-strip-pulses-sensitive-metadata pulses)
         pulses  (t2/hydrate pulses :can_write)
-        ;; A card the user cannot read gets `:none`: a level computed from its query would describe data they cannot see.
-        hidden  (models.pulse/unreadable-card-ids (into [] (comp (mapcat :cards) (keep :id)) pulses))
-        shown   (into [] (comp (mapcat :cards) (remove (comp hidden :id))) pulses)
-        queries (pulse.db/card-queries (into #{} (comp (remove :dataset_query) (map :id)) shown))
+        queries (pulse.db/card-queries (into #{}
+                                             (comp (mapcat :cards) (remove :dataset_query) (map :id))
+                                             pulses))
         card-query   (fn [card] (or (:dataset_query card) (get queries (:id card))))
-        card-queries (into [] (comp (map card-query) (distinct)) shown)
-        query->level (zipmap card-queries (perms/download-perms-levels card-queries api/*current-user-id*))]
+        card-queries (into [] (comp (mapcat :cards) (map card-query) (distinct)) pulses)
+        query->level (zipmap card-queries (perms/download-perms-levels card-queries api/*current-user-id*))
+        unreadable   (models.pulse/unreadable-card-ids (into [] (comp (mapcat :cards) (keep :id)) pulses))]
     (mapv
      (fn [pulse]
        (update pulse :cards
                (fn [cards]
-                 (mapv (fn [card] (assoc card :download_perms (if (hidden (:id card))
+                 ;; a level computed from the query of a card the user cannot read would describe data they cannot see
+                 (mapv (fn [card] (assoc card :download_perms (if (unreadable (:id card))
                                                                 :none
                                                                 (case (query->level (card-query card))
                                                                   :no :none
@@ -131,9 +132,8 @@
   dashboard's. View access to the dashboard is enough to subscribe to it:
   https://github.com/metabase/metabase/pull/17722
 
-  A dashboard subscription may hold `cards` the current user cannot read: they are stored, the response shows only their
-  id and options, and a send skips them while its creator cannot read them. Any other Pulse with such a card is
-  refused."
+  A dashboard subscription may hold `cards` the current user cannot read: they are stored, and the response shows only
+  their id and options. Any other Pulse with such a card is refused."
   [cards channels requested]
   (perms/check-has-application-permission :subscription false)
   (let [pulse-data (without-collection-for-dashboard-subscription requested)]

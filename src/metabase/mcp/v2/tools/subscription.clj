@@ -273,9 +273,10 @@
    read-checked, since subscribing to it delivers its results. A dashboard with no cards is a
    teaching error.
 
-   A send renders every card on the dashboard, except that an attachment-only email channel runs
-   only the cards in this list that have an attachment flag. The list carries those per-card
-   attachment flags, matched by `dashboard_card_id` for visualizer dashcards."
+   This list does not decide what a send renders — the dashboard payload re-executes the whole
+   dashboard by id. It exists because [[metabase.pulse.models.pulse/create-pulses!]] requires at least one
+   card ref, and because `dashboard_card_id` is what the email channel matches per-card attachment
+   flags against for visualizer dashcards."
   [dashboard]
   (let [dashcards (into []
                         (filter #(int? (:id (:card %))))

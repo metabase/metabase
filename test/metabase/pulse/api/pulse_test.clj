@@ -377,6 +377,10 @@
                 (testing "and is filed in that collection"
                   (is (= coll-id (t2/select-one-fn :collection_id :model/Pulse :id pulse-id))))))))))))
 
+(defn- venues-count-query []
+  (let [mp (mt/metadata-provider)]
+    (lib/aggregate (lib/query mp (lib.metadata/table mp (mt/id :venues))) (lib/count))))
+
 (defn- do-with-dashboard-with-unreadable-card!
   "Call `f` with the ids of a dashboard in a collection All Users can curate, its two cards, one in that collection
   (`:readable-id`) and one in the collection `:hidden-coll-id` that All Users cannot see (`:unreadable-id`), and
@@ -387,11 +391,11 @@
                    :model/Collection    {hidden-coll-id :id}   {}
                    :model/Card          {readable-id :id}      {:name          "Readable Toucans"
                                                                 :collection_id coll-id
-                                                                :dataset_query (mt/mbql-query venues {:aggregation [[:count]]})}
+                                                                :dataset_query (venues-count-query)}
                    :model/Card          {unreadable-id :id}    {:name          "Hidden Toucans"
                                                                 :description   "Hidden description"
                                                                 :collection_id hidden-coll-id
-                                                                :dataset_query (mt/mbql-query venues {:aggregation [[:count]]})}
+                                                                :dataset_query (venues-count-query)}
                    :model/Dashboard     {dash-id :id}          {:name "Toucan KPIs" :collection_id coll-id}
                    :model/DashboardCard {readable-dc-id :id}   {:dashboard_id dash-id :card_id readable-id}
                    :model/DashboardCard {unreadable-dc-id :id} {:dashboard_id dash-id :card_id unreadable-id :row 4}]
@@ -419,11 +423,12 @@
        (let [payload {:name "Toucan KPIs" :dashboard_id dashboard-id :cards card-refs :channels [daily-email-channel]}]
          (testing "by a non-admin who cannot read the card, which is stored with its attachment choice but not shown"
            (let [{pulse-id :id :as pulse} (mt/user-http-request :rasta :post 200 "pulse" payload)]
-             (is (= {readable-id "Readable Toucans" unreadable-id nil} (card-names pulse)))
-             (is (=? [{:id readable-id :include_csv false}
-                      {:id unreadable-id :include_csv true}]
+             (is (=? [{:id readable-id :name "Readable Toucans" :include_csv false}
+                      {:id          unreadable-id
+                       :include_csv true
+                       :name        (symbol "nil #_\"key is not present.\"")
+                       :description (symbol "nil #_\"key is not present.\"")}]
                      (:cards pulse)))
-             (is (not (contains? (second (:cards pulse)) :description)))
              (is (= #{readable-id unreadable-id} (pulse-card-ids pulse-id)))
              (testing "GET /api/pulse/:id and GET /api/pulse do not show it either"
                (is (= {readable-id "Readable Toucans" unreadable-id nil}
@@ -440,7 +445,9 @@
                       (card-names (mt/user-http-request :crowberto :get 200 (str "pulse/" pulse-id))))))))
          (testing "a pulse that is not a dashboard subscription is still refused"
            (is (= "You don't have permissions to do that."
-                  (mt/user-http-request :rasta :post 403 "pulse" (dissoc payload :dashboard_id)))))))))
+                  (mt/user-http-request :rasta :post 403 "pulse" (dissoc payload :dashboard_id))))))))))
+
+(deftest dashboard-subscription-update-with-cards-the-creator-cannot-read-test
   (testing "PUT /api/pulse/:id: the creator saves the subscription with a card they cannot read, keeping its attachment
               choice (#18154)"
     (do-with-dashboard-with-unreadable-card!
@@ -454,7 +461,9 @@
                 (card-names (mt/user-http-request :rasta :put 200 (str "pulse/" pulse-id)
                                                   {:name "Renamed" :cards card-refs}))))
          (is (= #{readable-id unreadable-id} (pulse-card-ids pulse-id)))
-         (is (t2/select-one-fn :include_csv :model/PulseCard :pulse_id pulse-id :card_id unreadable-id))))))
+         (is (t2/select-one-fn :include_csv :model/PulseCard :pulse_id pulse-id :card_id unreadable-id)))))))
+
+(deftest dashboard-subscription-recipient-cannot-see-unreadable-cards-test
   (testing "GET /api/pulse/:id: a recipient does not see the name of a card they cannot read on an admin's subscription"
     (do-with-dashboard-with-unreadable-card!
      (fn [{:keys [dashboard-id readable-id unreadable-id card-refs]}]

@@ -567,9 +567,7 @@
 (defn unreadable-card-ids
   "The ids among `card-ids` of the Cards the current user cannot read."
   [card-ids]
-  (if (seq card-ids)
-    (into #{} (comp (remove mi/can-read?) (map :id)) (t2/hydrate (pulse.db/cards (vec (distinct card-ids))) :can_read))
-    #{}))
+  (into #{} (comp (remove mi/can-read?) (map :id)) (t2/hydrate (pulse.db/cards card-ids) :can_read)))
 
 (def ^:private hidden-card-keys
   "The keys a Card of a Pulse keeps when the current user cannot read the Card: its id and its PulseCard options."
