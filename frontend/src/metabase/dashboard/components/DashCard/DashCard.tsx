@@ -407,6 +407,8 @@ function DashCardInner({
   const [prototypeVersion] = usePrototypeSetting(PROTOTYPE_VERSION);
   const canBuildQuery =
     isEditing &&
+    // a filter's columns are being linked to the cards
+    !isEditingParameter &&
     question != null &&
     isQuestionDashCard(dashcard) &&
     // a metric opens as a new series that uses it (see restoreCardDraft)
@@ -555,7 +557,11 @@ function DashCardInner({
     const isButtonClick =
       event.target instanceof Element &&
       event.target.closest("button, a, input, textarea") != null;
-    if (isButtonClick) {
+    // a click in a popover that the card opened (a filter's column picker) comes here too
+    const isOnCard =
+      event.target instanceof Node &&
+      cardRootRef.current?.contains(event.target) === true;
+    if (isButtonClick || !isOnCard) {
       return;
     }
     if (canBuildQuery) {
