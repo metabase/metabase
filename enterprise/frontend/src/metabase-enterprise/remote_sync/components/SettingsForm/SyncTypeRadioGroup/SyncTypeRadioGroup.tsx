@@ -38,7 +38,7 @@ export function SyncTypeRadioGroup({
         <Radio
           value="read-write"
           label={t`Use git-backed version control`}
-          description={t`${applicationName} acts as a git client, allowing both pushing and pulling to the git repo.`}
+          description={t`${applicationName} acts as a git client: it can push changes to the git repo and pull changes from the repo.`}
         />
         {type === "read-only" && hasUnpushedChanges && (
           <UnpushedChangesAlert>
@@ -57,5 +57,5 @@ function getReadOnlyDescription(
   if (hasNonDefaultWorktrees) {
     return t`Delete the worktrees first: only git-backed version control can work in worktrees.`;
   }
-  return t`Content from your synced git repo will appear in ${applicationName}'s navigation, and won't be editable.`;
+  return t`Content from your synced git repo will appear in ${applicationName}'s navigation, and won't be editable. Setting this up replaces what's in your Library with the repo's content.`;
 }

@@ -407,7 +407,7 @@ describe("SettingsForm", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("sets up read-only sync by default while sync is off, whatever type is saved", async () => {
+  it("preselects read-only sync while git integration is off, even when read-write is saved", async () => {
     setup({ syncType: "read-write" });
 
     expect(
