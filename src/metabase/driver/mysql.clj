@@ -381,6 +381,16 @@
   [_]
   :sunday)
 
+(defmethod driver/table-exists? :mysql
+  [driver database {db-name :db, table-name :name, :as table}]
+  ;; The shared implementation looks only in the database of the connection. A transform target in a workspace names
+  ;; another one in `:db`.
+  (if (and (string? db-name) (not (str/blank? db-name)))
+    (boolean (seq (jdbc/query (sql-jdbc.conn/db->pooled-connection-spec database)
+                              ["SELECT 1 FROM information_schema.tables WHERE table_schema = ? AND table_name = ?"
+                               db-name table-name])))
+    ((get-method driver/table-exists? :sql-jdbc) driver database table)))
+
 (defmethod driver/rename-tables!* :mysql
   [driver db-id sorted-rename-map]
   ;; `with-quoting` is what binds the dialect: a bare `sql/format-entity` leaves it nil, and
