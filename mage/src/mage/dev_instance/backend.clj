@@ -38,6 +38,10 @@
                                 {"MB_JETTY_PORT" (str jetty)
                                  "NREPL_PORT"    (str nrepl)}))))
 
+(def ^:private frontend-only-variables
+  "Variables of the instance's environment that the frontend build reads and the backend does not."
+  #{"MB_FRONTEND_DEV_HOST" "MB_TEST_CUSTOM_DOMAINS"})
+
 (defn- argv
   "The command that starts the backend, with the aliases of the enterprise code when the edition is EE. Where
   the instance has a memory limit that the containment cannot apply, the limit is the greatest size of the
@@ -80,11 +84,16 @@
   settings that returns a command to run in place of the backend."
   ([] (component nil))
   ([overrides]
-   (let [base (process/component (merge {:name      component-name
-                                         :argv      argv
-                                         :configure configure
-                                         :stop      stop!
-                                         :ready?    ready?}
+   (let [base (process/component (merge {:name       component-name
+                                         :argv       argv
+                                         :reads-env? (complement frontend-only-variables)
+                                         :configure  configure
+                                         :stop       stop!
+                                         :ready?     ready?
+                                         :options    [[nil "--no-backend"
+                                                       "up: skip the backend for this run. The same as --without backend"
+                                                       :id :without
+                                                       :update-fn #(conj (or % []) component-name)]]}
                                         overrides))]
      (assoc base :status (fn [{:keys [settings] :as ctx}]
                            (let [{:keys [jetty nrepl]} (backend-ports settings)]

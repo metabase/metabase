@@ -15,6 +15,7 @@
    [mage.dev-instance.backend :as backend]
    [mage.dev-instance.containers :as containers]
    [mage.dev-instance.edition :as edition]
+   [mage.dev-instance.frontend :as frontend]
    [mage.dev-instance.mise :as mise]
    [mage.dev-instance.ports :as ports]
    [mage.dev-instance.process :as process]
@@ -32,6 +33,7 @@
   ([container-opts]
    (vec (concat [(containers/app-db container-opts)
                  (assoc (backend/component) :after ["app-db"])
+                 (frontend/component)
                  mise/component]
                 (containers/services container-opts)))))
 

@@ -167,11 +167,13 @@
 
 (defn component
   "A component that runs one command in the background. `spec` is a component map, as `mage.dev-instance.core`
-  describes it, with one more key: `:argv`, a function of the settings that returns the command and its
-  arguments. This function supplies `:start`, `:stop`, `:status` and `:restart-on`, and a key of `spec` replaces
-  the one supplied here. The component restarts when its command or the instance's environment changes, a
-  secret variable included."
-  [{:keys [argv] component-name :name :as spec}]
+  describes it, with two more keys: `:argv`, a function of the settings that returns the command and its
+  arguments, and optionally `:reads-env?`, a function of a variable's name that returns whether the command reads
+  that variable of the instance's environment. This function supplies `:start`, `:stop`, `:status` and
+  `:restart-on`, and a key of `spec` replaces the one supplied here. The component restarts when its command
+  changes, or when a variable of the instance's environment that it reads changes, a secret variable included.
+  Without `:reads-env?` it reads every variable."
+  [{:keys [argv reads-env?] component-name :name :or {reads-env? (constantly true)} :as spec}]
   (merge {:start      (fn [{:keys [settings]}]
                         (start! settings component-name (argv settings)))
           :stop       (fn [{:keys [settings]}]
@@ -180,6 +182,8 @@
                         {:state (if (seq (members settings component-name)) :running :stopped)
                          :log   (log-file settings component-name)})
           :restart-on (fn [settings]
-                        (cond-> {:argv (argv settings) :env (:env settings)}
-                          (:secret-env settings) (assoc :secret-env (:secret-env settings))))}
-         (dissoc spec :argv)))
+                        (let [read      #(into {} (filter (comp reads-env? key)) %)
+                              secret-env (read (:secret-env settings))]
+                          (cond-> {:argv (argv settings) :env (read (:env settings))}
+                            (seq secret-env) (assoc :secret-env secret-env))))}
+         (dissoc spec :argv :reads-env?)))
