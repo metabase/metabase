@@ -16,7 +16,7 @@ question_write {"method": "create", "name": "Orders by status",
                              "min_total": {"type": "number", "display_name": "Minimum total", "default": 0}}}}
 ```
 
-Every `{{name}}` in the SQL is a tag. The server extracts them; `template_tags` configures them, keyed by the exact case-sensitive name — naming a tag absent from the SQL is an error. Never supply tag ids (the server mints them). Unconfigured tags are plain text variables.
+Every `{{name}}` in the SQL is a tag. The server extracts them; `template_tags` configures them, keyed by the exact case-sensitive name — naming a tag absent from the SQL is an error. Never supply tag ids (the server mints them). Unconfigured tags are plain text variables, except on update: a tag whose name the card already has keeps its stored settings, so a field filter stays a field filter. To change a kept tag, configure it in `template_tags`.
 
 ## Field filter vs raw variable
 
