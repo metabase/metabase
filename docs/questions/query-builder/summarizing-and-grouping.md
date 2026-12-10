@@ -94,7 +94,7 @@ You can group a date column by a unit of time, like hour, day, week, month, quar
 
 You can group by the same date column to create period-over-period charts. For example, to make a year-over-year (YoY) chart, you can break out your data first by "Year" then by "Month of Year" (not just by Month), then plot the results as a bar chart.
 
-![A bar chart of order totals by month of year, with one bar per month for 2026 and one for 2027](../images/summarize-year-over-year.png)
+![A bar chart of order totals by month of year, with one bar per month for 2026 and one for 2027](https://cdn.metabase.com/docs/795affef4c1a05f94c7a10bff59e32bf2ff55116713c522627ae3881136421ea/summarize-year-over-year.png)
 
 Metabase has several ways of computing week of the year, see [Week of year](./expressions/week.md).
 
@@ -108,7 +108,7 @@ You can pick a number of bins instead. Metabase breaks the range of the data int
 
 For latitude and longitude columns, Metabase bins the results automatically, using bins that are 10 degrees wide. You can bin by a set number of degrees instead, or turn binning off. On self-hosted Metabases, admins can change the default bin width for latitude/longitude columns with the [`MB_BREAKOUT_BIN_WIDTH`](../../configuring-metabase/environment-variables.md#mb_breakout_bin_width) environment variable.
 
-![Orders counted by subtotal, with the subtotals binned automatically and the menu of binning options open](../images/histogram-bins.png)
+![Orders counted by subtotal, with the subtotals binned automatically and the menu of binning options open](https://cdn.metabase.com/docs/c7bc74a44cc7aea72d4c30c39519b977c14c02da72574305be6c12117e2971cf/histogram-bins.png)
 
 Binning works only on databases that support it. See [Database feature support](../../databases/feature-support.md).
 
@@ -118,7 +118,7 @@ To group by something that isn't a column in your data, make a [custom column](.
 
 For example, to compare large and small orders, you could make a custom column with `case([Total] > 100, "Large", "Small")`, then count the orders grouped by this new custom column. See [custom expressions](./expressions.md) for more on custom columns.
 
-![A Custom column step that adds an Order size column, followed by a Summarize step that counts orders by Order size](../images/summarize-custom-column.png)
+![A Custom column step that adds an Order size column, followed by a Summarize step that counts orders by Order size](https://cdn.metabase.com/docs/361b5e23de4bb5c99da5657a38c5402845daf4c17bd920b47635482d747628e7/summarize-custom-column.png)
 
 A custom column is different from a [custom aggregation](#custom-aggregations) - you can think of a custom column as just a new column in your raw data, where you add another value to each row separately (like adding a "Large" or "Small" label to each order).
 
@@ -128,7 +128,7 @@ For more on custom columns, see [custom columns](./editor.md#custom-columns).
 
 In the query builder's [editor](./editor.md), a summary is a step in your query.
 
-![A Summarize step in the editor, with two aggregations, two groupings, and the function picker open](../images/summarize-step.png)
+![A Summarize step in the editor, with two aggregations, two groupings, and the function picker open](https://cdn.metabase.com/docs/46b91a2c6b1b2f4b1dae086419463952081278805440bee6f4169013800f9b6e/summarize-step.png)
 
 ### Add aggregations and groupings
 
@@ -147,7 +147,7 @@ To add a summary in the query builder:
 
 In the results, each aggregation becomes a column, and so does each grouping. Each combination of grouping values gets its own row. So if you count orders and add up their cost, grouped by year and by product category, you get four columns. Filtered to two years and three categories, you get six rows, one for each year and category:
 
-![Results as a table with six rows, filtered to two years and three categories. The grouping columns, Created At: Year and Product → Category, are outlined in purple. The aggregation columns, Count and Sum of Subtotal, are outlined in orange.](../images/summarize-results-table.png)
+![Results as a table with six rows, filtered to two years and three categories. The grouping columns, Created At: Year and Product → Category, are outlined in purple. The aggregation columns, Count and Sum of Subtotal, are outlined in orange.](https://cdn.metabase.com/docs/4bec686510d9471bdae7d5ce6625ab526f0bbdf50800f82d747b4f3153fe9f89/summarize-results-table.png)
 
 If Metabase shows a chart, click the **table** icon at the bottom of the page to see the results as a table.
 
@@ -171,7 +171,7 @@ To write a formula for summary (like `Average([Total])/Max([Total]) * 100`) or u
 
 4. Give your custom aggregation a name (this will be the name of the column in query results) and click **Done**.
 
-![Writing a custom expression in the Summarize step, with the formula at the top and the name at the bottom](../images/summarize-custom-expression.png)
+![Writing a custom expression in the Summarize step, with the formula at the top and the name at the bottom](https://cdn.metabase.com/docs/02ec5e7cf9244c57bbf78d66b15ceac06d90f367a0235537d18f9d63246a4475/summarize-custom-expression.png)
 
 To edit a formula, click its chip.
 
@@ -185,13 +185,13 @@ To add another summary, just click **Summarize** again.
 
 You can also add steps to filter and join in between.
 
-![Two Summarize steps: the first sums order totals by month, and the second finds the maximum of those sums](../images/multiple-summarize-steps.png)
+![Two Summarize steps: the first sums order totals by month, and the second finds the maximum of those sums](https://cdn.metabase.com/docs/907c6f5dfd753a571d770260e6dbc923523c3c75c0f35203bf94a487f99b91a1/multiple-summarize-steps.png)
 
 ## Summarize from the results page
 
 You can summarize a table or chart right where you're looking at it. Click **Summarize** in the top right of a question to open the summarize sidebar.
 
-![The summarize sidebar, counting orders grouped by month](../images/summarize-sidebar.png)
+![The summarize sidebar, counting orders grouped by month](https://cdn.metabase.com/docs/c74a3fe377b727fa8e21178635e628e1813925b71fb210729d77ac8588e4ad51/summarize-sidebar.png)
 
 The sidebar has two sections, plus a list of the fields in your data:
 
@@ -223,7 +223,7 @@ Each aggregation and grouping shows up as a chip in its section.
 - **Remove a chip**: Click the **X** on the chip.
 - **Start over**: Click **Clear all** at the bottom of the sidebar.
 
-![The menu for changing the time unit of the Created At grouping, open in the summarize sidebar](../images/summarize-sidebar-time-unit.png)
+![The menu for changing the time unit of the Created At grouping, open in the summarize sidebar](https://cdn.metabase.com/docs/0226a2dbcdb18d1d27ae3807b1415ee6ac42381c60adb3f842b0b64cff61da6c/summarize-sidebar-time-unit.png)
 
 ### Write a formula
 
@@ -244,7 +244,7 @@ To edit a formula, click its chip. To rename it, double-click the chip, or press
 
 **Clear all** removes the custom columns that you added in the sidebar. It keeps the custom columns that you added in the editor.
 
-![Writing a formula in the formula bar](../images/summarize-sidebar-formula.png)
+![Writing a formula in the formula bar](https://cdn.metabase.com/docs/cc5dd1696944e56cd8252bb154c7a35415093994082df7a3f2304aa54ede2acd/summarize-sidebar-formula.png)
 
 ### Generate a formula with AI
 
@@ -279,4 +279,4 @@ To turn the pivot table off, click the **pivot table** icon again. The columns i
 
 The pivot table icon shows up only if your database supports pivot tables, and only when you're summarizing the last step of the query.
 
-![Building a pivot table in the summarize sidebar](../images/summarize-sidebar-pivot.png)
+![Building a pivot table in the summarize sidebar](https://cdn.metabase.com/docs/c82c4fb830c23a834472f2312c0cc58de6e6c0e4ca8e2b73de57bb87950c4bf4/summarize-sidebar-pivot.png)

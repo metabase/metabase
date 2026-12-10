@@ -40,7 +40,7 @@ To add a column to a question built with the query builder:
 
    Metabase adds the column to the end of the table.
 
-![Adding a custom column in the formula bar](../images/add-column.png)
+![Adding a custom column in the formula bar](https://cdn.metabase.com/docs/0e614b82c44c246abb72af7fd2f56a1641ee0ae810a4b84f12433fdc2fb5efbf/add-column.png)
 
 To change a custom column's formula, click the column's heading and pick **Edit formula**.
 
