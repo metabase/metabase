@@ -28,13 +28,19 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-query-params-use-kebab-case
                       :metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :get "/"
-  "Fetch a list of all GTAPs currently in use, or a single GTAP if both `group_id` and `table_id` are provided."
+  "Fetch a list of all GTAPs currently in use, or a single GTAP if both `group_id` and `table_id` are provided. The
+  questions of a single GTAP each have a `state`: null for the top sandbox question, and `current`, `changed`,
+  `archived` or `deleted` for each snapshot, with `reread_error` on a snapshot whose source question cannot be copied
+  now."
   [_route-params
    {:keys [group_id table_id]} :- [:map {:closed true}
                                    [:group_id {:optional true} [:maybe ms/PositiveInt]]
                                    [:table_id {:optional true} [:maybe ms/PositiveInt]]]]
   (if (and group_id table_id)
-    (some-> (sandbox.db/sandbox-for-group-and-table group_id table_id) vector sandbox.questions/assoc-questions first)
+    (some-> (sandbox.db/sandbox-for-group-and-table group_id table_id)
+            vector
+            (sandbox.questions/assoc-questions {:states? true})
+            first)
     (sandbox.questions/assoc-questions (sandbox.db/sandboxes))))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
@@ -42,10 +48,10 @@
 ;;
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :get "/:id"
-  "Fetch GTAP by `id`"
+  "Fetch GTAP by `id`, each of its questions with its `state`."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
-  (first (sandbox.questions/assoc-questions [(api/check-404 (sandbox.db/sandbox id))])))
+  (first (sandbox.questions/assoc-questions [(api/check-404 (sandbox.db/sandbox id))] {:states? true})))
 
 (api.macros/defendpoint :get "/:id/failure" :- ::sandbox.schema/upgrade-failure.response
   "Why the sandbox with `id` failed its upgrade. 404 unless it failed."
@@ -120,6 +126,33 @@
                                                                      :snapshot-ids (vec snapshot_ids)})]
     {:questions (sandbox.questions/question-nodes copies)
      :copy_ids  copy-ids}))
+
+(api.macros/defendpoint :post "/reread" :- ::sandbox.schema/reread.response
+  "Re-read the snapshots with `snapshot_ids`, sandbox questions that `query`, the draft query of a top sandbox
+  question, reads at any depth: copy their source questions again, with every question those read, and replace the
+  snapshots in the draft. The other snapshots of the draft are reused, apart from those that the re-read ones read at
+  any depth. Each sandbox question of the draft above a replaced one is replaced by a new copy that reads the
+  replacements. No sandbox uses the copies until a sandbox write reaches them. Returns:
+
+  - `questions`: the new copies, those of the re-read snapshots' source questions first;
+  - `query`: the draft query, reading the replacements and the copy of each saved question it read directly;
+  - `replacements`: the id of each replaced question's replacement, by the replaced question's id;
+  - `added`: the ids of the sandbox questions the returned `query` reads that are copies of questions the draft read
+    through no sandbox question;
+  - `dropped`: the ids of the sandbox questions the draft read whose original the returned `query` no longer reads.
+
+  An id that is not a snapshot the draft reads, and a snapshot whose source question is deleted or archived, are
+  refused with a 400."
+  [_route-params
+   _query-params
+   {:keys [query snapshot_ids]} :- [:map {:closed true}
+                                    [:query        ::lib-be.schema/maybe-legacy-query]
+                                    [:snapshot_ids [:sequential {:min 1} ::lib.schema.id/card]]]]
+  (let [original-ids (sandbox.questions/reread-source-ids query snapshot_ids)
+        result       (queries/reread-originals! query original-ids {:creator-id api/*current-user-id*})]
+    (-> (select-keys result [:query :replacements :added :dropped])
+        (update :query lib/prepare-for-serialization)
+        (assoc :questions (sandbox.questions/question-nodes (:copies result))))))
 
 (api.macros/defendpoint :post "/translate" :- ::sandbox.schema/translate.response
   "`query`, the draft query of a top sandbox question, with its card ids translated between `snapshot_ids`, the
