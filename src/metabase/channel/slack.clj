@@ -365,9 +365,8 @@
 
 (defn- complete-upload!
   "Get an upload URL from Slack, push the `file` bytes to it, and complete the upload with one
-  `files.completeUploadExternal` call — sharing it into `channel-id` or with `user-id`, with `initial-comment` as the
-  message text when provided. Slack's docs say that method can only be called once, so its
-  reply is not polled."
+  `files.completeUploadExternal` call, sharing it into `channel-id` or with `user-id`, with `initial-comment` as the
+  message text when provided. Slack's docs say that method can only be called once, so its reply is not polled."
   [file filename {:keys [channel-id user-id]} initial-comment]
   (let [{:keys [upload_url file_id]} (get-upload-url! filename file)]
     (upload-file-to-url! upload_url file)
@@ -433,10 +432,11 @@
         id       (if (and entry (not (expired? entry)))
                    (:id entry)
                    (let [id (find-id type name)]
-                     ;; saving a new token clears the memory; a lookup that was reading Slack meanwhile must not
-                     ;; write its result back after that clear
-                     (when (= token (channel.settings/unobfuscated-slack-app-token))
-                       (mc/swap! lookups #(assoc (m/remove-vals expired? %) key {:id id, :at now})))
+                     ;; saving a new token clears the memory; checking the token under the lock that clear takes
+                     ;; keeps a lookup that read the old workspace from writing its result back after the clear
+                     (mc/with-slot-lock lookups
+                       (when (= token (channel.settings/unobfuscated-slack-app-token))
+                         (mc/swap! lookups #(assoc (m/remove-vals expired? %) key {:id id, :at now}))))
                      id))]
     (or id
         (throw (ex-info (format "Slack %s not found: %s" type key)

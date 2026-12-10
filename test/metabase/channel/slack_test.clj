@@ -521,7 +521,8 @@
             (mt/with-temporary-setting-values [slack-app-token                     "test-token"
                                                slack-cached-channels-and-usernames {:channels []}]
               (is (= :slack/channel-not-found (share-error-type! "@bob")))
-              (is (not (contains? (methods-called calls) "users.list"))))))))))
+              (is (not-any? #{"users.list" "files.getUploadURLExternal" "files.completeUploadExternal"}
+                            (methods-called calls))))))))))
 
 (deftest lookup-memory-test
   (mt/with-temporary-setting-values [slack-app-token                     "test-token"
@@ -572,9 +573,10 @@
               (assoc routes conversations-endpoint (fn [req]
                                                      (channel.settings/slack-app-token! "new-token")
                                                      (list-route req)))
-              (share! "#europe")
-              (is (= 1 (count (params-of calls "conversations.list"))))
-              (is (= {} @(lookups-handle))))))))
+              (mt/with-temporary-setting-values [slack-app-token "test-token"]
+                (share! "#europe")
+                (is (= 1 (count (params-of calls "conversations.list"))))
+                (is (= {} @(lookups-handle)))))))))
     (testing "an entry older than 10 minutes is not used, and is dropped on the next write"
       (let [stale (t/minus (t/instant) (t/minutes 11))]
         (mc/with-bindings {(lookups-handle) {"#europe" {:id "C0STALE", :at stale}
