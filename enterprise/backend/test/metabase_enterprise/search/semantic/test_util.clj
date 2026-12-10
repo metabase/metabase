@@ -49,13 +49,13 @@
 (defn- alt-db-name-url
   "Return the pgvector `url`, with or without a `jdbc:` prefix, with its database name replaced by `alt-name`. The
   host list and everything from the first `?` are kept as written. Throws, without the URL, unless `url` has the
-  form `scheme://hosts/database` with hosts, a database or both, so that a truncated URL cannot reach the default
+  form `scheme://hosts/database` with a host, a database or both, so that a truncated URL cannot reach the default
   host."
   [url alt-name]
   (when (string? url)
     (let [[_ scheme hosts database params] (re-matches #"(?s)((?:jdbc:)?[A-Za-z][A-Za-z0-9+.-]*://)([^/?]*)(?:/([^?]*))?(\?.*)?"
                                                        url)]
-      (when (or (nil? scheme) (and (empty? hosts) (empty? database)))
+      (when (or (nil? scheme) (and (empty? (str/replace hosts #"^.*@" "")) (empty? database)))
         (throw (ex-info "The pgvector URL does not have the form scheme://hosts/database." {})))
       (str scheme hosts "/" alt-name params))))
 
