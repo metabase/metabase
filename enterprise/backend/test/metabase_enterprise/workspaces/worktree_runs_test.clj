@@ -20,6 +20,7 @@
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.search.test-util :as search.tu]
    [metabase.sync.core :as sync]
+   [metabase.sync.fetch-metadata :as fetch-metadata]
    [metabase.task.core :as task]
    [metabase.task.test-util :as task.tu]
    [metabase.test :as mt]
@@ -27,11 +28,14 @@
    [metabase.transforms-base.interface :as transforms-base.i]
    [metabase.transforms-base.util :as transforms-base.u]
    [metabase.transforms.canceling :as canceling]
+   [metabase.transforms.core :as transforms.core]
    [metabase.transforms.timeout]
    [metabase.util :as u]
+   [metabase.warehouse-schema.models.table-workspace-copy :as table-workspace-copy]
    [metabase.workspaces.core :as workspaces]
    [toucan2.core :as t2])
   (:import
+   (clojure.lang ExceptionInfo)
    (java.time OffsetDateTime)
    (java.util.concurrent ScheduledExecutorService)
    (metabase.transforms.canceling CancelOldTransformRuns)
@@ -269,6 +273,145 @@
                (transforms-python.execute/execute-python-transform! transform {:run-method :manual})))))
        (is (= #{"NAME" "AGE"} (names-of-fields worktree-id)))
        (is (nil? (names-of-fields mdb/default-worktree-id)))))))
+
+;;; ------------------------------------------- Runs that do not end well -------------------------------------------
+
+(defn- insert-python-transform!
+  "Insert, in the worktree with `worktree-id`, a Python transform of `database` that writes FRAMES, and return its id."
+  [worktree-id database]
+  (mdb/with-worktree-scope worktree-id
+    (t2/insert-returning-pk! :model/Transform
+                             {:name   (str "python-" (u/generate-nano-id))
+                              :source {:type :python :source-tables [] :source-database (:id database) :body "pass"}
+                              :target {:type :table :database (:id database) :schema "PUBLIC" :name "FRAMES"}})))
+
+(defn- run-python!
+  "Run the Python transform with `transform-id` in the worktree with `worktree-id`, with the runner replaced by
+  `write!`."
+  [worktree-id transform-id write! & {:as opts}]
+  (with-redefs [transforms-base.i/execute-base! (fn [& _]
+                                                  (write!)
+                                                  {:status :succeeded})]
+    (mdb/with-worktree-scope worktree-id
+      (mt/with-current-user (mt/user->id :crowberto)
+        (transforms.core/execute! (t2/select-one :model/Transform :id transform-id)
+                                  (merge {:run-method :manual :user-id (mt/user->id :crowberto)} opts))))))
+
+(defn- write-frames!
+  "Write the worktree's copy of FRAMES with the one column `column`."
+  [database column]
+  (ws.worktree.tu/exec! (:details database)
+                        "DROP TABLE IF EXISTS WS_A.PUBLIC__FRAMES"
+                        (format "CREATE TABLE WS_A.PUBLIC__FRAMES (%s INT)" column)))
+
+(defn- frames-columns
+  "The names of the columns that the worktree with `worktree-id` lists for FRAMES."
+  [worktree-id database]
+  (mdb/with-worktree-scope worktree-id
+    (when-let [table-id (t2/select-one-pk :model/Table :db_id (:id database) :name "FRAMES" :active true)]
+      (t2/select-fn-set :name :model/Field :table_id table-id :active true))))
+
+(defn- copy-record-count [worktree-id]
+  (mdb/with-worktree-scope worktree-id
+    (+ (t2/count :model/TableWorkspaceCopy) (t2/count :model/FieldWorkspaceCopy))))
+
+(defn- last-run [worktree-id transform-id]
+  (mdb/with-worktree-scope worktree-id
+    (t2/select-one [:model/TransformRun :status :message] :transform_id transform-id {:order-by [[:id :desc]]})))
+
+(deftest a-run-that-fails-after-its-write-records-its-columns-test
+  (do-with-copied-orders!
+   (fn [database worktree-id _table-id]
+     (let [transform-id (insert-python-transform! worktree-id database)]
+       (run-python! worktree-id transform-id #(write-frames! database "COL_A"))
+       (is (= #{"COL_A"} (frames-columns worktree-id database)))
+       (testing "a run that wrote its copy and then failed"
+         (mt/with-dynamic-fn-redefs [transforms-base.u/apply-target-indexes! (fn [_] (throw (ex-info "No index" {})))]
+           (is (thrown-with-msg? ExceptionInfo #"No index"
+                                 (run-python! worktree-id transform-id #(write-frames! database "COL_B")))))
+         (is (=? {:status :failed} (last-run worktree-id transform-id)))
+         (is (= #{"COL_B"} (frames-columns worktree-id database))))
+       (testing "a run whose write threw after it replaced the table"
+         (is (thrown-with-msg? ExceptionInfo #"Canceled"
+                               (run-python! worktree-id transform-id (fn []
+                                                                       (write-frames! database "COL_C")
+                                                                       (throw (ex-info "Canceled" {}))))))
+         (is (= #{"COL_C"} (frames-columns worktree-id database))))
+       (testing "when the copy cannot be described either, the run keeps its own error"
+         (mt/with-dynamic-fn-redefs [fetch-metadata/table-fields-metadata (fn [& _]
+                                                                            (throw (ex-info "No description" {})))]
+           (is (thrown-with-msg? ExceptionInfo #"The write failed"
+                                 (run-python! worktree-id transform-id #(throw (ex-info "The write failed" {})))))))))))
+
+(deftest a-workspace-that-changes-while-its-copy-is-described-keeps-no-copy-records-test
+  (doseq [[change change!] {"is deleted"
+                            (fn [_database]
+                              (ws/clear-current-workspace!))
+                            "takes another schema"
+                            (fn [database]
+                              (ws.worktree.tu/exec! (:details database) "CREATE SCHEMA WS_B")
+                              (ws.worktree.tu/own-workspace! (mdb/worktree-id) database "WS_B"))}]
+    (testing (str "a workspace that " change " after a run succeeded and before the run recorded its copy")
+      (do-with-copied-orders!
+       (fn [database worktree-id _table-id]
+         (let [transform-id (insert-python-transform! worktree-id database)
+               describe     (mt/original-fn #'fetch-metadata/table-fields-metadata)]
+           (mt/with-dynamic-fn-redefs [fetch-metadata/table-fields-metadata (fn [& args]
+                                                                              (let [result (apply describe args)]
+                                                                                (change! database)
+                                                                                result))]
+             (run-python! worktree-id transform-id #(write-frames! database "COL_A")))
+           (is (=? {:status :succeeded} (last-run worktree-id transform-id)))
+           (is (zero? (copy-record-count worktree-id)))
+           (is (nil? (frames-columns worktree-id database)))))))))
+
+(deftest a-workspace-made-again-during-a-run-test
+  (do-with-copied-orders!
+   (fn [database worktree-id _table-id]
+     (let [transform-id (insert-python-transform! worktree-id database)
+           remapped?    #(mdb/with-worktree-scope worktree-id
+                           (t2/exists? :model/TableRemapping :from_table_name "FRAMES"))]
+       (testing "a run records nothing when its workspace was deleted and made again with the same schema"
+         (is (thrown-with-msg? ExceptionInfo #"The workspace of this worktree changed during the run"
+                               (run-python! worktree-id transform-id
+                                            (fn []
+                                              (write-frames! database "COL_A")
+                                              (ws/clear-current-workspace!)
+                                              (ws.worktree.tu/own-workspace! worktree-id database "WS_A")))))
+         (is (=? {:status :failed} (last-run worktree-id transform-id)))
+         (is (false? (remapped?))))
+       (testing "a request that repeats the workspace leaves the run alone"
+         (run-python! worktree-id transform-id (fn []
+                                                 (write-frames! database "COL_B")
+                                                 (ws.worktree.tu/own-workspace! worktree-id database "WS_A")))
+         (is (=? {:status :succeeded} (last-run worktree-id transform-id)))
+         (is (true? (remapped?)))
+         (is (= #{"COL_B"} (frames-columns worktree-id database))))))))
+
+(deftest a-failed-renewal-of-the-copy-does-not-end-the-run-test
+  (do-with-copied-orders!
+   (fn [database worktree-id _table-id]
+     (let [transform-id (insert-python-transform! worktree-id database)]
+       (run-python! worktree-id transform-id #(write-frames! database "COL_A"))
+       (mt/with-dynamic-fn-redefs [table-workspace-copy/renew-table-copy! (fn [& _] (throw (ex-info "No renewal" {})))]
+         (testing "a run that wrote its table succeeds when the record of its copy cannot get a new id"
+           (run-python! worktree-id transform-id #(write-frames! database "COL_B"))
+           (is (=? {:status :succeeded} (last-run worktree-id transform-id))))
+         (testing "a run that failed keeps its own error"
+           (is (thrown-with-msg? ExceptionInfo #"The write failed"
+                                 (run-python! worktree-id transform-id #(throw (ex-info "The write failed" {})))))))))))
+
+(deftest a-python-run-that-fails-early-hides-the-error-test
+  (testing "a Python run that fails before its script starts shows what one whose script fails shows"
+    (do-with-copied-orders!
+     (fn [database worktree-id _table-id]
+       (let [transform-id (insert-python-transform! worktree-id database)
+             message      (fn [write! & opts]
+                            (is (thrown? ExceptionInfo (apply run-python! worktree-id transform-id write! opts)))
+                            (:message (last-run worktree-id transform-id)))
+             fail!        (fn [& _] (throw (ex-info "no route to example-host:5432" {})))]
+         (is (= "Something went wrong" (message fail!)))
+         (is (= "Something went wrong" (message (constantly nil) :on-start fail!))))))))
 
 ;;; --------------------------------------------------- Search -----------------------------------------------------
 

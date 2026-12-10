@@ -256,13 +256,18 @@
 
 (mu/defn call-ending-run-on-throw! :- :any
   "Call `thunk`, the work of the run with `run-id`, and return its value. When `thunk` throws and the run is still
-  active, mark the run as failed, so that it does not block the next run of its transform, and rethrow."
+  active, mark the run as failed, so that it does not block the next run of its transform, and rethrow.
+
+  Options:
+  - `:ex-message-fn` gives the message of the run from the exception, by default [[ex-message]]"
   [run-id :- ms/PositiveInt
-   thunk  :- fn?]
+   thunk  :- fn?
+   & {:keys [ex-message-fn] :or {ex-message-fn ex-message}} :- [:maybe [:map {:closed true}
+                                                                        [:ex-message-fn {:optional true} fn?]]]]
   (try
     (thunk)
     (catch Throwable t
-      (transform-run/fail-started-run! run-id {:message (ex-message t)})
+      (transform-run/fail-started-run! run-id {:message (ex-message-fn t)})
       (throw t))))
 
 (mu/defn run-cancelable-transform! :- ::transforms-base.schema/execute-base-result
@@ -365,6 +370,7 @@
           (if (:timeout (ex-data t))
             (transform-run/timeout-run! run-id {:message (ex-message-fn t)})
             (transform-run/fail-started-run! run-id {:message (ex-message-fn t)}))
+          (transforms-base.u/record-copy-of-failed-run! transform)
           (throw t))))))
 
 (mu/defn is-temp-transform-table? :- :boolean

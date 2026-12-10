@@ -129,7 +129,10 @@
   [worktree-id database table-name]
   (mdb/with-worktree-scope worktree-id
     (sync/record-worktree-copy! (lib.metadata/database (lib-be/application-database-metadata-provider (:id database)))
-                                {:schema "PUBLIC" :name table-name})))
+                                {:schema "PUBLIC" :name table-name}
+                                (fn [save-records!]
+                                  (save-records!)
+                                  true))))
 
 (defn statement-count
   "The number of app-DB statements that `thunk` runs: the least of three calls, since a cache that expires by time, such

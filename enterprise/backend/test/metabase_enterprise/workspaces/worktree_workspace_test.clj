@@ -648,18 +648,18 @@
    (fn [tree-a tree-b]
      (own-workspace! tree-a "ws_a" (guest-details))
      (own-workspace! tree-b "ws_b" (guest-details))
-     (let [record!   (fn [worktree-id schema thunk]
+     (let [record!   (fn [worktree-id thunk]
                        (mdb/with-worktree-scope worktree-id
-                         (ws/do-in-unchanged-worktree-workspace (mt/id) {:schema schema} thunk)))
+                         (ws/do-in-unchanged-worktree-workspace (mt/id) (ws/worktree-workspace-id (mt/id)) thunk)))
            in-a      (promise)
            release-a (promise)
-           a         (future (record! tree-a "ws_a" (fn []
-                                                      (deliver in-a true)
-                                                      (deref release-a 60000 ::timeout))))]
+           a         (future (record! tree-a (fn []
+                                               (deliver in-a true)
+                                               (deref release-a 60000 ::timeout))))]
        (try
          (is (true? (deref in-a 20000 ::timeout)) "premise: a run in one worktree holds what it needs to record")
          (testing "while a run in one worktree records what it wrote, a run in another one does too"
-           (is (= :recorded (deref (future (record! tree-b "ws_b" (constantly :recorded))) 20000 ::timeout))))
+           (is (= :recorded (deref (future (record! tree-b (constantly :recorded))) 20000 ::timeout))))
          (testing "but a change of its own workspace waits for it"
            (let [change! (future (mdb/with-worktree-scope tree-a (ws/clear-current-workspace!)) :changed)]
              (is (= ::waiting (deref change! 1000 ::waiting)))
@@ -679,7 +679,7 @@
                                                                         (reset! options opts)
                                                                         (lock! opts thunk))]
           (mdb/with-worktree-scope worktree-id
-            (ws/do-in-unchanged-worktree-workspace (mt/id) {:schema "ws_tree"} (constantly nil))))
+            (ws/do-in-unchanged-worktree-workspace (mt/id) (ws/worktree-workspace-id (mt/id)) (constantly nil))))
         (let [{:keys [timeout-seconds retry-config retry-transient?]} @options]
           (is (<= 300 (* (or timeout-seconds 1) (inc (:max-retries retry-config 4)))))
           (testing "nor when the app DB ends its wait for a row that another transaction holds"
@@ -774,10 +774,14 @@
           statements (fn [thunk] (t2/with-call-count [call-count] (thunk) (call-count)))]
       (worktree.tu/with-worktree [worktree-id]
         (mdb/with-worktree-scope worktree-id
-          (testing "replacing a worktree's workspace runs as many statements for three Databases as for one"
-            (is (= (statements #(workspace-instance-database/replace-worktree-workspace-databases! (rows db-1)))
-                   (statements #(workspace-instance-database/replace-worktree-workspace-databases!
-                                 (rows db-1 db-2 db-3))))))
+          (let [replace-count (fn [db-ids]
+                                (statements #(workspace-instance-database/replace-worktree-workspace-databases!
+                                              (apply rows db-ids))))
+                counts        (fn [db-ids]
+                                (workspace-instance-database/delete-worktree-workspace-databases!)
+                                {:new (replace-count db-ids), :same-schemas (replace-count db-ids)})]
+            (testing "replacing a worktree's workspace runs as many statements for three Databases as for one"
+              (is (= (counts [db-1]) (counts [db-1 db-2 db-3])))))
           (testing "deleting it runs as many statements for three Databases as for one"
             (is (= (statements workspace-instance-database/delete-worktree-workspace-databases!)
                    (do (workspace-instance-database/replace-worktree-workspace-databases! (rows db-1 db-2 db-3))
@@ -787,6 +791,26 @@
                               (workspace-instance-database/replace-worktree-workspace-databases! (rows db-1))))
         (is (thrown-with-msg? ExceptionInfo #"Only a worktree other than the default one"
                               (workspace-instance-database/delete-worktree-workspace-databases!)))))))
+
+(deftest a-workspace-keeps-its-number-while-it-keeps-its-schema-test
+  (worktree.tu/with-worktree [worktree-id]
+    (let [number (fn [schema details]
+                   (own-workspace! worktree-id schema details)
+                   (mdb/with-worktree-scope worktree-id
+                     (ws/worktree-workspace-id (mt/id))))
+          first-number (number "ws_a" (guest-details))]
+      (testing "the workspace for a Database has one number while its schema stays, whatever its details"
+        (is (pos-int? first-number))
+        (is (= first-number (number " ws_a " (other-guest-details))))
+        (is (= (other-guest-details)
+               (mdb/with-worktree-scope worktree-id (driver.conn/worktree-workspace-details (mt/id))))))
+      (testing "and another one after it had another schema, or was deleted"
+        (let [moved (do (number "ws_b" (guest-details))
+                        (number "ws_a" (guest-details)))]
+          (is (not= first-number moved))
+          (mdb/with-worktree-scope worktree-id (ws/clear-current-workspace!))
+          (is (nil? (mdb/with-worktree-scope worktree-id (ws/worktree-workspace-id (mt/id)))))
+          (is (not (contains? #{first-number moved} (number "ws_a" (guest-details))))))))))
 
 (deftest key-rotation-encrypts-the-details-again-test
   (mt/with-temp-empty-app-db [_conn :h2]

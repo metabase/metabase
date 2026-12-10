@@ -15,6 +15,7 @@
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.transforms-base.interface :as transforms-base.i]
+   [metabase.transforms-base.util :as transforms-base.u]
    [metabase.transforms.core :as transforms.core]
    [metabase.util :as u]
    [toucan2.core :as t2])
@@ -259,6 +260,15 @@
              (testing "the default worktree gets only what the Database's login reads"
                (is (= ["everyone"] (linked-values mdb/default-worktree-id region kind "region")))))))))))
 
+(defn- insert-orders-transform!
+  "Insert, in the worktree with `worktree-id`, a Python transform of `database` that writes ORDERS, and return its id."
+  [worktree-id database]
+  (mdb/with-worktree-scope worktree-id
+    (t2/insert-returning-pk! :model/Transform
+                             {:name   (str "orders-" (u/generate-nano-id))
+                              :source {:type :python :source-tables [] :source-database (:id database) :body "pass"}
+                              :target {:type :table :database (:id database) :schema "PUBLIC" :name "ORDERS"}})))
+
 (defn- run-transform!
   "Run the Python transform with `transform-id` in the worktree with `worktree-id`, with the runner replaced by one that
   writes a copy of ORDERS whose only STATUS is `status` into the schema WS_A."
@@ -283,18 +293,7 @@
          (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
            (worktree.tu/with-worktree [worktree-id]
              (ws.worktree.tu/own-workspace! worktree-id database "WS_A")
-             (let [transform-id (mdb/with-worktree-scope worktree-id
-                                  (t2/insert-returning-pk!
-                                   :model/Transform
-                                   {:name   (str "orders-" (u/generate-nano-id))
-                                    :source {:type            :python
-                                             :source-tables   []
-                                             :source-database (:id database)
-                                             :body            "pass"}
-                                    :target {:type     :table
-                                             :database (:id database)
-                                             :schema   "PUBLIC"
-                                             :name     "ORDERS"}}))
+             (let [transform-id (insert-orders-transform! worktree-id database)
                    run!         (partial run-transform! worktree-id database transform-id)]
                (testing "when each run is described"
                  (run! "run 1")
@@ -306,6 +305,22 @@
                                              (fn [& _] (throw (ex-info "No description" {})))]
                    (is (thrown-with-msg? ExceptionInfo #"No description" (run! "run 3"))))
                  (is (= ["run 3"] (listed-values worktree-id status))))))))))))
+
+(deftest list-values-after-two-runs-that-failed-after-their-write-test
+  (testing "the list values of a copy that no run has completed are those of the last run that wrote it"
+    (do-with-orders!
+     (fn [database {:keys [status]}]
+       (mt/with-additional-premium-features #{:transforms-python}
+         (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+           (worktree.tu/with-worktree [worktree-id]
+             (ws.worktree.tu/own-workspace! worktree-id database "WS_A")
+             (let [transform-id (insert-orders-transform! worktree-id database)]
+               (mt/with-dynamic-fn-redefs [transforms-base.u/apply-target-indexes!
+                                           (fn [_] (throw (ex-info "No index" {})))]
+                 (doseq [run ["run 1" "run 2"]]
+                   (is (thrown-with-msg? ExceptionInfo #"No index"
+                                         (run-transform! worktree-id database transform-id run)))
+                   (is (= [run] (listed-values worktree-id status)))))))))))))
 
 (deftest list-values-of-two-worktrees-before-their-copies-are-recorded-test
   (testing "two worktrees that each read a copy with no record yet do not share list values"

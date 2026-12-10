@@ -81,13 +81,19 @@
 
 (mu/defn replace-worktree-workspace-databases! :- :nil
   "Make `rows` the whole workspace of the remote sync worktree this thread works in, which must not be the default
-  one: delete its other rows, in one transaction."
+  one: delete its other rows, in one transaction. A Database that keeps its output schema keeps the id of its row, and
+  any other gets a new one, so that a run can tell whether the workspace it wrote to is still there."
   [rows :- [:sequential ::ws.db/workspace-instance-database.create]]
   (check-non-default-worktree)
   (t2/with-transaction [_conn]
-    (ws.db/delete-worktree-workspace-databases!)
-    (when (seq rows)
-      (ws.db/insert-worktree-workspace-databases! rows))
+    (let [place         (juxt :database_id :output_schema)
+          place->id     (into {} (map (juxt place :id)) (ws.db/worktree-workspace-databases))
+          [kept others] ((juxt filter remove) (comp place->id place) rows)]
+      (ws.db/delete-worktree-workspace-databases!)
+      (when (seq kept)
+        (ws.db/insert-worktree-workspace-databases! (mapv #(assoc % :id (place->id (place %))) kept)))
+      (when (seq others)
+        (ws.db/insert-worktree-workspace-databases! (vec others))))
     (app-db/do-after-commit drop-cache!))
   nil)
 

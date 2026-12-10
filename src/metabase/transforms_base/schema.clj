@@ -150,6 +150,8 @@
    ;; the target before the workspace rewrite, set by `resolve-workspace-target` only when `:target` was
    ;; rewritten to a workspace copy; the run records its TableRemapping once its write returns
    [:workspace-canonical-target {:optional true} ::transform-target]
+   ;; with it, what tells whether the worktree's workspace changed during the run, nil for the instance's workspace
+   [:workspace-id {:optional true} [:maybe pos-int?]]
    [:entity_id             {:optional true} [:maybe :string]]
    [:created_at            {:optional true} [:maybe ms/TemporalInstant]]
    [:updated_at            {:optional true} [:maybe ms/TemporalInstant]]

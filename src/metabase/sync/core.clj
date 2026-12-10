@@ -137,11 +137,13 @@
 (mu/defn record-worktree-copy! :- [:maybe ::warehouse-schema.schema/table]
   "Record and analyze the copy of `target`, a table of `database`, that a transform run in the remote sync worktree this
   thread works in wrote into the worktree's own workspace, so that only that worktree sees the copy's columns. Returns
-  the shared Table row of `target`, or nil when the worktree has no remapping of `target` or the copy has no columns.
-  Runs in the worktree of its caller."
-  [database :- ::lib.schema.metadata/database
-   target   :- [:map [:schema {:optional true} [:maybe :string]] [:name :string]]]
-  (worktree-copy/record-worktree-copy! database target))
+  the shared Table row of `target`, or nil when the worktree has no remapping of `target`, the copy has no columns, or
+  `call-saving` returns false. `call-saving` takes a function that writes the records to the app DB, and returns whether
+  it called it, so that the caller can refuse to have them written. Runs in the worktree of its caller."
+  [database    :- ::lib.schema.metadata/database
+   target      :- [:map [:schema {:optional true} [:maybe :string]] [:name :string]]
+   call-saving :- [:=> [:cat fn?] :boolean]]
+  (worktree-copy/record-worktree-copy! database target call-saving))
 
 (mu/defn schedule-database-sync!
   "Request a sync and analysis of the Database with `database-id`."

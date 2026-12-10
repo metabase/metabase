@@ -471,24 +471,26 @@
     (when-let [database (ws.db/database db-id)]
       (expand-output-namespace database output_schema))))
 
+(defn worktree-workspace-id
+  "A number that names the workspace that the remote sync worktree this thread works in has for `db-id`, or nil when it
+   has none. A workspace that is deleted or takes another output schema gives up its number for good."
+  [db-id]
+  ;; the stored row, not [[worktree-database]]: a request can hold the workspace as it was when the request began
+  (some #(when (= db-id (:database_id %)) (:id %)) (ws.db/worktree-workspace-databases)))
+
 (defn do-in-unchanged-worktree-workspace
-  "Call `thunk` in an app-DB transaction and return its value, if the remote sync worktree this thread works in still
-   has a workspace for `db-id` whose output namespace is `written-namespace`, `{:db ?, :schema ?}`. Throws a 409
-   otherwise. No write of that workspace commits while `thunk` runs, and runs of other worktrees do not wait for it.
-   Waits minutes when it must, and can call `thunk` again after its transaction rolled back, so `thunk` must write to
-   the app DB only."
-  [db-id written-namespace thunk]
+  "Call `thunk` in an app-DB transaction and return its value, if [[worktree-workspace-id]] for `db-id` is still
+   `workspace-id`. Throws a 409 otherwise. No write of that workspace commits while `thunk` runs, and runs of other
+   worktrees do not wait for it. Waits minutes when it must, and can call `thunk` again after its transaction rolled
+   back, so `thunk` must write to the app DB only."
+  [db-id workspace-id thunk]
   (output-schemas/do-with-worktree-record-lock
    (fn []
-     ;; the stored row, not [[worktree-database]]: a request can hold the workspace as it was when the request began
-     (let [schema  (some #(when (= db-id (:database_id %)) (:output_schema %)) (ws.db/worktree-workspace-databases))
-           current (when schema
-                     (expand-output-namespace (ws.db/database db-id) schema))
-           levels  (juxt (comp not-empty :db) (comp not-empty :schema))]
-       (when-not (and current (= (levels current) (levels written-namespace)))
-         (throw (ex-info (tru "The workspace of this worktree changed during the run, so the run is not recorded. Run the transform again.")
-                         {:status-code 409 :database-id db-id})))
-       (thunk)))))
+     (when-not (and workspace-id (= workspace-id (worktree-workspace-id db-id)))
+       (throw (ex-info (tru
+                        "The workspace of this worktree changed during the run, so the run is not recorded. Run the transform again.")
+                       {:status-code 409 :database-id db-id})))
+     (thunk))))
 
 (defenterprise workspace-worktree-id
   "EE impl: the id of the remote sync worktree whose workspace this thread uses for the Database with `db-id`: the

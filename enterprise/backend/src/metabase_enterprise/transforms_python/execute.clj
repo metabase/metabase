@@ -107,6 +107,7 @@
   [transform {:keys [run-method on-start user-id parent-run]}]
   (try
     (let [message-log                                                (base/empty-message-log)
+          ex-message-fn                                              #(exceptional-run-message message-log %)
           {:keys [target owner_user_id creator_id] transform-id :id} transform
           {driver :engine :as db}                                    (driver.u/lib-database (transforms-base.i/target-db-id transform))
           run-user-id                                                (if (and (= run-method :manual) user-id)
@@ -147,12 +148,12 @@
                                              (when-not (= :succeeded (:status result))
                                                (throw (or (:error result) (ex-info "Transform failed" {:status (:status result)}))))
                                              result))
-                       ex-message-fn     #(exceptional-run-message message-log %)
                        result            (transforms.instrumentation/with-stage-timing [run-id [:computation :python-execution]]
                                            (transforms.u/run-cancelable-transform! run-id transform driver transform-details run-fn :ex-message-fn ex-message-fn))]
                    ;; Post-processing: sync, transform_id, events
                    (transforms-base.u/complete-execution! transform {})
-                   {:run_id run-id :result result}))))))))
+                   {:run_id run-id :result result}))))))
+       :ex-message-fn ex-message-fn))
     (catch Throwable t
       (log/errorf "Error executing Python transform %s: %s" (pr-str (:id transform)) (ex-message t))
       (throw t))))

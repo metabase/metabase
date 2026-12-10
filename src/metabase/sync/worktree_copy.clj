@@ -130,9 +130,11 @@
   works in wrote into the worktree's own workspace, analyze it, and return the shared Table row of `target`. Describes
   and samples the copy with the worktree's connection and remappings. Records nothing, and returns nil, when the
   worktree has no remapping of `target` (a schema change deleted it during the run, so the worktree reads the canonical
-  table), or when the copy has no columns."
-  [database :- ::lib.schema.metadata/database
-   target   :- [:map [:schema {:optional true} [:maybe :string]] [:name :string]]]
+  table), when the copy has no columns, or when `call-saving` returns false: it gets a function that writes the records
+  to the app DB, and returns whether it called it."
+  [database    :- ::lib.schema.metadata/database
+   target      :- [:map [:schema {:optional true} [:maybe :string]] [:name :string]]
+   call-saving :- [:=> [:cat fn?] :boolean]]
   (let [remap-table (fetch-metadata/table-remapper database)
         spec        (copy-spec remap-table target)]
     (if-not spec
@@ -144,10 +146,11 @@
         (if (empty? field-metadatas)
           (log/warnf "The copy of %s.%s in Database %d has no columns, so nothing is recorded"
                      (:schema target) (:name target) (:id database))
-          (let [matched (mdb/with-default-worktree-scope (shared-fields! table field-metadatas))]
-            (table-workspace-copy/replace-table-copy! (:id table) (mapv (partial field-copy table) matched))
-            (analyze-copy! table spec)
-            table))))))
+          (let [matched (mdb/with-default-worktree-scope (shared-fields! table field-metadatas))
+                copies  (mapv (partial field-copy table) matched)]
+            (when (call-saving #(table-workspace-copy/replace-table-copy! (:id table) copies))
+              (analyze-copy! table spec)
+              table)))))))
 
 (mu/defn refingerprint-copied-field!
   "Refingerprint `field`, as the remote sync worktree this thread works in types it, from the worktree's copy of its

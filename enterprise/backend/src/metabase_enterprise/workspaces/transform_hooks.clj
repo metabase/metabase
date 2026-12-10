@@ -80,13 +80,21 @@
     (ws.table-remapping/add-transform-target-mapping! db-id target))
   nil)
 
+(defenterprise worktree-workspace-id
+  "Enterprise impl: see [[ws/worktree-workspace-id]]. Deliberately ungated on premium features, like
+   [[workspace-transform-target]]."
+  :feature :none
+  [db-id]
+  (when (app-db/non-default-worktree?)
+    (ws/worktree-workspace-id db-id)))
+
 (defenterprise do-in-unchanged-workspace
   "Enterprise impl: see [[ws/do-in-unchanged-worktree-workspace]]. Deliberately ungated on premium features, like
    [[workspace-transform-target]]."
   :feature :none
-  [db-id written-target thunk]
+  [db-id workspace-id thunk]
   (if (app-db/non-default-worktree?)
-    (ws/do-in-unchanged-worktree-workspace db-id (select-keys written-target [:db :schema]) thunk)
+    (ws/do-in-unchanged-worktree-workspace db-id workspace-id thunk)
     (thunk)))
 
 (defenterprise renew-worktree-copy!
