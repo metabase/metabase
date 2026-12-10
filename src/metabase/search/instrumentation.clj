@@ -26,8 +26,11 @@
 (defn- observe! [metric labels value]
   (record! analytics/observe! metric labels value))
 
-(defn- inc! [metric labels]
-  (record! analytics/inc! metric labels 1))
+(defn- inc!
+  ([metric labels]
+   (inc! metric labels 1))
+  ([metric labels amount]
+   (record! analytics/inc! metric labels amount)))
 
 (def ^:private instrumented-caller? #{:api :metabot :mcp})
 
@@ -44,7 +47,8 @@
 (defn with-operation
   "Record the duration and terminal outcome of one search operation. Failed-query metadata marks a partial return."
   [caller thunk]
-  (let [started (u/start-timer)
+  (let [caller  (name caller)
+        started (u/start-timer)
         outcome (volatile! "error")]
     (try
       (let [result (thunk)]
@@ -54,8 +58,8 @@
         (vreset! outcome (exception-outcome e))
         (throw e))
       (finally
-        (observe! :metabase-search/operation-duration-ms {:caller (name caller)} (u/since-ms started))
-        (inc! :metabase-search/operations {:caller (name caller), :outcome @outcome})))))
+        (observe! :metabase-search/operation-duration-ms {:caller caller} (u/since-ms started))
+        (inc! :metabase-search/operations {:caller caller, :outcome @outcome})))))
 
 (defn with-permit-attempt
   "Count one acquisition attempt by outcome. The thunk returns true if it acquired a permit and false on timeout."
@@ -109,9 +113,7 @@
         (finally
           (when summed?
             (let [ms (u/since-ms started)]
-              (record! analytics/inc! :metabase-search/stage-ms
-                       {:caller caller, :stage (name stage)}
-                       ms)
+              (inc! :metabase-search/stage-ms {:caller caller, :stage (name stage)} ms)
               (when (and timed-rank? (= "success" @outcome))
                 (observe! :metabase-search/rank-duration-ms {:engine engine} ms))))
           (tracing/add-span-attrs! :search {:search/outcome @outcome}))))))
