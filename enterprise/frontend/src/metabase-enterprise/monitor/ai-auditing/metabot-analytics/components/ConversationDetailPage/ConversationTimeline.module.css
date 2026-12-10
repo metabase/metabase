@@ -37,7 +37,8 @@
     --timeline-marker-y: 0.75rem;
   }
 
-  &[data-kind="tool"] {
+  &[data-kind="tool"],
+  &[data-kind="llm"] {
     align-items: center;
   }
 
@@ -69,7 +70,7 @@
   gap: var(--mantine-spacing-sm);
   height: var(--timeline-head-height);
 
-  .entry:not([data-kind="tool"]) > & {
+  .entry:not([data-kind="tool"], [data-kind="llm"]) > & {
     margin-top: calc(
       var(--timeline-marker-y) - var(--timeline-head-height) / 2
     );
@@ -100,8 +101,37 @@
     border-color: var(--mb-color-text-primary);
     background: var(--mb-color-text-primary);
   }
+
+  .entry[data-kind="llm"] & {
+    border-color: var(--mb-color-core-brand);
+  }
 }
 
-.toolCallTiming {
+.toolCallTiming,
+.nowrap {
+  white-space: nowrap;
+}
+
+.llmCall {
+  min-width: 0;
+}
+
+/* The provider gives way before the model name when the row is narrow. */
+.llmCallProvider {
+  flex: 0 100 auto;
+}
+
+.llmCallModel {
+  flex: 0 1 auto;
+}
+
+/*
+ * A tool call row keeps room for its copy action, a small ActionIcon after a
+ * small gap, to the right of its time. The same room here puts both times in
+ * one column.
+ */
+.llmCallTiming {
+  flex: 0 0 auto;
+  margin-right: calc(24px + var(--mantine-spacing-sm));
   white-space: nowrap;
 }

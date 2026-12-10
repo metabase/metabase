@@ -183,15 +183,25 @@
   (t2/select :model/MetabotMessage :conversation_id conversation-id {:order-by [[:created_at :asc] [:id :asc]]}))
 
 (mu/defn llm-calls-for-messages
-  "The MetabotLlmCalls of the MetabotMessages with `message-ids`."
+  "The MetabotLlmCalls of the MetabotMessages with `message-ids`, each with the tokens of its `ai_usage_log` row:
+  `:tokens`, the tokens not served from the provider cache as [[uncached-tokens-expr]] counts them, and
+  `:cached_tokens`, the cache read tokens. Both are nil for a call with no usage row."
   [message-ids :- [:sequential ms/PositiveInt]]
-  (mdb/select-batched #(t2/select :model/MetabotLlmCall :message_id [:in %]) message-ids))
+  (mdb/select-batched
+   #(t2/query {:select    [:llm.*
+                           [(uncached-tokens-expr :aul.prompt_tokens :aul.cache_read_tokens :aul.completion_tokens)
+                            :tokens]
+                           [:aul.cache_read_tokens :cached_tokens]]
+               :from      [[(t2/table-name :model/MetabotLlmCall) :llm]]
+               :left-join [[(t2/table-name :model/AiUsageLog) :aul] [:= :aul.id :llm.usage_log_id]]
+               :where     [:in :llm.message_id %]})
+   message-ids))
 
 (mu/defn tool-calls-for-messages
   "The MetabotToolCalls of the MetabotMessages with `message-ids`, without their input and output."
   [message-ids :- [:sequential ms/PositiveInt]]
-  (mdb/select-batched #(t2/select [:model/MetabotToolCall :id :message_id :tool_call_id :tool_name :created_at
-                                   :started_at :finished_at :status :error_class :trace_id]
+  (mdb/select-batched #(t2/select [:model/MetabotToolCall :id :message_id :llm_call_id :tool_call_id :tool_name
+                                   :created_at :started_at :finished_at :status :error_class :trace_id]
                                   :message_id [:in %])
                       message-ids))
 

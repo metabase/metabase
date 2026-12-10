@@ -4,10 +4,11 @@ import type {
 } from "metabase/metabot/state/types";
 import type {
   ConversationDetail,
+  LlmCallTiming,
   MessageTiming,
 } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/types";
 
-export type TimelineMarkerKind = "user" | "tool" | "reply";
+export type TimelineMarkerKind = "user" | "llm" | "tool" | "reply";
 
 /**
  * One row of the conversation timeline. A row with no `kind` has no marker and
@@ -31,6 +32,133 @@ type TimelineSource = Pick<ConversationDetail, "messages" | "timings">;
  */
 export function getTimelineRowKey(messageId: string, partId?: string): string {
   return partId == null ? messageId : `${messageId}/${partId}`;
+}
+
+/** The key of the row of one LLM call attempt of a reply. */
+export function getLlmCallRowKey(messageId: string, llmCallId: number): string {
+  return `${messageId}/llm-call/${llmCallId}`;
+}
+
+/** A part that an LLM call writes, as opposed to a tool call or its result. */
+function isLlmOutputPart(part: MetabotMessagePart): boolean {
+  return part.type === "text" || part.type === "chain_of_thought";
+}
+
+type ReplyStep = {
+  /** The key of the row of the first part of the step. */
+  rowKey: string;
+  hasToolCall: boolean;
+  /** The LLM call attempts that asked for the tool calls of the step. */
+  llmCallIds: Set<number>;
+  /** The iteration of those attempts, or null when no tool call has one. */
+  iteration: number | null;
+};
+
+/**
+ * The steps of a reply. An LLM call writes texts and then asks for tool calls,
+ * so a step is a run of parts that ends with its tool calls and their
+ * results. The next step starts at the next text or chain of thought, or at a
+ * tool call that another LLM call asked for.
+ */
+function getReplySteps(
+  message: MetabotMessage,
+  timing: MessageTiming,
+): ReplyStep[] {
+  const toolCallById = new Map(
+    timing.tool_calls.map((toolCall) => [toolCall.call_id, toolCall]),
+  );
+  const llmCallById = new Map(timing.llm_calls.map((call) => [call.id, call]));
+  const steps: ReplyStep[] = [];
+
+  for (const part of message.parts) {
+    const current = steps.at(-1);
+    const llmCallId =
+      part.type === "tool_call"
+        ? toolCallById.get(part.id)?.llm_call_id
+        : undefined;
+    const isNewStep =
+      current == null ||
+      (current.hasToolCall && isLlmOutputPart(part)) ||
+      // a tool call that another LLM call asked for, with no text before it
+      (llmCallId != null &&
+        current.llmCallIds.size > 0 &&
+        !current.llmCallIds.has(llmCallId));
+    if (isNewStep) {
+      steps.push({
+        rowKey: getTimelineRowKey(message.id, part.id),
+        hasToolCall: false,
+        llmCallIds: new Set(),
+        iteration: null,
+      });
+    }
+    const step = steps[steps.length - 1];
+    if (part.type === "tool_call") {
+      step.hasToolCall = true;
+    }
+    if (llmCallId != null) {
+      step.llmCallIds.add(llmCallId);
+      step.iteration ??= llmCallById.get(llmCallId)?.iteration ?? null;
+    }
+  }
+  return steps;
+}
+
+/**
+ * The LLM call attempts of a reply, by the key of the row they go before. An
+ * attempt goes before the step whose tool calls it asked for. An attempt that
+ * asked for none, as a failed one or the one that wrote the final text, goes
+ * before the first step of the same or a later iteration, or else before the
+ * final text, or else before the status row of the reply.
+ */
+function getReplyLlmCallsByRowKey(
+  message: MetabotMessage,
+  timing: MessageTiming | undefined,
+): Map<string, LlmCallTiming[]> {
+  const callsByRowKey = new Map<string, LlmCallTiming[]>();
+  if (timing == null || timing.llm_calls.length === 0) {
+    return callsByRowKey;
+  }
+
+  const steps = getReplySteps(message, timing);
+  const lastStep = steps.at(-1);
+  const finalRowKey =
+    lastStep != null && !lastStep.hasToolCall
+      ? lastStep.rowKey
+      : getTimelineRowKey(message.id);
+
+  for (const call of timing.llm_calls) {
+    const step =
+      steps.find(({ llmCallIds }) => llmCallIds.has(call.id)) ??
+      (call.iteration == null
+        ? undefined
+        : steps.find(
+            ({ iteration }) =>
+              iteration != null && iteration >= (call.iteration ?? 0),
+          ));
+    const rowKey = step?.rowKey ?? finalRowKey;
+    callsByRowKey.set(rowKey, [...(callsByRowKey.get(rowKey) ?? []), call]);
+  }
+  return callsByRowKey;
+}
+
+/**
+ * The LLM call attempts of the displayed `messages`, by the key of the row they
+ * go before. Each attempt is a row of its own, by `getLlmCallRowKey`.
+ */
+export function getLlmCallsByRowKey(
+  messages: MetabotMessage[],
+  conversation: Pick<ConversationDetail, "timings">,
+): Map<string, LlmCallTiming[]> {
+  const timingByMessageId = new Map(
+    conversation.timings.map((timing) => [timing.message_id, timing]),
+  );
+  return new Map(
+    messages
+      .filter((message) => message.role !== "user")
+      .flatMap((message) => [
+        ...getReplyLlmCallsByRowKey(message, timingByMessageId.get(message.id)),
+      ]),
+  );
 }
 
 function getPartRow(
@@ -74,12 +202,12 @@ export function getTimelinePassRow(previous: TimelineRow): TimelineRow {
 }
 
 /**
- * The timeline rows of the displayed `messages`, by `getTimelineRowKey`. The
- * times come from `conversation`: a user message has its `created_at` (none
- * when a fork copied it), a tool
- * call the submit time of its timing record, and a reply text the submit time
- * of the next tool call of the same reply, or the end of the reply when no
- * tool call follows.
+ * The timeline rows of the displayed `messages`, by `getTimelineRowKey`, and
+ * the rows of their LLM call attempts, by `getLlmCallRowKey`. The times come
+ * from `conversation`: a user message has its `created_at` (none when a fork
+ * copied it), an LLM call attempt its start, a tool call the submit time of its
+ * timing record, and a reply text the submit time of the next tool call of the
+ * same reply, or the end of the reply when no tool call follows.
  */
 export function getTimelineRows(
   messages: MetabotMessage[],
@@ -92,25 +220,42 @@ export function getTimelineRows(
     conversation.timings.map((timing) => [timing.message_id, timing]),
   );
 
-  const rows = messages.flatMap((message) => {
-    if (message.role === "user") {
+  const rows = messages.flatMap(
+    (message): (Pick<TimelineRow, "kind" | "time"> & { key: string })[] => {
+      if (message.role === "user") {
+        return [
+          {
+            key: getTimelineRowKey(message.id),
+            kind: "user",
+            time: createdAtByMessageId.get(message.id) ?? null,
+          },
+        ];
+      }
+      const timing = timingByMessageId.get(message.id);
+      const llmCallsByRowKey = getReplyLlmCallsByRowKey(message, timing);
+      const getLlmCallRows = (rowKey: string) =>
+        (llmCallsByRowKey.get(rowKey) ?? []).map((call) => ({
+          key: getLlmCallRowKey(message.id, call.id),
+          kind: "llm" as const,
+          time: call.started_at,
+        }));
+      const statusRowKey = getTimelineRowKey(message.id);
       return [
-        {
-          key: getTimelineRowKey(message.id),
-          kind: "user" as const,
-          time: createdAtByMessageId.get(message.id) ?? null,
-        },
+        ...message.parts.flatMap((part, index) => {
+          const key = getTimelineRowKey(message.id, part.id);
+          return [
+            ...getLlmCallRows(key),
+            {
+              key,
+              ...getPartRow(part, message.parts.slice(index + 1), timing),
+            },
+          ];
+        }),
+        ...getLlmCallRows(statusRowKey),
+        { key: statusRowKey, kind: null, time: null },
       ];
-    }
-    const timing = timingByMessageId.get(message.id);
-    return [
-      ...message.parts.map((part, index) => ({
-        key: getTimelineRowKey(message.id, part.id),
-        ...getPartRow(part, message.parts.slice(index + 1), timing),
-      })),
-      { key: getTimelineRowKey(message.id), kind: null, time: null },
-    ];
-  });
+    },
+  );
 
   const firstMarkerIndex = rows.findIndex(({ kind }) => kind != null);
   const lastMarkerIndex = rows.findLastIndex(({ kind }) => kind != null);

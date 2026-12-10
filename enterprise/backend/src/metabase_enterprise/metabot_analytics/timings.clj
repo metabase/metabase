@@ -18,9 +18,11 @@
     (max 0 (t/time-between (t/instant start) (t/instant end) :millis))))
 
 (defn- llm-call-timing
-  "The timing of the MetabotLlmCall `llm-call`. An attempt with no end has no `:duration_ms`."
-  [{:keys [iteration attempt provider model status started_at finished_at error_class retry_delay_ms trace_id]}]
-  {:iteration      iteration
+  "The timing and the tokens of the MetabotLlmCall `llm-call`. An attempt with no end has no `:duration_ms`."
+  [{:keys [id iteration attempt provider model status started_at finished_at error_class retry_delay_ms trace_id
+           tokens cached_tokens]}]
+  {:id             id
+   :iteration      iteration
    :attempt        attempt
    :provider       provider
    :model          model
@@ -29,13 +31,16 @@
    :duration_ms    (ms-between started_at finished_at)
    :error_class    error_class
    :retry_delay_ms retry_delay_ms
-   :trace_id       trace_id})
+   :trace_id       trace_id
+   :tokens         (some-> tokens long)
+   :cached_tokens  (some-> cached_tokens long)})
 
 (defn- tool-call-timing
   "The timing of the MetabotToolCall `tool-call`: `:wait_ms` from its submit to its start, `:duration_ms` from its
   start to its end. A call that never started, as a skipped one, has neither."
-  [{:keys [tool_call_id tool_name status created_at started_at finished_at error_class trace_id]}]
+  [{:keys [llm_call_id tool_call_id tool_name status created_at started_at finished_at error_class trace_id]}]
   {:call_id     tool_call_id
+   :llm_call_id llm_call_id
    :tool_name   tool_name
    :status      status
    :created_at  created_at

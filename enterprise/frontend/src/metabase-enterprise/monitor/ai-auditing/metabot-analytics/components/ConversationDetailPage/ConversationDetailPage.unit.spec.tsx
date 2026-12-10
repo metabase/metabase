@@ -21,6 +21,7 @@ import {
 import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
 import { openSaveDialog } from "metabase/utils/dom";
+import { formatDurationLong } from "metabase/utils/formatting/duration";
 import { defer } from "metabase/utils/promise";
 import type {
   ConversationDetail,
@@ -126,8 +127,11 @@ function toolCallPart(id: string): AgentMessagePart {
   });
 }
 
+let nextLlmCallId = 1;
+
 function createLlmCallTiming(opts: Partial<LlmCallTiming>): LlmCallTiming {
   return {
+    id: nextLlmCallId++,
     iteration: 1,
     attempt: 1,
     provider: "anthropic",
@@ -138,6 +142,8 @@ function createLlmCallTiming(opts: Partial<LlmCallTiming>): LlmCallTiming {
     error_class: null,
     retry_delay_ms: null,
     trace_id: null,
+    tokens: null,
+    cached_tokens: null,
     ...opts,
   };
 }
@@ -146,6 +152,7 @@ function createToolCallTiming(
   opts: Partial<ToolCallTiming> & Pick<ToolCallTiming, "call_id">,
 ): ToolCallTiming {
   return {
+    llm_call_id: null,
     tool_name: "search",
     status: "ok",
     created_at: at(7),
@@ -554,6 +561,7 @@ describe("ConversationDetailPage", () => {
             tool_calls: [
               {
                 call_id: "a1-tool-call",
+                llm_call_id: null,
                 tool_name: "search",
                 status: "ok",
                 created_at: "2026-01-01T00:00:07Z",
@@ -895,6 +903,167 @@ describe("ConversationDetailPage", () => {
         { kind: "tool", time: formatTimelineTime(at(5)) },
         { kind: "reply", time: formatTimelineTime(at(9)) },
       ]);
+    });
+
+    describe("LLM calls", () => {
+      const MODEL = "anthropic/claude-sonnet-5-5";
+
+      function llmCallConversation(
+        llmCalls: Partial<LlmCallTiming>[],
+      ): ConversationDetail {
+        const calls = llmCalls.map((opts) =>
+          createLlmCallTiming({ model: MODEL, ...opts }),
+        );
+        return {
+          ...TIMED_CONVERSATION,
+          timings: [
+            createMessageTiming({
+              message_id: "a1",
+              llm_calls: calls,
+              tool_calls: [
+                createToolCallTiming({
+                  call_id: "a1-tool-call",
+                  created_at: at(7),
+                  llm_call_id: calls[0].id,
+                }),
+              ],
+            }),
+          ],
+        };
+      }
+
+      it("shows an entry per LLM call before the rows of what it wrote", async () => {
+        setup({
+          conversation: llmCallConversation([
+            { iteration: 1, started_at: at(4), duration_ms: 2500 },
+            { iteration: 2, started_at: at(9.5), duration_ms: 2000 },
+          ]),
+        });
+
+        expect(await screen.findByText("found 3 orders")).toBeInTheDocument();
+        expect(getTimelineEntries()).toEqual([
+          { kind: "user", time: formatTimelineTime(at(3)) },
+          { kind: "llm", time: formatTimelineTime(at(4)) },
+          { kind: "reply", time: formatTimelineTime(at(7)) },
+          { kind: "tool", time: formatTimelineTime(at(7)) },
+          { kind: "llm", time: formatTimelineTime(at(9.5)) },
+          { kind: "reply", time: formatTimelineTime(at(11.5)) },
+        ]);
+        expect(
+          screen.getByTitle(formatTimelineDateTime(at(4))),
+        ).toBeInTheDocument();
+      });
+
+      it("shows the model, the tokens and the time an LLM call took in its row", async () => {
+        setup({
+          conversation: llmCallConversation([
+            {
+              iteration: 1,
+              tokens: 520,
+              cached_tokens: 1200,
+              duration_ms: 4000,
+            },
+            { iteration: 2, tokens: 1, cached_tokens: 0, duration_ms: 3200 },
+            { iteration: 3, tokens: null, cached_tokens: null, model: null },
+          ]),
+        });
+
+        const [first, second, third] =
+          await screen.findAllByTestId("llm-call-row");
+        expect(within(first).getByTestId("llm-call-model")).toHaveTextContent(
+          MODEL,
+        );
+        expect(within(first).getByTitle(MODEL)).toBeInTheDocument();
+        expect(
+          within(first).getByText("claude-sonnet-5-5"),
+        ).toBeInTheDocument();
+        expect(within(first).getByTestId("llm-call-tokens")).toHaveTextContent(
+          "520 tokens · 1,200 cached",
+        );
+        expect(
+          within(first).getByTestId("llm-call-row-timing"),
+        ).toHaveTextContent(`Took ${formatDurationLong(4000)}`);
+        expect(within(second).getByTestId("llm-call-tokens")).toHaveTextContent(
+          /^1 token$/,
+        );
+        expect(within(third).getByTestId("llm-call-model")).toHaveTextContent(
+          "anthropic",
+        );
+        expect(
+          within(third).queryByTestId("llm-call-tokens"),
+        ).not.toBeInTheDocument();
+      });
+
+      it("shows a failed LLM call with its error in a tooltip", async () => {
+        setup({
+          conversation: llmCallConversation([
+            {
+              iteration: 1,
+              status: "error",
+              error_class: "ExceptionInfo",
+              duration_ms: 1000,
+              retry_delay_ms: 500,
+            },
+            { iteration: 1, attempt: 2, duration_ms: 3000 },
+          ]),
+        });
+
+        const [failed] = await screen.findAllByTestId("llm-call-row");
+        const label = within(failed).getByTestId("llm-call-row-timing");
+        expect(label).toHaveTextContent("Failed");
+
+        await userEvent.hover(label);
+
+        expect(await screen.findByRole("tooltip")).toHaveTextContent(
+          `ExceptionInfo · Took ${formatDurationLong(1000)} · Retried after ${formatDurationLong(500)}`,
+        );
+      });
+
+      it("shows no label for an LLM call that still runs", async () => {
+        setup({
+          conversation: llmCallConversation([
+            { iteration: 1, status: "running", duration_ms: null },
+          ]),
+        });
+
+        const [row] = await screen.findAllByTestId("llm-call-row");
+        expect(
+          within(row).queryByTestId("llm-call-row-timing"),
+        ).not.toBeInTheDocument();
+      });
+
+      it("shows the LLM calls of the visible attempt only", async () => {
+        setup({
+          conversation: {
+            ...createConversation([
+              userMessage("u1", null, "count orders"),
+              agentMessage("a1", "u1", "first try"),
+              agentMessage("a2", "u1", "kept answer"),
+            ]),
+            timings: [
+              createMessageTiming({
+                message_id: "a1",
+                llm_calls: [createLlmCallTiming({ started_at: at(2) })],
+              }),
+              createMessageTiming({ message_id: "a2", finished_at: at(30) }),
+            ],
+          },
+        });
+
+        expect(await screen.findByText("kept answer")).toBeInTheDocument();
+        expect(screen.queryByTestId("llm-call-row")).not.toBeInTheDocument();
+
+        await userEvent.click(
+          screen.getByRole("button", { name: "Previous version" }),
+        );
+
+        expect(screen.getAllByTestId("llm-call-row")).toHaveLength(1);
+        expect(getTimelineEntries().map(({ kind }) => kind)).toEqual([
+          "user",
+          "llm",
+          "reply",
+        ]);
+      });
     });
 
     it("keeps the fork boundary in the transcript", async () => {
