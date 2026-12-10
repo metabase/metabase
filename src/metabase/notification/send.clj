@@ -185,8 +185,8 @@
 
 (defmulti do-after-notification-sent
   "Runs after the handlers of a send, by `:payload_type`, also when the send was skipped or a message failed.
-  `skipped?` is true when the payload gave a skip reason and no handler ran. `delivery-status` is the value of
-  [[delivery-status]]."
+  `skipped?` is true when the send sent nothing and nothing failed: the payload gave a skip reason, or the handlers
+  built no message. `delivery-status` is the value of [[delivery-status]]."
   {:arglists '([notification-info notification-payload skipped? delivery-status])}
   (fn [notification-info _notification-payload _skipped? _delivery-status]
     (:payload_type notification-info)))
@@ -197,7 +197,7 @@
 (defn- delivery-status
   "The outcome of the messages of a send, from the `failures` of its handlers and the count of `delivered` messages:
   `:failed` when something failed and no message was delivered, `:partial` when something failed and at least one
-  message was delivered, and `:delivered` otherwise, also when there were no messages."
+  message was delivered, and `:delivered` otherwise."
   [failures delivered]
   (cond
     (empty? failures) :delivered
@@ -254,9 +254,9 @@
             (let [notification-payload (-> hydrated-notification
                                            notification.payload/notification-payload
                                            (dissoc :handlers))
-                  skip-reason          (notification.payload/skip-reason notification-payload)]
-              (if skip-reason
-                (log/info "Skipping" {:skip-reason skip-reason})
+                  payload-skip-reason  (notification.payload/skip-reason notification-payload)]
+              (if payload-skip-reason
+                (log/info "Skipping" {:skip-reason payload-skip-reason})
                 (do
                   (log/debugf "Found %d handlers" (count handlers))
                   (doseq [handler handlers
@@ -283,15 +283,22 @@
                         (finally
                           (channel/delete-attachment-dir! attachment-dir)))))
                   (log/info "Done processing notification")))
-              ;; before the throw, so that a send that failed still gets its audit row
-              (do-after-notification-sent hydrated-notification notification-payload (some? skip-reason)
-                                          (delivery-status @failures @delivered))
-              (throw-when-handlers-failed id @failures)
-              (analytics/inc! :metabase-notification/send-ok {:payload-type payload_type})
-              (if skip-reason
-                {:status :skipped
-                 :skip_reason (str (skip-reason notification.payload/skip-reason->message (name skip-reason)))}
-                {:status :sent}))))
+              (let [skip-reason (or payload-skip-reason
+                                    ;; the handlers built no message, for example because every email recipient was
+                                    ;; removed, so nothing was sent and nothing failed
+                                    (when (and (empty? @failures) (zero? @delivered))
+                                      :no-recipients))]
+                (when (and skip-reason (not payload-skip-reason))
+                  (log/info "Skipping" {:skip-reason skip-reason}))
+                ;; before the throw, so that a send that failed still gets its audit row
+                (do-after-notification-sent hydrated-notification notification-payload (some? skip-reason)
+                                            (delivery-status @failures @delivered))
+                (throw-when-handlers-failed id @failures)
+                (analytics/inc! :metabase-notification/send-ok {:payload-type payload_type})
+                (if skip-reason
+                  {:status :skipped
+                   :skip_reason (str (skip-reason notification.payload/skip-reason->message (name skip-reason)))}
+                  {:status :sent})))))
         (catch Exception e
           (let [undelivered? (delivery-failure? e)]
             ;; a delivery failure is already logged per channel, and the caller or the notification worker logs it

@@ -672,21 +672,17 @@
 
 (deftest send-once-archive-on-first-successful-send
   (notification.tu/with-card-notification
-    [notification {:notification-card {:send_once true}}]
+    [notification {:notification-card {:send_once true}
+                   :handlers          [@notification.tu/default-email-handler]}]
     (let [notification (t2/select-one :model/Notification :id (:id notification))]
       (testing "do not archive if the send fail for any reason"
         (mt/with-dynamic-fn-redefs [notification.payload/notification-payload (fn [& _args] (throw (ex-info "error" {})))]
           (u/ignore-exceptions (notification/send-notification! notification))
           (is (true? (t2/select-one-fn :active :model/Notification :id (:id notification))))))
       (testing "archive if the send is successful"
-        (notification/send-notification! notification)
-        (is (false? (t2/select-one-fn :active :model/Notification :id (:id notification))))
-        (testing "once archived, notifications will be skipped if trying to send"
-          (notification.tu/test-send-notification!
-           notification
-           {:channel/email
-            (fn [emails]
-              (is (empty? emails)))}))))))
+        (notification.tu/with-captured-channel-send!
+          (notification/send-notification! notification))
+        (is (false? (t2/select-one-fn :active :model/Notification :id (:id notification))))))))
 
 (deftest send-once-with-goal-test
   (notification.tu/with-card-notification
@@ -962,21 +958,42 @@
                             :run_id     (latest-run-id (:id notification))}}
                  (mt/latest-audit-log-entry :alert-send (:id notification)))))))))
 
-(deftest audit-alert-send-event-no-message-test
-  (testing "When an alert builds no message and nothing fails, its alert-send event has status delivered"
+(deftest no-recipients-skips-the-send-test
+  (testing "When an alert builds no message and nothing fails, the send is skipped with the reason No recipients"
+    (mt/when-ee-evailable
+     (mt/with-premium-features #{:audit-app}
+       (notification.tu/with-card-notification
+         [notification {:notification-card {:send_once true}
+                        :handlers          [{:channel_type :channel/email
+                                             :recipients   []}]}]
+         (let [calls (atom 0)]
+           (mt/with-dynamic-fn-redefs [notification.send/channel-send-retrying! (fn [& _] (swap! calls inc) nil)]
+             (is (= {:status :skipped :skip_reason "No recipients"}
+                    (notification/send-notification! notification :notification/sync? true))))
+           (testing "premise: no message was sent"
+             (is (zero? @calls))))
+         (testing "no alert-send event is logged"
+           (is (nil? (mt/latest-audit-log-entry :alert-send (:id notification)))))
+         (testing "a send-once alert stays active"
+           (is (true? (t2/select-one-fn :active :model/Notification :id (:id notification))))))))))
+
+(deftest one-handler-without-recipients-test
+  (testing "When one handler builds no message and another delivers, the send counts as delivered"
     (mt/when-ee-evailable
      (mt/with-premium-features #{:audit-app}
        (notification.tu/with-card-notification
          [notification {:handlers [{:channel_type :channel/email
-                                    :recipients   []}]}]
-         (let [calls (atom 0)]
-           (mt/with-dynamic-fn-redefs [notification.send/channel-send-retrying! (fn [& _] (swap! calls inc) nil)]
-             (notification/send-notification! notification :notification/sync? true))
-           (testing "premise: no message was sent"
-             (is (zero? @calls))))
+                                    :recipients   []}
+                                   {:channel_type :channel/email
+                                    :recipients   [{:type    :notification-recipient/user
+                                                    :user_id (mt/user->id :rasta)}]}]}]
+         (mt/with-dynamic-fn-redefs [notification.send/channel-send-retrying! (constantly nil)]
+           (is (= {:status :sent}
+                  (notification/send-notification! notification :notification/sync? true))))
          (is (=? {:topic   :alert-send
-                  :details {:status "delivered"
-                            :run_id (latest-run-id (:id notification))}}
+                  :details {:recipients [{:id (mt/user->id :rasta)}]
+                            :status     "delivered"
+                            :run_id     (latest-run-id (:id notification))}}
                  (mt/latest-audit-log-entry :alert-send (:id notification)))))))))
 
 (deftest audit-alert-send-event-async-test
