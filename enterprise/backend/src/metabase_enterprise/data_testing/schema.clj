@@ -637,50 +637,34 @@
     [:database_refusal [:maybe ::database-refusal]]
     [:can_run          :boolean]]])
 
+(mr/def ::subject-table
+  "The Table of a segment or measure test's subject, with the Database and schema that a link to it needs."
+  [:map {:closed true}
+   [:id     ms/PositiveInt]
+   [:db_id  ms/PositiveInt]
+   [:schema [:maybe :string]]])
+
 (mr/def ::segment-test.response
-  "A segment test as the read endpoints return it, with its newest run, `database_refusal` and `can_run`, which mean
-  for a segment what `::card-test.response` says they mean for a card."
+  "A segment test as the read endpoints return it, with the Table of its segment, its newest run and `can_run`: whether the current user has the
+  permissions that a run needs, the segment is not archived, and the user may read the test fixtures that the inputs
+  name, all of which exist. A run of a test with `can_run` true can still be refused for other reasons, such as an
+  input that lacks a column the segment reads."
   [:merge
    ::segment-test
    [:map {:closed true}
-    [:last_run         [:maybe ::data-test-run]]
-    [:database_refusal [:maybe ::database-refusal]]
-    [:can_run          :boolean]]])
+    [:table    [:maybe ::subject-table]]
+    [:last_run [:maybe ::data-test-run]]
+    [:can_run  :boolean]]])
 
 (mr/def ::measure-test.response
-  "A measure test as the read endpoints return it, with its newest run, `database_refusal` and `can_run`, which mean
-  for a measure what `::card-test.response` says they mean for a card."
+  "A measure test as the read endpoints return it, with the Table of its measure, its newest run and `can_run`. `can_run` means for a measure
+  what `::segment-test.response` says it means for a segment."
   [:merge
    ::measure-test
    [:map {:closed true}
-    [:last_run         [:maybe ::data-test-run]]
-    [:database_refusal [:maybe ::database-refusal]]
-    [:can_run          :boolean]]])
-
-(def ^:private graph-node-creator
-  "The creator that the dependency graph hydrates onto a saved test or a test fixture, as a `:map` entry."
-  [:creator {:optional true} [:maybe :metabase.users.schema/user]])
-
-(def ^:private graph-node-last-run
-  "The newest run that the dependency graph hydrates onto a saved test, as a `:map` entry."
-  [:last_run {:optional true} [:maybe ::data-test-run]])
-
-(mr/def ::saved-test.graph-node
-  "A saved test of any subject type as the dependency graph reads it: some of its columns, with its creator and its
-  newest run when hydrated."
-  (into [:or]
-        (map (fn [row-schema]
-               [:merge row-schema [:map {:closed true} graph-node-creator graph-node-last-run]]))
-        [::transform-test ::card-test ::action-test ::segment-test ::measure-test]))
-
-(mr/def ::test-fixture.graph-node
-  "A test fixture as the dependency graph reads it: its `:id` and some of its other columns, with its creator when
-  hydrated."
-  (mu/map-of
-   fixture-properties
-   {:required         [:id]
-    :optional-not-nil [:entity_id :name :format :columns :rows :creator_id :created_at :updated_at]
-    :optional         [:creator]}))
+    [:table    [:maybe ::subject-table]]
+    [:last_run [:maybe ::data-test-run]]
+    [:can_run  :boolean]]])
 
 (mr/def ::test-suite.member.request
   "A test in a suite, as a client names it: by its type and either its id or its entity id."
