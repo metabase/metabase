@@ -10,7 +10,7 @@ redirect_from:
 
 Metabase includes a graphical query builder that lets you build interactive charts by building a query step by step from building blocks like filters and summaries.
 
-![Metabase query builder](../images/notebook-editor.png)
+![Metabase query builder](https://cdn.metabase.com/docs/2e7e0c102f1cf8eba39546178635ebb66d01ab0f991c2d2c0cab547403be2f42/notebook-editor.png)
 
 ## Create a new question with the query builder
 
@@ -28,17 +28,17 @@ From the **+ New** dropdown, select **Question**. Metabase will give you a graph
 
 To the right of each step in the query builder is a **Preview** button (looks like a Play button - a triangle pointing to the right) that shows you the first 10 rows of the results of your question up to that step.
 
-![Previewing results](../images/preview-table.png)
+![Previewing results](https://cdn.metabase.com/docs/ce18fca7f5d3e56d051648b026921697c2383b0399cbf7becd2e44385bff0065/preview-table.png)
 
 ## Pick data
 
 To start building a question with the query builder, you need to select the data you want to work with. You can pick a table from a database, a [model](../../data-modeling/models/models.md), a [metric](../../data-modeling/semantic-layer/metrics.md), or another saved question. You can search by typing, or browse your databases and collections.
 
-![data picker](../images/data-picker.png)
+![data picker](https://cdn.metabase.com/docs/b1a7412a15e3429123a357d64b225aa715400e2958607fd42dd77a63ed442e12/data-picker.png)
 
 If your Metabase has the [Library collection](../../data-modeling/semantic-layer/library.md), then by default you'll only see the Data (tables) and Metrics from the library. To query other data sources, select "Browse all".
 
-![library data picker](../images/library-data-picker.png)
+![library data picker](https://cdn.metabase.com/docs/cf66da8ebcee7520f0cbeea1984490b5b44899d31b4e4c2b95c62b1bf33af214/library-data-picker.png)
 
 Once you select the data source, you can preview the data, or view the data in a new browser tab by Cmd/Ctrl+Clicking on the data source's name.
 
@@ -50,13 +50,13 @@ You can [hide columns](../visualizations/table.md#rearranging-adding-and-hiding-
 
 ## Join data
 
-![Join](../images/join.png)
+![Join](https://cdn.metabase.com/docs/90eb58ca8dabba2a7a32a45b97421e8e249c81c26362095859413f9592e99511/join.png)
 
 You can also select data from multiple tables from the same database by joining the tables, see [Joins](./join.md).
 
 ## Custom columns
 
-![Custom column](../images/custom-column.png)
+![Custom column](https://cdn.metabase.com/docs/b32c867dbc0e4d220de8a4d3efbea03d7127a4053851a5838c6fd50718b8a015/custom-column.png)
 
 Custom columns are helpful when you need to create a new column based on a calculation, such as subtracting the value of one column from another, or extracting a portion of an existing text column. Custom columns that you add aren't permanently added to the underlying database table; the columns will only be present in the given question.
 
@@ -68,13 +68,13 @@ See [Custom expressions](../query-builder/expressions.md).
 
 ## Filter data
 
-![Filter](../images/filter.png)
+![Filter](https://cdn.metabase.com/docs/3e060e4c6e8f3da0ee2db33e061469046d3c8562d775be3d51e74ace70b01403/filter.png)
 
 You can add filters to restrict the data you retrieve. For example, you can tell Metabase to only retrieve data for `Widgets` over `Last 3 weeks`. See [filtering data](./filters.md).
 
 ## Summarize and group data
 
-![Summary](../images/summarize.png)
+![Summary](https://cdn.metabase.com/docs/87bb5a23a3c576d9a599d89b56b3444481f978e722d5a155640c2de5bc6b9937/summarize.png)
 
 Once you pick the data to query and the filters to apply, you can choose to summarize your data - for example, compute the count of rows or average of a column. You can also break out and group summaries by dimensions.
 
@@ -86,7 +86,7 @@ For example, you could do `Average(sqrt[FieldX]) + Sum([FieldY])` or `Max(floor(
 
 ## Sort results
 
-![Sorting](../images/sort-step.png)
+![Sorting](https://cdn.metabase.com/docs/fd91cb425b07e9e9d8e7f93f1a363b8563bc9e2bb3da3e10adbbf8338d6f9624/sort-step.png)
 
 The sorting step lets you pick one or more columns to sort your results by. For each column you pick, you can also choose whether to sort ascending or descending; just click the arrow to change from ascending (up arrow) to descending (down arrow).
 
@@ -104,7 +104,7 @@ Note that if you pick row limit over 2,000 for unaggregated queries or 10,000 fo
 
 ## Viewing the native query that powers your question
 
-![View the SQL](../images/view-the-sql.png)
+![View the SQL](https://cdn.metabase.com/docs/da04198fc1baf60e62c986f55c5492f628b6d9233b03b42d4176fae532bbede3/view-the-sql.png)
 
 Under the hood, all Metabase questions are converted to SQL or another language native to your query engine. To view the native query that Metabase will run when you click **Visualize**, click the **View SQL** or **View query** button in the top right of the query builder. Metabase will preview the native query in a sidebar:
 
@@ -129,7 +129,7 @@ Check out [visualizing results](../visualizations/visualizing-results.md).
 
 When viewing a chart, you can also click through questions to explore the data in greater detail.
 
-![Drill-through menu](../images/drill-through-menu.png)
+![Drill-through menu](https://cdn.metabase.com/docs/e1b98c011d1643005e280397e85eedb8669005eef98d40643820f1e5a26cf0f8/drill-through-menu.png)
 
 The drill-through menu will present different options depending on what you click on. You can then optionally save any exploration as a new question. The full drill-through menu is only available for questions built using the query builder. Questions built with the SQL/native editor have [limited drill-through actions](../native-editor/writing-sql.md#drill-through-in-sql-questions). For more on how drill-through works, check out [Creating interactive charts](../../questions/visualizations/drill-through.md).
 

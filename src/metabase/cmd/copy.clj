@@ -177,8 +177,11 @@
       :model/ContentDiagnosticsFinding
       :model/TransformTest
       :model/CardTest
+      :model/ActionTest
       :model/SegmentTest
+      :model/MeasureTest
       :model/DataTestRun
+      :model/TestFixture
       :model/TestSuite
       :model/TestSuiteMember
       :model/TestSuiteRun

@@ -205,10 +205,12 @@
 (defn run-retriever
   "Run the named retrieval tool once with `args`, as `metabot` and the current user, with no model.
   Returns the `metabase.metabot.tools.runtime/invoke` outcome, which carries `:error` when the call failed.
-  A call that succeeded with some of its queries failing also carries those queries as `:failed-queries`."
-  [retriever args metabot]
+  A call that succeeded with some of its queries failing also carries those queries as `:failed-queries`.
+  For the search tools, `:debug? true` adds diagnostics from this run to the outcome."
+  [retriever args metabot & {:keys [debug?]}]
   (let [{:keys [tool profile-id]} (get retrievers retriever)
-        entries                   (tools.core/entries (tools.legacy/adapt-all [tool]))
+        replay-tool               (cond-> tool debug? (assoc-in [:search-opts :debug?] true))
+        entries                   (tools.core/entries (tools.legacy/adapt-all [replay-tool]))
         [tool-name]               (keys entries)
         outcome                   (tools.runtime/invoke entries
                                                         {:profile-id  profile-id
@@ -218,6 +220,7 @@
                                                          :memory-atom (atom {})}
                                                         tool-name
                                                         args)
-        failed-queries            (-> outcome :structured-output :data meta :failed-queries not-empty)]
+        {:keys [failed-queries search-debug]} (-> outcome :structured-output :data meta)]
     (cond-> outcome
-      failed-queries (assoc :failed-queries failed-queries))))
+      (seq failed-queries) (assoc :failed-queries failed-queries)
+      search-debug         (assoc :debug search-debug))))

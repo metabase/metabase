@@ -9,7 +9,7 @@ redirect_from:
 
 Scatterplots show two numeric values per data point, while bubble charts show three by using the size of each dot to represent a third value. In Metabase, both chart types use the same **Scatter** visualization type. Adding a bubble size column turns a scatterplot into a bubble chart.
 
-![Scatter](../images/scatter.png)
+![Scatter](https://cdn.metabase.com/docs/6ee228a6ba404575d7ac0c4713b2b2d15465ee9e4a770f02406d8888a682e222/scatter.png)
 
 ## How to create a scatterplot or bubble chart
 
@@ -40,7 +40,7 @@ You can create a scatterplot or bubble chart from a few different data shapes, d
 
 Each row in the result becomes a single dot on the chart. One column maps to the x-axis and the other to the y-axis.
 
-![Scatterplot example](../images/scatterplot-example.png)
+![Scatterplot example](https://cdn.metabase.com/docs/5acaaeece473c2eec19ea4686f867ddcba4b2bfd7449625e869133f4c85a3c7b/scatterplot-example.png)
 
 ### Create a bubble chart
 
@@ -78,7 +78,7 @@ Each row in the result becomes a single dot on the chart. One column maps to the
 
 Each row in the result becomes a single dot on the chart. One column maps to the x-axis, one to the y-axis, and the bubble size column determines the size of the dot.
 
-![Bubble chart example](../images/bubble-chart-example.png)
+![Bubble chart example](https://cdn.metabase.com/docs/2f2c177a90eb230fb56156f4b98a139b408e8ff4d403d034e131b031a26c925d/bubble-chart-example.png)
 
 ### Add a category for colored series
 
@@ -96,7 +96,7 @@ Each row in the result becomes a single dot on the chart. One column maps to the
 
 Each category becomes its own colored series. The example chart shows the Gizmo, Doohickey, Gadget, and Widget series.
 
-![Bubble chart colored series example](../images/bubble-chart-colored-series-example.png)
+![Bubble chart colored series example](https://cdn.metabase.com/docs/471add1ab7721db14dfbcb12f55da9fb59a9ab8c2e549c2a9b570636a9ce33f5/bubble-chart-colored-series-example.png)
 
 ## Scatterplot and bubble chart settings
 

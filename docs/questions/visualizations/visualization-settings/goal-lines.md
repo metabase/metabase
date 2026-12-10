@@ -21,7 +21,7 @@ To compare a single number to a goal, use a [progress bar](../progress-bar.md) o
 
 ## Add a goal line
 
-![Goal line on chart](../../images/goal-line.png)
+![Goal line on chart](https://cdn.metabase.com/docs/4e5914ee3b8b3e25d996eb4be6723831fd9507c1d13e068e63dd4b5b7acae054/goal-line.png)
 
 1. Click the **gear** icon in the bottom left of the chart.
 2. Go to the **Display** tab.

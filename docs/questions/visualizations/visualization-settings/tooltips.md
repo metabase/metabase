@@ -10,7 +10,7 @@ redirect_from:
 
 When you hover over a data point on a chart in Metabase, you'll see a tooltip about that data.
 
-![Tooltip](../../images/tooltip.png)
+![Tooltip](https://cdn.metabase.com/docs/2c8ad2da95aee297d876a1a98a7ae4358c07e142c30cbd856433521904995c60/tooltip.png)
 
 ## What tooltips show
 
@@ -33,17 +33,17 @@ You can add columns to the tooltips on these charts:
 
 This lets you keep a chart simple while still showing extra values on hover. For example, if you have a question with two metrics (i.e., two summarizations, they don't have to be Metabase [metrics](../../../data-modeling/semantic-layer/metrics.md)), like this question that has both the count and average of subtotal:
 
-![Question with multiple summarizations](../../images/multiple-metrics.png)
+![Question with multiple summarizations](https://cdn.metabase.com/docs/61ae9d3600f833f5b31f27a351a6df4263c84fe0a9d4abbbea3283727c922218/multiple-metrics.png)
 
 You can display the summarizations like so, with both the count and average on the chart.
 
-![Count and average](../../images/count-and-average.png)
+![Count and average](https://cdn.metabase.com/docs/e42121b85ad78f9b5fa0aa32dd9c1283bb7ec1c2b380afc52a19762d86fcfe3f/count-and-average.png)
 
 Or you could display one of the metrics on the chart, and include the other metric(s) in the tooltip. To do this, remove one of the metrics from the chart by going to the **Data** tab in the visualization settings and clicking the X on the metric(s) you want to remove.
 
 Then, in the visualization settings, click on the **Display** tab, and add the metric to **Additional tooltip columns**. You can add any column in the question's results that the chart doesn't already plot, like a metric you removed from the chart, or a column you didn't use as the x-axis or y-axis. If every column in the results is already on the chart, Metabase doesn't show the **Additional tooltip columns** setting.
 
-![The Additional tooltip columns setting in the Display tab](../../images/metrics-in-tooltip.png)
+![The Additional tooltip columns setting in the Display tab](https://cdn.metabase.com/docs/5306a651332cd471bcb1fed0100181449c2a3bd46caead0e97277666b61666d3/metrics-in-tooltip.png)
 
 Here we've kept the count on the chart, but now when you hover over a bar on the chart, the tooltip also includes the relevant average.
 

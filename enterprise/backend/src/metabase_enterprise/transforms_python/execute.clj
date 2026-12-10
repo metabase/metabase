@@ -27,7 +27,9 @@
 (defn- save-log-to-transform-run-message!
   "Saves the content of the log into the transform_run's message field. Lossy, string contains user facing information only."
   [run-id message-log]
-  (transform-run/set-message! run-id (base/message-log->string message-log)))
+  ;; the polling loop saves from its own thread: read and write under one lock so an older snapshot never lands last
+  (locking message-log
+    (transform-run/set-message! run-id (base/message-log->string message-log))))
 
 (def ^:private ^Duration python-message-loop-sleep-duration
   (Duration/ofMillis 1000))
@@ -57,8 +59,8 @@
                     (do (log/debugf "Run id did not match expected: %s actual: %s" run-id execution_id)
                         (recur))
                     (do
-                      (swap! message-log assoc :python events)
-                      (save-log-to-transform-run-message! run-id message-log)
+                      (when (base/update-polled-python-logs! message-log events)
+                        (save-log-to-transform-run-message! run-id message-log))
                       (recur))))
                 (= 404 status)
                 (do
@@ -133,6 +135,8 @@
                                                        :run-id               run-id
                                                        :source-range-params  source-range-params
                                                        :message-log          message-log
+                                                       ;; the polling loop can miss a script that ends between polls
+                                                       :on-python-logs       #(save-log-to-transform-run-message! run-id message-log)
                                                        :with-stage-timing-fn (fn [rid stage thunk]
                                                                                (transforms.instrumentation/with-stage-timing [rid stage]
                                                                                  (thunk)))})]

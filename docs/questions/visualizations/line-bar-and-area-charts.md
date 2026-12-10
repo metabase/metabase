@@ -32,7 +32,7 @@ If your data includes the current period, a time series can end in a misleading 
 
 ## Bar charts
 
-![Bar chart](../images/bar.png)
+![Bar chart](https://cdn.metabase.com/docs/77d69ed763b97a37d4c9cee6c8795a7919167746ffacde962a976a988e60139a/bar.png)
 
 {% include youtube.html id='dp2oeGbBRuA' %}
 
@@ -46,19 +46,19 @@ To change the number of bins, see [summarizing and grouping](../query-builder/su
 
 Metabase sets the x-axis scale to **Histogram** automatically, so the bars sit flush against each other to show a continuous range.
 
-![Histogram](../images/histogram.png)
+![Histogram](https://cdn.metabase.com/docs/47263a46303685db6b76e6d4ab01ce87629a60819d3c815fd9b2839328bbba24/histogram.png)
 
 ## Area charts
 
 **Area charts** are line charts with the area under each line filled in. [Stack them](./visualization-settings/series.md#stack-rows-bars-or-areas) to compare how much each series contributes to a total.
 
-![Four series stacked in an area chart](../images/area.png)
+![Four series stacked in an area chart](https://cdn.metabase.com/docs/68285fc86a09537a72d8c24bb5edfc16ca49639a99c2f4651be66ebcd374e031/area.png)
 
 ## Row charts
 
 **Row charts** display bars horizontally, with one row for each value of the column you group by. Use a row chart when you're grouping by a column with a lot of possible values, like a Vendor or Product Title field, or with long values that would get crowded or cut off under a vertical bar chart.
 
-![Row chart](../images/row.png)
+![Row chart](https://cdn.metabase.com/docs/6abe810b3520c0e95f2bebfa1f4dd71de4d0c85b27a73236c61fd07b72626d1a/row.png)
 
 Rows appear in the same order as your query results, with the first result at the top. To put the largest values at the top, edit your query to sort the result by the metric (e.g. by Count) in descending order.
 
@@ -88,17 +88,17 @@ Combo charts let you combine bars and lines (or areas) on the same chart. Use a 
 
 By default, Metabase displays one series as a line and another as a bar. To set the display type or color for each series, see [series settings](./visualization-settings/series.md#change-the-display-type-for-a-series).
 
-![A combo chart with a bar series and a line series](../images/combo-chart.png)
+![A combo chart with a bar series and a line series](https://cdn.metabase.com/docs/2961f1c52bc3f1f3ffe6f5940f6b90251767e3b88d8eebc65565fb30bc579853/combo-chart.png)
 
 To use a combo chart, your question must have either:
 
 - Two or more metrics in the **Summarize** section, with one or two groupings.
 
-  ![Two metrics with one grouping](../images/combo-chart-data-1.png)
+  ![Two metrics with one grouping](https://cdn.metabase.com/docs/d9e27d9c12fbe26d7313a7c126908742b99c743cbf7bbbc4e0d41e9f07556e9e/combo-chart-data-1.png)
 
 - One metric with two groupings.
 
-  ![One metric with two groupings](../images/combo-chart-data-2.png)
+  ![One metric with two groupings](https://cdn.metabase.com/docs/33feba1078619bced7ec49aabf82435c5169f978165f4420fa4b2d74b1e65f51/combo-chart-data-2.png)
 
 ## Settings for line, bar, area, and row charts
 

@@ -6,13 +6,16 @@
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
+   [metabase.actions.schema :as actions.schema]
    [metabase.api.common :as api]
    [metabase.driver.util :as driver.u]
    [metabase.lib.core :as lib]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
+   [metabase.measures.schema :as measures.schema]
    [metabase.model-persistence.core :as model-persistence]
+   [metabase.permissions.core :as perms]
    [metabase.queries.schema :as queries.schema]
    [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.preprocess :as qp.preprocess]
@@ -27,7 +30,7 @@
 
 (mr/def ::subject-type
   "The kinds of entity a test can run."
-  [:enum :transform :card :segment])
+  [:enum :transform :card :action :segment :measure])
 
 (mr/def ::card
   "A saved Card a test can run, with its MBQL 5 query."
@@ -38,6 +41,10 @@
     [:name          :string]
     [:dataset_query ::lib.schema/query]]])
 
+(mr/def ::action
+  "A saved Action a test can run, as `metabase.actions.core/select-action` returns it."
+  ::actions.schema/action)
+
 (mr/def ::segment
   "A saved Segment a test can run, with its MBQL 5 definition."
   [:merge
@@ -46,9 +53,17 @@
     [:name       :string]
     [:definition ::lib.schema/query]]])
 
+(mr/def ::measure
+  "A saved Measure a test can run, with its MBQL 5 definition."
+  [:merge
+   ::measures.schema/measure
+   [:map {:closed true}
+    [:name       :string]
+    [:definition ::lib.schema/query]]])
+
 (mr/def ::subject
   "An entity a test can run, of one of the [[::subject-type]]s."
-  [:or ::transforms.schema/transform ::card ::segment])
+  [:or ::transforms.schema/transform ::card ::action ::segment ::measure])
 
 (mr/def ::subject-plan
   "What a run needs from its subject: the database it runs on, its SQL before any temp-table rewrite, compiled with
@@ -117,8 +132,22 @@
                                    (case subject-type
                                      :card    (tru "The card is archived. Restore it to test it.")
                                      :segment (tru "The segment is archived. Restore it to test it.")
+                                     :action  (tru "The action is archived. Restore it to test it.")
+                                     :measure (tru "The measure is archived. Restore it to test it.")
                                      (tru "The subject of this test is archived. Restore it to test it."))
                                    {}))))
+
+(mu/defn check-not-impersonated :- :nil
+  "Throw `::data-testing.errors/impersonated-user` when the current user's connection to the Database with `db-id` is
+  impersonated; do nothing when `db-id` is nil. Throws a 403 when `db-id` is given and no current user is bound."
+  [db-id :- [:maybe ::lib.schema.id/database]]
+  ;; A run executes its statements on a connection of its own, outside the query processor, which checks an
+  ;; impersonated user's native SQL statement by statement.
+  (when (and db-id (perms/impersonation-enforced-for-db? db-id))
+    (throw (data-testing.errors/ex
+            ::data-testing.errors/impersonated-user
+            (tru "A user whose connection to this database is impersonated can''t create or run data tests, or change what they test.")
+            {}))))
 
 (def output-token
   "The token that expectation SQL writes for the output of a subject that has no table of its own."
@@ -171,7 +200,7 @@
 
 (mu/defn testable-database :- ::lib.schema.metadata/database
   "The Database with `database-id`, if its driver can run a test. 404 when there is no such Database. Throws
-  `::data-testing.errors/unsupported-driver` when its driver cannot, and for an H2 database."
+  `::data-testing.errors/unsupported-driver` when its driver cannot."
   [database-id :- [:maybe ::lib.schema.id/database]]
   (api/check-404 (some-> database-id data-testing.db/database-exists?))
   (let [database (driver.u/lib-database database-id)
@@ -180,11 +209,5 @@
       (throw (data-testing.errors/ex
               ::data-testing.errors/unsupported-driver
               (tru "This database ({0}) does not support tests." (name driver))
-              {:driver driver})))
-    ;; A data test runs outside the H2 driver's own checks of native SQL. Enabling data tests on H2 is VER-182.
-    (when (= :h2 driver)
-      (throw (data-testing.errors/ex
-              ::data-testing.errors/unsupported-driver
-              (tru "Data tests do not support H2 databases yet.")
               {:driver driver})))
     database))

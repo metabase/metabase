@@ -5,7 +5,7 @@ summary: Box plots, also known as box and whisker plots, show the distribution o
 
 # Box plots
 
-![Box plot](../images/box-plot.png)
+![Box plot](https://cdn.metabase.com/docs/085a3cacdc43a4159d8dfa6df55ece337fc8dfde7f1867dcf46d29a46484637a/box-plot.png)
 
 Box plots are great for comparing how values are spread out across categories or time periods.
 
@@ -63,7 +63,7 @@ You can add multiple metrics to create multiple box plot series, or use a second
 
 To configure your box plot, click the **gear** icon in the bottom left of the visualization.
 
-![Box plot settings](../images/box-plot-settings.png)
+![Box plot settings](https://cdn.metabase.com/docs/8e8d34a6caf5f90861bda40d04e7185b2b41643cdbcd3f661c8c096b479d383f/box-plot-settings.png)
 
 ### Whisker type
 
@@ -111,6 +111,6 @@ The x-axis on a box plots always uses the ordinal scale, with one box for each g
 
 ## Multiple series
 
-![Box plot settings](../images/box-plot-second-breakout.png)
+![Box plot settings](https://cdn.metabase.com/docs/60a57219b2f5d0df3c40fee055c3ab36ba4851a52685cbd666bf3bb7a76e4b65/box-plot-second-breakout.png)
 
 You can add more metrics to display side-by-side box plots, or use a second dimension as a breakout to create a colored series for each category. When you have multiple series, you can rename, recolor, and hide them, and assign each to the left or right y-axis. See [Series on box plots](./visualization-settings/series.md#series-on-box-plots).

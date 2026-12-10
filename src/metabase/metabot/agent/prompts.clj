@@ -10,9 +10,12 @@
   here."
   (:require
    [clojure.java.io :as io]
+   [medley.core :as m]
+   [metabase.appearance.core :as appearance]
    [metabase.metabot.scope :as scope]
    [metabase.metabot.settings :as metabot.settings]
    [metabase.metabot.skills :as skills]
+   [metabase.metabot.util :as metabot.u]
    [metabase.util.log :as log]
    [selmer.parser :as selmer]))
 
@@ -133,9 +136,11 @@
 
 (def instance-variables
   "The system prompt variables whose value is text of the instance or of the request, not text that Metabase ships:
-  the Metabot's name, the admin's custom instructions and the research plan of an exploration. The prompt fingerprint
-  leaves them out, so that it identifies the template (see [[metabase.metabot.agent.prompt-fingerprint]])."
+  the Metabot's name, the application name, the admin's custom instructions and the research plan of an exploration.
+  The prompt fingerprint leaves them out, so that it identifies the template (see
+  [[metabase.metabot.agent.prompt-fingerprint]])."
   {:metabot-name        :metabot_name
+   :application-name    :application_name
    :custom-instructions :custom_instructions
    :research-plan       :research_plan})
 
@@ -159,7 +164,8 @@
      :template      template
      :variables
      (if-not template
-       {:metabot_name (metabot.settings/metabot-name)}
+       {:metabot_name     (metabot.settings/metabot-name)
+        :application_name (appearance/application-name)}
        (let [{:keys [always-on catalog]} (skills/build-skill-manifest profile (keys tools) capabilities)
              perms                (or scope/*current-user-metabot-permissions*
                                       scope/perm-type-defaults)
@@ -176,6 +182,8 @@
                                        has-sql?
                                        (scope/sql-execution-allowed?))
              template-context     {:metabot_name              (metabot.settings/metabot-name)
+                                   :application_name          (appearance/application-name)
+                                   :show_metabase_links       (appearance/show-metabase-links)
                                    ;; `not-empty` so an empty catalog is nil (falsy) — Selmer treats
                                    ;; an empty vector as truthy, which would render the "# Available
                                    ;; skills … load the skill(s) you need" header with nothing to
@@ -209,15 +217,23 @@
                                                                 (metabot.settings/metabot-chat-system-prompt)))}]
          (merge context template-context)))}))
 
+(defn- apply-application-name-to-skills
+  "`variables` with the skill texts naming the product by their `:application_name`, as the templates do."
+  [{:keys [application_name] :as variables}]
+  (let [rename #(metabot.u/apply-application-name % application_name)]
+    (-> variables
+        (m/update-existing :skill_always_on #(mapv rename %))
+        (m/update-existing :skill_catalog #(some->> % (mapv (fn [skill] (update skill :description rename))))))))
+
 (defn render-system-prompt-inputs
   "Render the system message string from the `inputs` that [[system-prompt-inputs]] returns."
   [{:keys [template-name template variables]}]
   (if template
-    (render-system-prompt template variables)
+    (render-system-prompt template (apply-application-name-to-skills variables))
     ;; Fallback if template not found
     (do
       (log/error "System prompt template not found:" template-name)
-      (str "You are " (:metabot_name variables) ", a data analysis assistant for Metabase."))))
+      (str "You are " (:metabot_name variables) ", a data analysis assistant for " (:application_name variables) "."))))
 
 (defn build-system-message-content
   "Build complete system message content from profile and context. The parameters are those of

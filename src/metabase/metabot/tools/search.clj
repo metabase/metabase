@@ -4,12 +4,14 @@
    [clojure.string :as str]
    [medley.core :as m]
    [metabase.api.common :as api]
+   [metabase.collections.core :as collections]
    [metabase.global-system.system :as system]
    [metabase.metabot.agent.streaming :as streaming]
    [metabase.metabot.config :as metabot.config]
    [metabase.metabot.db :as metabot.db]
    [metabase.metabot.scope :as scope]
    [metabase.metabot.search-models :as metabot.search-models]
+   [metabase.metabot.settings :as metabot.settings]
    [metabase.metabot.tmpl :as te]
    [metabase.metabot.tools.core :as tools]
    [metabase.metabot.tools.shared :as shared]
@@ -44,7 +46,7 @@
 
 (defn- postprocess-search-result
   "Transform a single search result to match the appropriate entity-specific schema."
-  [{:keys [verified moderated_status collection curated data_layer can_write] :as result}]
+  [{:keys [verified moderated_status collection curated data_layer can_write scores] :as result}]
   (let [model (:model result)
         verified? (or (boolean verified) (= moderated_status "verified"))
         collection-info (select-keys collection [:id :name :authority_level])
@@ -52,12 +54,17 @@
         ;; the precomputed rollup (present on the appdb/semantic engines); `:data_layer` is table-only.
         ;; assoc-some keeps them off results that don't carry them (e.g. the in-place fallback).
         official? (= "official" (:authority_level collection-info))
-        common-fields {:id          (:id result)
-                       :type        (metabot.search-models/search-model->entity-type model)
-                       :name        (:name result)
-                       :description (:description result)
-                       :updated_at  (:updated_at result)
-                       :created_at  (:created_at result)}]
+        ;; Only the indexed engines score :official-collection, so only their results carry `:in_library`.
+        indexed-engine? (u/seek #(= :official-collection (:name %)) scores)
+        common-fields (m/assoc-some {:id          (:id result)
+                                     :type        (metabot.search-models/search-model->entity-type model)
+                                     :name        (:name result)
+                                     :description (:description result)
+                                     :updated_at  (:updated_at result)
+                                     :created_at  (:created_at result)}
+                                    :weak_match (when (:weak_match result) true)
+                                    :in_library (when indexed-engine?
+                                                  (contains? collections/library-collection-types (:type collection))))]
     (case model
       "database"
       common-fields
@@ -390,15 +397,17 @@
   nil-query search — a pure listing over the active filters — instead of returning nothing.
   `partial-results?` keeps the other queries' results when a query's search fails, unless every
   search failed; without it, any failure fails the call.
+  `vector-selection` overrides the configured vector selection rule for this caller.
 
   Each query fetches its full ranked pool (`ranked-results`), the pools are fused by rank, and the
   fused ranking is paginated (`offset`/`limit`) exactly once (`search-results`) — so paging a
   multi-query search is coherent. The result carries the size of the fused, deduped match set as
-  `:total` metadata, and the queries whose search failed as `:failed-queries`.
+  `:total` metadata, the number of strong matches as `:strong-total`, and the queries whose
+  search failed as `:failed-queries`.
   Throws a 400 when `term-queries` or `semantic-queries` holds more than [[max-queries-per-list]] distinct queries."
   [{:keys [term-queries semantic-queries database-id created-at last-edited-at
            entity-types limit metabot profile-id weights
-           created-by archived collection-id offset filters-only? partial-results?]}]
+           created-by archived collection-id offset filters-only? partial-results? vector-selection debug?]}]
   (log/infof "[METABOT-SEARCH] Starting search with params: %s"
              {:term-query-count     (count term-queries)
               :semantic-query-count (count semantic-queries)
@@ -437,6 +446,9 @@
         ;; never returns them, even though the search tools list them as entity types.
         collection-id   (or confined-id collection-id)
         limit           (or limit 50)
+        vector-rule     (or vector-selection (metabot.settings/metabot-search-vector-selection))
+        engines         (when debug? (atom (sorted-set)))
+        vector-k        (when (= :floor vector-rule) (metabot.settings/metabot-search-vector-k))
         ;; the user's data lens, computed once for every context built below
         lens            {:is-impersonated-user? (perms/impersonated-user?)
                          :is-sandboxed-user?    (perms/sandboxed-user?)
@@ -455,6 +467,9 @@
                                                           :filter-items-in-personal-collection "exclude-others"
                                                           :context                             :metabot
                                                           :archived                            (boolean archived)})
+                                                  (not= :cutoff vector-rule)
+                                                  (assoc :vector-selection vector-rule
+                                                         :vector-k         vector-k)
                                                   use-verified?
                                                   (assoc :curated true)
                                                   weights
@@ -471,7 +486,9 @@
                                 ;; full ranked pool; the fused ranking is paginated once, below. Applying
                                 ;; offset per query before fusion would page the offset-N tail of each
                                 ;; ranking, which is not the tail of the fused ranking.
-                                ranked         (search/ranked-results search-context)]
+                                ranked         (search/ranked-results
+                                                (cond-> search-context
+                                                  engines (assoc :on-engine #(swap! engines conj (name %)))))]
                             (log/infof "[METABOT-SEARCH] Query returned entity types: %s"
                                        (frequencies (map :model ranked)))
                             ranked))
@@ -510,38 +527,53 @@
                             (throw (:error (first failed))))
                           (doseq [{:keys [error]} failed]
                             (log/error error "[METABOT-SEARCH] A search query failed; returning the other queries' results")))
-        fused-ranked    (reciprocal-rank-fusion
-                         (for [engine-outcome engine-outcomes]
-                           ;; Within one engine, an entity keeps its best rank across the queries, so a long
-                           ;; document that matches every query doesn't outrank the entity one query found first.
-                           (reciprocal-rank-fusion (keep :ranked engine-outcome) 60 max)))
+        ;; Strong and weak hits are fused apart, so a weak hit a boost lifts above strong ones in its own list cannot
+        ;; change their order: the page is the strong ranking, then the weak one. A hit is weak only when every search
+        ;; that found it marked it weak, since a keyword search that also found one makes it a real match.
+        fuse            (fn [keep-row?]
+                          (reciprocal-rank-fusion
+                           (for [engine-outcome engine-outcomes]
+                             (reciprocal-rank-fusion
+                              (keep #(some->> (:ranked %) (filter keep-row?) seq) engine-outcome) 60 max))))
+        strong          (fuse (complement :weak_match))
+        strong-ids      (into #{} (map search-result-id) strong)
+        ;; A hit strong for another query is left out before fusing, so it takes no place in the weak ranking.
+        weak            (fuse #(and (:weak_match %) (not (strong-ids (search-result-id %)))))
+        fused-ranked    (concat strong weak)
         ;; Paginate and hydrate the fused ranking exactly once. `search-results` slices to
-        ;; [offset, offset+limit) and reports `:total` as the size of the full fused set — so the
-        ;; total is knowable even under multi-query fusion, and only the returned page is hydrated.
-        {:keys [data total]} (search/search-results
-                              (search/search-context (merge lens
-                                                            {:search-string      nil
-                                                             :models             search-models
-                                                             :current-user-id    api/*current-user-id*
-                                                             :is-superuser?      api/*is-superuser?*
-                                                             :offset             (or offset 0)
-                                                             :limit              limit}))
-                              search/model-set
-                              (vec fused-ranked))]
-    ;; validate-and-enrich-documents drops stale/unreadable document hits and attaches live write
-    ;; permission. Transforms need no such post-filter: they are :visibility :superuser in search, so
-    ;; a non-superuser never has one in results to begin with.
-    (-> (->> data
-             (map postprocess-search-result)
-             enrich-with-collection-descriptions
-             enrich-with-database-engines
-             enrich-with-portable-entity-ids
-             enrich-with-metric-sources
-             enrich-with-measure-segment-base-tables
-             (validate-and-enrich-documents (boolean archived)))
-        (vary-meta assoc
-                   :total total
-                   :failed-queries (into [] (comp (mapcat :queries) (distinct)) failed)))))
+        ;; [offset, offset+limit), so only the returned page is hydrated.
+        {:keys [data total]}
+        (search/search-results
+         (search/search-context (merge lens {:search-string   nil
+                                             :models          search-models
+                                             :current-user-id api/*current-user-id*
+                                             :is-superuser?   api/*is-superuser?*
+                                             :offset          (or offset 0)
+                                             :limit           limit}))
+         search/model-set
+         (vec fused-ranked))
+        ;; Live document validation can remove stale and unreadable hits from the ranked page.
+        visible         (->> data
+                             (map postprocess-search-result)
+                             enrich-with-collection-descriptions
+                             enrich-with-database-engines
+                             enrich-with-portable-entity-ids
+                             enrich-with-metric-sources
+                             enrich-with-measure-segment-base-tables
+                             (validate-and-enrich-documents (boolean archived)))
+        strong-total    (count strong)]
+    (vary-meta visible merge
+               (cond-> {:total          total
+                        :strong-total   strong-total
+                        :failed-queries (into [] (comp (mapcat :queries) (distinct)) failed)}
+                 debug? (assoc :search-debug {:engines          (vec @engines)
+                                              :vector_selection vector-rule
+                                              :vector_k         vector-k
+                                              :candidates       total
+                                              :close_candidates strong-total
+                                              :page_candidates  (count data)
+                                              :visible          (count visible)
+                                              :beyond_page      (max 0 (- total (or offset 0) (count data)))})))))
 
 (defn- table-refs->results
   [ids]
@@ -664,26 +696,62 @@
   "Format search results as an LLM-ready string. `limit` is the page size the search asked for, and `restrictions`
   are the [[search-restrictions]] that explain an empty result."
   [results limit restrictions]
-  (let [results-xml                    (llm-shape/search-results->xml results)
-        {:keys [total failed-queries]} (meta results)]
+  (let [{:keys [total strong-total failed-queries]} (meta results)
+        results-xml    (llm-shape/search-results->xml results)
+        shown          (count results)
+        weak-count     (count (filter :weak_match results))
+        ;; Live validation can drop rows after pagination. The ranked counts still include them.
+        shortened?     (and total (< shown (min limit total)))
+        more?          (and total (< limit total))
+        candidate-hint (cond
+                         (and strong-total (< limit strong-total))
+                         (if (< limit max-search-limit)
+                           (str "Raise `limit` (max " max-search-limit ") to check more close candidates.")
+                           "More close candidates were retrieved. Use a more specific query to narrow the search.")
+
+                         (and shortened? more?)
+                         (if (< limit max-search-limit)
+                           (str "Raise `limit` (max " max-search-limit ") to check the remaining candidates.")
+                           "More candidates were retrieved. Use a more specific query to narrow the search."))]
     (te/lines
      "<result>"
      results-xml
      ""
-     ;; Search caps each ranked pool, so the total is a lower bound.
-     (if (and total (< limit total))
-       (str "Showing " (count results) " of at least " total " results. "
-            "To see more, raise `limit` (max " max-search-limit ") or make the queries more specific.")
-       (str "Total results: " (count results)))
+     (cond
+       (and more? shortened?)
+       (str "Showing " shown " of " total " retrieved candidates.")
+
+       candidate-hint
+       (str "Results on this page: " shown)
+
+       (and more? strong-total)
+       (str "Showing " shown " of " total " retrieved results ("
+            strong-total " " (u/format-plural strong-total "close match" "close matches") ").")
+
+       :else
+       (str "Total results: " shown))
+     (when (pos? shown) candidate-hint)
      (when (seq failed-queries)
        (str "The search failed for " (str/join ", " (map #(str "\"" (llm-shape/escape-xml %) "\"") failed-queries))
             ", so these results may be incomplete. "
             "If what you need isn't listed, tell the user the search was incomplete."))
+     (when (< 0 weak-count shown)
+       (str "Results marked weak_match=\"true\" are only loosely related by meaning to the semantic queries. "
+            "Check their names and descriptions before using one."))
+     (when (and (pos? shown) (= weak-count shown))
+       ["<no-close-matches>"
+        restrictions
+        (str "None of these results is close in meaning to the semantic queries. They are the nearest ones found. "
+             "Use one only if its name or description fits the request. Otherwise retry once with shorter "
+             "`keyword_queries`: one or two words each, with synonyms as separate entries. If that also finds "
+             "nothing suitable, tell the user instead of searching again.")
+        "</no-close-matches>"])
      (when (empty? results)
        ["<no-results>"
         restrictions
-        (str "Retry once with shorter `keyword_queries`: one or two words each, with synonyms as separate entries. "
-             "If that also finds nothing, tell the user instead of searching again.")
+        (or candidate-hint
+            (str "Retry once with shorter `keyword_queries`: one or two words each, with synonyms as separate entries. "
+                 "If that also finds nothing, tell the user instead of searching again."))
         "</no-results>"])
      "</result>"
      "<instructions>"
@@ -717,7 +785,7 @@
   exact entity icon, matching the app's search/command-palette icons.
   `:table_id` is the base table of a measure or segment, which the client needs to link to it."
   [r]
-  (-> (select-keys r [:id :type :name :display_name :database_id :database_schema :database_name])
+  (-> (select-keys r [:id :type :name :display_name :database_id :database_schema :database_name :weak_match])
       (m/assoc-some :display (some-> (:display r) name)
                     :moderated_status (:moderated_status r)
                     :table_id (when (#{"measure" "segment"} (:type r)) (:base_table_id r))

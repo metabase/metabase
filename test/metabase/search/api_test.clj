@@ -1303,6 +1303,27 @@
                            (binding [*search-request-results-database-id* db-id]
                              (search-request-data :rasta :q "RoundTable")))))))))))
 
+(deftest queryable-table-found-past-db-max-results-test
+  (testing "A table the user can query is found when tables the user cannot query fill the row limit (#59086)"
+    (let [search-term (mt/random-name)
+          table-row   (fn [db-id schema table-name]
+                        (assoc (dissoc (mt/with-temp-defaults :model/Table) :created_at :updated_at)
+                               :db_id db-id :schema schema :name table-name :display_name table-name))]
+      (mt/with-temp [:model/Database {denied-db-id :id} {}
+                     :model/Database {allowed-db-id :id} {}]
+        (mt/with-model-cleanup [:model/Table]
+          (table/create-tables! [(table-row denied-db-id "s1" search-term)
+                                 (table-row denied-db-id "s2" search-term)])
+          (let [[{allowed-id :id}] (table/create-tables! [(table-row allowed-db-id "s1" (str search-term " allowed"))])]
+            (mt/with-no-data-perms-for-all-users!
+              (perms/set-database-permission! (perms/all-users-group) allowed-db-id :perms/view-data :unrestricted)
+              (perms/set-database-permission! (perms/all-users-group) allowed-db-id :perms/create-queries :query-builder)
+              (search.tu/with-appdb-search-and-legacy-search
+                (with-redefs [search.config/*db-max-results* 2]
+                  (let [response (mt/user-http-request :rasta :get 200 "search" :q search-term :models "table")]
+                    (testing (:engine response)
+                      (is (contains? (into #{} (map :id) (:data response)) allowed-id)))))))))))))
+
 (deftest collection-namespaces-test
   (testing "Search should only return Collections in the 'default' namespace"
     (mt/with-model-cleanup [:model/Collection]
@@ -1693,10 +1714,10 @@
                            (->> (:data resp)
                                 (map (juxt :id :model :name))
                                 set)))))))
-            (testing "error if doesn't have premium-features"
-              (mt/with-premium-features #{}
+            (testing "error with official collections and without content verification"
+              (mt/with-premium-features #{:official-collections}
                 (mt/assert-has-premium-feature-error
-                 "Content Management or Official Collections"
+                 "Content verification"
                  (mt/user-http-request :crowberto :get 402 "search" :q search-term :verified true))))))))))
 
 (deftest created-at-api-test

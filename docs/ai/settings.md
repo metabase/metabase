@@ -116,7 +116,7 @@ If your default model supports it, you can turn on **Fast mode** to get faster r
 
 ### Mini model
 
-Quick, high-volume tasks run on the **Mini model**, which should be a cheaper, faster model than your default.
+Quick, high-volume tasks run on the **Mini model**, which should be a cheaper, faster model than your default. For example, [formula generation in the summarize sidebar](./metabot.md#generate-formulas-in-the-summarize-sidebar) runs on the mini model.
 
 You don't have to pick a mini model. By default, Metabase uses the fastest model from the same connection as your default model. Some providers don't offer a smaller model; in those cases, the mini model falls back to your default model.
 
@@ -124,7 +124,7 @@ You don't have to pick a mini model. By default, Metabase uses the fastest model
 
 _Admin > AI_
 
-![Metabot settings](./images/ai-settings.png)
+![Metabot settings](https://cdn.metabase.com/docs/36b53ad149ce445ca57c61384fa540d9cf91c4a929d776b2ffa66e5ebeea44eb/ai-settings.png)
 
 The **Metabot settings** card has two tabs, **Internal** and **Embedded**, so you can configure Metabot in different contexts. Each tab has its own enable toggle, verified or curated content setting, allowed collection, and prompt suggestions.
 

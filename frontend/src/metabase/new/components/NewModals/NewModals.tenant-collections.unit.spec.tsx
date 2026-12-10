@@ -190,7 +190,7 @@ describe("NewModals > shared tenant collections", () => {
         }),
       }),
     });
-    setupEnterpriseOnlyPlugin("collections");
+    setupEnterpriseOnlyPlugin("official_collections");
     setupEnterpriseOnlyPlugin("tenants");
 
     renderWithProviders(

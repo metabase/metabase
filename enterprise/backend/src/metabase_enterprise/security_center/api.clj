@@ -3,12 +3,12 @@
   (:require
    [clojure.set :as set]
    [metabase-enterprise.security-center.db :as security-center.db]
-   [metabase-enterprise.security-center.health-checks :as health-checks]
+   [metabase-enterprise.security-center.health-check.runner :as runner]
+   [metabase-enterprise.security-center.health-check.task :as run-health-checks]
    [metabase-enterprise.security-center.metrics :as metrics]
    [metabase-enterprise.security-center.models.security-advisory :as security-advisory]
    [metabase-enterprise.security-center.notification :as notification]
    [metabase-enterprise.security-center.settings :as settings]
-   [metabase-enterprise.security-center.task.run-health-checks :as run-health-checks]
    [metabase-enterprise.security-center.task.sync-advisories :as sync-advisories]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
@@ -154,8 +154,8 @@
   []
   (api/check-superuser)
   ;; before the checks: a refresh stores its result before it clears its start time
-  (let [refreshing (health-checks/refreshing?)]
-    {:checks     (doto (health-checks/run-checks) metrics/set-health-check-gauges!)
+  (let [refreshing (runner/refreshing?)]
+    {:checks     (doto (runner/run-checks) metrics/set-health-check-gauges!)
      :refreshing refreshing}))
 
 (api.macros/defendpoint :post "/health-checks/recheck" :- HealthChecksResponse
@@ -164,7 +164,7 @@
   []
   (api/check-superuser)
   (let [refreshing (run-health-checks/start-recheck!)]
-    {:checks     (doto (health-checks/run-checks) metrics/set-health-check-gauges!)
+    {:checks     (doto (runner/run-checks) metrics/set-health-check-gauges!)
      :refreshing refreshing}))
 
 (def +check-security-center-enabled

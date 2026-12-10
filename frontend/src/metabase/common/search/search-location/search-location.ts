@@ -3,7 +3,9 @@ import _ from "underscore";
 import { SearchFilterKeys } from "metabase/common/search/constants";
 import type { URLSearchFilterQueryParams } from "metabase/common/search/types";
 import type { Location } from "metabase/router";
-import { parseSearchQuery } from "metabase/utils/browser";
+import { type SearchQuery, parseSearchQuery } from "metabase/utils/browser";
+
+const LEGACY_CURATED_FILTER_KEY = "verified";
 
 export function isSearchPageLocation(location?: Location): boolean {
   return location ? /^\/?search$/.test(location.pathname) : false;
@@ -16,12 +18,21 @@ export function getSearchTextFromLocation(location: Location): string {
   return "";
 }
 
+function withLegacyCuratedFilter({
+  [LEGACY_CURATED_FILTER_KEY]: legacyCurated,
+  ...query
+}: SearchQuery): SearchQuery {
+  return legacyCurated != null && query[SearchFilterKeys.Curated] == null
+    ? { ...query, [SearchFilterKeys.Curated]: legacyCurated }
+    : query;
+}
+
 export function getFiltersFromLocation(
   location: Location,
 ): URLSearchFilterQueryParams {
   if (isSearchPageLocation(location)) {
     return _.pick(
-      parseSearchQuery(location.search),
+      withLegacyCuratedFilter(parseSearchQuery(location.search)),
       Object.values(SearchFilterKeys),
     );
   }
