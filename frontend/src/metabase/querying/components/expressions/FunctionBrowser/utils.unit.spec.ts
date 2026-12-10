@@ -2,7 +2,7 @@ import { getHelpText } from "metabase/querying/expressions";
 import type * as Lib from "metabase-lib";
 import { createSampleDatabase } from "metabase-types/api/mocks/presets";
 
-import { getFilteredClauses } from "./utils";
+import { getFilteredClauses, getSummary } from "./utils";
 
 function setup({
   filter = "",
@@ -145,5 +145,31 @@ describe("getFilteredClauses", () => {
 
     expect(displayNames).toContain("CountIf");
     expect(displayNames).toContain("notEmpty");
+  });
+});
+
+describe("getSummary", () => {
+  it("should return the first paragraph of a description", () => {
+    expect(
+      getSummary(
+        "Rounds a decimal number down.\n\nFor example, `floor(1.99)`.",
+      ),
+    ).toBe("Rounds a decimal number down.");
+  });
+
+  it("should return a description without examples unchanged", () => {
+    expect(getSummary("Returns `true` if the column is null.")).toBe(
+      "Returns `true` if the column is null.",
+    );
+  });
+
+  it("should leave out the example of a real clause", () => {
+    const database = createSampleDatabase();
+    const description = getHelpText("lower", database)?.description ?? "";
+
+    expect(description).toContain("\n\n");
+    expect(getSummary(description)).toBe(
+      "Returns the string of text in all lower case.",
+    );
   });
 });
