@@ -116,6 +116,18 @@
   [_driver details]
   (mongo.db/validate-db-details! details))
 
+(defn- privileges-name-database?
+  "Whether the user that `db`'s client logged in as holds a privilege on a resource in database `db-name`.
+  False when the server refuses to report the user's privileges."
+  [^MongoDatabase db db-name]
+  (try
+    (let [status (mongo.util/run-command db {:connectionStatus 1, :showPrivileges true} :keywordize true)]
+      (boolean (some #(= db-name (get-in % [:resource :db]))
+                     (get-in status [:authInfo :authenticatedUserPrivileges]))))
+    (catch MongoCommandException e
+      (log/debugf e "Could not read the privileges of the user on database %s" db-name)
+      false)))
+
 (defmethod driver/can-connect? :mongo
   [_ db-details]
   (try
@@ -128,9 +140,12 @@
          ;; 1. check db.dbStats command completes successfully
          (= (float (:ok db-stats))
             1.0)
-         ;; 2. check the database is actually on the server
+         ;; 2. check the database is on the server, or that the user holds a role on it
          ;; (this is required because (1) is true even if the database doesn't exist)
-         (boolean (some #(= % db-name) db-names)))))
+         (or (boolean (some #(= % db-name) db-names))
+             ;; Mongo lists no database without collections, so a new, empty one fails the check above. Accept it
+             ;; when the user was granted a role on it by name, which a misspelled database name does not have.
+             (privileges-name-database? db db-name)))))
     (catch MongoSecurityException e
       (let [cause (.getCause e)]
         ;; the outer wrapper exception has a useless "Exception authenticating" message
