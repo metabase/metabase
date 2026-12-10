@@ -134,7 +134,7 @@
     (testing "make sure that invalid additional options throw an Exception"
       (is (thrown-with-msg?
            IllegalArgumentException
-           #"No match for read preference of ternary"
+           #"invalid value for 'readpreference'"
            (-> mock-details
                (assoc :additional-options "readPreference=ternary")
                mongo.connection/db-details->mongo-client-settings))))))
