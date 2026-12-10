@@ -48,6 +48,8 @@ type PermissionsPageLayoutProps = {
   isDirty?: boolean;
   onSave?: () => void;
   onLoad?: () => void;
+  /** Called when the user confirms leaving the page with unsaved changes. */
+  onDiscard?: () => void;
   saveError?: string;
   clearSaveError?: () => void;
   navigateToLocation?: (location: string) => void;
@@ -63,6 +65,7 @@ export function PermissionsPageLayout({
   isDirty,
   onSave,
   onLoad,
+  onDiscard,
   helpContent,
   canShowSplitPermsModal = false,
 }: PermissionsPageLayoutProps) {
@@ -112,7 +115,10 @@ export function PermissionsPageLayout({
           />
         )}
 
-        <LeaveRouteConfirmModal isEnabled={Boolean(isDirty)} />
+        <LeaveRouteConfirmModal
+          isEnabled={Boolean(isDirty)}
+          onConfirm={onDiscard}
+        />
 
         <ConfirmModal
           opened={saveError != null}

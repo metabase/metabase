@@ -1,6 +1,8 @@
 import userEvent from "@testing-library/user-event";
+import fetchMock from "fetch-mock";
 
 import { setupEnterprisePlugins } from "__support__/enterprise";
+import { setupCollectionPermissionsGraphEndpoint } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { screen, waitFor, within } from "__support__/ui";
 import { DataPermissionValue as V } from "metabase-types/api";
@@ -121,7 +123,6 @@ const configureOrdersSandbox = async () => {
 const ORDERS_SANDBOX = {
   group_id: ALL_USERS_ID,
   table_id: ORDERS_ID,
-  card_id: null,
   attribute_remappings: {
     attr_uid: [
       "dimension",
@@ -903,6 +904,63 @@ describe("view data permissions", () => {
         `/admin/permissions/data/group/${ALL_USERS_ID}/database/${SAMPLE_DB_ID}/schema/PUBLIC`,
       );
       await expectPermissionTable(EXPECTED_GROUP_VIEW_ROWS);
+    });
+
+    const stageOrdersSandboxInDatabaseView = async () => {
+      await selectSidebarItem("Orders");
+      await modifyPermission("All Users", VIEW_DATA, RCS);
+      await configureOrdersSandbox();
+      expect(getPermissionCell("All Users", VIEW_DATA)).toHaveTextContent(RCS);
+      expect(
+        screen.getByRole("button", { name: "Save changes" }),
+      ).toBeInTheDocument();
+    };
+
+    it("drops a staged sandbox with the page's other changes on Cancel", async () => {
+      await setup({
+        initialRoute: `/admin/permissions/data/database/${SAMPLE_DB_ID}`,
+      });
+      await stageOrdersSandboxInDatabaseView();
+
+      await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+      await waitFor(() =>
+        expect(
+          screen.queryByRole("button", { name: "Save changes" }),
+        ).not.toBeInTheDocument(),
+      );
+      expect(getPermissionCell("All Users", VIEW_DATA)).toHaveTextContent(
+        "Can view",
+      );
+    });
+
+    it("drops a staged sandbox with the page's other changes when leaving with 'Discard changes'", async () => {
+      setupCollectionPermissionsGraphEndpoint({ revision: 1, groups: {} });
+      fetchMock.get("path:/api/collection/tree", []);
+      await setup({
+        initialRoute: `/admin/permissions/data/database/${SAMPLE_DB_ID}`,
+      });
+      await stageOrdersSandboxInDatabaseView();
+
+      await userEvent.click(screen.getByRole("tab", { name: "Collections" }));
+      await userEvent.click(
+        within(await screen.findByTestId("leave-confirmation")).getByRole(
+          "button",
+          { name: "Discard changes" },
+        ),
+      );
+      await waitFor(() =>
+        expect(getLocation()).toContain("/admin/permissions/collections"),
+      );
+      await userEvent.click(screen.getByRole("tab", { name: "Data" }));
+      await selectSidebarItem("All Users");
+
+      expect(
+        screen.queryByRole("button", { name: "Save changes" }),
+      ).not.toBeInTheDocument();
+      expect(
+        getPermissionCell(SAMPLE_DATABASE.name, VIEW_DATA),
+      ).toHaveTextContent("Can view");
     });
 
     it("loads a group's table permissions with the schema in the URL (metabase#37774)", async () => {

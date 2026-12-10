@@ -72,6 +72,7 @@ export function DataPermissionsPage() {
     <PermissionsPageLayout
       tab="data"
       onLoad={resetPermissions}
+      onDiscard={resetPermissions}
       onSave={savePermissions}
       diff={diff}
       isDirty={isDirty}
