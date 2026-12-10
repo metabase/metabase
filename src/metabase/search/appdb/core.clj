@@ -111,6 +111,20 @@
      (>= (:score (first xs)) (:score (first ys))) (cons (first xs) (merge-by-score (rest xs) ys))
      :else (cons (first ys) (merge-by-score xs (rest ys))))))
 
+(defn- from-main-table
+  "The result of `f` called, in the remote sync worktree this thread works in, with the default worktree's active index
+  table, or nil when it has none. When another node has dropped the tracked table meanwhile, `f` is called again with
+  the table a sync finds, see [[search.index/do-with-active-table]]."
+  [f]
+  (let [worktree-id (mdb/worktree-id)]
+    (mdb/with-default-worktree-scope
+      (when (search.index/active-table)
+        (search.index/do-with-active-table
+         (fn [main-table]
+           (mdb/with-worktree-scope worktree-id
+             ;; realized here, where a dropped table's error can be caught
+             (doall (f main-table)))))))))
+
 (defn- worktree-results
   "The results of `search-ctx` in a remote sync worktree other than the default one, from the worktree's index, which
   holds its own documents, and from the default worktree's index, for its documents that every worktree shares.
@@ -118,10 +132,8 @@
   [search-ctx]
   (search.index/do-with-active-table
    (fn [worktree-table]
-     (let [main-table (mdb/with-default-worktree-scope (search.index/active-table))]
-       (merge-by-score (query-index worktree-table search-ctx)
-                       (when main-table
-                         (query-index main-table search-ctx (shared-documents-clause))))))))
+     (merge-by-score (query-index worktree-table search-ctx)
+                     (from-main-table #(query-index % search-ctx (shared-documents-clause)))))))
 
 (defn- results
   [{:keys [search-string] :as search-ctx}]
@@ -147,9 +159,8 @@
       (into #{}
             (map :model)
             (concat (search.db/distinct-model-rows index-table search-ctx nil)
-                    (when-let [main-table (when (mdb/non-default-worktree?)
-                                            (mdb/with-default-worktree-scope (search.index/active-table)))]
-                      (search.db/distinct-model-rows main-table search-ctx (shared-documents-clause)))))
+                    (when (mdb/non-default-worktree?)
+                      (from-main-table #(search.db/distinct-model-rows % search-ctx (shared-documents-clause))))))
       #{})))
 
 (defn- row-present?

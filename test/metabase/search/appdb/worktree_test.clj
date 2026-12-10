@@ -3,6 +3,7 @@
    [clojure.test :refer :all]
    [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
+   [metabase.global-system.mutable-component :as mc]
    [metabase.search.appdb.index :as search.index]
    [metabase.search.core :as search]
    [metabase.search.engine :as search.engine]
@@ -292,6 +293,20 @@
                           :set-name (some #(when (= ["table" set-table] [(:model %) (:id %)])
                                              (:display_name %))
                                           results)})))))))))))
+
+(deftest ^:synchronized worktree-search-after-main-table-dropped-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    ;; outside a transaction, which a query of a missing table would abort on Postgres
+    (do-with-worktree-index!
+     (fn [_worktree-id]
+       (let [handle (search.index/indexes-handle)
+             gone   :search_index__dropped_elsewhere]
+         (mc/swap! handle assoc-in [mdb/default-worktree-id :active] gone)
+         (testing "a worktree search re-syncs main's index table when another node has dropped the tracked one"
+           (is (=? {:results sequential?, :main-active #(not= gone %)}
+                   {:results     (search.tu/search-results "orders" {:search-engine "appdb"})
+                    :main-active (get-in @handle [mdb/default-worktree-id :active])}))))))))
 
 (deftest ^:synchronized requested-builds-test
   (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
