@@ -239,6 +239,37 @@
         (is (= "<p><img src=\"https://example.com/metabase/image.png\" alt=\"alt-text\" /></p>\n"
                (html "![alt-text](/image.png)" site-url)))))))
 
+(defn- link-target
+  "The href or src that `markdown` renders with `site-url`."
+  [markdown site-url]
+  (second (re-find #"(?:href|src)=\"([^\"]*)\"" (html markdown site-url))))
+
+(deftest ^:parallel process-markdown-site-path-test
+  (testing "a path-absolute link gets the site URL's path unless it is already under it"
+    (doseq [[uri at-root under-path]
+            [["/1:2"                  "https://example.com/1:2"                  "https://example.com/metabase/1:2"]
+             ["/10:30-report"         "https://example.com/10:30-report"         "https://example.com/metabase/10:30-report"]
+             ["/reports:daily"        "https://example.com/reports:daily"        "https://example.com/metabase/reports:daily"]
+             ["/javascript:alert(1)"  "https://example.com/javascript:alert(1)"  "https://example.com/metabase/javascript:alert(1)"]
+             ["/data:text/html,hi"    "https://example.com/data:text/html,hi"    "https://example.com/metabase/data:text/html,hi"]
+             ["/dashboard/1"          "https://example.com/dashboard/1"          "https://example.com/metabase/dashboard/1"]
+             ["/metabase/dashboard/1" "https://example.com/metabase/dashboard/1" "https://example.com/metabase/dashboard/1"]
+             ["/metabase"             "https://example.com/metabase"             "https://example.com/metabase"]
+             ["/metabase?x=1"         "https://example.com/metabase?x=1"         "https://example.com/metabase?x=1"]
+             ["/metabase#a"           "https://example.com/metabase#a"           "https://example.com/metabase#a"]
+             ["/metabasefoo/x"        "https://example.com/metabasefoo/x"        "https://example.com/metabase/metabasefoo/x"]
+             ["//evil.com/a"          "https://evil.com/a"                       "https://evil.com/a"]
+             ["dashboard/1"           "https://example.com/dashboard/1"          "https://example.com/metabase/dashboard/1"]
+             ["https://other.com/a"   "https://other.com/a"                      "https://other.com/a"]]
+            [site-url expected] [["https://example.com" at-root]
+                                 ["https://example.com/" at-root]
+                                 ["https://example.com/metabase" under-path]
+                                 ["https://example.com/metabase/" under-path]]]
+      (testing (str uri " with " site-url)
+        (is (= expected (link-target (str "[x](" uri ")") site-url)))
+        (is (= expected (link-target (str "![x](" uri ")") site-url)))
+        (is (= (str "<" expected "|x>") (slack (str "[x](" uri ")") site-url)))))))
+
 (deftest ^:parallel process-markdown-email-test-2
   (testing "Bare URLs and email addresses are converted to links"
     (is (= "<p><a href=\"https://metabase.com\">https://metabase.com</a></p>\n"
