@@ -3,7 +3,7 @@ import { t } from "ttag";
 import { useSetting } from "metabase/settings";
 import { Card, Group, Text } from "metabase/ui";
 
-import { formatDataTestRunTime, formatDataTestTimezone } from "../../utils";
+import { formatDataTestNow, formatDataTestTimezone } from "../../utils";
 import { DataTestSection } from "../DataTestSection";
 
 type DataTestNowSectionProps = {
@@ -27,7 +27,7 @@ export function DataTestNowSection({
     <DataTestSection label={t`Current time`} description={description}>
       <Card withBorder px="lg" py="md">
         <Group gap="sm">
-          <Text>{formatDataTestRunTime(now, systemTimezone)}</Text>
+          <Text>{formatDataTestNow(now, systemTimezone)}</Text>
           {timezone != null && <Text c="text-secondary">{timezone}</Text>}
         </Group>
       </Card>

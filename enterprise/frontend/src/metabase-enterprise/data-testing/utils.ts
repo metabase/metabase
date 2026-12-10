@@ -71,6 +71,19 @@ export function formatDataTestRunTime(
   return date.isValid() ? date.format("lll") : time;
 }
 
+export function formatDataTestNow(
+  now: string,
+  systemTimezone: string | undefined,
+) {
+  const date = parseTimestampWithTimezone(now, systemTimezone);
+  if (!date.isValid()) {
+    return now;
+  }
+  return date.second() === 0
+    ? date.format("lll")
+    : `${date.format("ll")} ${date.format("LTS")}`;
+}
+
 export function formatDataTestTimezone(
   time: string,
   systemTimezone: string | undefined,

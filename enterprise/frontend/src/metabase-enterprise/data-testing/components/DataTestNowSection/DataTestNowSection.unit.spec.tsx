@@ -46,6 +46,14 @@ describe("DataTestNowSection", () => {
     expect(within(section).getByText("UTC+02:00")).toBeInTheDocument();
   });
 
+  it("shows the seconds when the time has them", () => {
+    setup({ now: "2026-10-13T07:30:15Z", systemTimezone: "Europe/Berlin" });
+
+    expect(
+      within(getCurrentTimeSection()).getByText("Oct 13, 2026 9:30:15 AM"),
+    ).toBeInTheDocument();
+  });
+
   it("shows the description", () => {
     setup({ now: "2026-10-13T00:00:00Z" });
 
