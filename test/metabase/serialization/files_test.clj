@@ -158,6 +158,23 @@ type: question
            (pr-str (serialization.files/serialization-deep-sort (serialization.files/serialization-deep-sort example-card [:Card]) [:Card]))))
     (is (= expected-yaml (serialization/yaml-content example-card)))))
 
+(deftest ^:parallel unreadable-file-problem-test
+  (let [problem (fn [yaml]
+                  (try
+                    (serialization/parse-entity-yaml yaml)
+                    nil
+                    (catch Exception e
+                      (serialization/unreadable-file-problem e))))]
+    (testing "a file that is not YAML names where the parser stopped, without quoting the file"
+      (is (= {:kind "unreadable-yaml" :key_path [] :message "The file isn't valid YAML at line 3, column 1."}
+             (problem "name: x\nnope: [secret\n"))))
+    (testing "a file that holds no map says so"
+      (is (= {:kind "unreadable-yaml" :key_path [] :message "The file doesn't hold a map of keys and values."}
+             (problem "- just\n- a list\n"))))
+    (testing "a timestamp that does not parse names its key"
+      (is (= {:kind "unreadable-yaml" :key_path ["created_at"] :message "The value of created_at isn't a timestamp."}
+             (problem "name: x\ncreated_at: yesterday\n"))))))
+
 (deftest ^:parallel resolve-path-test
   (let [resolve-path @#'serialization.files/resolve-path]
     (testing "basic slugification"

@@ -21,18 +21,32 @@
 
 (set! *warn-on-reflection* true)
 
+(defn targets-not-found
+  "The error of the database ids or references `targets`, each `{:model :id}`, of rows that do not exist: a
+  [[target-not-found]] error of the first, whose ex-data holds all of them as `:targets`."
+  [targets]
+  (let [{:keys [model id]} (first targets)]
+    (ex-info (format "%s %s was not found" (name model) (pr-str id))
+             {:model   model
+              :id      id
+              :targets (vec targets)
+              ::type   :target-not-found})))
+
 (defn target-not-found
   "The error of the database id or reference `x` of a row of `model` that does not exist."
   [model x]
-  (ex-info (format "%s %s was not found" (name model) (pr-str x))
-           {:model model
-            :id    x
-            ::type :target-not-found}))
+  (targets-not-found [{:model model :id x}]))
 
 (defn target-not-found?
   "Whether `e` is a [[target-not-found]] error."
   [e]
   (= :target-not-found (::type (ex-data e))))
+
+(defn targets
+  "The `{:model :id}` of each database id or reference that the [[target-not-found]] error `e` names."
+  [e]
+  (let [{:keys [model id targets]} (ex-data e)]
+    (or targets [{:model model :id id}])))
 
 (defn resolved-value
   "What `found`, a map from input to result, holds for the input `x` of `model`, or a [[target-not-found]] error when it
@@ -57,13 +71,34 @@
   (cond-> inputs
     (some? x) (update model (fnil conj #{}) x)))
 
+(defn- walk-past-misses
+  "`(walk visit form)`, or, when a database id or reference in `form` resolves to nothing, a [[targets-not-found]]
+  error naming every one that does."
+  [walk visit form]
+  (loop [missing []]
+    (let [skipped    (set missing)
+          visit'     (if (seq missing)
+                       (with-meta (fn [model x] (when-not (skipped {:model model :id x}) (visit model x))) (meta visit))
+                       visit)
+          [result e] (try
+                       [(walk visit' form) nil]
+                       (catch Exception e
+                         [nil e]))
+          new-misses (when (and e (target-not-found? e)) (seq (remove skipped (targets e))))]
+      (cond
+        new-misses    (recur (into missing new-misses))
+        (seq missing) (throw (targets-not-found missing))
+        e             (throw e)
+        :else         result))))
+
 (defn walk-in-bulk
   "Each of `forms` rewritten by `walk`, a fn of a visitor and a form that replaces every database id or reference `x`
   of a row of `model` in the form with what `(visit model x)` returns, with `opts` the options the walk reads with
   [[options]]. A first walk collects the inputs, returning each unresolved; `resolve-inputs`, a fn of a model and the
   set of its inputs returning a map from input to result, resolves each model's at once; and a second walk replaces
   each input with its result. An input the first walk misses, because it threw or took a path that depends on resolved
-  values, is resolved when the second walk meets it."
+  values, is resolved when the second walk meets it. A form with inputs that resolve to nothing throws one
+  [[targets-not-found]] error naming each."
   ([forms walk resolve-inputs]
    (walk-in-bulk forms {} walk resolve-inputs))
   ([forms opts walk resolve-inputs]
@@ -79,7 +114,7 @@
                                   (vswap! resolved update model merge (resolve-inputs model #{x})))
                                 (resolved-value (get @resolved model) model x))
                               {::options opts})]
-     (mapv #(walk visit %) forms))))
+     (mapv #(walk-past-misses walk visit %) forms))))
 
 (defn options
   "The options of the walk whose visitor is `visit`, a visitor of [[walk-in-bulk]]."

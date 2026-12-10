@@ -35,6 +35,22 @@
                             (constantly {}))
       (is (= [[true {:lenient? true}] [false {:lenient? true}]] @seen)))))
 
+(deftest ^:parallel walk-in-bulk-names-every-miss-test
+  (testing "a form whose inputs resolve to nothing throws one error naming each, the first as a single miss would"
+    (let [walk (fn [visit [a b c]] [(visit :model/A a) (visit :model/B b) (resolve/found-or-nil #(visit :model/C c))])
+          e    (try
+                 (resolve/walk-in-bulk [[1 2 3] [4 5 6]] walk (fn [model _xs] (if (= :model/A model) {4 "A4"} {})))
+                 nil
+                 (catch clojure.lang.ExceptionInfo e e))]
+      (is (resolve/target-not-found? e))
+      (is (= "A 1 was not found" (ex-message e)))
+      (is (= [{:model :model/A :id 1} {:model :model/B :id 2}] (resolve/targets e)))))
+  (testing "an input only an optional visit misses is no error"
+    (is (= [["A1" nil]]
+           (resolve/walk-in-bulk [[1 3]]
+                                 (fn [visit [a c]] [(visit :model/A a) (resolve/found-or-nil #(visit :model/C c))])
+                                 (fn [model _xs] (if (= :model/A model) {1 "A1"} {})))))))
+
 (defn- recording-store
   "A store that names each Card id `Card_<id>`, records every call in `calls`, and finds no Card or User 404."
   [calls]

@@ -7,6 +7,7 @@
    [metabase-enterprise.remote-sync.content :as content]
    [metabase-enterprise.remote-sync.dependencies :as remote-sync.dependencies]
    [metabase-enterprise.remote-sync.merge :as remote-sync.merge]
+   [metabase-enterprise.remote-sync.problems :as problems]
    [metabase-enterprise.remote-sync.protocol :as protocol]
    [metabase.serialization.core :as serialization]
    [metabase.util.i18n :refer [tru]]))
@@ -72,21 +73,51 @@
   (doseq [{:keys [model keys]} (reverse (serialization/load-order ks #(mapv (comp content/entity ours) %)))]
     (serialization/delete! model (mapv (comp second :row ours) keys))))
 
+(defn- ignored-keys
+  "The keys of the entities of the loaded documents `docs` with the keys `ks` that an import ignores, each with the
+  path of its file."
+  [docs ks]
+  (vec (for [[model :as k] ks
+             :let     [doc    (get docs k)
+                       entity (content/entity doc)]
+             key-path (serialization/ignored-keys model entity)]
+         {:path      (:path doc)
+          :model     (name model)
+          :entity_id (:entity_id entity)
+          :key_path  key-path
+          :message   (tru "Metabase doesn''t read this key, so the import ignored it.")})))
+
+(defn- import-failed
+  "The error of an import of the loaded documents `docs` that the load errors `errors` stop, with the problems of their
+  files, the `ignored` keys, and the first error, which people read, as its cause."
+  [docs errors ignored]
+  (problems/import-failed (format "Couldn't load %d entities from the repository" (count errors))
+                          (mapv (fn [{k :key :as problem}]
+                                  (merge {:path (:path (get docs k))} (dissoc problem :key)))
+                                (serialization/load-problems errors #(some-> (get docs %) content/entity)))
+                          ignored
+                          (first errors)))
+
 (defn- apply!
   "Makes the app DB, whose documents are `ours`, hold the `merged` documents, documents of `repo`, loading the documents
-  that change, returning how many entities changed."
+  that change, returning `{:changed :ignored-keys}`: how many entities changed, and the keys of their files the import
+  ignored. Loads every document it can before it throws a [[problems/import-failed]] error naming the problems of all
+  those it cannot, and changes nothing then."
   [repo ours merged]
   (let [ks      (changed-keys ours merged)
         loaded  (filterv #(contains? merged %) ks)
         removed (filterv #(not (contains? merged %)) ks)
         merged  (content/load-documents repo merged loaded)
-        ours    (content/load-documents repo ours removed)]
+        ours    (content/load-documents repo ours removed)
+        ignored (ignored-keys merged loaded)]
     (serialization/with-import-transaction
       (when (seq loaded)
-        (serialization/load-all loaded #(mapv (comp content/entity merged) %)))
+        (when-let [errors (seq (serialization/load-all loaded #(mapv (comp content/entity merged) %)
+                                                       :continue-on-error true))]
+          (throw (import-failed merged errors ignored))))
       (when (seq removed)
         (delete-rows! ours removed)))
-    (count ks)))
+    {:changed (count ks) :ignored-keys ignored}))
 
 (defn- no-report
   "A progress reporter that reports nothing."
@@ -187,10 +218,13 @@
 
       :else
       (do (report 0.5)
-          (let [changed (apply! repo ours merged)]
+          (let [{:keys [changed ignored-keys]} (apply! repo ours merged)]
             {:status  :success
              :version tip
-             :outcome (if (pos? changed) {:kind "pulled" :count changed} {:kind "pull-skipped"})})))))
+             :outcome (if (pos? changed)
+                        (cond-> {:kind "pulled" :count changed}
+                          (seq ignored-keys) (assoc :ignored_keys ignored-keys))
+                        {:kind "pull-skipped"})})))))
 
 (defn pull!
   "Pulls the content of `branch` of `repo` into the app DB, keeping its changes since `base-version` unless `force?`,

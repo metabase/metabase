@@ -30,6 +30,7 @@
    [metabase.serialization.load :as serialization.load]
    [metabase.serialization.mbql :as serialization.mbql]
    [metabase.serialization.parameters :as serialization.parameters]
+   [metabase.serialization.problems :as serialization.problems]
    [metabase.serialization.protocol.app-db :as protocol.app-db]
    [metabase.serialization.resolve :as resolve]
    [metabase.serialization.spec :as serialization.spec]
@@ -56,6 +57,7 @@
   entity-ref
   check-entity
   external-entity
+  ignored-keys
   key-of
   log-str
   model-of
@@ -74,9 +76,12 @@
   load-error
   load-error?
   load-order
+  load-problems
   loaded-entities
   local-rows
   with-import-transaction]
+ [serialization.problems
+  unreadable-file-problem]
  [serialization.writes
   delete!
   insert!

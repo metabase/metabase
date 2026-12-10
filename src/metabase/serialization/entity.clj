@@ -9,7 +9,9 @@
    [malli.util :as mut]
    [metabase.config.core :as config]
    [metabase.lib.core :as lib]
+   [metabase.serialization.problems :as serialization.problems]
    [metabase.serialization.protocol :as protocol]
+   [metabase.serialization.resolve :as resolve]
    [metabase.serialization.spec :as serialization.spec]
    [metabase.util :as u]
    [metabase.util.malli.humanize :as mu.humanize]))
@@ -51,6 +53,35 @@
              (select-keys entity (external-keys model))
              (serialization.spec/children model)))
 
+(def ^:private never-serialized-columns
+  "The columns no spec serializes."
+  #{:id :created_at :updated_at})
+
+(defn- ignored-key-paths
+  "The path of each key of `entity`, an entity of `model`, and of the entities nested in it, that serialization does
+  not read."
+  [model entity]
+  (let [known? (-> (external-keys model)
+                   (into (serialization.spec/skip-columns model))
+                   (into never-serialized-columns))]
+    (concat (for [k (keys entity)
+                  :when (not (or (known? k) (and (keyword? k) (= "serdes" (namespace k)))))]
+              [k])
+            (for [[k child-model] (serialization.spec/children model)
+                  :let  [children (get entity k)]
+                  :when (sequential? children)
+                  [i child] (map-indexed vector children)
+                  :when (map? child)
+                  path (ignored-key-paths child-model child)]
+              (into [k i] path)))))
+
+(defn ignored-keys
+  "The key path (see [[serialization.problems/key-path]]) of each key of `entity`, an entity of `model`, and of the
+  entities nested in it, that serialization does not read: neither an [[external-keys]] key of its spec, a `serdes/`
+  key, nor a column its spec does not serialize."
+  [model entity]
+  (mapv serialization.problems/key-path (ignored-key-paths model entity)))
+
 (def ^:private with-optional-keys
   "`schema` with the keys `ks` optional, compiled once for each schema and keys."
   (memoize (fn [schema ks] (mut/optional-keys schema ks))))
@@ -66,11 +97,19 @@
      (try
        (lib/normalize schema entity {:throw? true})
        (catch Exception e
-         (let [error (some-> (ex-data e) :error :explain mu.humanize/humanize)]
+         (let [explanation (some-> (ex-data e) :error :explain)
+               error       (some-> explanation mu.humanize/humanize)]
            (throw (ex-info (format "Invalid %s %s: %s" (name model) (pr-str (entity-ref model entity))
                                    (pr-str (or error (ex-message e))))
-                           {:model model :error error}
+                           (cond-> {:model model :error error ::type :schema-error}
+                             explanation (assoc :errors (serialization.problems/explanation-errors explanation)))
                            e))))))))
+
+(defn schema-error?
+  "Whether `e` is the error of an entity [[check-entity]] refuses, whose ex-data has the `:errors` of its places, each
+  `{:key-path :message}`, when the schema explains them."
+  [e]
+  (= :schema-error (::type (ex-data e))))
 
 (defn validate-export
   "In dev and test, throws when `entity`, exported from a row of `model`, does not match the schema of its spec."
@@ -133,6 +172,43 @@
                            columns))]
     (vec (map-indexed exported rows))))
 
+(defn column-error?
+  "Whether `e` is the error of the import of a column of the entities of a batch, whose ex-data has the `:key` of the
+  column in the entities, and whose cause is what the import threw."
+  [e]
+  (= :column-error (::type (ex-data e))))
+
+(defn- imported-columns
+  "The `[k exported? values]` of each column that `transforms`, the transforms of a spec, import, with the values
+  imported from `entities` in `store` with `opts`. Once every column is imported, throws a
+  [[resolve/targets-not-found]] error naming each reference of the columns that resolves to nothing, or else the error
+  of the first column that failed, as a [[column-error?]] unless `opts` has `:nested?`."
+  [transforms store entities opts]
+  (let [results  (into []
+                       (keep (fn [[k transform]]
+                               (when-let [import-fn (:import transform)]
+                                 (let [entity-key (:as transform k)]
+                                   (try
+                                     [k (some? (:export transform)) (transformed store entities entity-key opts import-fn)]
+                                     (catch Exception e
+                                       {:key entity-key :error e}))))))
+                       transforms)
+        failures (filter map? results)
+        missing  (into [] (comp (map :error) (filter resolve/target-not-found?) (mapcat resolve/targets) (distinct))
+                       failures)]
+    (cond
+      (seq missing)
+      (throw (resolve/targets-not-found missing))
+
+      (seq failures)
+      (let [{k :key e :error} (first failures)]
+        (throw (if (:nested? opts)
+                 e
+                 (ex-info (ex-message e) {::type :column-error :key k} e))))
+
+      :else
+      results)))
+
 (defn deserialize-entities
   "The `entities` of `model` as the rows to insert, each cut to its [[external-entity]] and passed through
   [[check-entity]], or only normalized by the `:schema` of its spec when `opts` has `:skip-schema-validation?` or
@@ -152,10 +228,7 @@
         entities (mapv #(merge (check %) (select-keys % raw-keys)) entities)
         columns  (concat (for [k (serialization.spec/copy-columns model)]
                            [k true (mapv #(get % k) entities)])
-                         (for [[k transform] transforms
-                               :when (:import transform)]
-                           [k (some? (:export transform))
-                            (transformed store entities (:as transform k) opts (:import transform))]))
+                         (imported-columns transforms store entities opts))
         row      (fn [i]
                    (reduce (fn [row [k exported values]]
                              (let [v (nth values i)

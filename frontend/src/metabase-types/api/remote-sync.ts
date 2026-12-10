@@ -298,10 +298,41 @@ export type RemoteSyncTaskStatus =
 
 export type RemoteSyncTaskType = "import" | "export";
 
+export type RemoteSyncImportProblemKind =
+  | "unreadable-yaml"
+  | "schema"
+  | "unresolved-reference"
+  | "invalid-query"
+  | "other";
+
+export type RemoteSyncIgnoredKey = {
+  path: string | null;
+  model: string;
+  entity_id: string | null;
+  key_path: (string | number)[];
+  message: string;
+};
+
+export type RemoteSyncImportProblem = {
+  path: string | null;
+  model: string | null;
+  entity_id: string | null;
+  kind: RemoteSyncImportProblemKind;
+  key_path: (string | number)[];
+  message: string;
+};
+
 export type RemoteSyncPulledOutcome = {
   kind: "pulled";
   count: number;
   branch: string | null;
+  ignored_keys?: RemoteSyncIgnoredKey[];
+};
+
+export type RemoteSyncImportFailedOutcome = {
+  kind: "import-failed";
+  problems: RemoteSyncImportProblem[];
+  ignored_keys?: RemoteSyncIgnoredKey[];
 };
 
 export type RemoteSyncPullSkippedOutcome = {
@@ -324,6 +355,7 @@ export type RemoteSyncRemoteChangedOutcome = {
 
 export type RemoteSyncOutcome =
   | RemoteSyncPulledOutcome
+  | RemoteSyncImportFailedOutcome
   | RemoteSyncPullSkippedOutcome
   | RemoteSyncPushedOutcome
   | RemoteSyncPushSkippedOutcome

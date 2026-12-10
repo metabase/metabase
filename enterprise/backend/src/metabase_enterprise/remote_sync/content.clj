@@ -10,9 +10,11 @@
    [clojure.string :as str]
    [metabase-enterprise.dependencies.remote-sync-object :as deps.remote-sync-object]
    [metabase-enterprise.dependencies.task.remote-sync-object :as task.remote-sync-object]
+   [metabase-enterprise.remote-sync.problems :as problems]
    [metabase-enterprise.remote-sync.protocol :as protocol]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
+   [metabase.util.i18n :refer [tru]]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -141,17 +143,31 @@
                         (map (fn [[k doc] path] [k (assoc doc :path path)]) model-docs paths))))
             (remote-sync/exported-models)))))
 
+(defn- unreadable-files
+  "The error of the files `failed` that reading failed for, each `{:path :error}`."
+  [failed]
+  (let [failed   (sort-by :path failed)
+        problems (for [{:keys [path error]} failed]
+                   (merge {:path path :model nil :entity_id nil} (serialization/unreadable-file-problem error)))
+        {:keys [path message]} (first problems)]
+    (problems/import-failed (tru "Couldn''t read {0}. {1}" path message) problems [] (:error (first failed)))))
+
 (defn- read-documents
   "The loaded `[key document]` of each of the entity YAML files at `paths` of the tree whose file ids are `ids`, read
-  from `repo`."
+  from `repo`, throwing a [[problems/import-failed]] error naming every file that it cannot read."
   [repo ids paths]
   (let [yamls    (protocol/read-blobs repo (mapv ids paths))
         parsed   (mapv (fn [path]
-                         (let [entity (serialization/parse-entity-yaml (get yamls (get ids path)))]
-                           [path entity (:serdes/resources
-                                         (serialization/read-resources entity #(get ids (resource-file-path path %)))
-                                         {})]))
+                         (try
+                           (let [entity (serialization/parse-entity-yaml (get yamls (get ids path)))]
+                             [path entity (:serdes/resources
+                                           (serialization/read-resources entity #(get ids (resource-file-path path %)))
+                                           {})])
+                           (catch Exception e
+                             {:path path :error e})))
                        paths)
+        _        (when-let [failed (seq (filter map? parsed))]
+                   (throw (unreadable-files failed)))
         contents (protocol/read-blobs repo (into [] (comp (mapcat (comp vals #(nth % 2))) (remove nil?)) parsed))]
     (mapv (fn [[path entity resource-blob-ids]]
             (let [entity (serialization/read-resources entity #(some->> (get resource-blob-ids %) (get contents)))]
