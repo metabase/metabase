@@ -25,6 +25,8 @@ This guide uses a single Metabase. To review each app before it reaches producti
 
 The app we build in this guide only shows data, so it works with any database that Metabase connects to. If your data warehouse is PostgreSQL or MySQL, you can also add a [form that changes data](#add-a-form-that-changes-data).
 
+Metabase also has a short version of this guide for admins, called **How to build a data app**. To open it, go to the **Data apps** section of Metabase's main left sidebar (not the sidebar in Data Studio). If none of your apps is live yet, click **Guide**. Otherwise, click the **book** icon next to **Data apps**.
+
 ## What you need
 
 - An admin account on a Metabase on a Pro or Enterprise plan.
@@ -178,7 +180,7 @@ git push
 
 Then, on your production Metabase, [pull the changes](../data-modeling/semantic-layer/remote-sync.md#pulling-changes-from-git).
 
-Open the app at `/apps/<slug>` on your production Metabase, for example `https://metabase.example.com/apps/orders-overview`.
+Open the app at `/apps/<slug>` on your production Metabase, for example `https://metabase.example.com/apps/orders-overview`. You can also click the app under **Data apps** in Metabase's main left sidebar. The app opens in a new tab.
 
 ## Grant permissions to groups
 
