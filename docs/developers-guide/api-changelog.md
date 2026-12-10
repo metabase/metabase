@@ -88,6 +88,12 @@ summary: Breaking changes to the Metabase API, listed by release.
   of tables that Metabase hides, and the columns marked sensitive or retired, are not checked. On a database that keeps
   the case of column names, a declared name that differs from the table's only in case is missing.
 
+- `POST /api/ee/transform-test/:id/run` changes its result in four ways. An integer cell outside ±(2^53 − 1) is
+  returned as a string. A failing `empty` expectation whose query returns duplicate column names has the `status`
+  `error`, with the `error-code` `expectation-failed`, not `failed`. The `truncated` of an `empty` expectation can be
+  positive: it is a lower bound on the number of rows left out of `sample`. The `truncated` of an `equals`
+  expectation is positive whenever differing rows are left out, and is a lower bound.
+
 - The Agent API (`/api/agent`) is deprecated and will be removed in Metabase 67. Use the MCP server for your agents
   instead. The Agent API is now off by default: every endpoint answers `403 Forbidden` until an admin turns it on in
   **Admin > AI > MCP**, or the instance starts with `MB_DEPRECATED_AGENT_API_ENABLED=true`.

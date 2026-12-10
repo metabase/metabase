@@ -8,6 +8,7 @@
    [metabase-enterprise.data-testing.models.card-test :as data-testing.models.card-test]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase-enterprise.data-testing.util :as data-testing.u]
+   [metabase-enterprise.test :as met]
    [metabase.audit-app.core :as audit]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
@@ -402,12 +403,12 @@
   {:name fixture-name :columns (data-testing.test-util/id+name) :fixture_rows [{"id" 1 "name" "abc"}]})
 
 (defn- do-with-a-card-a-data-analyst-may-read!
-  [create-queries f]
+  [card-of create-queries f]
   (mt/with-premium-features data-testing.test-util/data-analyst-features
     (mt/with-non-admin-groups-no-root-collection-perms
       (perms.tu/with-no-data-perms-for-all-users!
         (mt/with-temp [:model/Collection {coll-id :id} {}
-                       :model/Card       {card-id :id} (card coll-id)
+                       :model/Card       {card-id :id} (card-of coll-id)
                        :model/CardTest   {test-id :id} {:card_id card-id :inputs inputs :expectations expectations}
                        :model/CardTest   _             {:card_id card-id :inputs inputs :expectations expectations}]
           (perms/grant-collection-read-permissions! (perms-group/all-users) coll-id)
@@ -421,6 +422,7 @@
 (deftest can-run-is-true-for-a-user-who-may-run-the-card-and-write-native-queries-test
   (mt/test-driver :postgres
     (do-with-a-card-a-data-analyst-may-read!
+     card
      :query-builder-and-native
      (fn [{:keys [card-id test-id]}]
        (testing "true, and the run is accepted"
@@ -433,6 +435,7 @@
 (deftest can-run-is-false-for-a-card-whose-query-reads-a-card-the-user-cannot-read-test
   (mt/test-driver :postgres
     (do-with-a-card-a-data-analyst-may-read!
+     card
      :query-builder-and-native
      (fn [{:keys [coll-id card-id test-id]}]
        (mt/with-temp [:model/Collection {hidden-coll-id :id} {}
@@ -459,11 +462,20 @@
 (deftest can-run-is-false-for-a-user-who-may-not-write-native-queries-on-the-database-of-the-card-test
   (mt/test-driver :postgres
     (do-with-a-card-a-data-analyst-may-read!
+     mbql-card
      :query-builder
      (fn [{:keys [card-id test-id]}]
+       (testing "premise: the user may run the card's own query"
+         (is (= "completed" (:status (mt/user-http-request :lucky :post 202 (str "card/" card-id "/query"))))))
        (testing "false, and the run is refused"
          (is (= {:get false :list false} (can-run-flags :lucky card-id test-id)))
-         (mt/user-http-request :lucky :post 403 (str "ee/card-test/" test-id "/run")))))))
+         (mt/user-http-request :lucky :post 403 (str "ee/card-test/" test-id "/run")))))
+    (testing "control: with native queries on that database: true"
+      (do-with-a-card-a-data-analyst-may-read!
+       mbql-card
+       :query-builder-and-native
+       (fn [{:keys [card-id test-id]}]
+         (is (= {:get true :list true} (can-run-flags :lucky card-id test-id))))))))
 
 (deftest can-run-of-a-batch-is-answered-for-each-test-test
   (mt/test-driver :postgres
@@ -493,7 +505,7 @@
 
 (deftest list-endpoint-statements-do-not-grow-with-the-tests-of-a-card-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (mt/with-premium-features data-testing.test-util/data-analyst-features
       (mt/with-temp [:model/Card        {one-test-card-id :id}    (card)
                      :model/Card        {three-tests-card-id :id} (card)
                      :model/TestFixture {eid-1 :entity_id}        (people-fixture "people 1")
@@ -503,19 +515,7 @@
                      :model/CardTest    _                         {:card_id three-tests-card-id :inputs (fixture-input eid-1)}
                      :model/CardTest    _                         {:card_id three-tests-card-id :inputs (fixture-input eid-2)}
                      :model/CardTest    _                         {:card_id three-tests-card-id :inputs (fixture-input eid-3)}]
-        (let [calls (fn [card-id]
-                      (t2/with-call-count [call-count]
-                        (let [listed (mt/user-http-request :crowberto :get 200 "ee/card-test" :card-id card-id)]
-                          {:can-run (map :can_run listed)
-                           :calls   (call-count)})))]
-          (calls one-test-card-id)
-          (let [one   (calls one-test-card-id)
-                three (calls three-tests-card-id)]
-            (testing "premise: the lists hold one and three tests, each naming a fixture and each with can_run"
-              (is (= [true] (:can-run one)))
-              (is (= [true true true] (:can-run three))))
-            (testing "GET /api/ee/card-test of a card with three tests sends as many statements as of a card with one"
-              (is (= (:calls one) (:calls three))))))))))
+        (data-testing.test-util/check-list-statements-do-not-grow! :card one-test-card-id three-tests-card-id)))))
 
 (deftest card-run-endpoint-needs-native-queries-on-mbql-card-test
   (mt/test-driver :postgres
@@ -751,6 +751,62 @@
               (is (=? {:error-code "card-test.unreadable-fixture"}
                       (run :rasta 403 fixture-test-id)))
               (is (false? (can-run :rasta fixture-test-id))))))))))
+
+(deftest can-run-is-true-for-a-data-analyst-on-a-test-whose-input-names-a-fixture-test
+  (mt/test-driver :postgres
+    (do-with-a-card-a-data-analyst-may-read!
+     card
+     :query-builder-and-native
+     (fn [{:keys [card-id test-id]}]
+       (mt/with-temp [:model/TestFixture {fixture-eid :entity_id} (people-fixture "people")
+                      :model/CardTest    {fixture-test-id :id}    {:card_id      card-id
+                                                                   :inputs       (fixture-input fixture-eid)
+                                                                   :expectations expectations}]
+         (let [get-can-run (fn [user test-id]
+                             (:can_run (mt/user-http-request user :get 200 (str "ee/card-test/" test-id))))]
+           (testing "control: a user who is neither admin nor data analyst may run the test whose inputs are rows"
+             (is (true? (get-can-run :rasta test-id))))
+           (testing "an admin: true"
+             (is (= {:get true :list true} (can-run-flags :crowberto card-id fixture-test-id))))
+           (testing "a data analyst: true, and the run is accepted"
+             (is (= {:get true :list true} (can-run-flags :lucky card-id fixture-test-id)))
+             (mt/user-http-request :lucky :post 200 (str "ee/card-test/" fixture-test-id "/run")))
+           (testing (str "a user who is neither, with the same data and collection permissions: false, and the run "
+                         "is refused; the list refuses that user, who cannot enter Data Studio")
+             (is (false? (get-can-run :rasta fixture-test-id)))
+             (is (=? {:error-code "card-test.unreadable-fixture"}
+                     (mt/user-http-request :rasta :post 403 (str "ee/card-test/" fixture-test-id "/run"))))
+             (mt/user-http-request :rasta :get 403 "ee/card-test" :card-id card-id))))))))
+
+(deftest can-run-is-false-when-database-routing-gives-the-user-no-connection-test
+  (mt/test-driver :postgres
+    (mt/with-premium-features #{:transforms-testing :database-routing}
+      (mt/with-temp [:model/DatabaseRouter _             {:database_id (mt/id) :user_attribute "db_name"}
+                     :model/Card           {card-id :id} (card)
+                     :model/CardTest       {test-id :id} {:card_id      card-id
+                                                          :inputs       inputs
+                                                          :expectations expectations}]
+        (let [can-run (fn [user]
+                        (:can_run (mt/user-http-request user :get 200 (str "ee/card-test/" test-id))))
+              run     (fn [user status]
+                        (mt/user-http-request user :post status (str "ee/card-test/" test-id "/run")))]
+          (mt/with-model-cleanup [:model/DataTestRun]
+            (testing "control: a user whose routing attribute names the router itself: true, and the run is accepted"
+              (met/with-user-attributes! :rasta {"db_name" "__METABASE_ROUTER__"}
+                (is (true? (can-run :rasta)))
+                (run :rasta 200)))
+            (testing "an admin without the routing attribute goes to the router: true, and the run is accepted"
+              (is (true? (can-run :crowberto)))
+              (run :crowberto 200))
+            (testing "a non-admin without the routing attribute: false, and the run is refused"
+              (is (false? (can-run :rasta)))
+              (run :rasta 403))
+            (testing "a user whose routing attribute names no destination: false, and the run is refused"
+              (doseq [user [:rasta :crowberto]]
+                (testing user
+                  (met/with-user-attributes! user {"db_name" "no such destination"}
+                    (is (false? (can-run user)))
+                    (run user 403)))))))))))
 
 (deftest can-run-is-false-for-a-test-whose-fixture-is-missing-test
   (mt/test-driver :postgres

@@ -36,8 +36,8 @@
 
   A pass carries nothing beyond the shared keys. A failure adds the rows the query returned as
   `:sample`, with `:columns` describing them. The sample holds at most `row-cap` rows. `:truncated`
-  is 0 when the sample holds every row the query returned, and 1 when the query returned more: how
-  many more is not known."
+  is 0 when the sample holds every row the query returned, and positive when it leaves rows out: a
+  lower bound on how many."
   [:multi {:dispatch (comp keyword :status)}
    [:error  base]
    [:passed base]

@@ -855,27 +855,14 @@ describe("TransformTestRunPage", () => {
     expect(screen.queryByTestId("loading-indicator")).not.toBeInTheDocument();
   });
 
-  it.each([
-    {
-      description:
-        "says that there may be more rows for an empty result with a full sample and no truncated count",
-      sampleSize: 50,
-      isNoteShown: true,
-    },
-    {
-      description:
-        "does not say that there may be more rows for an empty result whose sample is not full",
-      sampleSize: 49,
-      isNoteShown: false,
-    },
-  ])("$description", async ({ sampleSize, isNoteShown }) => {
+  it("says nothing about hidden rows for an empty result with a full sample and no truncated count", async () => {
     setup({
       run: createFailedRun({
         name: "no refunds",
         type: "empty",
         status: "failed",
         columns: [{ name: "refund_id", database_type: "integer" }],
-        sample: Array.from({ length: sampleSize }, (_, index) => ({
+        sample: Array.from({ length: 50 }, (_, index) => ({
           refund_id: index,
         })),
         truncated: 0,
@@ -889,10 +876,7 @@ describe("TransformTestRunPage", () => {
       within(expectation).getAllByRole("row", { name: /Unexpected/ }).length,
     ).toBeGreaterThan(0);
     expect(
-      within(expectation).queryAllByText("There may be more rows."),
-    ).toHaveLength(isNoteShown ? 1 : 0);
-    expect(
-      within(expectation).queryByText("Some rows are not shown."),
+      within(expectation).queryByText(/rows are not shown|more rows/),
     ).not.toBeInTheDocument();
   });
 

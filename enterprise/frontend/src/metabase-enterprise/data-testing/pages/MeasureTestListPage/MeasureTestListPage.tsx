@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { t } from "ttag";
 
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
@@ -33,7 +34,10 @@ export function PublishedTableMeasureTestListPage() {
   if (!isReady) {
     return (
       <Center h="100%">
-        <LoadingAndErrorWrapper loading={isLoading} error={error} />
+        <LoadingAndErrorWrapper
+          loading={isLoading}
+          error={error ?? (isLoading ? undefined : t`Not found.`)}
+        />
       </Center>
     );
   }
@@ -67,7 +71,10 @@ export function DataModelMeasureTestListPage() {
   if (!isReady) {
     return (
       <Center h="100%">
-        <LoadingAndErrorWrapper loading={isLoading} error={error} />
+        <LoadingAndErrorWrapper
+          loading={isLoading}
+          error={error ?? (isLoading ? undefined : t`Not found.`)}
+        />
       </Center>
     );
   }

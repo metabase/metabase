@@ -395,7 +395,7 @@ describe("MeasureTestListPage", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("hides the row menu when the user can run none of the tests", async () => {
+  it('offers "View runs" and not "Run test" when the user can run none of the tests', async () => {
     setup({
       tests: [
         createMockMeasureTest({
@@ -408,8 +408,12 @@ describe("MeasureTestListPage", () => {
     });
 
     const row = await findRow("Refunds");
+    await userEvent.click(within(row).getByLabelText("Test options"));
     expect(
-      within(row).queryByLabelText("Test options"),
+      await screen.findByRole("menuitem", { name: /View runs/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("menuitem", { name: /Run test/ }),
     ).not.toBeInTheDocument();
   });
 
@@ -433,14 +437,22 @@ describe("MeasureTestListPage", () => {
 
     const runnableRow = await findRow("Refunds");
     const refusedRow = await findRow("Discounts");
-    expect(
-      within(refusedRow).queryByLabelText("Test options"),
-    ).not.toBeInTheDocument();
-
     await userEvent.click(within(runnableRow).getByLabelText("Test options"));
     expect(
       await screen.findByRole("menuitem", { name: /Run test/ }),
     ).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(screen.queryAllByRole("menuitem")).toHaveLength(0),
+    );
+
+    await userEvent.click(within(refusedRow).getByLabelText("Test options"));
+    expect(
+      await screen.findByRole("menuitem", { name: /View runs/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("menuitem", { name: /Run test/ }),
+    ).not.toBeInTheDocument();
   });
 });
 
