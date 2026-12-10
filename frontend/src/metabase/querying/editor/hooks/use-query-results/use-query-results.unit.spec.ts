@@ -54,6 +54,7 @@ type SetupOpts = {
   selectionRange?: SelectionRange[];
   mockResponse: { status?: number; dataset?: Dataset };
   onChangeUiState: (uiState: QueryEditorUiState) => void;
+  transformRunQuery?: (query: DatasetQuery) => Promise<DatasetQuery>;
 };
 
 function setup({
@@ -62,6 +63,7 @@ function setup({
   selectionRange = [],
   mockResponse,
   onChangeUiState,
+  transformRunQuery,
 }: SetupOpts) {
   setupCardDataset({
     status: mockResponse.status,
@@ -76,12 +78,19 @@ function setup({
 
   const initialUiState = createUiState(selectionRange);
 
-  const { result } = renderHookWithProviders(
-    () => useQueryResults(question, initialUiState, onChangeUiState),
+  const { result, unmount } = renderHookWithProviders(
+    () =>
+      useQueryResults(
+        question,
+        initialUiState,
+        onChangeUiState,
+        undefined,
+        transformRunQuery,
+      ),
     {},
   );
 
-  return { result, onChangeUiState };
+  return { result, unmount, onChangeUiState };
 }
 
 type SetupWithUiStateOpts = {
@@ -309,6 +318,125 @@ describe("useQueryResults", () => {
 
     expect(getRunRequestBody()).toMatchObject({
       stages: [{ native: "SELECT ID" }],
+    });
+  });
+
+  describe("transformRunQuery", () => {
+    const TRANSFORMED_QUERY = Lib.createTestJsNativeQuery(SAMPLE_PROVIDER, {
+      query: "SELECT 2",
+    });
+
+    it("sends the transformed query, keeps the query it was given as the last run, and is running while it waits", async () => {
+      let finishTransform: (query: DatasetQuery) => void = () => undefined;
+      const transformRunQuery = jest.fn(
+        () =>
+          new Promise<DatasetQuery>((resolve) => {
+            finishTransform = resolve;
+          }),
+      );
+      const onChangeUiState = jest.fn<void, [QueryEditorUiState]>();
+      const { result } = setup({
+        mockResponse: { dataset: createMockDataset() },
+        onChangeUiState,
+        transformRunQuery,
+      });
+
+      let pendingRun = Promise.resolve();
+      act(() => {
+        pendingRun = result.current.runQuery();
+      });
+      expect(result.current.isRunning).toBe(true);
+      expect(transformRunQuery).toHaveBeenCalledWith(NATIVE_QUERY);
+
+      await act(async () => {
+        finishTransform(TRANSFORMED_QUERY);
+        await pendingRun;
+      });
+
+      expect(getRunRequestBody()).toMatchObject({
+        stages: [{ native: "SELECT 2" }],
+      });
+      expect(onChangeUiState.mock.calls[0][0].lastRunQuery).toEqual(
+        NATIVE_QUERY,
+      );
+      expect(result.current.isRunning).toBe(false);
+    });
+
+    it.each([
+      {
+        name: "cancelled",
+        stop: ({ result }: ReturnType<typeof setup>) =>
+          act(() => result.current.cancelQuery()),
+      },
+      {
+        name: "unmounted",
+        stop: ({ unmount }: ReturnType<typeof setup>) => unmount(),
+      },
+    ])("runs nothing when $name while it waits", async ({ stop }) => {
+      let finishTransform: (query: DatasetQuery) => void = () => undefined;
+      const onChangeUiState = jest.fn<void, [QueryEditorUiState]>();
+      const hook = setup({
+        mockResponse: { dataset: createMockDataset() },
+        onChangeUiState,
+        transformRunQuery: () =>
+          new Promise<DatasetQuery>((resolve) => {
+            finishTransform = resolve;
+          }),
+      });
+
+      let pendingRun = Promise.resolve();
+      act(() => {
+        pendingRun = hook.result.current.runQuery();
+      });
+      expect(hook.result.current.isRunning).toBe(true);
+      stop(hook);
+      await act(async () => {
+        finishTransform(TRANSFORMED_QUERY);
+        await pendingRun;
+      });
+
+      expect(
+        fetchMock.callHistory.calls("path:/api/dataset", { method: "POST" }),
+      ).toHaveLength(0);
+      expect(onChangeUiState).not.toHaveBeenCalled();
+    });
+
+    it("is not running once it is cancelled while it waits", async () => {
+      const { result } = setup({
+        mockResponse: { dataset: createMockDataset() },
+        onChangeUiState: jest.fn<void, [QueryEditorUiState]>(),
+        transformRunQuery: () => new Promise<DatasetQuery>(() => undefined),
+      });
+
+      act(() => {
+        result.current.runQuery();
+      });
+      expect(result.current.isRunning).toBe(true);
+      act(() => result.current.cancelQuery());
+
+      expect(result.current.isRunning).toBe(false);
+    });
+
+    it("runs nothing when the transform fails", async () => {
+      const onChangeUiState = jest.fn<void, [QueryEditorUiState]>();
+      const { result } = setup({
+        mockResponse: { dataset: createMockDataset() },
+        onChangeUiState,
+        transformRunQuery: () => Promise.reject(new Error("no")),
+      });
+
+      await act(async () => {
+        await result.current.runQuery();
+      });
+
+      expect(
+        fetchMock.callHistory.calls("path:/api/dataset", { method: "POST" }),
+      ).toHaveLength(0);
+      expect(onChangeUiState.mock.calls[0][0]).toMatchObject({
+        lastRunResult: null,
+        lastRunQuery: NATIVE_QUERY,
+      });
+      expect(result.current.isRunning).toBe(false);
     });
   });
 });

@@ -82,6 +82,7 @@ export type QueryEditorUiOptions = {
   hidePreview?: boolean;
   hideRunButton?: boolean;
   hidePreviewQueryButton?: boolean;
+  hideSnippets?: boolean;
   resizable?: boolean;
   /** If true, a mod+Enter hotkey to run query will be attached */
   canRunViaHotkey?: boolean;
@@ -95,6 +96,7 @@ export type TemplateTagsSidebarProps = {
   query: Lib.Query;
   parameterValues: Record<string, RowValue>;
   parametersAreUserVisible?: boolean;
+  parametersCanBeRequired?: boolean;
   canUseSampleDatabase?: boolean;
   onChangeQuery: (newQuery: Lib.Query) => void;
   setParameterValues: (newParameterValues: Record<string, RowValue>) => void;

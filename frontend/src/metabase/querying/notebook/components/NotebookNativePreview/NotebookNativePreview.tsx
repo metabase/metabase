@@ -1,7 +1,7 @@
 import { useCallback } from "react";
 import { t } from "ttag";
 
-import { useGetNativeDatasetQuery } from "metabase/api";
+import { skipToken, useGetNativeDatasetQuery } from "metabase/api";
 import { DelayedLoadingSpinner } from "metabase/common/components/DelayedLoading";
 import { getEngineNativeType } from "metabase/databases/utils/engine";
 import { useMetadataProvider } from "metabase/metadata-store";
@@ -10,6 +10,7 @@ import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
 
 import { CodeMirrorEditor as Editor } from "../../../components/CodeMirrorEditor";
+import { useTransformedRunQuery } from "../../run-query-transform";
 
 import { createNativeQuestion } from "./utils";
 
@@ -55,7 +56,16 @@ export const NotebookNativePreview = ({
 
   const canRun = Lib.canRun(sourceQuery, question.type());
   const payload = Lib.toJsQuery(sourceQuery);
-  const { data, error, isFetching } = useGetNativeDatasetQuery(payload);
+  const { query: queryToCompile, error: transformError } =
+    useTransformedRunQuery(payload);
+  const {
+    data,
+    error: compileError,
+    isFetching: isCompiling,
+  } = useGetNativeDatasetQuery(queryToCompile ?? skipToken);
+  const error = transformError ?? compileError;
+  const isFetching =
+    isCompiling || (queryToCompile == null && transformError == null);
 
   const showLoader = isFetching;
   const showError = !isFetching && canRun && !!error;

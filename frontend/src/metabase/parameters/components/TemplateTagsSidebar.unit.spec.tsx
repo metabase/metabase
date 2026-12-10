@@ -24,9 +24,15 @@ const WRITABLE_DB_ID = 2;
 
 interface SetupOpts {
   canUseSampleDatabase?: boolean;
+  parametersAreUserVisible?: boolean;
+  parametersCanBeRequired?: boolean;
 }
 
-const setup = ({ canUseSampleDatabase }: SetupOpts = {}) => {
+const setup = ({
+  canUseSampleDatabase,
+  parametersAreUserVisible,
+  parametersCanBeRequired,
+}: SetupOpts = {}) => {
   const sampleDatabase = createMockDatabase({
     id: SAMPLE_DB_ID,
     name: "Sample Database",
@@ -76,6 +82,8 @@ const setup = ({ canUseSampleDatabase }: SetupOpts = {}) => {
       parameterValues={{}}
       setParameterValues={jest.fn()}
       canUseSampleDatabase={canUseSampleDatabase}
+      parametersAreUserVisible={parametersAreUserVisible}
+      parametersCanBeRequired={parametersCanBeRequired}
     />,
     { storeInitialState: state },
   );
@@ -100,5 +108,24 @@ describe("TemplateTagsSidebar", () => {
     expect(
       screen.getAllByRole("button", { name: "Try it" }).length,
     ).toBeGreaterThan(0);
+  });
+
+  it("offers a variable's default value but not its widget label or a required setting when parameters are neither shown nor required", async () => {
+    setup({ parametersAreUserVisible: false, parametersCanBeRequired: false });
+
+    expect(await screen.findByText("Default value")).toBeInTheDocument();
+    expect(screen.queryByText("Filter widget label")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Always require a value"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("offers the required setting by default", async () => {
+    setup({});
+
+    expect(
+      await screen.findByText("Always require a value"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Filter widget label")).toBeInTheDocument();
   });
 });
