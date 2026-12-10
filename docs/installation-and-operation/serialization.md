@@ -72,6 +72,8 @@ Metabase will only export the following entities:
 
 All other entities—including users, groups, permissions, alerts, subscriptions, document comments—won't get exported. Those entities are tied to user accounts, and therefore aren't portable between Metabases.
 
+Exports leave out whether a transform job is enabled. When you import, existing jobs keep their enabled or disabled status, and new jobs start enabled.
+
 ### General Metabase settings that are exported
 
 Here's the list of the general settings Metabase exports in the `settings.yaml` file. For more on Metabase settings, see [Configuring Metabase](../configuring-metabase/start.md).
@@ -183,7 +185,7 @@ To get an item's Entity ID in Metabase:
 
 1. Visit the item in Metabase.
 2. Click on the info button.
-3. In the overview tab, copy the Entity ID.
+3. At the bottom of the info panel, click **Entity ID info**, then copy the Entity ID.
 
 You can also see the Entity IDs of items in the exported YAML files in the `entity_id` field. This ID also appears in the `serdes/meta → id` field (these IDs must match).
 

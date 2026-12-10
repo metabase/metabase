@@ -438,6 +438,14 @@
        :inputs       []
        :expectations []}))
 
+   :model/ActionTest
+   (fn [_]
+     (default-timestamped
+      {:creator_id   (rasta-id)
+       :name         (str "Test Action Test " (u/generate-nano-id))
+       :inputs       []
+       :expectations []}))
+
    :model/SegmentTest
    (fn [_]
      (default-timestamped
@@ -445,6 +453,22 @@
        :name         (str "Test Segment Test " (u/generate-nano-id))
        :inputs       []
        :expectations []}))
+
+   :model/MeasureTest
+   (fn [_]
+     (default-timestamped
+      {:creator_id   (rasta-id)
+       :name         (str "Test Measure Test " (u/generate-nano-id))
+       :inputs       []
+       :expectations []}))
+
+   :model/TestFixture
+   (fn [_]
+     (default-timestamped
+      {:creator_id   (rasta-id)
+       :name         (str "Test Fixture " (u/generate-nano-id))
+       :columns      [{:name "ID" :cast_type "INTEGER"}]
+       :fixture_rows [{"ID" 1}]}))
 
    :model/TestSuite
    (fn [_]

@@ -2,14 +2,20 @@
   "Helpers shared by the data-testing tests."
   (:require
    [clojure.string :as str]
+   [clojure.test :refer :all]
+   [malli.error :as me]
    [medley.core :as m]
    [metabase-enterprise.data-testing.models.test-suite :as test-suite]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
+   [metabase-enterprise.remote-sync.content :as remote-sync.content]
    [metabase.driver :as driver]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
+   [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.schema.measure :as lib.schema.measure]
    [metabase.test :as mt]
+   [metabase.util.malli.registry :as mr]
    [next.jdbc]
    [toucan2.core :as t2]))
 
@@ -25,6 +31,14 @@
     :clickhouse         ["Nullable(Int32)" "Nullable(String)"]
     :bigquery-cloud-sdk ["INT64" "STRING"]
     ["INTEGER" "VARCHAR(50)"]))
+
+(defn count-cast-type
+  "The `cast_type` of an expected `COUNT` value. ClickHouse counts as `UInt64`, which shares no type with a signed
+  integer, so comparing the count with a signed integer fails."
+  []
+  (if (= :clickhouse driver/*driver*)
+    "UInt64"
+    (first (cast-types))))
 
 (defn table-ref
   "The `{:schema :name}` of the test-data table `table-key` of the current driver, as compiled SQL references it."
@@ -63,10 +77,9 @@
      {:name "name" :cast_type text-type}]))
 
 (defn data-test-drivers
-  "The test drivers that run data tests: every driver with `:transforms/testing` but H2, which data tests refuse until
-  VER-182."
+  "The test drivers that run data tests."
   []
-  (disj (mt/normal-drivers-with-feature :transforms/testing) :h2))
+  (mt/normal-drivers-with-feature :transforms/testing))
 
 (def data-analyst-features
   "The premium features with which a data analyst can open transform tests."
@@ -203,11 +216,82 @@
      :definition (lib/filter (lib/query mp (lib.metadata/table mp table-id))
                              (lib/= 1 1))}))
 
-(defn empty-segment-definition!
-  "Stores an empty definition on the segment `segment-id`, which the model refuses to save but older segments still
-  have."
-  [segment-id]
-  (t2/query-one {:update (t2/table-name :model/Segment) :set {:definition "{}"} :where [:= :id segment-id]}))
+(defn saveable-measure
+  "`measure`, Measure attributes, after checking that a user could save its `:definition`. Throws when the Measure
+  definition schema refuses it, which `mt/with-temp` and `t2/insert!` do not check."
+  [measure]
+  (when-let [error (mr/explain ::lib.schema.measure/definition (:definition measure))]
+    (throw (ex-info "No user could save this Measure definition" {:measure measure :error (me/humanize error)})))
+  measure)
+
+(defn from-google-measure
+  "Measure attributes for a measure on the people table: the count of the people whose source is Google."
+  []
+  (let [mp (mt/metadata-provider)]
+    (saveable-measure
+     {:name       "Google people"
+      :table_id   (mt/id :people)
+      :definition (-> (lib/query mp (lib.metadata/table mp (mt/id :people)))
+                      (lib/aggregate (lib/count-where (lib/= (lib.metadata/field mp (mt/id :people :source)) "Google"))))})))
+
+(def google-measure-inputs
+  "Test inputs for a measure test of [[from-google-measure]]: a people table of one person from Google and one from
+  Twitter."
+  google-segment-inputs)
+
+(def google-measure-expectations
+  "Expectations for a measure test of [[from-google-measure]], which pass when the measure counts one person."
+  [{:type "empty" :name "one person from Google" :sql "SELECT * FROM {{output}} WHERE result IS NULL OR result <> 1"}])
+
+(defn measure-on
+  "Measure attributes for a measure named `measure-name` on the table `table-id`, of any Database. The measure
+  aggregates every row with `aggregation`, a count by default."
+  ([table-id measure-name]
+   (measure-on table-id measure-name (lib/count)))
+  ([table-id measure-name aggregation]
+   (let [mp (lib-be/application-database-metadata-provider (t2/select-one-fn :db_id :model/Table :id table-id))]
+     (saveable-measure
+      {:name       measure-name
+       :definition (lib/aggregate (lib/query mp (lib.metadata/table mp table-id)) aggregation)}))))
+
+(defn empty-definition!
+  "Stores an empty definition on the row `id` of `model`, a Segment or a Measure, which the model refuses to save but
+  older rows still have."
+  [model id]
+  (t2/query-one {:update (t2/table-name model) :set {:definition "{}"} :where [:= :id id]}))
+
+(defn allowed
+  "A map from each permission that the saved-test permission tests check to false, except `ks`, which map to true."
+  [& ks]
+  (merge {:read false :read-pk false :run false :create false :update false :write false :write-pk false}
+         (zipmap ks (repeat true))))
+
+(defn outcomes
+  "Each expectation of the run `result` by name: its status."
+  [result]
+  (into {} (map (juxt :name :status)) (:expectations result)))
+
+(defn synced-test-ids
+  "The ids of the saved tests of `model` whose documents a push would commit."
+  [model]
+  (into #{}
+        (keep (fn [{[row-model id] :row}] (when (= model row-model) id)))
+        (vals (remote-sync.content/local-documents))))
+
+(defn do-with-synced-and-unsynced-tables
+  "Call `f` with a map of `:synced`, a table published in a synced collection, `:unsynced`, one that is not, and
+  `:synced-field` and `:unsynced-field`, a field of each."
+  [f]
+  (mt/with-temp [:model/Collection        coll           {:name "Synced" :is_remote_synced true :location "/"}
+                 :model/Table             synced         {:db_id         (mt/id)
+                                                          :name          "synced_table"}
+                 :model/Field             synced-field   {:table_id (:id synced) :name "id" :base_type :type/Integer}
+                 :model/TableUserSettings _              {:table_id      (:id synced)
+                                                          :is_published  true
+                                                          :collection_id (:id coll)}
+                 :model/Table             unsynced       {:db_id (mt/id) :name "unsynced_table"}
+                 :model/Field             unsynced-field {:table_id (:id unsynced) :name "id" :base_type :type/Integer}]
+    (f {:synced synced :synced-field synced-field :unsynced unsynced :unsynced-field unsynced-field})))
 
 (defmacro with-transforms-enabled
   "Body with `features` licensed and the transforms setting on."
@@ -227,6 +311,46 @@
               :schema   "public"
               :name     (str (name table) "_summary")
               :database (mt/id)}}))
+
+(defn renamed-categories
+  "The rows of the real `categories` table named `category-name`. An action test that wrote the real table leaves one."
+  [category-name]
+  (mt/rows (mt/process-query (mt/native-query {:query  "SELECT id FROM categories WHERE name = ?"
+                                               :params [category-name]}))))
+
+(defn categories-input
+  "An input standing in for the `categories` table with categories 1 `Toy` and 2 `Food`."
+  []
+  {:table   (table-ref :categories)
+   :format  "rows"
+   :columns (id+name)
+   :rows    [{"id" 1 "name" "Toy"} {"id" 2 "name" "Food"}]})
+
+(defn categories-named
+  "An `empty` expectation that categories 1 and 2 are named `name-1` and `name-2`, and that there are no others."
+  [name-1 name-2]
+  {:type "empty"
+   :name (str "1 is " name-1 " and 2 is " name-2)
+   :sql  (format (str "SELECT * FROM %s WHERE (id = 1 AND name <> '%s') OR (id = 2 AND name <> '%s')"
+                      " OR id NOT IN (1, 2)")
+                 (qualified :categories) name-1 name-2)})
+
+(defn renames-category-sql
+  "SQL for a query action that renames category `id` to `<name> Shop` in `table`: three lines joined by `line-end`,
+  then `tail`."
+  [table line-end tail]
+  (str "UPDATE " table line-end
+       "SET name = concat([[{{name}}, ' ',]] 'Sh', 'op')" line-end
+       "WHERE id = {{id}}" tail))
+
+(defn query-action-with-sql
+  "What makes the default query action of the actions test helpers run `sql`, which holds its `id` and `name` tags."
+  [sql]
+  {:dataset_query {:database (mt/id)
+                   :type     :native
+                   :native   {:query         sql
+                              :template-tags {"id"   {:name "id" :display-name "ID" :type :number :required true}
+                                              "name" {:name "name" :display-name "Name" :type :text :required false}}}}})
 
 (defn add-members!
   "Make `refs`, `[test-type entity-id]` pairs, the members of the suite `suite-id`, in order."
@@ -249,3 +373,63 @@
     (catch clojure.lang.ExceptionInfo e
       (or (:error-type (ex-data e))
           (throw e)))))
+
+(defn do-with-writable-connection!
+  "Call `thunk` with a writable connection configured on the Database with `database-id` (by default the test
+  database): the details of its default connection, and the `:writable-connection` feature beside the features in
+  force. A test of a subject that modifies tables is refused on a database without one. A `with-premium-features`
+  inside `thunk` that leaves the feature out takes the writable connection away again."
+  ([thunk]
+   (do-with-writable-connection! (mt/id) thunk))
+  ([database-id thunk]
+   (mt/with-additional-premium-features #{:writable-connection}
+     (mt/with-temp-vals-in-db :model/Database database-id
+                              {:write_data_details (t2/select-one-fn :details :model/Database :id database-id)}
+       (thunk)))))
+
+(defmacro with-actions-test-data-and-a-writable-connection
+  "[[mt/with-actions-test-data-and-actions-enabled]], with a writable connection on that test data's database, as
+  [[do-with-writable-connection!]] configures one."
+  {:style/indent 0}
+  [& body]
+  `(mt/with-actions-test-data-and-actions-enabled
+     (do-with-writable-connection! (fn [] ~@body))))
+
+(defn- list-endpoint
+  [test-type]
+  (case test-type
+    :card    ["ee/card-test" :card-id]
+    :segment ["ee/segment-test" :segment-id]
+    :measure ["ee/measure-test" :measure-id]))
+
+(defn can-run-flags
+  "The `can_run` that `user` gets for the test with `test-id`, a `test-type` test of the subject with `subject-id`:
+  under `:get` from the endpoint of the test, and under `:list` from the list of the subject's tests."
+  [test-type user subject-id test-id]
+  (let [[path subject-param] (list-endpoint test-type)]
+    {:get  (:can_run (mt/user-http-request user :get 200 (str path "/" test-id)))
+     :list (:can_run (m/find-first #(= test-id (:id %))
+                                   (mt/user-http-request user :get 200 path
+                                                         subject-param subject-id
+                                                         :include-archived true)))}))
+
+(defn check-list-statements-do-not-grow!
+  [test-type one-test-subject-id three-tests-subject-id]
+  (let [[path subject-param] (list-endpoint test-type)]
+    (mt/with-data-analyst-role! (mt/user->id :lucky)
+      (doseq [user [:crowberto :lucky]]
+        (testing user
+          (let [calls (fn [subject-id]
+                        (t2/with-call-count [call-count]
+                          (let [listed (mt/user-http-request user :get 200 path subject-param subject-id)]
+                            {:can-run (map :can_run listed)
+                             :calls   (call-count)})))]
+            (calls one-test-subject-id)
+            (let [one   (calls one-test-subject-id)
+                  three (calls three-tests-subject-id)]
+              (testing "premise: the lists hold one and three tests, each naming a fixture and each with can_run"
+                (is (= [true] (:can-run one)))
+                (is (= [true true true] (:can-run three))))
+              (testing (str "GET /api/" path " of a subject with three tests sends as many statements as of a "
+                            "subject with one")
+                (is (= (:calls one) (:calls three)))))))))))

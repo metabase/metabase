@@ -186,7 +186,12 @@
         index-metadata (semantic.env/get-index-metadata)]
     (if-not (index-active? pgvector index-metadata)
       {:type :missing-from-index :details {:reason :no-active-index}}
-      (semantic.pgvector-api/diagnose pgvector index-metadata search-ctx expected-model expected-id))))
+      (let [diagnosis (semantic.pgvector-api/diagnose pgvector index-metadata search-ctx expected-model expected-id)]
+        (cond-> diagnosis
+          (and (= :not-matching (:type diagnosis))
+               (not= :metabot (:context search-ctx))
+               (pos? (semantic.settings/semantic-search-min-results-threshold)))
+          (assoc :type :needs-fallback-check))))))
 
 ;; NOTE:
 ;; we're currently not returning stats from `init!` as the async nature means

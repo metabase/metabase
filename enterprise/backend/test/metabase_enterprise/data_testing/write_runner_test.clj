@@ -25,9 +25,9 @@
 (set! *warn-on-reflection* true)
 
 (defn- drivers-that-write
-  "The test drivers that run tests and actions. Data tests refuse H2."
+  "The test drivers that run tests and actions."
   []
-  (disj (mt/normal-drivers-with-feature :transforms/testing :actions) :h2))
+  (mt/normal-drivers-with-feature :transforms/testing :actions))
 
 (defn- people-rows
   "An input standing in for the people table with two people, 1 and 2, each named `paid`."
@@ -50,10 +50,13 @@
   runs, `subject-plan` returns the write `sql` with `params`, on the Database with `database-id`, for any subject."
   [database-id sql params f]
   (let [asked (atom [])]
-    (with-redefs [data-testing.subject/subject-plan (fn [_subject-type _subject definition]
-                                                      (swap! asked conj (:parameters definition))
-                                                      (write-plan database-id sql params))]
-      (f #(deref asked)))))
+    (data-testing.test-util/do-with-writable-connection!
+     database-id
+     (fn []
+       (with-redefs [data-testing.subject/subject-plan (fn [_subject-type _subject definition]
+                                                         (swap! asked conj (:parameters definition))
+                                                         (write-plan database-id sql params))]
+         (f #(deref asked)))))))
 
 (defn- people-card
   "The columns of a card whose query reads the people table. A write plan takes the place of its query."

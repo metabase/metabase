@@ -2,11 +2,17 @@
   "Application database queries for the permission-debug module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module never talks to `toucan2.core` itself."
   (:require
+   [honey.sql.helpers :as sql.helpers]
    [metabase.app-db.core :as mdb]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.permissions.core :as perms]
    [metabase.permissions.schema :as permissions.schema]
+   [metabase.users.core :as users]
+   [metabase.users.models.user :as user]
+   [metabase.util :as u]
+   [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.malli :as mu]
+   [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
 
 (mu/defn user-superuser?
@@ -14,14 +20,71 @@
   [user-id :- ::lib.schema.id/user]
   (t2/select-one-fn :is_superuser :model/User :id user-id))
 
+(def ^:private PreviewableUserFilters
+  [:map {:closed true}
+   [:tenancy [:enum :internal :external]]
+   [:query   {:optional true} [:maybe :string]]
+   [:limit   {:optional true} [:maybe ms/IntGreaterThanOrEqualToZero]]
+   [:offset  {:optional true} [:maybe ms/IntGreaterThanOrEqualToZero]]])
+
+(defn- previewable-users-clauses
+  [{:keys [tenancy query limit offset]}]
+  (let [user-column #(u/qualified-key (t2/table-name :model/User) %)]
+    (cond-> (sql.helpers/where (user/filter-clauses {:query         query
+                                                     :tenant-filter (when (= tenancy :external) :external)
+                                                     :sort          :first-name
+                                                     :limit         limit
+                                                     :offset        offset})
+                               [:not (user-column :is_superuser)])
+      ;; the User model lets a User be active while their Tenant isn't
+      (= tenancy :external)
+      (sql.helpers/where [:exists ^:allow-subquery {:select [1]
+                                                    :from   [[(t2/table-name :model/Tenant) :tenant]]
+                                                    :where  [:and
+                                                             [:= :tenant.id (user-column :tenant_id)]
+                                                             [:= :tenant.is_active true]]}]))))
+
+(mu/defn previewable-users
+  "The active, non-superuser Users matching `filters`, sorted by first name: with `:tenancy` `:internal` those with no
+  Tenant, with `:external` those of an active Tenant. `:query` matches the name or email; `:limit` and `:offset` page."
+  [filters :- PreviewableUserFilters]
+  (t2/select (into [:model/User] user/admin-or-self-visible-columns)
+             (h2x/assert-map-or-nil! (previewable-users-clauses filters))))
+
+(mu/defn previewable-user-count :- :int
+  "The number of Users [[previewable-users]] returns for `filters`, ignoring `:limit` and `:offset`."
+  [filters :- PreviewableUserFilters]
+  (t2/count :model/User (h2x/assert-map-or-nil! (users/filter-clauses-without-paging (previewable-users-clauses filters)))))
+
+(mu/defn stand-in
+  "The `:id` of the stand-in user with `email`, as a one-column row, or nil."
+  [email :- :string]
+  (t2/select-one [:model/User :id] :email email :type :permission-preview))
+
 (mu/defn card
   "The Card with `card-id`, or nil."
   [card-id :- ::lib.schema.id/card]
   (t2/select-one :model/Card :id card-id))
 
+(mu/defn dashboard
+  "The Dashboard with `dashboard-id`, or nil."
+  [dashboard-id :- ::lib.schema.id/dashboard]
+  (t2/select-one :model/Dashboard :id dashboard-id))
+
+(mu/defn dashboard-cards
+  "The Cards whose data the Dashboard with `dashboard-id` shows, each once, the added series of a chart included. An
+  action button shows none."
+  [dashboard-id :- ::lib.schema.id/dashboard]
+  (let [dashcards (t2/select [:model/DashboardCard :id :card_id] :dashboard_id dashboard-id :action_id nil)
+        series    (when (seq dashcards)
+                    (t2/select-fn-set :card_id :model/DashboardCardSeries :dashboardcard_id [:in (map :id dashcards)]))]
+    (when-let [card-ids (not-empty (into (set (keep :card_id dashcards)) series))]
+      (t2/select :model/Card :id [:in card-ids] :archived false {:order-by [[:id :asc]]}))))
+
 (defn- blocked-tables-select
   [user-id tables-expr permissions-blocking permissions-granting]
-  {:select [[:db.name :db_name] :blocked.schema [:blocked.name :table_name] [:pg.name :group_name]]
+  {:select [[:blocked.id :table_id] [:db.name :db_name] :blocked.schema [:blocked.name :table_name]
+            [:pg.name :group_name]]
    :from   [[(t2/table-name :model/Table) :blocked]]
    :join   [[(perms/select-tables-and-groups-granting-perm
               {:user-id user-id :is-superuser? false :is-data-analyst? false}
@@ -59,3 +122,82 @@
    permissions-granting :- ::permissions.schema/permission-mapping]
   (mdb/select-batched #(t2/query (blocked-tables-select user-id [:in :blocked.id %] permissions-blocking permissions-granting))
                       table-ids))
+
+(mu/defn collection
+  "The Collection with `collection-id`, or nil."
+  [collection-id :- ::lib.schema.id/collection]
+  (t2/select-one :model/Collection :id collection-id))
+
+(mu/defn user-groups
+  "The `:id`, `:name` and `:magic_group_type` of the PermissionsGroups the User with `user-id` belongs to, in ID order."
+  [user-id :- ::lib.schema.id/user]
+  (t2/select [:model/PermissionsGroup :id :name :magic_group_type]
+             :id [:in (t2/select-fn-set :group_id :model/PermissionsGroupMembership :user_id user-id)]
+             {:order-by [[:id :asc]]}))
+
+(mu/defn collection-grant-objects
+  "The `[group-id object]` pairs of the Permissions rows of the groups with `group-ids` on the Collection permission
+  paths `objects`."
+  [group-ids :- [:set ms/PositiveInt]
+   objects   :- [:sequential :string]]
+  (when (seq group-ids)
+    (t2/select-fn-vec (juxt :group_id :object) :model/Permissions :group_id [:in group-ids] :object [:in objects])))
+
+(mu/defn tables-with-database
+  "The `:id`, `:db_id`, `:schema`, `:name` (the display name) and `:db_name` of the Tables with `table-ids`, in ID
+  order."
+  [table-ids :- [:set ::lib.schema.id/table]]
+  (when (seq table-ids)
+    (t2/query {:select   [:t.id :t.db_id :t.schema [:t.display_name :name] [:db.name :db_name]]
+               :from     [[(t2/table-name :model/Table) :t]]
+               :join     [[:metabase_database :db] [:= :t.db_id :db.id]]
+               :where    [:in :t.id table-ids]
+               :order-by [[:t.id :asc]]})))
+
+(mu/defn active-table-ids-of-database
+  "The ids of the active Tables of the Database with `database-id`."
+  [database-id :- ::lib.schema.id/database]
+  (t2/select-pks-set :model/Table :db_id database-id :active true))
+
+(mu/defn sandboxes
+  "The Sandboxes of the groups with `group-ids` on the Tables with `table-ids`, with their `:id`, `:group_id`,
+  `:table_id`, `:card_id` and `:attribute_remappings`."
+  [group-ids :- [:set ms/PositiveInt]
+   table-ids :- [:set ::lib.schema.id/table]]
+  (when (and (seq group-ids) (seq table-ids))
+    (t2/select :model/Sandbox :group_id [:in group-ids] :table_id [:in table-ids] {:order-by [[:id :asc]]})))
+
+(mu/defn field-labels
+  "A map of Field id to `Table.Field`, by their display names, of the Fields with `field-ids`."
+  [field-ids :- [:set ::lib.schema.id/field]]
+  (when (seq field-ids)
+    (into {}
+          (map (fn [{:keys [id display_name table_name]}] [id (str table_name "." display_name)]))
+          (t2/query {:select [:f.id :f.display_name [:t.display_name :table_name]]
+                     :from   [[(t2/table-name :model/Field) :f]]
+                     :join   [[(t2/table-name :model/Table) :t] [:= :f.table_id :t.id]]
+                     :where  [:in :f.id field-ids]}))))
+
+(mu/defn impersonations
+  "The ConnectionImpersonations of the groups with `group-ids` on the Databases with `database-ids`."
+  [group-ids    :- [:set ms/PositiveInt]
+   database-ids :- [:set ::lib.schema.id/database]]
+  (when (and (seq group-ids) (seq database-ids))
+    (t2/select :model/ConnectionImpersonation :group_id [:in group-ids] :db_id [:in database-ids]
+               {:order-by [[:id :asc]]})))
+
+(mu/defn routers
+  "The DatabaseRouters of the Databases with `database-ids`, each with its `:name`."
+  [database-ids :- [:set ::lib.schema.id/database]]
+  (when (seq database-ids)
+    (t2/query {:select [:r.database_id :r.user_attribute [:db.name :name]]
+               :from   [[(t2/table-name :model/DatabaseRouter) :r]]
+               :join   [[:metabase_database :db] [:= :r.database_id :db.id]]
+               :where  [:in :r.database_id database-ids]})))
+
+(mu/defn destination-database
+  "The `:id` and `:name` of the destination Database of the router Database `router-database-id` named
+  `destination-name`, or nil."
+  [router-database-id :- ::lib.schema.id/database
+   destination-name   :- :string]
+  (t2/select-one [:model/Database :id :name] :router_database_id router-database-id :name destination-name))

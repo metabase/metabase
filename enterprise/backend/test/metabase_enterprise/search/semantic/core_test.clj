@@ -318,6 +318,18 @@
                     (is (= 4 (count remaining)))
                     (is (every? #(contains? (set fallback-results) %) remaining))))))))))))
 
+(deftest test-semantic-search-no-fallback-when-nothing-matches
+  (testing "a non-blank query that matches nothing in the index returns nothing, without asking the fallback engine"
+    (mt/with-premium-features #{:semantic-search}
+      (let [fallback-called? (atom false)]
+        (with-search-engine-mocks! {:results [] :raw-count 0}
+          (fn [_ctx]
+            (reset! fallback-called? true)
+            [(make-card-result 1 "fallback-card-1")])
+          (fn []
+            (is (empty? (semantic.core/results search-context)))
+            (is (not @fallback-called?))))))))
+
 (deftest test-semantic-search-fallback-empty-or-nil-search-string
   (testing "fallback to backup search engine if :search-string is empty or nil"
     (mt/with-premium-features #{:semantic-search}
@@ -334,21 +346,19 @@
                 (is (= fallback-results results))))))))))
 
 (deftest test-semantic-search-error-fallback
-  (testing "semantic search falls back to appdb when it throws an error"
+  (testing "a failed semantic search records both engine attempts and returns the keyword results"
     (mt/with-premium-features #{:semantic-search}
       (let [fallback-results [(make-card-result 1 "fallback-card-1")
                               (make-card-result 2 "fallback-card-2")]
-            search-ctx       search-context
+            engines          (atom [])
             metrics          (atom {})]
-        (with-redefs [semantic.pgvector-api/query (fn [& _]
-                                                    (throw (ex-info "Semantic search unavailable" {})))
-                      search.engine/results       (fn [ctx]
-                                                    (case (:search-engine ctx)
-                                                      :search.engine/semantic (semantic.core/results ctx)
-                                                      fallback-results))
-                      analytics/inc!              (fn [metric & _args]
-                                                    (swap! metrics update metric (fnil inc 0)))]
-          (let [results (semantic.core/results search-ctx)]
+        (mt/with-dynamic-fn-redefs
+          [semantic.pgvector-api/query          (fn [& _] (throw (ex-info "Semantic search unavailable" {})))
+           search.engine/fallback-engine        (constantly :search.engine/in-place)
+           search.db/in-place-search-reducible  (constantly fallback-results)
+           analytics/inc!                       (fn [metric & _] (swap! metrics update metric (fnil inc 0)))]
+          (let [results (search.engine/results (assoc search-context :on-engine #(swap! engines conj %)))]
+            (is (= [:search.engine/semantic :search.engine/in-place] @engines))
             (is (= fallback-results results))
             (is (= 1 (:metabase-search/semantic-error-fallback @metrics))
                 "Should increment semantic-error-fallback metric on error")))))))

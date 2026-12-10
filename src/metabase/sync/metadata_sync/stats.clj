@@ -7,7 +7,7 @@
   (:require
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.sync.db :as sync.db]
-   [metabase.sync.metadata-sync.pages :as pages]
+   [metabase.sync.metadata-sync.blocks :as blocks]
    [metabase.util.json :as json]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -45,19 +45,22 @@
 
 (mu/defn table-stats :- [:map-of ::lib.schema.id/table ::entry]
   "The stats entry of each of `tables`, which are rows from
-  [[metabase.sync.metadata-sync.tables/selection]], by Table id. A Table with no row count and no field
-  values has no entry."
+  [[metabase.sync.metadata-sync.tables/selection]], by Table id. A Table with no row count and no field values has an
+  entry with neither, so the receiver clears a row count that only it has."
   [tables :- [:sequential ::sync.db/described-table]]
-  (let [field-values (latest-by-field (pages/in-batches sync.db/full-field-values-of-tables (mapv :id tables)))]
+  (let [field-values (latest-by-field (sync.db/full-field-values-of-tables (mapv :id tables)))]
     (into {}
-          (keep (fn [{table-id :id row-count :estimated_row_count}]
-                  (let [values (mapv field-values-entry (field-values table-id))]
-                    (when (or row-count (seq values))
-                      [table-id (cond-> {:field_values values}
-                                  row-count (assoc :estimated_row_count row-count))]))))
+          (map (fn [{table-id :id row-count :estimated_row_count}]
+                 [table-id (cond-> {:field_values (mapv field-values-entry (field-values table-id))}
+                             row-count (assoc :estimated_row_count row-count))]))
           tables)))
 
 (defn stats-size
   "The size of the stats `entry` in bytes, as JSON."
   [entry]
   (count (.getBytes ^String (json/encode entry) "UTF-8")))
+
+(mu/defn stats-hash :- ::blocks/hash
+  "The hash of a Table's stats `entry`, made like the hash of an entry."
+  [entry :- ::entry]
+  (blocks/content-hash entry))
