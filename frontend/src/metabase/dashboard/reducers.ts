@@ -47,6 +47,7 @@ import {
   slowCards,
   timelineEvents,
 } from "./reducers-typed";
+import { withUndoHistory } from "./undo-history";
 import { calculateDashCardRowAfterUndo } from "./utils";
 
 type PayloadFromThunkActionCreator<T extends (...args: any[]) => any> =
@@ -286,7 +287,7 @@ const combinedDashboardReducer = combineReducers({
   tabDeletions: (state = INITIAL_DASHBOARD_STATE.tabDeletions) => state,
 });
 
-export const dashboardReducers = (
-  state = INITIAL_DASHBOARD_STATE,
-  action: UnknownAction,
-) => tabsReducer(combinedDashboardReducer(state, action), action);
+export const dashboardReducers = withUndoHistory(
+  (state = INITIAL_DASHBOARD_STATE, action: UnknownAction) =>
+    tabsReducer(combinedDashboardReducer(state, action), action),
+);

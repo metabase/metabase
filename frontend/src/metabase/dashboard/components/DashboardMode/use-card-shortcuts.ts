@@ -7,6 +7,7 @@ import { duplicateCard, removeCardFromDashboard } from "../../actions";
 import { SIDEBAR_NAME } from "../../constants";
 import { useDashboardContext } from "../../context";
 import { getDashcards } from "../../selectors";
+import { stepDashboardHistory } from "../../undo-history";
 
 // Where a key press belongs to what has the focus, and not to the canvas: typing, and anything
 // open over the page (a menu, a popover, a modal)
@@ -27,6 +28,7 @@ const usesOwnKeys = (target: EventTarget | null) =>
  * PROTOTYPE (Version B): keys for the selected card while a dashboard is edited. The selected
  * card is the one the "Card" side panel is open on. Backspace or Delete removes it, as its
  * "Delete" button does. Cmd/Ctrl+D makes a copy of it, as its "Duplicate" button does.
+ * Cmd/Ctrl+Z undoes a change to the dashboard, and Cmd/Ctrl+Shift+Z redoes it.
  */
 export function useCardShortcuts() {
   const dispatch = useDispatch();
@@ -46,6 +48,11 @@ export function useCardShortcuts() {
     const isCommand = (event.metaKey || event.ctrlKey) && !event.altKey;
     const key = event.key.toLowerCase();
 
+    if (isCommand && key === "z") {
+      event.preventDefault();
+      dispatch(stepDashboardHistory(event.shiftKey ? "redo" : "undo"));
+      return;
+    }
     if (!isCommand && (key === "backspace" || key === "delete")) {
       if (selected != null && !selected.isRemoved) {
         event.preventDefault();
