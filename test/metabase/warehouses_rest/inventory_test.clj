@@ -59,13 +59,18 @@
            (texts ["tmp_0a1b2c3d" "tmp_ffee0011"])))
     (is (= ["tmp_{HEX8} [n=3, with gaps]"]
            (texts ["tmp_0a1b2c3d" "tmp_ffee0011" "tmp_12ab34cd"] 2))))
-  (testing "names that differ in one word are merged when the rest is the same"
-    (is (= ["orders_{eu|us} [n=2]"]
-           (texts ["orders_eu" "orders_us"])))
+  (testing "templates of shards that differ in one word are merged when the rest is the same"
     (is (= ["ev_{eu|us}_{1..2} [n=4]"]
            (texts ["ev_eu_1" "ev_eu_2" "ev_us_1" "ev_us_2"])))
+    (is (= ["events_{eu|us}_{YYYY}_{MM}_{DD} [2026-01-01..2026-01-02, n=4]"]
+           (texts ["events_eu_2026_01_01" "events_eu_2026_01_02" "events_us_2026_01_01" "events_us_2026_01_02"])))
     (is (= ["ev_eu_{1..2} [n=2]" "ev_us_{1..3} [n=3]"]
-           (texts ["ev_eu_1" "ev_eu_2" "ev_us_1" "ev_us_2" "ev_us_3"])))
+           (texts ["ev_eu_1" "ev_eu_2" "ev_us_1" "ev_us_2" "ev_us_3"]))))
+  (testing "single tables that differ in one word are not merged"
+    (is (= ["orders_eu" "orders_us"]
+           (texts ["orders_eu" "orders_us"])))
+    (is (= ["dim_billing_address" "dim_shipping_address"]
+           (texts ["dim_billing_address" "dim_shipping_address"])))
     (is (= ["accounts" "users"]
            (texts ["users" "accounts"])))))
 
@@ -151,7 +156,8 @@
     (testing "then the longest schemas are folded to one line, and every schema stays in the text"
       (let [result (inventory/inventory "db" (concat tables [(table "zz" "last" users)]) :max-tokens 500)]
         (is (=? {:signatures_folded true, :schemas_folded 1, :truncated false, :tables 201} result))
-        (is (re-find #"(?m)^public:\n  \d+ table lines: a_table_, \.\.\. \(\+\d+ more\)$" (:inventory result)))
+        (is (re-find #"(?m)^public:\n  200 table lines: a_table_, a_table_x+, a_table_x+, \.\.\. \(\+197 more\)$"
+                     (:inventory result)))
         (is (str/ends-with? (:inventory result) "zz:\n  last (2 cols: id, email)"))))
     (testing "a text that fits has no folded schema"
       (is (=? {:schemas_folded 0} (inventory/inventory "db" tables))))
@@ -239,4 +245,38 @@
         (is (= ["dim_campaigns" "dim_customers" "dim_employees"]
                (map :template (:families (first (:schema_groups (:structure result)))))))
         (is (= (:entries result)
-               (count (mapcat :families (:schema_groups (:structure result))))))))))
+               (count (mapcat :families (:schema_groups (:structure result))))))))
+    (testing "single tables with the same columns whose names differ in one word are separate families"
+      (let [hub    [{:name "hk", :base_type :type/Text}
+                    {:name "bk", :base_type :type/Text}
+                    {:name "load_dts", :base_type :type/DateTime}
+                    {:name "record_source", :base_type :type/Text}]
+            fct    [{:name "order_id", :base_type :type/Integer}
+                    {:name "amount", :base_type :type/Decimal}]
+            tables [(table "vault" "hub_agency" hub)
+                    (table "vault" "hub_landlord" hub)
+                    (table "vault" "hub_tenant" hub)
+                    (table "vault" "fct_orders_live" fct)
+                    (table "vault" "fct_orders_archive" fct)]
+            result (inventory/inventory "db" tables :structure? true)]
+        (is (= 5 (:entries result)))
+        (is (= (str "# DATABASE: db (1 schemas, 5 physical tables -> 5 logical entries)\n"
+                    "\n"
+                    "# === COLUMN SIGNATURES ===\n"
+                    "@cols_fct_orders_archive: order_id:Integer, amount:Decimal\n"
+                    "@cols_hub_agency: hk:Text, bk:Text, load_dts:DateTime, record_source:Text\n"
+                    "\n"
+                    "# === SCHEMAS ===\n"
+                    "vault:\n"
+                    "  fct_orders_archive (@cols_fct_orders_archive)\n"
+                    "  fct_orders_live (@cols_fct_orders_archive)\n"
+                    "  hub_agency (@cols_hub_agency)\n"
+                    "  hub_landlord (@cols_hub_agency)\n"
+                    "  hub_tenant (@cols_hub_agency)")
+               (:inventory result)))
+        (is (= [["fct_orders_archive" 1] ["fct_orders_live" 1] ["hub_agency" 1] ["hub_landlord" 1] ["hub_tenant" 1]]
+               (map (juxt :template :tables) (:families (first (:schema_groups (:structure result)))))))))
+    (testing "schema names that differ in one word are written out"
+      (let [fields [{:name "id", :base_type :type/Integer}]
+            result (inventory/inventory "db" [(table "staging_finance" "t" fields) (table "staging_sales" "t" fields)])]
+        (is (str/includes? (:inventory result) "\nstaging_finance, staging_sales:\n"))))))

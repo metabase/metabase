@@ -176,16 +176,18 @@
   (and (string? part) (re-matches #"[A-Za-z]+" part)))
 
 (defn- merge-on-one-word
-  "Merge templates that are the same except for one word, for example `events_eu_{DATE}` and `events_us_{DATE}` with
-  the same dates become `events_{eu|us}_{DATE}`. The other parts must be equal, so no name is added or lost."
+  "Merge templates of shards that are the same except for one word, for example `events_eu_{DATE}` and
+  `events_us_{DATE}` with the same dates become `events_{eu|us}_{DATE}`. The other parts must be equal, so no name is
+  added or lost. A template without a slot is one table and is never merged: `orders_eu` and `orders_us` stay two
+  entries."
   [templates]
   (let [max-length (apply max 0 (map (comp count :parts) templates))]
     (reduce
      (fn [templates i]
        (let [mergeable? (fn [{:keys [parts]}]
                           (and (word? (get parts i))
-                               ;; there is another word, number or slot in the name
-                               (some #(or (map? %) (re-find #"[0-9A-Za-z]" %)) (assoc parts i ""))))
+                               ;; another position is a slot: the template is a series of shards
+                               (some map? (assoc parts i ""))))
              {candidates true, others false} (group-by (comp boolean mergeable?) templates)]
          (into (vec others)
                (mapcat (fn [[_ group]]
