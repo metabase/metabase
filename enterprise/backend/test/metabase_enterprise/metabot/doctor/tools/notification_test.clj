@@ -107,9 +107,10 @@
                                     "https://hooks.example.com:8443, auth method header")))
         (doseq [secret ["T0K3N" "key=abc" "s3cret" "user:pw" "/services"]]
           (is (not (str/includes? out secret)) secret)))
-      (testing "an inactive webhook is listed as inactive"
+      (testing "an inactive webhook is listed as inactive, with what that means and how to fix it"
         (is (str/includes? out (str "- \"Egret hook\" (channel id " old-id "), inactive, sends to "
-                                    "http://receiver.example.com, auth method none"))))
+                                    "http://receiver.example.com, auth method none")))
+        (is (str/includes? out "An inactive webhook was deleted in Admin > Settings > Webhooks")))
       (testing "it gives the webhook network policy"
         (is (str/includes? out "Webhook network policy: external-only"))))))
 
