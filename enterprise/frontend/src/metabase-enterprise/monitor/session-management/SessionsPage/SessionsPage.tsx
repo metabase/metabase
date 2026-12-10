@@ -21,6 +21,8 @@ import { MonitorHeaderTitle } from "metabase/monitor/components/MonitorHeaderTit
 import { MonitorMain } from "metabase/monitor/components/MonitorLayout";
 import { Sidebar } from "metabase/monitor/components/MonitorLayout/Sidebar";
 import { PAGE_SIZE } from "metabase/monitor/constants";
+import { getTabChange } from "metabase/monitor/tab-change";
+import { getTimePresetCutoff } from "metabase/monitor/time-presets";
 import { useLocation, useParams } from "metabase/router";
 import { Button, Flex, Group } from "metabase/ui";
 import * as Urls from "metabase/urls";
@@ -36,16 +38,11 @@ import {
   DEFAULT_SORT_COLUMN,
   DEFAULT_SORT_DIRECTION,
   TAB_SORT_COLUMNS,
+  TAB_SORT_CONFIG,
 } from "./constants";
 import type { RouteParams } from "./types";
 import { useSessionRevocation } from "./use-session-revocation";
-import {
-  buildListParams,
-  getTabChange,
-  getTimePresetCutoff,
-  isSessionRevokedBy,
-  urlStateConfig,
-} from "./utils";
+import { buildListParams, isSessionRevokedBy, urlStateConfig } from "./utils";
 
 const getSessionId = (session: Session) => session.id;
 
@@ -196,7 +193,9 @@ export const SessionsPage = () => {
 
           <SessionsTabs
             tab={urlState.tab}
-            onChange={(tab) => patchUrlState(getTabChange(urlState, tab))}
+            onChange={(tab) =>
+              patchUrlState(getTabChange(urlState, tab, TAB_SORT_CONFIG))
+            }
           />
 
           <Group gap="md" align="center">
