@@ -1,6 +1,6 @@
 jest.unmock("@uiw/react-codemirror");
 
-import { completionStatus } from "@codemirror/autocomplete";
+import { closeCompletion, completionStatus } from "@codemirror/autocomplete";
 import userEvent from "@testing-library/user-event";
 
 import {
@@ -8,6 +8,7 @@ import {
   setupDatabasesEndpoints,
 } from "__support__/server-mocks";
 import {
+  act,
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
@@ -19,6 +20,8 @@ import {
   getEditorValue,
   getEditorView,
   pressKey,
+  selectRange,
+  setCursorPosition,
   typeText,
   waitForCompletions,
 } from "metabase/querying/components/expressions/ExpressionWidget/tests/setup";
@@ -161,6 +164,22 @@ describe("Notebook > custom column editor > code assistance", () => {
     await typeText(formula);
 
     expect(getEditorValue()).toBe(formula);
+  });
+
+  it("should keep an argument placeholder after a space or a new line typed next to it", async () => {
+    await setup();
+
+    await typeText("datetimeDiff(");
+    await setCursorPosition(getEditorValue().indexOf("datetime2"));
+    await typeText(" \n");
+    act(() => {
+      closeCompletion(getEditorView());
+    });
+    expect(completionStatus(getEditorView().state)).toBeNull();
+
+    const from = getEditorValue().indexOf("datetime2");
+    await selectRange(from, from + "datetime2".length);
+    expect(await waitForCompletions()).toEqual(["Created At"]);
   });
 
   it("should not suggest or insert the arguments of a function that the database can't run", async () => {

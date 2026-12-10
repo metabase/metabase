@@ -30,6 +30,22 @@ const placeholderMark = /* #__PURE__ */ Decoration.mark({
 });
 
 /**
+ * True when a change from `from` to `to` edits the text of a mark, not only the text next to it,
+ * like a space typed before an argument name.
+ */
+function editsInside(
+  markFrom: number,
+  markTo: number,
+  from: number,
+  to: number,
+) {
+  if (from === to) {
+    return markFrom < from && from < markTo;
+  }
+  return from < markTo && to > markFrom;
+}
+
+/**
  * The argument names that a function snippet inserts, until the user changes them. CodeMirror's
  * own snippet fields keep tracking the text typed into them, so they can't tell an untouched
  * argument from a filled one.
@@ -37,14 +53,15 @@ const placeholderMark = /* #__PURE__ */ Decoration.mark({
 const placeholders = /* #__PURE__ */ StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update(value, transaction) {
-    let marks = value.map(transaction.changes);
-    transaction.changes.iterChangedRanges((_fromA, _toA, from, to) => {
+    let marks = value;
+    transaction.changes.iterChangedRanges((from, to) => {
       marks = marks.update({
-        filter: (markFrom, markTo) => markTo < from || markFrom > to,
+        filter: (markFrom, markTo) => !editsInside(markFrom, markTo, from, to),
         filterFrom: from,
         filterTo: to,
       });
     });
+    marks = marks.map(transaction.changes);
     for (const effect of transaction.effects) {
       if (effect.is(addPlaceholders)) {
         marks = marks.update({ add: effect.value, sort: true });
