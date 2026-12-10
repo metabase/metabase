@@ -2447,36 +2447,35 @@
 
 ;;;; Transforms
 
+(defn output-table-identifier
+  "The HoneySQL identifier of `table`, the output table of a transform or a temporary table that stands in for it.
+  `output-db` is the database it is in when that can be another one than the connection's, as the copy of a target in a
+  workspace on MySQL; nil otherwise. A `table` that has a schema keeps only its schema."
+  [output-db table]
+  ;; 3-part `db.schema.name` writes (Snowflake / SQL Server / BigQuery cross-DB) aren't expressible here; supporting
+  ;; those would need `table` to carry both qualifiers.
+  (let [table (keyword table)]
+    (if (or (str/blank? output-db)
+            (not (str/blank? (namespace table))))
+      table
+      ;; the database goes in the name, not in the namespace: HoneySQL munges dashes to underscores in a keyword's
+      ;; namespace, so a catalog named test-data would become the nonexistent test_data. The name splits on `.`, and
+      ;; each part is quoted verbatim.
+      (keyword (str output-db "." (clojure.core/name table))))))
+
 (defmethod driver/compile-transform :sql
   [driver {:keys [query output-db output-table]}]
-  (let [{sql-query :query sql-params :params} query
-        ;; If the workspace remap populated `:output-db`, qualify the output
-        ;; table with that DB so the CTAS lands in the iso database. Used by
-        ;; MySQL workspace transforms today — the iso namespace lives at the
-        ;; AST `:db` position and the canonical `output-table` is bare.
-        ;;
-        ;; 3-part `db.schema.name` writes (Snowflake / SQL Server / BigQuery
-        ;; cross-DB) aren't expressible here; supporting those would need
-        ;; `output-table` to carry both qualifiers.
-        target-id (cond
-                    (and (not (str/blank? output-db))
-                         (str/blank? (namespace (keyword output-table))))
-                    ;; a dot-joined string, not (keyword output-db name): HoneySQL munges dashes to
-                    ;; underscores in a keyword's namespace, so a catalog named test-data would
-                    ;; target the nonexistent test_data. A string splits on `.`, quoted verbatim.
-                    (str output-db "." (clojure.core/name (keyword output-table)))
-                    :else
-                    (keyword output-table))]
+  (let [{sql-query :query sql-params :params} query]
     [(first (format-honeysql driver
-                             {:create-table-as [target-id]
+                             {:create-table-as [(output-table-identifier output-db output-table)]
                               :raw sql-query}))
      sql-params]))
 
 (defmethod driver/compile-insert :sql
-  [driver {:keys [query output-table]}]
+  [driver {:keys [query output-db output-table]}]
   (let [{sql-query :query sql-params :params} query]
     [(first (format-honeysql driver
-                             {:insert-into [(keyword output-table) {:raw sql-query}]}))
+                             {:insert-into [(output-table-identifier output-db output-table) {:raw sql-query}]}))
      sql-params]))
 
 (defmethod driver/temp-table-name :sql

@@ -1,8 +1,10 @@
 (ns ^:mb/driver-tests metabase.driver.sql.transforms-test
   "Unit tests for SQL driver transform methods and their contracts."
   (:require
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.driver :as driver]
+   [metabase.driver.sql :as driver.sql]
    [metabase.driver.sql.query-processor :as sql.qp]
    [metabase.driver.sql.util :as sql.u]
    [metabase.lib.core :as lib]
@@ -74,6 +76,33 @@
           (is (re-find #"test-data" sql) "dashed catalog must be quoted verbatim")
           (is (not (re-find #"test_data" sql)) "the dash must not be munged to an underscore")
           (is (re-find #"some_out_tbl" sql) "the bare output-table segment is still present"))))))
+
+(deftest ^:parallel output-db-qualifies-insert-and-merge-test
+  (testing "the statements of an incremental run name the target and its temporary table in :output-db"
+    ;; As above, only the shared `:sql` implementations read :output-db.
+    (doseq [driver (map driver/the-initialized-driver (descendants driver/hierarchy :sql-jdbc))
+            :when  (every? #(identical? (get-method % driver) (get-method % :sql))
+                           [driver/compile-transform driver/compile-insert driver/compile-drop-table])
+            :let   [unquoted    #(str/replace (first %) #"[`\"\[\]]" "")
+                    table-names #(re-seq #"(?:[\w-]+\.)*(?:out_tbl|mb_transform_temp_table_\w+)" (unquoted %))]]
+      (testing driver
+        (testing "INSERT"
+          (is (= ["test-data.out_tbl"]
+                 (table-names (driver/compile-insert driver {:query        {:query "SELECT 1"}
+                                                             :output-db    "test-data"
+                                                             :output-table :out_tbl}))))
+          (is (= ["out_tbl"]
+                 (table-names (driver/compile-insert driver {:query {:query "SELECT 1"}, :output-table :out_tbl}))))
+          (is (= ["s.out_tbl"]
+                 (table-names (driver/compile-insert driver {:query        {:query "SELECT 1"}
+                                                             :output-db    "test-data"
+                                                             :output-table :s/out_tbl})))
+              "a schema is kept, without the database"))
+        (testing "MERGE"
+          (let [names (map table-names (driver.sql/compile-merge driver :out_tbl {:query "SELECT 1"}
+                                                                 {:unique-key ["id"], :output-db "test-data"}))]
+            (is (= [1 2 2 1] (map count names)))
+            (is (every? #(str/starts-with? % "test-data.") (flatten names)))))))))
 
 (deftest compile-drop-table-contract-test
   (testing "compile-drop-table should return [sql params] format"

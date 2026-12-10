@@ -169,40 +169,48 @@
     ;; statement's map is the transform's row count. Return it as-is — callers propagate it.
     (last (driver/execute-raw-queries! driver conn-spec [create-query]))))
 
+(defn- output-table-exists?
+  [driver database {:keys [output-db output-table]}]
+  (driver/table-exists? driver database (cond-> {:schema (namespace output-table)
+                                                 :name   (name output-table)}
+                                          output-db (assoc :db output-db))))
+
 (defn- run-with-rename-tables-strategy!
-  [driver database output-table transform-details conn-spec]
-  (let [new-temp (driver.u/temp-table-name driver output-table)
-        old-temp (driver.u/temp-table-name driver output-table)]
+  [driver database output-table {:keys [output-db] :as transform-details} conn-spec]
+  (let [identifier (partial sql.qp/output-table-identifier output-db)
+        new-temp   (driver.u/temp-table-name driver output-table)
+        old-temp   (driver.u/temp-table-name driver output-table)]
     (try
       (let [new-temp-details (assoc transform-details :output-table new-temp)
             result           (create-table-and-insert-data! driver new-temp-details conn-spec)]
-        (driver/rename-tables! driver (:id database) {output-table old-temp
-                                                      new-temp     output-table})
-        (driver/drop-table! driver (:id database) old-temp)
+        (driver/rename-tables! driver (:id database) {(identifier output-table) (identifier old-temp)
+                                                      (identifier new-temp)     (identifier output-table)})
+        (driver/drop-table! driver (:id database) (identifier old-temp))
         result)
       (catch Exception e
         (log/errorf "Failed to run transform using rename-tables strategy: %s" (ex-message e))
-        (try (driver/drop-table! driver (:id database) new-temp) (catch Exception _))
+        (try (driver/drop-table! driver (:id database) (identifier new-temp)) (catch Exception _))
         (throw e)))))
 
 (defn- run-with-create-drop-rename-strategy!
-  [driver database output-table transform-details conn-spec]
-  (let [tmp-table (driver.u/temp-table-name driver output-table)]
+  [driver database output-table {:keys [output-db] :as transform-details} conn-spec]
+  (let [identifier (partial sql.qp/output-table-identifier output-db)
+        tmp-table  (driver.u/temp-table-name driver output-table)]
     (try
       (let [tmp-table-details (assoc transform-details :output-table tmp-table)
             result            (create-table-and-insert-data! driver tmp-table-details conn-spec)]
-        (driver/drop-table! driver (:id database) output-table)
-        (driver/rename-table! driver (:id database) tmp-table output-table)
+        (driver/drop-table! driver (:id database) (identifier output-table))
+        (driver/rename-table! driver (:id database) (identifier tmp-table) (identifier output-table))
         result)
       (catch Exception e
         (log/errorf "Failed to run transform using create-drop-rename strategy: %s" (ex-message e))
-        (try (driver/drop-table! driver (:id database) tmp-table) (catch Exception _))
+        (try (driver/drop-table! driver (:id database) (identifier tmp-table)) (catch Exception _))
         (throw e)))))
 
 (defn- run-with-drop-create-fallback-strategy!
-  [driver database output-table transform-details conn-spec]
+  [driver database output-table {:keys [output-db] :as transform-details} conn-spec]
   (try
-    (driver/drop-table! driver (:id database) output-table)
+    (driver/drop-table! driver (:id database) (sql.qp/output-table-identifier output-db output-table))
     (create-table-and-insert-data! driver transform-details conn-spec)
     (catch Exception e
       (log/errorf "Failed to run transform using drop-create strategy: %s" (ex-message e))
@@ -211,9 +219,7 @@
 ;; Follows similar logic to `transfer-file-to-db :table`
 (mu/defmethod driver/run-transform! [:sql :table] :- ::driver/run-transform-result
   [driver {:keys [conn-spec output-table database] :as transform-details} _opts]
-  (let [table-exists? (driver/table-exists? driver database
-                                            {:schema (namespace output-table)
-                                             :name   (name output-table)})]
+  (let [table-exists? (output-table-exists? driver database transform-details)]
     (cond
       (or (not table-exists?)
           (driver/database-supports? driver :create-or-replace-table database))
@@ -261,18 +267,19 @@
 
 (defn compile-merge
   "Returns `[sql params]` queries that upsert the rows of `select` (a compiled `{:query sql :params}`)
-   into `target`. `merge-spec` is `{:unique-key [col-names] :columns [all-col-names] :delete-strategy k}`."
-  [driver target select {:keys [unique-key delete-strategy] :or {delete-strategy :in}}]
-  (let [temp (driver.u/temp-table-name driver target)]
+   into `target`. `merge-spec` is `{:unique-key [col-names] :columns [all-col-names] :delete-strategy k}`, with the
+   `:output-db` that `target` is in when that can be another one than the connection's."
+  [driver target select {:keys [unique-key delete-strategy output-db] :or {delete-strategy :in}}]
+  (let [temp   (sql.qp/output-table-identifier output-db (driver.u/temp-table-name driver target))
+        target (sql.qp/output-table-identifier output-db target)]
     [(driver/compile-transform driver {:query select, :output-table temp})
      (merge-delete-query driver target temp unique-key delete-strategy)
      (merge-insert-query driver target temp)
      (driver/compile-drop-table driver temp)]))
 
 (mu/defmethod driver/run-transform! [:sql :table-incremental] :- ::driver/run-transform-result
-  [driver {:keys [conn-spec database output-table query] :as transform-details} {merge-opts :merge}]
-  (let [table-exists? (driver/table-exists? driver database {:schema (namespace output-table)
-                                                             :name   (name output-table)})]
+  [driver {:keys [conn-spec database output-db output-table query] :as transform-details} {merge-opts :merge}]
+  (let [table-exists? (output-table-exists? driver database transform-details)]
     (cond
       ;; First run — no target yet — create it.
       (not table-exists?)
@@ -282,7 +289,7 @@
       merge-opts
       (let [results (driver/execute-raw-queries!
                      driver conn-spec
-                     (compile-merge driver output-table query merge-opts))]
+                     (compile-merge driver output-table query (assoc merge-opts :output-db output-db)))]
         {:rows-affected (reduce max 0 (keep :rows-affected results))})
 
       ;; Append.

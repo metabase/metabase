@@ -102,6 +102,17 @@
 
 ;;; ------------------------------------------------- Transfer Strategies -------------------------------------------------
 
+(defn- output-table
+  "The identifier of the table of `target`."
+  [driver {:keys [db] :as target}]
+  (sql.qp/output-table-identifier db (transforms-base.u/qualified-table-name driver target)))
+
+(defn- temp-output-table
+  "The identifier of a temporary table that stands in for the table of `target`."
+  [driver {:keys [db] :as target}]
+  (let [schema (namespace (transforms-base.u/qualified-table-name driver target))]
+    (sql.qp/output-table-identifier db (transforms-base.u/temp-table-name driver schema))))
+
 (defn- table-schema [table-name metadata indexes]
   (cond-> {:name (if (keyword? table-name) table-name (keyword table-name))
            :columns (mapv (fn [{:keys [name base_type]}]
@@ -126,9 +137,10 @@
 
 (defn- transfer-with-rename-tables-strategy!
   "Transfer data using the rename-tables*! multimethod with atomicity guarantees."
-  [driver db-id table-name metadata indexes data-source]
-  (let [source-table-name (transforms-base.u/temp-table-name driver (namespace table-name))
-        temp-table-name (u/poll {:thunk #(transforms-base.u/temp-table-name driver (namespace table-name))
+  [driver db-id target metadata indexes data-source]
+  (let [table-name (output-table driver target)
+        source-table-name (temp-output-table driver target)
+        temp-table-name (u/poll {:thunk #(temp-output-table driver target)
                                  :done? #(not= source-table-name %)
                                  :interval-ms 1})]
     (log/info "Using rename-tables strategy with atomicity guarantees")
@@ -146,8 +158,9 @@
 
 (defn- transfer-with-create-drop-rename-strategy!
   "Transfer data using create + drop + rename to minimize time without data."
-  [driver db-id table-name metadata indexes data-source]
-  (let [source-table-name (transforms-base.u/temp-table-name driver (namespace table-name))]
+  [driver db-id target metadata indexes data-source]
+  (let [table-name (output-table driver target)
+        source-table-name (temp-output-table driver target)]
     (log/info "Using create-drop-rename strategy to minimize downtime")
     (try
       (create-table-and-insert-data! driver db-id (table-schema source-table-name metadata indexes) data-source)
@@ -162,29 +175,34 @@
 
 (defn- transfer-with-drop-create-fallback-strategy!
   "Transfer data using drop + create fallback strategy."
-  [driver db-id table-name metadata indexes data-source]
+  [driver db-id target metadata indexes data-source]
   (log/info "Using drop-create fallback strategy")
-  (try
-    (transforms-base.u/drop-table! driver db-id table-name)
-    (create-table-and-insert-data! driver db-id (table-schema table-name metadata indexes) data-source)
-    (catch Exception e
-      (log/errorf "Failed to transfer data using drop-create fallback strategy: %s" (ex-message e))
-      (throw e))))
+  (let [table-name (output-table driver target)]
+    (try
+      (transforms-base.u/drop-table! driver db-id table-name)
+      (create-table-and-insert-data! driver db-id (table-schema table-name metadata indexes) data-source)
+      (catch Exception e
+        (log/errorf "Failed to transfer data using drop-create fallback strategy: %s" (ex-message e))
+        (throw e)))))
 
 (defn- upsert-with-merge-strategy!
-  "Upsert the staged data into `table-name`, keyed on `unique-key` (a vector of column names)."
-  [driver db table-name metadata data-source unique-key]
+  "Upsert the staged data into the table of `target`, keyed on `unique-key` (a vector of column names)."
+  [driver db target metadata data-source unique-key]
   (let [db-id   (:id db)
-        staging (transforms-base.u/temp-table-name driver (namespace table-name))]
+        staging (temp-output-table driver target)]
     (transforms-base.u/validate-merge-unique-key! unique-key (mapv :name (:fields metadata)))
     (create-table-and-insert-data! driver db-id (table-schema staging metadata nil) data-source)
     (try
       (let [[sql & params] (sql.qp/format-honeysql driver {:select [:*], :from [staging]})
             select     {:query sql, :params (vec params)}
             merge-spec {:unique-key unique-key
-                        :columns    (mapv :name (:fields metadata))}]
+                        :columns    (mapv :name (:fields metadata))
+                        :output-db  (:db target)}]
         (driver/execute-raw-queries! driver (driver/connection-spec driver db)
-                                     (driver.sql/compile-merge driver table-name select merge-spec)))
+                                     (driver.sql/compile-merge driver
+                                                               (transforms-base.u/qualified-table-name driver target)
+                                                               select
+                                                               merge-spec)))
       (finally
         (transforms-base.u/drop-table! driver db-id staging)))))
 
@@ -201,7 +219,7 @@
   (if (transforms-base.u/full-incremental-run? transform)
     ((get-method transfer-file-to-db :table) driver db transform metadata temp-file)
     ;; Normal incremental: append (or merge) if table exists, create if it doesn't
-    (let [table-name (transforms-base.u/qualified-table-name driver target)
+    (let [table-name (output-table driver target)
           table-exists? (transforms-base.u/target-table-exists? transform)
           data-source {:type :jsonl-file
                        :file temp-file}
@@ -215,7 +233,7 @@
                                          data-source))
 
         unique-key
-        (upsert-with-merge-strategy! driver db table-name metadata data-source unique-key)
+        (upsert-with-merge-strategy! driver db target metadata data-source unique-key)
 
         :else
         ;; Append into an existing table: no create, so no inline indexes to apply.
@@ -225,7 +243,7 @@
   [driver {db-id :id :as db}
    {:keys [target] :as transform}
    metadata temp-file]
-  (let [table-name (transforms-base.u/qualified-table-name driver target)
+  (let [table-name (output-table driver target)
         table-exists? (transforms-base.u/target-table-exists? transform)
         indexes (:indexes target)
         data-source {:type :jsonl-file
@@ -237,15 +255,15 @@
         (create-table-and-insert-data! driver db-id (table-schema table-name metadata indexes) data-source))
 
       (driver.u/supports? driver :atomic-renames db)
-      (transfer-with-rename-tables-strategy! driver db-id table-name metadata indexes data-source)
+      (transfer-with-rename-tables-strategy! driver db-id target metadata indexes data-source)
 
       ;; Not atomic. Drivers that end up here support `:test/python-transforms-without-atomic-renames` in tests.
       (driver.u/supports? driver :rename db)
-      (transfer-with-create-drop-rename-strategy! driver db-id table-name metadata indexes data-source)
+      (transfer-with-create-drop-rename-strategy! driver db-id target metadata indexes data-source)
 
       ;; Not atomic. Drivers that end up here support `:test/python-transforms-without-renames` in tests.
       :else
-      (transfer-with-drop-create-fallback-strategy! driver db-id table-name metadata indexes data-source))))
+      (transfer-with-drop-create-fallback-strategy! driver db-id target metadata indexes data-source))))
 
 ;;; ------------------------------------------------- Cancellation -------------------------------------------------
 

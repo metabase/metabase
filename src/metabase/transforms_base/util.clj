@@ -847,13 +847,20 @@
   (when transform-id
     (table-index/mark-table-index-failed! transform-id (reconcile/index-name index) (ex-message t))))
 
+(mu/defn- index-schema :- [:maybe :string]
+  "The schema argument of the driver's index functions for the table of `target`. On MySQL that argument is a database,
+  which a workspace target has in `:db`."
+  [{:keys [db schema]} :- ::transforms-base.schema/indexed-target]
+  (if (str/blank? schema) (or db schema) schema))
+
 (mu/defn- apply-standalone-indexes!
   "Create the target's `:standalone` indexes as separate DDL, now that the table exists. `:inline` kinds render at
   table creation, so they're filtered out here. Each create uses `:if-not-exists`, so re-applying is a no-op. On a
   per-index DDL throw, marks the request failed (when `:transform-id` is set) and re-throws."
-  [database                                               :- ::lib.schema.metadata/database
-   {:keys [indexes schema transform-id] table-name :name} :- ::transforms-base.schema/indexed-target]
+  [database                                                   :- ::lib.schema.metadata/database
+   {:keys [indexes transform-id] table-name :name :as target} :- ::transforms-base.schema/indexed-target]
   (let [driver     (:engine database)
+        schema     (index-schema target)
         methods    (driver/supported-index-methods driver database)
         standalone (filter #(= :standalone (get-in methods [(:kind %) :lifecycle])) indexes)]
     (when (seq standalone)
@@ -918,8 +925,9 @@
                     (table-index/select-for-verification (:id transform) (:index-request-ids target))
                     (table-index/select-for-transform (:id transform)))]
       (when-let [managed (seq managed)]
-        (let [database (driver.u/lib-database (transforms-base.i/target-db-id transform))
-              {:keys [schema] table-name :name} (:target transform)]
+        (let [database   (driver.u/lib-database (transforms-base.i/target-db-id transform))
+              schema     (index-schema target)
+              table-name (:name target)]
           (when-some [warehouse-indexes (try
                                           (reconcile/fetch-warehouse-indexes database schema table-name)
                                           (catch Exception e
