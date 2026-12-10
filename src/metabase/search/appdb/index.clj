@@ -99,7 +99,7 @@
       ;; For debugging, make it clear why we are not tracking the given metadata.
       [(keyword (name status) "not-found") (keyword table-name)])))
 
-(defn- sync-tracking-atoms!
+(defn sync-tracking-atoms!
   "Sync the tracked index tables of the worktree this thread works in with the current database metadata state.
   Returns the new state."
   []

@@ -248,6 +248,10 @@
 (defmethod search.engine/serves-worktree? :search.engine/appdb [_]
   (search.index/has-active-table?))
 
+(defmethod search.engine/sync-worktree-tracking! :search.engine/appdb [_]
+  (search.index/sync-tracking-atoms!)
+  nil)
+
 (defmethod search.engine/build-worktree-index! :search.engine/appdb [_]
   ;; The table becomes active only once it holds every document, so a search never reads a partial index.
   (search.index/maybe-create-pending!)

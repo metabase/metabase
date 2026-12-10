@@ -2,9 +2,12 @@
   (:require
    [clojure.test :refer [deftest is]]
    [metabase.app-db.core :as mdb]
+   [metabase.util :as u]
    [metabase.util.quick-task :as quick-task]
    [toucan2.connection :as t2.conn]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (java.util.concurrent ExecutorService Executors)))
 
 (set! *warn-on-reflection* true)
 
@@ -44,3 +47,11 @@
                                             2000)))
     (is (true? (deref started 0 :not-started)))
     (is (true? (deref interrupted 5000 :not-interrupted)))))
+
+(deftest task-runs-on-a-thread-named-after-the-executor-test
+  (let [executor (Executors/newSingleThreadExecutor (u/thread-factory "quick-task-test-%d"))]
+    (try
+      (is (= "quick-task-test-1"
+             @(quick-task/submit-task! executor #(.getName (Thread/currentThread)))))
+      (finally
+        (.shutdownNow ^ExecutorService executor)))))

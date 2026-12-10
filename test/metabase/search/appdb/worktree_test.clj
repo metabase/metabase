@@ -16,9 +16,12 @@
    [metabase.search.worktree :as search.worktree]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.util.i18n :as i18n]
    [metabase.util.json :as json]
    [metabase.util.quick-task :as quick-task]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (java.util.concurrent Executors RejectedExecutionException)))
 
 (set! *warn-on-reflection* true)
 
@@ -380,6 +383,17 @@
                 (is (= {:again nil, :builds 2}
                        {:again again, :builds @builds}))))))))))
 
+(deftest ^:synchronized rejected-builds-release-their-claim-test
+  (when config/ee-available?
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "rejected-build-test-branch"}]
+      (let [shut-down (doto (Executors/newSingleThreadExecutor) (.shutdown))]
+        (mdb/with-worktree-scope worktree-id
+          (mt/with-dynamic-fn-redefs [search.worktree/build-executor (constantly shut-down)]
+            (is (thrown? RejectedExecutionException (search.worktree/request-index-build!))))
+          (mt/with-dynamic-fn-redefs [search.worktree/served? (constantly true)]
+            (testing "a build that its executor rejects leaves the next request free to claim the build"
+              (is (future? (some-> (search.worktree/request-index-build!) (doto deref)))))))))))
+
 (deftest ^:synchronized builds-do-not-wait-behind-quick-tasks-test
   (when config/ee-available?
     (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "build-executor-test-branch"}]
@@ -457,3 +471,19 @@
                                                    (events/publish-event! :event/setting-update
                                                                           {:details {:key :site-locale}}))))
                           worktree-ids)))))))))
+
+(deftest ^:synchronized builds-after-a-locale-change-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    (worktree.tu/with-committed-worktree [worktree-id]
+      (mdb/with-worktree-scope worktree-id
+        @(search.worktree/request-index-build!)
+        ;; read through the tracking, which then holds off its next sync for minutes, as on a running node
+        (let [old-index (search.index/active-table)]
+          (binding [i18n/*site-locale-override* (if (= "de" (i18n/site-locale-string)) "fr" "de")]
+            @(search.worktree/request-index-build!)
+            (testing "a build after a change of the site locale builds the worktree's index in the new locale"
+              (is (=? {:old-index some?
+                       :active    (every-pred some? #(not= old-index %))}
+                      {:old-index old-index
+                       :active    (:active (#'search.index/database-indexes))})))))))))

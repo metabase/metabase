@@ -131,6 +131,16 @@
 
 (defmethod serves-worktree? :default [_engine] false)
 
+(defmulti sync-worktree-tracking!
+  "Sync what `engine` tracks of the indexes of the remote sync worktree this thread works in with the app DB, so that
+  [[serves-worktree?]] reflects the current state rather than a cached one.
+  Returns nil."
+  {:arglists '([engine])}
+  identity
+  :hierarchy #'search.hierarchy/hierarchy)
+
+(defmethod sync-worktree-tracking! :default [_engine] nil)
+
 (defmulti build-worktree-index!
   "Build the index of the remote sync worktree, other than the default one, that this thread works in, and
   make it active once it holds every document.

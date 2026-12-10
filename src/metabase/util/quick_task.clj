@@ -45,38 +45,48 @@
              (conj wrappers [k wrap]))))
   nil)
 
+(defn- run-on-named-thread-with-timeout!
+  "Run `f` as [[run-with-timeout!]] does, on a thread named `thread-name`, or with the name of [[thread-factory]] when
+  it is nil."
+  [f timeout-ms thread-name]
+  (let [timeout-ms (long timeout-ms)
+        fut        (FutureTask. ^Callable (bound-fn* f))
+        t          (.newThread ^ThreadFactory thread-factory ^Runnable fut)]
+    (some->> thread-name (.setName t))
+    (.start t)
+    (try
+      (.get fut timeout-ms TimeUnit/MILLISECONDS)
+      (catch TimeoutException _
+        (log/warnf "Task exceeded timeout of %d ms, interrupting it" timeout-ms)
+        (.cancel fut true)
+        nil)
+      (catch InterruptedException _
+        (.interrupt (Thread/currentThread)))
+      (catch Exception e
+        (log/warnf "Task threw exception: %s" (ex-message e))))))
+
 (defn run-with-timeout!
   "Run `f` on a thread of its own and return its result, or log a warning and return nil when `f` throws or runs longer
   than `timeout-ms`, by default [[task-timeout-ms]], in which case its thread is interrupted and not waited for."
   ([f]
    (run-with-timeout! f (task-timeout-ms)))
   ([f timeout-ms]
-   (let [timeout-ms (long timeout-ms)
-         fut        (FutureTask. ^Callable (bound-fn* f))
-         t          (.newThread ^ThreadFactory thread-factory ^Runnable fut)]
-     (.start t)
-     (try
-       (.get fut timeout-ms TimeUnit/MILLISECONDS)
-       (catch TimeoutException _
-         (log/warnf "Task exceeded timeout of %d ms, interrupting it" timeout-ms)
-         (.cancel fut true)
-         nil)
-       (catch InterruptedException _
-         (.interrupt (Thread/currentThread)))
-       (catch Exception e
-         (log/warnf "Task threw exception: %s" (ex-message e)))))))
+   (run-on-named-thread-with-timeout! f timeout-ms nil)))
 
 (defn- submit-now!
   ^Future [^ExecutorService executor-service ^Callable f]
   (let [task       (bound-fn* f)
         timeout-ms (task-timeout-ms)]
-    (.submit executor-service ^Callable (fn [] (run-with-timeout! task timeout-ms)))))
+    ;; The task runs on a thread named after the executor's, so that logs and thread dumps name the caller's work.
+    (.submit executor-service ^Callable (fn []
+                                          (run-on-named-thread-with-timeout!
+                                           task timeout-ms (.getName (Thread/currentThread)))))))
 
 (defn submit-task!
   "Submit a task to the single thread executor, or to `executor-service`, which queues the tasks of a caller that
   should not wait behind these.
-  Each task is run on a separate thread with a timeout controlled by the `MB_QUICK_TASK_TIMEOUT_MINUTES` env var
-  (default 120 minutes).
+  Each task is run on a separate thread, named as the executor's threads are, with a timeout controlled by the
+  `MB_QUICK_TASK_TIMEOUT_MINUTES` env var (default 120 minutes).
   If a task exceeds the timeout, it is cancelled and the executor moves on to the next queued task.
   This prevents a single stuck task from blocking all subsequent tasks.
   The task conveys the bindings of the submitting thread as the [[register-submission-wrapper!]] wrappers leave them,

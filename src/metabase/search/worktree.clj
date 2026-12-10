@@ -60,6 +60,11 @@
   []
   (boolean (some search.engine/serves-worktree? (search.engine/active-engines))))
 
+(defn- sync-tracking!
+  "Sync what each active engine tracks of the indexes of the remote sync worktree this thread works in with the app DB."
+  []
+  (run! search.engine/sync-worktree-tracking! (search.engine/active-engines)))
+
 (defn build-worktree-index!
   "Build the indexes of the remote sync worktree, other than the default one, that this thread works in, for
   each active engine that implements [[search.engine/build-worktree-index!]], making each active once it is complete.
@@ -107,27 +112,38 @@
   another thread, unless this node is building them already, or the delay after a failed build has not passed.
   The build gives up when another build holds the lock, and does nothing when an active engine serves the worktree
   already, as when another node has built the indexes meanwhile.
-  Returns the `Future` of the build, or nil."
+  Returns the `Future` of the build, or nil.
+  Throws what the submission of the build throws, as when its executor rejects it."
   []
   (when (mdb/non-default-worktree?)
     (let [worktree-id (mdb/worktree-id)]
       (when (claim-build! worktree-id)
-        ;; a quick task runs outside any transaction of the caller, on a connection of its own
-        (quick-task/submit-task!
-         (build-executor)
-         (fn []
-           (let [failed? (volatile! true)]
-             (try
-               (do-with-build-lock
-                #(when-not (served?)
-                   (build-worktree-index!)))
-               (vreset! failed? false)
-               (catch Exception e
-                 (if (:lock-names (ex-data e))
-                   (log/debugf "Another build holds the lock; the index of worktree %d is built later" worktree-id)
-                   (log/errorf e "Failed to build the search index of worktree %d" worktree-id)))
-               (finally
-                 (release-build! worktree-id @failed?))))))))))
+        (try
+          ;; a quick task runs outside any transaction of the caller, on a connection of its own
+          (quick-task/submit-task!
+           (build-executor)
+           (fn []
+             (let [failed? (volatile! true)]
+               (try
+                 (do-with-build-lock
+                  (fn []
+                    ;; An engine may track the worktree's indexes from a read minutes old, which after a change of the
+                    ;; site locale still names the index in the old one.
+                    (sync-tracking!)
+                    (when-not (served?)
+                      (build-worktree-index!))))
+                 (vreset! failed? false)
+                 (catch Exception e
+                   (if (:lock-names (ex-data e))
+                     (log/debugf "Another build holds the lock; the index of worktree %d is built later" worktree-id)
+                     (log/errorf e "Failed to build the search index of worktree %d" worktree-id)))
+                 (finally
+                   (release-build! worktree-id @failed?))))))
+          (catch Throwable e
+            ;; The task never ran, so its `finally` cannot release the claim. A failed submission, as when the executor
+            ;; has shut down, says nothing of the build, so the next request may claim it at once.
+            (release-build! worktree-id false)
+            (throw e)))))))
 
 (defn request-index-builds!
   "Request, with [[request-index-build!]], the build of the indexes of every remote sync worktree but the default one.
