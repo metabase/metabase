@@ -20,20 +20,13 @@ import { CheckboxValueList } from "./CheckboxValueList";
 const PICKER_MESSAGE_HEIGHT = "3.5rem";
 
 const PickerMessage = ({ children }: { children: string }) => (
-  <Text
-    w="20rem"
-    h={PICKER_MESSAGE_HEIGHT}
-    c="text-secondary"
-    px="lg"
-    py="lg"
-    truncate
-  >
+  <Text h={PICKER_MESSAGE_HEIGHT} c="text-secondary" px="lg" py="lg" truncate>
     {children}
   </Text>
 );
 
 const PickerLoader = () => (
-  <Center w="20rem" h={PICKER_MESSAGE_HEIGHT}>
+  <Center h={PICKER_MESSAGE_HEIGHT}>
     <Loader size="sm" />
   </Center>
 );

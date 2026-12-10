@@ -1,6 +1,7 @@
 import { match } from "ts-pattern";
 
 import type { ValuePickerProps } from "metabase/filter-bar";
+import { Box } from "metabase/ui";
 import * as Lib from "metabase-lib";
 import type { FieldId } from "metabase-types/api";
 
@@ -62,12 +63,14 @@ export const renderValuePicker = (query: Lib.Query, props: ValuePickerProps) =>
     .with(
       { type: "field-values" },
       ({ fieldId, canListValues, canSearchValues }) => (
-        <FieldValuesList
-          {...props}
-          fieldId={fieldId}
-          canListValues={canListValues}
-          canSearchValues={canSearchValues}
-        />
+        <Box w="20rem">
+          <FieldValuesList
+            {...props}
+            fieldId={fieldId}
+            canListValues={canListValues}
+            canSearchValues={canSearchValues}
+          />
+        </Box>
       ),
     )
     .with(null, () => null)

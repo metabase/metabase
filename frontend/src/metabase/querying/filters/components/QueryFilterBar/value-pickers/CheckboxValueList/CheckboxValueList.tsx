@@ -10,7 +10,6 @@ import { t } from "ttag";
 
 import type { KeyHandler } from "metabase/filter-bar";
 import {
-  Box,
   Checkbox,
   Combobox,
   Flex,
@@ -126,41 +125,39 @@ export const CheckboxValueList = ({
 
   return (
     <Combobox store={store}>
-      <Box w="20rem">
-        {topContent}
-        <ScrollArea.Autosize
-          mah="25rem"
-          type="auto"
-          styles={{ content: { minWidth: 0 } }} // only autosize vertically
+      {topContent}
+      <ScrollArea.Autosize
+        mah="25rem"
+        type="auto"
+        styles={{ content: { minWidth: 0 } }} // only autosize vertically
+      >
+        <Combobox.Options
+          px="lg"
+          py="md"
+          // clear keyboard-managed highlight when selecting by clicking
+          onMouseDown={resetSelectedOption}
         >
-          <Combobox.Options
-            px="lg"
-            py="md"
-            // clear keyboard-managed highlight when selecting by clicking
-            onMouseDown={resetSelectedOption}
-          >
-            {allowSelectAll && !isSearching && (
-              <Row
-                label={t`Select all`}
-                isChecked={isSelectedAll}
-                isIndeterminate={isSelectedAllIndeterminate}
-                isStacked
-                onClick={() =>
-                  onChange(isSelectedAll ? [] : items.map(({ value }) => value))
-                }
-              />
-            )}
-            {items.map(({ value, label, isChecked }) => (
-              <Row
-                key={value}
-                label={label}
-                isChecked={isChecked}
-                onClick={() => onChange(toggleValue(selectedValues, value))}
-              />
-            ))}
-          </Combobox.Options>
-        </ScrollArea.Autosize>
-      </Box>
+          {allowSelectAll && !isSearching && (
+            <Row
+              label={t`Select all`}
+              isChecked={isSelectedAll}
+              isIndeterminate={isSelectedAllIndeterminate}
+              isStacked
+              onClick={() =>
+                onChange(isSelectedAll ? [] : items.map(({ value }) => value))
+              }
+            />
+          )}
+          {items.map(({ value, label, isChecked }) => (
+            <Row
+              key={value}
+              label={label}
+              isChecked={isChecked}
+              onClick={() => onChange(toggleValue(selectedValues, value))}
+            />
+          ))}
+        </Combobox.Options>
+      </ScrollArea.Autosize>
     </Combobox>
   );
 };
