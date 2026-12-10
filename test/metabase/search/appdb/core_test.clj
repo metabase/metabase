@@ -5,14 +5,19 @@
    [metabase.audit-app.events.audit-log]
    [metabase.events.core :as events]
    [metabase.global-system.mutable-component :as mc]
+   [metabase.lib.core :as lib]
+   [metabase.queries.models.card :as card]
    [metabase.search.appdb.core]
    [metabase.search.appdb.index :as search.index]
    [metabase.search.core :as search]
    [metabase.search.db :as search.db]
    [metabase.search.engine :as search.engine]
+   [metabase.search.impl :as search.impl]
    [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.tracing.core :as tracing]
+   [metabase.tracing.test-util :as tracing.tu]
    [toucan2.connection :as t2.conn]
    [toucan2.core :as t2]))
 
@@ -93,3 +98,50 @@
           (mt/with-temporary-setting-values [site-locale "de"]
             (is (not= english-index (search.index/active-table)))
             (is (= [["card" "Häuser"]] (search.index/search "haus")))))))))
+
+(defn- timing-search-context []
+  (search.impl/search-context {:current-user-id             (mt/user->id :crowberto)
+                               :is-superuser?               true
+                               :is-impersonated-user?       false
+                               :is-sandboxed-user?          false
+                               :is-routed-user?             false
+                               :models                     #{"card"}
+                               :search-string              "ibis"
+                               :search-engine              "appdb"
+                               :calculate-available-models? true
+                               :limit                      2}))
+
+(deftest search-stage-timings-test
+  (search.tu/with-temp-index-table
+    (mt/with-model-cleanup [:model/Card]
+      (mt/with-current-user (mt/user->id :crowberto)
+        (card/create-cards! (for [bird-name ["ibis one" "ibis two" "ibis three" "ibis four"]]
+                              {:name                   bird-name
+                               :creator_id             (mt/user->id :crowberto)
+                               :database_id            (mt/id)
+                               :display                :table
+                               :visualization_settings {}
+                               :dataset_query          (lib/native-query (mt/metadata-provider) "SELECT 1")}))
+        (tracing.tu/with-span-exporter [exporter]
+          (mt/with-dynamic-fn-redefs [tracing/group-enabled? #(= % :search)]
+            (is (= 2 (count (:data (search.impl/search (timing-search-context))))))
+            (is (=? {"search.query" {:search.engine "appdb", :search.row_count 4, :search.outcome "success"}
+                     "search.rank" {:search.row_count 4, :search.outcome "success"}
+                     "search.page" {:search.row_count 2, :search.outcome "success"}}
+                    (into {} (map (fn [{:keys [name attrs]}] [name (update-keys attrs keyword)]))
+                          (tracing.tu/finished-spans exporter))))))))))
+
+(deftest failed-query-timing-test
+  (search.tu/with-temp-index-table
+    (mt/with-current-user (mt/user->id :crowberto)
+      (let [failure (ex-info "query failed" {})]
+        (tracing.tu/with-span-exporter [exporter]
+          (mt/with-dynamic-fn-redefs [tracing/group-enabled? #(= % :search)
+                                      search.db/scored-search-rows (fn [& _] (throw failure))]
+            (is (identical? failure (try (search.impl/search (timing-search-context))
+                                         (catch Exception e e))))
+            (is (= {"search.query" "error", "search.rank" "error", "search.execute" "error"}
+                   (into {} (keep (fn [{:keys [name attrs]}]
+                                    (when-let [outcome (get attrs "search.outcome")]
+                                      [name outcome])))
+                         (tracing.tu/finished-spans exporter))))))))))

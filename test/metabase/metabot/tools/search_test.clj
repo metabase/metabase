@@ -26,6 +26,8 @@
    [metabase.segments.models.segment :as segment]
    [metabase.test :as mt]
    [metabase.test.util :as tu]
+   [metabase.tracing.core :as tracing]
+   [metabase.tracing.test-util :as tracing.tu]
    [metabase.transforms.feature-gating :as transforms.gating]
    [metabase.util :as u]
    [metabase.util.malli.registry :as mr]
@@ -1831,3 +1833,109 @@
               (is (= {:source_unavailable true}
                      (select-keys metric metric-source-keys))
                   "the source is explicitly marked unavailable"))))))))
+
+(deftest queue-timeout-metrics-test
+  (mt/with-test-user :rasta
+    (mt/with-prometheus-system! [_ system]
+      (do-with-search-turns
+       0 0
+       (fn [_]
+         (do-with-search-stub!
+          [:search.engine/appdb] {}
+          (fn []
+            (doseq [args [{:term-queries ["orders"]} {:filters-only? true}]]
+              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Too many searches" (search/search args))))
+            (is (= 2.0 (mt/metric-value system :metabase-search/permit-attempts {:outcome "timeout"}))))))))))
+
+(deftest interrupted-search-stops-its-workers-test
+  (testing "interrupting a search cancels its workers, and they take no further queries"
+    (mt/with-test-user :rasta
+      (mt/with-prometheus-system! [_ system]
+        (do-with-search-turns
+         0 60000
+         (fn [^Semaphore permits]
+           (do-with-search-stub!
+            [:search.engine/appdb] {}
+            (fn []
+              ;; More queries than workers, so a worker that swallowed the interrupt would wait for another permit.
+              (let [call (term-search! (mapv #(str "term " %) (range 7)))]
+                (is (u/poll {:thunk #(.getQueueLength permits), :done? #(= 5 %), :timeout-ms 5000}))
+                (future-cancel call)
+                (is (u/poll {:thunk #(.getQueueLength permits), :done? zero?, :timeout-ms 5000}))
+                ;; A worker leaves the queue just before it records its wait.
+                (is (u/poll {:thunk      #(mt/metric-value system :metabase-search/permit-attempts
+                                                           {:outcome "interrupted"})
+                             :done?      #(= 5.0 %)
+                             :timeout-ms 5000}))))))))))
+  (testing "an interrupted filters-only search, which waits on the calling thread, keeps the interrupt flag set"
+    (mt/with-test-user :rasta
+      (do-with-search-turns
+       0 60000
+       (fn [^Semaphore permits]
+         (do-with-search-stub!
+          [:search.engine/appdb] {}
+          (fn []
+            (let [flag-set? (promise)
+                  thread    (Thread. ^Runnable (bound-fn []
+                                                 (try
+                                                   (search/search {:filters-only? true})
+                                                   (catch InterruptedException _
+                                                     (deliver flag-set? (.isInterrupted (Thread/currentThread)))))))]
+              (.start thread)
+              (is (u/poll {:thunk #(.getQueueLength permits), :done? #(= 1 %), :timeout-ms 5000}))
+              (.interrupt thread)
+              (is (true? (deref flag-set? 5000 ::timed-out)))))))))))
+
+(deftest fused-page-query-spans-test
+  (mt/with-test-user :crowberto
+    (mt/with-dynamic-fn-redefs [tracing/group-enabled?        #(= % :search)
+                                search.engine/active-engines  (constantly [:search.engine/appdb])
+                                search.engine/default-engine  (constantly :search.engine/appdb)
+                                search-core/ranked-results    (constantly [])]
+      (doseq [[args length] [[{:term-queries ["id" "orders"]} 6] [{:filters-only? true} 0]]]
+        (tracing.tu/with-span-exporter [exporter]
+          (search/search args)
+          (is (=? [{:name "search.page", :attrs {"search.has_query" (pos? length), "search.query_length" length}}
+                   {:name "search.enrich", :attrs {"search.has_query" (pos? length), "search.query_length" length}}]
+                  (filter #(contains? #{"search.page" "search.enrich"} (:name %))
+                          (tracing.tu/finished-spans exporter)))))))))
+
+(deftest search-operation-and-permit-metrics-test
+  (mt/with-test-user :crowberto
+    (mt/with-prometheus-system! [_ system]
+      (with-redefs [search.engine/disjunction (fn [_ terms] terms)]
+        (do-with-search-stub!
+         [:search.engine/appdb]
+         {"orders" []}
+         (fn []
+           (is (= "incomplete"
+                  (get-in (invoke-search [#'search/search-tool] {:keyword_queries ["orders" "broken"]})
+                          [:structured-output :empty_reason])))
+           (is (= ::search/missing-query
+                  (get-in (invoke-search [#'search/search-tool] {}) [:error :code])))
+           (is (= ::search/search-failed
+                  (get-in (invoke-search [#'search/search-tool] {:keyword_queries ["broken"]}) [:error :code])))
+           (is (empty? (search/search {:term-queries ["orders"]})))
+           (doseq [[outcome expected] [["partial" 1.0] ["rejected" 1.0] ["error" 1.0] ["success" 0.0]]]
+             (is (= expected (mt/metric-value system :metabase-search/operations
+                                              {:caller "metabot", :outcome outcome}))))
+           (is (= 4.0 (mt/metric-value system :metabase-search/permit-attempts {:outcome "acquired"})))))))))
+
+(deftest tool-response-formatting-failure-counts-as-search-error-test
+  (mt/with-test-user :crowberto
+    (mt/with-prometheus-system! [_ system]
+      (mt/with-dynamic-fn-redefs [search/search (constantly [])
+                                  search/format-search-output (fn [& _] (throw (ex-info "Formatting failed" {})))]
+        (is (= :internal (get-in (invoke-search [#'search/search-tool] {:keyword_queries ["orders"]}) [:error :code])))
+        (is (= 1.0 (mt/metric-value system :metabase-search/operations {:caller "metabot", :outcome "error"})))))))
+
+(deftest portable-id-lookup-failure-propagates-test
+  (mt/with-test-user :crowberto
+    (let [failure (ex-info "Portable ID lookup failed" {})]
+      (mt/with-dynamic-fn-redefs [search.engine/default-engine           (constantly :search.engine/appdb)
+                                  search.engine/active-engines           (constantly [:search.engine/appdb])
+                                  search-core/ranked-results
+                                  (constantly [{:model "card", :id 1, :name "Ibis"}])
+                                  search/enrich-with-portable-entity-ids (fn [_] (throw failure))]
+        (is (identical? failure (try (search/search {:term-queries ["ibis"]})
+                                     (catch Exception e e))))))))

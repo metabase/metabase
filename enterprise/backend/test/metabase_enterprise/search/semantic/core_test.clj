@@ -225,7 +225,9 @@
                                                                     :metabase-search/semantic-results-before-fallback
                                                                     + cnt))
                                                            nil)]
-            (with-search-engine-mocks! [semantic-result] fallback-results
+            (with-search-engine-mocks! [semantic-result] (fn [ctx]
+                                                           (is (= :search.engine/semantic (:telemetry-engine ctx)))
+                                                           fallback-results)
               (fn []
                 (let [results (semantic.core/results search-ctx)]
                   (testing "semantic result comes first"
@@ -355,7 +357,9 @@
         (mt/with-dynamic-fn-redefs
           [semantic.pgvector-api/query          (fn [& _] (throw (ex-info "Semantic search unavailable" {})))
            search.engine/fallback-engine        (constantly :search.engine/in-place)
-           search.db/in-place-search-reducible  (constantly fallback-results)
+           search.db/in-place-search-reducible  (fn [ctx]
+                                                  (is (= :search.engine/semantic (:telemetry-engine ctx)))
+                                                  fallback-results)
            analytics/inc!                       (fn [metric & _] (swap! metrics update metric (fnil inc 0)))]
           (let [results (search.engine/results (assoc search-context :on-engine #(swap! engines conj %)))]
             (is (= [:search.engine/semantic :search.engine/in-place] @engines))

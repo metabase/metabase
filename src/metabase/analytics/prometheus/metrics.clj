@@ -196,12 +196,45 @@
                      {:description "Number of rows in the semantic gate table"})
    (prometheus/gauge :metabase-search/queue-size
                      {:description "Number of updates on the search indexing queue."})
+   (prometheus/histogram :metabase-search/operation-duration-ms
+                         {:description (str "Search duration in milliseconds, once per API search or Metabot search "
+                                            "that reaches its handler, searches with no query text included. MCP and "
+                                            "Agent API searches are not counted. The caller is `api` or `metabot`. "
+                                            "`metabase-search/operations` counts the same searches by outcome.")
+                          :labels      [:caller]
+                          ;; Few edges, to keep the series count down. 30000 is the search-permit timeout and the
+                          ;; default app-DB pool checkout timeout, so the share of searches that took longer than 30 s
+                          ;; reads straight from a bucket.
+                          :buckets     [10 50 100 250 1000 2500 10000 30000]})
+   (prometheus/counter :metabase-search/operations
+                       {:description (str "Searches counted by `metabase-search/operation-duration-ms`, by caller and "
+                                          "outcome. The outcome is `success`, `partial` (a Metabot search completed "
+                                          "although some of its queries failed, for example by timing out waiting "
+                                          "for a shared search permit, even if it found nothing), `rejected` (the "
+                                          "handler threw a 4xx error) or `error`. A Metabot search where no query "
+                                          "succeeds takes the outcome of its first failure, and a permit timeout is "
+                                          "`error`.")
+                        :labels      [:caller :outcome]})
+   (prometheus/histogram :metabase-search/rank-duration-ms
+                         {:description (str "Duration in milliseconds of successful rank stages, by engine (`appdb`, "
+                                            "`in-place` or `semantic`), for nonblank API and Metabot queries. Includes "
+                                            "engine execution and permission filtering, and on the semantic engine any "
+                                            "keyword fallback. One Metabot search can execute several ranks in "
+                                            "parallel.")
+                          :labels      [:engine]
+                          :buckets     [10 50 100 250 1000 2500 10000 30000]})
+   (prometheus/counter :metabase-search/permit-attempts
+                       {:description (str "Attempts to take one of the search permits shared by Metabot, MCP and Agent "
+                                          "API searches, by outcome: `acquired`, `timeout`, `interrupted` or `error`. "
+                                          "API searches take no permit.")
+                        :labels      [:outcome]})
    (prometheus/counter :metabase-search/response-ok
                        {:description "Number of successful search requests."})
    (prometheus/counter :metabase-search/response-error
                        {:description "Number of errors when responding to search requests."})
    (prometheus/histogram :metabase-search/response-results
-                         {:description "Distribution of the total number of results matched by a search request."
+                         {:description (str "Distribution of the total number of results matched by an API search "
+                                            "request, before pagination and capped at 1000.")
                           ;; `:total` is capped at *db-max-results* (1000).
                           :buckets [0 1 2 5 10 25 50 100 250 500 1000]})
    (prometheus/gauge :metabase-search/engine-default

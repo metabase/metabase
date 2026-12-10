@@ -5,6 +5,7 @@
    [clojure.set :as set]
    [clojure.test :refer :all]
    [java-time.api :as t]
+   [metabase.analytics-interface.core :as analytics]
    [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
    [metabase.funnysql.util :as funnysql.util]
@@ -14,11 +15,14 @@
    [metabase.search.appdb.index :as search.index]
    [metabase.search.config :as search.config]
    [metabase.search.core :as search]
+   [metabase.search.engine :as search.engine]
    [metabase.search.impl :as search.impl]
    [metabase.search.in-place.legacy :as search.legacy]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
+   [metabase.tracing.core :as tracing]
+   [metabase.tracing.test-util :as tracing.tu]
    [metabase.transforms.feature-gating :as transforms.gating]
    [toucan2.core :as t2]))
 
@@ -441,3 +445,65 @@
                             (map :id)
                             (filter #{main-card-id card-id})
                             set)))))))))))
+
+(defn- timing-search-context [overrides]
+  (merge {:search-engine                  :search.engine/appdb
+          :search-string                  nil
+          :models                         #{"card"}
+          :archived?                      false
+          :current-user-id                1
+          :is-superuser?                  true
+          :is-data-analyst?                false
+          :is-impersonated-user?           false
+          :is-sandboxed-user?              false
+          :is-routed-user?                 false
+          :model-ancestors?                false
+          :enabled-transform-source-types #{}}
+         overrides))
+
+(deftest ranked-results-timing-test
+  (doseq [[ctx-overrides timed?] [[{:telemetry-caller :api, :search-string "orders"} true]
+                                  [{:telemetry-caller :metabot, :search-engine :search.engine/in-place
+                                    :search-string "orders"} true]
+                                  [{:telemetry-caller :api, :search-string nil} false]
+                                  [{:telemetry-caller :api, :search-engine :search.engine/semantic
+                                    :search-string "orders"} true]
+                                  [{:search-string "orders"} false]]
+          fail? [false true]]
+    (let [observed (atom [])
+          failure  (ex-info "engine failed" {})
+          ctx      (timing-search-context ctx-overrides)]
+      (with-redefs [search.engine/results (fn [_] (if fail? (throw failure) []))]
+        (mt/with-dynamic-fn-redefs [analytics/observe! (fn [& args] (swap! observed conj (vec args)))]
+          (if fail?
+            (is (identical? failure (try (search.impl/ranked-results ctx)
+                                         (catch Exception e e))))
+            (is (empty? (search.impl/ranked-results ctx))))
+          (if (and timed? (not fail?))
+            (is (=? [[:metabase-search/rank-duration-ms {:engine (name (:search-engine ctx))} #(<= 0 %)]]
+                    @observed))
+            (is (empty? @observed))))))))
+
+(deftest search-timing-spans-test
+  (tracing.tu/with-span-exporter [exporter]
+    (with-redefs [search.engine/results (constantly [])]
+      (mt/with-dynamic-fn-redefs [tracing/group-enabled? (fn [group] (= group :search))]
+        (search.impl/search (timing-search-context {}))
+        (is (= #{"search.execute" "search.rank" "search.page"}
+               (set (map :name (tracing.tu/finished-spans exporter)))))
+        (doseq [{:keys [attrs]} (tracing.tu/finished-spans exporter)]
+          (is (= "success" (get attrs "search.outcome")))
+          (is (= "appdb" (get attrs "search.engine")))
+          (is (false? (get attrs "search.has_query")))
+          (is (= 0 (get attrs "search.row_count"))))))))
+
+(deftest ranked-results-lazy-failure-timing-test
+  (let [observed (atom [])
+        failure  (ex-info "fetch failed" {})
+        rows     (reify clojure.lang.IReduceInit
+                   (reduce [_ _ _] (throw failure)))]
+    (with-redefs [search.engine/results (constantly rows)]
+      (mt/with-dynamic-fn-redefs [analytics/observe! (fn [& args] (swap! observed conj (vec args)))]
+        (is (identical? failure (try (search.impl/search (timing-search-context {:telemetry-caller :api, :search-string "orders"}))
+                                     (catch Exception e e))))
+        (is (empty? @observed) "a failed rank is not timed")))))
