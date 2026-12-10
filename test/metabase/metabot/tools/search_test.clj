@@ -350,7 +350,7 @@
                 :notes        ["Total results: 0"
                                "<no-results>"
                                "Only these entity types were searched: dashboard, metric. If other types could match, add them to `entity_types`."
-                               "This Metabot searches only curated content, such as verified items and items in official collections."
+                               "This Metabot searches only curated content, such as verified items and items in official or synced collections."
                                "This Metabot searches only inside its own collection."
                                retry-note
                                "</no-results>"]}
@@ -363,7 +363,7 @@
                 :notes        ["Total results: 0"
                                failed-note
                                "<no-results>"
-                               "This Metabot searches only curated content, such as verified items and items in official collections."
+                               "This Metabot searches only curated content, such as verified items and items in official or synced collections."
                                retry-note
                                "</no-results>"]}
                (explain #'search/search-tool {:keyword_queries ["zzz" "broken"]} {:use_verified_content true})))))))
@@ -827,6 +827,20 @@
     (testing "A result from an engine without the official collection score leaves membership unspecified"
       (let [result (assoc metric :scores [{:name :text, :score 1}])]
         (is (not (contains? (#'search/postprocess-search-result result) :in_library)))))))
+
+(deftest enrich-with-synced-official-test
+  (testing "results in a remote-synced collection are official while the remote sync feature is active"
+    (mt/with-temp [:model/Collection {synced-id :id} {:is_remote_synced true}
+                   :model/Collection {plain-id :id}  {}]
+      (let [results [{:type "metric", :id 1, :official false, :collection {:id synced-id}}
+                     {:type "metric", :id 2, :official false, :collection {:id plain-id}}
+                     {:type "collection", :id synced-id, :official false, :collection {:id "root"}}
+                     {:type "table", :id 3, :collection {:id synced-id}}]
+            enrich  #(mapv :official (#'search/enrich-with-synced-official results))]
+        (mt/with-premium-features #{:remote-sync}
+          (is (= [true false true nil] (enrich))))
+        (mt/with-premium-features #{}
+          (is (= [false false false nil] (enrich))))))))
 
 (deftest search-tool-library-membership-test
   (mt/with-test-user :crowberto

@@ -478,3 +478,19 @@
                       (merge default-search-ctx {:collection 1}))]
           (is (some #{[:= [:inline 0] [:inline 1]]}
                     (tree-seq sequential? seq (:where result)))))))))
+
+(deftest curated-filter-library-test
+  (testing "the in-place curated filter counts content in Library collections, with the Library feature"
+    (mt/with-temp [:model/Collection {library-id :id} {:type "library-metrics"}
+                   :model/Collection {plain-id :id}   {}
+                   :model/Card       _                {:name "Quixotic library card", :collection_id library-id}
+                   :model/Card       _                {:name "Quixotic plain card", :collection_id plain-id}]
+      (let [curated-names #(->> (mt/user-http-request :crowberto :get 200 "search"
+                                                      :q "quixotic" :curated true :search_engine "in-place")
+                                :data
+                                (map :name)
+                                set)]
+        (mt/with-premium-features #{:library}
+          (is (= #{"Quixotic library card"} (curated-names))))
+        (mt/with-premium-features #{}
+          (is (= #{} (curated-names))))))))

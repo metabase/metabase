@@ -644,8 +644,9 @@
 (defn- uncurated-source!
   "Reject the query: a curated-only Metabot may not read `uncurated`, the `[kind id]` pairs it names."
   [uncurated]
-  (throw (ex-info (str "This Metabot only uses curated content (verified, official, or Library content), "
-                       "and the query reads a table, model, or metric that is not curated.")
+  (throw (ex-info (str "This Metabot only uses curated content (verified content, content in official or synced "
+                       "collections, or Library content), and the query reads a table, model, or metric that is not "
+                       "curated.")
                   {:agent-error? true
                    :status-code  400
                    :error        :uncurated-source

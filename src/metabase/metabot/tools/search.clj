@@ -21,6 +21,7 @@
    [metabase.metabot.tools.util :as metabot.tools.u]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
+   [metabase.premium-features.core :as premium-features]
    [metabase.search.core :as search]
    [metabase.search.engine :as search.engine]
    [metabase.transforms.core :as transforms]
@@ -134,6 +135,22 @@
       (seq descriptions) (mapv (fn [r]
                                  (let [cid (-> r :collection :id)]
                                    (update r :collection m/assoc-some :description (get descriptions cid))))))))
+
+(defn- enrich-with-synced-official
+  "Mark results official when their collection is remote-synced and the remote sync feature is active, as search
+  ranking does.
+  A collection result is checked by its own id, any other result by its collection."
+  [results]
+  (let [coll-id (fn [r] (when (contains? r :official)
+                          (if (= "collection" (:type r)) (:id r) (get-in r [:collection :id]))))
+        ids     (when (premium-features/has-feature? :remote-sync)
+                  (into #{} (comp (keep coll-id) (filter pos-int?)) results))
+        synced  (when (seq ids)
+                  (into #{}
+                        (keep (fn [[id {:keys [is_remote_synced]}]] (when is_remote_synced id)))
+                        (metabot.db/collection-curation-info-by-id ids)))]
+    (cond->> results
+      (seq synced) (mapv #(cond-> % (contains? synced (coll-id %)) (assoc :official true))))))
 
 (defn- enrich-with-database-engines
   "Fetch and merge database engine + name info for search results that have database IDs.
@@ -556,6 +573,7 @@
         ;; Live document validation can remove stale and unreadable hits from the ranked page.
         visible         (->> data
                              (map postprocess-search-result)
+                             enrich-with-synced-official
                              enrich-with-collection-descriptions
                              enrich-with-database-engines
                              enrich-with-portable-entity-ids
@@ -688,7 +706,8 @@
                ". If other types could match, add them to `entity_types`."))
 
     (curation/curated-search? metabot profile-id)
-    (conj "This Metabot searches only curated content, such as verified items and items in official collections.")
+    (conj (str "This Metabot searches only curated content, such as verified items and items in official or synced "
+               "collections."))
 
     (confined-collection-id metabot profile-id)
     (conj "This Metabot searches only inside its own collection.")))

@@ -195,9 +195,10 @@
 ;; The canonical rule is [[metabase.collections.curation/curated?]], which the appdb/semantic engines apply via
 ;; a precomputed `curated` index column.
 ;; The legacy in-place engine has no such column, so it approximates the rule in SQL over the signals that are
-;; tractable here: verified + official or remote-synced collection for card-like models, and published-at-final-layer
-;; for tables.
-;; Library-membership-by-root-collection-type is not enforced here; the legacy engine is being retired.
+;; tractable here: verified, or an official, remote-synced or Library collection for card-like models, and
+;; published-at-final-layer for tables.
+;; A collection inside the Library takes the type of its Library section, so the item's own collection type stands in
+;; for the root collection type the index reads.
 ;; Keep in sync with [[curated?]].
 
 (defn- curated-card-like-query
@@ -205,13 +206,16 @@
   [model item-type query]
   (let [official?       (premium-features/has-feature? :official-collections)
         remote-synced?  (premium-features/has-feature? :remote-sync)
+        library?        (premium-features/has-feature? :library)
         or-clauses      (cond-> []
                           (premium-features/has-feature? :content-verification)
                           (conj [:= :cur_mr.status "verified"])
                           official?
                           (conj [:= :cur_coll.authority_level "official"])
                           remote-synced?
-                          (conj [:= :cur_coll.is_remote_synced true]))]
+                          (conj [:= :cur_coll.is_remote_synced true])
+                          library?
+                          (conj [:in :cur_coll.type (sort collection/library-collection-types)]))]
     (-> query
         (cond-> (premium-features/has-feature? :content-verification)
           (sql.helpers/left-join [(t2/table-name :model/ModerationReview) :cur_mr]
@@ -219,7 +223,7 @@
                                   [:= :cur_mr.moderated_item_id (search.config/column-with-model-alias model :id)]
                                   [:= :cur_mr.moderated_item_type item-type]
                                   [:= :cur_mr.most_recent true]]))
-        (cond-> (or official? remote-synced?)
+        (cond-> (or official? remote-synced? library?)
           (sql.helpers/left-join [(t2/table-name :model/Collection) :cur_coll]
                                  [:= :cur_coll.id (search.config/column-with-model-alias model :collection_id)]))
         (sql.helpers/where (if (seq or-clauses) (into [:or] or-clauses) false-clause)))))
