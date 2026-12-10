@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * Subpath smoke check. Crawls Metabase through the prefix-stripping proxy in ./Caddyfile and fails
- * when a request, a main-frame navigation or a link leaves the subpath.
+ * when a request, a main-frame navigation or a link leaves the subpath or carries the prefix twice,
+ * when a page throws an error, or when the instance lacks content for one of the routes.
  *
  * Env:
  *   SUBPATH_ORIGIN     proxy origin, default http://localhost:4100
@@ -20,40 +21,39 @@ const BASE = ORIGIN + PREFIX;
 const EMAIL = "subpath-smoke@example.com";
 const PASSWORD = "Subpath-smoke-1!";
 
-const AUTHENTICATED_ROUTES = (ids) =>
-  [
-    "/",
-    "/collection/root",
-    ids.collection && `/collection/${ids.collection}`,
-    "/browse/databases",
-    `/browse/databases/${ids.database}`,
-    "/browse/models",
-    "/browse/metrics",
-    ids.card && `/question/${ids.card}`,
-    ids.card && `/question/${ids.card}/notebook`,
-    ids.model && `/model/${ids.model}`,
-    ids.dashboard && `/dashboard/${ids.dashboard}`,
-    ids.table && `/table/${ids.table}`,
-    `/reference/databases/${ids.database}`,
-    "/question/notebook",
-    "/model/new",
-    "/search?q=orders",
-    "/trash",
-    "/account/profile",
-    "/account/notifications",
-    "/admin/settings/general",
-    "/admin/settings/email",
-    "/admin/settings/authentication",
-    "/admin/people",
-    "/admin/databases",
-    "/admin/datamodel",
-    "/admin/permissions/data",
-    "/admin/performance",
-    "/admin/embedding",
-    "/admin/tools/help",
-    "/data-studio",
-    "/document/new",
-  ].filter(Boolean);
+const AUTHENTICATED_ROUTES = (ids) => [
+  "/",
+  "/collection/root",
+  `/collection/${ids.collection}`,
+  "/browse/databases",
+  `/browse/databases/${ids.database}`,
+  "/browse/models",
+  "/browse/metrics",
+  `/question/${ids.card}`,
+  `/question/${ids.card}/notebook`,
+  `/model/${ids.model}`,
+  `/dashboard/${ids.dashboard}`,
+  `/table/${ids.table}`,
+  `/reference/databases/${ids.database}`,
+  "/question/notebook",
+  "/model/new",
+  "/search?q=orders",
+  "/trash",
+  "/account/profile",
+  "/account/notifications",
+  "/admin/settings/general",
+  "/admin/settings/email",
+  "/admin/settings/authentication",
+  "/admin/people",
+  "/admin/databases",
+  "/admin/datamodel",
+  "/admin/permissions/data",
+  "/admin/performance",
+  "/admin/embedding",
+  "/admin/tools/help",
+  "/data-studio",
+  "/document/new",
+];
 
 const ANONYMOUS_ROUTES = [
   "/auth/login",
@@ -61,18 +61,28 @@ const ANONYMOUS_ROUTES = [
   "/question/1",
 ];
 
-function isInSubpath(url) {
+const OUTSIDE = "left the subpath";
+const PREFIX_TWICE = "prefix twice";
+
+const isUnder = (pathname, prefix) =>
+  pathname === prefix || pathname.startsWith(prefix + "/");
+
+/** What is wrong with a URL: OUTSIDE, PREFIX_TWICE, or null when it is fine. */
+function subpathProblem(url) {
   let parsed;
   try {
     parsed = new URL(url, BASE + "/");
   } catch {
-    return true;
+    return null;
   }
   if (parsed.origin !== ORIGIN) {
     // Links to other sites are not root-relative URLs.
-    return true;
+    return null;
   }
-  return parsed.pathname === PREFIX || parsed.pathname.startsWith(PREFIX + "/");
+  if (!isUnder(parsed.pathname, PREFIX)) {
+    return OUTSIDE;
+  }
+  return isUnder(parsed.pathname, PREFIX + PREFIX) ? PREFIX_TWICE : null;
 }
 
 async function api(method, path, { body, session } = {}) {
@@ -123,33 +133,45 @@ async function findIds(session) {
     get("/api/database"),
   ]);
   const database = databases.data[0];
-  const metadata = await get(`/api/database/${database.id}/metadata`);
-  return {
-    database: database.id,
-    table: metadata.tables[0]?.id,
+  const metadata =
+    database && (await get(`/api/database/${database.id}/metadata`));
+  const ids = {
+    database: database?.id,
+    table: metadata?.tables[0]?.id,
     card: cards.find((card) => card.type === "question")?.id,
     model: cards.find((card) => card.type === "model")?.id,
     dashboard: dashboards[0]?.id,
     collection: collections.find((c) => typeof c.id === "number")?.id,
   };
+  const missing = Object.keys(ids).filter((key) => ids[key] == null);
+  if (missing.length > 0) {
+    throw new Error(
+      `The instance has no ${missing.join(", ")}: the crawl needs one of each.`,
+    );
+  }
+  return ids;
 }
 
 /** Records every request, main-frame navigation and page error of a browser context. */
 function watch(context, page, findings, routeRef) {
   context.on("request", (request) => {
-    if (!isInSubpath(request.url())) {
+    const problem = subpathProblem(request.url());
+    if (problem) {
       findings.leaks.push({
         route: routeRef.current,
         kind: `request:${request.resourceType()}`,
+        problem,
         url: request.url(),
       });
     }
   });
   page.on("framenavigated", (frame) => {
-    if (frame === page.mainFrame() && !isInSubpath(frame.url())) {
+    const problem = frame === page.mainFrame() && subpathProblem(frame.url());
+    if (problem) {
       findings.leaks.push({
         route: routeRef.current,
         kind: "navigation",
+        problem,
         url: frame.url(),
       });
     }
@@ -164,6 +186,7 @@ function watch(context, page, findings, routeRef) {
 
 async function visit(page, route, findings, routeRef) {
   routeRef.current = route;
+  findings.routes.push(route);
   await page.goto(BASE + route, { waitUntil: "load", timeout: 60000 });
   await page
     .waitForLoadState("networkidle", { timeout: 15000 })
@@ -175,8 +198,9 @@ async function visit(page, route, findings, routeRef) {
     if (!href || /^(#|mailto:|tel:|javascript:)/.test(href)) {
       continue;
     }
-    if (!isInSubpath(href)) {
-      findings.leaks.push({ route, kind: "link", url: href });
+    const problem = subpathProblem(href);
+    if (problem) {
+      findings.leaks.push({ route, kind: "link", problem, url: href });
     }
   }
 }
@@ -191,12 +215,15 @@ function readProxyLeaks() {
     .split("\n")
     .filter(Boolean)
     .map((line) => JSON.parse(line))
-    .filter((entry) => entry.resp_headers?.["X-Subpath-Leak"])
     .map((entry) => ({
       route: "(proxy log)",
       kind: `proxy:${entry.request.method}`,
+      problem: entry.resp_headers?.["X-Subpath-Leak"]
+        ? OUTSIDE
+        : subpathProblem(entry.request.uri),
       url: entry.request.uri,
-    }));
+    }))
+    .filter((leak) => leak.problem);
 }
 
 function dedupe(leaks) {
@@ -214,7 +241,7 @@ function dedupe(leaks) {
 async function main() {
   const session = await setUpInstance();
   const ids = await findIds(session);
-  const findings = { leaks: [], pageErrors: [] };
+  const findings = { routes: [], leaks: [], pageErrors: [] };
   const routeRef = { current: "(login)" };
 
   const browser = await chromium.launch({
@@ -251,14 +278,25 @@ async function main() {
   }
 
   const leaks = dedupe([...findings.leaks, ...readProxyLeaks()]);
-  console.log(
-    JSON.stringify({ leaks, pageErrors: findings.pageErrors }, null, 2),
-  );
-  if (leaks.length > 0) {
-    console.error(`\n${leaks.length} URL(s) left the ${PREFIX} subpath.`);
+  const { routes, pageErrors } = findings;
+  console.log(JSON.stringify({ routes, leaks, pageErrors }, null, 2));
+  const twice = leaks.filter((leak) => leak.problem === PREFIX_TWICE).length;
+  const outside = leaks.length - twice;
+  if (outside > 0) {
+    console.error(`\n${outside} URL(s) left the ${PREFIX} subpath.`);
+  }
+  if (twice > 0) {
+    console.error(`\n${twice} URL(s) carry the ${PREFIX} prefix twice.`);
+  }
+  if (pageErrors.length > 0) {
+    console.error(`\n${pageErrors.length} page error(s) during the crawl.`);
+  }
+  if (leaks.length > 0 || pageErrors.length > 0) {
     process.exit(1);
   }
-  console.log(`\nNo URL left the ${PREFIX} subpath.`);
+  console.log(
+    `\nNo URL left the ${PREFIX} subpath or carried it twice, and no page error.`,
+  );
 }
 
 main().catch((error) => {
