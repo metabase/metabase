@@ -8,6 +8,7 @@
    [clojure.tools.cli :as tools.cli]
    [mage.color :as c]
    [mage.dev-instance.backend :as backend]
+   [mage.dev-instance.component-keys :as component-keys]
    [mage.dev-instance.containers :as containers]
    [mage.dev-instance.edition :as edition]
    [mage.dev-instance.frontend :as frontend]
@@ -256,8 +257,12 @@
   [built-in repository-dir user-dir]
   (let [user       (user/load-config user-dir)
         repository (load-repository-components repository-dir)
-        loaded     (-> {:components (vec built-in)
-                        :problems   (into (:problems user) (:problems repository))}
+        loaded     (-> {:components (vec (remove component-keys/problem built-in))
+                        :problems   (-> (into [] (keep #(some->> (component-keys/problem %)
+                                                                 (format "A built-in component is faulty: %s.")))
+                                              built-in)
+                                        (into (:problems user))
+                                        (into (:problems repository)))}
                        (with-file-components (:components repository))
                        (with-file-components (:components user)))
         all        (:components loaded)]

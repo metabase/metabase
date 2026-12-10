@@ -596,6 +596,25 @@
                                                                            :ports (fn [_] (throw (ex-info "no table" {})))}]
                                                   20000))))))))
 
+(deftest component-maps-are-checked-test
+  (fs/with-temp-dir [root {}]
+    (let [world (new-world)]
+      (testing "a key that is not a key of a component map is an error that names the component and the key"
+        (is (re-find #"A built-in component is faulty: \"web\" has the key :strat, which is not a key of a component map. The keys are: :after, :before, "
+                     (error-message! root [(component world "web" :strat identity)] "up"))))
+      (testing "a value of the wrong type is an error that names the component and the key"
+        (doseq [[k value expected] [[:after "backend" "a vector of component names"]
+                                    [:default? "no" "true or false"]
+                                    [:ports 3007 "a function"]
+                                    [:off-message 7 "a string"]
+                                    [:options ["--x"] "a vector of clojure.tools.cli option specs"]]]
+          (is (= (str "A built-in component is faulty: the " k " of \"web\" must be " expected ".")
+                 (error-message! root [(component world "web" k value)] "up")))))
+      (testing "nothing was configured"
+        (is (= [] (events world))))
+      (testing "the built-in components pass"
+        (is (not (str/includes? (mage! root (dev-instance/built-in-components) "--help") "faulty")))))))
+
 (deftest unknown-subcommand-test
   (fs/with-temp-dir [root {}]
     (is (re-find #"Unknown subcommand \"start\"" (error-message! root [] "start")))

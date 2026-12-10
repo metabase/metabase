@@ -209,6 +209,15 @@
           (spit file "{:name \"a\" :start 7}")
           (is (= (str "The component file " file " does not yield a component: the :start of \"a\" must be a function.")
                  (error-message! root user-dir [] "up"))))
+        (testing "a key that is not a key of a component map is an error that names the file, the component and the key"
+          (spit file "{:name \"a\" :strat (constantly nil)}")
+          (is (str/starts-with? (error-message! root user-dir [] "up")
+                                (str "The component file " file " does not yield a component: \"a\" has the key :strat,"
+                                     " which is not a key of a component map. The keys are: :after, :before, "))))
+        (testing "a :ports that is not a function is an error"
+          (spit file "{:name \"a\" :ports 3007}")
+          (is (= (str "The component file " file " does not yield a component: the :ports of \"a\" must be a function.")
+                 (error-message! root user-dir [] "up"))))
         (testing "two components of one file with the same name are an error"
           (spit file "[{:name \"a\"} {:name \"a\"}]")
           (is (str/includes? (error-message! root user-dir [] "up") "yields a component named \"a\"")))))))

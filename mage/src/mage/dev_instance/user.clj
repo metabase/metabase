@@ -13,7 +13,8 @@
   (:require
    [babashka.fs :as fs]
    [clojure.edn :as edn]
-   [clojure.string :as str]))
+   [clojure.string :as str]
+   [mage.dev-instance.component-keys :as component-keys]))
 
 (defn directory
   "The user directory: `metabase-dev` under `$XDG_CONFIG_HOME`, or under `~/.config` when that variable is unset,
@@ -55,12 +56,10 @@
             (fail (str "The " k " of " file " must be a vector of strings, such as " example "."))))
         config))))
 
-(def ^:private steps [:configure :start :stop :status :ready? :restart-on :logs])
-
 (defn load-components
   "The component maps that the component file `file` yields, each with the file's path as the `:file` of its
   metadata. Throws one error that names the file when the file is missing, fails to load, or yields something
-  other than a component map or a vector of component maps."
+  other than a component map or a vector of component maps, each with only the keys of a component map."
   [file]
   (when-not (fs/regular-file? file)
     (fail (str "The component file " file " does not exist.")))
@@ -69,18 +68,9 @@
                      (catch Exception e
                        (fail (str "Could not load the component file " file ": " (ex-message e)))))
         components (if (map? value) [value] value)
-        problem    (cond
-                     (not (and (vector? components) (seq components) (every? map? components)))
-                     "its last form must be a component map, or a vector of component maps"
-
-                     (not (every? #(and (string? (:name %)) (seq (:name %))) components))
-                     "each component map needs a :name that is a string"
-
-                     :else
-                     (first (for [component components
-                                  step      steps
-                                  :when     (and (some? (get component step)) (not (ifn? (get component step))))]
-                              (str "the " step " of " (pr-str (:name component)) " must be a function"))))]
+        problem    (if (and (vector? components) (seq components) (every? map? components))
+                     (some component-keys/problem components)
+                     "its last form must be a component map, or a vector of component maps")]
     (when problem
       (fail (str "The component file " file " does not yield a component: " problem ".")))
     (mapv #(vary-meta % assoc :file file) components)))
