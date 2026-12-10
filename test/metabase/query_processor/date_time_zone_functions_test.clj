@@ -15,6 +15,7 @@
    [metabase.lib.options :as lib.options]
    [metabase.lib.test-util :as lib.tu]
    [metabase.query-processor.middleware.annotate :as annotate]
+   [metabase.query-processor.pipeline :as pipeline]
    [metabase.query-processor.preprocess :as qp.preprocess]
    ;; binds mock metadata providers via the ambient store, which the code under test reads
    ^{:clj-kondo/ignore [:deprecated-namespace]} [metabase.query-processor.store :as qp.store]
@@ -30,16 +31,55 @@
 ;;; |                                                Date extract tests                                              |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
+(def ^:dynamic *audit* nil)
+
+(defn- typed-cells [rows i]
+  (frequencies (for [row rows :let [v (nth row i)]] [(class v) v])))
+
+(defn- audit-process [query]
+  (if-not *audit*
+    (qp/process-query query)
+    (let [execute pipeline/*execute*
+          calls (atom [])
+          result (binding [pipeline/*execute*
+                           (fn [driver native-query respond]
+                             (execute driver native-query
+                                      (fn [metadata rows]
+                                        (let [raw (atom [])
+                                              out (respond metadata (eduction (map (fn [row] (swap! raw conj (vec row)) row)) rows))]
+                                          (swap! calls conj {:metadata (:cols metadata) :rows @raw
+                                                             :binds (get-in native-query [:stages 0 :params])})
+                                          out))))]
+                   (qp/process-query query))
+          cols (mt/cols result)
+          raw (first @calls)
+          rows (mt/rows result)
+          keys-of-interest [:base_type :effective_type :database_type :semantic_type :unit :coercion_strategy]]
+      (swap! *audit* conj
+             {:breakout (boolean (seq (get-in query [:query :breakout])))
+              :executions (count @calls)
+              :binds (frequencies (map (juxt class str) (:binds raw)))
+              :cols (mapv (fn [i col]
+                            [(select-keys col keys-of-interest)
+                             (select-keys (get (:metadata raw) i) keys-of-interest)
+                             (typed-cells (:rows raw) i)
+                             (typed-cells rows i)])
+                          (range) cols)})
+      result)))
+
+(defmacro audit-run [table query]
+  `(audit-process (mt/mbql-query ~table ~query)))
+
 (defn- test-temporal-extract
   [{:keys [aggregation breakout expressions fields filter limit]}]
   (if breakout
-    (->> (mt/run-mbql-query times {:expressions expressions
+    (->> (audit-run times {:expressions expressions
                                    :aggregation aggregation
                                    :limit       limit
                                    :filter      filter
                                    :breakout    breakout})
          (mt/formatted-rows [int int]))
-    (->> (mt/run-mbql-query times {:expressions expressions
+    (->> (audit-run times {:expressions expressions
                                    :aggregation aggregation
                                    :limit       limit
                                    :filter      filter
@@ -111,7 +151,7 @@
   ;; Keep a single-expression projection for each input column as well as the multi-expression query.
   (doseq [batch [(take 1 cases) (rest cases)]]
     (let [aliases (mapv :alias batch)
-          result  (mt/run-mbql-query times
+          result  (audit-run times
                     {:expressions (zipmap aliases (map :expression batch))
                      :fields      (mapv (fn [alias] [:expression alias]) aliases)})
           rows    (mt/formatted-rows (repeat format-cell) result)]
@@ -124,7 +164,7 @@
     (testing alias
       (is (= (set (frequencies expected))
              (set (mt/formatted-rows [format-cell int]
-                                     (mt/run-mbql-query times
+                                     (audit-run times
                                        {:expressions {"expr" expression}
                                         :aggregation [[:count]]
                                         :breakout    [[:expression "expr"]]}))))))))
@@ -199,7 +239,7 @@
                     :get-quarter            4
                     :get-second             20
                     :get-year               2022}
-                   (->> (qp/process-query query)
+                   (->> (audit-process query)
                         (mt/formatted-rows
                          (repeat int))
                         first
@@ -405,7 +445,7 @@
           (doseq [start-of-week [:sunday :monday :tuesday :wednesday :thursday :friday :saturday]]
             (mt/with-temporary-setting-values [start-of-week start-of-week]
               (testing (str "start-of-week = " start-of-week)
-                (let [rows (mt/formatted-rows [identity int] (qp/process-query query))]
+                (let [rows (mt/formatted-rows [identity int] (audit-process query))]
                   (testing (str "rows = " (pr-str rows))
                     (is (some (comp nil? first) rows)
                         "NULL date should produce a NULL day-of-week bucket")
@@ -439,14 +479,14 @@
 (defn test-datetime-math
   [{:keys [aggregation breakout expressions fields filter limit]}]
   (if breakout
-    (->> (mt/run-mbql-query times {:expressions expressions
+    (->> (audit-run times {:expressions expressions
                                    :aggregation aggregation
                                    :limit       limit
                                    :filter      filter
                                    :breakout    breakout})
          (mt/formatted-rows
           [normalize-timestamp-str normalize-timestamp-str]))
-    (->> (mt/run-mbql-query times {:expressions expressions
+    (->> (audit-run times {:expressions expressions
                                    :aggregation aggregation
                                    :limit       limit
                                    :filter      filter
@@ -499,7 +539,7 @@
                    ["2010-01-01T00:00:00Z" 2]}
                  (set (mt/formatted-rows
                        [u.date/temporal-str->iso8601-str int]
-                       (qp/process-query query))))))))))
+                       (audit-process query))))))))))
 
 (deftest ^:mb/report-timezone-parallel temporal-arithmetic-with-literal-date-test
   (mt/with-report-timezone-id! "UTC"
@@ -507,7 +547,7 @@
       (mt/test-drivers (mt/normal-drivers-with-feature :date-arithmetics)
         (testing "date arithmetics with literal date"
           (is (= ["2008-08-20 00:00:00" "2008-04-20 00:00:00"]
-                 (->> (mt/run-mbql-query times
+                 (->> (audit-run times
                         {:expressions {"add" [:datetime-add "2008-06-20T00:00:00" 2 :month]
                                        "sub" [:datetime-subtract "2008-06-20T00:00:00" 2 :month]}
                          :fields      [[:expression "add"] [:expression "sub"]]})
@@ -646,7 +686,7 @@
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
 (defn- test-convert-tz [field expression]
-  (->> (mt/run-mbql-query times
+  (->> (audit-run times
          {:expressions {"expr" expression}
           :limit       1
           :fields      [field                  ;; original row for comparison
@@ -735,7 +775,7 @@
       (testing "with literal datetime"
         (mt/with-report-timezone-id! "UTC"
           (is (= "2022-10-03T14:10:20+07:00"
-                 (->> (mt/run-mbql-query times
+                 (->> (audit-run times
                         {:expressions {"expr" [:convert-timezone "2022-10-03T07:10:20" "Asia/Bangkok" "UTC"]}
                          :fields      [[:expression "expr"]]})
                       mt/rows
@@ -765,7 +805,7 @@
                                                                             (t/zone-id results-tz))))]
             (is (= [[(midnight "2004-03-19") "2004-03-19T00:00:00Z"]
                     [(midnight "2008-06-20") "2008-06-20T00:00:00Z"]]
-                   (mt/rows (qp/process-query query))))))))))
+                   (mt/rows (audit-process query))))))))))
 
 (deftest ^:mb/report-timezone-parallel nested-convert-timezone-test
   (mt/test-drivers (mt/normal-drivers-with-feature :convert-timezone)
@@ -1028,7 +1068,7 @@
                              :expressions (into {} projections)
                              :fields      (mapv (fn [alias] [:expression alias]) aliases)})]
           (mt/with-native-query-testing-context query
-            (let [result (qp/process-query query)
+            (let [result (audit-process query)
                   row    (first (mt/formatted-rows (repeat int) result))]
               (is (= aliases (mapv :name (mt/cols result))))
               (doseq [[i [_ _ expected description]] (map-indexed vector batch)]
@@ -1055,7 +1095,7 @@
         ;; these particular numbers are not important, just that we can compare between dates, datetimes, etc.
         (mt/with-report-timezone-id! "UTC"
           (is (= [25200 -8349]
-                 (->> (mt/run-mbql-query times
+                 (->> (audit-run times
                         {:fields [[:expression "tz,dt"]
                                   [:expression "tz,d"]]
                          :limit 1
@@ -1101,7 +1141,7 @@
                       (let [a-str "2022-10-02T01:00:00+01:00"  ; 2022-10-01T23:00:00-01:00 <- datetime in report-timezone offset
                             b-str "2022-10-03T00:00:00Z"
                             units [:second :minute :hour :day :week :month :quarter :year]]
-                        (->> (mt/run-mbql-query times
+                        (->> (audit-run times
                                {:filter [:and [:= a-str $a_dt_tz_text] [:= b-str $b_dt_tz_text]]
                                 :expressions (into {} (for [unit units]
                                                         [(name unit) [:datetime-diff $a_dt_tz $b_dt_tz unit]]))
@@ -1230,7 +1270,7 @@
     (mt/dataset diff-time-zones-cases
       (let [diffs (fn [a-str b-str]
                     (let [units [:second :minute :hour :day :week :month :quarter :year]]
-                      (->> (mt/run-mbql-query times
+                      (->> (audit-run times
                              {:filter [:and [:= a-str $a_dt_tz_text] [:= b-str $b_dt_tz_text]]
                               :expressions (into {} (for [unit units]
                                                       [(name unit) [:datetime-diff $a_dt_tz $b_dt_tz unit]]))
@@ -1291,3 +1331,189 @@
                {:limit 1
                 :fields      [[:expression "diff-day"]]
                 :expressions {"diff-day" [:datetime-diff $last_login_time $last_login_date :day]}})))))))
+
+(def ^:private extraction-test-cases
+  [{:expected-fn (fn [op]          [(extract #t "2004-03-19 09:19:09" op) (extract #t "2008-06-20 10:20:10" op)
+                                    (extract #t "2012-11-21 11:21:11" op) (extract #t "2012-11-21 11:21:11" op)])
+    :query-fn    (fn [op field-id] {:expressions {"expr" [op [:field field-id nil]]}
+                                    :fields      [[:expression "expr"]]})}
+   {:expected-fn (fn [op]          (into [] (frequencies [(extract #t "2004-03-19 09:19:09" op)
+                                                          (extract #t "2008-06-20 10:20:10" op)
+                                                          (extract #t "2012-11-21 11:21:11" op)
+                                                          (extract #t "2012-11-21 11:21:11" op)])))
+    :query-fn    (fn [op field-id] {:expressions {"expr" [op [:field field-id nil]]}
+                                    :aggregation [[:count]]
+                                    :breakout    [[:expression "expr"]]})}])
+
+(deftest ^:parallel baseline-extraction-function-datetime-test
+  (mt/dataset times-mixed
+    (mt/test-drivers (mt/normal-drivers-with-feature :temporal-extract)
+      (testing "with datetime columns"
+        (doseq [[col-type field-id] [[:datetime (mt/id :times :dt)] [:text-as-datetime (mt/id :times :as_dt)]]
+                op                  [:get-year :get-quarter :get-month :get-day
+                                     :get-day-of-week :get-hour :get-minute :get-second]
+                {:keys [expected-fn query-fn]}
+                extraction-test-cases]
+          (testing (format "extract %s function works as expected on %s column for driver %s" op col-type driver/*driver*)
+            (is (= (set (expected-fn op)) (set (test-temporal-extract (query-fn op field-id)))))))))))
+
+(deftest ^:parallel baseline-extraction-function-date-test
+  (mt/dataset times-mixed
+    (mt/test-drivers (mt/normal-drivers-with-feature :temporal-extract ::cast-string-to-date)
+      (testing "with date columns"
+        (doseq [[col-type field-id] [[:date (mt/id :times :d)] [:text-as-date (mt/id :times :as_d)]]
+                op                  [:get-year :get-quarter :get-month :get-day :get-day-of-week]
+                {:keys [expected-fn query-fn]}
+                extraction-test-cases]
+          (testing (format "extract %s function works as expected on %s column for driver %s" op col-type driver/*driver*)
+            (is (= (set (expected-fn op)) (set (test-temporal-extract (query-fn op field-id)))))))))))
+
+(deftest ^:mb/report-timezone-parallel baseline-datetime-math-tests
+  (mt/with-report-timezone-id! "UTC"
+    (mt/dataset times-mixed
+      (mt/test-drivers (mt/normal-drivers-with-feature :date-arithmetics)
+        (testing "date arithmetic with datetime columns"
+          (doseq [[col-type field-id] [[:datetime (mt/id :times :dt)] [:text-as-datetime (mt/id :times :as_dt)]]
+                  op                  [:datetime-add :datetime-subtract]
+                  unit                [:year :quarter :month :day :hour :minute :second]
+
+                  {:keys [expected query]}
+                  [{:expected [(datetime-math op #t "2004-03-19 09:19:09" 2 unit) (datetime-math op #t "2008-06-20 10:20:10" 2 unit)
+                               (datetime-math op #t "2012-11-21 11:21:11" 2 unit) (datetime-math op #t "2012-11-21 11:21:11" 2 unit)]
+                    :query    {:expressions {"expr" [op [:field field-id nil] 2 unit]}
+                               :fields      [[:expression "expr"]]}}
+                   {:expected (into [] (frequencies
+                                        [(datetime-math op #t "2004-03-19 09:19:09" 2 unit) (datetime-math op #t "2008-06-20 10:20:10" 2 unit)
+                                         (datetime-math op #t "2012-11-21 11:21:11" 2 unit) (datetime-math op #t "2012-11-21 11:21:11" 2 unit)]))
+                    :query    {:expressions {"expr" [op [:field field-id nil] 2 unit]}
+                               :aggregation [[:count]]
+                               :breakout    [[:expression "expr"]]}}]]
+            (testing (format "%s %s function works as expected on %s column for driver %s" op unit col-type driver/*driver*)
+              (is (= (set expected) (set (test-datetime-math query)))))))))))
+
+(deftest ^:mb/report-timezone-parallel baseline-datetime-math-string-to-date-test
+  (mt/with-report-timezone-id! "UTC"
+    (mt/test-drivers (mt/normal-drivers-with-feature :date-arithmetics ::cast-string-to-date)
+      (mt/dataset times-mixed
+        (testing "date arithmetic with date columns"
+          (doseq [[col-type field-id] [[:date (mt/id :times :d)] [:text-as-date (mt/id :times :as_d)]]
+                  op                  [:datetime-add :datetime-subtract]
+                  unit                [:year :quarter :month :day]
+
+                  {:keys [expected query]}
+                  [{:expected [(datetime-math op #t "2004-03-19 00:00:00" 2 unit) (datetime-math op #t "2008-06-20 00:00:00" 2 unit)
+                               (datetime-math op #t "2012-11-21 00:00:00" 2 unit) (datetime-math op #t "2012-11-21 00:00:00" 2 unit)]
+                    :query    {:expressions {"expr" [op [:field field-id nil] 2 unit]}
+                               :fields      [[:expression "expr"]]}}
+                   {:expected (into [] (frequencies
+                                        [(datetime-math op #t "2004-03-19 00:00:00" 2 unit) (datetime-math op #t "2008-06-20 00:00:00" 2 unit)
+                                         (datetime-math op #t "2012-11-21 00:00:00" 2 unit) (datetime-math op #t "2012-11-21 00:00:00" 2 unit)]))
+                    :query    {:expressions {"expr" [op [:field field-id nil] 2 unit]}
+                               :aggregation [[:count]]
+                               :breakout    [[:expression "expr"]]}}]]
+            (testing (format "%s %s function works as expected on %s column for driver %s" op unit col-type driver/*driver*)
+              (is (= (set expected) (set (test-datetime-math query)))))))))))
+
+(deftest ^:parallel baseline-datetime-diff-base-test
+  (mt/test-drivers (mt/normal-drivers-with-feature :datetime-diff)
+    (mt/dataset test-data
+      (letfn [(query [x y unit]
+                (mt/mbql-query orders
+                  {:limit 1
+                   :expressions {"diff"     [:datetime-diff x y unit]
+                                 "diff-rev" [:datetime-diff y x unit]}
+                   :fields [[:expression "diff"]
+                            [:expression "diff-rev"]]}))
+              (results [a-query]
+                (first (mt/formatted-rows
+                        [int int]
+                        (audit-process a-query))))]
+        (doseq [[unit cases] [[:year [["2021-10-03T09:00:00" "2021-10-03T09:00:00" 0 "same time"]
+                                      ["2021-10-03T09:18:09" "2022-10-02T09:18:09" 0 "day under a year"]
+                                      ["2021-10-03T09:19:09" "2022-10-03T09:18:09" 1 "ignores time"]
+                                      ["2016-02-03T09:19:09" "2017-02-02T09:19:09" 0 "starts in leap year before leap day"]
+                                      ["2016-10-03T09:19:09" "2017-10-03T09:19:09" 1 "starts in leap year after leap day"]
+                                      ["2017-06-10T08:30:00" "2019-07-10T08:30:00" 2 "multiple years"]
+                                      ["2017-06-10" "2019-07-10" 2 "dates"]]]
+                              [:quarter [["2021-10-03T09:00:00" "2021-10-03T09:00:00" 0 "same time"]
+                                         ["2021-10-03T09:18:09" "2022-01-02T09:18:09" 0 "day under a quarter"]
+                                         ["2021-10-03T09:19:09" "2022-01-03T09:18:09" 1 "ignores time"]
+                                         ["2017-06-10T08:30:00" "2019-07-10T08:30:00" 8 "multiple years"]
+                                         ["2017-06-10" "2019-07-10" 8 "dates"]]]
+                              [:month [["2021-10-03T09:00:00" "2021-10-03T09:00:00" 0  "same time"]
+                                       ["2022-10-03T09:18:09" "2022-11-02T09:18:09" 0  "day under a month"]
+                                       ["2022-10-02T09:19:09" "2022-11-02T09:18:09" 1  "minute under a month"]
+                                       ["2022-10-02T09:18:09" "2023-10-03T09:18:09" 12 "over a year"]
+                                       ["2022-10-02" "2023-10-03" 12 "dates"]]]
+                              [:week [["2021-10-03T09:00:00" "2021-10-03T09:00:00" 0  "same time"]
+                                      ["2022-10-01T09:18:09" "2022-10-04T09:18:09" 0  "under 7 days across week boundary"]
+                                      ["2022-10-02T09:19:09" "2022-10-09T09:18:09" 1  "ignores time"]
+                                      ["2022-10-02T09:18:09" "2023-10-03T09:18:09" 52 "over a year"]
+                                      ["2022-10-02" "2023-10-03" 52 "dates"]]]
+                              [:day [["2021-10-03T09:00:00" "2021-10-03T09:00:00" 0   "same time"]
+                                     ["2022-10-02T08:30:00" "2022-10-02T10:30:00" 0   "<24h same day"]
+                                     ["2022-10-02T09:19:09" "2022-10-03T09:18:09" 1   "<24h consecutive days"]
+                                     ["2021-10-02T08:30:00" "2022-10-05T10:30:00" 368 "over a year"]
+                                     ["2021-10-02" "2022-10-05" 368 "dates"]]]
+                              [:hour [["2021-10-03T09:00:00" "2021-10-03T09:00:00" 0     "same time"]
+                                      ["2022-10-02T08:30:00" "2022-10-02T08:34:00" 0     "minutes"]
+                                      ["2022-10-02T08:30:00" "2022-10-02T09:29:59.999" 0 "millisecond under an hour"]
+                                      ["2022-10-02T08:30:00" "2022-10-05T08:34:00" 72    "hours"]
+                                      ["2021-10-02T08:30:00" "2022-10-02T08:34:00" 8760  "over a year"]
+                                      ["2021-10-02" "2022-10-02" 8760  "dates"]]]
+                              [:minute [["2021-10-03T09:00:00" "2021-10-03T09:00:00" 0      "same time"]
+                                        ["2022-10-02T08:30:00" "2022-10-02T08:30:59.999" 0  "millisecond under a minute"]
+                                        ["2022-10-02T08:30:00" "2022-10-02T08:34:00" 4      "minutes"]
+                                        ["2022-10-02T08:30:00" "2022-10-02T10:30:00" 120    "hours"]
+                                        ["2021-10-02T08:30:00" "2022-10-02T08:34:00" 525604 "over a year"]
+                                        ["2021-10-02" "2022-10-02" 525600  "dates"]]]
+                              [:second [["2021-10-03T09:00:00" "2021-10-03T09:00:00" 0        "same time"]
+                                        ["2022-10-02T08:30:00" "2022-10-02T08:30:00.999" 0    "millisecond under a second"]
+                                        ["2022-10-02T08:30:00" "2022-10-02T08:34:00" 240      "minutes"]
+                                        ["2022-10-02T08:30:00" "2022-10-02T10:30:00" 7200     "hours"]
+                                        ["2021-10-02T08:30:00" "2022-10-02T08:34:00" 31536240 "over a year"]
+                                        ["2021-10-02" "2022-10-02" 31536000 "dates"]
+                                        ["2021-10-02" "2022-10-02T08:34:00" 31566840 "dates and datetimes"]]]]
+                [x y expected description] cases]
+          (testing (name unit)
+            (testing description
+              (let [query (query x y unit)]
+                (mt/with-native-query-testing-context query
+                  (is (= [expected (- expected)]
+                         (results query))))))))))))
+
+
+(defn- measure [v]
+  (let [queries (atom [])
+        start (System/nanoTime)]
+    (binding [*audit* queries] ((:test (meta v))))
+    {:ms (/ (- (System/nanoTime) start) 1e6)
+     :count (reduce + (map :executions @queries))
+     :binds (apply merge-with + {} (map :binds @queries))
+     :scalar (mapcat :cols (remove :breakout @queries))
+     :groups (mapv :cols (filter :breakout @queries))}))
+
+(defn- compare-runs [before after]
+  (let [[a b c d] (mapv measure [before after after before])]
+    (println (str "TEMPORAL_PAIR " (name (:name (meta after))) " " (pr-str (mapv (juxt :count :ms) [a b c d]))))
+    (doseq [[base packed] [[a b] [d c]]]
+      (is (= (:scalar base) (:scalar packed)))
+      (is (= (:groups base) (:groups packed)))
+      (when (not= (:binds base) (:binds packed))
+        (println "TEMPORAL_BIND_DIFFERENCE" (:name (meta after)) (:binds base) (:binds packed))))))
+
+(deftest ^:parallel paired-extraction-function-datetime-test
+  (compare-runs #'baseline-extraction-function-datetime-test #'extraction-function-datetime-test))
+
+(deftest ^:parallel paired-extraction-function-date-test
+  (compare-runs #'baseline-extraction-function-date-test #'extraction-function-date-test))
+
+(deftest ^:mb/report-timezone-parallel paired-datetime-math-tests
+  (compare-runs #'baseline-datetime-math-tests #'datetime-math-tests))
+
+(deftest ^:mb/report-timezone-parallel paired-datetime-math-string-to-date-test
+  (compare-runs #'baseline-datetime-math-string-to-date-test #'datetime-math-string-to-date-test))
+
+(deftest ^:parallel paired-datetime-diff-base-test
+  (compare-runs #'baseline-datetime-diff-base-test #'datetime-diff-base-test))
+
