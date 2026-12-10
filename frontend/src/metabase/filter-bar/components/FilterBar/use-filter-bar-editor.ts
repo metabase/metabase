@@ -6,7 +6,7 @@ import { useLatest } from "react-use";
 import {
   type DraftSuggestion,
   type ExtensionContext,
-  dismissValuePicker,
+  abandonPickerDraft,
   hasFocusedValuePicker,
   normalizeDocument,
   readTokens,
@@ -113,13 +113,13 @@ export const useFilterBarEditor = <F>({
     suggestion,
     popoverKeyHandlerRef,
     dismissPopover: ({ refocus }: { refocus: boolean }) => {
-      const isDismissed =
-        externalEditor.dismiss(editor, refocus) ||
-        !hasFocusedValuePicker(editor);
-      if (isDismissed) {
+      if (
+        externalEditor.close(editor, { refocus }) ||
+        !hasFocusedValuePicker(editor)
+      ) {
         return;
       }
-      dismissValuePicker(editor);
+      abandonPickerDraft(editor);
       if (refocus) {
         editor.commands.focus();
       } else {

@@ -34,7 +34,7 @@ export const DateValuePicker = ({
   stageIndex,
   column,
   type,
-  value: anyValue,
+  value: rawValue,
   onChange,
   onBack,
 }: DateValuePickerProps) => {
@@ -42,7 +42,7 @@ export const DateValuePicker = ({
     () => getDatePickerUnits(query, stageIndex, column),
     [query, stageIndex, column],
   );
-  const value = isDatePickerValue(anyValue) ? anyValue : undefined;
+  const value = isDatePickerValue(rawValue) ? rawValue : undefined;
 
   return match(type)
     .with("specific", () => (

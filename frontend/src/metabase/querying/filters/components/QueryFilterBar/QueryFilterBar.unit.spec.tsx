@@ -265,6 +265,11 @@ describe("QueryFilterBar", () => {
       await userEvent.click(ordersCreatedAt);
     };
 
+    const pickDateOperator = async (name: string) => {
+      await pickCreatedAt();
+      await userEvent.click(screen.getByRole("option", { name }));
+    };
+
     it("lists the options of the standard date picker as operators", async () => {
       await setup();
       await pickCreatedAt();
@@ -289,11 +294,8 @@ describe("QueryFilterBar", () => {
 
     it("adds a filter picked in the fixed date range picker", async () => {
       const { getNewQuery } = await setup();
-      await pickCreatedAt();
+      await pickDateOperator("Fixed date range…");
 
-      await userEvent.click(
-        screen.getByRole("option", { name: "Fixed date range…" }),
-      );
       await userEvent.click(await screen.findByRole("tab", { name: "Before" }));
       await userEvent.click(screen.getByRole("button", { name: "Apply" }));
 
@@ -307,11 +309,8 @@ describe("QueryFilterBar", () => {
 
     it("goes back from the date picker to the date operators", async () => {
       await setup();
-      await pickCreatedAt();
+      await pickDateOperator("Fixed date range…");
 
-      await userEvent.click(
-        screen.getByRole("option", { name: "Fixed date range…" }),
-      );
       await userEvent.click(
         await screen.findByRole("button", { name: "Back" }),
       );
@@ -326,11 +325,8 @@ describe("QueryFilterBar", () => {
 
     it("shows a picked relative range that equals a shortcut as the shortcut", async () => {
       await setup();
-      await pickCreatedAt();
+      await pickDateOperator("Relative date range…");
 
-      await userEvent.click(
-        screen.getByRole("option", { name: "Relative date range…" }),
-      );
       await userEvent.click(
         await screen.findByRole("button", { name: "Apply" }),
       );
@@ -355,9 +351,7 @@ describe("QueryFilterBar", () => {
 
     it("adds a shortcut filter at once and shows it as the operator", async () => {
       const { getNewQuery } = await setup();
-      await pickCreatedAt();
-
-      await userEvent.click(screen.getByRole("option", { name: "Today" }));
+      await pickDateOperator("Today");
 
       expect(getFilterNames(getNewQuery(), 0)).toEqual(["Created At is today"]);
       expect(getPillTexts()).toEqual(["Created Atis today"]);

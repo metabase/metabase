@@ -469,11 +469,14 @@ describe("FilterBar", () => {
       ).not.toBeInTheDocument();
     });
 
-    it("closes on a click in the bar", async () => {
+    it.each([
+      ["in the bar", () => click(getEditor())],
+      ["outside the bar", blur],
+    ])("closes on a click %s", async (_where, clickSomewhere) => {
       const { onChange } = await setup();
       await openExternalEditor();
 
-      await click(getEditor());
+      await clickSomewhere();
 
       expect(
         screen.queryByText("Editor for custom-expression"),
@@ -481,19 +484,7 @@ describe("FilterBar", () => {
       expect(onChange).not.toHaveBeenCalled();
     });
 
-    it("closes on a click outside the bar", async () => {
-      const { onChange } = await setup();
-      await openExternalEditor();
-
-      await blur();
-
-      expect(
-        screen.queryByText("Editor for custom-expression"),
-      ).not.toBeInTheDocument();
-      expect(onChange).not.toHaveBeenCalled();
-    });
-
-    it("opens the editor of a column with one instead of a draft", async () => {
+    it("opens the column's external editor instead of a draft", async () => {
       const { onChange } = await setup();
       await focusBar();
 
@@ -806,6 +797,15 @@ describe("FilterBar", () => {
       await waitFor(() => expect(getRangeInput()).toHaveFocus());
     };
 
+    const PICKED_VALUE = [
+      leaf(mockFilter(FOCUSED_PICKER_COLUMN, "relative", "previous 3 days")),
+    ];
+
+    const openEditedPicker = async () => {
+      await editPill(0);
+      await waitFor(() => expect(getRangeInput()).toHaveFocus());
+    };
+
     const getRangeInput = () => screen.getByRole("textbox", { name: "Range" });
 
     const queryRangeInput = () =>
@@ -891,16 +891,8 @@ describe("FilterBar", () => {
     });
 
     it("shows the picked value in the draft's input instead of as a separate part", async () => {
-      await setup({
-        value: [
-          leaf(
-            mockFilter(FOCUSED_PICKER_COLUMN, "relative", "previous 3 days"),
-          ),
-        ],
-      });
-
-      await editPill(0);
-      await waitFor(() => expect(getRangeInput()).toHaveFocus());
+      await setup({ value: PICKED_VALUE });
+      await openEditedPicker();
 
       const valuePart = within(getEditor()).getByText(
         (_, element) => element?.classList.contains("node-value") ?? false,
@@ -915,16 +907,8 @@ describe("FilterBar", () => {
     });
 
     it("restores an edited pill on Escape", async () => {
-      const { onChange } = await setup({
-        value: [
-          leaf(
-            mockFilter(FOCUSED_PICKER_COLUMN, "relative", "previous 3 days"),
-          ),
-        ],
-      });
-
-      await editPill(0);
-      await waitFor(() => expect(getRangeInput()).toHaveFocus());
+      const { onChange } = await setup({ value: PICKED_VALUE });
+      await openEditedPicker();
       expect(getRangeInput()).toHaveValue("previous 3 days");
 
       await userEvent.keyboard("{Escape}");

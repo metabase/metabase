@@ -94,7 +94,8 @@ export const FilterPopover = <F,>(props: FilterPopoverProps<F>) => {
   const isFocusedPicker = view?.type === "valuePicker" && view.ownsFocus;
   const [dropdown, setDropdown] = useState<HTMLDivElement | null>(null);
 
-  // we can't use Popover's onClickOutside here
+  // we can't use Popover's onClickOutside here, because we have to tell apart
+  // clicks on the bar from other outside clicks
   useClickOutside(
     (event: Event) => {
       const isInBar = event.composedPath().includes(editor.view.dom);

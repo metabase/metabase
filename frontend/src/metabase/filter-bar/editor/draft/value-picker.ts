@@ -31,7 +31,7 @@ export const hasFocusedValuePicker = (editor: Editor) => {
   return info?.parts.operator.valueKind === "picker";
 };
 
-export const dismissValuePicker = (editor: Editor) => {
+export const abandonPickerDraft = (editor: Editor) => {
   const draft = findDraftAt(editor.state.selection.$from);
   if (draft) {
     editor.view.dispatch(abandonDraft(editor.state.tr, draft));

@@ -12,7 +12,7 @@ export { getClickedField } from "./draft/plugins/click";
 export { editClickedPart, placeCaretInField } from "./draft/layout";
 export { findDraftStartingAt, readDraft } from "./draft/read";
 export {
-  dismissValuePicker,
+  abandonPickerDraft,
   hasFocusedValuePicker,
   returnToOperator,
   updateDraftValues,
