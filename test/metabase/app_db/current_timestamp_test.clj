@@ -2,6 +2,8 @@
   "Funny SQL's database-clock functions run on the app DB under test."
   (:require
    [clojure.test :refer :all]
+   [metabase.app-db.core :as mdb]
+   [metabase.test :as mt]
    [metabase.util.connection :as u.connection]
    [toucan2.core :as t2]
    [toucan2.jdbc.options :as jdbc.options])
@@ -29,17 +31,20 @@
       (is (= 60000 (.until ^Temporal now ^Temporal later ChronoUnit/MILLIS))))))
 
 (deftest mysql-native-query-timeout-restores-session-settings-test
-  (t2/with-connection [conn]
-    (when (u.connection/server-rejects-query-timeout? conn)
-      (let [session-timeouts #(t2/query-one conn {:select [[[:system-variable :innodb_lock_wait_timeout] :row_lock]
-                                                           [[:system-variable :lock_wait_timeout] :metadata_lock]
-                                                           [[:system-variable :max_execution_time] :select_ms]]})
-            before           (session-timeouts)]
-        (is (= {:metadata_lock 1, :row_lock 1, :select_ms 1000}
-               (binding [jdbc.options/*options* {:timeout 1}]
-                 (session-timeouts))))
-        (is (= before (session-timeouts)))
-        (is (thrown? Exception
-                     (binding [jdbc.options/*options* {:timeout 1}]
-                       (t2/query conn {:select [:missing_timeout_test_column]}))))
-        (is (= before (session-timeouts)))))))
+  ;; CI has no MySQL server that rejects JDBC timeouts, so force the native fallback on every MySQL server.
+  ;; MariaDB has no `max_execution_time`.
+  (when (and (= :mysql (mdb/db-type)) (not (mdb/mariadb?)))
+    (mt/with-dynamic-fn-redefs [u.connection/server-rejects-query-timeout? (constantly true)]
+      (t2/with-connection [conn]
+        (let [session-timeouts #(t2/query-one conn {:select [[[:system-variable :innodb_lock_wait_timeout] :row_lock]
+                                                             [[:system-variable :lock_wait_timeout] :metadata_lock]
+                                                             [[:system-variable :max_execution_time] :select_ms]]})
+              before           (session-timeouts)]
+          (is (= {:metadata_lock 1, :row_lock 1, :select_ms 1000}
+                 (binding [jdbc.options/*options* {:timeout 1}]
+                   (session-timeouts))))
+          (is (= before (session-timeouts)))
+          (is (thrown? Exception
+                       (binding [jdbc.options/*options* {:timeout 1}]
+                         (t2/query conn {:select [:missing_timeout_test_column]}))))
+          (is (= before (session-timeouts))))))))

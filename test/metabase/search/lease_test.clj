@@ -67,11 +67,25 @@
            (lease/do-with-lease
             coordinate
             (fn []
-              (lease/do-with-ddl-connection
-               (fn [conn]
-                 (t2/query conn {:create-table [table], :with-columns [[:id :integer]]})))
-              (is (zero? (t2/count table)) "the DDL is visible outside the lifecycle connection")
-              (is (nil? (lease/try-acquire! coordinate)) "DDL leaves the live lease in place")))))
+              (let [where           [:and
+                                     [:= :engine (:engine coordinate)]
+                                     [:= :version (:version coordinate)]
+                                     [:= :lang_code (:lang_code coordinate)]]
+                    ;; Compare on the server, where both sides of the comparison are one temporal type.
+                    lasts-a-minute? #(t2/exists? :search_index_lease
+                                                 {:where [:and where
+                                                          [:> :expires_at [:current-timestamp-plus-ms 60000]]]})]
+                ;; Leave the lease live but short, so only the DDL's renewal can make it last another minute.
+                (t2/query {:update :search_index_lease
+                           :set    {:expires_at [:current-timestamp-plus-ms 30000]}
+                           :where  where})
+                (is (not (lasts-a-minute?)))
+                (lease/do-with-ddl-connection
+                 (fn [conn]
+                   (t2/query conn {:create-table [table], :with-columns [[:id :integer]]})))
+                (is (zero? (t2/count table)) "the DDL is visible outside the lifecycle connection")
+                (is (lasts-a-minute?) "the DDL renews the lease")
+                (is (nil? (lease/try-acquire! coordinate)) "DDL leaves the live lease in place"))))))
       (finally
         (t2/query {:drop-table [:if-exists table]})
         (delete-coordinate! coordinate)))))
