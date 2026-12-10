@@ -98,7 +98,7 @@
 (defn- add-breakout-window [query breakout person-column timestamp-column]
   (let [window (lib/window (lib/first-value breakout)
                            {:partition-by [(lib/ref person-column)]
-                            :order-by [[(lib/not-null (lib/fresh-uuids breakout)) :asc]
+                            :order-by [[(lib/is-null (lib/fresh-uuids breakout)) :asc]
                                        [(lib/ref timestamp-column) :asc]]})]
     (-> query
         (lib/expression "breakout" window)
@@ -124,15 +124,14 @@
     person-column-key :columns.person timestamp-column-key :columns.timestamp}]
   (let [timestamp-column (column/column-with-unique-key base-query timestamp-column-key)
         person-column (column/column-with-unique-key base-query person-column-key)
-        base-query (-> base-query
-                       (cond-> breakout (add-breakout-window breakout person-column
-                                                             timestamp-column))
-                       (add-events
-                        (cond-> {}
-                          habit-active (assoc "habit.active" (:conditions habit-active)))))
+        base-query (add-events base-query
+                               (cond-> {}
+                                 habit-active (assoc "habit.active" (:conditions habit-active))))
         actors-query (-> base-query
                          (cond-> habit-active
                            (lib/filter (lib/expression-ref base-query "habit.active")))
+                         (cond-> breakout (add-breakout-window breakout person-column
+                                                               timestamp-column))
                          (lib/aggregate (named (lib/distinct
                                                 (lib/with-temporal-bucket timestamp-column granularity))
                                                "periods"))
