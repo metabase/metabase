@@ -11,6 +11,7 @@
    [metabase.test.data.sql-jdbc :as sql-jdbc.tx]
    [metabase.test.data.sql-jdbc.execute :as execute]
    [metabase.test.data.sql-jdbc.load-data :as load-data]
+   [metabase.test.data.sql-jdbc.spec :as spec]
    [metabase.test.data.sql.ddl :as ddl]
    [metabase.util :as u]
    [metabase.util.log :as log]))
@@ -102,6 +103,19 @@
         (log/infof "Error inserting data: %s" (u/pprint-to-str 'red statements))
         (jdbc/print-sql-exception-chain e)
         (throw e)))))
+
+(defmethod tx/create-db! :sparksql
+  [driver {:keys [database-name] :as dbdef} & options]
+  (apply load-data/create-db! driver dbdef options)
+  (when (= database-name "test-data")
+    ;; Each VALUES batch writes one small file per executor thread. Compact the static orders fixture
+    ;; before sync so queries over its 18,760 rows need only four input tasks.
+    (jdbc/with-db-connection [db (spec/dbdef->spec driver :db dbdef)]
+      (doseq [sql ["CREATE TABLE orders_compact LIKE orders"
+                   "INSERT INTO orders_compact SELECT /*+ COALESCE(4) */ * FROM orders"
+                   "DROP TABLE orders"
+                   "ALTER TABLE orders_compact RENAME TO orders"]]
+        (jdbc/execute! db [sql] {:transaction? false})))))
 
 (defmethod load-data/row-xform :sparksql
   [_driver _dbdef tabledef]
