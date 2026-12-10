@@ -206,11 +206,37 @@ export function getSplitCounts(
 
 type DraftCard = { card: Card; splitCount: number };
 
-function toCard(series: BuiltSeries, question: Question): EditedCard {
+/**
+ * The x-axis and the split of a series' chart, in the order of its query's groupings: the card's
+ * groupings first, then what the series is broken out by. Without them, a chart picks the
+ * grouping with more values as the x-axis, which can put a breakout there.
+ */
+function getChartColumns(question: Question) {
+  const query = question.query();
+  const stageIndex = -1;
+  const breakoutCount = Lib.breakouts(query, stageIndex).length;
+  if (breakoutCount < 2) {
+    return {};
+  }
+  const names = Lib.returnedColumns(query, stageIndex).map(
+    (column) => Lib.displayInfo(query, stageIndex, column).name,
+  );
   return {
-    ...question.card(),
+    "graph.dimensions": names.slice(0, breakoutCount),
+    "graph.metrics": names.slice(breakoutCount),
+  };
+}
+
+function toCard(series: BuiltSeries, question: Question): EditedCard {
+  const card = question.card();
+  return {
+    ...card,
     id: series.cardId,
     name: getSeriesLabel(series),
+    visualization_settings: {
+      ...card.visualization_settings,
+      ...getChartColumns(question),
+    },
     hasEditedQuery: true,
   };
 }
