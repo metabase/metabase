@@ -85,3 +85,24 @@
                                                                         [:= :a.user_id :r.user_id]
                                                                         [:= :a.revoked_at nil]
                                                                         [:> :a.expiry now-ms]]}]]]}])
+
+(defn- live-token-exists-expr
+  [table user-id now-ms]
+  [:exists ^:allow-subquery {:select [[[:inline 1]]]
+                             :from   [[table :ut]]
+                             :where  [:and
+                                      [:= :ut.client_id :c.client_id]
+                                      [:= :c.revoked_at nil]
+                                      [:= :ut.user_id user-id]
+                                      [:= :ut.revoked_at nil]
+                                      [:or [:= :ut.expiry nil] [:> :ut.expiry now-ms]]
+                                      (grant-unrevoked-expr :ut.user_id :ut.client_id)]}])
+
+(defn user-holds-token-expr
+  "Whether `user-id` can still use the `c` client row at `now-ms`: they hold an access token or a refresh token of it
+  that is neither revoked nor expired, and have not revoked their grant to it. The users
+  [[live-token-user-count-expr]] counts."
+  [user-id now-ms]
+  [:or
+   (live-token-exists-expr (t2/table-name :model/OAuthAccessToken) user-id now-ms)
+   (live-token-exists-expr (t2/table-name :model/OAuthRefreshToken) user-id now-ms)])
