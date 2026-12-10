@@ -6,6 +6,7 @@
   in the worktree, so that the worktree reads the copy's fingerprints and semantic types too."
   (:require
    [metabase.app-db.core :as mdb]
+   [metabase.app-db.sql-errors :as sql-errors]
    [metabase.database-routing.core :as database-routing]
    [metabase.driver.util :as driver.u]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
@@ -34,13 +35,14 @@
 
 (defn- insert-missing!
   "Call `read-and-insert!`, which reads the rows there are, inserts the ones missing, and returns what the caller
-  needs, up to [[insert-attempts]] times while it throws."
+  needs, up to [[insert-attempts]] times while an insert fails on a unique key."
   [read-and-insert!]
   (loop [attempt 1]
     (let [result (try
                    {:value (read-and-insert!)}
                    (catch Exception e
-                     (when (>= attempt insert-attempts)
+                     (when (or (>= attempt insert-attempts)
+                               (not (sql-errors/duplicate-key? e)))
                        (throw e))
                      (log/debugf e "Another writer inserted a shared row first; reading again (attempt %d)" attempt)
                      nil))]
@@ -115,7 +117,7 @@
 
 (defn- analyze-copy!
   "Analyze the copy of `table` at `spec`, its [[copy-spec]]. The run that wrote the copy succeeded, so a failure is only
-  logged: the worktree then has no fingerprints of the copy."
+  logged: the worktree then lacks the results of the step that failed and of those after it."
   [table spec]
   (try
     (database-routing/with-anonymous-router-access

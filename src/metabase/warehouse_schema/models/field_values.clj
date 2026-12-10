@@ -368,7 +368,8 @@
 (defenterprise hash-inputs-for-worktree-copies
   "Hash inputs for the fieldvalues of the Fields of the Tables with `_table-ids`, of the Database with `_database-id`,
   by Table id, for the Tables that the remote sync worktree this thread works in reads its own copy of. The input
-  names the worktree and the copy, so it changes when a transform run writes the copy again."
+  names the worktree and the copy, so it changes when a transform run writes the copy again. The values of any other
+  Table belong to every worktree, so they are to be scanned in the default one."
   metabase-enterprise.workspaces.table-remapping
   [_database-id _table-ids]
   {})
@@ -584,7 +585,9 @@
       ;; `distinct-values` returns nil when the warehouse scan failed, which is not the same as a
       ;; field that genuinely has no values: persisting it would read as "empty" and delete the
       ;; values we already have. Leave whatever is cached in place instead.
-      (if-let [{rows :values} (database-routing/with-anonymous-router-access (distinct-values field))]
+      ;; Every remote sync worktree reads these values, so the Database's own login scans them, not that of a worktree.
+      (if-let [{rows :values} (mdb/with-default-worktree-scope
+                                (database-routing/with-anonymous-router-access (distinct-values field)))]
         ;; rows are 1-tuples — unwrap for storage.
         (persist-field-values! field existing-fv (seq (map first rows)))
         ::fv-fetch-failed))

@@ -12,8 +12,8 @@
       instance's workspace or the worktree's workspace has an output schema for the database. The
       `(ws/db-workspace-namespace db-id)` predicate (EE only).
 
-   3. **Table remapping engaged** — a *query-time data state*. True iff
-      `:model/TableRemapping` rows exist for the database. The
+   3. **Table remapping engaged** — a *query-time data state*. True iff the worktree whose workspace
+      the thread uses for the database ([[workspace-worktree-id]]) has `:model/TableRemapping` rows for it. The
       `(ws.remapping/enabled-for-db? db-id)` predicate. Transforms create the
       rows only while the database is workspace-managed, but rows can outlive
       that state. The rewriting responds to row existence alone; it does not
@@ -49,8 +49,8 @@
   nil)
 
 (defmacro with-workspace-cache
-  "Run `body` with each remote sync worktree's workspace read at most once, unless a write in `body` changes it.
-  Nesting reuses the enclosing cache."
+  "Run `body` with each remote sync worktree's workspace read once outside app-DB transactions, and again after a write
+  in `body` that changes it. Inside a transaction, each lookup reads it. Nesting reuses the enclosing cache."
   [& body]
   `(binding [*workspace-cache* (or *workspace-cache* (atom {:generation 0, :by-worktree {}}))]
      ~@body))
@@ -83,7 +83,8 @@
 
 (defenterprise worktrees-deleted!
   "Forget what this process keeps for the remote sync worktrees with `worktree-ids`, whose delete committed: the
-  workspaces that the enclosing [[with-workspace-cache]] read, and the connection pools opened with them. The OSS fallback does nothing."
+  workspaces that the enclosing [[with-workspace-cache]] read, and the connection pools opened with them. The OSS
+  fallback does nothing."
   metabase-enterprise.workspaces.core
   [_worktree-ids]
   nil)
@@ -111,7 +112,7 @@
    Database, not per Database — see namespace docstring for the rationale."
   [feature-name]
   (when (workspace-mode?)
-    (throw (ex-info (str feature-name " is not supported on a workspace instance.")
+    (throw (ex-info (str feature-name " is not supported in a workspace.")
                     {:status-code 400
                      :feature feature-name
                      :workspace-mode true}))))

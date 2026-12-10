@@ -46,10 +46,10 @@
           (f owner-id other-id)
           (finally
             (mdb/with-worktree-scope owner-id
-              (ws/clear-instance-workspace!))))))))
+              (ws/clear-current-workspace!))))))))
 
 (defn- refused [feature]
-  (str feature " is not supported on a workspace instance."))
+  (str feature " is not supported in a workspace."))
 
 (defn- response
   "The status and message of a request by an admin, in the worktree with `worktree-id`."
@@ -106,8 +106,8 @@
                                          :action   :metabase.upload/append})]
        (testing "the worktree that owns a workspace refuses a CSV upload and an append"
          (mdb/with-worktree-scope owner-id
-           (is (thrown-with-msg? ExceptionInfo #"CSV upload is not supported on a workspace instance" (create!)))
-           (is (thrown-with-msg? ExceptionInfo #"CSV upload is not supported on a workspace instance" (append!)))))
+           (is (thrown-with-msg? ExceptionInfo #"CSV upload is not supported in a workspace" (create!)))
+           (is (thrown-with-msg? ExceptionInfo #"CSV upload is not supported in a workspace" (append!)))))
        (testing "a worktree with no workspace goes on to look for the Database and the Table"
          (mdb/with-worktree-scope other-id
            (is (thrown-with-msg? ExceptionInfo #"The uploads database does not exist" (create!)))
@@ -124,9 +124,9 @@
      (let [refresher @#'task.persist-refresh/dispatching-refresher]
        (testing "the refresher refuses to write in the worktree that owns a workspace"
          (mdb/with-worktree-scope owner-id
-           (is (thrown-with-msg? ExceptionInfo #"Model persistence is not supported on a workspace instance"
+           (is (thrown-with-msg? ExceptionInfo #"Model persistence is not supported in a workspace"
                                  (task.persist-refresh/refresh! refresher (mt/db) {} {})))
-           (is (thrown-with-msg? ExceptionInfo #"Model persistence is not supported on a workspace instance"
+           (is (thrown-with-msg? ExceptionInfo #"Model persistence is not supported in a workspace"
                                  (task.persist-refresh/unpersist! refresher (mt/db) {}))))))
      (let [ran      (atom [])
            run-jobs! (fn []
@@ -153,7 +153,7 @@
          (testing "the worktree that owns a workspace writes to its schema, and refuses a Database with no workspace"
            (mdb/with-worktree-scope owner-id
              (is (= "PUBLIC__ORDERS" (:name (ws.transform-hooks/workspace-transform-target (mt/id) target))))
-             (is (thrown-with-msg? ExceptionInfo #"has no workspace schema"
+             (is (thrown-with-msg? ExceptionInfo #"has no output schema"
                                    (ws.transform-hooks/workspace-transform-target other-db-id target)))))
          (testing "a worktree with no workspace writes to the canonical target"
            (mdb/with-worktree-scope other-id

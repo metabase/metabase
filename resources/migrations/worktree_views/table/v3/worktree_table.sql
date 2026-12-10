@@ -1,7 +1,7 @@
 create or replace view v_worktree_table as
 select
     w.id as worktree_id,
-    coalesce(c.active, b.active) as active,
+    case when c.id is not null then true else b.active end as active,
     b.archived_at,
     coalesce(u.caveats, b.caveats) as caveats,
     b.created_at,

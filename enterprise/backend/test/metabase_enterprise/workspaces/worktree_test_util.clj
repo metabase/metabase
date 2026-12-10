@@ -7,6 +7,7 @@
    [metabase-enterprise.workspaces.table-remapping :as ws.table-remapping]
    [metabase.app-db.core :as mdb]
    [metabase.app-db.worktree :as mdb.worktree]
+   [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.sync.core :as sync]
@@ -36,8 +37,9 @@
 
 (defn- shared-write
   "The write that the Honey SQL `query` makes to a table shared by every worktree, or nil: `[kind table]`, an update
-  with the set of its columns after them, and an insert of only advanced FieldValues, which a reader finds by their hash
-  key, with `:advanced`. It does not say whether that key names the worktree."
+  with the set of its columns after them, an insert of only inactive Tables or Fields with `:inactive`, and an insert of
+  only advanced FieldValues, which a reader finds by their hash key, with `:advanced`. It does not say whether that key
+  names the worktree."
   [query scoped-table?]
   (when-let [[kind table] (some (fn [[clause kind]]
                                   (when-let [value (get query clause)]
@@ -53,6 +55,12 @@
              (every? #(= "advanced" (some-> (:type %) name)) (:values query)))
         [kind table :advanced]
 
+        (and (= :insert kind)
+             (contains? #{:metabase_table :metabase_field} table)
+             (seq (:values query))
+             (every? #(false? (:active %)) (:values query)))
+        [kind table :inactive]
+
         :else
         [kind table]))))
 
@@ -61,21 +69,21 @@
   {[:insert :metabase_cluster_lock]            "the name of a lock that the nodes take, which holds no data"
    [:insert :metabase_fieldvalues :advanced]   "only a reader with the same hash key gets them;
                                                 `worktree-field-values-test` checks that the key names the copy"
+   [:insert :metabase_field :inactive]         "a column that only a copy has: no other worktree lists it"
+   [:insert :metabase_table :inactive]         "a table that only a copy has: no other worktree lists it"
    [:insert :query]                            "the text and the run time of a query, by the hash of the query"
    [:update :metabase_table #{:view_count}]    "counts the uses of a Table, not what the warehouse has"})
 
 (defn do-with-unexpected-shared-writes
   "Call `f` with a function that returns the set of [[shared-write]]s made so far that [[expected-shared-writes]] does
-  not list, by threads that work in a worktree other than the default one and inherit this thread's bindings. A write
-  that code makes in the default worktree's scope on purpose is not in it."
+  not list, in any worktree's scope, by threads that inherit this thread's bindings."
   [f]
   (let [writes        (atom #{})
         scoped-table? (worktree-tables)
         sandbox-query (mt/original-fn #'mdb.worktree/sandbox-worktree-query)]
     (mt/with-dynamic-fn-redefs [mdb.worktree/sandbox-worktree-query
                                 (fn [query]
-                                  (when (mdb/non-default-worktree?)
-                                    (some->> (shared-write query scoped-table?) (swap! writes conj)))
+                                  (some->> (shared-write query scoped-table?) (swap! writes conj))
                                   (sandbox-query query))]
       (f #(into #{} (remove expected-shared-writes) @writes)))))
 
@@ -95,7 +103,10 @@
     (apply exec! details statements)
     (try
       (mt/with-temp [:model/Database database {:engine :h2 :details details}]
-        (f database))
+        (try
+          (f database)
+          (finally
+            (sql-jdbc.conn/invalidate-pool-for-db! (:id database)))))
       (finally
         (exec! details "SHUTDOWN")))))
 

@@ -3,6 +3,7 @@
   and list widgets describe the copy in that worktree, and the production table in every other one."
   (:require
    [clojure.test :refer [deftest is testing use-fixtures]]
+   [metabase-enterprise.workspaces.core :as ws]
    [metabase-enterprise.workspaces.worktree-test-util :as ws.worktree.tu]
    [metabase.app-db.core :as mdb]
    [metabase.driver :as driver]
@@ -13,11 +14,13 @@
    [metabase.query-processor :as qp]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.sync.analyze :as analyze]
+   [metabase.sync.analyze.fingerprint :as sync.fingerprint]
    [metabase.sync.core :as sync]
    [metabase.sync.updates :as sync.updates]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util.quick-task :as quick-task]
+   [metabase.warehouse-schema.db :as warehouse-schema.db]
    [toucan2.core :as t2])
   (:import
    (clojure.lang ExceptionInfo)))
@@ -275,3 +278,94 @@
            (coerce! mdb/default-worktree-id)
            (is (=? {:type {:type/DateTime {:earliest "1970-01-01T00:00:01Z"}}}
                    (fingerprint mdb/default-worktree-id)))))))))
+
+(defn- update-total-with-change!
+  "Store an analysis of the Field TOTAL in the worktree with `worktree-id`, calling `change!`, which changes the copy
+  records, `:after` that, or `:during` it: before it locks the records."
+  [worktree-id table-id when-changed change!]
+  (let [total-id    (:id (get (fields worktree-id table-id) "TOTAL"))
+        changed?    (atom false)
+        change-once #(when (compare-and-set! changed? false true)
+                       (change!))
+        read-ids    (mt/original-fn #'warehouse-schema.db/table-ids-of-fields)]
+    (mt/with-dynamic-fn-redefs [warehouse-schema.db/table-ids-of-fields
+                                (fn [field-ids]
+                                  (let [table-ids (read-ids field-ids)]
+                                    (when (= :during when-changed)
+                                      (change-once))
+                                    table-ids))]
+      (mdb/with-worktree-scope worktree-id
+        (sync.updates/update-fields! [{:id total-id :preview_display false}]))
+      (when (= :after when-changed)
+        (change-once)))
+    (is (true? @changed?))))
+
+(deftest an-analysis-leaves-deleted-copy-records-deleted-test
+  (doseq [when-deleted [:after :during]]
+    (testing (format "a workspace deleted %s the analysis of a copy leaves no record of its Fields" (name when-deleted))
+      (do-with-copied-orders!
+       (fn [_database worktree-id table-id]
+         (let [field-copies #(mdb/with-worktree-scope worktree-id
+                               (t2/select-fn-set :name :model/FieldWorkspaceCopy))]
+           (is (contains? (field-copies) "TOTAL"))
+           (update-total-with-change! worktree-id table-id when-deleted
+                                      #(mdb/with-worktree-scope worktree-id
+                                         (ws/clear-current-workspace!)))
+           (is (empty? (field-copies)))))))))
+
+(deftest an-analysis-keeps-the-copy-records-of-a-later-run-test
+  (doseq [when-run [:after :during]]
+    (testing (format "a run that retypes a column %s the analysis of the copy before keeps its records" (name when-run))
+      (do-with-copied-orders!
+       (fn [database worktree-id table-id]
+         (is (= :type/Integer (:base_type (get (fields worktree-id table-id) "TOTAL"))))
+         (is (= :type/Text
+                (try
+                  (update-total-with-change! worktree-id table-id when-run
+                                             (fn []
+                                               (ws.worktree.tu/exec! (:details database)
+                                                                     "ALTER TABLE WS_A.PUBLIC__ORDERS
+                                                                      ALTER COLUMN TOTAL VARCHAR(20)")
+                                               (ws.worktree.tu/record-copy! worktree-id database "ORDERS")))
+                  (:base_type (get (fields worktree-id table-id) "TOTAL"))
+                  (catch Exception e
+                    (ex-message e))))))))))
+
+(deftest analysis-of-a-table-that-only-the-copy-has-test
+  (testing "analysis of a copy saves nothing on the shared rows that sync has never classified"
+    (mt/with-temporary-setting-values [data-sensitivity-scan-enabled true]
+      (do-with-copied-orders!
+       (fn [database worktree-id _table-id]
+         (ws.worktree.tu/exec! (:details database)
+                               "CREATE TABLE WS_A.PUBLIC__USERS AS
+                                SELECT X AS ID, 'u' || X || '@example.com' AS EMAIL FROM SYSTEM_RANGE(1, 50)")
+         (ws.worktree.tu/remap! worktree-id database "WS_A" "USERS")
+         (ws.worktree.tu/record-copy! worktree-id database "USERS")
+         (let [table (t2/select-one :model/Table :db_id (:id database) :name "USERS")]
+           (is (some? (:fingerprint (get (fields worktree-id (:id table)) "EMAIL"))))
+           (is (nil? (:entity_type table)))
+           (is (nil? (:data_sensitivity (t2/select-one :model/Field :table_id (:id table) :name "EMAIL"))))))))))
+
+(deftest a-refingerprint-samples-the-place-of-the-copy-test
+  (do-with-copied-orders!
+   (fn [_database worktree-id table-id]
+     (let [places (atom [])]
+       (mt/with-dynamic-fn-redefs [sync.fingerprint/refingerprint-field! (fn [_field table]
+                                                                           (swap! places conj (select-keys table [:schema :name]))
+                                                                           nil)]
+         (mdb/with-worktree-scope worktree-id
+           (sync/refingerprint-field! (t2/select-one :model/Field :table_id table-id :name "TOTAL"))))
+       (is (= [{:schema "WS_A" :name "PUBLIC__ORDERS"}] @places))))))
+
+(deftest a-failed-save-of-the-analysis-keeps-the-copy-records-test
+  (do-with-copied-orders!
+   (fn [_database worktree-id table-id]
+     (mdb/with-worktree-scope worktree-id
+       (let [field-id (t2/select-one-pk :model/Field :table_id table-id :name "TOTAL")
+             records  #(t2/count :model/FieldWorkspaceCopy :field_id field-id)]
+         (is (= 1 (records)))
+         (mt/with-dynamic-fn-redefs [warehouse-schema.db/insert-field-workspace-copies!
+                                     (fn [_] (throw (ex-info "It failed" {})))]
+           (is (thrown-with-msg? ExceptionInfo #"It failed"
+                                 (sync.updates/update-fields! [{:id field-id :fingerprint_version 3}]))))
+         (is (= 1 (records))))))))

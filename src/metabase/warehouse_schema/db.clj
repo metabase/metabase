@@ -1120,6 +1120,24 @@
   [ids :- [:sequential pos-int?]]
   (app-db/sum-batched app-db/delete-partition-size #(t2/delete! :model/FieldWorkspaceCopy :id [:in %]) ids))
 
+(mu/defn delete-table-workspace-copy-of-table! :- :int
+  "Delete the Table copy record of the Table with `table-id` in the remote sync worktree this thread works in, returning
+  the number deleted."
+  [table-id :- ::lib.schema.id/table]
+  (t2/delete! :model/TableWorkspaceCopy :table_id table-id))
+
+(mu/defn table-ids-of-fields :- [:set ::lib.schema.id/table]
+  "The ids of the Tables of the Fields with `field-ids`."
+  [field-ids :- [:sequential ::lib.schema.id/field]]
+  (set (app-db/select-batched-set #(t2/select-fn-set :table_id [:model/Field :table_id] :id [:in %]) field-ids)))
+
+(mu/defn lock-table-workspace-copies! :- :nil
+  "Lock, until the current transaction ends, the copy records of the Tables with `table-ids` in the remote sync worktree
+  this thread works in. In the order of the Tables, so that two callers cannot each wait for the other."
+  [table-ids :- [:set ::lib.schema.id/table]]
+  (run! #(t2/select-pks-vec :model/TableWorkspaceCopy :table_id [:in %] {:order-by [[:table_id :asc]], :for :update})
+        (partition-all app-db/select-partition-size (sort table-ids))))
+
 (mu/defn delete-workspace-copies-of-table! :- :int
   "Delete the copy records of the Table with `table-id` and of its Fields, `field-ids`, in the remote sync worktree
   this thread works in, returning the number deleted. Takes the Field ids rather than reading them in the statement:
@@ -1127,17 +1145,18 @@
   refuses that."
   [table-id  :- ::lib.schema.id/table
    field-ids :- [:sequential ::lib.schema.id/field]]
-  (+ (app-db/sum-batched app-db/delete-partition-size
+  ;; the Table record first: see the order of the writes in `metabase.warehouse-schema.models.table-workspace-copy`
+  (+ (delete-table-workspace-copy-of-table! table-id)
+     (app-db/sum-batched app-db/delete-partition-size
                          #(t2/delete! :model/FieldWorkspaceCopy :field_id [:in %])
-                         field-ids)
-     (t2/delete! :model/TableWorkspaceCopy :table_id table-id)))
+                         field-ids)))
 
 (mu/defn delete-all-workspace-copies! :- :int
   "Delete every Table and Field copy record of the remote sync worktree this thread works in, returning the number
   deleted."
   []
-  (+ (t2/delete! :model/FieldWorkspaceCopy)
-     (t2/delete! :model/TableWorkspaceCopy)))
+  (+ (t2/delete! :model/TableWorkspaceCopy)
+     (t2/delete! :model/FieldWorkspaceCopy)))
 
 (mu/defn insert-table-workspace-copies! :- :nil
   "Insert the Table copy records `rows` in the remote sync worktree this thread works in."

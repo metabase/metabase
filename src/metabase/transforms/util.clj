@@ -254,6 +254,17 @@
                           e))
           (throw e))))))
 
+(mu/defn call-ending-run-on-throw! :- :any
+  "Call `thunk`, the work of the run with `run-id`, and return its value. When `thunk` throws and the run is still
+  active, mark the run as failed, so that it does not block the next run of its transform, and rethrow."
+  [run-id :- ms/PositiveInt
+   thunk  :- fn?]
+  (try
+    (thunk)
+    (catch Throwable t
+      (transform-run/fail-started-run! run-id {:message (ex-message t)})
+      (throw t))))
+
 (mu/defn run-cancelable-transform! :- ::transforms-base.schema/execute-base-result
   "Execute a transform with cancellation support and proper error handling.
 
@@ -307,7 +318,11 @@
                                 ;; the full server-side query) does not get killed before the transform's own deadline.
                                 driver.settings/*network-timeout-ms* (max driver.settings/*network-timeout-ms*
                                                                           transform-timeout-ms)]
-                        (run-transform! cancel-chan source-range-params)))]
+                        (try
+                          (run-transform! cancel-chan source-range-params)
+                          (finally
+                            ;; also when the run fails or is canceled, which can be after it wrote
+                            (transforms-base.u/renew-workspace-copy! transform)))))]
             ;; Record the remap once per run, after the write (so it can't point at a table that was never written)
             ;; and before the succeed mark (so a record failure fails the run instead of leaving a succeeded run
             ;; unremapped). A full rebuild records here, before the indexes: its retry rebuilds anyway, so an index
@@ -328,7 +343,7 @@
                     (table-index/mark-unverified-running-indexes-failed!
                      running-indexes
                      "Index status could not be verified after the transform completed.")))))
-            (transforms-base.u/save-watermark! (:id transform) source-range-params)
+            (transforms-base.u/save-run-watermark! transform source-range-params)
             (when-not full-create?
               (transforms-base.u/record-workspace-target-remapping! transform))
             (transform-run/succeed-started-run! run-id)

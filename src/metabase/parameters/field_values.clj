@@ -2,6 +2,7 @@
   "Code related to fetching FieldValues for Fields to populate parameter widgets. Always used by the field
   values (`GET /api/field/:id/values`) endpoint; used by the chain filter endpoints under certain circumstances."
   (:require
+   [metabase.app-db.core :as mdb]
    [metabase.classloader.core :as classloader]
    [metabase.parameters.db :as parameters.db]
    [metabase.util :as u]
@@ -82,7 +83,8 @@
     - impersonation context.
     - linked-filter constraints (optionally provided).
     - database routing context.
-    - the remote sync worktree and its copies of the tables, when the values come from a copy.
+    - the remote sync worktree and its copy of the field's table, when it has one. With constraints, the worktree and
+      all its copies in the database, when the worktree has a workspace of its own for the database.
     - `extra`, if any — a caller-supplied map whose entries affect query shape but aren't part of
       constraints (e.g. chain-filter's `:via-path`/`:fk-pairs` hints from the card's joins).
 
@@ -172,8 +174,18 @@
 ;;; |                                             Advanced FieldValues                                               |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
+(defn- scan-distinct-values
+  "The rows of `field-values/distinct-values` of `field`. The default worktree's connection scans them unless
+  `hash-input`, the [[hash-input-for-field-values]] they are stored under, names the remote sync worktree this thread
+  works in: every worktree reads them then, and a worktree's own login may read other rows than the Database's."
+  [field hash-input]
+  (:values (if (or (:worktree-id hash-input) (not (mdb/non-default-worktree?)))
+             (field-values/distinct-values field)
+             (mdb/with-default-worktree-scope
+               (field-values/distinct-values field)))))
+
 (defn- fetch-advanced-field-values
-  [field constraints extra]
+  [field hash-input constraints extra]
   (let [{:keys [values has_more_values]}
         (if (seq constraints)
           (do
@@ -182,7 +194,7 @@
              (:id field) constraints (or extra {})))
           ;; No constraints: pull the raw distinct values. `distinct-values` row-caps at
           ;; `*distinct-limit*`; we treat hitting that as `has_more_values`.
-          (let [rows (-> (field-values/distinct-values field) :values)]
+          (let [rows (scan-distinct-values field hash-input)]
             {:values          rows
              :has_more_values (= (count rows) field-values/*distinct-limit*)}))
         ;; Apply the char-length cap and update `has_more_values` if it fires.
@@ -191,16 +203,23 @@
      :has_more_values (or (> (count values) (count limited-values))
                           has_more_values)}))
 
+(defn- hash-input->key
+  "The `:hash_key` of the advanced FieldValues stored under `hash-input`, a [[hash-input-for-field-values]]."
+  [hash-input]
+  (str (hash hash-input)))
+
 (defn prepare-advanced-field-values
-  "Fetch and construct the FieldValues for `field` with type `fv-type`. This does not do any insertion.
+  "Fetch and construct the advanced FieldValues for `field` stored under `hash-input`, its
+   [[hash-input-for-field-values]].
+   This does not do any insertion.
    The human_readable_values of Advanced FieldValues will be automatically fixed up based on the
    list of values and human_readable_values of the full FieldValues of the same field. `extra`, when
    supplied, is caller-side material (e.g. chain-filter's join hints) forwarded to the fetch."
-  ([field hash-key constraints]
-   (prepare-advanced-field-values field hash-key constraints nil))
-  ([field hash-key constraints extra]
+  ([field hash-input constraints]
+   (prepare-advanced-field-values field hash-input constraints nil))
+  ([field hash-input constraints extra]
    (let [{wrapped-values :values :keys [has_more_values]}
-         (fetch-advanced-field-values field constraints extra)
+         (fetch-advanced-field-values field hash-input constraints extra)
          ;; each value in `wrapped-values` is a 1-tuple, so unwrap the raw values for storage
          values                (map first wrapped-values)
          ;; If the full FieldValues of this field have human-readable-values, ensure that we reuse them
@@ -208,14 +227,14 @@
          human-readable-values (field-values/fixup-human-readable-values full-field-values values)]
      {:field_id              (:id field)
       :type                  :advanced
-      :hash_key              hash-key
+      :hash_key              (hash-input->key hash-input)
       :has_more_values       has_more_values
       :human_readable_values human-readable-values
       :values                values})))
 
 (defn- get-or-create-advanced-field-values!
   [field constraints hash-input extra stored]
-  (let [hash-key (str (hash hash-input))
+  (let [hash-key (hash-input->key hash-input)
         ;; look first on this thread: a hit is one SELECT, and handing that to a background
         ;; thread costs more than it saves. Only a miss is worth detaching, because only a
         ;; miss scans the warehouse.
@@ -224,7 +243,7 @@
                 [:advanced (:id field) hash-key]
                 (fn []
                   (field-values/create-advanced-field-values!
-                   (prepare-advanced-field-values field hash-key constraints extra)))))]
+                   (prepare-advanced-field-values field hash-input constraints extra)))))]
     ;; If it's expired, delete then try to re-create it
     (if (some-> fv field-values/advanced-field-values-expired?)
       (do

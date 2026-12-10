@@ -120,7 +120,7 @@
                         (partial m/map-vals maybe-parse-semantic-numeric-values)))
 
 (def transform-json-fingerprints
-  "Transform fingerprint"
+  "Toucan transform for a fingerprint: JSON in the app DB, a map with keyword keys and numeric statistics in Clojure."
   {:in  mi/json-in
    :out (comp update-semantic-numeric-values mi/json-out-with-keywordization)})
 

@@ -128,9 +128,12 @@
 
 (defn invalidate-worktree-pools!
   "Closes the connection pools that connect with the own details of the remote sync worktree with `worktree-id`, after
-  a write to those details. The pools of other worktrees and of the Databases themselves stay open."
-  [worktree-id]
-  (sql-jdbc.conn/invalidate-worktree-pools! worktree-id))
+  a write to those details: those to the Databases with `database-ids`, or to every Database. The pools of other
+  worktrees and of the Databases themselves stay open."
+  ([worktree-id]
+   (sql-jdbc.conn/invalidate-worktree-pools! worktree-id))
+  ([worktree-id database-ids]
+   (sql-jdbc.conn/invalidate-worktree-pools! worktree-id database-ids)))
 
 (defmethod driver/dbms-version :sql-jdbc
   [driver database]

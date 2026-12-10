@@ -637,8 +637,30 @@
   reads the workspace copy's metadata through it. A no-op for a transform that wasn't rewritten."
   [transform :- ::transforms-base.schema/transform]
   (when-let [canonical (:workspace-canonical-target transform)]
-    (transforms-base.workspace-hooks/record-workspace-target-remapping!
-     (transforms-base.i/target-db-id transform) canonical))
+    (let [db-id (transforms-base.i/target-db-id transform)]
+      (transforms-base.workspace-hooks/do-in-unchanged-workspace
+       db-id (:target transform)
+       #(transforms-base.workspace-hooks/record-workspace-target-remapping! db-id canonical))))
+  nil)
+
+(mu/defn save-run-watermark! :- :nil
+  "[[save-watermark!]] for a run of `transform` that wrote its rows. Throws, and saves nothing, when the remote sync
+  worktree's workspace that the run wrote to has changed since: the next run then has no copy to append to."
+  [transform           :- ::transforms-base.schema/transform
+   source-range-params :- [:maybe ::transforms-base.schema/source-range-params]]
+  (let [save! #(save-watermark! (:id transform) source-range-params)]
+    (if (:workspace-canonical-target transform)
+      (transforms-base.workspace-hooks/do-in-unchanged-workspace
+       (transforms-base.i/target-db-id transform) (:target transform) save!)
+      (save!)))
+  nil)
+
+(mu/defn renew-workspace-copy! :- :nil
+  "Make the remote sync worktree this thread works in read nothing that was cached before now from its copy of the
+  target of `transform`. Does nothing for a transform that [[resolve-workspace-target]] did not rewrite."
+  [transform :- ::transforms-base.schema/transform]
+  (when-let [canonical (:workspace-canonical-target transform)]
+    (transforms-base.workspace-hooks/renew-worktree-copy! (transforms-base.i/target-db-id transform) canonical))
   nil)
 
 (defn- canonicalize-target
@@ -739,8 +761,8 @@
       (assoc target :schema (or (:schema copy) (:db copy)) :name (:name copy)))))
 
 (mu/defn delete-target-table! :- :nil
-  "Drop a transform's output table on the write connection, which only the default remote sync worktree has, and
-  deactivate its app-db Table row.
+  "Drop a transform's output table on the write connection and deactivate its app-db Table row. Refused in a remote sync
+  worktree other than the default one, where only a transform run gets a write connection.
 
   [[isolated-drop-target]] resolves the canonical `:target` to the table to drop. A
   `table_remapping` row for the target decides it whenever one exists, in workspace mode or

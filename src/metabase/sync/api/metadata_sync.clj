@@ -5,11 +5,15 @@
   - On the sender: `POST /metadata/changes` answers a request with the next page of the metadata.
   - On the receiver: `POST /metadata/request` builds the next request, and `POST /metadata/apply` applies an answer.
 
-  The app repeats `request`, `changes` and `apply` while the result of `apply` has a `next` cursor."
+  The app repeats `request`, `changes` and `apply` while the result of `apply` has a `next` cursor.
+
+  Each of the three answers 400 in a remote sync worktree other than the default one, which can read columns of its own
+  copies of tables in place of those of the warehouse."
   (:require
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.sync.core :as sync]
    [metabase.sync.metadata-sync.receive :as receive]
    [metabase.sync.metadata-sync.send :as send]
    [metabase.sync.metadata-sync.wire :as wire]
@@ -38,6 +42,7 @@
    _query-params
    body :- ::wire/request]
   (api/check-superuser)
+  (sync/check-default-worktree)
   (send/changes-response body))
 
 (api.macros/defendpoint :post "/metadata/request" :- ::wire/request
@@ -56,6 +61,7 @@
                                    [:database_id ::lib.schema.id/database]
                                    [:after       {:optional true} [:maybe ::wire/cursor]]]]
   (api/check-superuser)
+  (sync/check-default-worktree)
   (receive/request database_id after))
 
 (mr/def ::answer
@@ -93,4 +99,5 @@
                                       [:database_id ::lib.schema.id/database]
                                       [:response    ::answer]]]
   (api/check-superuser)
+  (sync/check-default-worktree)
   (receive/apply-response! database_id response))

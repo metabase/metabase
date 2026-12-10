@@ -4973,11 +4973,10 @@
               copy!       (fn [field-id column-name base-type database-type]
                             (t2/insert! :metabase_field_workspace_copy {:field_id      field-id
                                                                         :worktree_id   worktree-id
-                                                                        :active        true
                                                                         :name          column-name
                                                                         :base_type     base-type
                                                                         :database_type database-type}))]
-          (t2/insert! :metabase_table_workspace_copy {:table_id table-id :worktree_id worktree-id :active true})
+          (t2/insert! :metabase_table_workspace_copy {:table_id table-id :worktree_id worktree-id})
           (copy! id-id "id" "type/Text" "VARCHAR")
           (copy! same-id "SAME" "type/Text" "VARCHAR")
           (copy! other-id "OTHER" "type/DateTime" "TIMESTAMP")
@@ -5006,11 +5005,11 @@
                    (view-types 1))))
           (testing "a worktree has one record per Table and per Field"
             (is (thrown? Exception (t2/insert! :metabase_table_workspace_copy
-                                               {:table_id table-id :worktree_id worktree-id :active false})))
+                                               {:table_id table-id :worktree_id worktree-id})))
             (is (thrown? Exception (t2/insert! :metabase_field_workspace_copy
-                                               {:field_id id-id :worktree_id worktree-id :active false}))))
+                                               {:field_id id-id :worktree_id worktree-id}))))
           (testing "deleting a Field deletes its records"
-            (t2/insert! :metabase_field_workspace_copy {:field_id total-id :worktree_id worktree-id :active true})
+            (t2/insert! :metabase_field_workspace_copy {:field_id total-id :worktree_id worktree-id})
             (t2/delete! :metabase_field :id total-id)
             (is (= #{id-id same-id other-id} (t2/select-fn-set :field_id :metabase_field_workspace_copy))))
           (testing "deleting the worktree deletes its records"
@@ -5019,7 +5018,7 @@
             (is (zero? (t2/count :metabase_field_workspace_copy))))
           (testing "deleting the Table deletes its records"
             (let [worktree-id (t2/insert-returning-pk! :remote_sync_worktree {:branch "copy-branch-2"})]
-              (t2/insert! :metabase_table_workspace_copy {:table_id table-id :worktree_id worktree-id :active true})
+              (t2/insert! :metabase_table_workspace_copy {:table_id table-id :worktree_id worktree-id})
               ;; MySQL refuses a cascade that deletes a nested Field and its parent in one statement
               (t2/delete! :metabase_field :id nested)
               (t2/delete! :metabase_table :id table-id)
@@ -5032,9 +5031,9 @@
             (is (= [] (t2/select :v_worktree_field :table_id table-id)))))))))
 
 (deftest workspace-copy-analysis-test
-  (testing "bx4wnz..7yfpy2: a worktree's view of a Field has the flags and the analysis of the worktree's copy, and the
+  (testing "ncdg8x..b95xlk: a worktree's view of a Field has the flags and the analysis of the worktree's copy, and the
             rollback puts back a view that reads those of the shared row"
-    (impl/test-migrations ["bx4wnz" "7yfpy2"] [migrate!]
+    (impl/test-migrations ["ncdg8x" "b95xlk"] [migrate!]
       (let [db-id       (t2/insert-returning-pk! :metabase_database {:name       "Copy DB"
                                                                      :engine     "h2"
                                                                      :created_at [:now]
@@ -5076,7 +5075,8 @@
                                                                             :updated_at        [:now]}
                                                                            more)))
             boundary    (deployment-boundary)]
-        (t2/insert! :metabase_table_workspace_copy {:table_id table-id :worktree_id worktree-id :active true})
+        (migrate!)
+        (t2/insert! :metabase_table_workspace_copy {:table_id table-id :worktree_id worktree-id})
         (doseq [[field-id base-type] {typed-id   "type/Text"
                                       untyped-id "type/Text"
                                       cleared-id "type/Text"
@@ -5084,12 +5084,10 @@
                                       own-id     "type/Integer"}]
           (t2/insert! :metabase_field_workspace_copy {:field_id    field-id
                                                       :worktree_id worktree-id
-                                                      :active      true
                                                       :name        "COPY"
                                                       :base_type   base-type}))
         (settings! 1 cleared-id {:semantic_type nil})
         (settings! worktree-id own-id {:semantic_type "type/City" :has_field_values "none"})
-        (migrate!)
         (let [boolean-out (:out mi/transform-boolean)
               row         (fn [worktree-id field-id]
                             (t2/select-one :v_worktree_field :worktree_id worktree-id :id field-id))
@@ -5103,7 +5101,7 @@
                             (into {}
                                   (map (juxt :id (juxt :semantic_type :has_field_values)))
                                   (t2/select :v_worktree_field :worktree_id worktree-id :table_id table-id)))]
-          (testing "a record from before the migration has no analysis and no flags"
+          (testing "a record that holds no analysis gives no analysis and no flags"
             (is (= [false 0 true nil false] (analysis worktree-id typed-id))))
           (t2/update! :metabase_field_workspace_copy {:worktree_id worktree-id}
                       {:semantic_type "type/Category" :has_field_values "auto-list" :preview_display false
@@ -5130,10 +5128,9 @@
                     uncopied-id ["type/Email" "search"]}
                    (types 1))))
           (roll-back-to-deployment! boundary)
-          (testing "the rollback drops the columns, keeps the records, and puts back the view before"
-            (is (not (contains? (t2/select-one :metabase_field_workspace_copy :field_id typed-id) :fingerprint)))
+          (testing "after the rollback the worktree reads the shared row"
             (is (= [true 5 true true true] (analysis worktree-id typed-id)))
-            (is (= "COPY" (:name (row worktree-id typed-id))))))))))
+            (is (= "TYPED" (:name (row worktree-id typed-id))))))))))
 
 (deftest recreate-workspace-tables-test
   (testing "ucb8em..xj2pfn recreate workspace and workspace_database as 064's drop left them"

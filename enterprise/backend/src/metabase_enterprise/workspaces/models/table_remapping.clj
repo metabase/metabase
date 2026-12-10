@@ -12,7 +12,7 @@
    Inserts and deletes invalidate the QP cache for the affected database —
    Phase 2's SQL rewriter doesn't run on cache hits, so a stale canonical-
    identifier result post-remap would silently breach workspace isolation.
-   They also drop this process's [[database-ids-with-remappings]] cache."
+   They also drop this process's [[worktrees-with-remappings-by-database]] cache."
   (:require
    [metabase-enterprise.workspaces.db :as ws.db]
    [metabase.app-db.copy-spec :as app-db-copy]
@@ -65,11 +65,11 @@
   (* 60 1000 1000 1000))
 
 (defn invalidate-database-ids!
-  "Drop this process's [[database-ids-with-remappings]] cache, so that the next call queries the app DB."
+  "Drop this process's [[worktrees-with-remappings-by-database]] cache, so that the next call queries the app DB."
   []
   (swap! database-ids-cache (fn [{:keys [generation]}] {:generation (inc generation), :database-ids nil, :read-at 0})))
 
-(defn database-ids-with-remappings
+(defn worktrees-with-remappings-by-database
   "The ids of the Databases that have a TableRemapping, each with the set of ids of the remote sync worktrees that have
   one, as this process last read them. Queries the app DB on first use, inside an app-DB transaction, at most once a
   minute, and after this process commits an insert or a delete or sees the `workspaces-enabled` setting change. Other
@@ -99,8 +99,8 @@
 
 (defn- invalidate!
   "Invalidate the QP cache of the Databases with `database-ids`, once for all of them, and drop this process's
-  [[database-ids-with-remappings]] cache after the commit, since another thread that read before the commit would
-  otherwise cache the rows as they were before this write."
+  [[worktrees-with-remappings-by-database]] cache after the commit, since another thread that read before the commit
+  would otherwise cache the rows as they were before this write."
   [database-ids]
   (when (seq database-ids)
     (cache-config/invalidate! {:databases (vec database-ids)})
@@ -150,7 +150,7 @@
       (when (pos? <>) (invalidate! [database-id])))))
 
 (mu/defn delete-all-table-remappings!
-  "Delete every TableRemapping."
+  "Delete every TableRemapping of the remote sync worktree this thread works in."
   []
   (t2/with-transaction [_conn]
     (let [database-ids (vec (keys (ws.db/table-remapping-worktrees)))]

@@ -25,4 +25,4 @@
   (mt/with-temp-vals-in-db :model/Database db-id {:settings {:database-workspace-schema schema}}
     (ws.settings/workspaces-enabled! true)
     (try (thunk)
-         (finally (ws/clear-instance-workspace!)))))
+         (finally (ws/clear-current-workspace!)))))

@@ -82,8 +82,8 @@
   (update-fields-last-analyzed! table))
 
 (mu/defn analyze-worktree-copy!
-  "Analyze the copy of `table` that the remote sync worktree this thread works in recorded, and save the results on the
-  records of its columns. `table` has the schema and name of the copy, for a driver that samples a table by them. Leaves
+  "Analyze the recorded copy of a Table in the remote sync worktree this thread works in, and save the results on the
+  copy's records. `table` is the shared Table row with the schema and name of the copy in place of its own. Leaves
   out the steps of [[analyze-table!]] that save what every worktree reads: the entity type of the Table and the data
   sensitivity of its Fields."
   [table :- ::warehouse-schema.schema/table]

@@ -698,7 +698,7 @@
                           ;; `delete-workspace!` then tears down every database (any state, calls
                           ;; `destroy-workspace-isolation!`) before deleting the row, safe whether
                           ;; provision succeeded fully or partially.
-                          (ws/clear-instance-workspace!)
+                          (ws/clear-current-workspace!)
                           (t2/update! :model/Database :id (:id ws-db) {:details admin-details})
                           ;; Cleanup tries [[ws/delete-workspace!]] first. A failed warehouse
                           ;; teardown throws and keeps the workspace + rows for retry. For test
@@ -850,7 +850,7 @@
                     ;; transaction, and clearing deletes every remap row on that connection.
                     ;; Teardown then deletes the workspace's remap rows on another connection and
                     ;; waits on those row locks until it times out (seen on MariaDB).
-                    (ws/clear-instance-workspace!)))))
+                    (ws/clear-current-workspace!)))))
             (finally
               (try (drop-canonical-schema! admin-driver admin-spec admin-details main-schema src-name tgt-a-name)
                    (catch Throwable _ nil))
@@ -926,7 +926,7 @@
                                 (is (= 3 (count (mt/rows (qp/process-query
                                                           (lib/query mp (lib.metadata/table mp (:id tgt-table)))))))))))))))
                   (finally
-                    (ws/clear-instance-workspace!)
+                    (ws/clear-current-workspace!)
                     (t2/update! :model/Database :id (:id ws-db) {:details admin-details})
                     ;; On MySQL/MariaDB the teardown's app-DB delete of the TableRemapping rows waits on the locks
                     ;; this test's rollback-only `with-temp` transaction holds, and times out. Force-clear the rows
@@ -1087,7 +1087,7 @@
                 :src-name    src-name
                 :out-name    out-name})
             (finally
-              (ws/clear-instance-workspace!)
+              (ws/clear-current-workspace!)
               (t2/update! :model/Database :id (:id receiver-db) {:details admin-details})
               (try (ws/delete-workspace! ws-id)
                    (catch Throwable t

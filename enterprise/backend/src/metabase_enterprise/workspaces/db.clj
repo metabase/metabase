@@ -73,6 +73,13 @@
   [database-ids :- [:sequential ::lib.schema.id/database]]
   (app-db/select-batched-map #(t2/select-pk->fn identity :model/Database :id [:in %]) database-ids))
 
+(mu/defn table-id-by-schema-and-name :- [:maybe ::lib.schema.id/table]
+  "The id of the Table named `table-name` in `schema` of the Database with `database-id`, active or not, or nil."
+  [database-id :- ::lib.schema.id/database
+   schema      :- [:maybe :string]
+   table-name  :- :string]
+  (t2/select-one-pk :model/Table :db_id database-id :schema schema :name table-name))
+
 (mu/defn active-table-schemas
   "The set of schemas of the active Tables of the Database with `database-id`."
   [database-id :- ::lib.schema.id/database]
@@ -320,6 +327,14 @@
   (app-db/with-all-worktrees-scope
     (t2/exists? :model/WorkspaceInstanceDatabase :database_id database-id)))
 
+(defn copy-worktree-workspace-databases-select
+  "The HoneySQL fragment by which copying the application database reads the WorkspaceInstanceDatabases, each with the
+  `engine` and `is_attached_dwh` of its Database."
+  []
+  {:select [:workspace.* :db.engine :db.is_attached_dwh]
+   :from   [[(t2/table-name :model/WorkspaceInstanceDatabase) :workspace]]
+   :join   [[(t2/table-name :model/Database) :db] [:= :db.id :workspace.database_id]]})
+
 (mu/defn insert-worktree-workspace-databases!
   "Insert `rows` in the remote sync worktree this thread works in."
   [rows :- [:sequential {:min 1} ::workspace-instance-database.create]]
@@ -334,7 +349,7 @@
 ;;; ---------------------------------------------- TableRemapping ----------------------------------------------
 
 (mu/defn table-remappings
-  "Every TableRemapping, ordered by id."
+  "Every TableRemapping of the remote sync worktree this thread works in, ordered by id."
   []
   (t2/select :model/TableRemapping {:order-by [[:id :asc]]}))
 
@@ -426,6 +441,6 @@
   (t2/delete! :model/TableRemapping :database_id database-id :to_db to-db :to_schema to-schema))
 
 (mu/defn delete-all-table-remappings!
-  "Delete every TableRemapping."
+  "Delete every TableRemapping of the remote sync worktree this thread works in."
   []
   (t2/delete! :model/TableRemapping))

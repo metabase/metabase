@@ -1,9 +1,11 @@
 ## The tables and columns that a remote sync worktree's transforms wrote into the worktree's own workspace. A table
-## record turns a shared Table row on or off for the worktree. A top-level Field of that Table is active in the worktree
-## only when a column record says that the copy has it, with the copy's name and base type; a nested Field follows the
-## shared row. v_worktree_table and v_worktree_field read the
-## records of each worktree. On MySQL and MariaDB no expression over two BIT columns is a BIT, so the views compute
-## `active` as a number there, which the models read back as a boolean.
+## record makes a shared Table row active for the worktree. A top-level Field of that Table is active in the worktree
+## only when a column record says that the copy has it; the column record also holds the column's name, types and flags
+## in the copy, and what analyzing the copy found. A nested Field follows the shared row. v_worktree_table and
+## v_worktree_field read the records of each worktree in place of the columns of the shared rows, which describe the
+## production table. On MySQL, `coalesce` of two BIT columns reads as true whatever its value, and a `case` that mixes a
+## BIT with `false` is a decimal that the driver cannot read. So the views compute each such boolean as a number on
+## MySQL and MariaDB, which the models read back as a boolean.
 
 databaseChangeLog:
   - changeSet:
@@ -27,12 +29,6 @@ databaseChangeLog:
                   name: table_id
                   type: int
                   remarks: The shared Table row that the copy stands for
-                  constraints:
-                    nullable: false
-              - column:
-                  name: active
-                  type: ${boolean.type}
-                  remarks: Whether the table is active in the worktree
                   constraints:
                     nullable: false
               - column:
@@ -129,12 +125,6 @@ databaseChangeLog:
                   constraints:
                     nullable: false
               - column:
-                  name: active
-                  type: ${boolean.type}
-                  remarks: Whether the column is active in the worktree
-                  constraints:
-                    nullable: false
-              - column:
                   name: base_type
                   type: varchar(255)
                   remarks: The base type of the column in the copy, when the copy has it
@@ -150,6 +140,74 @@ databaseChangeLog:
                   name: database_position
                   type: int
                   remarks: The position of the column in the copy, when the copy has it
+              - column:
+                  name: database_is_pk
+                  type: ${boolean.type}
+                  remarks: Whether the column is in the primary key of the copy
+              - column:
+                  name: database_is_nullable
+                  type: ${boolean.type}
+                  remarks: Whether the column of the copy can be null
+              - column:
+                  name: database_is_generated
+                  type: ${boolean.type}
+                  remarks: Whether the warehouse generates the column of the copy
+              - column:
+                  name: database_is_auto_increment
+                  type: ${boolean.type}
+                  defaultValueBoolean: false
+                  remarks: Whether the column of the copy is auto incremented
+                  constraints:
+                    nullable: false
+              - column:
+                  name: database_required
+                  type: ${boolean.type}
+                  defaultValueBoolean: false
+                  remarks: Whether an insert into the copy must give the column a value
+                  constraints:
+                    nullable: false
+              - column:
+                  name: database_partitioned
+                  type: ${boolean.type}
+                  remarks: Whether the copy is partitioned by the column
+              - column:
+                  name: database_default
+                  type: ${text.type}
+                  remarks: The default expression of the column in the copy
+              - column:
+                  name: fingerprint
+                  type: ${text.type}
+                  remarks: JSON statistics of a sample of the values of the column in the copy
+              - column:
+                  name: fingerprint_version
+                  type: int
+                  defaultValueNumeric: 0
+                  remarks: The version of the fingerprint code that last sampled the column of the copy
+                  constraints:
+                    nullable: false
+              - column:
+                  name: last_analyzed
+                  type: ${timestamp_type}
+                  remarks: When the analysis of the column of the copy last finished
+              - column:
+                  name: semantic_type
+                  type: varchar(255)
+                  remarks: The semantic type that Metabase gives the column of the copy
+              - column:
+                  name: has_field_values
+                  type: ${text.type}
+                  remarks: The kind of field values that the types of the column in the copy allow
+              - column:
+                  name: preview_display
+                  type: ${boolean.type}
+                  defaultValueBoolean: true
+                  remarks: Whether the values of the column in the copy are short enough to show
+                  constraints:
+                    nullable: false
+              - column:
+                  name: dimension_interestingness
+                  type: double precision
+                  remarks: How interesting the column of the copy is as a dimension, from 0 to 1
               - column:
                   name: worktree_id
                   type: int
@@ -235,7 +293,7 @@ databaseChangeLog:
   - changeSet:
       id: 5sev64
       author: nvoxland
-      comment: v_worktree_table reads whether each worktree's copy of a Table is active
+      comment: v_worktree_table reads a Table that a worktree has a copy of as active
       changes:
         - sqlFile:
             dbms: postgresql,h2
@@ -264,7 +322,7 @@ databaseChangeLog:
   - changeSet:
       id: b95xlk
       author: nvoxland
-      comment: v_worktree_field reads each worktree's copy of a Field, whether it is active and its types
+      comment: v_worktree_field reads the name, types, flags and analysis of each worktree's copy of a Field
       changes:
         - sqlFile:
             dbms: postgresql,h2

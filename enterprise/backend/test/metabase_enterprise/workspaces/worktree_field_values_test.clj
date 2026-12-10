@@ -4,15 +4,22 @@
   (:require
    [clojure.set :as set]
    [clojure.test :refer [deftest is testing use-fixtures]]
+   [metabase-enterprise.workspaces.core :as ws]
    [metabase-enterprise.workspaces.worktree-test-util :as ws.worktree.tu]
    [metabase.app-db.core :as mdb]
    [metabase.parameters.chain-filter :as chain-filter]
    [metabase.parameters.field-values :as params.field-values]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.sync.core :as sync]
+   [metabase.sync.fetch-metadata :as fetch-metadata]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
-   [toucan2.core :as t2]))
+   [metabase.transforms-base.interface :as transforms-base.i]
+   [metabase.transforms.core :as transforms.core]
+   [metabase.util :as u]
+   [toucan2.core :as t2])
+  (:import
+   (clojure.lang ExceptionInfo)))
 
 (set! *warn-on-reflection* true)
 
@@ -204,3 +211,137 @@
            (copy-orders! worktree-id database "WS_A")
            (is (= [["copy a" "Copy of A"]]
                   (:values (request worktree-id :get 200 (format "field/%d/values" status)))))))))))
+
+(defn- do-with-regions!
+  "Call `f` with a synced Database whose `PUBLIC.REGIONS`, and the copy of it in the schema WS_A, give the login WIDE
+  one row more than the Database's own login, the Database with the login WIDE, and the ids of the Fields NAME and
+  KIND."
+  [f]
+  (mt/with-premium-features #{:workspaces :transforms-basic}
+    (ws.worktree.tu/do-with-warehouse!
+     ["CREATE USER WIDE PASSWORD 'wide' ADMIN"
+      "CREATE SCHEMA WS_A"
+      "CREATE TABLE WS_A.ALL_REGIONS (NAME VARCHAR(20), KIND VARCHAR(20))"
+      "INSERT INTO WS_A.ALL_REGIONS VALUES ('everyone', 'region'), ('wide login only', 'region')"
+      "CREATE VIEW PUBLIC.REGIONS AS
+       SELECT NAME, KIND FROM WS_A.ALL_REGIONS WHERE NAME = 'everyone' OR CURRENT_USER = 'WIDE'"
+      "CREATE VIEW WS_A.PUBLIC__REGIONS AS SELECT NAME, KIND FROM PUBLIC.REGIONS"]
+     (fn [database]
+       (sync/sync-database! (:id database))
+       (let [field-ids (t2/select-fn->pk :name :model/Field :table_id (table-id database "REGIONS"))
+             fields    {:region (get field-ids "NAME"), :kind (get field-ids "KIND")}]
+         (t2/update! :model/Field :id [:in (vals fields)] {:has_field_values :list})
+         (t2/delete! :model/FieldValues :field_id [:in (vals fields)])
+         (f database (update-in database [:details :db] str ";USER=WIDE;PASSWORD=wide") fields))))))
+
+(deftest list-values-of-another-login-stay-in-the-worktree-test
+  (testing "a worktree whose login reads more rows of a table that it has no copy of than the Database's login"
+    (do-with-regions!
+     (fn [_database wide-database {:keys [region kind]}]
+       (let [ordinary-values #(mapv first (:values (mt/user-http-request :rasta :get 200
+                                                                         (format "field/%d/values" region))))
+             forget-values!  #(t2/delete! :model/FieldValues :field_id region)]
+         (worktree.tu/with-worktree [worktree-id]
+           (ws.worktree.tu/own-workspace! worktree-id wide-database "WS_A")
+           (testing "list values"
+             (is (= ["everyone"] (ordinary-values)))
+             (forget-values!)
+             (testing "are those that the Database's login reads, since every worktree reads them"
+               (is (= ["everyone"] (listed-values worktree-id region))))
+             (testing "a user of the default worktree gets only what the Database's login reads"
+               (is (= ["everyone"] (ordinary-values)))))
+           (testing "the values of a linked filter"
+             (forget-values!)
+             (is (= ["everyone"] (linked-values mdb/default-worktree-id region kind "region")))
+             (forget-values!)
+             (testing "are the worktree's own, and those that its login reads"
+               (is (= ["everyone" "wide login only"] (linked-values worktree-id region kind "region"))))
+             (testing "the default worktree gets only what the Database's login reads"
+               (is (= ["everyone"] (linked-values mdb/default-worktree-id region kind "region")))))))))))
+
+(defn- run-transform!
+  "Run the Python transform with `transform-id` in the worktree with `worktree-id`, with the runner replaced by one that
+  writes a copy of ORDERS whose only STATUS is `status` into the schema WS_A."
+  [worktree-id database transform-id status]
+  (with-redefs [transforms-base.i/execute-base!
+                (fn [& _]
+                  (ws.worktree.tu/exec! (:details database)
+                                        "DROP TABLE WS_A.PUBLIC__ORDERS"
+                                        "CREATE TABLE WS_A.PUBLIC__ORDERS (ID INT, STATUS VARCHAR(20), PERSON_ID INT)"
+                                        (format "INSERT INTO WS_A.PUBLIC__ORDERS VALUES (1, '%s', 1)" status))
+                  {:status :succeeded})]
+    (mdb/with-worktree-scope worktree-id
+      (mt/with-current-user (mt/user->id :crowberto)
+        (transforms.core/execute! (t2/select-one :model/Transform :id transform-id)
+                                  {:run-method :manual :user-id (mt/user->id :crowberto)})))))
+
+(deftest list-values-after-a-run-that-is-not-described-test
+  (testing "the list values of a copy are those of the last run that wrote it"
+    (do-with-orders!
+     (fn [database {:keys [status]}]
+       (mt/with-additional-premium-features #{:transforms-python}
+         (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+           (worktree.tu/with-worktree [worktree-id]
+             (ws.worktree.tu/own-workspace! worktree-id database "WS_A")
+             (let [transform-id (mdb/with-worktree-scope worktree-id
+                                  (t2/insert-returning-pk!
+                                   :model/Transform
+                                   {:name   (str "orders-" (u/generate-nano-id))
+                                    :source {:type            :python
+                                             :source-tables   []
+                                             :source-database (:id database)
+                                             :body            "pass"}
+                                    :target {:type     :table
+                                             :database (:id database)
+                                             :schema   "PUBLIC"
+                                             :name     "ORDERS"}}))
+                   run!         (partial run-transform! worktree-id database transform-id)]
+               (testing "when each run is described"
+                 (run! "run 1")
+                 (is (= ["run 1"] (listed-values worktree-id status)))
+                 (run! "run 2")
+                 (is (= ["run 2"] (listed-values worktree-id status))))
+               (testing "when the description of the copy fails after the run wrote it"
+                 (mt/with-dynamic-fn-redefs [fetch-metadata/table-fields-metadata
+                                             (fn [& _] (throw (ex-info "No description" {})))]
+                   (is (thrown-with-msg? ExceptionInfo #"No description" (run! "run 3"))))
+                 (is (= ["run 3"] (listed-values worktree-id status))))))))))))
+
+(deftest list-values-of-two-worktrees-before-their-copies-are-recorded-test
+  (testing "two worktrees that each read a copy with no record yet do not share list values"
+    (do-with-orders!
+     (fn [database {:keys [status]}]
+       (worktree.tu/with-worktree [a-id]
+         (worktree.tu/with-worktree [b-id]
+           (doseq [[worktree-id schema] {a-id "WS_A" b-id "WS_B"}]
+             (ws.worktree.tu/own-workspace! worktree-id database schema)
+             (ws.worktree.tu/remap! worktree-id database schema "ORDERS"))
+           (is (= ["copy a"] (listed-values a-id status)))
+           (is (= ["copy b"] (listed-values b-id status)))))))))
+
+(deftest list-values-through-the-instances-workspace-are-shared-test
+  (testing "the default worktree, and a worktree with no workspace of its own, read the instance's copy, and share one
+            list of its values"
+    (do-with-orders!
+     (fn [database {:keys [status]}]
+       (try
+         (ws/set-instance-workspace! {(:id database) "WS_A"})
+         (ws.worktree.tu/remap! mdb/default-worktree-id database "WS_A" "ORDERS")
+         (worktree.tu/with-worktree [reader-id]
+           (doseq [worktree-id [mdb/default-worktree-id reader-id]]
+             (t2/delete! :model/FieldValues :field_id status)
+             (is (= ["copy a"] (listed-values worktree-id status)))
+             (is (= [:full] (t2/select-fn-vec :type :model/FieldValues :field_id status)))))
+         (finally
+           (ws/clear-current-workspace!)))))))
+
+(deftest full-field-values-with-display-values-are-refused-in-a-worktree-test
+  (do-with-orders!
+   (fn [_database {:keys [status]}]
+     (worktree.tu/with-worktree [worktree-id]
+       (is (thrown-with-msg? ExceptionInfo #"Display values can only be changed in the default worktree"
+                             (mdb/with-worktree-scope worktree-id
+                               (t2/insert! :model/FieldValues {:field_id              status
+                                                               :type                  :full
+                                                               :values                ["a"]
+                                                               :human_readable_values ["A"]}))))))))

@@ -2,6 +2,8 @@
   (:require
    [clojure.test :refer :all]
    [metabase-enterprise.workspaces.db :as ws.db]
+   [metabase.app-db.core :as mdb]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.test :as mt]))
 
 (deftest ^:synchronized reads-over-partitions-test
@@ -24,3 +26,15 @@
     (testing "a map from partitions"
       (is (= #{db1 db2 db3}
              (set (keys (mt/with-partition-size 2 (ws.db/database-id->database [db1 db2 db3])))))))))
+
+(deftest ^:synchronized output-schemas-of-other-worktrees-over-partitions-test
+  (mt/with-premium-features #{:workspaces}
+    (mt/with-temp [:model/Database {db1 :id} {}
+                   :model/Database {db2 :id} {}
+                   :model/Database {db3 :id} {}]
+      (worktree.tu/with-worktree [worktree-id]
+        (mdb/with-worktree-scope worktree-id
+          (ws.db/insert-worktree-workspace-databases! (for [db-id [db1 db2 db3]]
+                                                        {:database_id db-id, :output_schema (str "ws_" db-id), :details {}})))
+        (is (= (into #{} (map (fn [db-id] [db-id (str "ws_" db-id)])) [db1 db2 db3])
+               (mt/with-partition-size 2 (ws.db/output-schemas-of-other-worktrees [db1 db2 db3]))))))))

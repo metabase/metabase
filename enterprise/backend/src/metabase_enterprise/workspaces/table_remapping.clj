@@ -397,8 +397,7 @@
   "Enterprise impl. Ungated like [[hash-inputs-for-worktree-copies]]."
   :feature :none
   [database-id]
-  (when (and (own-workspace? database-id)
-             (seq (ws.remapping/remappings-for-db database-id)))
+  (when (own-workspace? database-id)
     (worktree-copies-hash-input (table-workspace-copy/copy-ids-of-database database-id))))
 
 (defn all-mappings-for-db

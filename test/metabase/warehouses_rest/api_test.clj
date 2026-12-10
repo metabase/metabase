@@ -1356,6 +1356,22 @@
                                              :table_name "FOO_TABLE"}}
                         (f (mt/user-http-request :rasta :get 200 (format "database/%d/fields" (mt/id)))))))))))
 
+(deftest fetch-database-fields-active-only-test
+  (mt/with-temp [:model/Database {db-id :id}       {}
+                 :model/Table    {active-id :id}   {:db_id db-id :name "active_table" :active true}
+                 :model/Table    {inactive-id :id} {:db_id db-id :name "inactive_table" :active false}
+                 :model/Field    _                 {:table_id active-id :name "active_field" :active true}
+                 :model/Field    _                 {:table_id active-id :name "inactive_field" :active false}
+                 :model/Field    _                 {:table_id inactive-id :name "field_of_inactive_table" :active true}]
+    (let [field-names (into #{} (map :name) (mt/user-http-request :rasta :get 200 (format "database/%d/fields" db-id)))]
+      (testing "GET /api/database/:id/fields"
+        (testing "lists an active Field of an active Table"
+          (is (contains? field-names "active_field")))
+        (testing "leaves out an inactive Field"
+          (is (not (contains? field-names "inactive_field"))))
+        (testing "leaves out the Fields of an inactive Table"
+          (is (not (contains? field-names "field_of_inactive_table"))))))))
+
 (deftest fetch-database-metadata-include-hidden-test
   ;; NOTE: test for the exclude_uneditable parameter lives in metabase-enterprise.advanced-permissions.common-test
   (mt/with-temp-vals-in-db :model/Table (mt/id :categories) {:data_layer :hidden}
@@ -3962,6 +3978,22 @@
                          (request-statement-count :get 200 path)))]
           (is (= (counts ["S0" "S1"])
                  (counts ["S0" "S1" "S2" "S3" "S4" "S5" "S6" "S7"]))))))))
+
+(deftest a-refused-request-in-a-worktree-changes-and-schedules-nothing-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mt/with-temp [:model/Database {db-id :id} {:engine :h2 :details (:details (mt/db)) :initial_sync_status "incomplete"}]
+        (let [scheduled (atom 0)
+              row       #(t2/select-one :model/Database :id db-id)
+              before    (row)]
+          (mt/with-dynamic-fn-redefs [quick-task/submit-task!      (fn [_] (swap! scheduled inc) nil)
+                                      sync/schedule-database-sync! (fn [& _] (swap! scheduled inc) nil)]
+            (doseq [action ["stub" "dismiss_spinner" "sync_schema" "rescan_values"]]
+              (testing action
+                (mt/user-http-request :crowberto :post 400 (format "database/%d/%s" db-id action)
+                                      (worktree.tu/worktree-request-options worktree-id) {})
+                (is (= before (row)))
+                (is (zero? @scheduled))))))))))
 
 (deftest database-changes-and-syncs-in-a-worktree-test
   (when config/ee-available?

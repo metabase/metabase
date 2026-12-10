@@ -542,11 +542,11 @@
             two contexts get separate c3p0 pools with separate properties. This is the core mechanism that keeps the
             default pool's leak detector tight on non-transform instances."
     (mt/with-temp [:model/Database db {:engine :h2}]
-      (is (= :default
-             (driver.conn/connection-pool-type db)))
-      (driver.conn/with-transform-connection
-        (is (= :transform
-               (driver.conn/connection-pool-type db)))))))
+      (let [pool-type #(::driver.conn/connection-pool-type
+                        (driver.conn/effective-details (driver.u/ensure-lib-database db)))]
+        (is (= :default (pool-type)))
+        (driver.conn/with-transform-connection
+          (is (= :transform (pool-type))))))))
 
 ;; Not ^:parallel: the kondo linter flags `set-statement-query-timeout!` (`!`-suffixed, so classified "destructive")
 ;; when used inside a parallel test. The call site here only mutates a local proxy Statement and is safe, but marking

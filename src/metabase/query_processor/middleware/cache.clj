@@ -365,11 +365,9 @@
             (save-results-xform start-time-ns metadata query-hash cache-strategy (rff metadata)))))))
 
 (defn- cache-key
-  "The cache key of `query`: its hash, mixed with the id of the remote sync worktree whose workspace this thread uses
-  for the query's Database when that is not the default worktree, with a hash of that worktree's details, and with one
-  of its copies of tables. Such a worktree connects with details of its own and reads its own copies, so it gets other
-  results for the same query, and other details, such as another login, or a transform run that writes a copy again,
-  give other results again."
+  "The cache key of `query`. This is the query's hash, unless the thread uses the workspace of a remote sync worktree
+  other than the default one for the query's Database. The key then also depends on the worktree's id, its connection
+  details and its copies of tables, since each of them can change the results."
   ^bytes [{database-id :database, :as query}]
   (let [query-hash  (qp.util/query-hash query)
         worktree-id (when (pos-int? database-id)

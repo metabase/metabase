@@ -36,3 +36,23 @@
   metabase-enterprise.workspaces.transform-hooks
   [_db-id _target]
   nil)
+
+(defenterprise do-in-unchanged-workspace
+  "Call `thunk`, which records in the app DB what a transform run wrote to `written-target`, its workspace's copy on
+  `db-id`, and return its value. In a remote sync worktree with a workspace of its own, the EE impl calls it only
+  while that workspace still writes to the namespace of `written-target`, and throws a 409 otherwise: a workspace that
+  changed during the run has deleted what earlier runs recorded, and the run must not record an old copy.
+
+  OSS / no-workspace fallback: calls `thunk`."
+  metabase-enterprise.workspaces.transform-hooks
+  [_db-id _written-target thunk]
+  (thunk))
+
+(defenterprise renew-worktree-copy!
+  "Make the remote sync worktree this thread works in read nothing that was cached from its copy of the canonical
+  `target` on `db-id` before now, as a run does once it wrote the copy.
+
+  OSS / no-workspace fallback: no-op."
+  metabase-enterprise.workspaces.transform-hooks
+  [_db-id _target]
+  nil)

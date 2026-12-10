@@ -24,8 +24,10 @@
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.transforms-base.interface :as transforms-base.i]
+   [metabase.transforms.core :as transforms]
    [metabase.util :as u]
    [metabase.util.encryption-test :as encryption-test]
+   [metabase.warehouses.core :as warehouses]
    [metabase.workspaces.core :as workspaces]
    [toucan2.core :as t2])
   (:import
@@ -44,7 +46,7 @@
       (try
         (thunk)
         (finally
-          (ws/clear-instance-workspace!))))))
+          (ws/clear-current-workspace!))))))
 
 (defn- details-with-login
   "The whole connection details of the test Database, an H2 one, with `login` as the options of its connection string
@@ -102,12 +104,12 @@
 (deftest post-current-in-a-worktree-test
   (worktree.tu/with-worktree [worktree-id]
     (let [opts (worktree.tu/worktree-request-options worktree-id)
-          body {:databases [{:database_id (mt/id) :schema "ws_tree" :details (guest-details)}]}]
+          body {:databases [{:database_id (mt/id) :schema "mb__isolation_tree" :details (guest-details)}]}]
       (testing "POST in a worktree answers the databases and schemas, without the details"
-        (is (= {:databases [{:database_id (mt/id) :schema "ws_tree"}]}
+        (is (= {:databases [{:database_id (mt/id) :schema "mb__isolation_tree"}]}
                (mt/user-http-request :crowberto :post 200 "ee/workspace-instance/current" opts body))))
       (testing "GET in the worktree returns them, without the details"
-        (is (= {:data {:databases [{:database_id (mt/id) :schema "ws_tree"}]}}
+        (is (= {:data {:databases [{:database_id (mt/id) :schema "mb__isolation_tree"}]}}
                (mt/user-http-request :crowberto :get 200 "ee/workspace-instance/current" opts))))
       (testing "the default worktree is not a workspace"
         (is (= {:data nil}
@@ -129,8 +131,8 @@
     (worktree.tu/with-worktree [worktree-id]
       (mt/user-http-request :crowberto :post 400 "ee/workspace-instance/current"
                             (worktree.tu/worktree-request-options worktree-id)
-                            {:databases [{:database_id (mt/id) :schema "ws_tree"}]})
-      (is (nil? (mdb/with-worktree-scope worktree-id (ws/instance-workspace))))))
+                            {:databases [{:database_id (mt/id) :schema "mb__isolation_tree"}]})
+      (is (nil? (mdb/with-worktree-scope worktree-id (ws/current-workspace))))))
   (testing "POST in the default worktree refuses details, which it takes from the Database"
     (mt/user-http-request :crowberto :post 400 "ee/workspace-instance/current"
                           {:databases [{:database_id (mt/id) :schema "ws_main" :details (guest-details)}]})
@@ -139,25 +141,105 @@
 (deftest post-current-refuses-a-schema-in-use-test
   (worktree.tu/with-worktree [tree-a]
     (worktree.tu/with-worktree [tree-b]
-      (own-workspace! tree-a "ws_a" (guest-details))
-      (ws/set-instance-workspace! {(mt/id) "ws_main"})
+      (own-workspace! tree-a "mb__isolation_a" (guest-details))
+      (ws/set-instance-workspace! {(mt/id) "mb__isolation_main"})
       (let [post (fn [worktree-id status databases]
                    (mt/user-http-request :crowberto :post status "ee/workspace-instance/current"
                                          (worktree.tu/worktree-request-options worktree-id)
                                          {:databases databases}))
             one  (fn [schema] [{:database_id (mt/id) :schema schema :details (guest-details)}])]
         (testing "POST in a worktree refuses a schema that another worktree writes to for the database"
-          (is (re-find #"schema ws_a " (post tree-b 400 (one "ws_a"))))
-          (is (re-find #"schema ws_a " (post tree-b 400 (one " ws_a ")))))
+          (is (re-find #"schema mb__isolation_a " (post tree-b 400 (one "mb__isolation_a"))))
+          (is (re-find #"schema mb__isolation_a " (post tree-b 400 (one " mb__isolation_a ")))))
         (testing "and the schema that the instance's own workspace writes to for the database"
-          (is (re-find #"schema ws_main " (post tree-b 400 (one "ws_main")))))
+          (is (re-find #"schema mb__isolation_main " (post tree-b 400 (one "mb__isolation_main")))))
         (testing "and leaves the worktree with no workspace"
-          (is (nil? (mdb/with-worktree-scope tree-b (ws/instance-workspace)))))
+          (is (nil? (mdb/with-worktree-scope tree-b (ws/current-workspace)))))
         (testing "a worktree keeps its own schema, and another worktree takes a free one"
-          (post tree-a 200 (one "ws_a"))
-          (post tree-b 200 (one "ws_b")))
+          (post tree-a 200 (one "mb__isolation_a"))
+          (post tree-b 200 (one "mb__isolation_b")))
         (testing "POST refuses a database named twice"
-          (post tree-b 400 (into (one "ws_b") (one "ws_b_2"))))))))
+          (post tree-b 400 (into (one "mb__isolation_b") (one "mb__isolation_b_2"))))))))
+
+(deftest post-current-refuses-a-schema-that-is-not-a-workspace-schema-test
+  (worktree.tu/with-worktree [worktree-id]
+    (let [post (fn [status schema]
+                 (mt/user-http-request :crowberto :post status "ee/workspace-instance/current"
+                                       (worktree.tu/worktree-request-options worktree-id)
+                                       {:databases [{:database_id (mt/id) :schema schema :details (guest-details)}]}))]
+      (doseq [schema ["PUBLIC" "ws_tree" "my_mb__isolation_tree"]]
+        (testing (str "POST in a worktree refuses the schema " schema ", and names the prefix it needs")
+          (is (re-find #"mb__isolation_" (post 400 schema)))))
+      (testing "and leaves the worktree with no workspace"
+        (is (nil? (mdb/with-worktree-scope worktree-id (ws/current-workspace)))))
+      (testing "it accepts a workspace schema, and trims it"
+        (is (= {:databases [{:database_id (mt/id) :schema "mb__isolation_tree"}]}
+               (post 200 " mb__isolation_tree ")))))))
+
+(deftest post-current-in-a-worktree-refuses-an-unknown-database-test
+  (worktree.tu/with-worktree [worktree-id]
+    (is (re-find #"Unknown database ids"
+                 (str (mt/user-http-request :crowberto :post 400 "ee/workspace-instance/current"
+                                            (worktree.tu/worktree-request-options worktree-id)
+                                            {:databases [{:database_id Integer/MAX_VALUE
+                                                          :schema      "mb__isolation_tree"
+                                                          :details     (guest-details)}]}))))))
+
+(deftest post-current-in-a-worktree-is-refused-on-an-instance-that-manages-workspaces-test
+  (mt/with-temp [:model/Workspace _ {:name "parent"}]
+    (worktree.tu/with-worktree [worktree-id]
+      (is (re-find #"manages workspaces"
+                   (str (mt/user-http-request :crowberto :post 400 "ee/workspace-instance/current"
+                                              (worktree.tu/worktree-request-options worktree-id)
+                                              {:databases [{:database_id (mt/id)
+                                                            :schema      "mb__isolation_tree"
+                                                            :details     (guest-details)}]})))))))
+
+(deftest workspaces-enabled-false-does-not-lock-other-worktrees-test
+  (testing "with MB_WORKSPACES_ENABLED=false a worktree can still have a workspace of its own"
+    (mt/with-temp-env-var-value! [:mb-workspaces-enabled "false"]
+      (worktree.tu/with-worktree [worktree-id]
+        (mt/user-http-request :crowberto :post 200 "ee/workspace-instance/current"
+                              (worktree.tu/worktree-request-options worktree-id)
+                              {:databases [{:database_id (mt/id)
+                                            :schema      "mb__isolation_tree"
+                                            :details     (guest-details)}]})
+        (is (true? (mdb/with-worktree-scope worktree-id (workspaces/workspace-mode?))))
+        (is (false? (workspaces/workspace-mode?)))))))
+
+(deftest healthcheck-tests-the-worktrees-own-details-test
+  (testing "GET /api/database/:id/healthcheck in a worktree whose own login no longer works"
+    (worktree.tu/with-worktree [worktree-id]
+      (let [status (fn [connection-type worktree-id]
+                     (:status (mt/user-http-request :crowberto :get 200
+                                                    (format "database/%d/healthcheck?connection-type=%s"
+                                                            (mt/id) connection-type)
+                                                    (worktree.tu/worktree-request-options worktree-id))))]
+        (own-workspace! worktree-id "ws_tree" (guest-details))
+        (is (= "ok" (status "default" worktree-id)))
+        (mdb/with-worktree-scope worktree-id
+          (t2/update! :model/WorkspaceInstanceDatabase {:database_id (mt/id)} {:details (wrong-password-details)}))
+        (testing "reports an error for every connection type"
+          (is (= "error" (status "default" worktree-id)))
+          (is (= "error" (status "write-data" worktree-id))))
+        (testing "and is ok in the default worktree"
+          (is (= "ok" (status "default" mdb/default-worktree-id))))))))
+
+(deftest post-current-in-the-default-worktree-refuses-a-schema-in-use-test
+  (mt/with-temp [:model/Database {database-id :id} {:engine :h2 :details (:details (mt/db))}]
+    (worktree.tu/with-worktree [worktree-id]
+      (mdb/with-worktree-scope worktree-id
+        (ws/set-worktree-workspace! [{:database_id database-id :schema "ws_a" :details (guest-details)}]))
+      (let [post (fn [status schema]
+                   (mt/user-http-request :crowberto :post status "ee/workspace-instance/current"
+                                         {:databases [{:database_id database-id :schema schema}]}))]
+        (testing "POST in the default worktree refuses a schema that a worktree writes to for the database"
+          (post 400 "ws_a"))
+        (testing "and does not make the instance a workspace"
+          (is (nil? (ws/current-workspace))))
+        (testing "it accepts a free schema"
+          (post 200 "ws_main")
+          (is (= {:databases {database-id "ws_main"}} (ws/current-workspace))))))))
 
 (deftest post-current-tests-the-connection-test
   (worktree.tu/with-worktree [worktree-id]
@@ -167,7 +249,7 @@
         (is (= "Looks like the Username or Password is incorrect."
                (mt/user-http-request :crowberto :post 400 "ee/workspace-instance/current" opts
                                      {:databases [{:database_id (mt/id)
-                                                   :schema      "ws_other"
+                                                   :schema      "mb__isolation_other"
                                                    :details     (wrong-password-details)}]}))))
       (testing "and keeps the workspace the worktree had"
         (is (= {:data {:databases [{:database_id (mt/id) :schema "ws_tree"}]}}
@@ -226,14 +308,14 @@
             (is (= (guest-details) (effective-details database)))
             (driver.conn/with-admin-connection
               (is (= (guest-details) (effective-details database)))
-              (is (= :default (driver.conn/connection-pool-type database))))))
+              (is (= :default (::driver.conn/connection-pool-type (driver.conn/effective-details database)))))))
         (testing "elsewhere a connection uses the Database's own details, with those of its connection type"
           (doseq [worktree-id [mdb/default-worktree-id reader-id]]
             (mdb/with-worktree-scope worktree-id
               (is (= own-details (effective-details database)))
               (driver.conn/with-admin-connection
                 (is (= (merge own-details admin-details) (effective-details database)))
-                (is (= :admin (driver.conn/connection-pool-type database)))))))))))
+                (is (= :admin (::driver.conn/connection-pool-type (driver.conn/effective-details database))))))))))))
 
 (defn- with-counted-details-reads
   "Call `thunk` with each read of the worktree's details counted, and with `answers`, a function of the read's
@@ -333,11 +415,23 @@
           (is (= "GUEST" (mdb/with-worktree-scope tree-a (connection-user)))))
         (testing "a deleted workspace closes the worktree's pools, and no other pool"
           (let [a (mdb/with-worktree-scope tree-a (pool))]
-            (mdb/with-worktree-scope tree-a (ws/clear-instance-workspace!))
+            (mdb/with-worktree-scope tree-a (ws/clear-current-workspace!))
             (is (closed? a))
             (is (not (closed? b)))
             (is (not (closed? canonical)))
             (is (identical? canonical (mdb/with-worktree-scope tree-a (pool))))))))))
+
+(deftest an-unchanged-workspace-keeps-the-worktrees-pools-test
+  (worktree.tu/with-worktree [worktree-id]
+    (own-workspace! worktree-id "ws_tree" (guest-details))
+    (let [before (mdb/with-worktree-scope worktree-id (pool))]
+      (testing "the same workspace again keeps the worktree's pool, and the work on its connections"
+        (own-workspace! worktree-id "ws_tree" (guest-details))
+        (is (not (closed? before)))
+        (is (identical? before (mdb/with-worktree-scope worktree-id (pool)))))
+      (testing "other details close it"
+        (own-workspace! worktree-id "ws_tree" (other-guest-details))
+        (is (closed? before))))))
 
 (deftest deleting-a-worktree-deletes-its-workspace-test
   (mt/with-additional-premium-features #{:remote-sync}
@@ -372,13 +466,49 @@
         (finally
           (remote-sync-worktree/delete-remote-sync-worktrees! ids))))))
 
+(defn- schemas-after-simultaneous-requests!
+  "The output schemas of the test Database in the worktrees `tree-a` and `tree-b`, after two requests at once ask for
+  `schema-a` and `schema-b`: the request in `tree-b` runs on a thread of its own while the one in `tree-a` tests its
+  connection. The first request goes on after three seconds when the second one waits for it, as for a lock."
+  [tree-a schema-a tree-b schema-b]
+  (let [request! (fn [worktree-id schema]
+                   (try
+                     (own-workspace! worktree-id schema (guest-details))
+                     (catch ExceptionInfo _)))
+        started  (promise)
+        ;; made before the redefinition, whose binding it must not inherit
+        second!  (future
+                   (deref started 20000 nil)
+                   (request! tree-b schema-b))
+        connect  (mt/original-fn #'warehouses/test-database-connection)]
+    (mt/with-dynamic-fn-redefs [warehouses/test-database-connection (fn [& args]
+                                                                      (deliver started true)
+                                                                      (deref second! 3000 nil)
+                                                                      (apply connect args))]
+      (request! tree-a schema-a))
+    (is (true? (deref started 0 false)) "premise: the first request tested its connection")
+    (is (not= ::waiting (deref second! 60000 ::waiting)) "premise: the second request finished")
+    (mapv #(mdb/with-worktree-scope % (:schema (ws/db-workspace-namespace-of-worktree (mt/id))))
+          [tree-a tree-b])))
+
+(deftest simultaneous-requests-do-not-share-a-schema-test
+  (do-with-committed-worktrees!
+   (fn [tree-a tree-b]
+     (testing "two requests at once for two schemas both succeed"
+       (is (= ["ws_a" "ws_b"] (schemas-after-simultaneous-requests! tree-a "ws_a" tree-b "ws_b"))))
+     (testing "two requests at once for one schema give it to one worktree"
+       (doseq [worktree-id [tree-a tree-b]]
+         (mdb/with-worktree-scope worktree-id (ws/clear-current-workspace!)))
+       (is (= 1 (count (filter #{"ws_shared"}
+                               (schemas-after-simultaneous-requests! tree-a "ws_shared" tree-b "ws_shared")))))))))
+
 (defn- schema-and-reads
   "The output schema of the test Database in the workspace of the worktree with `worktree-id`, and the number of app-DB
   statements its read ran."
   [worktree-id]
   (mdb/with-worktree-scope worktree-id
     (t2/with-call-count [call-count]
-      [(get-in (ws/instance-workspace) [:databases (mt/id)]) (call-count)])))
+      [(get-in (ws/current-workspace) [:databases (mt/id)]) (call-count)])))
 
 (deftest a-request-reads-each-worktrees-details-once-test
   (do-with-committed-worktrees!
@@ -434,7 +564,7 @@
      (fn [tree _tree-b]
        (own-workspace! tree "ws_tree" (guest-details))
        (table-remapping/invalidate-database-ids!)
-       (is (not (contains? (table-remapping/database-ids-with-remappings) (mt/id)))
+       (is (not (contains? (table-remapping/worktrees-with-remappings-by-database) (mt/id)))
            "premise: this node's cache has no remapping for the Database")
        ;; a plain HoneySQL insert skips the model hooks, as another node's insert does
        (mdb/with-worktree-scope tree
@@ -447,7 +577,7 @@
                                        :to_schema       "ws_tree"
                                        :to_table_name   "PUBLIC__VENUES"
                                        :created_at      [:now]}]}))
-       (is (not (contains? (table-remapping/database-ids-with-remappings) (mt/id)))
+       (is (not (contains? (table-remapping/worktrees-with-remappings-by-database) (mt/id)))
            "premise: this node's cache still misses the row")
        (mdb/with-worktree-scope tree
          (is (= {:db "" :schema "ws_tree" :table "PUBLIC__VENUES"}
@@ -564,7 +694,7 @@
             (finally
               (table-remapping/invalidate-database-ids!))))))))
 
-(deftest database-ids-with-remappings-reads-every-worktree-test
+(deftest remappings-by-database-read-every-worktree-test
   (with-clean-remappings
     (worktree.tu/with-worktree [owner-id]
       (own-workspace! owner-id "ws_tree" (guest-details))
@@ -572,7 +702,7 @@
       (table-remapping/invalidate-database-ids!)
       (testing "the Database is known to have remappings, and in which worktree, wherever the cache is filled"
         (is (= #{owner-id}
-               (get (mdb/with-default-worktree-scope (table-remapping/database-ids-with-remappings)) (mt/id))))))))
+               (get (mdb/with-default-worktree-scope (table-remapping/worktrees-with-remappings-by-database)) (mt/id))))))))
 
 (deftest sync-hides-the-copies-of-every-worktree-test
   (with-clean-remappings
@@ -604,7 +734,7 @@
           (is (= {orders (copy-in "ws_other")} (remappings other-id)))
           (is (= {orders (copy-in "ws_main")} (remappings mdb/default-worktree-id))))
         (testing "a deleted workspace deletes the worktree's remappings, and no other worktree's"
-          (mdb/with-worktree-scope other-id (ws/clear-instance-workspace!))
+          (mdb/with-worktree-scope other-id (ws/clear-current-workspace!))
           (is (zero? (mdb/with-worktree-scope other-id (t2/count :model/TableRemapping :database_id (mt/id)))))
           (is (= {orders (copy-in "ws_main")} (remappings mdb/default-worktree-id))))))))
 
@@ -689,24 +819,24 @@
             (driver.conn/with-transform-run
               (driver.conn/with-transform-connection
                 (is (= (guest-details) (effective-details database)))
-                (is (= :transform (driver.conn/connection-pool-type database)))
+                (is (= :transform (::driver.conn/connection-pool-type (driver.conn/effective-details database))))
                 (is (= "GUEST" (connection-user)))))))
         (testing "outside a transform run it is refused one"
           (mdb/with-worktree-scope owner-id
-            (is (thrown-with-msg? ExceptionInfo #"only be written to in the default worktree"
+            (is (thrown-with-msg? ExceptionInfo #"only a transform can write to a database"
                                   (driver.conn/with-transform-connection :written)))))
         (testing "a worktree with no workspace of its own for the database is refused a transform connection to it"
           (mdb/with-worktree-scope reader-id
             (driver.conn/with-transform-run
               (driver.conn/with-transform-connection
-                (is (thrown-with-msg? ExceptionInfo #"only be written to in the default worktree"
+                (is (thrown-with-msg? ExceptionInfo #"only a transform can write to a database"
                                       (driver.conn/effective-details database)))))))
         (testing "the default worktree opens transform connections as on master"
           (driver.conn/with-transform-connection
             (is (= (:details (mt/db)) (effective-details database)))))
         (testing "write connections stay refused outside the default worktree, except in a transform run"
           (mdb/with-worktree-scope owner-id
-            (is (thrown-with-msg? ExceptionInfo #"only be written to in the default worktree"
+            (is (thrown-with-msg? ExceptionInfo #"only a transform can write to a database"
                                   (driver.conn/with-write-connection :written)))))
         (testing "a transform run writes with the details of the worktree that owns a workspace for the database"
           (mdb/with-worktree-scope owner-id
@@ -718,7 +848,7 @@
           (mdb/with-worktree-scope reader-id
             (driver.conn/with-transform-run
               (driver.conn/with-write-connection
-                (is (thrown-with-msg? ExceptionInfo #"only be written to in the default worktree"
+                (is (thrown-with-msg? ExceptionInfo #"only a transform can write to a database"
                                       (driver.conn/effective-details database)))))))))))
 
 (defn- insert-transform!
@@ -734,11 +864,9 @@
   [worktree-id]
   (mdb/with-worktree-scope worktree-id
     (let [transform (insert-transform! (str "can-run-" worktree-id))]
-      (try
+      (mt/with-model-cleanup [:model/Transform]
         (mt/with-current-user (mt/user->id :crowberto)
-          (:can_run (t2/hydrate transform :can_run)))
-        (finally
-          (t2/delete! :model/Transform :id (:id transform)))))))
+          (:can_run (t2/hydrate transform :can_run)))))))
 
 (deftest can-run-follows-the-worktrees-workspace-test
   (mt/with-premium-features #{:workspaces :transforms-basic}
@@ -773,7 +901,7 @@
             (own-workspace! owner-id "ws_tree" (guest-details))
             (let [owner-opts (worktree.tu/worktree-request-options owner-id)
                   transform  (mdb/with-worktree-scope owner-id (insert-transform! "worktree-run"))]
-              (try
+              (mt/with-model-cleanup [:model/Table]
                 (with-redefs [transforms-base.i/execute-base! (fn [& _] {:status :succeeded})]
                   (testing "POST /run in the worktree that owns a workspace runs the transform there"
                     (mt/user-http-request :crowberto :post 202 (format "transform/%d/run" (:id transform)) owner-opts)
@@ -790,9 +918,26 @@
                                   (t2/select-one-fn :target_table_id :model/Transform :id (:id transform))))))))
                 (testing "a DAG run stays refused in a worktree"
                   (mt/user-http-request :crowberto :post 403 (format "transform/%d/run-dag" (:id transform)) owner-opts
-                                        {:direction "upstream"}))
-                (finally
-                  (mdb/with-worktree-scope owner-id
-                    (t2/delete! :model/TransformRun :transform_id (:id transform))
-                    (t2/delete! :model/Transform :id (:id transform)))
-                  (t2/delete! :model/Table :db_id (mt/id) :name "WORKTREE_RUN"))))))))))
+                                        {:direction "upstream"}))))))))))
+
+(deftest a-refused-run-does-not-stay-active-test
+  (with-clean-remappings
+    (mt/with-premium-features #{:workspaces :transforms-basic}
+      (worktree.tu/with-worktree [worktree-id]
+        (mdb/with-worktree-scope worktree-id
+          (let [transform (insert-transform! "refused-run")
+                run!      #(transforms/execute! transform {:run-method :manual, :user-id (mt/user->id :crowberto)})
+                statuses  (fn []
+                            (t2/select-fn-vec (juxt (comp keyword :status) (comp boolean :is_active))
+                                              :model/TransformRun
+                                              :transform_id (:id transform)
+                                              {:order-by [[:id :asc]]}))]
+            (with-redefs [transforms-base.i/execute-base! (fn [& _] (throw (ex-info "The query failed" {})))]
+              (testing "a run whose query fails in the worktree that owns a workspace does not stay active"
+                (own-workspace! worktree-id "ws_tree" (guest-details))
+                (is (thrown-with-msg? ExceptionInfo #"The query failed" (run!)))
+                (is (= [[:failed false]] (statuses))))
+              (testing "a run that starts after the workspace was deleted is refused, and does not stay active"
+                (ws/clear-current-workspace!)
+                (is (thrown-with-msg? ExceptionInfo #"only a transform can write to a database" (run!)))
+                (is (not-any? (fn [[_status active?]] active?) (statuses)))))))))))

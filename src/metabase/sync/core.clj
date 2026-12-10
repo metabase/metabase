@@ -1,8 +1,8 @@
 (ns metabase.sync.core
   "API namespace for the `sync` module. Sync is in charge of taking a connected Database and recording metadata about it
-  -- Tables and Fields. Each of its functions runs in the default remote sync worktree, the main app, whatever
-  worktree its caller works in, since the metadata it records belongs to every worktree, but for those that say
-  otherwise, which record the metadata of a worktree's own copies of tables."
+  -- Tables and Fields. That metadata belongs to every remote sync worktree, so a function here runs in the default
+  worktree, whatever worktree its caller works in. The exceptions say so: they record the metadata of a worktree's own
+  copies of tables."
   (:require
    [metabase.app-db.core :as mdb]
    [metabase.lib.schema.id :as lib.schema.id]
@@ -108,10 +108,12 @@
     (sync.sync/sync-table! table)))
 
 (mu/defn sync-tables-in-background!
-  "Syncs `tables` on a background thread, Database by Database, skipping the Databases it cannot connect to."
+  "Syncs `tables`, which an edit made visible, on a background thread, Database by Database, skipping the Databases it
+  cannot connect to. Does nothing in a remote sync worktree other than the default one, whose edits are its own."
   [tables :- [:maybe [:sequential ::warehouse-schema.schema/table]]]
-  (mdb/with-default-worktree-scope
-    (sync.sync/sync-tables-in-background! tables)))
+  (when-not (mdb/non-default-worktree?)
+    (mdb/with-default-worktree-scope
+      (sync.sync/sync-tables-in-background! tables))))
 
 (mu/defn sync-db-metadata!
   "Sync the metadata for the Database with `database-id`."
@@ -133,10 +135,10 @@
     (sync-metadata.tables/create-table! database table)))
 
 (mu/defn record-worktree-copy! :- [:maybe ::warehouse-schema.schema/table]
-  "Record the copy of `target`, a table of `database`, that a transform run in the remote sync worktree this thread
-  works in wrote into the worktree's own workspace, so that only that worktree sees the copy's columns, and return the
-  shared Table row of `target`. Unlike the other functions here, it runs in the worktree of its caller: the copy and
-  its records are that worktree's."
+  "Record and analyze the copy of `target`, a table of `database`, that a transform run in the remote sync worktree this
+  thread works in wrote into the worktree's own workspace, so that only that worktree sees the copy's columns. Returns
+  the shared Table row of `target`, or nil when the worktree has no remapping of `target` or the copy has no columns.
+  Runs in the worktree of its caller."
   [database :- ::lib.schema.metadata/database
    target   :- [:map [:schema {:optional true} [:maybe :string]] [:name :string]]]
   (worktree-copy/record-worktree-copy! database target))

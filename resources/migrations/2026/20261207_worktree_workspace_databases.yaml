@@ -1,5 +1,5 @@
 ## The connection details and output schema that a remote sync worktree other than the default one uses for a
-## database, which makes the worktree a workspace of its own for that database.
+## database, which gives the worktree a workspace of its own for that database.
 
 databaseChangeLog:
   - changeSet:
@@ -9,7 +9,7 @@ databaseChangeLog:
       changes:
         - createTable:
             tableName: workspace_instance_database
-            remarks: The connection details and output schema of a remote sync worktree for a database, when the worktree is a workspace of its own
+            remarks: The connection details and output schema of a remote sync worktree for a database that the worktree has a workspace of its own for
             columns:
               - column:
                   name: id

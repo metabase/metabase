@@ -684,8 +684,9 @@
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (warehouses/get-database id)
-  (let [fields (mi/readable (-> (warehouses-rest.db/non-sensitive-fields-for-tables (warehouses-rest.db/table-ids-for-database id))
-                                (t2/hydrate :table)))]
+  (let [table-ids (warehouses-rest.db/active-table-ids-for-database id)
+        fields    (mi/readable (-> (warehouses-rest.db/non-sensitive-fields-for-tables table-ids)
+                                   (t2/hydrate :table)))]
     (for [{:keys [id name display_name table table_id base_type semantic_type]} fields]
       {:id            id
        :name          name
@@ -1379,13 +1380,15 @@
 ;;
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :get "/:id/healthcheck"
-  "Reports whether the database can currently connect"
+  "Reports whether the database can currently connect. In a remote sync worktree that has a workspace of its own for the
+  database, tests the connection details of that workspace, which the worktree uses for every connection type."
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]
    {:keys [connection-type]} :- [:map {:closed true} [:connection-type {:optional true} ::driver.conn/connection-type]]]
   (api/check-superuser)
   (let [{:as database :keys [engine]} (api/check-404 (warehouses-rest.db/database id))
         connection-type               (or connection-type :default)
-        connection-details            (driver.conn/details-for-exact-type database connection-type)]
+        connection-details            (or (driver.conn/worktree-workspace-details id)
+                                          (driver.conn/details-for-exact-type database connection-type))]
     (api/check-400 connection-details (tru "No {0} connection configured for this database" (name connection-type)))
     (if (:is_stub database)
       {:status  "error"

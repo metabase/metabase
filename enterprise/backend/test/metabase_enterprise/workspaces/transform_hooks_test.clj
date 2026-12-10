@@ -40,7 +40,7 @@
             so no existence check reads the production table"
     (mt/with-dynamic-fn-redefs [ws/workspace-mode?         (constantly true)
                                 ws/db-workspace-namespace (constantly nil)]
-      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Database 42 has no workspace schema"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Database 42 has no output schema"
                             (ws.transform-hooks/workspace-transform-target
                              42 {:schema "public" :name "orders" :type :table}))))
     (testing "control: outside workspace mode the canonical target passes through"
@@ -397,7 +397,7 @@
 
 (deftest delete-off-workspace-follows-a-remap-row-test
   (testing "off workspace mode, a leftover remap row decides the copy to drop, as it does for reads"
-    (ws/clear-instance-workspace!)
+    (ws/clear-current-workspace!)
     (try
       (ws.table-remapping/clear-mappings-for-db! (mt/id))
       (ws.table-remapping/add-mapping! (mt/id)
@@ -413,7 +413,7 @@
 
 (deftest delete-off-workspace-without-a-remap-row-drops-the-canonical-table-test
   (testing "off workspace mode with no remap row, the canonical table is dropped and its Table row deactivated"
-    (ws/clear-instance-workspace!)
+    (ws/clear-current-workspace!)
     (ws.table-remapping/clear-mappings-for-db! (mt/id))
     (let [target {:type :table :schema "PUBLIC" :name "OFF_WS_DROP"}]
       (is (= {:dropped [target] :deactivated [target]}
@@ -451,7 +451,7 @@
   (testing "Postgres, off workspace mode: with a canonical table, a copy and a remap row, the delete drops the copy and keeps the canonical table"
     (mt/test-driver :postgres
       (mt/with-premium-features #{:workspaces :transforms-basic :hosting}
-        (ws/clear-instance-workspace!)
+        (ws/clear-current-workspace!)
         (let [spec    (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))
               exists? (fn [schema table-name]
                         (= 1 (:count (first (jdbc/query spec ["SELECT count(*) AS count FROM information_schema.tables
@@ -576,9 +576,9 @@
 
 (deftest no-workspace-target-handling-makes-no-app-db-calls-test
   (testing "off-workspace, rewriting and recording the target cost no app-DB calls"
-    (ws/clear-instance-workspace!)
+    (ws/clear-current-workspace!)
     (let [target {:database (mt/id) :schema "PUBLIC" :name "X" :type "table"}]
-      (ws/instance-workspace)
+      (ws/current-workspace)
       (t2/with-call-count [call-count]
         (is (= target (ws.transform-hooks/workspace-transform-target (mt/id) target)))
         (transforms-base.u/record-workspace-target-remapping!
@@ -783,7 +783,7 @@
                   (is (= 400 (:status (delete (:id transform)))))
                   (is (= [] @drops))
                   (finally
-                    (ws/clear-instance-workspace!)))))))
+                    (ws/clear-current-workspace!)))))))
         (testing "off a workspace instance, the canonical table is dropped"
           (let [target {:type "table" :schema "PUBLIC" :name "t3a_off_workspace"}]
             (mt/with-temp [:model/Transform transform {:name "t3a off workspace" :source {:type :query :query query} :target target}]

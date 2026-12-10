@@ -2,10 +2,13 @@
   "Enterprise hooks that integrate the transform execution path with workspace isolation."
   (:require
    [metabase-enterprise.workspaces.core :as ws]
+   [metabase-enterprise.workspaces.db :as ws.db]
    [metabase-enterprise.workspaces.remapping.core :as ws.remapping]
    [metabase-enterprise.workspaces.table-remapping :as ws.table-remapping]
+   [metabase.app-db.core :as app-db]
    [metabase.premium-features.core :refer [defenterprise]]
-   [metabase.util.i18n :refer [tru]]))
+   [metabase.util.i18n :refer [tru]]
+   [metabase.warehouse-schema.models.table-workspace-copy :as table-workspace-copy]))
 
 (set! *warn-on-reflection* true)
 
@@ -54,7 +57,7 @@
       (retarget target (ws.table-remapping/transform-target-remapping db-id target))
 
       (ws/workspace-mode?)
-      (throw (ex-info (tru "Database {0} has no workspace schema (`database-workspace-schema`), and this instance is a workspace, so its transforms have no safe target."
+      (throw (ex-info (tru "Database {0} has no output schema in this workspace, so its transforms have no safe target."
                            db-id)
                       {:status-code 400 :database-id db-id}))
 
@@ -75,6 +78,25 @@
   [db-id target]
   (when (some? (ws/db-workspace-namespace db-id))
     (ws.table-remapping/add-transform-target-mapping! db-id target))
+  nil)
+
+(defenterprise do-in-unchanged-workspace
+  "Enterprise impl: see [[ws/do-in-unchanged-worktree-workspace]]. Deliberately ungated on premium features, like
+   [[workspace-transform-target]]."
+  :feature :none
+  [db-id written-target thunk]
+  (if (app-db/non-default-worktree?)
+    (ws/do-in-unchanged-worktree-workspace db-id (select-keys written-target [:db :schema]) thunk)
+    (thunk)))
+
+(defenterprise renew-worktree-copy!
+  "Enterprise impl: give the worktree's record of its copy a new id, which every key of what is cached from a copy
+   depends on. Deliberately ungated on premium features, like [[workspace-transform-target]]."
+  :feature :none
+  [db-id {:keys [schema name]}]
+  (when (app-db/non-default-worktree?)
+    (when-let [table-id (ws.db/table-id-by-schema-and-name db-id schema name)]
+      (table-workspace-copy/renew-table-copy! table-id)))
   nil)
 
 (defenterprise rewrite-native-sql-for-workspace

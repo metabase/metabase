@@ -391,8 +391,8 @@
   A data test runs on the database's default connection. An action runs on the writable connection, and falls back
   to the default one when none is configured: the login the test runs on is then one that can write to the real
   tables. Not refused when the default connection uses a workspace's login: on a workspace instance, and in a remote
-  sync worktree that has a workspace of its own for `database`. A worktree with a workspace for another Database
-  connects to this one with its own login, so it is refused."
+  sync worktree that has a workspace of its own for `database`. A worktree that has a workspace only for another
+  Database is refused: it connects to `database` with the Database's login, which can write to the real tables."
   [database :- ::lib.schema.metadata/database]
   (when-not (or (driver.conn/connection-worktree-id database)
                 ;; the instance's own workspace: the Database's login is the isolated one

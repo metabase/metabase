@@ -175,7 +175,7 @@
             (ws.remapping/enabled-for-db? (mt/id))
             (rolled-back! #(do (ws.table-remapping/add-mapping! (mt/id) from to)
                                (is (true? (ws.remapping/enabled-for-db? (mt/id))) "the transaction sees its insert")))
-            (is (not (contains? (table-remapping/database-ids-with-remappings) (mt/id)))))
+            (is (not (contains? (table-remapping/worktrees-with-remappings-by-database) (mt/id)))))
           (finally
             (ws.table-remapping/clear-mappings-for-db! (mt/id))))))))
 
@@ -260,7 +260,7 @@
           (ws.table-remapping/clear-mappings-for-db! db-id)
           (drop-ids-cache! db-id)
           (is (false? (ws.remapping/enabled-for-db? db-id)) "premise: this node fills its cache before the workspace")
-          (is (not (contains? (table-remapping/database-ids-with-remappings) db-id)) "premise: the cache excludes the database")
+          (is (not (contains? (table-remapping/worktrees-with-remappings-by-database) db-id)) "premise: the cache excludes the database")
           (workspaces.tu/with-workspace-db!
             db-id "ws_kept"
             (fn []
@@ -287,7 +287,7 @@
                      (ws.remapping/get-mapping db-id {:db "" :schema "PUBLIC" :table "VENUES"})))
               (is (re-find #"(?i)ws_kept" (rewritten)) "a query of PUBLIC.VENUES reads the copy")))
           (finally
-            (ws/clear-instance-workspace!)
+            (ws/clear-current-workspace!)
             (ws.table-remapping/clear-mappings-for-db! db-id)))))))
 
 (deftest cache-expires-test

@@ -4,6 +4,7 @@
    [metabase.api-scope.data-app :as api-scope]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
+   [metabase.app-db.core :as mdb]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
@@ -113,9 +114,11 @@
 
 (defn- sync-table-when-unfolding-finds-no-fields!
   "Syncs the Table of `field`, whose JSON unfolding was just enabled, when it has no nested Fields yet: it was never
-  synced with unfolding on."
+  synced with unfolding on. Does nothing in a remote sync worktree other than the default one, whose edits are its own."
   [field]
-  (when-not (warehouse-schema-rest.db/nested-fields-exist? (:table_id field) (field/nested-fields-pattern (:name field)))
+  (when-not (or (mdb/non-default-worktree?)
+                (warehouse-schema-rest.db/nested-fields-exist? (:table_id field)
+                                                               (field/nested-fields-pattern (:name field))))
     (let [table (field/table field)]
       (quick-task/submit-task! (fn [] (sync/sync-table! table))))))
 

@@ -320,10 +320,10 @@
                   (testing "and the refresher that calls the driver refuses"
                     (let [refresher @#'task.persist-refresh/dispatching-refresher]
                       (is (thrown-with-msg? clojure.lang.ExceptionInfo
-                                            #"Model persistence is not supported on a workspace instance\."
+                                            #"Model persistence is not supported in a workspace\."
                                             (task.persist-refresh/refresh! refresher db {} model)))
                       (is (thrown-with-msg? clojure.lang.ExceptionInfo
-                                            #"Model persistence is not supported on a workspace instance\."
+                                            #"Model persistence is not supported in a workspace\."
                                             (task.persist-refresh/unpersist! refresher db deletable)))
                       (is (= [] @refreshed))
                       (is (= [] @dropped))))))

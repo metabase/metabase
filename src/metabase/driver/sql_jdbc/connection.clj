@@ -141,7 +141,7 @@
    details))
 
 (def ^:private pool-type->name-suffix
-  "Suffix appended to the pool name for each non-default [[driver.conn/connection-pool-type]]."
+  "Suffix appended to the pool name for each non-default `::driver.conn/connection-pool-type`."
   {:write-data "-write"
    :admin      "-admin"
    :transform  "-transform"})
@@ -503,14 +503,12 @@
 
 (mu/defn- pool-cache-key
   "Returns the cache key for connection pools: `[database-id, connection-type]`.
-   Uses the pool type of `details`, by default those [[driver.conn/effective-details]] gives, so that a requested
-   write connection without configured `:write-data-details` resolves to `:default`, reusing the existing pool instead
-   of creating a duplicate."
-  ([database :- ::lib.schema.metadata/database]
-   (pool-cache-key database (driver.conn/effective-details database)))
-  ([database :- ::lib.schema.metadata/database
-    details  :- :map]
-   [(u/the-id database) (::driver.conn/connection-pool-type details)]))
+   Uses the pool type of `details`, those [[driver.conn/effective-details]] gives, so that a requested write connection
+   without configured `:write-data-details` resolves to `:default`, reusing the existing pool instead of creating a
+   duplicate."
+  [database :- ::lib.schema.metadata/database
+   details  :- :map]
+  [(u/the-id database) (::driver.conn/connection-pool-type details)])
 
 (mu/defn- jdbc-spec-hash
   "Computes a hash value for the JDBC connection spec based on the effective connection details, for the purpose of
@@ -592,14 +590,19 @@
 
 (mu/defn invalidate-worktree-pools!
   "Closes the connection pools that connect with the own details of the remote sync worktree with `worktree-id` (see
-  [[driver.conn/connection-worktree-id]]), and removes them from the cache. The pools of other worktrees and of the
-  Databases themselves stay open."
-  [worktree-id :- pos-int?]
-  (let [swapped (swapped-connection-pools)]
-    ;; the removal listener closes each pool
-    (doseq [[_database-id _details-hash pool-worktree-id :as cache-key] (keys (.asMap swapped))
-            :when (= pool-worktree-id worktree-id)]
-      (.invalidate swapped cache-key))))
+  [[driver.conn/connection-worktree-id]]) to the Databases with `database-ids`, or to every Database, and removes them
+  from the cache. The pools of other worktrees and of the Databases themselves stay open."
+  ([worktree-id :- pos-int?]
+   (invalidate-worktree-pools! worktree-id nil))
+  ([worktree-id  :- pos-int?
+    database-ids :- [:maybe [:sequential ::lib.schema.id/database]]]
+   (let [swapped   (swapped-connection-pools)
+         database? (if database-ids (set database-ids) (constantly true))]
+     ;; the removal listener closes each pool
+     (doseq [[database-id _details-hash pool-worktree-id :as cache-key] (keys (.asMap swapped))
+             :when (and (= pool-worktree-id worktree-id)
+                        (database? database-id))]
+       (.invalidate swapped cache-key)))))
 
 (defn- empty-pool?
   [data-source]

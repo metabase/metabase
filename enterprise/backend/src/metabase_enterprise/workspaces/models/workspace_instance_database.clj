@@ -1,12 +1,12 @@
 (ns metabase-enterprise.workspaces.models.workspace-instance-database
   "Toucan 2 model for the `workspace_instance_database` table: the connection details and output schema that a remote
-  sync worktree other than the default one uses for a Database, in place of the Database's own details, which makes
+  sync worktree other than the default one uses for a Database, in place of the Database's own details, which gives
   the worktree a workspace of its own for that Database. The default worktree has no rows: its workspace is the
   instance's (`workspaces-enabled` and each Database's `database-workspace-schema`).
 
   Every connection that a worktree opens asks for its row, so inside `metabase.workspaces.core/with-workspace-cache`,
-  which each API request binds, the rows of a worktree are read once. A write in that scope drops what it read; a
-  write elsewhere is seen at the next scope."
+  which each API request binds, the rows of a worktree are read once outside app-DB transactions. A write in that scope
+  drops what it read; a write elsewhere is seen at the next scope."
   (:require
    [metabase-enterprise.workspaces.db :as ws.db]
    [metabase.app-db.copy-spec :as app-db-copy]
@@ -14,6 +14,7 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
    [metabase.util.malli :as mu]
+   [metabase.warehouses.core :as warehouses]
    [metabase.workspaces.core :as workspaces]
    [methodical.core :as methodical]
    [toucan2.core :as t2]))
@@ -101,5 +102,13 @@
 
 ;;; ----------------------------------------------------- Specs ------------------------------------------------------
 
+(defn- transform-row
+  "The row to write when the app DB is copied, whose details are emptied where the copy empties those of its Database.
+  `row` also has the Database's columns that decide that."
+  [row opts]
+  (dissoc (warehouses/transform-database row opts) :engine :is_attached_dwh))
+
 (defmethod app-db-copy/spec :model/WorkspaceInstanceDatabase [_model]
-  {:skip? false})
+  {:skip?     false
+   :select    ws.db/copy-worktree-workspace-databases-select
+   :transform transform-row})

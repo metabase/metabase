@@ -1,10 +1,11 @@
 (ns metabase.warehouse-schema.models.table-workspace-copy
   "Toucan 2 model for `metabase_table_workspace_copy`, and the writes of the copy records of a remote sync worktree.
-  A transform run in a worktree that is a workspace of its own writes a copy of its target table into the worktree's
+  A transform run in a worktree that has a workspace of its own writes a copy of its target table into the worktree's
   output schema. A Table record says that the worktree has the copy; the records of
   [[metabase.warehouse-schema.models.field-workspace-copy]] say which columns the copy has, with their names, types
-  and flags, and what analysis found in them. `v_worktree_table` and `v_worktree_field` read them, so that in that worktree the Table is active, and its
-  top-level Fields are active only when the copy has them. The Table and Field rows stay shared by every worktree."
+  and flags, and what analysis found in them. `v_worktree_table` and `v_worktree_field` read them, so that in that
+  worktree the Table is active, and its top-level Fields are active only when the copy has them. The Table and Field
+  rows stay shared by every worktree."
   (:require
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as app-db]
@@ -75,7 +76,9 @@
    [:semantic_type              {:optional true} [:maybe :keyword]]
    [:has_field_values           {:optional true} [:maybe :keyword]]])
 
-;; The records of a Table are written whole, from one description of the copy, so a write replaces them all.
+;; The records of a Table are written whole, from one description of the copy, so a write replaces them all. Each write
+;; first locks or deletes the Table record, and only then reads or writes the Field records, so that two writers of one
+;; copy, such as a run and the analysis of the run before it, wait for each other in place of mixing their records.
 
 (mu/defn replace-table-copy! :- :nil
   "Record that the remote sync worktree this thread works in, which must not be the default one, has a copy of the
@@ -90,9 +93,19 @@
                       {:status-code 400, :table-id table-id, :field-ids others})))
     (t2/with-transaction [_conn]
       (warehouse-schema.db/delete-workspace-copies-of-table! table-id (vec table-field-ids))
-      (warehouse-schema.db/insert-table-workspace-copies! [{:table_id table-id, :active true}])
+      (warehouse-schema.db/insert-table-workspace-copies! [{:table_id table-id}])
       (when (seq field-copies)
-        (warehouse-schema.db/insert-field-workspace-copies! (mapv #(assoc % :active true) field-copies)))))
+        (warehouse-schema.db/insert-field-workspace-copies! field-copies))))
+  nil)
+
+(mu/defn renew-table-copy! :- :nil
+  "Give the record of the copy of the Table with `table-id` a new id in the remote sync worktree this thread works in,
+  which must not be the default one. Does nothing when there is no record."
+  [table-id :- ::lib.schema.id/table]
+  (check-non-default-worktree)
+  (t2/with-transaction [_conn]
+    (when (pos? (warehouse-schema.db/delete-table-workspace-copy-of-table! table-id))
+      (warehouse-schema.db/insert-table-workspace-copies! [{:table_id table-id}])))
   nil)
 
 (def ^:private analysis-columns
@@ -101,7 +114,7 @@
     :dimension_interestingness})
 
 (defn- check-analysis-columns
-  "Throw a 400 when one of `updates` changes a column that only the Field row, which every worktree reads, has."
+  "Throw a 400 when one of `updates` changes a column that is not one of the [[analysis-columns]]."
   [updates]
   (when-let [others (not-empty (into #{} (comp (mapcat keys) (remove analysis-columns) (remove #{:id})) updates))]
     (throw (ex-info (tru "A remote sync worktree can change only the analysis of the Fields of its copies.")
@@ -110,8 +123,9 @@
 (mu/defn update-analysis! :- :nil
   "Apply `updates`, each the `:id` of a Field and the [[analysis-columns]] to change, to the copy records of the remote
   sync worktree this thread works in, which must not be the default one. Leaves out a Field that has no record, such as
-  a nested one, since the worktree reads the shared row for it. Writes the records whole, so that the number of
-  statements does not grow with the Fields. Throws a 400 for any other column."
+  a nested one, since the worktree reads the shared row for it, or one whose record was deleted with the workspace.
+  Writes the records whole, so that the number of statements does not grow with the Fields. Throws a 400 for any other
+  column."
   [updates :- [:sequential [:map [:id ::lib.schema.id/field]]]]
   (check-non-default-worktree)
   (check-analysis-columns updates)
@@ -119,8 +133,11 @@
     (let [field-id->changes (reduce (fn [acc {:keys [id] :as update-row}]
                                       (update acc id merge (dissoc update-row :id)))
                                     {}
-                                    updates)]
+                                    updates)
+          ;; outside the transaction, whose first read on MySQL decides which commits its later reads see
+          table-ids         (warehouse-schema.db/table-ids-of-fields (vec (keys field-id->changes)))]
       (t2/with-transaction [_conn]
+        (warehouse-schema.db/lock-table-workspace-copies! table-ids)
         (let [copies (warehouse-schema.db/field-workspace-copies (vec (keys field-id->changes)))]
           (warehouse-schema.db/delete-field-workspace-copies! (mapv :id copies))
           (warehouse-schema.db/insert-field-workspace-copies!
@@ -137,8 +154,8 @@
   (when (seq database-ids)
     (let [{:keys [table-copy-ids field-copy-ids]} (warehouse-schema.db/workspace-copy-ids-of-databases database-ids)]
       (t2/with-transaction [_conn]
-        (warehouse-schema.db/delete-field-workspace-copies! (vec field-copy-ids))
-        (warehouse-schema.db/delete-table-workspace-copies! (vec table-copy-ids)))))
+        (warehouse-schema.db/delete-table-workspace-copies! (vec table-copy-ids))
+        (warehouse-schema.db/delete-field-workspace-copies! (vec field-copy-ids)))))
   nil)
 
 (mu/defn delete-all-copies! :- :nil

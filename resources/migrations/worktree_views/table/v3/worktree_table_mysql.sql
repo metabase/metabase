@@ -1,7 +1,7 @@
 create or replace view v_worktree_table as
 select
     w.id as worktree_id,
-    case when c.id is not null then c.active + 0 else b.active + 0 end as active,
+    case when c.id is not null then 1 else b.active + 0 end as active,
     b.archived_at,
     coalesce(u.caveats, b.caveats) as caveats,
     b.created_at,
@@ -26,7 +26,7 @@ select
     coalesce(u.owner_user_id, b.owner_user_id) as owner_user_id,
     coalesce(u.points_of_interest, b.points_of_interest) as points_of_interest,
     b.schema,
-    coalesce(u.show_in_getting_started, b.show_in_getting_started) as show_in_getting_started,
+    coalesce(u.show_in_getting_started, b.show_in_getting_started) + 0 as show_in_getting_started,
     b.transform_target,
     b.unique_table_helper,
     b.updated_at,

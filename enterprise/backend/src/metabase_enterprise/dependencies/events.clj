@@ -402,11 +402,14 @@
 (events/derive! :event/transform-run-complete ::transform-run)
 
 (methodical/defmethod events/publish-event! ::transform-run
-  "Make the output Table of a transform run depend on the transform."
+  "Make the output Table of a transform run depend on the transform. In a remote sync worktree other than the default
+  one, also mark what reads the Table: such a run records the columns of the worktree's own copy with no Field event."
   [_topic {{:keys [transform-id table-id]} :object}]
   (when (premium-features/has-feature? :dependencies)
     (when table-id
-      (models.dependency/replace-dependencies! :table table-id {:transform #{transform-id}}))
+      (models.dependency/replace-dependencies! :table table-id {:transform #{transform-id}})
+      (when (mdb/non-default-worktree?)
+        (flush-marks! {:dependents {:table #{table-id}}})))
     (trigger-jobs!)))
 
 (events/derive! ::premium-token :metabase/event)

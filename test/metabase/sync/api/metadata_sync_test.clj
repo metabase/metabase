@@ -1,11 +1,14 @@
 (ns metabase.sync.api.metadata-sync-test
   (:require
    [clojure.test :refer :all]
+   [metabase.app-db.core :as mdb]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.sync.metadata-sync.pages :as pages]
    [metabase.sync.metadata-sync.wire :as wire]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.warehouse-schema.models.table :as table]
+   [metabase.warehouse-schema.models.table-workspace-copy :as table-workspace-copy]
    [toucan2.core :as t2]))
 
 (use-fixtures :once (fixtures/initialize :db :web-server))
@@ -114,6 +117,35 @@
   (mt/with-temp [:model/Database {database-name :name} {:initial_sync_status "incomplete"}]
     (testing "a Database whose first sync is not complete gets 422"
       (is (= [422 "metadata-sync-database-not-ready"] (error-code changes-url (request database-name)))))))
+
+(defn- columns-answered
+  "The status of the first answer about the Database named `database-name` to a request in the remote sync worktree with
+  `worktree-id`, and the columns that it holds, as `{[table-name & path] base-type}`, when it is a 200."
+  [worktree-id database-name]
+  (let [{:keys [status body]} (mt/user-http-request-full-response :crowberto :post changes-url
+                                                                  (worktree.tu/worktree-request-options worktree-id)
+                                                                  (request database-name))]
+    [status (when (= 200 status)
+              (into {} (for [{:keys [tables]} (:batches body), table tables, field (:fields table)]
+                         [(into [(:name table)] (:path field)) (:base_type field)])))]))
+
+(deftest changes-in-a-worktree-do-not-hold-its-copies-test
+  (worktree.tu/with-worktree [worktree-id]
+    (mt/with-temp [:model/Database {db-id :id db-name :name} {:initial_sync_status "complete"}]
+      (let [{table-id "orders"} (add-tables! db-id [["public" "orders" ["id" "total"]]])
+            production          {["orders" "id"] "type/Text", ["orders" "total"] "type/Text"}]
+        (mdb/with-worktree-scope worktree-id
+          (table-workspace-copy/replace-table-copy!
+           table-id
+           [{:field_id          (field-id table-id "total")
+             :name              "Total"
+             :base_type         :type/Integer
+             :database_type     "INTEGER"
+             :database_position 0}]))
+        (testing "in the default worktree, the answer has production's columns"
+          (is (= [200 production] (columns-answered mdb/default-worktree-id db-name))))
+        (testing "in a worktree with a copy, the answer has production's columns too, or the request is refused"
+          (is (contains? #{[200 production] [400 nil]} (columns-answered worktree-id db-name))))))))
 
 ;;; ------------------------------------------------ Receiver ------------------------------------------------
 
