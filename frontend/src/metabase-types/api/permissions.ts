@@ -176,6 +176,13 @@ export type CollectionPermissions = {
 
 export type CollectionPermission = "write" | "read" | "none";
 
+/** How a snapshot stands to its source question: `archived` and `deleted` say that the source question is. */
+export type SandboxSnapshotState =
+  | "current"
+  | "changed"
+  | "archived"
+  | "deleted";
+
 /** A question a sandbox owns: its top sandbox question, or a copy of a saved question that the top question reads. */
 export type SandboxQuestion = {
   id: CardId;
@@ -186,6 +193,10 @@ export type SandboxQuestion = {
   query: DatasetQuery | null;
   /** The sandbox questions this one reads directly. */
   question_ids: CardId[];
+  /** Only in the read of a single sandbox, and there `null` for the top sandbox question. */
+  state?: SandboxSnapshotState | null;
+  /** Why the source question of a `changed` snapshot cannot be copied now. */
+  reread_error?: { error_code: string; message: string };
 };
 
 export type GroupTableAccessPolicy = {
@@ -257,7 +268,11 @@ export type GroupTableAccessPolicyWrite = Pick<
 
 export type CopySandboxQuestionsRequest = {
   card_ids?: CardId[];
-  /** The sandbox questions of the draft, reused in place of copies of their originals. */
+  /** The snapshots `query` reads whose source questions to copy again. */
+  reread_ids?: CardId[];
+  /** A draft query of a top sandbox question, to repoint at the copies. */
+  query?: DatasetQuery;
+  /** Sandbox questions the draft holds besides those `query` reads; the draft's snapshots are reused. */
   snapshot_ids?: CardId[];
 };
 
@@ -292,6 +307,13 @@ export type CopySandboxQuestionsResponse = {
   questions: SandboxQuestion[];
   /** The id of the copy of each original, by the original's id. */
   copy_ids: Record<string, CardId>;
+  /** The id of the copy that replaces a sandbox question the draft query read, by that question's id. */
+  replacements?: Record<string, CardId>;
+  query?: DatasetQuery;
+  /** With `query`: the ids of the copies the repointed query reads of questions the draft query did not read. */
+  added?: CardId[];
+  /** With `query`: the ids of the sandbox questions the draft query read whose originals the repointed query does not. */
+  dropped?: CardId[];
 };
 
 export type Impersonation = {

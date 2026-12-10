@@ -1078,14 +1078,118 @@ describe("EditSandboxingModal", () => {
     });
   });
 
+  describe("re-reading a snapshot", () => {
+    const lowerSnapshot = { ...LOWER_SNAPSHOT, state: "changed" } as const;
+    const lowerCopy = createMockSandboxQuestion({
+      id: 22,
+      name: "lower snapshot, re-read",
+      source_question_id: lowerSnapshot.source_question_id,
+      query: PEOPLE_QUERY,
+    });
+    const upperCopy = createMockSandboxQuestion({
+      ...SNAPSHOT,
+      id: 21,
+      question_ids: [lowerCopy.id],
+    });
+    const rereadQuery = Lib.toJsQuery(
+      Lib.createTestQuery(SAMPLE_PROVIDER, {
+        stages: [{ source: { type: "table", id: PRODUCTS_ID } }],
+      }),
+    );
+
+    it("should stage the re-read query and its copies, and show them at once", async () => {
+      const { onSave } = await setup({
+        policy: {
+          ...SNAPSHOT_POLICY,
+          questions: [
+            SNAPSHOT_POLICY.questions[0],
+            { ...SNAPSHOT, state: "current" },
+            lowerSnapshot,
+          ],
+        },
+        copyResponse: {
+          questions: [lowerCopy, upperCopy],
+          copy_ids: { "3": lowerCopy.id },
+          replacements: {
+            [SNAPSHOT.id]: upperCopy.id,
+            [lowerSnapshot.id]: lowerCopy.id,
+          },
+          added: [],
+          dropped: [],
+          query: rereadQuery,
+        },
+      });
+
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+      expect(screen.getByTestId("sandbox-query-rows")).toBeInTheDocument();
+      await waitFor(() => expect(getLastRunQuery()).toEqual(SNAPSHOT_QUERY));
+      await userEvent.click(
+        within(
+          await screen.findByRole("listitem", { name: "lower snapshot" }),
+        ).getByRole("button", { name: "Re-read" }),
+      );
+      await userEvent.click(
+        await within(
+          await screen.findByRole("dialog", {
+            name: "Re-read changed questions?",
+          }),
+        ).findByRole("button", { name: "Re-read" }),
+      );
+
+      expect(getCopyBodies()).toEqual([
+        { reread_ids: [lowerSnapshot.id], query: SNAPSHOT_QUERY },
+      ]);
+      expect(
+        await screen.findByRole("listitem", {
+          name: "lower snapshot, re-read",
+        }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("listitem", { name: "lower snapshot" }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByText("Original has changed"),
+      ).not.toBeInTheDocument();
+      expect(
+        await within(screen.getByTestId("sandbox-query-preview")).findByText(
+          "Products",
+        ),
+      ).toBeInTheDocument();
+      await waitFor(() => expect(getLastRunQuery()).toEqual(rereadQuery));
+      expect(onSave).not.toHaveBeenCalled();
+
+      await save();
+
+      expect(getSavedDraft(onSave)).toEqual({
+        write: {
+          id: 1,
+          group_id: 1,
+          table_id: PEOPLE_ID,
+          attribute_remappings: {},
+          query: rereadQuery,
+        },
+        questions: [lowerCopy, upperCopy],
+      });
+    });
+
+    it("should list no snapshots for a sandbox that filters by a column", async () => {
+      await setup({ policy: ATTRIBUTE_ONLY_POLICY });
+
+      expect(screen.queryByTestId("sandbox-snapshots")).not.toBeInTheDocument();
+    });
+  });
+
   describe("a saved question in the edited query", () => {
     it("should copy a question picked in the notebook at once, and read the copy", async () => {
+      const copiedQuery = checkNotNull(SNAPSHOT_POLICY.questions[0].query);
       const { onSave } = await setup({
         policy: QUERY_POLICY,
         shouldMockQuestions: true,
         copyResponse: {
           questions: [SNAPSHOT, LOWER_SNAPSHOT],
           copy_ids: { [TEST_CARD.id]: SNAPSHOT.id },
+          replacements: {},
+          query: copiedQuery,
         },
       });
 
@@ -1131,6 +1235,8 @@ describe("EditSandboxingModal", () => {
         copyResponse: {
           questions: [SNAPSHOT, LOWER_SNAPSHOT],
           copy_ids: { [TEST_CARD.id]: SNAPSHOT.id },
+          replacements: {},
+          query: NATIVE_SNAPSHOT_TAG_QUERY,
         },
       });
 
