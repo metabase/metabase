@@ -7,6 +7,7 @@ skills:
   - backend-module-conventions
   - backend-model-rules
   - backend-worktree-rules
+  - permission-flags
 ---
 
 You work on Metabase's content layer: collections and the items they hold, plus the history, events, and view

@@ -18,6 +18,10 @@ Before frontend edits, including test-only changes, read `frontend/AGENTS.md`, `
 - **Type the captured value, not only its eventual result.** A return annotation doesn't change the inferred types of parameters or destructured bindings. Capture untyped data as `unknown`, then narrow or validate before destructuring or accessing fields.
 - **Mandatory type verification.** Before finishing a TS/TSX change, run `bun run type-check-pure`. If TypeScript LSP tools are available, also inspect changed symbols with hover and go-to-definition; otherwise skip LSP check.
 
+## Permission flags — hard rule
+
+- **Enable, disable or hide an action's control only from the backend flag for that action**: the entity's `can_*` key or the current user's `can_create_*` key. No decision from `is_superuser` or remote sync settings; a disabled tooltip's text may use them. The [`permission-flags`](../permission-flags/SKILL.md) skill holds the whole rule.
+
 ## Type tightening
 
 - **Avoid type casts and loose `unknown`** — fix the signature instead.
