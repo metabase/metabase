@@ -1,4 +1,9 @@
-import type { OAuthClient, OAuthClientRevoker } from "metabase-types/api";
+import type {
+  OAuthClient,
+  OAuthClientDetail,
+  OAuthClientRevoker,
+  OAuthClientUser,
+} from "metabase-types/api";
 
 export const createMockOAuthClientRevoker = (
   opts: Partial<OAuthClientRevoker> = {},
@@ -26,5 +31,26 @@ export const createMockOAuthClient = (
   live_access_tokens: 2,
   user_count: 1,
   current: false,
+  ...opts,
+});
+
+export const createMockOAuthClientUser = (
+  opts: Partial<OAuthClientUser> = {},
+): OAuthClientUser => ({
+  id: 3,
+  email: "user@example.com",
+  common_name: "Test User",
+  live_access_tokens: 1,
+  live_refresh_tokens: 1,
+  last_approved_at: "2026-09-01T12:00:00Z",
+  ...opts,
+});
+
+export const createMockOAuthClientDetail = (
+  opts: Partial<OAuthClientDetail> = {},
+): OAuthClientDetail => ({
+  ...createMockOAuthClient(),
+  contacts: ["ops@claude.ai"],
+  users: [createMockOAuthClientUser()],
   ...opts,
 });

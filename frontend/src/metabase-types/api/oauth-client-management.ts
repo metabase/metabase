@@ -32,6 +32,20 @@ export type OAuthClient = {
   current: boolean;
 };
 
+export type OAuthClientUser = {
+  id: UserId;
+  email: string;
+  common_name: string | null;
+  live_access_tokens: number;
+  live_refresh_tokens: number;
+  last_approved_at: string | null;
+};
+
+export type OAuthClientDetail = OAuthClient & {
+  contacts: string[];
+  users: OAuthClientUser[];
+};
+
 export const OAUTH_CLIENT_SORT_COLUMNS = [
   "created_at",
   "client_name",
