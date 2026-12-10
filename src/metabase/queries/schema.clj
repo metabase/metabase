@@ -98,8 +98,6 @@
     [:is_remote_synced      {:optional true} :boolean]
     [:authority_level           {:optional true} [:maybe [:or :keyword :string]]]
     [:collection_name           {:optional true} [:maybe :string]]
-    [:collection_location       {:optional true} [:maybe :string]]
-    [:collection_type           {:optional true} [:maybe :string]]
     [:curated                   {:optional true} :boolean]
     [:collection_authority_level {:optional true} [:maybe [:or :keyword :string]]]
     [:collection_is_remote_synced {:optional true} [:maybe :boolean]]
