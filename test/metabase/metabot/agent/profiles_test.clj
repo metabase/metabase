@@ -81,6 +81,10 @@
              (into {} (for [p [:internal :internal-sql :unknown-profile]] [p (boolean (profiles/profile-available? p))]))))
       (mt/with-temp-env-var-value! [mb-metabot-eval-profiles-enabled true]
         (is (true? (boolean (profiles/profile-available? :internal-sql))))))
+    (testing "usage-logged-profile-ids leaves out the profiles with :usage-log? false"
+      (let [ids (profiles/usage-logged-profile-ids)]
+        (is (contains? ids :nlq))
+        (is (not-any? ids [:internal-sql :nlq-fallback]))))
     (testing "all profiles have required keys"
       (doseq [profile-id [:embedding_next :internal :internal-sql :sql :nlq :slackbot]]
         (let [profile (profiles/get-profile profile-id)]
@@ -286,3 +290,63 @@
                    (comp (filter #(mr/validate @#'profiles/tool-var-schema %))
                          (remove offered))
                    (vals (ns-publics 'metabase.metabot.tools))))))))
+
+;;; ──────────────────────────────────────────────────────────────────
+;;; Profile permission checks
+;;; ──────────────────────────────────────────────────────────────────
+
+(deftest check-profile-access-test
+  (let [check! #(profiles/check-profile-access! %1 %2 nil)]
+    (testing "base metabot permission"
+      (testing "metabot :no blocks any profile"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
+                              (check! :internal {:permission/metabot :no})))
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
+                              (check! :sql {:permission/metabot :no})))
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
+                              (check! :slackbot {:permission/metabot :no})))
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
+                              (check! :embedding_next {:permission/metabot :no}))))
+      (testing "the 403 has an error code, so the API sends it as JSON with its message"
+        (let [e (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
+                                      (check! :slackbot {:permission/metabot :no})))]
+          (is (= {:status-code 403 :type :metabot/permission-denied :error-code "permission_denied"} (ex-data e)))))
+      (testing "metabot :yes allows non-gated profiles"
+        (is (nil? (check! :internal {:permission/metabot :yes})))
+        (is (nil? (check! :slackbot {:permission/metabot :yes})))
+        (is (nil? (check! :embedding_next {:permission/metabot :yes})))))
+    (testing "profile-specific permissions (with metabot :yes)"
+      (testing "sql profile"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
+                              (check! :sql {:permission/metabot :yes :permission/metabot-sql-generation :no})))
+        (is (nil? (check! :sql {:permission/metabot :yes :permission/metabot-sql-generation :yes}))))
+      (testing "nlq profile"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
+                              (check! :nlq {:permission/metabot :yes :permission/metabot-nlq :no})))
+        (is (nil? (check! :nlq {:permission/metabot :yes :permission/metabot-nlq :yes}))))
+      (testing "document-generate-content profile"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
+                              (check! :document-generate-content {:permission/metabot :yes :permission/metabot-other-tools :no})))
+        (is (nil? (check! :document-generate-content {:permission/metabot :yes :permission/metabot-other-tools :yes}))))
+      (testing "nlq-fallback profile (the same gate as nlq, for a request that names it)"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
+                              (check! :nlq-fallback {:permission/metabot :yes :permission/metabot-nlq :no})))
+        (is (nil? (check! :nlq-fallback {:permission/metabot :yes :permission/metabot-nlq :yes}))))
+      (testing "explorations profile (gated on NLQ permission)"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
+                              (check! :explorations {:permission/metabot :yes :permission/metabot-nlq :no})))
+        (is (nil? (check! :explorations {:permission/metabot :yes :permission/metabot-nlq :yes})))))))
+
+(deftest eval-only-profile-needs-an-eval-instance-test
+  (let [check!  #(profiles/check-profile-access! %1 %2 nil)
+        sql-yes {:permission/metabot :yes :permission/metabot-sql-generation :yes}]
+    (testing "without the eval setting, internal-sql is refused as an unknown profile, even with every permission"
+      (let [e (is (thrown-with-msg? clojure.lang.ExceptionInfo #"^Unknown profile$" (check! :internal-sql sql-yes)))]
+        (is (= {:status-code 400 :profile-id :internal-sql} (ex-data e)))))
+    (testing "on an eval instance it needs the SQL generation permission, as before"
+      (mt/with-temp-env-var-value! [mb-metabot-eval-profiles-enabled true]
+        (is (nil? (check! :internal-sql sql-yes)))
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
+                              (check! :internal-sql {:permission/metabot :yes :permission/metabot-sql-generation :no})))))
+    (testing "the setting changes nothing for a profile the product offers"
+      (is (nil? (check! :internal {:permission/metabot :yes}))))))

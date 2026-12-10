@@ -148,6 +148,12 @@ export interface DashboardState {
   editingDashboard: Dashboard | null;
   isAddParameterPopoverOpen: boolean;
   isNavigatingBackToDashboard: boolean;
+  /** A dashboard loaded right before its page opens, which the page's load uses instead of requesting it again. */
+  prefetchedDashboard: {
+    dashboard: Dashboard;
+    /** True until the navigation that opens the page has happened. */
+    isNavigationPending: boolean;
+  } | null;
 
   slowCards: Record<DashCardId, boolean>;
 

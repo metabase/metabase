@@ -824,26 +824,28 @@
 (defn- metabot-metrics-and-models-query
   "Honey SQL query selecting the metric and model Cards in scope of the Metabot with `metabot-id` that are visible to
   the current user, ignoring analytics content. If the Metabot has `:use_verified_content` enabled, restricts to
-  verified-or-curated content (verified, official-collection, or library-published). `limit`, if given, caps the
-  number of rows."
+  verified-or-curated content (verified, official or remote-synced collection, or library-published). `limit`, if
+  given, caps the number of rows."
   [metabot-id limit]
   (let [metabot-instance       (metabot metabot-id)
         metabot-collection-id  (:collection_id metabot-instance)
         use-verified-content?  (:use_verified_content metabot-instance)
         verified?              (premium-features/has-feature? :content-verification)
         official?              (premium-features/has-feature? :official-collections)
+        remote-synced?         (premium-features/has-feature? :remote-sync)
         library?               (premium-features/has-feature? :library)
         ;; ids of collections under a Library-type root; their metrics/models are library-published content
         library-coll-ids (when library?
                            (let [roots (root-collections-of-types (mapv name collection.model/library-collection-types))]
                              (into (set (map :id roots)) (mapcat collection.model/descendant-ids roots))))
-        ;; Mirror collections.curation/curated? for card scope: verified, official-collection, or
+        ;; Mirror collections.curation/curated? for card scope: verified, official or remote-synced collection, or
         ;; library-published (under a Library root). Each disjunct is gated on its feature.
         curated-conds (cond-> []
-                        verified? (conj [:= :mr.status "verified"])
-                        official? (conj [:= :c.authority_level "official"])
+                        verified?      (conj [:= :mr.status "verified"])
+                        official?      (conj [:= :c.authority_level "official"])
+                        remote-synced? (conj [:= :c.is_remote_synced true])
                         (seq library-coll-ids) (conj [:in :card.collection_id (vec library-coll-ids)]))
-        ;; Columns are qualified with `card` because the official-collections branch joins
+        ;; Columns are qualified with `card` because the official and remote-synced branches join
         ;; `collection` as `c`, which shares column names (type, archived, id) — unqualified refs would be ambiguous.
         collection-filter (if metabot-collection-id
                             (let [metabot-collection (collection metabot-collection-id)
@@ -866,7 +868,7 @@
                                                                                         [:= :mr.moderated_item_type "card"]
                                                                                         [:= :mr.most_recent true]]])
 
-      official?
+      (or official? remote-synced?)
       (update :left-join (fnil into []) [[(t2/table-name :model/Collection) :c]
                                          [:= :c.id :card.collection_id]])
 
@@ -1036,9 +1038,11 @@
   (mdb/select-batched #(t2/select [:model/Collection :id :name :authority_level] :id [:in %]) collection-ids))
 
 (mu/defn collection-curation-info-by-id
-  "A map of ID to the ID, authority level, location, and type of the Collections with `collection-ids`."
+  "A map of ID to the ID, authority level, remote-synced flag, location, and type of the Collections with
+  `collection-ids`."
   [collection-ids :- [:set ::lib.schema.id/collection]]
-  (mdb/select-batched-map #(t2/select-pk->fn identity [:model/Collection :id :authority_level :location :type] :id [:in %])
+  (mdb/select-batched-map #(t2/select-pk->fn identity [:model/Collection :id :authority_level :is_remote_synced :location :type]
+                                             :id [:in %])
                           collection-ids))
 
 (mu/defn navigable-collections

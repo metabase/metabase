@@ -5,10 +5,13 @@
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase-enterprise.audit-app.audit-test :as audit-test]
+   [metabase-enterprise.data-testing.executor :as data-testing.executor]
    [metabase-enterprise.data-testing.models :as data-testing.models]
    [metabase-enterprise.data-testing.run-tracking :as data-testing.run-tracking]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
+   [metabase-enterprise.data-testing.suite :as data-testing.suite]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
+   [metabase.analytics.snowplow-test :as snowplow-test]
    [metabase.audit-app.core :as audit]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
@@ -52,6 +55,57 @@
 (defn- run-path [suite-id] (str "ee/test-suite/" suite-id "/run"))
 
 (defn- runs-path [suite-id] (str "ee/test-suite/" suite-id "/runs"))
+
+(deftest snowplow-events-test
+  (mt/test-driver :postgres
+    (mt/with-premium-features #{:transforms-testing}
+      (mt/with-temp [:model/Card      {card-id :id}            (card nil)
+                     :model/CardTest  {pass-id :id
+                                       pass-eid :entity_id}    {:card_id card-id :name "Pass" :inputs inputs :expectations passing}
+                     :model/CardTest  {fail-id :id
+                                       fail-eid :entity_id}    {:card_id card-id :name "Fail" :inputs inputs :expectations failing}
+                     :model/CardTest  {refused-eid :entity_id} {:card_id card-id :name "Refused" :inputs [] :expectations passing}
+                     :model/TestSuite {suite-id :id}           {}]
+        (data-testing.test-util/add-members! suite-id [[:card pass-eid] [:card fail-eid] [:card refused-eid]])
+        (snowplow-test/with-fake-snowplow-collector
+          (let [tracked (fn []
+                          (into []
+                                (comp (map :data) (filter #(some-> (get % "event") (str/starts-with? "data_test_"))))
+                                (snowplow-test/pop-event-data-and-user-id!)))]
+            (testing "a suite run sends an event for each member that ran, then one for the suite; a refused member sends none"
+              (mt/user-http-request :crowberto :post 200 (run-path suite-id))
+              (is (=? [{"event"          "data_test_run_completed"
+                        "target_id"      pass-id
+                        "event_detail"   "card"
+                        "result"         "passed"
+                        "triggered_from" "suite"
+                        "duration_ms"    nat-int?}
+                       {"event" "data_test_run_completed" "target_id" fail-id "result" "failed" "triggered_from" "suite"}
+                       {"event" "data_test_suite_run_completed" "target_id" suite-id "result" "failed" "duration_ms" nat-int?}]
+                      (tracked))))
+            (testing "a run through the test's own endpoint is direct"
+              (mt/user-http-request :crowberto :post 200 (str "ee/card-test/" pass-id "/run"))
+              (is (=? [{"event" "data_test_run_completed" "target_id" pass-id "result" "passed" "triggered_from" "direct"}]
+                      (tracked))))
+            (testing "a run that throws after it starts sends error"
+              (mt/with-dynamic-fn-redefs [data-testing.executor/create-temp-table! (fn [& _] (throw (ex-info "boom" {})))]
+                (mt/user-http-request :crowberto :post (str "ee/card-test/" pass-id "/run")))
+              (is (=? [{"event" "data_test_run_completed" "target_id" pass-id "result" "error" "triggered_from" "direct"}]
+                      (tracked))))
+            (testing "a run the reaper timed out while it ran sends timeout"
+              (mt/with-dynamic-fn-redefs [data-testing.executor/create-temp-table!
+                                          (fn [& _]
+                                            (t2/update! :model/DataTestRun {:test_type :card :test_id pass-id :status :started}
+                                                        {:status :timeout})
+                                            (throw (ex-info "boom" {})))]
+                (mt/user-http-request :crowberto :post (str "ee/card-test/" pass-id "/run")))
+              (is (=? [{"event" "data_test_run_completed" "target_id" pass-id "result" "timeout"}]
+                      (tracked))))
+            (testing "a suite run that throws sends error"
+              (mt/with-dynamic-fn-redefs [data-testing.suite/runnable-answers (fn [_] (throw (ex-info "boom" {})))]
+                (mt/user-http-request :crowberto :post 500 (run-path suite-id)))
+              (is (=? [{"event" "data_test_suite_run_completed" "target_id" suite-id "result" "error"}]
+                      (tracked))))))))))
 
 (deftest premium-feature-test
   (mt/with-premium-features #{}
