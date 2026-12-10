@@ -134,14 +134,15 @@
      (fn []
        (doseq [[db-id tables] (group-by :db_id tables)]
          (let [database (sync.db/database db-id)]
-           (if (binding [driver.settings/*allow-testing-h2-connections* true
-                         driver.settings/*allow-testing-sqlite-connections* true]
-                 (driver.u/can-connect-with-details? (:engine database) (:details database)))
-             (doseq [table tables]
-               (log/info (u/format-color :green "Table '%s' is now visible. Resyncing." (:name table)))
-               (sync-table! table))
-             (log/warn (u/format-color :red "Cannot connect to database %s in order to sync unhidden tables"
-                                       (:id database))))))))))
+           (driver.u/with-database-log-context database
+             (if (binding [driver.settings/*allow-testing-h2-connections* true
+                           driver.settings/*allow-testing-sqlite-connections* true]
+                   (driver.u/can-connect-with-details? (:engine database) (:details database)))
+               (doseq [table tables]
+                 (log/info (u/format-color :green "Table '%s' is now visible. Resyncing." (:name table)))
+                 (sync-table! table))
+               (log/warn (u/format-color :red "Cannot connect to database %s in order to sync unhidden tables"
+                                         (:id database)))))))))))
 
 (mu/defn refingerprint-field!
   "Refingerprint a field, usually after its type changes. Checks if can connect to database, returning
@@ -150,11 +151,12 @@
   (let [database (driver.u/lib-database (:db_id (field/table field)))]
     ;; it's okay to allow testing H2 connections during sync. We only want to disallow you from testing them for the
     ;; purposes of creating a new H2 database.
-    (if (binding [driver.settings/*allow-testing-h2-connections* true
-                  driver.settings/*allow-testing-sqlite-connections* true]
-          (driver.u/can-connect-with-details? (:engine database) (:details database)))
-      (sync-util/with-error-handling (format "Error refingerprinting field %s"
-                                             (sync-util/name-for-logging field))
-        (database-routing/with-anonymous-router-access
-          (sync.fingerprint/refingerprint-field! field)))
-      :sync/no-connection)))
+    (driver.u/with-database-log-context database
+      (if (binding [driver.settings/*allow-testing-h2-connections* true
+                    driver.settings/*allow-testing-sqlite-connections* true]
+            (driver.u/can-connect-with-details? (:engine database) (:details database)))
+        (sync-util/with-error-handling (format "Error refingerprinting field %s"
+                                               (sync-util/name-for-logging field))
+          (database-routing/with-anonymous-router-access
+            (sync.fingerprint/refingerprint-field! field)))
+        :sync/no-connection))))

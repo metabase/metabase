@@ -75,9 +75,16 @@
       (let [fqns (str fqns)]
         (or (= fqns ns-name) (str/starts-with? fqns child-prefix))))))
 
+(defn- database-pred
+  "A predicate that is true for an event whose log context names the database with `database-id`. Connection tests,
+  syncs and queries set this context, through [[metabase.driver.util/with-database-log-context]]."
+  [database-id]
+  (let [database-id (str database-id)]
+    (fn [{:keys [context]}] (= database-id (get context "db-id")))))
+
 (defn- filters
   "A pair of a predicate and its description for each filter of `args` that the call gives."
-  [{:keys [level minutes text], ns-name :namespace}]
+  [{:keys [level minutes text], ns-name :namespace, database-id :database_id}]
   (cond-> []
     level
     (conj [(min-level-pred level) (str "level " (u/upper-case-en level) " and above")])
@@ -89,7 +96,10 @@
     (conj [(namespace-pred ns-name) (str "namespace " ns-name " and the namespaces under it")])
 
     (not (str/blank? text))
-    (conj [(text-pred text) (str "text \"" text "\"")])))
+    (conj [(text-pred text) (str "text \"" text "\"")])
+
+    database-id
+    (conj [(database-pred database-id) (str "database " database-id)])))
 
 (defn- coverage-lines
   "What the buffer of this node covers: the node, the time range, and the levels that it records. `events` is the
@@ -109,12 +119,21 @@
         "A namespace can have a level of its own. An admin sets levels on the Log levels page (" log-levels-path "), "
         "which has the presets " (str/join ", " (map #(str "\"" % "\"") (log-level-presets))) ".")])
 
+(defn- context-text
+  "The log context of an event as text, for example ` [db-id=\"1\" db-name=\"Sample Database\"]`, or an empty string
+  when it has none. Each value is a quoted string with escapes, so it cannot hold a line break."
+  [context]
+  (if (seq context)
+    (str " [" (str/join " " (map (fn [[k v]] (str k "=" (pr-str v))) (sort-by key context))) "]")
+    ""))
+
 (defn- event-lines
-  "An event as text: its timestamp, level, logger and message on the first line. The next lines are the other lines of
-  its message and the lines of its exception, each with an indent of two spaces. So only the first line of an event
-  starts with a timestamp, and a log message cannot look like a line of the tool output."
-  [{:keys [timestamp level fqns msg exception]}]
-  (let [[first-line & other-lines] (str/split-lines (str timestamp " " level " " fqns ": " msg))]
+  "An event as text: its timestamp, level, logger, log context and message on the first line. The next lines are the
+  other lines of its message and the lines of its exception, each with an indent of two spaces. So only the first line
+  of an event starts with a timestamp, and a log message cannot look like a line of the tool output."
+  [{:keys [timestamp level fqns context msg exception]}]
+  (let [[first-line & other-lines] (str/split-lines (str timestamp " " level " " fqns (context-text context) ": "
+                                                         msg))]
     (str/join "\n" (cons first-line (map #(str "  " %) (concat other-lines exception))))))
 
 (defn- cut-text
@@ -165,7 +184,8 @@
      :description (str "Read the recent logs of this Metabase node from its in-memory buffer. It returns the newest "
                        "events that match all filters, oldest first: at most " max-entries " events and at most "
                        max-output-chars " characters. Each event starts with a line that has its timestamp, level, "
-                       "logger and message. The other lines of the event have an indent: the rest of the message, and "
+                       "logger, log context in brackets and message. The log context of a connection test, a sync or "
+                       "a query names its database as db-id and db-name. The other lines of the event have an indent: the rest of the message, and "
                        "the stack trace of its exception with each 'Caused by:' line. The buffer cuts long messages, "
                        "long lines and long stack traces, and marks each cut with '...'. The output says which node, "
                        "which time range and which levels the buffer covers. Call it with filters, for example level "
@@ -184,7 +204,13 @@
                                                         "'metabase.task-history'.")}]]]
                    [:text {:optional true}
                     [:maybe [:string {:description (str "Only events whose message or stack trace holds this text, "
-                                                        "in any case.")}]]]]})
+                                                        "in any case.")}]]]
+                   [:database_id {:optional true}
+                    [:maybe [:int {:min 1, :description (str "Only events whose log context has this db-id: the "
+                                                             "events of a connection test, a sync or a query of this "
+                                                             "database. Other events about the database, for example "
+                                                             "a request log line, have no db-id, so read also without "
+                                                             "this filter.")}]]]]})
   (handle [_ args _ctx]
     (doctor.common/tool-output (logs-text (logger/messages) (logger/buffer-info) args))))
 

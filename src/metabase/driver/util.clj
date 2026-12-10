@@ -394,6 +394,26 @@
       (refuse! "connection details" match)))
   (validate-url-building-details! driver details))
 
+(defn do-with-database-log-context
+  "Impl of [[with-database-log-context]]."
+  [{:keys [id name]} thunk]
+  (log/with-thread-context (cond-> {}
+                             id   (assoc :db-id id)
+                             name (assoc :db-name name))
+    (thunk)))
+
+(defmacro with-database-log-context
+  "Run `body` with the id and the name of `database` in the log context, as `mb-db-id` and `mb-db-name`. Each event
+  that `body` logs on this thread then names the database, so a reader of the logs can filter on it. A `database`
+  that is not in the app DB yet can have only a name. This does not change the exceptions that `body` throws, as
+  [[metabase.util.log/with-context]] does.
+
+    (with-database-log-context database
+      (sync-database! database))"
+  {:style/indent 1}
+  [database & body]
+  `(do-with-database-log-context ~database (fn [] ~@body)))
+
 (defn can-connect-with-details?
   "Check whether we can connect to a database with `driver` and `details-map` and perform a basic query such as `SELECT
   1`. Specify optional param `throw-exceptions` if you want to handle any exceptions thrown yourself (e.g., so you

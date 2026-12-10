@@ -21,7 +21,9 @@
    [metabase.tracing.core :as tracing]
    [metabase.tracing.test-util :as tracing.tu]
    [metabase.util.quick-task :as quick-task]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (org.apache.logging.log4j ThreadContext)))
 
 (set! *warn-on-reflection* true)
 
@@ -521,3 +523,14 @@
         (is (= {:data_layer :internal :data_layer_set true}
                (t2/select-one [:model/TableUserSettings :data_layer :data_layer_set] :table_id table-id)))
         (is (in-sync-tables? table-id))))))
+
+(events/derive! ::log-context-begin ::sync-util/event)
+(events/derive! ::log-context-end ::sync-util/event)
+
+(deftest ^:parallel sync-operation-log-context-test
+  (testing "a sync operation puts its database in the log context, and takes it out after"
+    (let [database (driver.u/lib-database (mt/id))]
+      (is (= {"mb-db-id" (str (mt/id)), "mb-db-name" (:name database)}
+             (sync-util/sync-operation ::log-context database "log context test"
+               (select-keys (ThreadContext/getImmutableContext) ["mb-db-id" "mb-db-name"]))))
+      (is (nil? (ThreadContext/get "mb-db-id"))))))

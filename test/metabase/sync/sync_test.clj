@@ -7,6 +7,7 @@
   (:require
    [clojure.test :refer :all]
    [metabase.driver :as driver]
+   [metabase.driver.util :as driver.u]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.sync.sync :as sync]
    [metabase.sync.util :as sync-util]
@@ -15,8 +16,11 @@
    [metabase.test.util :as tu]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
+   [metabase.util.quick-task :as quick-task]
    [metabase.warehouse-schema.models.field-values :as field-values]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (org.apache.logging.log4j ThreadContext)))
 
 (set! *warn-on-reflection* true)
 
@@ -372,3 +376,20 @@
 ;; !!                                            sync they are testing.                                             !!
 ;; !!                                                                                                               !!
 ;; !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+(deftest connection-test-before-table-sync-log-context-test
+  (let [seen      (atom [])
+        expected  [{"mb-db-id" (str (mt/id)), "mb-db-name" (:name (mt/db))}]
+        no-connect (fn [& _]
+                     (swap! seen conj (select-keys (ThreadContext/getImmutableContext) ["mb-db-id" "mb-db-name"]))
+                     false)]
+    (mt/with-dynamic-fn-redefs [driver.u/can-connect-with-details? no-connect
+                                quick-task/submit-task!            (fn [task] (task))]
+      (testing "refingerprint-field! tests the connection with the database in the log context"
+        (reset! seen [])
+        (is (= :sync/no-connection (sync/refingerprint-field! (t2/select-one :model/Field :id (mt/id :venues :name)))))
+        (is (= expected @seen)))
+      (testing "sync-tables-in-background! tests the connection with the database in the log context"
+        (reset! seen [])
+        (sync/sync-tables-in-background! [(t2/select-one :model/Table :id (mt/id :venues))])
+        (is (= expected @seen))))))
