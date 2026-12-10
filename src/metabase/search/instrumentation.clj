@@ -38,7 +38,8 @@
 (defn with-operation
   "Record the duration and terminal outcome of one search operation. Failed-query metadata marks a partial return."
   [caller thunk]
-  (let [started (u/start-timer)
+  (let [caller  (name caller)
+        started (u/start-timer)
         outcome (volatile! "error")]
     (try
       (let [result (thunk)]
@@ -48,8 +49,8 @@
         (vreset! outcome (exception-outcome e))
         (throw e))
       (finally
-        (observe! :metabase-search/operation-duration-ms {:caller (name caller)} (u/since-ms started))
-        (inc! :metabase-search/operations {:caller (name caller), :outcome @outcome})))))
+        (observe! :metabase-search/operation-duration-ms {:caller caller} (u/since-ms started))
+        (inc! :metabase-search/operations {:caller caller, :outcome @outcome})))))
 
 (defn with-permit-attempt
   "Count one acquisition attempt by outcome. The thunk returns true if it acquired a permit and false on timeout."

@@ -60,7 +60,9 @@
     (is (false? (instrumentation/with-permit-attempt (constantly false))))
     (is (thrown? InterruptedException
                  (instrumentation/with-permit-attempt #(throw (InterruptedException.)))))
-    (doseq [outcome ["acquired" "timeout" "interrupted"]]
+    (is (thrown? IllegalStateException
+                 (instrumentation/with-permit-attempt #(throw (IllegalStateException.)))))
+    (doseq [outcome ["acquired" "timeout" "interrupted" "error"]]
       (is (= 1.0 (mt/metric-value system :metabase-search/permit-attempts {:outcome outcome}))))))
 
 (deftest stage-error-span-test
@@ -75,7 +77,8 @@
 (deftest reporter-failure-preserves-search-outcome-test
   (let [page    {:data []}
         failure (ex-info "Search failed" {})]
-    (mt/with-dynamic-fn-redefs [analytics/observe! (fn [& _] (throw (ex-info "Reporter failed" {})))]
+    (mt/with-dynamic-fn-redefs [analytics/observe! (fn [& _] (throw (ex-info "Reporter failed" {})))
+                                analytics/inc!     (fn [& _] (throw (ex-info "Reporter failed" {})))]
       (is (identical? page (instrumentation/with-operation :api (constantly page))))
       (is (identical? failure (try (instrumentation/with-operation :api #(throw failure))
                                    (catch Exception e e))))
