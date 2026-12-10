@@ -348,7 +348,8 @@
             "dashboard. A subscription of a dashboard in the trash is not listed.")
        (str "Metabase deletes the alerts of a question when the question goes to the trash, or when a change to its "
             "display or goal no longer fits the alert, and it emails their recipients. A deleted alert is not listed.")
-       "Call notification_task_history with the notification_id of one for its sends."]))))
+       (str "Call notification_task_history with the notification_id of one, and run_type alert or subscription, "
+            "for its sends.")]))))
 
 (defrecord AlertsAndSubscriptionsTool []
   tools/Tool
