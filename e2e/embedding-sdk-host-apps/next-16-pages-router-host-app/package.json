@@ -1,5 +1,5 @@
 {
-  "name": "next-15-pages-router-host-app",
+  "name": "next-16-pages-router-host-app",
   "version": "0.1.0",
   "private": true,
   "scripts": {
@@ -10,7 +10,7 @@
   },
   "dependencies": {
     "@metabase/embedding-sdk-react": "^0.58.0",
-    "next": "15.5.9",
+    "next": "16.5.1",
     "react": "^19",
     "react-dom": "^19"
   },
