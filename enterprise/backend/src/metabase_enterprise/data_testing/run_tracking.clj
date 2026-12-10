@@ -48,8 +48,8 @@
      run)))
 
 (defn finish-run!
-  "Finish a still-started run with its status and available result. Release this process's ownership even if the
-  write fails."
+  "Finish a still-started run with its status and available result, and return the number of runs finished: 0 when
+  the cluster reaper timed the run out first. Release this process's ownership even if the write fails."
   ([run-id status]
    (finish-run! run-id status nil))
   ([run-id status result]
