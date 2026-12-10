@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { t } from "ttag";
 
 import { Button, Group, Icon, Tooltip } from "metabase/ui";
@@ -33,6 +34,7 @@ type AnalysisToolbarProps = {
   isSetupOpen: boolean;
   canSave: boolean;
   isSaveDisabled: boolean;
+  actionsMenu: ReactNode;
   /** Absent when the table is fixed, as it is for a saved analysis. */
   onTableChange?: (tableId: TableId) => void;
   onChangeSettings: (changes: Partial<CommonSettings>) => void;
@@ -59,6 +61,7 @@ export const AnalysisToolbar = ({
   isSetupOpen,
   canSave,
   isSaveDisabled,
+  actionsMenu,
   onTableChange,
   onChangeSettings,
   onToggleFilters,
@@ -141,6 +144,7 @@ export const AnalysisToolbar = ({
             vizSettings={vizSettings}
           />
         )}
+      {actionsMenu}
       {canSave && (
         <Button variant="subtle" disabled={isSaveDisabled} onClick={onSave}>
           {t`Save`}

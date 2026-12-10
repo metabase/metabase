@@ -5,8 +5,12 @@ import {
   SAMPLE_PROVIDER,
   createMetadataProvider,
 } from "metabase-lib/test-helpers";
-import type { RowValue, Table } from "metabase-types/api";
-import { createMockColumn, createMockSegment } from "metabase-types/api/mocks";
+import type { Card, RowValue, Table } from "metabase-types/api";
+import {
+  createMockCard,
+  createMockColumn,
+  createMockSegment,
+} from "metabase-types/api/mocks";
 import {
   ORDERS,
   ORDERS_ID,
@@ -108,3 +112,13 @@ export function getHabitDrill(
     }),
   );
 }
+
+export const createMockAnalysisCard = (opts: Partial<Card> = {}): Card =>
+  createMockCard({
+    id: 7,
+    name: "Weekly habit",
+    type: "product-analysis",
+    display: "bar",
+    can_write: true,
+    ...opts,
+  });

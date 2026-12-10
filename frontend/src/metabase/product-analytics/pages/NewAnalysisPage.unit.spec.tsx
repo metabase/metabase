@@ -338,6 +338,38 @@ describe("NewAnalysisPage", () => {
     ).toBeInTheDocument();
   });
 
+  it("asks to discard the changes to a new analysis when leaving", async () => {
+    const { router } = setup({
+      initialRoute: `${SET_UP_TABLE_ROUTE}#${encodeSettings({ granularity: "week" })}`,
+    });
+    expect(
+      await screen.findByRole("button", { name: "by week" }),
+    ).toBeInTheDocument();
+
+    act(() => {
+      router?.navigate("/");
+    });
+
+    expect(
+      await screen.findByText("Discard your changes?"),
+    ).toBeInTheDocument();
+    expect(router?.location.pathname).toBe("/product-analysis/new");
+  });
+
+  it("leaves a new analysis without changes without asking", async () => {
+    const { router } = setup({ initialRoute: SET_UP_TABLE_ROUTE });
+    expect(
+      await screen.findByRole("button", { name: "by day" }),
+    ).toBeInTheDocument();
+
+    act(() => {
+      router?.navigate("/");
+    });
+
+    await waitFor(() => expect(router?.location.pathname).toBe("/"));
+    expect(screen.queryByText("Discard your changes?")).not.toBeInTheDocument();
+  });
+
   it("links someone who can set up a table to its Events tab", async () => {
     setup({
       initialRoute: `/product-analysis/new?kind=habit&table=${UNFINISHED_TABLE.id}`,

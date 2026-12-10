@@ -6,6 +6,7 @@ import * as Lib from "metabase-lib";
 import type {
   CardDisplayType,
   CardId,
+  Dataset,
   DatasetQuery,
   ProductAnalysis,
   ProductAnalyticsKind,
@@ -173,6 +174,7 @@ type UseAnalysisResult<K extends ProductAnalyticsKind> = {
   /** The `drill` setting's query. Undefined without a drill. */
   drill: DrillBuild | undefined;
   rawSeries: RawSeries | null;
+  dataset: Dataset | undefined;
   isRunning: boolean;
   /** Why the query couldn't be built, or why its run failed. */
   error: string | undefined;
@@ -253,6 +255,7 @@ export const useAnalysis = <K extends ProductAnalyticsKind>({
     datasetQuery,
     drill: drillQuery !== undefined ? { query: drillQuery } : build?.drill,
     rawSeries,
+    dataset: rawSeries !== null ? dataset : undefined,
     isRunning,
     error: error !== undefined ? getErrorMessage(error) : undefined,
   };

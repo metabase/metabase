@@ -3,12 +3,11 @@ import { useCallback, useMemo } from "react";
 
 import { LeaveRouteConfirmModal } from "metabase/common/components/LeaveConfirmModal";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
-import { AddToDashSelectDashModal } from "metabase/common/components/Pickers/AddToDashSelectDashModal";
 import { SaveQuestionModal } from "metabase/common/components/SaveQuestionModal";
 import { useLoadTableWithMetadata } from "metabase/common/data-studio/hooks/use-load-table-with-metadata";
 import { useMetadataProvider } from "metabase/metadata-store";
 import { isEventTableSetUp } from "metabase/product-analytics-core";
-import { useLocation, useNavigate } from "metabase/router";
+import { useLocation } from "metabase/router";
 import { Group, Paper, Stack } from "metabase/ui";
 import * as Lib from "metabase-lib";
 import type {
@@ -38,17 +37,19 @@ import {
   JUST_CREATED_WITH_DISPLAY_STATE,
   isJustCreated,
   isJustCreatedWithDisplay,
-  useAddToDashboardToast,
 } from "../use-add-to-dashboard-toast";
 import { useAnalysis } from "../use-analysis";
+import { useDiscardChangesOnReload } from "../use-discard-changes-on-reload";
 import { useSaveAnalysis } from "../use-save-analysis";
 import { useSettledValue } from "../use-settled-value";
 import { useStoredSettings } from "../use-stored-settings";
 
+import { AnalysisActionsMenu } from "./AnalysisActionsMenu";
 import { AnalysisResult } from "./AnalysisResult";
 import { AnalysisTitle, getNewAnalysisTitle } from "./AnalysisTitle";
 import { AnalysisToolbar } from "./AnalysisToolbar";
 import S from "./AnalysisWorkspace.module.css";
+import { ArchivedAnalysisBanner } from "./ArchivedAnalysisBanner";
 import { DisplayPanel, type DisplayPanelChart } from "./DisplayPanel";
 import { DrillModal } from "./DrillModal";
 import { FilterPills } from "./FilterPills";
@@ -89,7 +90,6 @@ export const AnalysisWorkspace = ({
   onTableChange,
 }: AnalysisWorkspaceProps) => {
   const location = useLocation();
-  const navigate = useNavigate();
   // Filters can use the columns of the tables the event table links to.
   const { table, isLoading, error } = useLoadTableWithMetadata(tableId, {
     includeForeignTables: true,
@@ -128,7 +128,12 @@ export const AnalysisWorkspace = ({
     hasUnsavedChanges,
     hasUnsavedQueryChanges,
     onChangeSettings,
+    onDiscardChanges,
   } = useStoredSettings<Settings>(savedSettings);
+  const handleReverted = useDiscardChangesOnReload(
+    saved?.card,
+    onDiscardChanges,
+  );
   const {
     settings,
     baseQuery,
@@ -142,6 +147,7 @@ export const AnalysisWorkspace = ({
     datasetQuery,
     drill,
     rawSeries,
+    dataset,
     isRunning,
     error: analysisError,
   } = useAnalysis({
@@ -243,7 +249,6 @@ export const AnalysisWorkspace = ({
       ? JUST_CREATED_WITH_DISPLAY_STATE
       : JUST_CREATED_STATE,
   });
-  const { isPickerOpen, closePicker } = useAddToDashboardToast();
 
   const filterCount =
     baseQuery !== undefined ? Lib.filters(baseQuery, STAGE_INDEX).length : 0;
@@ -282,6 +287,7 @@ export const AnalysisWorkspace = ({
   return (
     <SegmentDragProvider>
       <Stack flex={1} h="100%" gap={0} bg="background_page-secondary">
+        {saved?.card.archived && <ArchivedAnalysisBanner card={saved.card} />}
         <Stack
           className={S.header}
           gap="md"
@@ -295,6 +301,7 @@ export const AnalysisWorkspace = ({
             kind={kind}
             tableName={table?.display_name}
             savedName={saved?.card.name}
+            moderationReviews={saved?.card.moderation_reviews}
             onRename={canRename ? handleRename : undefined}
           />
           <AnalysisToolbar
@@ -312,6 +319,15 @@ export const AnalysisWorkspace = ({
             isSetupOpen={isSetupOpen}
             canSave={canSave}
             isSaveDisabled={isSaveDisabled}
+            actionsMenu={
+              <AnalysisActionsMenu
+                savedCard={saved?.card}
+                rawSeries={rawSeries}
+                dataset={dataset}
+                baseQuery={baseQuery}
+                onReverted={handleReverted}
+              />
+            }
             onTableChange={onTableChange}
             onChangeSettings={onChangeSettings}
             onToggleFilters={toggleFilters}
@@ -404,15 +420,8 @@ export const AnalysisWorkspace = ({
             closeOnSuccess
           />
         )}
-        {saved !== undefined && isPickerOpen && (
-          <AddToDashSelectDashModal
-            card={saved.card}
-            onClose={closePicker}
-            onChangeLocation={navigate}
-          />
-        )}
         <LeaveRouteConfirmModal
-          isEnabled={saved !== undefined && hasUnsavedChanges}
+          isEnabled={!saved?.card.archived && hasUnsavedChanges}
           isLocationAllowed={isLocationAllowed}
         />
       </Stack>
