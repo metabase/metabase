@@ -424,6 +424,12 @@
                    :reindex (every-pred #(every? (set %) worktree-ids) #(not-any? #{mdb/default-worktree-id} %))}
                   {:init    (build-requests! #(search/init-index!))
                    :reindex (build-requests! #(deref (search/reindex! {:async? false})))})))
+        (when (contains? #{:mysql :postgres} (mdb/db-type))
+          (testing "changing the site locale requests the build of each other worktree's index"
+            (is (every? (set (build-requests! #(binding [search.ingestion/*force-sync* true]
+                                                 (events/publish-event! :event/setting-update
+                                                                        {:details {:key :site-locale}}))))
+                        worktree-ids))))
         (finally
           (t2/delete! :model/RemoteSyncWorktree :id [:in worktree-ids])
           (search.index/delete-obsolete-tables!))))))

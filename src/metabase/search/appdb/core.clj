@@ -21,6 +21,7 @@
    [metabase.search.instrumentation :as search.instrumentation]
    [metabase.search.scoring :as scoring]
    [metabase.search.util :as search.util]
+   [metabase.search.worktree :as search.worktree]
    [metabase.settings.core :as setting]
    [metabase.tracing.core :as tracing]
    [metabase.util :as u]
@@ -282,7 +283,9 @@
                      (log/info "Reindexing appdb index because the site locale changed.")
                      ;; the index holds the default worktree's rows, whichever worktree the admin works in
                      (mdb/with-default-worktree-scope
-                       (search.engine/reindex! :search.engine/appdb {})))]
+                       (search.engine/reindex! :search.engine/appdb {})
+                       ;; the other worktrees have no index in the new locale either
+                       (search.worktree/request-index-builds!)))]
       (if search.ingestion/*force-sync*
         (reindex!)
         (mdb/do-after-commit #(future (reindex!)))))))
