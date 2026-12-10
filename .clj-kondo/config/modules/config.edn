@@ -5243,6 +5243,7 @@
            lib.schema
            models
            permissions
+           premium-features
            query-processor
            remote-sync
            serialization

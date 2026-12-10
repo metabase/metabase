@@ -9,6 +9,7 @@
    [metabase.events.core :as events]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
+   [metabase.premium-features.core :refer [defenterprise]]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
    [metabase.util.malli :as mu]
@@ -51,21 +52,32 @@
 
 ;;; -------------------------------------------------- Permissions ---------------------------------------------------
 
-(defn- can-access?
-  "Whether the current user may read and write PythonLibrary rows: they have the transforms permission on some
-  Database."
+(defn current-user-can-write?
+  "Whether the current user may create or change PythonLibrary rows: synced content is not read-only where they work,
+  and they are a superuser, or an entitled data analyst with the transforms permission on some Database."
   []
-  (boolean (perms/user-has-transforms-permission-anywhere? (perms/user-info api/*current-user-id*))))
+  (boolean
+   (and (not (remote-sync/current-worktree-read-only?))
+        (or api/*is-superuser?*
+            (and (api/entitled-data-analyst?)
+                 (perms/user-has-transforms-permission-anywhere? (perms/user-info api/*current-user-id*)))))))
+
+(defenterprise current-user-can-create-python-libraries?
+  "Whether the current user may create a Python library, as `PUT /api/ee/transforms-python/library/:path` checks it."
+  :feature :transforms-python
+  []
+  (current-user-can-write?))
 
 (methodical/defmethod t2/batched-hydrate [:model/PythonLibrary :can_read]
-  "Whether the current user can read each of `libraries`, answered once for all of them."
+  "Whether the current user can read each of `libraries`, answered once for all of them: a superuser or an entitled
+  data analyst can."
   [_model k libraries]
-  (mi/vary-meta-each libraries k (can-access?)))
+  (mi/vary-meta-each libraries k (boolean (api/entitled-data-analyst?))))
 
 (methodical/defmethod t2/batched-hydrate [:model/PythonLibrary :can_write]
-  "Whether the current user can write `libraries`, one answer for all of them: false where synced content is read-only."
+  "Whether the current user can write `libraries`, one answer for all of them, as [[current-user-can-write?]] gives it."
   [_model k libraries]
-  (mi/assoc-each libraries k (and (not (remote-sync/current-worktree-read-only?)) (can-access?))))
+  (mi/assoc-each libraries k (current-user-can-write?)))
 
 ;;; ---------------------------------------------------- Library -----------------------------------------------------
 

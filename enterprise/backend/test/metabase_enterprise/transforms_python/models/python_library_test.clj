@@ -150,6 +150,5 @@
                          :values     (mapv (juxt mi/can-read? :can_write) rows)})))]
       (hydrate 1)
       (is (= (:statements (hydrate 2)) (:statements (hydrate 6))))
-      (testing "each row gets the answer the per-row check gave"
-        (let [answer (#'python-library/can-access?)]
-          (is (= (repeat 6 [answer answer]) (:values (hydrate 6)))))))))
+      (testing "each row gets the one answer for a user who is neither a superuser nor a data analyst"
+        (is (= (repeat 6 [false (python-library/current-user-can-write?)]) (:values (hydrate 6))))))))
