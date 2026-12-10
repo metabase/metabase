@@ -5,7 +5,6 @@ import {
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
-  within,
 } from "__support__/ui";
 import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
@@ -17,6 +16,7 @@ import {
 } from "metabase-types/api/mocks";
 
 import { TestSuiteListPage } from "./TestSuiteListPage";
+import { getCell, getColumnCells } from "./test-utils";
 
 type SetupOpts = {
   suites: TestSuite[];
@@ -59,42 +59,21 @@ const REVENUE = createMockTestSuite({
 });
 const NEVER_RUN = createMockTestSuite({ id: 3, name: "Brand new" });
 
-function getColumnValues(columnName: string) {
-  const headers = screen
-    .getAllByRole("columnheader")
-    .map((header) => header.textContent);
-  const columnIndex = headers.indexOf(columnName);
-  return screen
-    .getAllByRole("row")
-    .filter((row) => within(row).queryAllByRole("gridcell").length > 0)
-    .map((row) => within(row).getAllByRole("gridcell")[columnIndex]);
-}
-
 describe("TestSuiteListPage", () => {
   it("shows each suite's test count, last run and its status", async () => {
     setup({ suites: [NIGHTLY, REVENUE, NEVER_RUN] });
 
     const row = await screen.findByRole("row", { name: /Nightly smoke/ });
-    const cells = within(row).getAllByRole("gridcell");
-    const headers = screen
-      .getAllByRole("columnheader")
-      .map((header) => header.textContent);
-    expect(cells[headers.indexOf("Tests")]).toHaveTextContent("2");
-    expect(cells[headers.indexOf("Last run")]).toHaveTextContent(
-      "March 2, 2026",
-    );
-    expect(cells[headers.indexOf("Status")]).toHaveTextContent("Failed");
+    expect(getCell(row, "Tests")).toHaveTextContent("2");
+    expect(getCell(row, "Last run")).toHaveTextContent("March 2, 2026");
+    expect(getCell(row, "Status")).toHaveTextContent("Failed");
   });
 
   it("shows a placeholder for a suite that has never run", async () => {
     setup({ suites: [NEVER_RUN] });
 
     const row = await screen.findByRole("row", { name: /Brand new/ });
-    const cells = within(row).getAllByRole("gridcell");
-    const headers = screen
-      .getAllByRole("columnheader")
-      .map((header) => header.textContent);
-    expect(cells[headers.indexOf("Status")]).toHaveTextContent("—");
+    expect(getCell(row, "Status")).toHaveTextContent("—");
   });
 
   it("sorts by the last run, newest first, with never-run suites last", async () => {
@@ -105,7 +84,7 @@ describe("TestSuiteListPage", () => {
       screen.getByRole("columnheader", { name: /Last run/ }),
     );
 
-    expect(getColumnValues("Name").map((cell) => cell.textContent)).toEqual([
+    expect(getColumnCells("Name").map((cell) => cell.textContent)).toEqual([
       "Revenue pipeline",
       "Nightly smoke",
       "Brand new",
@@ -118,7 +97,7 @@ describe("TestSuiteListPage", () => {
 
     await userEvent.click(screen.getByRole("columnheader", { name: /Status/ }));
 
-    expect(getColumnValues("Name").map((cell) => cell.textContent)).toEqual([
+    expect(getColumnCells("Name").map((cell) => cell.textContent)).toEqual([
       "Nightly smoke",
       "Revenue pipeline",
       "Brand new",

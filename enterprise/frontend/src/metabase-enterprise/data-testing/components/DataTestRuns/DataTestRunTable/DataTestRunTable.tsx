@@ -2,13 +2,13 @@ import { t } from "ttag";
 
 import { Link } from "metabase/common/components/Link";
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
+import { PaginationControls } from "metabase/common/components/PaginationControls";
 import { useNavigate } from "metabase/router";
 import { useSetting } from "metabase/settings";
 import { TimezoneIndicator } from "metabase/transforms/components/TimezoneIndicator";
 import { getRunDurationMs } from "metabase/transforms/utils";
 import type { RenderRowLink, TreeTableColumnDef } from "metabase/ui";
 import {
-  Box,
   Card,
   Ellipsified,
   Group,
@@ -18,13 +18,11 @@ import {
 } from "metabase/ui";
 import { EMPTY_CELL_PLACEHOLDER } from "metabase/utils/constants";
 import { formatDurationLong } from "metabase/utils/formatting";
-import type { DataTestRunId, DataTestRunWithUser } from "metabase-types/api";
+import type { DataTestRunWithUser } from "metabase-types/api";
 
-import {
-  formatDataTestRunStatus,
-  formatDataTestRunTime,
-  isFailedDataTestRunStatus,
-} from "../../../utils";
+import { PAGE_SIZE } from "../../../constants";
+import { formatDataTestRunStatus, formatDataTestRunTime } from "../../../utils";
+import { DataTestRunStatus } from "../../DataTestRunStatus";
 
 type DataTestRunRow = Pick<
   DataTestRunWithUser,
@@ -33,14 +31,20 @@ type DataTestRunRow = Pick<
 
 type DataTestRunTableProps<R extends DataTestRunRow> = {
   runs: R[];
+  total: number;
+  page: number;
+  onPageChange: (page: number) => void;
   hasFilters: boolean;
-  getRunUrl: (runId: DataTestRunId) => string;
+  getRunUrl: (runId: R["id"]) => string;
   extraColumns?: TreeTableColumnDef<R>[];
   ariaLabel?: string;
 };
 
 export function DataTestRunTable<R extends DataTestRunRow>({
   runs,
+  total,
+  page,
+  onPageChange,
   hasFilters,
   getRunUrl,
   extraColumns = [],
@@ -61,18 +65,33 @@ export function DataTestRunTable<R extends DataTestRunRow>({
   });
 
   return (
-    <Card withBorder p={0}>
-      <TreeTable
-        instance={instance}
-        emptyState={
-          <ListEmptyState
-            label={hasFilters ? t`No runs found` : t`No runs yet`}
+    <>
+      <Card withBorder p={0}>
+        <TreeTable
+          instance={instance}
+          emptyState={
+            <ListEmptyState
+              label={hasFilters ? t`No runs found` : t`No runs yet`}
+            />
+          }
+          ariaLabel={ariaLabel}
+          renderRowLink={renderRowLink}
+        />
+      </Card>
+      {total > PAGE_SIZE && (
+        <Group justify="end">
+          <PaginationControls
+            page={page}
+            pageSize={PAGE_SIZE}
+            itemsLength={runs.length}
+            total={total}
+            showTotal
+            onPreviousPage={() => onPageChange(page - 1)}
+            onNextPage={() => onPageChange(page + 1)}
           />
-        }
-        ariaLabel={ariaLabel}
-        renderRowLink={renderRowLink}
-      />
-    </Card>
+        </Group>
+      )}
+    </>
   );
 }
 
@@ -117,17 +136,7 @@ function getColumns<R extends DataTestRunRow>(
       header: t`Status`,
       width: 120,
       accessorFn: (run) => formatDataTestRunStatus(run.status),
-      cell: ({ row }) => (
-        <Box
-          c={
-            isFailedDataTestRunStatus(row.original.status)
-              ? "feedback-negative"
-              : undefined
-          }
-        >
-          {formatDataTestRunStatus(row.original.status)}
-        </Box>
-      ),
+      cell: ({ row }) => <DataTestRunStatus status={row.original.status} />,
     },
     ...extraColumns,
     {

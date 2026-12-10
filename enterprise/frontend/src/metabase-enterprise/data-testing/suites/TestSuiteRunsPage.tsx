@@ -1,11 +1,10 @@
-import { useState } from "react";
 import { t } from "ttag";
 
 import { skipToken } from "metabase/api";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
-import { PaginationControls } from "metabase/common/components/PaginationControls";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import { usePageTitle } from "metabase/hooks/use-page-title";
+import { useLocation, useNavigate } from "metabase/router";
 import { POLLING_INTERVAL } from "metabase/transforms/constants";
 import { Center, Group, Stack } from "metabase/ui";
 import * as Urls from "metabase/urls";
@@ -14,6 +13,7 @@ import { useListTestSuiteRunsQuery } from "metabase-enterprise/api";
 import type { TestSuiteRun } from "metabase-types/api";
 
 import { DataTestRunTable } from "../components/DataTestRuns/DataTestRunTable";
+import { getParsedParams } from "../components/DataTestRuns/utils";
 import { PAGE_SIZE } from "../constants";
 
 import { RunSuiteButton, SuiteHeader } from "./components";
@@ -24,7 +24,8 @@ const EMPTY_RUNS: TestSuiteRun[] = [];
 
 export function TestSuiteRunsPage() {
   const { suite, isLoading, error } = useRouteTestSuite();
-  const [page, setPage] = useState(0);
+  const navigate = useNavigate();
+  const { page = 0 } = getParsedParams(useLocation());
   const runsRequest =
     suite !== undefined
       ? { id: suite.id, offset: page * PAGE_SIZE, limit: PAGE_SIZE }
@@ -53,7 +54,7 @@ export function TestSuiteRunsPage() {
 
   return (
     <PageContainer data-testid="test-suite-runs">
-      <SuiteHeader suite={suite} />
+      <SuiteHeader suite={suite} selectedTab="runs" />
       <Stack flex={1} mih={0} gap="lg">
         <Group justify="end">
           <RunSuiteButton suite={suite} triggeredFrom="suite_runs" />
@@ -61,38 +62,31 @@ export function TestSuiteRunsPage() {
         {data === undefined || isLoadingRuns || runsError != null ? (
           <LoadingAndErrorWrapper loading={isLoadingRuns} error={runsError} />
         ) : (
-          <>
-            <DataTestRunTable
-              runs={runs}
-              hasFilters={false}
-              ariaLabel={t`Suite runs`}
-              getRunUrl={(runId) =>
-                Urls.dataStudioTestSuiteRun(suite.id, runId)
-              }
-              extraColumns={[
+          <DataTestRunTable
+            runs={runs}
+            total={data.total}
+            page={page}
+            onPageChange={(nextPage) =>
+              navigate(
+                Urls.dataStudioTestSuiteRuns(suite.id, { page: nextPage }),
                 {
-                  id: "tests-passed",
-                  header: t`Tests passed`,
-                  width: 140,
-                  accessorFn: (run) =>
-                    formatPassedCount(run.members) ?? EMPTY_CELL_PLACEHOLDER,
+                  replace: true,
                 },
-              ]}
-            />
-            {data.total > PAGE_SIZE && (
-              <Group justify="end">
-                <PaginationControls
-                  page={page}
-                  pageSize={PAGE_SIZE}
-                  itemsLength={runs.length}
-                  total={data.total}
-                  showTotal
-                  onPreviousPage={() => setPage(page - 1)}
-                  onNextPage={() => setPage(page + 1)}
-                />
-              </Group>
-            )}
-          </>
+              )
+            }
+            hasFilters={false}
+            ariaLabel={t`Suite runs`}
+            getRunUrl={(runId) => Urls.dataStudioTestSuiteRun(suite.id, runId)}
+            extraColumns={[
+              {
+                id: "tests-passed",
+                header: t`Tests passed`,
+                width: 140,
+                accessorFn: (run) =>
+                  formatPassedCount(run.members) ?? EMPTY_CELL_PLACEHOLDER,
+              },
+            ]}
+          />
         )}
       </Stack>
     </PageContainer>

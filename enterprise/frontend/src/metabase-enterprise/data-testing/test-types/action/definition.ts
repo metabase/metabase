@@ -1,6 +1,12 @@
 import { t } from "ttag";
 
-import { skipToken } from "metabase/api";
+import { skipToken, useGetActionQuery } from "metabase/api";
+import {
+  hasActionsEnabled,
+  hasNativeWritePermissions,
+} from "metabase/common/utils/database";
+import { modelIconMap } from "metabase/common/utils/icon";
+import { useActionDatabase } from "metabase/data-studio/actions/hooks/use-action-database";
 import * as Urls from "metabase/urls";
 import {
   useGetActionTestQuery,
@@ -9,8 +15,12 @@ import {
 } from "metabase-enterprise/api";
 import type { ActionTest, WritebackActionId } from "metabase-types/api";
 
-import type { DataTestTypeDefinition, DataTestUrls } from "../../types";
-import { useCanRunReadOnly } from "../use-can-run-read-only";
+import type {
+  DataTestQueryResult,
+  DataTestReadOnlyResult,
+  DataTestTypeDefinition,
+  DataTestUrls,
+} from "../../types";
 
 import { ActionLink } from "./ActionLink";
 import { ActionTestDefinition } from "./ActionTestDefinition";
@@ -31,6 +41,18 @@ const ACTION_TEST_URLS: DataTestUrls<ActionTest> = {
     Urls.dataStudioActionTestRuns(test.action_id, test.id, params),
 };
 
+const ACTION_TEST_URL_RESULT: DataTestQueryResult<
+  (test: ActionTest) => string
+> = { data: ACTION_TEST_URLS.getTestUrl, isLoading: false };
+
+function useListAllActionTestsQuery() {
+  return useListActionTestsQuery({ "include-archived": true });
+}
+
+function useActionName(test: ActionTest) {
+  return useGetActionQuery({ id: test.action_id }).data?.name;
+}
+
 export const actionTestDefinition: DataTestTypeDefinition<ActionTest> = {
   useGetTestQuery: useGetActionTestQuery,
   useListTestsQuery: useListActionTestsBySubjectQuery,
@@ -38,7 +60,12 @@ export const actionTestDefinition: DataTestTypeDefinition<ActionTest> = {
   useReadOnly: useCanRunReadOnly,
   getSubjectId: (test) => test.action_id,
   useTestUrls: () => ACTION_TEST_URLS,
+  useListAllTestsQuery: useListAllActionTestsQuery,
+  useTestUrlOutsideSubject: () => ACTION_TEST_URL_RESULT,
+  useSubjectName: useActionName,
   testType: "action",
+  icon: modelIconMap.action,
+  getTypeLabel: () => t`Action test`,
   getListLabel: () => t`Tests`,
   getRunDescription: () =>
     t`Runs the action on the test data, then checks the test tables. The run is rolled back, but SQL that a rollback can't undo can still change real data.`,

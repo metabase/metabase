@@ -1,38 +1,19 @@
 import { useMemo } from "react";
 
-import { useListMeasuresQuery, useListSegmentsQuery } from "metabase/api";
-import * as Urls from "metabase/urls";
-import {
-  useListActionTestsQuery,
-  useListCardTestsQuery,
-  useListMeasureTestsQuery,
-  useListSegmentTestsQuery,
-  useListTransformTestsQuery,
-} from "metabase-enterprise/api";
-import type {
-  ActionTest,
-  CardTest,
-  DataTestId,
-  Measure,
-  MeasureTest,
-  Segment,
-  SegmentTest,
-  TableId,
-  TransformTest,
-} from "metabase-types/api";
+import type { DataTestType } from "metabase-types/api";
 
-import {
-  TABLE_ITEMS,
-  type TableItemId,
-  type TableItemKind,
-} from "../table-items";
+import { getDataTestTypeDefinition } from "../test-types";
+import type { DataTestByType, DataTestQueryResult } from "../types";
 
-export type SuiteCatalogTest =
-  | { testType: "transform"; test: TransformTest; url: string }
-  | { testType: "card"; test: CardTest; url: string }
-  | { testType: "segment"; test: SegmentTest; url: string | undefined }
-  | { testType: "action"; test: ActionTest; url: string }
-  | { testType: "measure"; test: MeasureTest; url: string | undefined };
+export type SuiteCatalogTestOf<K extends DataTestType> = {
+  testType: K;
+  test: DataTestByType[K];
+  url: string | undefined;
+};
+
+export type SuiteCatalogTest = {
+  [K in DataTestType]: SuiteCatalogTestOf<K>;
+}[DataTestType];
 
 export type SuiteTestCatalog = {
   getTest: (
@@ -47,113 +28,63 @@ export function getSuiteTestKey(testType: string, testEntityId: string) {
   return `${testType}:${testEntityId}`;
 }
 
-function getTableItemTestUrl(
-  kind: TableItemKind,
-  item: { id: TableItemId; table_id: TableId } | undefined,
-  testId: DataTestId,
-): string | undefined {
-  return item === undefined
-    ? undefined
-    : Urls.dataTest(
-        TABLE_ITEMS[kind].getPublishedItemUrl(item.table_id, item.id),
-        testId,
-      );
-}
+function useCatalogTestsOfType<K extends DataTestType>(
+  testType: K,
+): DataTestQueryResult<SuiteCatalogTestOf<K>[]> {
+  const definition = getDataTestTypeDefinition(testType);
+  const tests = definition.useListAllTestsQuery();
+  const testUrl = definition.useTestUrlOutsideSubject();
+  const getTestUrl = testUrl.data;
 
-function findById<T extends { id: number }>(
-  items: T[] | undefined,
-  id: number,
-): T | undefined {
-  return items?.find((item) => item.id === id);
+  const catalogTests = useMemo(
+    () =>
+      tests.data === undefined || getTestUrl === undefined
+        ? undefined
+        : tests.data.map((test) => ({
+            testType,
+            test,
+            url: getTestUrl(test),
+          })),
+    [testType, tests.data, getTestUrl],
+  );
+
+  return {
+    data: catalogTests,
+    isLoading: tests.isLoading || testUrl.isLoading,
+    error: tests.error ?? testUrl.error,
+  };
 }
 
 export function useSuiteTestCatalog(): SuiteTestCatalog {
-  const transformTests = useListTransformTestsQuery({});
-  const cardTests = useListCardTestsQuery({ "include-archived": true });
-  const segmentTests = useListSegmentTestsQuery({ "include-archived": true });
-  const actionTests = useListActionTestsQuery({ "include-archived": true });
-  const measureTests = useListMeasureTestsQuery({ "include-archived": true });
-  const segments = useListSegmentsQuery();
-  const measures = useListMeasuresQuery();
-
-  const queries = [
-    transformTests,
-    cardTests,
-    segmentTests,
-    actionTests,
-    measureTests,
-    segments,
-    measures,
-  ];
-  const isLoading = queries.some((query) => query.isLoading);
-  const error = queries.find((query) => query.error != null)?.error;
-
-  const tests = useMemo<SuiteCatalogTest[]>(
-    () => [
-      ...(transformTests.data ?? []).map(
-        (test): SuiteCatalogTest => ({
-          testType: "transform",
-          test,
-          url: Urls.transformTest(test.transform_id, test.id),
-        }),
-      ),
-      ...(cardTests.data ?? []).map(
-        (test): SuiteCatalogTest => ({
-          testType: "card",
-          test,
-          url: Urls.dataStudioMetricTest(test.card_id, test.id),
-        }),
-      ),
-      ...(segmentTests.data ?? []).map(
-        (test): SuiteCatalogTest => ({
-          testType: "segment",
-          test,
-          url: getTableItemTestUrl(
-            "segment",
-            findById<Segment>(segments.data, test.segment_id),
-            test.id,
-          ),
-        }),
-      ),
-      ...(actionTests.data ?? []).map(
-        (test): SuiteCatalogTest => ({
-          testType: "action",
-          test,
-          url: Urls.dataStudioActionTest(test.action_id, test.id),
-        }),
-      ),
-      ...(measureTests.data ?? []).map(
-        (test): SuiteCatalogTest => ({
-          testType: "measure",
-          test,
-          url: getTableItemTestUrl(
-            "measure",
-            findById<Measure>(measures.data, test.measure_id),
-            test.id,
-          ),
-        }),
-      ),
-    ],
-    [
-      transformTests.data,
-      cardTests.data,
-      segmentTests.data,
-      actionTests.data,
-      measureTests.data,
-      segments.data,
-      measures.data,
-    ],
-  );
+  const testsByType: {
+    [K in DataTestType]: DataTestQueryResult<SuiteCatalogTestOf<K>[]>;
+  } = {
+    transform: useCatalogTestsOfType("transform"),
+    card: useCatalogTestsOfType("card"),
+    segment: useCatalogTestsOfType("segment"),
+    action: useCatalogTestsOfType("action"),
+    measure: useCatalogTestsOfType("measure"),
+  };
+  const { transform, card, segment, action, measure } = testsByType;
+  const results = [transform, card, segment, action, measure];
+  const isLoading = results.some((result) => result.isLoading);
+  const error = results.find((result) => result.error != null)?.error;
 
   const byKey = useMemo(
     () =>
       new Map(
-        tests.map((catalogTest) => [
+        [
+          ...(transform.data ?? []),
+          ...(card.data ?? []),
+          ...(segment.data ?? []),
+          ...(action.data ?? []),
+          ...(measure.data ?? []),
+        ].map((catalogTest): [string, SuiteCatalogTest] => [
           getSuiteTestKey(catalogTest.testType, catalogTest.test.entity_id),
           catalogTest,
         ]),
       ),
-    [tests],
+    [transform.data, card.data, segment.data, action.data, measure.data],
   );
 
   return useMemo(
