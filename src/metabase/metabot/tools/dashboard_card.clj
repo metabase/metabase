@@ -80,15 +80,16 @@
                :text "Run the dashcard without `stages` to read its values."}]})
 
 (tools/defrecoverable stages-outside-card!
-  "The `stages` read something other than the card's own columns: a join, another source, or a column reached
-   through a foreign key."
+  "The `stages` read something other than the card's own columns: a join, another source, a column reached through a
+   foreign key, or a saved segment, measure or metric."
   ;; A dashboard run skips the QP's checks for ad-hoc queries, such as create-queries and sensitive fields, since the
   ;; card's query is saved content. So `stages` stay within the columns the card already returns.
   {:payload [:map {:closed true} [:dashcard-id :int]]}
   [{:keys [dashcard-id]}]
   {:message  (str "The `stages` for dashcard " dashcard-id " read data from outside the card. They can only filter,"
-                  " aggregate and sort the card's own columns: no joins, no `source-table` or `source-card`, and no"
-                  " columns reached through a foreign key (`source-field`).")
+                  " aggregate and sort the card's own columns: no joins, no `source-table` or `source-card`, no"
+                  " columns reached through a foreign key (`source-field`), and no saved segments, measures or"
+                  " metrics.")
    :recovery [{:uses #{"run_dashboard_card"}
                :text "Run it again with `stages` that use only the card's own columns."}]})
 
@@ -253,21 +254,27 @@
          " user's screen are not among them.")))
 
 (defn- outside-card?
-  "Whether `stages` read anything but the columns of the stage before them: a join, a source of their own, or a column
-   reached through a foreign key.
-   Keys are checked in both spellings, since the model's stages have string keys and built ones have keywords."
+  "Whether `stages` read anything but the columns of the stage before them: a join, a source of their own, a column
+   reached through a foreign key, or a saved segment, measure or metric.
+   Preprocessing expands a saved segment, measure or metric into its own definition, which can join other tables.
+   Keys and clause names are checked in both spellings, since the model's stages have strings and built ones have
+   keywords."
   [stages]
-  (let [outside #{:joins :source-table :source-card :source-field :join-alias
-                  "joins" "source-table" "source-card" "source-field" "join-alias"}]
-    (boolean (some #(and (map? %) (some outside (keys %)))
+  (let [outside-keys    #{:joins :source-table :source-card :source-field :join-alias
+                          "joins" "source-table" "source-card" "source-field" "join-alias"}
+        outside-clauses #{:segment :measure :metric "segment" "measure" "metric"}]
+    (boolean (some #(or (and (map? %) (some outside-keys (keys %)))
+                        (and (vector? %) (contains? outside-clauses (first %))))
                    (tree-seq coll? seq stages)))))
 
 (defn- unordered-limit-before-last?
   "Whether a stage other than the last has a `limit` and no `order-by`, so the stages after it read arbitrary rows.
    A sorted limit before an aggregation, such as the sum of the five largest days, is a real question."
   [stages]
-  (boolean (some #(and (or (contains? % "limit") (contains? % :limit))
-                       (not (or (seq (get % "order-by")) (seq (get % :order-by)))))
+  (boolean (some #(and (map? %)
+                       (or (contains? % "limit") (contains? % :limit))
+                       (let [order-by (or (get % "order-by") (get % :order-by))]
+                         (not (and (sequential? order-by) (seq order-by)))))
                  (butlast stages))))
 
 (defn- card-stages
@@ -351,7 +358,8 @@
                      " as the later stages of a `construct_notebook_query` query. The first stage reads the card's"
                      " columns, and each later stage reads the stage before it. Name a column by its name, as"
                      " `[\"field\", {}, \"<column name>\"]`. Use only the card's own columns: no joins, no"
-                     " `source-table` or `source-card`, and no `source-field`. Example, the total amount per status in"
+                     " `source-table` or `source-card`, no `source-field`, and no saved segments, measures or"
+                     " metrics. Example, the total amount per status in"
                      " December 2024: `[{\"filters\": [[\">=\", {}, [\"field\", {}, \"day\"], \"2024-12-01\"],"
                      " [\"<\", {}, [\"field\", {}, \"day\"], \"2025-01-01\"]], \"aggregation\": [[\"sum\", {},"
                      " [\"field\", {}, \"amount\"]]], \"breakout\": [[\"field\", {}, \"status\"]]}]`.")
