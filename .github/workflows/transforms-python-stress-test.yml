@@ -302,7 +302,7 @@ jobs:
                 if 'incremental-test' in str(test.attrib):
                     print('JUNIT', test.get('name'), test.get('time'), [child.tag for child in test])
         PYTHON
-        rg -o 'CATALOG_READ [^"]+' logs/test-log.json || true
+        grep -oE 'CATALOG_READ [^"]+' logs/test-log.json
     - name: Compare Redshift catalog plans, timing and visibility
       if: always() && !cancelled()
       run: |
