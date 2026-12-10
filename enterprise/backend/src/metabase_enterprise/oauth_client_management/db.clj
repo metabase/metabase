@@ -39,7 +39,7 @@
   (t2/query
    (cond-> (merge (oauth-server/client-from-and-joins)
                   {:select   (client-select now-ms)
-                   :where    (ocm.query/client-where filters)
+                   :where    (ocm.query/client-where filters now-ms)
                    :order-by (ocm.query/client-order-by sort-column sort-direction)})
      limit  (assoc :limit limit)
      offset (assoc :offset offset))))
@@ -55,5 +55,6 @@
 
 (mu/defn client-count :- ms/IntGreaterThanOrEqualToZero
   "How many clients match `filters`, `:status` included."
-  [filters :- ::ocm.schema/client-filters]
-  (count-where (ocm.query/client-where filters)))
+  [filters :- ::ocm.schema/client-filters
+   now-ms  :- :int]
+  (count-where (ocm.query/client-where filters now-ms)))
