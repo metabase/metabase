@@ -406,6 +406,27 @@
 
 (declare ingest-updates!)
 
+(defn- first-failure
+  "Call `f` on each of `xs` in order, and return the first failure, or nil.
+  A call that throws an exception, or fails an `assert` or `:pre` check, is passed with its `x` to `on-failure`, and
+  the calls after it still run. An interrupt, or any other Error, which is fatal, stops them at once; an interrupt's
+  status stays set for the caller to see."
+  [f on-failure xs]
+  (reduce (fn [first-error x]
+            (try
+              (f x)
+              first-error
+              (catch InterruptedException e
+                (.interrupt (Thread/currentThread))
+                (throw e))
+              (catch Throwable e
+                (if (or (instance? Exception e) (instance? AssertionError e))
+                  (do (on-failure x e)
+                      (or first-error e))
+                  (throw e)))))
+          nil
+          xs))
+
 (defn- own-table-ids-by-worktree
   "A map from each of `worktree-ids` to the ids among `table-ids` of the Tables whose documents its index holds itself:
   those with a TableUserSettings row in the default worktree or in that one."
@@ -422,23 +443,32 @@
 
 (defn- update-worktree-tables!
   "Apply the default worktree's changes to Tables to the indexes of the remote sync worktrees, other than the default
-  one: re-derive the documents of `reindexed-ids` that a worktree holds itself, and remove those of `removed-ids` from
-  every worktree, since a deleted Table's settings rows are gone with it.
-  A worktree reads the documents of every other Table from the default worktree's index, so its index needs no write."
+  one: re-derive the documents of `reindexed-ids` that a worktree holds itself, and remove its documents of the others,
+  and of `removed-ids`, since a deleted Table's settings rows are gone with it.
+  A worktree reads the documents of every other Table from the default worktree's index.
+  A failure in one worktree is logged, and the others still apply."
   [reindexed-ids removed-ids]
   (when (and (not (mdb/non-default-worktree?))
              (or (seq reindexed-ids) (seq removed-ids)))
     (when-let [worktree-ids (not-empty (search.db/indexed-worktree-ids :appdb
                                                                        (search.spec/index-version-hash)
                                                                        (i18n/site-locale-string)))]
-      (doseq [[worktree-id reindex] (own-table-ids-by-worktree worktree-ids reindexed-ids)
-              :when (or (seq reindex) (seq removed-ids))]
-        (mdb/with-worktree-scope worktree-id
-          (when (seq (search.engine/writing-engines))
-            (when (seq removed-ids)
-              (update! [] (map (fn [id] ["table" (str id)]) (sort removed-ids))))
-            (when (seq reindex)
-              (ingest-updates! [["table" [:in :this.id reindex]]]))))))))
+      ;; One worktree's failure costs neither the others nor the default worktree's write, which has already applied.
+      (first-failure
+       (fn [[worktree-id reindex]]
+         ;; A Table the worktree no longer holds itself, as when the default worktree's settings row goes once it holds
+         ;; no user value, leaves the worktree's document of it, which would hide the default worktree's.
+         (let [purge (sort (into (set removed-ids) (remove (set reindex)) reindexed-ids))]
+           (mdb/with-worktree-scope worktree-id
+             (when (seq (search.engine/writing-engines))
+               (when (seq purge)
+                 (update! [] (map (fn [id] ["table" (str id)]) purge)))
+               (when (seq reindex)
+                 (ingest-updates! [["table" [:in :this.id reindex]]]))))))
+       (fn [[worktree-id] e]
+         (log/errorf e "Failed to apply the default worktree's changes to Tables to the search index of worktree %d"
+                     worktree-id))
+       (own-table-ids-by-worktree worktree-ids reindexed-ids)))))
 
 (defn- table-ids
   "The ids of the Table documents among the `[search-model id]` pairs `pairs`."
@@ -552,23 +582,9 @@
         ;; must finish before the delete. Only contiguous re-index messages are coalesced.
         ;; Nothing retries a failed batch, so a failing run must not cost the runs after it, a tombstone above all.
         ;; The first failure is rethrown once every run has had its turn, so the caller still sees it.
-        (when-some [e (reduce (fn [first-error run]
-                                (try
-                                  (apply-run! run)
-                                  first-error
-                                  ;; The interrupt stops the batch, and its status stays set for the caller to see.
-                                  (catch InterruptedException e
-                                    (.interrupt (Thread/currentThread))
-                                    (throw e))
-                                  ;; A failed `assert` or `:pre` check is the run's own failure, like an exception.
-                                  ;; Any other Error is fatal, so it stops the batch at once.
-                                  (catch Throwable e
-                                    (if (or (instance? Exception e) (instance? AssertionError e))
-                                      (do (log/errorf e "Failed to ingest %d search index messages" (count run))
-                                          (or first-error e))
-                                      (throw e)))))
-                              nil
-                              (message-runs messages))]
+        (when-some [e (first-failure apply-run!
+                                     (fn [run e] (log/errorf e "Failed to ingest %d search index messages" (count run)))
+                                     (message-runs messages))]
           (throw e))))))
 
 (defn- track-queue-size! []
@@ -624,7 +640,11 @@
   ([updates sync?]
    (when-not *disable-updates*
      (if sync?
-       (bulk-ingest! updates)
+       (if (mdb/non-default-worktree?)
+         (bulk-ingest! updates)
+         ;; As the worker does, a write made in every worktree at once updates the default worktree's indexes.
+         (mdb/with-default-worktree-scope
+           (bulk-ingest! updates)))
        (let [tag (worktree-tagger)]
          ;; The worker reads rows back on its own connection, so it cannot see them before the commit.
          (mdb/do-after-commit
@@ -668,18 +688,12 @@
   Every worktree's updates apply even when another's fail; the first failure is then rethrown."
   [updates]
   (try
-    (when-some [e (reduce (fn [first-error [worktree-id tagged]]
-                            (try
-                              (mdb/with-worktree-scope worktree-id
-                                (bulk-ingest! (mapv untagged tagged)))
-                              first-error
-                              (catch InterruptedException e
-                                (.interrupt (Thread/currentThread))
-                                (throw e))
-                              (catch Exception e
-                                (or first-error e))))
-                          nil
-                          (sort-by key (group-by message-worktree-id updates)))]
+    (when-some [e (first-failure (fn [[worktree-id tagged]]
+                                   (mdb/with-worktree-scope worktree-id
+                                     (bulk-ingest! (mapv untagged tagged))))
+                                 ;; [[bulk-ingest!]] logs the runs that fail
+                                 (constantly nil)
+                                 (sort-by key (group-by message-worktree-id updates)))]
       (throw e))
     (finally
       (swap! pending-updates - (count updates)))))
