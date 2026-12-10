@@ -16,7 +16,6 @@ import {
 import type { ActionTest, WritebackActionId } from "metabase-types/api";
 
 import type {
-  DataTestQueryResult,
   DataTestReadOnlyResult,
   DataTestTypeDefinition,
   DataTestUrls,
@@ -69,10 +68,6 @@ const ACTION_TEST_URLS: DataTestUrls<ActionTest> = {
     Urls.dataStudioActionTestRuns(test.action_id, test.id, params),
 };
 
-const ACTION_TEST_URL_RESULT: DataTestQueryResult<
-  (test: ActionTest) => string
-> = { data: ACTION_TEST_URLS.getTestUrl, isLoading: false };
-
 function useListAllActionTestsQuery() {
   return useListActionTestsQuery({ "include-archived": true });
 }
@@ -89,7 +84,7 @@ export const actionTestDefinition: DataTestTypeDefinition<ActionTest> = {
   getSubjectId: (test) => test.action_id,
   useTestUrls: () => ACTION_TEST_URLS,
   useListAllTestsQuery: useListAllActionTestsQuery,
-  useTestUrlOutsideSubject: () => ACTION_TEST_URL_RESULT,
+  getTestUrlOutsideSubject: ACTION_TEST_URLS.getTestUrl,
   useSubjectName: useActionName,
   testType: "action",
   icon: modelIconMap.action,

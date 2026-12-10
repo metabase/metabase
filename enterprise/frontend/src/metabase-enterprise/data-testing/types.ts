@@ -89,9 +89,7 @@ export type DataTestTypeDefinition<T extends DataTest> = {
   getSubjectId: (test: T) => DataTestSubjectId;
   useTestUrls: () => DataTestUrls<T>;
   useListAllTestsQuery: () => DataTestQueryResult<T[]>;
-  useTestUrlOutsideSubject: () => DataTestQueryResult<
-    (test: T) => string | undefined
-  >;
+  getTestUrlOutsideSubject: (test: T) => string | undefined;
   useSubjectName: (test: T) => string | undefined;
   testType: DataTestType;
   icon: IconName;

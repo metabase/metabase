@@ -12,7 +12,6 @@ import {
 import type { TransformId, TransformTest } from "metabase-types/api";
 
 import type {
-  DataTestQueryResult,
   DataTestReadOnlyResult,
   DataTestTypeDefinition,
   DataTestUrls,
@@ -55,10 +54,6 @@ const TRANSFORM_TEST_URLS: DataTestUrls<TransformTest> = {
     Urls.transformTestRuns(test.transform_id, test.id, params),
 };
 
-const TRANSFORM_TEST_URL_RESULT: DataTestQueryResult<
-  (test: TransformTest) => string
-> = { data: TRANSFORM_TEST_URLS.getTestUrl, isLoading: false };
-
 function useListAllTransformTestsQuery() {
   return useListTransformTestsQuery({});
 }
@@ -75,7 +70,7 @@ export const transformTestDefinition: DataTestTypeDefinition<TransformTest> = {
   getSubjectId: (test) => test.transform_id,
   useTestUrls: () => TRANSFORM_TEST_URLS,
   useListAllTestsQuery: useListAllTransformTestsQuery,
-  useTestUrlOutsideSubject: () => TRANSFORM_TEST_URL_RESULT,
+  getTestUrlOutsideSubject: TRANSFORM_TEST_URLS.getTestUrl,
   useSubjectName: useTransformName,
   testType: "transform",
   icon: modelIconMap.transform,

@@ -12,8 +12,8 @@ import type { MeasureId, MeasureTest } from "metabase-types/api";
 import type { DataTestTypeDefinition } from "../../types";
 import {
   MeasureLink,
+  getTableItemTestUrlOutsideSubject,
   useTableItemName,
-  useTableItemTestUrlOutsideSubject,
   useTableItemTestUrlsByTest,
 } from "../table-item";
 import { useCanRunReadOnly } from "../use-can-run-read-only";
@@ -42,8 +42,13 @@ function useListAllMeasureTestsQuery() {
   return useListMeasureTestsQuery({ "include-archived": true });
 }
 
-function useMeasureTestUrlOutsideSubject() {
-  return useTableItemTestUrlOutsideSubject("measure", getMeasureId);
+function getMeasureTestUrlOutsideSubject(test: MeasureTest) {
+  return getTableItemTestUrlOutsideSubject(
+    "measure",
+    test.table,
+    test.measure_id,
+    test.id,
+  );
 }
 
 function useMeasureName(test: MeasureTest) {
@@ -58,7 +63,7 @@ export const measureTestDefinition: DataTestTypeDefinition<MeasureTest> = {
   getSubjectId: getMeasureId,
   useTestUrls: useMeasureTestUrlsByTest,
   useListAllTestsQuery: useListAllMeasureTestsQuery,
-  useTestUrlOutsideSubject: useMeasureTestUrlOutsideSubject,
+  getTestUrlOutsideSubject: getMeasureTestUrlOutsideSubject,
   useSubjectName: useMeasureName,
   testType: "measure",
   icon: modelIconMap.measure,

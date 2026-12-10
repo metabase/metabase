@@ -12,8 +12,8 @@ import type { SegmentId, SegmentTest } from "metabase-types/api";
 import type { DataTestTypeDefinition } from "../../types";
 import {
   SegmentLink,
+  getTableItemTestUrlOutsideSubject,
   useTableItemName,
-  useTableItemTestUrlOutsideSubject,
   useTableItemTestUrlsByTest,
 } from "../table-item";
 import { useCanRunReadOnly } from "../use-can-run-read-only";
@@ -42,8 +42,13 @@ function useListAllSegmentTestsQuery() {
   return useListSegmentTestsQuery({ "include-archived": true });
 }
 
-function useSegmentTestUrlOutsideSubject() {
-  return useTableItemTestUrlOutsideSubject("segment", getSegmentId);
+function getSegmentTestUrlOutsideSubject(test: SegmentTest) {
+  return getTableItemTestUrlOutsideSubject(
+    "segment",
+    test.table,
+    test.segment_id,
+    test.id,
+  );
 }
 
 function useSegmentName(test: SegmentTest) {
@@ -58,7 +63,7 @@ export const segmentTestDefinition: DataTestTypeDefinition<SegmentTest> = {
   getSubjectId: getSegmentId,
   useTestUrls: useSegmentTestUrlsByTest,
   useListAllTestsQuery: useListAllSegmentTestsQuery,
-  useTestUrlOutsideSubject: useSegmentTestUrlOutsideSubject,
+  getTestUrlOutsideSubject: getSegmentTestUrlOutsideSubject,
   useSubjectName: useSegmentName,
   testType: "segment",
   icon: modelIconMap.segment,
