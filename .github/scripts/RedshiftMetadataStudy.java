@@ -107,11 +107,12 @@ class RedshiftMetadataStudy {
         props.setProperty("ssl","true");
         try(var c = DriverManager.getConnection("jdbc:redshift://"+System.getenv("MB_REDSHIFT_TEST_HOST")+":5439/"+System.getenv("MB_REDSHIFT_TEST_DB"),props)) {
             if ("diagnostics".equals(System.getenv("CATALOG_VARIANT"))) {
-                String h="select query_id,transaction_id,start_time,end_time,service_class_id,service_class_name,query_type,compute_type,result_cache_hit,execution_time from sys_query_history where start_time between timestamp '2026-12-10 19:27:00' and timestamp '2026-12-10 19:47:00' and query_text like '/* mdc_48628398736 %'";
-                System.out.println("CLASS "+rows(c,"select service_class_id,trim(service_class_name),trim(query_type),trim(compute_type),result_cache_hit,count(*) from ("+h+") h group by 1,2,3,4,5"));
-                System.out.println("STEPS "+rows(c,"select trim(d.metrics_level),count(distinct d.query_id),count(*) from ("+h+") h join sys_query_detail d using(query_id) group by 1"));
-                System.out.println("STL "+rows(c,"select count(distinct h.query_id),count(*) from ("+h+") h join stl_query q on q.xid=h.transaction_id and q.starttime between h.start_time and h.end_time and q.endtime between h.start_time and h.end_time"));
-                System.out.println("CONTROL "+rows(c,"select count(*) from (select query_id from sys_query_history where execution_time>0 and start_time between timestamp '2026-12-10 19:27:00' and timestamp '2026-12-10 19:47:00' limit 10) h join sys_query_detail d using(query_id)"));
+                run(c,"set statement_timeout to 90000");
+                var controls=rows(c,"select query_id from sys_query_history where query_id between 117422084 and 117422384 and execution_time > 0 limit 1");
+                if (controls.size()!=1) throw new AssertionError("missing WLM control");
+                long control=Long.parseLong(controls.get(0).get(0));
+                System.out.println("CONTROL_ID "+control);
+                System.out.println("DETAIL "+rows(c,"select query_id,trim(metrics_level),count(*) from sys_query_detail where query_id in (117422084,117425831,117433585,"+control+") and start_time >= timestamp '2026-12-10 19:27:00' and start_time < timestamp '2026-12-10 19:47:00' group by 1,2 order by 1,2"));
                 return;
             }
             if ("true".equals(System.getenv("STUDY_ORIGINAL_PROFILE"))) {
