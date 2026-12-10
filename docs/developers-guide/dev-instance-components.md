@@ -32,11 +32,11 @@ Options that apply to one run, like `--wait`, `--without`, and `--no-frontend`, 
 
 ## Write a component file
 
-A component file is a Babashka Clojure file. The value of its last form is the component: a map of the functions that `dev-instance` calls.
+A component file is a Babashka Clojure file. The value of its last form is the component: a map of the functions that `dev-instance` calls. The last form can also be a vector of component maps, for a file that holds several components.
 
 `dev-instance` loads the file into its own process, so the file's `ns` form can require the task's namespaces. Give each file its own namespace name.
 
-This component publishes the instance at a public URL. It tells the backend its site URL, switches the frontend to the mode that works from another machine, and keeps a route file that names the backend's port for as long as the instance runs. A component for a real reverse proxy has the same shape, and writes the proxy's own route format.
+This file publishes the instance at a public URL, with two components. The first only configures the instance: it tells the backend its site URL, and switches the frontend to the mode that works from another machine. It comes before the backend and the frontend, which read those settings. The second keeps a route file that names the backend's port. It comes after the backend, so `up` writes the route once the backend is ready, and `stop` removes the route before it stops the backend. Components for a real reverse proxy have the same shape, and write the proxy's own route format.
 
 ```clojure
 (ns metabase-dev.proxy-route
@@ -59,36 +59,40 @@ This component publishes the instance at a public URL. It tells the backend its 
 (defn route-file [settings]
   (fs/path routes-dir (str (:identity settings) ".route")))
 
-{:name       "proxy-route"
- ;; Configure before the backend and the frontend read the settings.
- :before     ["backend" "frontend"]
- :configure  (fn [settings]
+;; The value of the file: two components.
+[{:name      "proxy-settings"
+  ;; Configure before the backend and the frontend read the settings.
+  :before    ["backend" "frontend"]
+  :configure (fn [settings]
                (-> settings
                    (assoc-in [:env "MB_SITE_URL"] (site-url settings))
                    ;; A browser on another machine can't load scripts from the hot-reload dev server.
-                   (assoc :frontend-mode :disk)))
- :start      (fn [{:keys [settings]}]
-               (fs/create-dirs routes-dir)
-               (spit (str (route-file settings))
-                     (str (site-url settings) " -> http://localhost:" (backend-port settings) "\n"))
-               nil)
- :stop       (fn [{:keys [settings]}]
-               (fs/delete-if-exists (route-file settings)))
- :status     (fn [{:keys [settings]}]
-               {:state (if (fs/exists? (route-file settings)) :running :stopped)
-                :url   (site-url settings)
-                :route (str (route-file settings))})
- ;; Rewrite the route only when what it says changes.
- :restart-on (fn [settings]
-               [(site-url settings) (backend-port settings)])}
+                   (assoc :frontend-mode :disk)))}
+ {:name       "proxy-route"
+  ;; Start once the backend is ready, and stop before the backend stops.
+  :after      ["backend"]
+  :start      (fn [{:keys [settings]}]
+                (fs/create-dirs routes-dir)
+                (spit (str (route-file settings))
+                      (str (site-url settings) " -> http://localhost:" (backend-port settings) "\n"))
+                nil)
+  :stop       (fn [{:keys [settings]}]
+                (fs/delete-if-exists (route-file settings)))
+  :status     (fn [{:keys [settings]}]
+                {:state (if (fs/exists? (route-file settings)) :running :stopped)
+                 :url   (site-url settings)
+                 :route (str (route-file settings))})
+  ;; Rewrite the route only when what it says changes.
+  :restart-on (fn [settings]
+                [(site-url settings) (backend-port settings)])}]
 ```
 
-With this file listed in `config.edn`, `./bin/mage dev-instance status` shows the component beside the built-in ones:
+With this file listed in `config.edn`, `./bin/mage dev-instance status` shows `proxy-route` beside the built-in components. It doesn't show `proxy-settings`, which only configures the instance:
 
 ```text
-proxy-route   running  ready  url=https://my-worktree.dev.example.com  route=/home/you/.config/metabase-dev/routes/my-worktree-5e0a155f.route
 backend       running  ready  log=/home/you/metabase/local/dev-instance/backend.log  port=3042  nrepl-port=50647  url=http://localhost:3042
 frontend      running  ready  log=/home/you/metabase/local/dev-instance/frontend.log  mode=disk
+proxy-route   running  ready  url=https://my-worktree.dev.example.com  route=/home/you/.config/metabase-dev/routes/my-worktree-5e0a155f.route
 ```
 
 ## Skip a component for one run
@@ -99,11 +103,11 @@ To start an instance without one of your components, name the component with `--
 ./bin/mage dev-instance up --without proxy-route
 ```
 
-`up` stops the component if it's running, and restarts the built-in components whose settings the component had changed. The next `up` without the flag uses the component again.
+`up` stops the component if it's running, and restarts the components whose settings the component had changed. So `--without proxy-settings` restarts the backend and the frontend without the public URL. The next `up` without the flag uses the component again.
 
 ## Keys of a component map
 
-`:name`, `:start`, `:stop`, and `:status` are required.
+Only `:name` is required.
 
 - `:name`: A string that no other component has. It's the name in `status`, `logs`, `restart`, and `--without`.
 - `:after`: Names of the components this one comes after.
@@ -114,12 +118,14 @@ To start an instance without one of your components, name the component with `--
 - `:configure`: `(fn [settings] settings)`. Returns the settings with this component's changes.
 - `:start`: `(fn [ctx] state)`. Starts the component and returns without waiting for it. `state` is EDN data or `nil`.
 - `:stop`: `(fn [ctx])`. Stops the component. It has to succeed when the component isn't running.
-- `:status`: `(fn [ctx] {:state :running, ...})`. `:state` is `:running` or `:stopped`. `status` prints the other keys.
+- `:status`: `(fn [ctx] {:state :running, ...})`. `:state` is `:running` or `:stopped`. `status` prints the other keys. Without it, the component is running from its start until `stop`, `down`, or the `up` that turns the component off.
 - `:ready?`: `(fn [ctx] boolean)`. Without it, a component is ready as soon as it has started.
 - `:restart-on`: `(fn [settings] value)`. A rerun of `up` restarts a running component when this value differs from the value at the component's last start. Without it, the component restarts on any change to the settings.
 - `:logs`: `(fn [ctx {:keys [line-count follow?]}])`. Prints the component's log for `logs NAME`. Without it, `logs` prints `local/dev-instance/NAME.log`.
 
 `ctx` is a map with `:settings`, and `:state`, which is what this component's `:start` last returned. `:stop` also gets `:down?`, which is `true` when `down` is removing the instance.
+
+A component with none of `:start`, `:stop`, and `:status` only configures the instance. `up` runs its configure step, and that's all: `status` doesn't list it, `up` and `stop` print no line for it, and `restart` refuses it.
 
 To report a failure, throw an exception from any of the functions. `dev-instance` shows the exception's message.
 
@@ -171,11 +177,11 @@ The ports that each component listens on. Read another component's ports with `(
 
 `:before ["backend" "frontend"]` puts your component before both. Use `:before` when a built-in component has to read what your configure step sets. The backend and the frontend then start once your component's `:ready?` returns true.
 
-The order of configure steps and the order of starts are the same order. A component that sets the site URL configures before the backend, so it also starts before the backend and stops after it. If one part of your setup has to start once the backend is ready, put that part in a second component with `:after ["backend"]`.
+The order of configure steps and the order of starts are the same order. So when one part of your setup has to configure before the backend and another part has to start once the backend is ready, write two components, as the example does: one that only configures, with `:before ["backend"]`, and one with `:after ["backend"]`. Both can be in one file.
 
 ## Give an instance a public URL
 
-To run an instance behind a reverse proxy, a component's configure step sets some of these, in a component with `:before ["backend" "frontend"]`:
+To run an instance behind a reverse proxy, a configure step sets some of these, in a component with `:before ["backend" "frontend"]`:
 
 - `MB_SITE_URL` in `:env`: The public URL. The backend uses it as its site URL.
 - `:frontend-mode :disk`: In hot-reload mode, the page loads its scripts from `localhost`, which only works in a browser on the machine that runs the instance. In disk mode, the backend serves the scripts.
@@ -199,13 +205,10 @@ By default, an EE instance reads its license token from an environment variable.
  :configure (fn [settings]
               (if-let [kind (edition/token-kind settings)]
                 (edition/supply-token settings (str/trim (:out (p/sh "pass" "show" (str "metabase/" kind)))))
-                settings))
- :start     (constantly nil)
- :stop      (constantly nil)
- :status    (constantly {:state :stopped})}
+                settings))}
 ```
 
-`token-kind` is the value of `--token`, like `"all-features"`, or `nil` when the instance needs no token. This component needs no `:before`: `dev-instance` reads the token after the last configure step.
+`token-kind` is the value of `--token`, like `"all-features"`, or `nil` when the instance needs no token. This component only configures the instance. It needs no `:before`: `dev-instance` reads the token after the last configure step.
 
 ## Find what the component started without the saved files
 
@@ -215,7 +218,7 @@ So write `:stop` and `:status` to work from `:identity` alone, as the example do
 
 ## If a component file is broken
 
-`dev-instance` loads your component files for every subcommand. When `config.edn` can't be read, or a listed file is missing, fails to load, or doesn't end in a component map, the command stops with one error that names the file, before it starts or stops anything:
+`dev-instance` loads your component files for every subcommand. When `config.edn` can't be read, or a listed file is missing, fails to load, or doesn't end in a component map or a vector of them, the command stops with one error that names the file, before it starts or stops anything:
 
 ```text
 Could not load the component file /home/you/.config/metabase-dev/proxy_route.clj: Unable to resolve symbol: fs/exits?

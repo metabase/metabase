@@ -271,10 +271,7 @@
   (let [sleeping (backend/component {:argv (constantly ["sleep" "300"])})
         proxy    {:name      "proxy"
                   :before    ["backend"]
-                  :configure (fn [settings] (assoc-in settings [:env "MB_JETTY_HOST"] "0.0.0.0"))
-                  :start     (constantly nil)
-                  :stop      (constantly nil)
-                  :status    (constantly {:state :stopped})}
+                  :configure (fn [settings] (assoc-in settings [:env "MB_JETTY_HOST"] "0.0.0.0"))}
         host-of  (fn [components]
                    (do-with-instance!
                     components

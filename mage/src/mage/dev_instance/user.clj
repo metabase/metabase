@@ -8,7 +8,7 @@
                  options that `up` saves.
 
   A component file is a Babashka Clojure file. The value of its last form is a component map, as
-  `mage.dev-instance.core/dev-instance!` describes it. The file is loaded into the process that runs the task,
+  `mage.dev-instance.core/dev-instance!` describes it, or a vector of component maps. The file is loaded into the process that runs the task,
   so its `ns` form can require the task's namespaces, such as `mage.dev-instance.process`."
   (:require
    [babashka.fs :as fs]
@@ -58,38 +58,42 @@
             (fail (str "The " k " of " file " must be a vector of strings, such as " example "."))))
         config))))
 
-(def ^:private required-functions [:start :stop :status])
+(def ^:private steps [:configure :start :stop :status :ready? :restart-on :logs])
 
-(defn- load-component
-  "The component map that the component file `file` yields. Throws one error that names the file when the file
-  is missing, fails to load, or yields something other than a component map."
+(defn- load-components
+  "The component maps that the component file `file` yields, each with the file's path as the `:file` of its
+  metadata. Throws one error that names the file when the file is missing, fails to load, or yields something
+  other than a component map or a vector of component maps."
   [file]
   (when-not (fs/regular-file? file)
     (fail (str "The component file " file " does not exist.")))
-  (let [component (try
-                    (load-file file)
-                    (catch Exception e
-                      (fail (str "Could not load the component file " file ": " (ex-message e)))))
-        problem   (cond
-                    (not (map? component))
-                    "its last form must be a component map"
+  (let [value      (try
+                     (load-file file)
+                     (catch Exception e
+                       (fail (str "Could not load the component file " file ": " (ex-message e)))))
+        components (if (map? value) [value] value)
+        problem    (cond
+                     (not (and (vector? components) (seq components) (every? map? components)))
+                     "its last form must be a component map, or a vector of component maps"
 
-                    (not (and (string? (:name component)) (seq (:name component))))
-                    "its component map needs a :name that is a string"
+                     (not (every? #(and (string? (:name %)) (seq (:name %))) components))
+                     "each component map needs a :name that is a string"
 
-                    :else
-                    (when-let [missing (seq (remove #(ifn? (get component %)) required-functions))]
-                      (str "its component map needs a function for " (str/join ", " missing))))]
+                     :else
+                     (first (for [component components
+                                  step      steps
+                                  :when     (and (some? (get component step)) (not (ifn? (get component step))))]
+                              (str "the " step " of " (pr-str (:name component)) " must be a function"))))]
     (when problem
       (fail (str "The component file " file " does not yield a component: " problem ".")))
-    (vary-meta component assoc :file file)))
+    (mapv #(vary-meta % assoc :file file) components)))
 
 (defn load-config
   "Reads `config.edn` in `user-dir` and loads the component files it lists. Returns a map with `:components`,
   the component maps in the listed order, each with its file's path as the `:file` of its metadata, and `:args`, the command-line arguments that are the user's default
   options. Both are empty when `user-dir` is nil, or has no `config.edn`. Throws an `ExceptionInfo` whose
-  message is for the user when `config.edn` is malformed or a component file does not yield a component."
+  message is for the user when `config.edn` is malformed or a component file does not yield components."
   [user-dir]
   (let [config (when user-dir (read-config user-dir))]
-    {:components (mapv #(load-component (str (fs/path user-dir %))) (:components config))
+    {:components (into [] (mapcat #(load-components (str (fs/path user-dir %)))) (:components config))
      :args       (vec (:options config))}))

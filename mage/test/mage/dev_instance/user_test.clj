@@ -203,6 +203,46 @@
         (is (re-find #"Unknown component \"bakcend\" in the :before of early"
                      (error-message! root user-dir [(journal-component "backend")] "up")))))))
 
+(deftest a-component-file-yields-several-components-test
+  (fs/with-temp-dir [root {}]
+    (fs/with-temp-dir [user-dir {}]
+      (let [file    (str (fs/path user-dir "proxy.clj"))
+            backend [(journal-component "backend")]]
+        (write-file! user-dir "proxy.clj"
+                     '(ns user-test.proxy-pair (:require [babashka.fs :as fs]))
+                     '(defn write! [settings line]
+                        (spit (str (fs/path (:root settings) "journal.txt")) (str line "\n") :append true))
+                     '[{:name      "proxy-settings"
+                        :before    ["backend"]
+                        :configure (fn [settings] (write! settings "configure proxy-settings") settings)}
+                       {:name  "proxy-route"
+                        :after ["backend"]
+                        :start (fn [{:keys [settings]}] (write! settings "start proxy-route") nil)
+                        :stop  (fn [{:keys [settings]}] (write! settings "stop proxy-route") nil)}])
+        (write-config! user-dir {:components ["proxy.clj"]})
+        (testing "each takes its own place in the order"
+          (let [output (mage! root user-dir backend "up")]
+            (is (= ["configure proxy-settings" "configure backend" "start backend" "start proxy-route"]
+                   (journal root)))
+            (is (str/includes? output "proxy-route: started"))
+            (is (not (str/includes? output "proxy-settings")))))
+        (testing "stop stops the one that comes after the backend first"
+          (clear-journal! root)
+          (mage! root user-dir backend "stop")
+          (is (= ["stop proxy-route" "stop backend"] (journal root))))
+        (testing "an element that is not a component is one error that names the file"
+          (spit file "[{:name \"a\"} 7]")
+          (is (= (str "The component file " file " does not yield a component: its last form must be a component map,"
+                      " or a vector of component maps.")
+                 (error-message! root user-dir [] "up"))))
+        (testing "a step that is not a function is an error"
+          (spit file "{:name \"a\" :start 7}")
+          (is (= (str "The component file " file " does not yield a component: the :start of \"a\" must be a function.")
+                 (error-message! root user-dir [] "up"))))
+        (testing "two components of one file with the same name are an error"
+          (spit file "[{:name \"a\"} {:name \"a\"}]")
+          (is (str/includes? (error-message! root user-dir [] "up") "yields a component named \"a\"")))))))
+
 (defn- option-component
   "A component with a saved option `--flavor`, whose declared default is plain, that keeps the options of its
   last start in `received`."
@@ -336,12 +376,13 @@
           (is (not (fs/exists? (fs/path root "local")))))
         (testing "a file whose last form is not a component map"
           (spit file "(ns user-test.broken)\n(def component {:name \"route\"})")
-          (is (= (str "The component file " file " does not yield a component: its last form must be a component map.")
+          (is (= (str "The component file " file " does not yield a component: its last form must be a component map,"
+                      " or a vector of component maps.")
                  (error! "up"))))
-        (testing "a component without its required functions"
-          (spit file "{:name \"route\" :start (constantly nil)}")
-          (is (= (str "The component file " file " does not yield a component: its component map needs a function"
-                      " for :stop, :status.")
+        (testing "a component without a name"
+          (spit file "{:start (constantly nil)}")
+          (is (= (str "The component file " file " does not yield a component: each component map needs a :name that"
+                      " is a string.")
                  (error! "up"))))
         (testing "a component with the name of another component"
           (write-journal-file! user-dir "backend")

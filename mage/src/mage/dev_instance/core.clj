@@ -233,8 +233,23 @@
   {:settings settings
    :state    (get-in state [(:name component) :state])})
 
-(defn- running? [component ctx]
-  (= :running (:state ((:status component) ctx))))
+(defn- runs?
+  "Whether `component` has a start, stop or status step. One with none of them only configures the instance:
+  `up` runs its configure step, and no subcommand starts, stops, lists or prints it."
+  [component]
+  (boolean (some component [:start :stop :status])))
+
+(defn- status
+  "What the status step of `component` returns. A component without one is running when `state`, the saved
+  state of all components, has an entry for it: from its start until `stop`, `down`, or the `up` that turns it
+  off."
+  [component settings state]
+  (if-let [status (:status component)]
+    (status (context component settings state))
+    {:state (if (contains? state (:name component)) :running :stopped)}))
+
+(defn- running? [component settings state]
+  (= :running (:state (status component settings state))))
 
 (defn- ready? [component ctx]
   (if-let [check (:ready? component)]
@@ -315,7 +330,8 @@
 
 (defn- stop-component! [component ctx]
   (try
-    ((:stop component) ctx)
+    (when-let [stop (:stop component)]
+      (stop ctx))
     (catch Exception e
       (fail (str "Could not stop " (:name component) ": " (ex-message e))))))
 
@@ -327,7 +343,8 @@
           :when      (some #{(:name dependency)} (:after component))]
     (wait-until-ready! env dependency (context dependency settings state) timeout))
   (let [component-state (try
-                          ((:start component) (context component settings state))
+                          (when-let [start (:start component)]
+                            (start (context component settings state)))
                           (catch Exception e
                             (fail (str "Could not start " (:name component) ": " (ex-message e)))))
         state           (assoc state (:name component) {:state      component-state
@@ -359,6 +376,7 @@
         from-user    (apply dissoc user-options (keys to-save))
         timeout      (:timeout given default-timeout-seconds)
         selected     (filter (partial selected? (merge options given)) components)
+        components   (filter runs? components)
         old-settings (stored-settings env)
         old-state    (or (read-edn (state-file dir)) {})
         settings     (configure env selected options)]
@@ -368,7 +386,7 @@
       (println (str "Options from " user-config-file ":") (str/join " " (map option-text (sort-by key from-user)))))
     (let [selected-names (set (map :name selected))
           was-running    (into #{}
-                               (comp (filter #(running? % (context % old-settings old-state)))
+                               (comp (filter #(running? % old-settings old-state))
                                      (map :name))
                                components)
           changed?       (fn [component]
@@ -378,7 +396,8 @@
                                        (or (not (selected-names (:name %))) (changed? %)))
                                  (reverse components))
           stopped        (set (map :name to-stop))
-          to-start       (remove #(and (was-running (:name %)) (not (stopped (:name %)))) selected)]
+          to-run         (filter runs? selected)
+          to-start       (remove #(and (was-running (:name %)) (not (stopped (:name %)))) to-run)]
       (some-> (ports-to-check to-start was-running old-settings settings) ports/clash-message fail)
       (write-edn! (options-file dir) to-save)
       (write-edn! (settings-file dir) (process/redact settings))
@@ -397,7 +416,7 @@
                                   (println (str component-name ": " (if (stopped component-name) "restarted" "started")))
                                   state))))
                           (apply dissoc old-state stopped)
-                          selected)]
+                          to-run)]
         (write-edn! (state-file dir) state)
         (when (:wait given)
           (doseq [component selected]
@@ -425,6 +444,8 @@
         wanted?   #(= (first arguments) (:name %))
         component (or (first (filter wanted? selected))
                       (fail (off-message (first (filter wanted? components)))))
+        _         (when-not (runs? component)
+                    (fail (str (:name component) " only configures the instance, so it cannot be restarted.")))
         timeout   (:timeout given default-timeout-seconds)
         old-ctx   (context component (stored-settings env) (read-edn (state-file dir)))
         settings  (configure env selected options)]
@@ -453,7 +474,7 @@
                                  nil
                                  (catch clojure.lang.ExceptionInfo e
                                    (ex-message e)))))
-                       (reverse components))
+                       (reverse (filter runs? components)))
         failures (try
                    (process/stop! settings)
                    failures
@@ -469,8 +490,9 @@
 
 (defn- component-status
   "What `status` reports for `component`: its name, `:state`, `:ready`, and the other keys of its status step."
-  [component ctx]
-  (let [status   ((:status component) ctx)
+  [component settings state]
+  (let [ctx      (context component settings state)
+        status   (status component settings state)
         running? (= :running (:state status))]
     (merge {:name  (:name component)
             :state (name (:state status))
@@ -498,7 +520,7 @@
   [{:keys [dir components identity] :as env} {:keys [given]}]
   (let [settings  (stored-settings env)
         state     (read-edn (state-file dir))
-        statuses  (mapv #(component-status % (context % settings state)) components)
+        statuses  (mapv #(component-status % settings state) (filter runs? components))
         processes (vec (process/members settings))]
     (if (:json given)
       (println (json/generate-string {:identity identity :components statuses :processes processes}))
@@ -597,13 +619,19 @@
     :options     `clojure.tools.cli` option specs added to the command line. A `:default` here applies when the
                  option is neither given nor saved.
     :configure   (fn [settings] settings). Optional. Returns the settings with this component's keys added.
-    :start       (fn [ctx] state). Required. Starts the component and returns at once; `state` is EDN data or nil.
-    :stop        (fn [ctx]). Required. Stops the component. Must succeed when the component is not running.
-    :status      (fn [ctx] {:state :running|:stopped, ...}). Required. Other keys are shown by `status`.
+    :start       (fn [ctx] state). Optional. Starts the component and returns at once; `state` is EDN data or nil.
+    :stop        (fn [ctx]). Optional. Stops the component. Must succeed when the component is not running.
+    :status      (fn [ctx] {:state :running|:stopped, ...}). Optional. Other keys are shown by `status`. Without
+                 it, the component is running from its start until `stop`, `down`, or the `up` that turns it
+                 off; the engine keeps that in `<dir>/state.edn`.
     :ready?      (fn [ctx] boolean). Optional. Without it a component is ready as soon as it is started.
     :restart-on  (fn [settings] value). Optional. Default: the whole settings map.
     :logs        (fn [ctx {:keys [line-count follow?]}]). Optional. Prints the end of the component's log, for
                  `logs <component>`. Without it, `logs` prints `<dir>/<component>.log`.
+
+  A component with none of `:start`, `:stop` and `:status` only configures the instance. `up` and `restart` run
+  its `:configure`. It is never started or stopped, `status` does not list it, no subcommand prints a line for
+  it, and `restart` refuses it.
 
   `settings` is one EDN map shared by all components. The engine supplies `:root` (the worktree), `:dir`
   (`<root>/local/dev-instance`, for the component's files), `:identity` (the directory name of the worktree plus

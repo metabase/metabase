@@ -88,6 +88,56 @@
         (is (= (str (instance-dir root)) (:dir @received)))
         (is (str/starts-with? (:identity @received) (str (fs/file-name root) "-")))))))
 
+(deftest a-component-with-no-start-stop-or-status-only-configures-test
+  (fs/with-temp-dir [root {}]
+    (let [world      (new-world)
+          received   (atom nil)
+          components [{:name      "site-url"
+                       :before    ["backend"]
+                       :configure (fn [settings] (assoc settings :site-url "https://dev.example.com"))}
+                      (component world "backend"
+                                 :configure nil
+                                 :start (fn [{:keys [settings]}] (reset! received settings) nil))]]
+      (testing "up runs its configure step before the components it comes before, and prints no line for it"
+        (let [output (mage! root components "up" "--wait")]
+          (is (= "https://dev.example.com" (:site-url @received)))
+          (is (str/includes? output "backend: started"))
+          (is (not (str/includes? output "site-url")))))
+      (testing "status does not list it"
+        (is (not (str/includes? (mage! root components "status") "site-url")))
+        (is (= ["backend"]
+               (map :name (:components (json/parse-string (mage! root components "status" "--json") true))))))
+      (testing "it has no saved state"
+        (is (not (contains? (edn/read-string (slurp (str (fs/path (instance-dir root) "state.edn")))) "site-url"))))
+      (testing "restart refuses it"
+        (is (= "site-url only configures the instance, so it cannot be restarted."
+               (error-message! root components "restart" "site-url"))))
+      (testing "stop and down print no line for it"
+        (is (not (str/includes? (mage! root components "stop") "site-url")))
+        (is (not (str/includes? (mage! root components "down") "site-url")))))))
+
+(deftest start-stop-and-status-are-each-optional-test
+  (fs/with-temp-dir [root {}]
+    (let [world (new-world)
+          event (fn [k] (fn [_] (swap! world update :events conj [k "route"]) nil))]
+      (testing "a component with only a start step counts as running from its start until stop"
+        (let [components [{:name "route" :start (event :start)}]]
+          (is (str/includes? (mage! root components "up") "route: started"))
+          (is (re-find #"route\s+running\s+ready" (mage! root components "status")))
+          (is (str/includes? (mage! root components "up") "route: unchanged"))
+          (is (= [[:start "route"]] (events world)))
+          (is (str/includes? (mage! root components "stop") "route: stopped"))
+          (is (re-find #"route\s+stopped" (mage! root components "status")))))
+      (testing "a component with only a stop step is stopped by stop"
+        (clear-events! world)
+        (let [components [{:name "route" :stop (event :stop)}]]
+          (is (str/includes? (mage! root components "up") "route: started"))
+          (mage! root components "stop")
+          (is (= [[:stop "route"]] (events world)))))
+      (testing "a component with only a status step reports through it"
+        (let [components [{:name "route" :status (constantly {:state :running :port 7})}]]
+          (is (re-find #"route\s+running\s+ready\s+port=7" (mage! root components "status"))))))))
+
 (defn- ready-after
   "A ready check for `component-name` that records each call in `world` and answers true from call number `n` on."
   [world component-name n]
