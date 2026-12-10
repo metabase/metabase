@@ -413,7 +413,7 @@
     (:op message)
     :reindex))
 
-(declare ingest-updates!)
+(declare reindex!)
 
 (defn- first-failure
   "Call `f` on each of `xs` in order, and return the first failure, or nil.
@@ -473,7 +473,8 @@
                (when (seq purge)
                  (update! [] (map (fn [id] ["table" (str id)]) purge)))
                (when (seq reindex)
-                 (ingest-updates! [["table" [:in :this.id reindex]]]))))))
+                 ;; `reindex` already holds only the worktree's own Tables, so [[own-updates]] need not read them again.
+                 (reindex! [["table" [:in :this.id reindex]]]))))))
        (fn [[worktree-id] e]
          (log/errorf e "Failed to apply the default worktree's changes to Tables to the search index of worktree %d"
                      worktree-id))
@@ -510,11 +511,11 @@
                 :else                               message))
             updates))))
 
-(defn- ingest-updates!
-  "Re-index the documents a run of re-index messages selects, and purge the ones that no longer resolve."
+(defn- reindex!
+  "Re-index the documents the re-index messages `updates` select, and purge the ones that no longer resolve.
+  Takes `updates` as they are, without narrowing them to the documents this thread's worktree index holds."
   [updates]
-  (let [updates          (own-updates updates)
-        documents        (->> (for [[search-model where-clauses] (u/group-by first second updates)]
+  (let [documents        (->> (for [[search-model where-clauses] (u/group-by first second updates)]
                                 (spec-index-reducible search-model (into [:or] (distinct where-clauses))))
                               ;; init collection is only for clj-kondo, as we know that the list is non-empty
                               (reduce u/rconcat [])
@@ -529,6 +530,11 @@
         to-delete        (remove indexed-pairs passed-documents)]
     (update! documents to-delete)
     (update-worktree-tables! (table-ids indexed-pairs) (table-ids to-delete))))
+
+(defn- ingest-updates!
+  "Re-index the documents a run of re-index messages selects, and purge the ones that no longer resolve."
+  [updates]
+  (reindex! (own-updates updates)))
 
 ;; Each chunk's survivor check and re-index are statements of their own, so their `IN` lists stay this size however
 ;; many documents the delete reached.
@@ -627,14 +633,12 @@
 (defn- message-worktree-id
   "The id of the remote sync worktree the queued `message` was made in."
   [message]
-  (or (when (map? message) (::worktree-id message)) mdb/default-worktree-id))
+  (get message ::worktree-id mdb/default-worktree-id))
 
 (defn- untagged
   "The queued `message` without the tag of [[worktree-tagger]]."
   [message]
-  (if (and (map? message) (contains? message ::message))
-    (::message message)
-    message))
+  (get message ::message message))
 
 (defn ingest-maybe-async!
   "Update or create any search index entries related to the given updates.
@@ -695,12 +699,12 @@
   Every worktree's updates apply even when another's fail; the first failure is then rethrown."
   [updates]
   (try
-    (when-some [e (first-failure (fn [[worktree-id tagged]]
+    (when-some [e (first-failure (fn [[worktree-id messages]]
                                    (mdb/with-worktree-scope worktree-id
-                                     (bulk-ingest! (mapv untagged tagged))))
+                                     (bulk-ingest! messages)))
                                  ;; [[bulk-ingest!]] logs the runs that fail
                                  (constantly nil)
-                                 (sort-by key (group-by message-worktree-id updates)))]
+                                 (sort-by key (u/group-by message-worktree-id untagged updates)))]
       (throw e))
     (finally
       (swap! pending-updates - (count updates)))))
