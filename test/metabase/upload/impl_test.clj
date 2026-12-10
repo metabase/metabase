@@ -26,6 +26,8 @@
    [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
    [metabase.queries.core :as queries]
    [metabase.query-processor.test :as qp]
+   [metabase.sync.core :as sync]
+   [metabase.sync.fetch-metadata :as fetch-metadata]
    [metabase.sync.sync-metadata.tables :as sync-tables]
    [metabase.test :as mt]
    [metabase.test.data.impl :as data.impl]
@@ -127,8 +129,11 @@
                         (sql.tx/session-schema driver/*driver*))
         table       (sync-tables/create-or-reactivate-table! (driver.u/lib-database (:id database)) {:name table-name :schema schema-name})]
     (t2/update! :model/Table :id (:id table) {:is_upload true})
-    (binding [upload/*auxiliary-sync-steps* :synchronous]
-      (#'upload/scan-and-sync-table! table))
+    (sync/sync-table! table)
+    ;; Field discovery can log a catalog error and return. A fresh upload always has columns.
+    ;; Give it the second discovery attempt that synchronous upload setup would have made.
+    (when-not (t2/exists? :model/Field :table_id (:id table) :active true)
+      (sync/sync-table! table))
     (t2/select-one :model/Table :id (:id table))))
 
 (defn- tmp-file [prefix extension]
@@ -1474,6 +1479,22 @@
         (t2/update! :model/Field {:table_id (:id table), :name nm} {:display_name dn}))
       table)))
 
+(deftest upload-fixture-field-discovery-test
+  (mt/test-driver :h2
+    (doseq [fail-first? [false true]]
+      (let [calls    (atom 0)
+            discover (mt/original-fn #'fetch-metadata/table-fields-metadata)]
+        (mt/with-dynamic-fn-redefs [fetch-metadata/table-fields-metadata
+                                    (fn [db table remap-table]
+                                      (when (and (= 1 (swap! calls inc)) fail-first?)
+                                        (throw (ex-info "Simulated catalog error" {})))
+                                      (discover db table remap-table))]
+          (with-upload-table! [table (create-upload-table!)]
+            (is (= (if fail-first? 2 1) @calls))
+            (is (= #{upload/auto-pk-column-name "name"}
+                   (into #{} (map u/lower-case-en) (t2/select-fn-set :name :model/Field :table_id (:id table)))))
+            (is (= "complete" (:initial_sync_status table)))))))))
+
 (defn catch-ex-info* [f]
   (try
     (f)
@@ -2179,11 +2200,14 @@
                     (testing (str "\nTry to upload an invalid value for " upload-type)
                       (with-upload-table!
                         [table (create-upload-table!
-                                {:col->upload-type (columns-with-auto-pk
-                                                    (ordered-map/ordered-map
-                                                     :test_column upload-type
-                                                     :name        vchar-type))
+                                {:col->upload-type (cond-> (ordered-map/ordered-map
+                                                            :test_column upload-type
+                                                            :name        vchar-type)
+                                                     auto-pk-column? (#'upload/columns-with-auto-pk))
                                  :rows             [[valid "Obi-Wan Kenobi"]]})]
+                        (is (= (if auto-pk-column? #{upload/auto-pk-column-name} #{})
+                               (into #{} (map u/lower-case-en)
+                                     (t2/select-fn-set :name :model/Field :table_id (:id table) :database_is_pk true))))
                         (let [;; The CSV contains 3 valid rows and 1 invalid row
                               csv-rows `["test_column,name" ~@(repeat 3 (str valid ",Darth Vadar")) ~(str invalid ",Luke Skywalker")]
                               file  (csv-file-with csv-rows)]
@@ -2193,8 +2217,8 @@
                                    (catch-ex-info (update-csv! action {:file file, :table-id (:id table)})))))
                           ;; TODO in future it would be good to enhance ::replace to be atomic, i.e. to preserve the existing row
                           (testing "\nCheck the data was not uploaded into the table"
-                            (is (= (case action :metabase.upload/append 1 :metabase.upload/replace 0)
-                                   (count (rows-for-table table)))))
+                            (is (= (case action :metabase.upload/append ["Obi-Wan Kenobi"] :metabase.upload/replace [])
+                                   (mapv last (rows-for-table table)))))
                           (io/delete-file file))))))))))))))
 
 ;; FIXME: uploading to a varchar-255 column can fail if the text is too long
@@ -2731,3 +2755,84 @@
                 (is (contains? (#'sql-jdbc.conn/pool-cache-key->connection-pool) write-cache-key))))
             (finally
               (sql-jdbc.conn/invalidate-pool-for-db! (mt/id)))))))))
+
+(defn- baseline-fixture!
+  "Creates a table in the app db and syncs it synchronously, setting is_upload=true. Returns the table instance.
+  The result is identical to if the table was synced with [[metabase.sync.core/sync-database!]], but faster because it
+  skips syncing every table in the test database."
+  [& {:keys [database table-name schema-name]}]
+  (let [table-name  (ddl.i/format-name driver/*driver* table-name)
+        schema-name (or (some->> schema-name (ddl.i/format-name driver/*driver*))
+                        (sql.tx/session-schema driver/*driver*))
+        table       (sync-tables/create-or-reactivate-table! (driver.u/lib-database (:id database)) {:name table-name :schema schema-name})]
+    (t2/update! :model/Table :id (:id table) {:is_upload true})
+    (binding [upload/*auxiliary-sync-steps* :synchronous]
+      (#'upload/scan-and-sync-table! table))
+    (t2/select-one :model/Table :id (:id table))))
+
+(defn- fixture-probe [baseline? fail-first? pk?]
+  (let [calls (atom 0)
+        describe driver/describe-fields
+        fixture (if baseline? baseline-fixture! sync-upload-test-table!)
+        normalize #(dissoc % :id :entity_id :created_at :updated_at :table_id :field_id)]
+    (with-redefs [driver/describe-fields
+                  (fn [& args]
+                    (when (or (and (= 1 (swap! calls inc)) fail-first?) (= :always fail-first?))
+                      (throw (ex-info "once-only catalog failure" {})))
+                    (apply describe args))
+                  sync-upload-test-table! fixture]
+      (with-upload-table!
+        [table (create-upload-table!
+                :col->upload-type (cond-> (ordered-map/ordered-map :name vchar-type :amount int-type)
+                                    pk? (#'upload/columns-with-auto-pk))
+                :rows [["Ada" 3]])]
+        (let [fields (t2/select :model/Field :table_id (:id table))]
+          {:reads @calls
+           :table (dissoc (normalize table) :name :display_name :unique_table_helper)
+           :fields (into {} (for [f fields]
+                              [(:name f) (-> (normalize f) (update :last_analyzed some?))]))
+           :values (into {} (for [f fields]
+                              [(:name f) (mapv normalize (t2/select :model/FieldValues :field_id (:id f)))]))
+           :rows (when (seq fields) (rows-for-table table))})))))
+
+(deftest paired-upload-fixture-probe-test
+  (mt/test-drivers #{:redshift}
+    (doseq [pk? [true false]]
+      (let [before (fixture-probe true false pk?)
+            after  (fixture-probe false false pk?)]
+        (is (= [2 1] (mapv :reads [before after])))
+        (is (= (dissoc before :reads) (dissoc after :reads)))))
+    (let [before (fixture-probe true true false)
+          after (fixture-probe false true false)]
+      (println "First catalog read failed; [reads, fields, initial status] baseline and candidate:"
+               (mapv (fn [x] [(:reads x) (count (:fields x)) (get-in x [:table :initial_sync_status])])
+                     [before after]))
+      (is (= 2 (count (:fields before))))
+      (is (= 2 (:reads before) (:reads after)))
+      (is (= (dissoc before :reads) (dissoc after :reads))))
+    (let [before (fixture-probe true :always false)
+          after  (fixture-probe false :always false)]
+      (is (= 2 (:reads before) (:reads after)))
+      (is (empty? (:fields before)))
+      (is (= before after)))))
+
+(deftest paired-upload-rollback-timing-test
+  (let [candidate sync-upload-test-table!
+        describe driver/describe-fields]
+    (doseq [[mode fixture] [[:baseline baseline-fixture!] [:candidate candidate]
+                            [:candidate candidate] [:baseline baseline-fixture!]]]
+      (let [start (System/nanoTime)
+            total (atom 0)
+            setup (atom 0)]
+        (with-redefs [driver/describe-fields (fn [& args]
+                                               (swap! total inc)
+                                               (apply describe args))
+                      sync-upload-test-table! (fn [& args]
+                                                (let [n @total
+                                                      t (apply fixture args)]
+                                                  (swap! setup + (- @total n))
+                                                  t))]
+          ((:test (meta #'update-type-mismatch-test))))
+        (println "Paired rollback timing:" mode (/ (- (System/nanoTime) start) 1.0e9)
+                 "field reads during setup:" @setup "outside setup:" (- @total @setup))
+        (is (= (if (= mode :baseline) 24 12) @setup))))))
