@@ -245,9 +245,9 @@
       (future (f)))))
 
 (defn build-worktree-index!
-  "Build the indexes of the remote sync worktree, other than the default one, that this thread works in, for each
-  active engine that indexes worktrees, and make each active once it holds every document.
-  Returns the peak number of documents indexed in each model, or nil in the default worktree."
+  "Build the indexes of the remote sync worktree, other than the default one, that this thread works in, for
+  each active engine that implements [[search.engine/build-worktree-index!]], making each active once it is complete.
+  Returns the most documents any engine indexed in each model, or nil in the default worktree."
   []
   (when (mdb/non-default-worktree?)
     (tracing/with-span :search "search.build-worktree-index" {}

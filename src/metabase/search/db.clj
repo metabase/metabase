@@ -493,8 +493,8 @@
   (t2/select-one-fn :index_name :model/SearchIndexMetadata :engine engine :version version :lang_code lang-code :status :active))
 
 (mu/defn indexed-worktree-ids :- [:set pos-int?]
-  "The ids of the remote sync worktrees, other than the default one, with an active or pending index of `engine`,
-  `version` and `lang-code`."
+  "The ids of the remote sync worktrees, other than the default one, with an active or pending index of
+  `engine`, `version` and `lang-code`."
   [engine    :- :keyword
    version   :- :string
    lang-code :- :string]
@@ -511,8 +511,8 @@
                                        [:not= :worktree_id mdb/default-worktree-id]]}))))
 
 (mu/defn own-table-ids :- [:set pos-int?]
-  "The ids of the Tables with a TableUserSettings row in the default worktree or the one with `worktree-id`, whose search
-  documents differ between the two."
+  "The ids of the Tables with a TableUserSettings row in the default worktree or the one with `worktree-id`,
+  whose search documents differ between the two."
   [worktree-id :- pos-int?]
   (mdb/with-all-worktrees-scope
     (into #{}
@@ -522,8 +522,8 @@
                      :where           [:in :worktree_id [mdb/default-worktree-id worktree-id]]}))))
 
 (mu/defn table-settings-worktree-ids :- [:map-of pos-int? [:set pos-int?]]
-  "A map from the id of each Table among `table-ids` with a TableUserSettings row to the ids of the worktrees that have
-  one."
+  "A map from the id of each Table among `table-ids` with a TableUserSettings row to the ids of the worktrees
+  that have one."
   [table-ids :- [:sequential pos-int?]]
   (mdb/with-all-worktrees-scope
     (reduce (fn [acc {:keys [table_id worktree_id]}]

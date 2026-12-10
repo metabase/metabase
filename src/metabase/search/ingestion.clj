@@ -185,19 +185,26 @@
   (reduce u/rconcat [] (map spec-index-reducible search.spec/search-models)))
 
 (def ^:private shared-search-models
-  "The search models whose rows every remote sync worktree shares, and whose documents the default worktree's index
-  holds for all of them."
+  "The search models whose rows every remote sync worktree shares, and whose documents the default worktree's
+  index holds for all of them."
   #{"database" "table"})
 
-(defn- worktree-items-reducible
-  "The rows of the documents that the index of the remote sync worktree this thread works in holds: those of its own
-  content, and of the Tables whose documents differ from the default worktree's, see [[search.db/own-table-ids]]."
+(defn- own-tables-clause
+  "A where clause that selects the Tables of [[search.db/own-table-ids]] in the remote sync worktree this
+  thread works in, or nil when there are none."
   []
-  (let [table-ids (search.db/own-table-ids (mdb/worktree-id))]
-    (reduce u/rconcat []
-            (concat (map spec-index-reducible (remove shared-search-models search.spec/search-models))
-                    (when (seq table-ids)
-                      [(spec-index-reducible "table" [:in :this.id (vec (sort table-ids))])])))))
+  (when-let [ids (not-empty (search.db/own-table-ids (mdb/worktree-id)))]
+    [:in :this.id (vec (sort ids))]))
+
+(defn- worktree-items-reducible
+  "The rows of the documents that the index of the remote sync worktree this thread works in holds.
+  Those are the rows of its own content, and of the Tables whose documents differ from the default worktree's,
+  see [[search.db/own-table-ids]]."
+  []
+  (reduce u/rconcat []
+          (concat (map spec-index-reducible (remove shared-search-models search.spec/search-models))
+                  (when-let [own-tables (own-tables-clause)]
+                    [(spec-index-reducible "table" own-tables)]))))
 
 (defn indexable-row?
   "Whether the row identified by `search-model` + `id` would be indexed, i.e. it satisfies the spec's `:where`.
@@ -257,8 +264,8 @@
                   result)))))))))
 
 (defn searchable-documents
-  "Return all existing searchable documents from the database, or in a remote sync worktree other than the default one,
-  those its index holds."
+  "Return all existing searchable documents from the database.
+  In a remote sync worktree other than the default one, return those its index holds."
   []
   (query->documents (if (mdb/non-default-worktree?)
                       (worktree-items-reducible)
@@ -283,7 +290,9 @@
   false)
 
 (defn update!
-  "Update all active engines' existing indexes with the given documents. Passed remove-documents will be deleted from the index."
+  "Update the existing indexes of the engines that take writes in this thread's worktree, see
+  [[search.engine/writing-engines]], with the given documents.
+  Passed remove-documents will be deleted from the index."
   [documents-reducible removed-models-reducible]
   (doseq [e (search.engine/writing-engines)]
     ;; We are partitioning the documents into batches at this level and sending each batch to all the engines
@@ -408,9 +417,10 @@
 
 (defn- first-failure
   "Call `f` on each of `xs` in order, and return the first failure, or nil.
-  A call that throws an exception, or fails an `assert` or `:pre` check, is passed with its `x` to `on-failure`, and
-  the calls after it still run. An interrupt, or any other Error, which is fatal, stops them at once; an interrupt's
-  status stays set for the caller to see."
+  A call that throws an exception, or fails an `assert` or `:pre` check, is passed with its `x` to
+  `on-failure`, and the calls after it still run.
+  An interrupt, or any other Error, which is fatal, stops them at once; an interrupt's status stays set for
+  the caller to see."
   [f on-failure xs]
   (reduce (fn [first-error x]
             (try
@@ -428,23 +438,22 @@
           xs))
 
 (defn- own-table-ids-by-worktree
-  "A map from each of `worktree-ids` to the ids among `table-ids` of the Tables whose documents its index holds itself:
-  those with a TableUserSettings row in the default worktree or in that one."
+  "A map from each of `worktree-ids` to the ids among `table-ids` of the Tables whose documents its index
+  holds itself: those with a TableUserSettings row in the default worktree or in that one."
   [worktree-ids table-ids]
-  (let [settings (when (seq table-ids)
-                   (search.db/table-settings-worktree-ids (vec (sort table-ids))))]
-    (into {}
-          (map (fn [worktree-id]
-                 [worktree-id (filterv #(let [ws (get settings %)]
-                                          (or (contains? ws mdb/default-worktree-id)
-                                              (contains? ws worktree-id)))
-                                       (sort table-ids))]))
-          worktree-ids)))
+  (let [sorted-ids (vec (sort table-ids))
+        settings   (when (seq sorted-ids)
+                     (search.db/table-settings-worktree-ids sorted-ids))]
+    (u/for-map [worktree-id worktree-ids]
+      [worktree-id (filterv #(let [ws (get settings %)]
+                               (or (contains? ws mdb/default-worktree-id)
+                                   (contains? ws worktree-id)))
+                            sorted-ids)])))
 
 (defn- update-worktree-tables!
-  "Apply the default worktree's changes to Tables to the indexes of the remote sync worktrees, other than the default
-  one: re-derive the documents of `reindexed-ids` that a worktree holds itself, and remove its documents of the others,
-  and of `removed-ids`, since a deleted Table's settings rows are gone with it.
+  "Apply the default worktree's changes to Tables to the indexes of the other remote sync worktrees.
+  Re-derive the documents of `reindexed-ids` that a worktree holds itself, and remove its documents of the
+  others, and of `removed-ids`, since a deleted Table's settings rows are gone with it.
   A worktree reads the documents of every other Table from the default worktree's index.
   A failure in one worktree is logged, and the others still apply."
   [reindexed-ids removed-ids]
@@ -453,7 +462,7 @@
     (when-let [worktree-ids (not-empty (search.db/indexed-worktree-ids :appdb
                                                                        (search.spec/index-version-hash)
                                                                        (i18n/site-locale-string)))]
-      ;; One worktree's failure costs neither the others nor the default worktree's write, which has already applied.
+      ;; The default worktree's write has already applied, so a failure here does not cost it.
       (first-failure
        (fn [[worktree-id reindex]]
          ;; A Table the worktree no longer holds itself, as when the default worktree's settings row goes once it holds
@@ -485,22 +494,20 @@
     (update-worktree-tables! nil (table-ids pairs))))
 
 (defn- own-updates
-  "The re-index messages `updates`, in a remote sync worktree other than the default one kept to the documents its index
-  holds: none of Databases, and of Tables only those of [[search.db/own-table-ids]]. A message for any other Table
-  then purges the worktree's document of it, which a Table that loses its settings rows no longer needs."
+  "The re-index messages `updates`, kept, in a remote sync worktree other than the default one, to the
+  documents its index holds: none of Databases, and of Tables only those of [[search.db/own-table-ids]]."
   [updates]
   (if-not (mdb/non-default-worktree?)
     updates
-    (let [own (delay (let [ids (search.db/own-table-ids (mdb/worktree-id))]
-                       (if (seq ids)
-                         [:in :this.id (vec (sort ids))]
-                         ;; no Table is the worktree's own; a constant that names no document id
-                         [:= 0 1])))]
-      (keep (fn [[search-model where-clause :as update]]
-              (case search-model
-                "database" nil
-                "table"    [search-model [:and where-clause @own]]
-                update))
+    ;; with no Table of its own, the worktree gets a clause that no row satisfies
+    (let [own (delay (or (own-tables-clause) [:= 0 1]))]
+      (keep (fn [[search-model where-clause :as message]]
+              (cond
+                ;; Narrowed to the worktree's own Tables, a message for any other Table purges the worktree's document
+                ;; of it, which a Table that loses its settings rows no longer needs.
+                (= "table" search-model)            [search-model [:and where-clause @own]]
+                (shared-search-models search-model) nil
+                :else                               message))
             updates))))
 
 (defn- ingest-updates!
@@ -609,8 +616,8 @@
       (swap! pending-updates dec))))
 
 (defn- worktree-tagger
-  "A fn that tags a queue message with the remote sync worktree, other than the default one, that this thread works in,
-  or leaves it as it is in the default worktree."
+  "A fn that tags a queue message with the remote sync worktree, other than the default one, that this thread
+  works in, or leaves it as it is in the default worktree."
   []
   (if (mdb/non-default-worktree?)
     (let [worktree-id (mdb/worktree-id)]
@@ -633,8 +640,8 @@
   "Update or create any search index entries related to the given updates.
   Will be async if the worker exists, otherwise it will be done synchronously on the calling thread.
   Can also be forced to run synchronously for testing.
-  Async updates are queued when the outermost transaction commits, and dropped if it rolls back. The worker applies
-  them in the remote sync worktree they were made in."
+  Async updates are queued when the outermost transaction commits, and dropped if it rolls back.
+  The worker applies them in the remote sync worktree they were made in."
   ([updates]
    (ingest-maybe-async! updates (or *force-sync* (not (index-worker-exists?)))))
   ([updates sync?]
@@ -684,7 +691,7 @@
               (recur)))))))
 
 (defn- ingest-batch!
-  "Apply the queued `updates` of each remote sync worktree in that worktree, the default one first, keeping their order.
+  "Apply the queued `updates` of each remote sync worktree in that worktree, in order, the default worktree first.
   Every worktree's updates apply even when another's fail; the first failure is then rethrown."
   [updates]
   (try

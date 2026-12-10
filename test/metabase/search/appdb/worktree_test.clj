@@ -143,10 +143,14 @@
         (do-with-worktree-index!
          (fn [_worktree-id]
            (let [wt-index  (search.index/active-table)
-                 table-ids #(into #{} (filter (ids [plain-table set-table unset-table])) (indexed-ids wt-index "table"))]
+                 table-ids #(into #{}
+                                  (filter (ids [plain-table set-table unset-table]))
+                                  (indexed-ids wt-index "table"))]
              (mdb/with-default-worktree-scope
-               (mt/with-temp [:model/TableUserSettings {settings-id :id}       {:table_id set-table :is_published true}
-                              :model/TableUserSettings {unset-settings-id :id} {:table_id unset-table :description "set"}]
+               (mt/with-temp [:model/TableUserSettings {settings-id :id}       {:table_id     set-table
+                                                                                :is_published true}
+                              :model/TableUserSettings {unset-settings-id :id} {:table_id    unset-table
+                                                                                :description "set"}]
                  (written! :model/TableUserSettings settings-id)
                  (written! :model/TableUserSettings unset-settings-id)
                  (written! :model/Table plain-table)
@@ -167,6 +171,50 @@
                      (t2/delete! :model/Table :id set-table)
                      (search/bulk-update! [table]))
                    (is (= #{} (table-ids)))))))))))))
+
+(deftest ^:synchronized failed-worktree-leaves-other-worktrees-table-changes-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    (search.tu/with-sync-search-indexing
+      (mt/with-temp [:model/Table {set-table :id} {:db_id (mt/id) :name "worktree_fanout_failure"}]
+        (do-with-worktree-index!
+         (fn [worktree-a]
+           (let [index-a (search.index/active-table)]
+             (mdb/with-default-worktree-scope
+               (do-with-worktree-index!
+                (fn [worktree-b]
+                  (let [index-of        {worktree-a index-a, worktree-b (search.index/active-table)}
+                        table-ids       #(into #{} (filter (ids [set-table])) (indexed-ids (index-of %) "table"))
+                        update!         (mt/original-fn #'search.ingestion/update!)
+                        ;; the worktree applied first fails, so the one after it shows that the failure did not stop it
+                        failed          (atom nil)
+                        failing-update! (fn [documents removed]
+                                          (when (mdb/non-default-worktree?)
+                                            (compare-and-set! failed nil (mdb/worktree-id))
+                                            (when (= @failed (mdb/worktree-id))
+                                              (throw (ex-info "Index write failed" {}))))
+                                          (update! documents removed))]
+                    (mdb/with-default-worktree-scope
+                      (mt/with-temp [:model/TableUserSettings {settings-id :id} {:table_id     set-table
+                                                                                 :is_published true}]
+                        (mt/with-dynamic-fn-redefs [search.ingestion/update! failing-update!]
+                          (let [result   (mt/with-log-messages-for-level [messages :error]
+                                           {:thrown   (try
+                                                        (written! :model/TableUserSettings settings-id)
+                                                        nil
+                                                        (catch Exception e e))
+                                            :messages (messages)})
+                                other-id (first (remove #{@failed} [worktree-a worktree-b]))]
+                            (testing "a failure in one worktree is logged, and the other worktree still gets the change"
+                              (is (=? {:thrown   nil
+                                       :messages [{:level   :error
+                                                   :message (str "Failed to apply the default worktree's changes to"
+                                                                 " Tables to the search index of worktree " @failed)}]
+                                       :failed   #{}
+                                       :other    (ids [set-table])}
+                                      (assoc result
+                                             :failed (table-ids @failed)
+                                             :other  (table-ids other-id))))))))))))))))))))
 
 (deftest ^:synchronized queued-updates-apply-in-their-worktree-test
   (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))

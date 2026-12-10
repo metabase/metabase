@@ -89,7 +89,8 @@
 (declare exists?)
 
 (defn- database-indexes
-  "The index tables of the worktree this thread works in that the database metadata names, by status."
+  "The index tables of the worktree this thread works in that the database metadata names, by status.
+  A table missing from the database is keyed `:<status>/not-found`."
   []
   (u/for-map [[status table-name] (search-index-metadata/indexes :appdb (search.spec/index-version-hash))]
     (if (exists? table-name)
@@ -172,8 +173,8 @@
   []
   (boolean (or (active-table)
                (pending-table)
-               ;; Most worktrees have no index, so the read takes no slot lock, which every worktree's writers share, and
-               ;; the sync that does follows only when it finds one.
+               ;; Every worktree's writers share the slot lock and most worktrees have no index, so read without it, and
+               ;; sync only when the read finds a table.
                (let [{:keys [active pending]} (database-indexes)]
                  (when (or active pending)
                    (let [{:keys [active pending]} (sync-tracking-atoms!)]
