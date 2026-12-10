@@ -70,7 +70,17 @@ const LAST_EDITED_BY_NORMAL_USER_QUESTION = ADMIN_TEST_QUESTION;
 
 const REVIEWS_TABLE_NAME = "Reviews";
 
+// The filter popovers cap their content at 50vh, which is 200px in this window
+const SHORT_WINDOW_HEIGHT = 400;
+
 const TEST_NATIVE_QUESTION_NAME = "GithubUptimeisMagnificentlyHigh";
+
+function expectOverflow(overflows) {
+  return ($element) => {
+    const { scrollHeight, clientHeight } = $element[0];
+    expect(scrollHeight > clientHeight, "overflows").to.equal(overflows);
+  };
+}
 
 describe("scenarios > search", () => {
   beforeEach(() => {
@@ -167,8 +177,7 @@ describe("scenarios > search", () => {
       });
 
       it("should keep Apply reachable when the types don't fit a short window", () => {
-        // The popover caps its height at 50vh, which is 200px here
-        cy.viewport(1280, 400);
+        cy.viewport(1280, SHORT_WINDOW_HEIGHT);
         cy.intercept("GET", "/api/search?q=*").as("search");
         cy.visit("/");
 
@@ -178,11 +187,7 @@ describe("scenarios > search", () => {
         cy.findByTestId("type-search-filter").click();
         H.popover().within(() => {
           // Without overflow this test passes whether or not the list scrolls
-          cy.findByTestId("search-filter-content").should(($content) => {
-            expect($content[0].scrollHeight).to.be.greaterThan(
-              $content[0].clientHeight,
-            );
-          });
+          cy.findByTestId("search-filter-content").should(expectOverflow(true));
           // Before any click, since Cypress scrolls a clipped target into view
           cy.findByRole("button", { name: "Apply" }).should("be.visible");
           cy.findAllByRole("checkbox")
@@ -212,16 +217,20 @@ describe("scenarios > search", () => {
       });
 
       it("should scroll only the user list when the popover has less room than 50vh", () => {
-        cy.viewport(1280, 400);
+        cy.viewport(1280, SHORT_WINDOW_HEIGHT);
         cy.visit("/");
 
         H.commandPaletteSearch("reviews");
         cy.wait("@search");
 
-        // Centered, the button leaves less than 50vh on either side, so the popover caps the dropdown below it
+        // Centered (22px is half its height), the button leaves less than 50vh on either side, so the popover
+        // caps the dropdown below 50vh
         cy.findByTestId("created_by-search-filter")
-          .scrollIntoView({ offset: { top: -178, left: 0 } })
-          .click();
+          .scrollIntoView({
+            offset: { top: -(SHORT_WINDOW_HEIGHT / 2 - 22), left: 0 },
+          })
+          // The default click scrolls the button to the top of the window
+          .click({ scrollBehavior: false });
         H.popover()
           .should(($dropdown) => {
             const dropdown = $dropdown[0];
@@ -234,11 +243,10 @@ describe("scenarios > search", () => {
             expect(dropdown.scrollHeight).to.be.at.most(dropdown.clientHeight);
           })
           .within(() => {
-            cy.findByTestId("search-user-list").should(($list) => {
-              expect($list[0].scrollHeight).to.be.greaterThan(
-                $list[0].clientHeight,
-              );
-            });
+            cy.findByTestId("search-user-list").should(expectOverflow(true));
+            cy.findByTestId("search-filter-content").should(
+              expectOverflow(false),
+            );
             cy.findByRole("button", { name: "Apply" }).should("be.visible");
           });
       });
