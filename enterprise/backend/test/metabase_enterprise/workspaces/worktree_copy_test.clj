@@ -20,6 +20,7 @@
    [metabase.transforms-base.util :as transforms-base.u]
    [metabase.util :as u]
    [metabase.util.quick-task :as quick-task]
+   [metabase.warehouse-schema.db :as warehouse-schema.db]
    [metabase.warehouse-schema.models.table-workspace-copy :as table-workspace-copy]
    [toucan2.core :as t2])
   (:import
@@ -452,6 +453,29 @@
              (doseq [worktree-id worktree-ids]
                (is (= {:tables 1 :fields 3} (copy-record-counts worktree-id)))))))))))
 
+(deftest a-copy-that-another-writer-records-first-test
+  (testing "a run records its copy when another writer inserts a record of the same copy first"
+    (do-with-warehouse!
+     ["CREATE TABLE PUBLIC.ORDERS (ID INT)"
+      "CREATE SCHEMA WS_A"
+      "CREATE TABLE WS_A.PUBLIC__ORDERS (ID INT, EXTRA INT)"]
+     (fn [database]
+       (sync/sync-database! (:id database))
+       (worktree.tu/with-worktree [a-id]
+         (ws.worktree.tu/own-workspace! a-id database "WS_A")
+         (ws.worktree.tu/remap! a-id database "WS_A" "ORDERS")
+         (let [delete! (mt/original-fn #'warehouse-schema.db/delete-workspace-copies-of-table!)
+               raced?  (atom false)]
+           (mt/with-dynamic-fn-redefs [warehouse-schema.db/delete-workspace-copies-of-table!
+                                       (fn [table-id field-ids]
+                                         (u/prog1 (delete! table-id field-ids)
+                                           (when (compare-and-set! raced? false true)
+                                             (warehouse-schema.db/insert-table-workspace-copies!
+                                              [{:table_id table-id}]))))]
+             (is (some? (:target_table_id (complete-run! a-id database "ORDERS")))))
+           (is (true? @raced?))
+           (is (= {:tables 1 :fields 2} (copy-record-counts a-id)))))))))
+
 (defn- pending-jobs
   "The jobs that are to process the Card with `card-id`: `:analysis`, which finds its errors, and `:columns`, which
   derives its result metadata."
@@ -461,11 +485,12 @@
     (deps.test/result-metadata-pending? card-id)        (conj :columns)))
 
 (deftest a-changed-copy-marks-the-cards-that-read-it-test
-  (testing "a card that reads a table is to be analyzed again after the table loses a column"
+  (testing "a card that reads a table is to be analyzed again after the columns of the table change"
     (mt/with-additional-premium-features #{:dependencies}
       (do-with-warehouse!
        ["CREATE TABLE PUBLIC.ORDERS (ID INT, EMAIL VARCHAR(40))"
         "CREATE SCHEMA WS_A"
+        "CREATE SCHEMA WS_B"
         "CREATE TABLE WS_A.PUBLIC__ORDERS (ID INT, EMAIL VARCHAR(40))"]
        (fn [database]
          (sync/sync-database! (:id database))
@@ -487,6 +512,13 @@
                                    (let [before (pending-jobs card-id)]
                                      (lose-column!)
                                      [before (pending-jobs card-id)])))))]
+             (doseq [[change change!] {"takes another schema" #(ws.worktree.tu/own-workspace! a-id database "WS_B")
+                                       "is deleted"           #(ws/clear-current-workspace!)}]
+               (testing (str "when the workspace of the worktree " change ", since it reads the production table again")
+                 (is (= [#{} #{:analysis :columns}] (pending a-id change!)))
+                 (ws.worktree.tu/own-workspace! a-id database "WS_A")
+                 (ws.worktree.tu/remap! a-id database "WS_A" "ORDERS")
+                 (complete-run! a-id database "ORDERS")))
              (testing "by a run in a worktree that has a copy of it"
                (is (= [#{} #{:analysis :columns}]
                       (pending a-id (fn []

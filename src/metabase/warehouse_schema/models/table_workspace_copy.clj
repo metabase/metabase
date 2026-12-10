@@ -9,6 +9,7 @@
   (:require
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as app-db]
+   [metabase.events.core :as events]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
@@ -100,7 +101,8 @@
 
 (mu/defn renew-table-copy! :- :nil
   "Give the record of the copy of the Table with `table-id` a new id in the remote sync worktree this thread works in,
-  which must not be the default one. Does nothing when there is no record."
+  which must not be the default one. Does nothing when there is no record. Takes one Table, like
+  [[replace-table-copy!]], since a transform run writes one."
   [table-id :- ::lib.schema.id/table]
   (check-non-default-worktree)
   (t2/with-transaction [_conn]
@@ -122,11 +124,13 @@
 
 (mu/defn update-analysis! :- :nil
   "Apply `updates`, each the `:id` of a Field and the [[analysis-columns]] to change, to the copy records of the remote
-  sync worktree this thread works in, which must not be the default one. Leaves out a Field that has no record, such as
-  a nested one, since the worktree reads the shared row for it, or one whose record was deleted with the workspace.
-  Writes the records whole, so that the number of statements does not grow with the Fields. Throws a 400 for any other
-  column."
-  [updates :- [:sequential [:map [:id ::lib.schema.id/field]]]]
+  sync worktree this thread works in, which must not be the default one. Throws a 400 when an update has a column that
+  is not one of these. Skips a Field that has no record: a nested Field never has one, and the delete of a workspace
+  deletes those of its copies. Does nothing when `sampled-copy-id`, the id of the Table record of the copy that the
+  analysis read, or nil when it read none in particular, is no longer that of the record: a later run wrote the copy
+  again, and it is the analysis of that run that describes it. The number of statements does not grow with the Fields."
+  [updates         :- [:sequential [:map [:id ::lib.schema.id/field]]]
+   sampled-copy-id :- [:maybe pos-int?]]
   (check-non-default-worktree)
   (check-analysis-columns updates)
   (when (seq updates)
@@ -137,32 +141,51 @@
           ;; outside the transaction, whose first read on MySQL decides which commits its later reads see
           table-ids         (warehouse-schema.db/table-ids-of-fields (vec (keys field-id->changes)))]
       (t2/with-transaction [_conn]
-        (warehouse-schema.db/lock-table-workspace-copies! table-ids)
-        (let [copies (warehouse-schema.db/field-workspace-copies (vec (keys field-id->changes)))]
-          (warehouse-schema.db/delete-field-workspace-copies! (mapv :id copies))
-          (warehouse-schema.db/insert-field-workspace-copies!
-           (mapv (fn [{:keys [field_id] :as copy}]
-                   (merge (dissoc (into {} copy) :id :created_at :updated_at) (field-id->changes field_id)))
-                 copies))))))
+        (let [copy-ids (warehouse-schema.db/lock-table-workspace-copies! table-ids)]
+          ;; with no record to lock, another writer can be about to insert the records
+          (when (and (seq copy-ids)
+                     (or (nil? sampled-copy-id) (contains? copy-ids sampled-copy-id)))
+            (let [copies (warehouse-schema.db/field-workspace-copies (vec (keys field-id->changes)))]
+              (warehouse-schema.db/delete-field-workspace-copies! (mapv :id copies))
+              (warehouse-schema.db/insert-field-workspace-copies!
+               (mapv (fn [{:keys [field_id] :as copy}]
+                       (merge (dissoc (into {} copy) :id :created_at :updated_at) (field-id->changes field_id)))
+                     copies))))))))
   nil)
+
+(events/derive! ::delete :metabase/event)
+(events/derive! :event/table-workspace-copy-delete ::delete)
+
+(defn- publish-delete!
+  "Publish that the worktree this thread works in reads the Tables with `table-ids` themselves again, not its copies."
+  [table-ids]
+  (when (seq table-ids)
+    (events/publish-event! :event/table-workspace-copy-delete {:table-ids table-ids})))
 
 (mu/defn delete-copies-of-databases! :- :nil
   "Delete the copy records, in the remote sync worktree this thread works in, which must not be the default one, of
-  the Tables of the Databases with `database-ids` and of their Fields."
+  the Tables of the Databases with `database-ids` and of their Fields, and publish `:event/table-workspace-copy-delete`
+  with the `:table-ids` of those Tables."
   [database-ids :- [:sequential ::lib.schema.id/database]]
   (check-non-default-worktree)
   (when (seq database-ids)
-    (let [{:keys [table-copy-ids field-copy-ids]} (warehouse-schema.db/workspace-copy-ids-of-databases database-ids)]
+    (let [{:keys [table-ids table-copy-ids field-copy-ids]}
+          (warehouse-schema.db/workspace-copy-ids-of-databases database-ids)]
       (t2/with-transaction [_conn]
         (warehouse-schema.db/delete-table-workspace-copies! (vec table-copy-ids))
-        (warehouse-schema.db/delete-field-workspace-copies! (vec field-copy-ids)))))
+        (warehouse-schema.db/delete-field-workspace-copies! (vec field-copy-ids))
+        (publish-delete! table-ids))))
   nil)
 
 (mu/defn delete-all-copies! :- :nil
-  "Delete every copy record of the remote sync worktree this thread works in, which must not be the default one."
+  "Delete every copy record of the remote sync worktree this thread works in, which must not be the default one, and
+  publish `:event/table-workspace-copy-delete` with the `:table-ids` of their Tables."
   []
   (check-non-default-worktree)
-  (warehouse-schema.db/delete-all-workspace-copies!)
+  (let [table-ids (warehouse-schema.db/table-ids-with-workspace-copies)]
+    (t2/with-transaction [_conn]
+      (warehouse-schema.db/delete-all-workspace-copies!)
+      (publish-delete! table-ids)))
   nil)
 
 ;;; ----------------------------------------------------- Specs ------------------------------------------------------

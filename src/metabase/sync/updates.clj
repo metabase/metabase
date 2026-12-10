@@ -33,17 +33,24 @@
   (when (not= (:initial_sync_status table) "complete")
     (table/update-tables! [{:id (u/the-id table) :initial_sync_status "complete"}])))
 
+(def ^:dynamic *sampled-copy-id*
+  "The id of the Table record of the copy that the analysis on this thread reads in a remote sync worktree other than the
+  default one, or nil when it reads none in particular. Every step of analysis saves through [[update-fields!]], which
+  must not save what it found in one copy to the records of a later one."
+  nil)
+
 (defn update-fields!
   "Apply the Field update `rows` with `opts` through [[field/update-fields!]] in a transaction that first locks their
   Databases, as a Database delete does, so that sync never holds some of its Fields while waiting for that delete.
   In a remote sync worktree other than the default one, where only the analysis of the worktree's own copy of a table
-  runs, the rows go to the copy's records through [[table-workspace-copy/update-analysis!]]."
+  runs, the rows go to the copy's records through [[table-workspace-copy/update-analysis!]], for the copy of
+  [[*sampled-copy-id*]]."
   ([rows]
    (update-fields! rows nil))
   ([rows opts]
    (let [rows (vec rows)]
      (if (mdb/non-default-worktree?)
-       (table-workspace-copy/update-analysis! rows)
+       (table-workspace-copy/update-analysis! rows *sampled-copy-id*)
        (database/call-locking-databases #(when (seq rows) (sync.db/database-ids-of-fields (mapv :id rows)))
                                         #(field/update-fields! rows opts))))))
 

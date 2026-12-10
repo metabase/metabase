@@ -2,8 +2,8 @@
   "The metadata of the copy that a transform run in a remote sync worktree wrote into the worktree's own workspace.
   Sync, in the default worktree, never sees that copy. So the run describes it with the worktree's connection, makes
   sure the Table and its columns have shared rows (new ones inactive, so that no other worktree lists them), and
-  records which columns the copy has, with their names, types and flags, for the worktree only. Then it analyzes the copy
-  in the worktree, so that the worktree reads the copy's fingerprints and semantic types too."
+  records which columns the copy has, with their names, types and flags, for the worktree only. Then it analyzes the
+  copy in the worktree, so that the worktree reads the copy's fingerprints and semantic types too."
   (:require
    [metabase.app-db.core :as mdb]
    [metabase.app-db.sql-errors :as sql-errors]
@@ -29,22 +29,23 @@
 (set! *warn-on-reflection* true)
 
 (def ^:private insert-attempts
-  "How many times a run tries to insert the shared rows it is missing. Another worktree's run, or a sync, can insert
-  some of the same rows at the same time: the insert then fails on the unique key, and the next attempt reads them."
+  "How many times a run tries to insert rows. Another writer can insert some of the same rows at the same time, such as a
+  sync or another worktree's run for the shared rows: the insert then fails on the unique key, and the next attempt
+  reads or replaces them."
   3)
 
-(defn- insert-missing!
-  "Call `read-and-insert!`, which reads the rows there are, inserts the ones missing, and returns what the caller
+(defn- insert-with-retries!
+  "Call `insert!`, which reads or deletes the rows there are, inserts the ones missing, and returns what the caller
   needs, up to [[insert-attempts]] times while an insert fails on a unique key."
-  [read-and-insert!]
+  [insert!]
   (loop [attempt 1]
     (let [result (try
-                   {:value (read-and-insert!)}
+                   {:value (insert!)}
                    (catch Exception e
                      (when (or (>= attempt insert-attempts)
                                (not (sql-errors/duplicate-key? e)))
                        (throw e))
-                     (log/debugf e "Another writer inserted a shared row first; reading again (attempt %d)" attempt)
+                     (log/debugf e "Another writer inserted a row first; trying again (attempt %d)" attempt)
                      nil))]
       (if result
         (:value result)
@@ -53,7 +54,7 @@
 (defn- shared-table!
   "The Table row of `target` in `database`, inserted inactive when there is none."
   [database {:keys [schema name]}]
-  (insert-missing!
+  (insert-with-retries!
    #(or (sync.db/table-by-schema-and-name (:id database) schema name)
         (first (table/create-tables!
                 [(assoc (sync-metadata.tables/new-table-row database
@@ -86,7 +87,7 @@
   "The top-level Field row of `table` that each column of `field-metadatas` is, as a map of column metadata to Field,
   inserting inactive the ones there are none of."
   [table field-metadatas]
-  (insert-missing!
+  (insert-with-retries!
    #(let [matched (match-fields field-metadatas
                                 (sync.db/top-level-fields-by-lower-name (:id table)
                                                                         (map common/canonical-name field-metadatas)))
@@ -115,13 +116,20 @@
   (some-> (remap-table {:schema (:schema table) :name (:name table)})
           (select-keys [:schema :name])))
 
+(defn- call-analyzing-copy
+  "Call `f`, which analyzes the worktree's copy of the Table with `table-id`, and return its value. What it finds is saved
+  only while the record of the copy is the one there is now."
+  [table-id f]
+  (binding [sync.updates/*sampled-copy-id* (:copy_id (first (table-workspace-copy/tables-with-copy-ids [table-id])))]
+    (database-routing/with-anonymous-router-access
+      (f))))
+
 (defn- analyze-copy!
-  "Analyze the copy of `table` at `spec`, its [[copy-spec]]. The run that wrote the copy succeeded, so a failure is only
-  logged: the worktree then lacks the results of the step that failed and of those after it."
+  "Analyze the copy of `table` at `spec`, its [[copy-spec]]. The run has written the copy, so a failure is only logged:
+  the worktree then lacks the results of the step that failed and of those after it."
   [table spec]
   (try
-    (database-routing/with-anonymous-router-access
-      (analyze/analyze-worktree-copy! (merge table spec)))
+    (call-analyzing-copy (:id table) #(analyze/analyze-worktree-copy! (merge table spec)))
     (catch Exception e
       (log/warnf e "Error analyzing the copy of %s.%s: %s" (:schema table) (:name table) (ex-message e)))))
 
@@ -148,7 +156,9 @@
                      (:schema target) (:name target) (:id database))
           (let [matched (mdb/with-default-worktree-scope (shared-fields! table field-metadatas))
                 copies  (mapv (partial field-copy table) matched)]
-            (when (call-saving #(table-workspace-copy/replace-table-copy! (:id table) copies))
+            (when (call-saving (fn []
+                                 (insert-with-retries!
+                                  #(table-workspace-copy/replace-table-copy! (:id table) copies))))
               (analyze-copy! table spec)
               table)))))))
 
@@ -160,6 +170,6 @@
   [field :- ::warehouse-schema.schema/field]
   (let [table (field/table field)]
     (when-let [spec (copy-spec (fetch-metadata/table-remapper (driver.u/lib-database (:db_id table))) table)]
-      (sync-util/with-error-handling (format "Error refingerprinting the copy of field %s" (sync-util/name-for-logging field))
-        (database-routing/with-anonymous-router-access
-          (sync.fingerprint/refingerprint-field! field (merge table spec)))))))
+      (sync-util/with-error-handling (format "Error refingerprinting the copy of field %s"
+                                             (sync-util/name-for-logging field))
+        (call-analyzing-copy (:id table) #(sync.fingerprint/refingerprint-field! field (merge table spec)))))))

@@ -1131,11 +1131,15 @@
   [field-ids :- [:sequential ::lib.schema.id/field]]
   (set (app-db/select-batched-set #(t2/select-fn-set :table_id [:model/Field :table_id] :id [:in %]) field-ids)))
 
-(mu/defn lock-table-workspace-copies! :- :nil
+(mu/defn lock-table-workspace-copies! :- [:set pos-int?]
   "Lock, until the current transaction ends, the copy records of the Tables with `table-ids` in the remote sync worktree
-  this thread works in. In the order of the Tables, so that two callers cannot each wait for the other."
+  this thread works in, and return the ids of those records. In the order of the Tables, so that two callers cannot each
+  wait for the other."
   [table-ids :- [:set ::lib.schema.id/table]]
-  (run! #(t2/select-pks-vec :model/TableWorkspaceCopy :table_id [:in %] {:order-by [[:table_id :asc]], :for :update})
+  (into #{}
+        (mapcat #(t2/select-pks-vec :model/TableWorkspaceCopy
+                                    :table_id [:in %]
+                                    {:order-by [[:table_id :asc]], :for :update}))
         (partition-all app-db/select-partition-size (sort table-ids))))
 
 (mu/defn delete-workspace-copies-of-table! :- :int
@@ -1204,18 +1208,28 @@
   ^:allow-subquery {:select [:id] :from [(t2/table-name :model/Table)] :where [:in :db_id database-ids]})
 
 (mu/defn workspace-copy-ids-of-databases :- [:map
+                                             [:table-ids      [:set ::lib.schema.id/table]]
                                              [:table-copy-ids [:set pos-int?]]
                                              [:field-copy-ids [:set pos-int?]]]
   "The ids of the Table and Field copy records, in the remote sync worktree this thread works in, of the Tables of the
-  Databases with `database-ids`. Reads the records, not the Tables or Fields of the Databases."
+  Databases with `database-ids`, and of those of the Tables that have one. Reads the records, not the Tables or Fields
+  of the Databases."
   [database-ids :- [:sequential ::lib.schema.id/database]]
-  {:table-copy-ids (set (app-db/select-batched
-                         #(t2/select-pks-set :model/TableWorkspaceCopy :table_id [:in (tables-of-databases-query %)])
-                         database-ids))
-   :field-copy-ids (set (app-db/select-batched
-                         #(t2/select-pks-set :model/FieldWorkspaceCopy
-                                             :field_id [:in ^:allow-subquery
-                                                        {:select [:id]
-                                                         :from   [(t2/table-name :model/Field)]
-                                                         :where  [:in :table_id (tables-of-databases-query %)]}])
-                         database-ids))})
+  (let [table-copies (app-db/select-batched
+                      #(t2/select [:model/TableWorkspaceCopy :id :table_id]
+                                  :table_id [:in (tables-of-databases-query %)])
+                      database-ids)]
+    {:table-ids      (into #{} (map :table_id) table-copies)
+     :table-copy-ids (into #{} (map :id) table-copies)
+     :field-copy-ids (set (app-db/select-batched
+                           #(t2/select-pks-set :model/FieldWorkspaceCopy
+                                               :field_id [:in ^:allow-subquery
+                                                          {:select [:id]
+                                                           :from   [(t2/table-name :model/Field)]
+                                                           :where  [:in :table_id (tables-of-databases-query %)]}])
+                           database-ids))}))
+
+(mu/defn table-ids-with-workspace-copies :- [:set ::lib.schema.id/table]
+  "The ids of the Tables that the remote sync worktree this thread works in has copy records of."
+  []
+  (or (t2/select-fn-set :table_id [:model/TableWorkspaceCopy :table_id]) #{}))

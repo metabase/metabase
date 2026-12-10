@@ -412,6 +412,17 @@
         (flush-marks! {:dependents {:table #{table-id}}})))
     (trigger-jobs!)))
 
+(events/derive! ::table-workspace-copy-delete :metabase/event)
+(events/derive! :event/table-workspace-copy-delete ::table-workspace-copy-delete)
+
+(methodical/defmethod events/publish-event! ::table-workspace-copy-delete
+  "Mark what reads the Tables in the remote sync worktree that no longer has copies of them: it reads the columns of the
+  Tables themselves again."
+  [_topic {:keys [table-ids]}]
+  (when (premium-features/has-feature? :dependencies)
+    (flush-marks! {:dependents {:table table-ids}})
+    (trigger-jobs!)))
+
 (events/derive! ::premium-token :metabase/event)
 (events/derive! :event/premium-token-update ::premium-token)
 

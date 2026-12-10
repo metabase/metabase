@@ -21,6 +21,7 @@
    [metabase.test.fixtures :as fixtures]
    [metabase.util.quick-task :as quick-task]
    [metabase.warehouse-schema.db :as warehouse-schema.db]
+   [metabase.warehouse-schema.models.table-workspace-copy :as table-workspace-copy]
    [toucan2.core :as t2])
   (:import
    (clojure.lang ExceptionInfo)))
@@ -330,6 +331,31 @@
                   (:base_type (get (fields worktree-id table-id) "TOTAL"))
                   (catch Exception e
                     (ex-message e))))))))))
+
+(deftest an-analysis-leaves-the-copy-of-a-later-run-alone-test
+  (testing "a run that ends between the sample and the save of an earlier analysis keeps its own fingerprints"
+    (doseq [[analysis analyze!]
+            {"of the run before it" (fn [database worktree-id _table-id]
+                                      (ws.worktree.tu/record-copy! worktree-id database "ORDERS"))
+             "of one column"        (fn [_database worktree-id table-id]
+                                      (mdb/with-worktree-scope worktree-id
+                                        (sync/refingerprint-field!
+                                         (t2/select-one :model/Field :table_id table-id :name "TOTAL"))))}]
+      (testing analysis
+        (do-with-copied-orders!
+         (fn [database worktree-id table-id]
+           (let [update! (mt/original-fn #'table-workspace-copy/update-analysis!)
+                 ran?    (atom false)]
+             (mt/with-dynamic-fn-redefs [table-workspace-copy/update-analysis!
+                                         (fn [& args]
+                                           (when (compare-and-set! ran? false true)
+                                             (ws.worktree.tu/exec! (:details database)
+                                                                   "UPDATE WS_A.PUBLIC__ORDERS SET TOTAL = 7000 + ID")
+                                             (ws.worktree.tu/record-copy! worktree-id database "ORDERS"))
+                                           (apply update! args))]
+               (analyze! database worktree-id table-id))
+             (is (true? @ran?))
+             (is (<= 7000 (first (value-range (get (fields worktree-id table-id) "TOTAL"))))))))))))
 
 (deftest analysis-of-a-table-that-only-the-copy-has-test
   (testing "analysis of a copy saves nothing on the shared rows that sync has never classified"
