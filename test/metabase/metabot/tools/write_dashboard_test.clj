@@ -34,6 +34,7 @@
    [metabase.request.core :as request]
    [metabase.test :as mt]
    [metabase.util.malli :as mu]
+   [metabase.util.malli.json-schema :as mu.json-schema]
    [metabase.util.malli.registry :as mr]
    [toucan2.core :as t2]))
 
@@ -1754,8 +1755,23 @@
     (is (seq properties))
     (doseq [[k property] (dissoc properties :op)]
       (testing k
-        (is (or (not (contains? property :type))
-                (some #{"null"} (:type property))))))))
+        (is (or (every? mu.json-schema/annotation-keys (keys property))
+                (not= property (mu.json-schema/non-nullable property))))))))
+
+(deftest ^:parallel flat-op-fields-of-any-shape-accept-null-test
+  (let [properties (:properties (#'write-dashboard/flat-op-json-schema
+                                 [:multi {:dispatch :op}
+                                  ["a" [:map
+                                        [:op [:= "a"]]
+                                        [:either {:optional true} [:maybe [:or :int :string]]]
+                                        [:fixed {:optional true} [:maybe [:= "x"]]]
+                                        [:anything {:optional true} [:maybe :any]]]]]))]
+    (testing "a union of types takes null into its type array"
+      (is (= {:type ["integer" "string" "null"]} (:either properties))))
+    (testing "a schema that a type array cannot hold gets a null branch"
+      (is (= {:anyOf [{:const "x"} {:type "null"}]} (:fixed properties))))
+    (testing "a schema that accepts anything stays as it is"
+      (is (= {} (:anything properties))))))
 
 (deftest ^:parallel write-dashboard-description-keeps-must-stay-text-test
   (let [description (:description (tools.core/declaration write-dashboard/write-dashboard-tool))]

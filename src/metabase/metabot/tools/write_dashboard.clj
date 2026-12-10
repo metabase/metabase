@@ -181,11 +181,11 @@
           json-schema)))
 
 (defn- nullable
-  "`json-schema` that also accepts null, as a published `[:maybe X]` does. A schema without `type` accepts it already."
-  [{json-type :type, :keys [enum] :as json-schema}]
+  "`json-schema` that also accepts null, as a published `[:maybe X]` does."
+  [json-schema]
+  ;; a schema that accepts anything accepts null already, and the shared helper would wrap it in an `anyOf`
   (cond-> json-schema
-    json-type (assoc :type [json-type "null"])
-    enum (assoc :enum (conj enum nil))))
+    (not-every? mu.json-schema/annotation-keys (keys json-schema)) mu.json-schema/nullable))
 
 (defn- flat-op-json-schema
   "The JSON Schema the model sees for one op of the `:multi` `op-schema`: one object with the fields of all ops, and
