@@ -717,6 +717,20 @@
   [segment-ids :- [:sequential ::lib.schema.id/segment]]
   (app-db/select-batched #(t2/select :model/Segment :id [:in %]) segment-ids))
 
+(mu/defn subject-tables :- [:sequential [:merge
+                                         ::data-testing.schema/subject-table
+                                         [:map [:subject_id ms/PositiveInt]]]]
+  "The Table of each row of `subject-model`, a Segment or a Measure, with an id in `subject-ids`, with the row's id as
+  `subject_id`."
+  [subject-model :- [:enum :model/Segment :model/Measure]
+   subject-ids   :- [:sequential ms/PositiveInt]]
+  (app-db/select-batched
+   #(t2/query {:select [[:subject.id :subject_id] :subject_table.id :subject_table.db_id :subject_table.schema]
+               :from   [[(t2/table-name subject-model) :subject]]
+               :join   [[(t2/table-name :model/Table) :subject_table] [:= :subject_table.id :subject.table_id]]
+               :where  [:in :subject.id %]})
+   subject-ids))
+
 (mu/defn segment-test :- [:maybe ::data-testing.schema/segment-test]
   "The SegmentTest with `id`, or nil."
   [id :- ms/PositiveInt]

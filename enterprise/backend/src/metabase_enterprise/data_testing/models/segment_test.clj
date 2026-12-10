@@ -110,6 +110,11 @@
   [segment]
   (data-testing.models/query-database-id (:definition segment)))
 
+(methodical/defmethod t2/batched-hydrate [:model/SegmentTest :table]
+  "Add the Table of each test's segment."
+  [_model k segment-tests]
+  (data-testing.models/with-subject-tables k segment-tests :segment_id :model/Segment))
+
 (defmethod data-testing.models/saved-test-spec :model/SegmentTest [_model]
   {:test-type         :segment
    :subject-key       :segment_id

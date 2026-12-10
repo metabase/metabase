@@ -235,6 +235,15 @@
   (let [{:keys [subject-key subjects]} (saved-test-spec model)]
     (subjects (into [] (comp (keep subject-key) (distinct)) saved-tests))))
 
+(defn with-subject-tables
+  "`saved-tests`, each with `k` set to the Table of the row of `subject-model` that its `subject-key` names, or nil."
+  [k saved-tests subject-key subject-model]
+  (let [tables (into {}
+                     (map (juxt :subject_id #(dissoc % :subject_id)))
+                     (data-testing.db/subject-tables subject-model
+                                                     (into [] (comp (keep subject-key) (distinct)) saved-tests)))]
+    (mapv #(assoc % k (get tables (subject-key %))) saved-tests)))
+
 (methodical/defmethod t2/batched-hydrate [::saved-test :last_run]
   "Add the newest run, or nil, to each saved test."
   [model _k saved-tests]

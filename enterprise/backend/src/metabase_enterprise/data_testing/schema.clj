@@ -586,23 +586,32 @@
    [:map {:closed true}
     [:last_run [:maybe ::data-test-run]]]])
 
+(mr/def ::subject-table
+  "The Table of a segment or measure test's subject, with the Database and schema that a link to it needs."
+  [:map {:closed true}
+   [:id     ms/PositiveInt]
+   [:db_id  ms/PositiveInt]
+   [:schema [:maybe :string]]])
+
 (mr/def ::segment-test.response
-  "A segment test as the read endpoints return it, with its newest run and `can_run`: whether the current user has the
+  "A segment test as the read endpoints return it, with the Table of its segment, its newest run and `can_run`: whether the current user has the
   permissions that a run needs, the segment is not archived, and the user may read the test fixtures that the inputs
   name, all of which exist. A run of a test with `can_run` true can still be refused for other reasons, such as an
   input that lacks a column the segment reads."
   [:merge
    ::segment-test
    [:map {:closed true}
+    [:table    [:maybe ::subject-table]]
     [:last_run [:maybe ::data-test-run]]
     [:can_run  :boolean]]])
 
 (mr/def ::measure-test.response
-  "A measure test as the read endpoints return it, with its newest run and `can_run`. `can_run` means for a measure
+  "A measure test as the read endpoints return it, with the Table of its measure, its newest run and `can_run`. `can_run` means for a measure
   what `::segment-test.response` says it means for a segment."
   [:merge
    ::measure-test
    [:map {:closed true}
+    [:table    [:maybe ::subject-table]]
     [:last_run [:maybe ::data-test-run]]
     [:can_run  :boolean]]])
 
