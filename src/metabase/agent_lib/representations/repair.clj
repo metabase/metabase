@@ -83,6 +83,65 @@
     (:and [op (non-map :guard (not (map? non-map))) & args] #'clause-like?) (into [op {} non-map] args)))
 
 ;;; ============================================================
+;;; Pass 0.5 -- unwrap clauses wrapped as `{"Value": clause}`.
+;;;
+;;; Microsoft Copilot Studio sends each entry of a clause list as `{"Value": clause}` with `null`
+;;; options, e.g. `[{"Value": ["count", null]}]`; the issue that reported it suspects Power Fx, which
+;;; stores a list as a one-column table named `Value`. Arrays nested inside a clause come without the
+;;; wrapper. The pass walks the query's stages and their joins and unwraps only the entries of their
+;;; clause lists, so a map form of `expressions` keeps an expression named `Value` or `aggregation`.
+;;; ============================================================
+
+(def ^:private stage-clause-list-keys
+  ["filters" "aggregation" "breakout" "order-by" "fields" "expressions"])
+
+(def ^:private join-clause-list-keys
+  ["conditions" "fields"])
+
+(defn- value-wrapper?
+  [x]
+  (and (map? x)
+       (= 1 (count x))
+       (vector? (get x "Value"))))
+
+(defn- unwrap-clause-lists
+  "`m` with each `{\"Value\": clause}` entry of the clause lists under `ks` replaced by its clause."
+  [m ks]
+  (reduce (fn [m k]
+            (let [entries (get m k)]
+              (cond-> m
+                (and (sequential? entries) (some value-wrapper? entries))
+                (assoc k (mapv #(if (value-wrapper? %) (get % "Value") %) entries)))))
+          m
+          ks))
+
+(defn- update-maps-under
+  "`m` with `f` applied to each map in the list under `k`."
+  [m k f]
+  (cond-> m
+    (sequential? (get m k)) (update k (partial mapv #(if (map? %) (f %) %)))))
+
+(declare ^:private unwrap-value-wrappers-in-stage)
+
+(defn- unwrap-value-wrappers-in-join
+  [join]
+  (-> join
+      (unwrap-clause-lists join-clause-list-keys)
+      (update-maps-under "stages" unwrap-value-wrappers-in-stage)))
+
+(defn- unwrap-value-wrappers-in-stage
+  [stage]
+  (-> stage
+      (unwrap-clause-lists stage-clause-list-keys)
+      (update-maps-under "joins" unwrap-value-wrappers-in-join)))
+
+(defn- unwrap-value-wrappers*
+  [query]
+  (if (map? query)
+    (update-maps-under query "stages" unwrap-value-wrappers-in-stage)
+    query))
+
+;;; ============================================================
 ;;; Pass 1.7 -- unwrap nested `[field opts [field inner-opts target]]` clauses.
 ;;;
 ;;; LLMs occasionally write a `field` clause that wraps another `field` clause, e.g.
@@ -3549,6 +3608,7 @@
   "Pure-shape passes that don't require a metadata provider. Takes and returns the `[query fired]` of [[run-pass]]."
   [state]
   (-> state
+      (run-pass #'unwrap-value-wrappers*)
       ;; Run before Pass 1 (`ensure-clause-options*`): a values-list like
       ;; `["alice" "bob"]` looks like a bare clause to Pass 1, which would corrupt it.
       (run-pass #'normalise-list-value-comparisons*)
@@ -3579,6 +3639,7 @@
   The `::repr/original-stage-indexes` metadata maps each returned stage to its index in the original input.
 
   Passes:
+    0.5. unwrap a clause-list entry written as `{\"Value\": clause}` to the clause;
     1. ensure every clause vector has an options map at position 2;
     1.5. normalise `expressions:` shape - accept map form `{Name: clause, …}` or the
        canonical sequential form, always output sequential with `lib/expression-name`
