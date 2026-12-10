@@ -28,13 +28,19 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-query-params-use-kebab-case
                       :metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :get "/"
-  "Fetch a list of all GTAPs currently in use, or a single GTAP if both `group_id` and `table_id` are provided."
+  "Fetch a list of all GTAPs currently in use, or a single GTAP if both `group_id` and `table_id` are provided. The
+  questions of a single GTAP each have a `state`: null for the top sandbox question, and `current`, `changed`,
+  `archived` or `deleted` for each snapshot, with `reread_error` on a snapshot whose source question cannot be copied
+  now."
   [_route-params
    {:keys [group_id table_id]} :- [:map {:closed true}
                                    [:group_id {:optional true} [:maybe ms/PositiveInt]]
                                    [:table_id {:optional true} [:maybe ms/PositiveInt]]]]
   (if (and group_id table_id)
-    (some-> (sandbox.db/sandbox-for-group-and-table group_id table_id) vector sandbox.questions/assoc-questions first)
+    (some-> (sandbox.db/sandbox-for-group-and-table group_id table_id)
+            vector
+            (sandbox.questions/assoc-questions {:states? true})
+            first)
     (sandbox.questions/assoc-questions (sandbox.db/sandboxes))))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
@@ -42,10 +48,10 @@
 ;;
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :get "/:id"
-  "Fetch GTAP by `id`"
+  "Fetch GTAP by `id`, each of its questions with its `state`."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
-  (first (sandbox.questions/assoc-questions [(api/check-404 (sandbox.db/sandbox id))])))
+  (first (sandbox.questions/assoc-questions [(api/check-404 (sandbox.db/sandbox id))] {:states? true})))
 
 (api.macros/defendpoint :get "/:id/failure" :- ::sandbox.schema/upgrade-failure.response
   "Why the sandbox with `id` failed its upgrade. 404 unless it failed."
@@ -109,21 +115,39 @@
   copy that reads the replacements; these copies are added to `questions`. The response then also has:
 
   - `replacements`: the id of each replaced question's replacement, by the replaced question's id;
-  - `query`: the draft query, reading the replacements."
+  - `query`: the draft query, reading the replacements and the copy of each saved question it read directly;
+  - `added`: the ids of the sandbox questions `query` reads that are copies of questions the draft read through no
+    sandbox question;
+  - `dropped`: the ids of the sandbox questions the draft read whose original `query` no longer reads.
+
+  `reread_ids`, which needs `query`, re-reads the snapshots with those ids, sandbox questions that `query` reads: it
+  copies their source questions again, with what each reads, and replaces those snapshots and the snapshots they read
+  at any depth. A snapshot whose source question is deleted or archived is refused."
   [_route-params
    _query-params
-   {:keys [card_ids query snapshot_ids]}
+   {:keys [card_ids reread_ids query snapshot_ids]}
    :- [:map {:closed true}
-       [:card_ids     [:sequential {:min 1} ::lib.schema.id/card]]
+       [:card_ids     {:optional true} [:sequential ::lib.schema.id/card]]
+       [:reread_ids   {:optional true} [:sequential ::lib.schema.id/card]]
        [:query        {:optional true} [:maybe ::lib-be.schema/maybe-legacy-query]]
        [:snapshot_ids {:optional true} [:sequential ::lib.schema.id/card]]]]
-  (let [{:keys [copies copy-ids] :as result}
-        (queries/copy-questions! card_ids (cond-> {:creator-id api/*current-user-id*}
-                                            query              (assoc :draft-query query)
-                                            (seq snapshot_ids) (assoc :snapshot-ids snapshot_ids)))]
+  (when (and (seq reread_ids) (nil? query))
+    (throw (ex-info (tru "A re-read needs the draft query of the sandbox in query.")
+                    {:status-code 400, :error-code "reread-needs-query"})))
+  (let [reread  (when (seq reread_ids)
+                  (sandbox.questions/reread-source-ids query reread_ids))
+        to-copy (vec (distinct (concat card_ids reread)))
+        _       (when (empty? to-copy)
+                  (throw (ex-info (tru "Give the questions to copy in card_ids or the snapshots to re-read in reread_ids.")
+                                  {:status-code 400, :error-code "nothing-to-copy"})))
+        {:keys [copies copy-ids] :as result}
+        (queries/copy-questions! to-copy (cond-> {:creator-id api/*current-user-id*}
+                                           query              (assoc :draft-query query)
+                                           (seq snapshot_ids) (assoc :snapshot-ids snapshot_ids)
+                                           (seq reread)       (assoc :reread-ids reread)))]
     (cond-> {:questions (sandbox.questions/question-nodes copies)
              :copy_ids  copy-ids}
-      query (merge (select-keys result [:replacements])
+      query (merge (select-keys result [:replacements :added :dropped])
                    {:query (lib/prepare-for-serialization (:query result))}))))
 
 (api.macros/defendpoint :post "/translate" :- ::sandbox.schema/translate.response

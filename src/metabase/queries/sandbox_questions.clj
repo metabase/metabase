@@ -378,24 +378,41 @@
   (let [{:keys [cards refs]}  (reached-questions (vec (lib/all-source-card-ids draft-query)))
         replaced              (replaced-snapshots cards copy-ids)
         [copies replacements] (copy-snapshots-above! (snapshots-above refs replaced) cards refs replaced
-                                                     collection-id creator-id)]
+                                                     collection-id creator-id)
+        query                 (lib/replace-card-ids draft-query (merge copy-ids replacements))
+        after                 (:cards (reached-questions (vec (lib/all-source-card-ids query))))
+        original              (fn [card] (or (:source_question_id card) [:copy (:id card)]))
+        originals             (fn [cards] (into #{} (comp (filter card/sandbox-question?) (map original)) (vals cards)))
+        not-in                (fn [cards originals]
+                                (into (sorted-set)
+                                      (comp (filter card/sandbox-question?) (remove (comp originals original)) (map :id))
+                                      (vals cards)))]
     {:copies       copies
      :replacements replacements
-     :query        (lib/replace-card-ids draft-query replacements)}))
+     :query        query
+     :added        (vec (not-in after (originals cards)))
+     :dropped      (vec (not-in cards (originals after)))}))
 
 (defn- reused-snapshots
   "The id of the snapshot to reuse for each original, by the original's id: the sandbox questions among `cards` that
-  have a source question. Of two snapshots of one original, which a saved sandbox never holds, the newest."
-  [cards]
-  (into {}
-        (map (juxt :source_question_id :id))
-        (sort-by :id (filter #(and (card/sandbox-question? %) (:source_question_id %)) (vals cards)))))
+  have a source question, apart from those of `reread-ids` and the snapshots they read at any depth. Of two snapshots
+  of one original, which a saved sandbox never holds, the newest."
+  [{:keys [cards refs]} reread-ids]
+  (let [snapshots (sort-by :id (filter #(and (card/sandbox-question? %) (:source_question_id %)) (vals cards)))
+        reread    (reach refs (keep #(when (contains? reread-ids (:source_question_id %)) (:id %)) snapshots))]
+    (into {}
+          (keep (fn [{:keys [id source_question_id]}]
+                  (when-not (contains? reread id)
+                    [source_question_id id])))
+          snapshots)))
 
 (mu/defn copy-questions! :- [:map
                              [:copies       [:sequential ::queries.schema/card]]
                              [:copy-ids     [:map-of ::lib.schema.id/card ::lib.schema.id/card]]
                              [:replacements {:optional true} [:map-of ::lib.schema.id/card ::lib.schema.id/card]]
-                             [:query        {:optional true} ::lib.schema/query]]
+                             [:query        {:optional true} ::lib.schema/query]
+                             [:added        {:optional true} [:sequential ::lib.schema.id/card]]
+                             [:dropped      {:optional true} [:sequential ::lib.schema.id/card]]]
   "Copy the Cards with `card-ids`, and every Card they read at any depth through source cards, joins, `{{#card}}` tags
   and metrics, into new sandbox questions that no sandbox uses yet, and return the copies, those of `card-ids` first in
   their order, and `:copy-ids`, the id of the copy of each original by the original's id. Each copy keeps its
@@ -411,11 +428,16 @@
 
   - `:creator-id`, the creator of the copies; each copy takes its original's creator by default.
   - `:snapshot-ids`, sandbox questions of the draft besides those `:draft-query` reaches.
+  - `:reread-ids`, originals among `card-ids` to copy again although the draft has a snapshot of them. Their snapshots
+    and the snapshots those read at any depth are not reused.
   - `:draft-query`, the draft query of a top sandbox question. Each sandbox question that it reaches and whose source
     question was copied now is replaced by that copy. Each sandbox question above a replaced one is replaced by a new
     copy that reads the replacements; these copies are appended to `:copies`. The result then also has:
     - `:replacements`: the id of each replaced question's replacement, by the replaced question's id;
-    - `:query`: the draft query, reading the replacements.
+    - `:query`: the draft query, reading the replacements and the copy of each original it read directly;
+    - `:added`: the ids of the sandbox questions `:query` reaches that are copies of originals the draft reached
+      through no sandbox question;
+    - `:dropped`: the ids of the sandbox questions the draft reached whose original `:query` no longer reaches.
 
   Throws a 400 with a `:reason`, and leaves no copy behind, when a question cannot be copied: `:missing-question`,
   `:circular-reference`, or a reason of [[inline-snippets-segments-and-measures]]; and with `:no-sandbox-questions`
@@ -424,14 +446,15 @@
    opts     :- [:maybe [:map {:closed true}
                         [:creator-id   {:optional true} ::lib.schema.id/user]
                         [:draft-query  {:optional true} ::lib.schema/query]
-                        [:snapshot-ids {:optional true} [:sequential ::lib.schema.id/card]]]]]
+                        [:snapshot-ids {:optional true} [:sequential ::lib.schema.id/card]]
+                        [:reread-ids   {:optional true} [:sequential ::lib.schema.id/card]]]]]
   (let [collection-id (or (collections/sandbox-questions-collection-id)
                           (throw (refusal :no-sandbox-questions
                                           (tru "Questions can only be copied into sandbox questions in the main app, not in a remote sync worktree.")
                                           {})))
         draft-ids     (into (vec (some-> (:draft-query opts) lib/all-source-card-ids)) (:snapshot-ids opts))
         reused        (if (seq draft-ids)
-                        (reused-snapshots (:cards (reached-questions (vec (distinct draft-ids)))))
+                        (reused-snapshots (reached-questions (vec (distinct draft-ids))) (set (:reread-ids opts)))
                         {})
         id->original  (read-originals (remove reused card-ids) (set (keys reused)))
         layers        (copy-layers id->original)]
@@ -453,7 +476,7 @@
                                (into (:copies draft)))
                  :copy-ids (apply dissoc copy-ids (remove (into (set card-ids) (mapcat :reused-refs) (vals id->original))
                                                           (keys reused)))}
-          draft (merge (select-keys draft [:replacements :query])))))))
+          draft (merge (select-keys draft [:replacements :query :added :dropped])))))))
 
 ;;; ------------------------------------------------ Comparing -----------------------------------------------------
 
@@ -550,3 +573,47 @@
                             (catch StackOverflowError e
                               {:error e}))]))
           copy-ids)))
+
+(def ^:private snapshot-state
+  [:map {:closed true}
+   [:state [:enum :current :changed :archived :deleted]]
+   [:error {:optional true} [:map {:closed true}
+                             [:reason  :keyword]
+                             [:message :string]]]])
+
+(defn- live-snapshot-state
+  [{source-id :source_question_id, :as snapshot} id->original original->stored]
+  (let [error (copy-error (originals-reached id->original source-id))]
+    (cond
+      (:reason (ex-data error))
+      {:state :changed, :error {:reason (:reason (ex-data error)), :message (ex-message error)}}
+
+      error
+      (throw error)
+
+      (copy-differs? (id->original source-id) snapshot original->stored)
+      {:state :changed}
+
+      :else
+      {:state :current})))
+
+(mu/defn snapshot-states :- [:map-of ::lib.schema.id/card snapshot-state]
+  "The state of each of `snapshots`, the snapshots of one sandbox, by id. Nothing is copied.
+
+  - `:deleted`: its source question no longer exists, or it has none
+  - `:archived`: its source question is archived
+  - `:changed`: a copy of its source question taken now would differ in query or type, two references being equal
+    when they lead to copies of the same original; or its source question cannot be copied now, the refusal then
+    given as `:error`, `{:reason :message}`
+  - `:current`: otherwise"
+  [snapshots :- [:sequential ::queries.schema/card]]
+  (let [id->original     (read-originals (into [] (comp (keep :source_question_id) (distinct)) snapshots))
+        original->stored (into {} (map (juxt :source_question_id :id)) snapshots)]
+    (into {}
+          (map (fn [{id :id, source-id :source_question_id, :as snapshot}]
+                 (let [source (:card (get id->original source-id))]
+                   [id (cond
+                         (nil? source)      {:state :deleted}
+                         (:archived source) {:state :archived}
+                         :else              (live-snapshot-state snapshot id->original original->stored))])))
+          snapshots)))

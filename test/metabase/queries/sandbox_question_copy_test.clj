@@ -332,4 +332,9 @@
               {:keys [copies copy-ids]} (queries/copy-questions! [y] {:snapshot-ids [x-copy]})]
           (is (= [] copies))
           (is (= y-copy (copy-ids y)))
-          (is (= before (newest-card-id))))))))
+          (is (= before (newest-card-id)))))
+      (testing "a re-read copies the original again, with what its snapshot reads, and replaces those snapshots"
+        (let [{:keys [copy-ids replacements query]} (queries/copy-questions! [x] {:draft-query draft, :reread-ids [x]})]
+          (is (= {x-copy (copy-ids x), y-copy (copy-ids y)} replacements))
+          (is (= #{(copy-ids x)} (lib/all-source-card-ids query)))
+          (is (= (card-rows y) (card-rows (copy-ids y)))))))))

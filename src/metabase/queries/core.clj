@@ -77,6 +77,7 @@
  [metabase.queries.sandbox-questions
   copy-questions!
   fresh-copy-differences
+  snapshot-states
   inline-snippets-segments-and-measures
   query-of-card?
   question-references

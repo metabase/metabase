@@ -143,6 +143,40 @@
                            attribute)
                       {:attribute attribute})))))
 
+(defn- check-rereadable
+  [cards draft-ids sources id]
+  (let [card      (cards id)
+        source-id (:source_question_id card)
+        source    (sources source-id)]
+    (cond
+      (not (and (contains? draft-ids id) (queries/sandbox-question? card)))
+      (throw (refusal :not-a-snapshot
+                      (tru "Question {0} is not a snapshot that the draft query uses." id)
+                      {:card-id id}))
+
+      (nil? source)
+      (throw (refusal :source-question-deleted
+                      (tru "The source question of snapshot {0} was deleted, so it cannot be re-read." id)
+                      {:card-id id, :source-question-id source-id}))
+
+      (:archived source)
+      (throw (refusal :source-question-archived
+                      (tru "The source question {0} of snapshot {1} is archived, so it cannot be re-read." source-id id)
+                      {:card-id id, :source-question-id source-id})))))
+
+(defn reread-source-ids
+  "The ids of the source questions of the snapshots with `reread-ids`, in their order, for a re-read of them in
+  `draft-query`, the draft query of a top sandbox question. Throws a 400 with a `:reason` unless each is a snapshot
+  that the draft reaches, whose source question exists and is not archived."
+  [draft-query reread-ids]
+  (let [{:keys [cards refs]} (queries/reached-questions (vec (lib/all-source-card-ids draft-query)))
+        draft-ids            (queries/reach refs (lib/all-source-card-ids draft-query))
+        source-ids           (into [] (comp (keep #(:source_question_id (cards %))) (distinct)) reread-ids)
+        sources              (if (seq source-ids) (sandbox.db/card-rows-by-ids source-ids) {})]
+    (doseq [id reread-ids]
+      (check-rereadable cards draft-ids sources id))
+    (vec (distinct (map #(:source_question_id (cards %)) reread-ids)))))
+
 (defn- draft-snapshots
   "The sandbox questions among `snapshot-ids` that were copied from a question, in id order."
   [snapshot-ids]
@@ -231,24 +265,43 @@
         (recur (conj order id) (conj seen id) (into (pop stack) (reverse (sort (refs id))))))
       order)))
 
+(defn- assoc-state
+  [node states]
+  (let [{:keys [state error]} (states (:id node))]
+    (cond-> (assoc node :state (some-> state name))
+      error (assoc :reread_error {:error_code (name (:reason error)), :message (:message error)}))))
+
 (defn- sandbox-questions
-  [top owned]
+  [top owned states?]
   (if top
     (let [cards (into {(:id top) top} (map (juxt :id identity)) owned)
-          refs  (into {} (map (fn [[id card]] [id (filter cards (queries/question-references card))])) cards)]
-      (mapv #(question-node (cards %) (refs %)) (tree-order refs (:id top))))
+          refs  (into {} (map (fn [[id card]] [id (filter cards (queries/question-references card))])) cards)
+          order (tree-order refs (:id top))
+          nodes (mapv #(question-node (cards %) (refs %)) order)]
+      (if states?
+        (let [states (queries/snapshot-states (mapv cards (rest order)))]
+          (mapv #(assoc-state % states) nodes))
+        nodes))
     []))
 
 (defn assoc-questions
   "`sandboxes` with `:questions`, the API form of the sandbox questions of each: its card, the top sandbox question,
-  first, then each sandbox question it reads at any depth, in depth-first order from the top, each question once."
-  [sandboxes]
-  (let [card-ids    (into [] (comp (keep :card_id) (distinct)) sandboxes)
-        tops        (if (seq card-ids) (sandbox.db/card-rows-by-ids card-ids) {})
-        sandbox-ids (into [] (keep :id) sandboxes)
-        owned       (if (seq sandbox-ids)
-                      (group-by :sandbox_id (sandbox.db/sandbox-questions-of-sandboxes sandbox-ids))
-                      {})]
-    (mapv (fn [{:keys [id card_id] :as sandbox}]
-            (assoc sandbox :questions (sandbox-questions (tops card_id) (owned id))))
-          sandboxes)))
+  first, then each sandbox question it reads at any depth, in depth-first order from the top, each question once.
+
+  With `:states? true`, each question also has `:state`: nil for the top sandbox question, and for each snapshot
+  `\"current\"`, `\"changed\"`, `\"archived\"` or `\"deleted\"`, compared in memory with its source question as it is
+  now; a snapshot whose source question cannot be copied now also has `:reread_error`. The states read the source
+  questions of each sandbox and every Card they read, a read per level for each sandbox, so they are meant for a read
+  of one sandbox."
+  ([sandboxes]
+   (assoc-questions sandboxes nil))
+  ([sandboxes {:keys [states?]}]
+   (let [card-ids    (into [] (comp (keep :card_id) (distinct)) sandboxes)
+         tops        (if (seq card-ids) (sandbox.db/card-rows-by-ids card-ids) {})
+         sandbox-ids (into [] (keep :id) sandboxes)
+         owned       (if (seq sandbox-ids)
+                       (group-by :sandbox_id (sandbox.db/sandbox-questions-of-sandboxes sandbox-ids))
+                       {})]
+     (mapv (fn [{:keys [id card_id] :as sandbox}]
+             (assoc sandbox :questions (sandbox-questions (tops card_id) (owned id) states?)))
+           sandboxes))))

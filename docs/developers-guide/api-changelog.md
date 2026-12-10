@@ -57,22 +57,32 @@ summary: Breaking changes to the Metabase API, listed by release.
 - New `POST /api/mt/gtap/copy` (superuser, Sandboxes feature; returns `200 OK`) creates unowned sandbox questions
   (copies, also called snapshots) from saved questions, models, or metrics, transitively copying every question they
   reference at any depth with snippets, segments, and measures inlined so each copy references only copies.
-  - **Request:** `card_ids` (required, non-empty list of card IDs to copy), optional `query` (a sandbox's draft query,
-    which may already reference copies), and optional `snapshot_ids` (additional copy IDs held by the draft).
+  - **Request:** optional `card_ids` (list of card IDs to copy), optional `reread_ids` (copy IDs reachable from `query`
+    whose original questions should be copied fresh along with what they reference; requires `query`, and refuses copies
+    whose original was deleted or archived with `400 Bad Request`), optional `query` (a sandbox's draft query, which may
+    already reference copies), and optional `snapshot_ids` (additional copy IDs held by the draft). At least one of
+    `card_ids` or `reread_ids` must be provided.
   - **Reuse:** if `query` or `snapshot_ids` already reaches (directly or transitively) a copy of an original question,
-    that original is not copied again and the existing copy is reused. If multiple copies of the same original are
-    reachable across `query` and `snapshot_ids`, the copy with the highest `id` is chosen. Reused copies appear in
-    `copy_ids` (for originals in `card_ids` or referenced by a new copy) and are omitted from `questions`.
+    that original is not copied again and the existing copy is reused, except for copies in `reread_ids` and the copies
+    they reference at any depth, which are not reused. If multiple reusable copies of the same original are reachable
+    across `query` and `snapshot_ids`, the copy with the highest `id` is chosen. Reused copies appear in `copy_ids` (for
+    originals in `card_ids` or referenced by a new copy) and are omitted from `questions`.
   - **Response:** `questions` (newly created copies in the same object shape as sandbox `questions`, with new copies for
-    `card_ids` first) and `copy_ids` (map of original card ID to copy card ID, new or reused, for each card in
-    `card_ids` and each card referenced by a new copy). When `query` is provided, the response also includes:
+    `card_ids` first) and `copy_ids` (map of original card ID to copy card ID, new or reused, for each card copied or
+    referenced by a new copy). When `query` is provided, the response also includes:
     - `replacements`: map of replaced copy ID to replacement copy ID for copies reachable from `query` that were
-      superseded by a higher-ID copy of the same original (for example from `snapshot_ids` or elsewhere in `query`); any
-      copy referencing a replaced copy is replaced by a new copy appended to `questions`.
-    - `query`: the draft query updated with `replacements` (direct references to original `card_ids` in `query` are not
-      rewritten).
-  - Returns `400 Bad Request` with an `error-code` and creates no copies if any question cannot be copied
-    (`missing-question`, `circular-reference`, inlining errors, or `no-sandbox-questions` in a remote sync worktree).
+      superseded by a fresh copy from `reread_ids` or by a higher-ID copy of the same original; any copy referencing a
+      replaced copy is replaced by a new copy appended to `questions`.
+    - `query`: the draft query updated with `replacements`, and with direct references to originals in `copy_ids`
+      replaced by their copies.
+    - `added`: IDs of copies reachable from the returned `query` whose original had no copy reachable from the draft
+      `query`.
+    - `dropped`: IDs of copies reachable from the draft `query` whose original no longer has a copy reachable from the
+      returned `query`.
+  - Returns `400 Bad Request` with an `error-code` and creates no copies if the request is invalid or any question cannot
+    be copied (`reread-needs-query`, `nothing-to-copy`, `not-a-snapshot`, `source-question-deleted`,
+    `source-question-archived`, `missing-question`, `circular-reference`, inlining errors, or `no-sandbox-questions` in
+    a remote sync worktree).
 
 - New `POST /api/mt/gtap/translate` (superuser, Sandboxes feature; returns `200 OK`, writes nothing) translates card
   references in a sandbox draft `query` between the draft's copies (`snapshot_ids`) and the original saved questions

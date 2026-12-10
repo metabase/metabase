@@ -425,6 +425,28 @@
                                                                    (lib.metadata/field mp (mt/id :venues :id)))]))]
            (is (=? {:error-code "duplicate-snapshot"} (put-gtap! sandbox-id {:query two-copies} 400)))))))))
 
+(deftest copy-repoints-draft-at-picked-question-test
+  (testing "a draft that reads the saved question being copied comes back reading the copy"
+    (met/do-with-venues-sandbox!
+     (fn [sandbox-id _group-id]
+       (let [y        (met/create-question! (queries.tu/price-venues-query 1))
+             x        (met/create-question! (queries.tu/card-query y))
+             mp       (mt/metadata-provider)
+             draft    (lib/join (queries.tu/card-query x)
+                                (lib/join-clause (lib.metadata/card mp y)
+                                                 [(lib/= (lib.metadata/field mp (mt/id :venues :id))
+                                                         (lib.metadata/field mp (mt/id :venues :id)))]))
+             {:keys [copy_ids query added dropped]} (copy! [x y] draft)
+             copies   (set (vals copy_ids))]
+         (is (= 2 (count copies)))
+         (is (= copies (set (lib/all-source-card-ids (lib/query mp query)))))
+         (testing "the copies of the questions the draft read directly count as added"
+           (is (= (sort copies) added))
+           (is (= [] dropped)))
+         (testing "and is a draft a write accepts"
+           (put-gtap! sandbox-id {:query query})
+           (is (= met/price-1-venues (met/venue-count)))))))))
+
 (deftest admins-load-and-run-sandbox-questions-test
   (met/do-with-venues-sandbox!
    (fn [sandbox-id _group-id]
