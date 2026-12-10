@@ -5,14 +5,17 @@ import { t } from "ttag";
 import NoResults from "assets/img/no_results.svg";
 import { DateTime } from "metabase/common/components/DateTime";
 import { EmptyState } from "metabase/common/components/EmptyState";
+import { Link } from "metabase/common/components/Link";
 import { DelayedLoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper/DelayedLoadingAndErrorWrapper";
 import { PaginationControls } from "metabase/common/components/PaginationControls";
+import { useHasTokenFeature } from "metabase/common/hooks";
 import {
   type QueryParam,
   type UrlStateConfig,
   getFirstParamValue,
   useUrlState,
 } from "metabase/common/hooks/use-url-state";
+import { trackMonitorSectionClicked } from "metabase/common/monitor/analytics";
 import CS from "metabase/css/core/index.css";
 import { useLocation } from "metabase/router";
 import { SettingsPageWrapper } from "metabase/settings-components";
@@ -28,6 +31,7 @@ import {
   type TreeTableColumnDef,
   useTreeTableInstance,
 } from "metabase/ui";
+import * as Urls from "metabase/urls";
 import {
   OAUTH_CLIENT_EVENT_TYPES,
   type OAuthAuthorization,
@@ -86,6 +90,8 @@ export const OAuthAuthorizationsPage = () => {
     urlStateConfig,
   );
 
+  const hasSessionManagementFeature = useHasTokenFeature("session-management");
+
   const { data, isLoading, error } = useListOAuthAuthorizationsQuery(
     {
       limit: OAUTH_PAGE_SIZE,
@@ -109,24 +115,34 @@ export const OAuthAuthorizationsPage = () => {
       mx="auto"
       p="xxl"
     >
-      <Select
-        data={[
-          { value: ALL_EVENT_TYPES, label: t`All events` },
-          ...OAUTH_CLIENT_EVENT_TYPES.map((value) => ({
-            value,
-            label: getOAuthEventTypeLabel(value),
-          })),
-        ]}
-        value={eventType}
-        onChange={(value) =>
-          patchUrlState({
-            eventType: value ?? ALL_EVENT_TYPES,
-            page: 0,
-          })
-        }
-        aria-label={t`Filter by event`}
-        style={{ alignSelf: "start" }}
-      />
+      <Group justify="space-between">
+        <Select
+          data={[
+            { value: ALL_EVENT_TYPES, label: t`All events` },
+            ...OAUTH_CLIENT_EVENT_TYPES.map((value) => ({
+              value,
+              label: getOAuthEventTypeLabel(value),
+            })),
+          ]}
+          value={eventType}
+          onChange={(value) =>
+            patchUrlState({
+              eventType: value ?? ALL_EVENT_TYPES,
+              page: 0,
+            })
+          }
+          aria-label={t`Filter by event`}
+        />
+        {hasSessionManagementFeature && (
+          <Link
+            to={Urls.monitorOAuthClients()}
+            variant="brand"
+            onClick={() => trackMonitorSectionClicked("oauth-clients")}
+          >
+            {t`Manage clients`}
+          </Link>
+        )}
+      </Group>
 
       <AuthorizationsTable
         authorizations={authorizations}

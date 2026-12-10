@@ -133,6 +133,14 @@ jest.mock("metabase-enterprise/monitor/dependency-diagnostics/pages", () => ({
 jest.mock("metabase-enterprise/monitor/content-diagnostics/pages", () => ({
   StaleContentPage: () => <div>{"Stale content page"}</div>,
 }));
+jest.mock(
+  "metabase-enterprise/monitor/oauth-client-management/OAuthClientsPage",
+  () => ({
+    OAuthClientsPage: () => (
+      <div data-testid="oauth-clients-page">{"OAuth clients"}</div>
+    ),
+  }),
+);
 
 jest.mock("metabase/monitor/tools/components/Logs", () => {
   const { Outlet } = jest.requireActual("metabase/router");
@@ -430,6 +438,7 @@ describe("monitor routes", () => {
         hasPremiumFeature.mockImplementation(
           (feature) => hasFeature || feature !== "session-management",
         );
+        setupEnterpriseOnlyPlugin("monitor_oauth_client_management");
       };
 
       it("shows the upsell to an admin whose token lacks the session-management feature", async () => {
@@ -444,6 +453,22 @@ describe("monitor routes", () => {
           screen.queryByTestId("oauth-clients-page"),
         ).not.toBeInTheDocument();
       });
+
+      it.each([Urls.monitorOAuthClients()])(
+        "renders the page at %s with the session-management feature",
+        async (initialRoute) => {
+          setupOAuthClientManagement({ hasFeature: true });
+
+          setup({ initialRoute });
+
+          expect(
+            await screen.findByTestId("oauth-clients-page"),
+          ).toBeInTheDocument();
+          expect(
+            screen.queryByText(OAUTH_CLIENTS_UPSELL_TITLE),
+          ).not.toBeInTheDocument();
+        },
+      );
 
       it.each([{ hasFeature: true }, { hasFeature: false }])(
         "blocks the OAuth clients route when its guard denies (feature: $hasFeature)",

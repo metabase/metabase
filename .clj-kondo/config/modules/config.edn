@@ -4751,6 +4751,16 @@
            util}
    :model-imports #{:model/NativeQuerySnippet}}
 
+  enterprise/oauth-client-management
+  {:team "Security"
+   :api  #{metabase-enterprise.oauth-client-management.api}
+   :uses #{api
+           funnysql
+           mcp.oauth-server
+           request
+           users
+           util}}
+
   enterprise/permissions
   {:team "Security"
    :ns-prefix "metabase-enterprise.advanced-permissions"

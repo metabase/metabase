@@ -3,12 +3,14 @@ import fetchMock from "fetch-mock";
 import type { ReactNode } from "react";
 
 import { setupOAuthAuthorizationsEndpoint } from "__support__/server-mocks";
+import { mockSettings } from "__support__/settings";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
 import { Route } from "metabase/router";
 import type { ListOAuthAuthorizationsResponse } from "metabase-types/api";
 import {
   createMockListOAuthAuthorizationsResponse,
   createMockOAuthAuthorization,
+  createMockTokenFeatures,
 } from "metabase-types/api/mocks";
 
 import { OAuthAuthorizationsPage } from "./OAuthAuthorizationsPage";
@@ -47,16 +49,26 @@ jest.mock("metabase/ui/components/data-display/TreeTable/TreeTable", () => {
   };
 });
 
+jest.mock("metabase/common/monitor/analytics", () => ({
+  trackMonitorSectionClicked: jest.fn(),
+}));
+
+const { trackMonitorSectionClicked } = jest.requireMock(
+  "metabase/common/monitor/analytics",
+);
+
 const PATHNAME = "/admin/metabot/mcp/authorizations";
 
 const setup = ({
   response = createMockListOAuthAuthorizationsResponse(),
   error = false,
   initialRoute = PATHNAME,
+  hasSessionManagement = false,
 }: {
   response?: ListOAuthAuthorizationsResponse;
   error?: boolean;
   initialRoute?: string;
+  hasSessionManagement?: boolean;
 } = {}) => {
   if (error) {
     fetchMock.get("path:/api/oauth/authorizations", { status: 500 });
@@ -64,9 +76,15 @@ const setup = ({
     setupOAuthAuthorizationsEndpoint(response);
   }
 
+  const settings = mockSettings({
+    "token-features": createMockTokenFeatures({
+      "session-management": hasSessionManagement,
+    }),
+  });
+
   return renderWithProviders(
     <Route path={PATHNAME} element={<OAuthAuthorizationsPage />} />,
-    { withRouter: true, initialRoute },
+    { withRouter: true, initialRoute, storeInitialState: { settings } },
   );
 };
 
@@ -347,6 +365,33 @@ describe("OAuthAuthorizationsPage", () => {
     await waitFor(() => {
       expect(lastCallUrl()).toContain(`offset=${OAUTH_PAGE_SIZE}`);
     });
+  });
+
+  it("links to the Monitor clients page when session management is licensed", async () => {
+    setup({ hasSessionManagement: true });
+
+    const link = await screen.findByRole("link", { name: "Manage clients" });
+    expect(link).toHaveAttribute("href", "/monitor/oauth-clients");
+  });
+
+  it("reports the OAuth clients section when the link is clicked", async () => {
+    setup({ hasSessionManagement: true });
+    trackMonitorSectionClicked.mockClear();
+
+    await userEvent.click(
+      await screen.findByRole("link", { name: "Manage clients" }),
+    );
+
+    expect(trackMonitorSectionClicked).toHaveBeenCalledWith("oauth-clients");
+  });
+
+  it("does not link to the Monitor clients page without the feature", async () => {
+    setup({ hasSessionManagement: false });
+
+    await screen.findByTestId("oauth-authorizations-table");
+    expect(
+      screen.queryByRole("link", { name: "Manage clients" }),
+    ).not.toBeInTheDocument();
   });
 
   it("does not render any rows when the request fails", async () => {
