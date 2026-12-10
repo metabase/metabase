@@ -3,9 +3,10 @@
   (:require
    [clojure.core.memoize :as memoize]
    [metabase-enterprise.search.semantic.embedding :as embedding]
+   [metabase.util :as u]
    [metabase.util.log :as log])
   (:import
-   (java.util.concurrent Executors ScheduledExecutorService ThreadFactory TimeUnit)))
+   (java.util.concurrent Executors ScheduledExecutorService TimeUnit)))
 
 (set! *warn-on-reflection* true)
 
@@ -66,11 +67,7 @@
        (* base-recovery-delay-ms (bit-shift-left 1 (min failures 16)))))
 
 (defonce ^:private ^ScheduledExecutorService recovery-scheduler
-  (Executors/newSingleThreadScheduledExecutor
-   (reify ThreadFactory
-     (newThread [_ runnable]
-       (doto (Thread. runnable "embedding-circuit-recovery")
-         (.setDaemon true))))))
+  (Executors/newSingleThreadScheduledExecutor (u/thread-factory "embedding-circuit-recovery")))
 
 (def ^:private initial-recovery-state
   {:claim nil, :last-start-ns nil, :delay-ms base-recovery-delay-ms, :failures 0})

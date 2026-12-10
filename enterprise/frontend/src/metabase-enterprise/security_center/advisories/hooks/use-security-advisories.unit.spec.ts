@@ -7,7 +7,10 @@ import {
   setupSecurityAdvisoriesEndpoint,
 } from "__support__/server-mocks";
 import { renderHookWithProviders, waitFor } from "__support__/ui";
-import { createAdvisory } from "metabase-types/api/mocks/security-center";
+import {
+  createAdvisory,
+  createMockAcknowledgeAdvisoryResponse,
+} from "metabase-types/api/mocks/security-center";
 
 import { useSecurityAdvisories } from "./use-security-advisories";
 
@@ -50,7 +53,10 @@ describe("useSecurityAdvisories", () => {
   it("acknowledges one advisory through the hook", async () => {
     const advisory = createAdvisory({ advisory_id: "SA-001" });
     setupSecurityAdvisoriesEndpoint([advisory]);
-    setupAcknowledgeAdvisoryEndpoint("SA-001", advisory);
+    setupAcknowledgeAdvisoryEndpoint(
+      "SA-001",
+      createMockAcknowledgeAdvisoryResponse({ advisory_id: "SA-001" }),
+    );
 
     const { result } = renderHookWithProviders(
       () => useSecurityAdvisories(),

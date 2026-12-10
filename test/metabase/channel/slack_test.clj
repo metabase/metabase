@@ -10,6 +10,7 @@
    [metabase.channel.rest.api.slack :as channel.api.slack]
    [metabase.channel.settings :as channel.settings]
    [metabase.channel.slack :as slack]
+   [metabase.events.core :as events]
    [metabase.notification.test-util :as notification.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -69,7 +70,9 @@
     (http-fake/with-fake-routes {endpoint (constantly
                                            (mock-200-response {:ok    false
                                                                :error "invalid_auth"}))}
-      (mt/with-temporary-setting-values [slack-app-token "test-token"]
+      ;; already marked invalid, so no email to the admins is queued: sent later, it lands in another test's inbox
+      (mt/with-temporary-setting-values [slack-app-token    "test-token"
+                                         slack-token-valid? false]
         (is (thrown-with-msg?
              clojure.lang.ExceptionInfo
              #"Slack API error: invalid_auth"
@@ -112,6 +115,23 @@
           (mt/with-temporary-setting-values [slack-app-token "test-token"]
             (is (= expected-result
                    (slack/conversations-list)))))))))
+
+(deftest auth-test-test
+  (let [endpoint #"^https://slack\.com/api/auth\.test.*"]
+    (test-auth! endpoint slack/auth-test)
+    (testing "returns the response when the token is valid"
+      (http-fake/with-fake-routes {endpoint (constantly (mock-200-response {:ok true, :user_id "U123"}))}
+        (mt/with-temporary-setting-values [slack-app-token "test-token"]
+          (is (=? {:ok true, :user_id "U123"} (slack/auth-test)))))))
+  (testing "a rejected token is neither marked invalid nor reported to the admins"
+    (http-fake/with-fake-routes {#"^https://slack\.com/api/auth\.test.*" (constantly (mock-200-response {:ok false, :error "invalid_auth"}))}
+      (mt/with-temporary-setting-values [slack-app-token    "test-token"
+                                         slack-token-valid? true]
+        (let [published (atom [])]
+          (with-redefs [events/publish-event! (fn [topic _] (swap! published conj topic))]
+            (is (thrown-with-msg? clojure.lang.ExceptionInfo #"invalid_auth" (slack/auth-test))))
+          (is (empty? @published))
+          (is (true? (channel.settings/slack-token-valid?))))))))
 
 (deftest valid-token?-test
   (testing "valid-token?"

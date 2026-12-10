@@ -27,15 +27,7 @@
      (when-not (:include-archived? opts)
        [:= (column :archived) false])
      [:or
-      [:exists ^:allow-subquery {:select [[[:inline 1] :one]]
-                                 :from   [[(t2/table-name :model/Collection) :synced_root]]
-                                 :where  [:and
-                                          [:= :synced_root.is_remote_synced true]
-                                          [:= :synced_root.location "/"]
-                                          [:or
-                                           [:= :synced_root.id (column :id)]
-                                           [:like (column :location)
-                                            [:concat [:literal "/"] :synced_root.id [:literal "/%"]]]]]}]
+      [:= (column :is_remote_synced) true]
       [:in (column :namespace) (mapv name always-synced)]]]))
 
 (mu/defn collection
@@ -368,19 +360,20 @@
 (mu/defn move-descendant-collections!
   "Move the Collections under the old children locations of `moves`, each `{:old-location :new-location
   :remote-synced?}`, to the new ones and set their `is_remote_synced`, except the Collections with `except-ids`, which
-  a Collection under more than one location follows the nearest of, in one statement, returning the number updated."
+  a Collection under more than one location follows the nearest of, in one statement, returning the number updated. It
+  assigns `location` last, since MySQL assigns left to right and the other column reads the old location."
   [moves      :- [:sequential [:map [:old-location :string] [:new-location :string] [:remote-synced? :boolean]]]
    except-ids :- [:sequential ::lib.schema.id/collection]]
   (let [nearest-first (sort-by (comp - count :old-location) moves)]
     (t2/query-one {:update (t2/table-name :model/Collection)
-                   :set    {:location         (into [:case]
+                   :set    {:is_remote_synced (into [:case]
+                                                    (mapcat (fn [{:keys [old-location remote-synced?]}]
+                                                              [(location-below old-location) remote-synced?]))
+                                                    nearest-first)
+                            :location         (into [:case]
                                                     (mapcat (fn [{:keys [old-location new-location]}]
                                                               [(location-below old-location)
                                                                [:replace :location old-location new-location]]))
-                                                    nearest-first)
-                            :is_remote_synced (into [:case]
-                                                    (mapcat (fn [{:keys [old-location remote-synced?]}]
-                                                              [(location-below old-location) remote-synced?]))
                                                     nearest-first)}
                    :where  [:and
                             (into [:or] (map (comp location-below :old-location)) moves)
@@ -595,6 +588,12 @@
                                                        [:in :collection_id %]]})
                          collection-ids))
 
+(defn sample-collection-ids-in
+  "The ids of the Collections with `collection-ids` that are part of the sample content (`is_sample`)."
+  [collection-ids]
+  (app-db/select-batched #(t2/select-pks-vec :model/Collection :id [:in %] :is_sample true)
+                         collection-ids))
+
 (defn unarchived-dashboard-collection-ids-in
   "The distinct `:collection_id`s of the unarchived Dashboards in the Collections with `collection-ids`."
   [collection-ids]
@@ -650,10 +649,11 @@
   [collection-ids :- [:set ::lib.schema.id/collection]]
   (into #{} (app-db/select-batched #(t2/select-pks-set :model/Collection :id [:in %] :personal_owner_id [:not= nil]) collection-ids)))
 
-(mu/defn non-api-key-user-ids
-  "The IDs of the Users among `user-ids` that are not API key users."
+(mu/defn personal-collection-user-ids
+  "The IDs of the Users among `user-ids` that get a Personal Collection: all but API key and permission preview users."
   [user-ids :- [:set ::lib.schema.id/user]]
-  (app-db/select-batched-set #(t2/select-pks-set :model/User :id [:in %] :type [:not= :api-key]) user-ids))
+  (app-db/select-batched-set #(t2/select-pks-set :model/User :id [:in %] :type [:not-in [:api-key :permission-preview]])
+                             user-ids))
 
 (mu/defn synced-collection-items :- [:sequential ::collections.schema/collection]
   "The Collections with `ids`, with their ancestors, as remote sync lists them."

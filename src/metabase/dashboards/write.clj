@@ -116,7 +116,7 @@
                           (some? auto_apply_filters) (assoc :auto_apply_filters auto_apply_filters))
          _              (api/create-check :model/Dashboard dashboard-data)
          _              (check-new-references (constantly no-references) {:parameters parameters})
-         _              (dashboard-card/check-new-goal-references [] dashcards)
+         _              (dashboard-card/check-goal-references [] dashcards)
          dash           (t2/with-transaction [_conn]
                           ;; Adding a new dashboard at `collection_position` could cause other dashboards in this
                           ;; collection to change position, check that and fix up if needed
@@ -366,7 +366,7 @@
                                                   (assoc :card_id (:id card)))]
                                  dashcard))]
         (check-dashcard-parameter-mapping-permissions dashcards-to-add)
-        (dashboard-card/check-new-goal-references [] dashcards-to-add)
+        (dashboard-card/check-goal-references [] dashcards-to-add)
         (dashboard/update-dashboard! (:id dashboard)
                                      {:tabs      (vec tabs)
                                       :dashcards (vec dashcards-to-add)})
@@ -409,9 +409,6 @@
     ;; its events keeps them even if its tab is deleted and it is re-added elsewhere in the same request.
     (queries/check-newly-exposed-dashcards-timeline-permissions!
      dashboard (:dashcards dashboard) new-dashcards)
-    (queries/check-newly-exposed-dashcards-goal-permissions!
-     dashboard (:dashcards dashboard) new-dashcards)
-    (dashboard-card/check-new-goal-references (:dashcards dashboard) new-dashcards)
     ;; Check both created and updated dashcards: a "Replace" keeps the dashcard id and only swaps
     ;; card_id, so it lands in `to-update`, not `to-create` (UXW-4731). Card ids the dashboard already
     ;; references are grandfathered, so pre-existing foreign internal cards don't block saving (UXW-4870).
@@ -476,6 +473,19 @@
                                :num-tabs       (count created-tab-ids)
                                :total-num-tabs (count tabs)}))))
 
+(defn- replaced-dashcards
+  "`loaded`, the dashcards of the Dashboard `dashboard-id` as it loads, plus, with their series, its dashcards that
+  `new-dashcards` name and the load leaves out, such as those of archived cards. The save replaces every dashcard of
+  the Dashboard, so it updates these too."
+  [dashboard-id loaded new-dashcards]
+  (let [loaded-ids (into #{} (map :id) loaded)
+        unloaded   (into [] (comp (keep :id) (filter pos-int?) (remove loaded-ids) (distinct)) new-dashcards)]
+    (into (vec loaded)
+          (when-let [named (and (seq unloaded)
+                                (not-empty (filterv #(= dashboard-id (:dashboard_id %))
+                                                    (dashboards.db/dashcards-by-ids unloaded))))]
+            (dashboards.db/hydrate-series named)))))
+
 (defn update-dashboard!
   "Update the Dashboard with `id` and return the saved row.
   The `dash-updates` may carry dashboard attributes plus `:dashcards` and `:tabs`, which fully replace the current
@@ -534,6 +544,10 @@
               (dashboard-card/check-unarchive-internal-dashboard-questions (:id current-dash) dashcards)
               (dashboard-card/unarchive-internal-dashboard-questions! (:id current-dash) dashcards)
               (let [dashcards (check-dashcards hydrated-current-dash dashcards)]
+                (dashboard/check-replaced-dashcards-goal-references
+                 (replaced-dashcards id current-dashcards dashcards)
+                 (remove (set (map :id new-tabs)) (map :id current-tabs))
+                 dashcards)
                 (vreset! parts {:tabs (vec new-tabs) :dashcards dashcards})
                 (vreset! tracked [current-dashcards current-tabs dashcards new-tabs]))))
           (let [old-param-field-ids (when @parts (dashboard-id->param-field-ids id))]

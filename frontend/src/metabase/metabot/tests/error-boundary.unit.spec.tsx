@@ -2,6 +2,8 @@ import userEvent from "@testing-library/user-event";
 
 import { screen } from "__support__/ui";
 
+import type * as MetabotChatLazy from "../components/MetabotChat/lazy";
+
 import { setup } from "./utils";
 
 let mockShouldThrow = false;
@@ -9,22 +11,17 @@ let mockShouldFailChunkLoad = false;
 
 // Stand in for the chunk fetch. The factory reads the mocked module below, so a
 // test can make the panel throw on render or the fetch fail, one at a time.
-jest.mock("../components/MetabotChat/lazy", () => {
-  const { lazy } = jest.requireActual("react");
-  return {
-    prefetchMetabotChat: jest.fn(),
-    createLazyMetabotChat: () =>
-      lazy(() =>
-        mockShouldFailChunkLoad
-          ? Promise.reject(new Error("Test chunk load failure"))
-          : Promise.resolve({
-              // eslint-disable-next-line @typescript-eslint/no-require-imports
-              default: require("../components/MetabotChat/MetabotChat")
-                .MetabotChat,
-            }),
-      ),
-  };
-});
+jest.mock("../components/MetabotChat/lazy", () => ({
+  prefetchMetabotChat: jest.fn(),
+  loadMetabotChat: () =>
+    mockShouldFailChunkLoad
+      ? Promise.reject(new Error("Test chunk load failure"))
+      : jest
+          .requireActual<typeof MetabotChatLazy>(
+            "../components/MetabotChat/lazy",
+          )
+          .loadMetabotChat(),
+}));
 
 // The lazy loader imports the module, not the barrel, so mock the module.
 jest.mock("../components/MetabotChat/MetabotChat", () => {

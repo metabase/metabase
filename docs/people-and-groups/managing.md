@@ -21,7 +21,7 @@ Or
 
 Click the **grid** icon > **Admin** > **People**. You'll see a list of all the people in your organization.
 
-![Admin menu](images/AdminBar.png)
+![Admin menu](https://cdn.metabase.com/docs/cdb938699040d813dbbfea029c8769cc641e465ea115c5388dd1f570c5cb6468/AdminBar.png)
 
 ## Creating an account
 
@@ -68,9 +68,11 @@ To deactivate someone's account, click on the three dots icon on the right of a 
 
 If you're using SSO, you should deactivate the account in Metabase as well as your IdP (that is, deactivation doesn't get applied from Metabase to your IdP, and vice versa).
 
-![Remove a user](images/RemoveUser.png)
+![Remove a user](https://cdn.metabase.com/docs/2c73215454d2de19e4db5080e9178d7f039d2426cc870390d679c696d558ff58/RemoveUser.png)
 
 To reactivate a deactivated account, click the **Deactivated** radio button at the top of the people list to see the list of deactivated accounts. Click on the icon on the far right to reactivate that account, allowing them to log in to Metabase again.
+
+Reactivated accounts lose their admin rights, so you'll need to add admins back to the Administrators group.
 
 ## Deleting an account
 
@@ -173,7 +175,7 @@ To determine [who has access to what](../permissions/start.md), you’ll need to
 
 To view and manage your groups, go to the **Admin Panel** > **People** tab, and then click on **Groups** from the side menu.
 
-![Groups](images/groups.png)
+![Groups](https://cdn.metabase.com/docs/e3377430b09623ad4dd29776b93872f55a2009a3a122e7b81fde4d309b50cc47/groups.png)
 
 ### Special default groups
 
@@ -203,7 +205,7 @@ By default (and you can't change this), the Data Analyst group gets:
 
 Other than the fixed access listed above, you can assign data, collection, and application permissions to the Data Analyst group as you would normally.
 
-By default, a person in a Data Analysts group will have only read-only access to [Transforms](../data-modeling/transforms/transforms-overview.md) that use tables which the person otherwise can view. To give a Data Analyst the ability to _create_ and _run_ transforms, you'll need to give them [transform permissions](../permissions/data.md#transform-permissions) on appropriate tables.
+By default, a person in the Data Analysts group can view and run [transforms](../data-modeling/transforms/transforms-overview.md) that use tables that the person can query. To give a Data Analyst the ability to _create_ and _edit_ transforms, you'll need to give them [transform permissions](../permissions/data.md#transform-permissions) on appropriate tables.
 
 If you change to a plan that doesn't include the Data Analyst group feature, your Data Analyst group will still exist, along with the permissions you've granted to it. But Metabase pauses the group's access to Data Studio. You can remove people from the group, but you can't add anyone new, and the group disappears once you've removed the last person. If you return to a plan that includes the Data Analyst group feature, Metabase will restore your Data Analyst group, the permissions you've given it, and its access to Data Studio.
 

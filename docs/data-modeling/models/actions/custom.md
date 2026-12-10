@@ -7,7 +7,7 @@ redirect_from:
 
 # Custom actions
 
-![Custom action](./images/custom-action.png)
+![Custom action](https://cdn.metabase.com/docs/315aae593f01c56124664cfd5bd63786a23091a60bbbf2ddf58a7da992594794/custom-action.png)
 
 ## Creating a custom action
 
@@ -52,13 +52,13 @@ You can include placeholder text for all fields in the action form.
 
 For both **Dropdown** and **Inline select**, you can specify a list of options to present on the form, with each option on its own line.
 
-![Dropdown select](./images/dropdown.png)
+![Dropdown select](https://cdn.metabase.com/docs/d16463c4eb57f194476507f60f763029d88d8b741bb0fa3f7c6d758bebd1d97b/dropdown.png)
 
 ## Appearance
 
 The appearance tab in the action editor modal will display a preview of the variable's form element. In the image below, we've clicked on the variable's **gear** and set the variable to use a text > dropdown list. The appearance section gives a preview for what the form element would look like:
 
-![Appearance gives a preview of the form element](./images/appearance.png)
+![Appearance gives a preview of the form element](https://cdn.metabase.com/docs/13915a292bc6b29691b956966bab1001f6e77afc58d404c6cf5864722bf5e94e/appearance.png)
 
 ## Action settings
 
@@ -70,7 +70,7 @@ Creates a publicly shareable link to the action form. Anyone with access to that
 
 Only admins can make an action public, and [public sharing](../../../embedding/public-links.md) must be on.
 
-![Public action form](./images/public-form.png)
+![Public action form](https://cdn.metabase.com/docs/f0d1a980d5c3fbff22ba84b56112c2f4abf27c839c3e1b62701275c1a2aa7ffa/public-form.png)
 
 ### Set a success message
 
@@ -106,7 +106,7 @@ The above code will create a form that prompts people to input updated values fo
 
 The code in brackets `[[ ]]` makes the statement optional: the bracket-enclosed statement will only run if someone inserts a value in the payment field. Note the comma that separates the statements is _inside_ the brackets.
 
-![Example action form](./images/form.png)
+![Example action form](https://cdn.metabase.com/docs/ec0722564ceb708729541e82c998ff3e5d4be0bd5d1c37f930e119d0e17a795b/form.png)
 
 ### Example `INSERT` action
 

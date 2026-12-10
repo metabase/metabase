@@ -41,7 +41,10 @@
   When the engine has no index that can serve the query, it throws an ex-info with `:search/index-not-found? true`
   in its ex-data. Callers check it with `metabase.search.core/index-not-found?`."
   {:arglists '([search-context])}
-  :search-engine
+  (fn [{:keys [search-engine on-engine]}]
+    (when on-engine
+      (on-engine search-engine))
+    search-engine)
   :hierarchy #'search.hierarchy/hierarchy)
 
 (defmulti model-set
@@ -53,8 +56,10 @@
 (defmulti diagnose
   "Explain why `(expected-model, expected-id)` does not appear in the index/query stages this engine owns.
   Returns `{:type ..., :details ...}` for the first engine-owned stage that drops it
-  (`:missing-from-index`, `:filtered`, or `:not-matching`), or `{:type :candidate, :details ...}` if it passes
-  every engine-owned stage.
+  (`:missing-from-index`, `:filtered`, or `:not-matching`), or `{:type :candidate, :details ...}` if the row passes
+  every engine-owned stage. Returns `{:type :needs-ranked-search, ...}` when only the ranked search can decide, such
+  as for a far vector hit under the `:floor` vector selection.
+  Return `:needs-fallback-check` if this engine rejected the match but the fallback engine may return it.
   Engine-independent stages (`:not-searchable`, terminal `:matched`/`:ranked-out`) are handled by the caller in
   [[metabase.search.debug]].
 

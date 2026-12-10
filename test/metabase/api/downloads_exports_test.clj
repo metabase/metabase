@@ -1085,6 +1085,30 @@
                    {:card-download     (first card-result)
                     :dashcard-download (first dashcard-result)}))))))))
 
+(deftest ^:parallel dashcard-table-columns-shorter-than-result-downloads-test
+  (testing "A dashcard download includes the columns that the dashcard's table.columns leaves out (#52041)"
+    (let [entry (fn [col-name enabled?] {:name col-name, :enabled enabled?})]
+      (mt/with-temp [:model/Card card {:display                :table
+                                       :dataset_query          (lib/native-query
+                                                                (mt/metadata-provider)
+                                                                "SELECT ID, USER_ID, PRODUCT_ID, QUANTITY FROM ORDERS LIMIT 1")
+                                       :visualization_settings {:table.columns [(entry "ID" true)
+                                                                                (entry "USER_ID" true)
+                                                                                (entry "PRODUCT_ID" true)
+                                                                                (entry "QUANTITY" false)]}}
+                     :model/Dashboard {dashboard-id :id} {}
+                     :model/DashboardCard dashcard {:dashboard_id           dashboard-id
+                                                    :card_id                (:id card)
+                                                    :visualization_settings {:table.columns [(entry "ID" true)
+                                                                                             (entry "USER_ID" false)]}}]
+        (doseq [export-format [:csv :xlsx]]
+          (testing export-format
+            (is (= {:card-download     ["ID" "USER_ID" "PRODUCT_ID"]
+                    :dashcard-download ["ID" "PRODUCT_ID" "QUANTITY"]}
+                   {:card-download     (first (card-download card {:export-format export-format :format-rows true}))
+                    :dashcard-download (first (dashcard-download dashcard {:export-format export-format
+                                                                           :format-rows   true}))}))))))))
+
 (deftest dashcard-viz-settings-attachments-test
   (testing "Dashcard visualization settings are respected in subscription attachments."
     (testing "for csv"

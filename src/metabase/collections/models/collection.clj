@@ -774,6 +774,13 @@
   (= (some-> namespace name)
      (name shared-tenant-ns)))
 
+(defn first-location-segment-expr
+  "SQL expression for a collection's top-level ancestor path, e.g. `/3/` for `/3/14/` and `/` for the root.
+  SUBSTRING and POSITION work on all supported app databases without casting the ID."
+  [location-col]
+  [:substring location-col [:inline 1]
+   [:+ [:position [:literal "/"] [:substring location-col [:inline 2]]] [:inline 1]]])
+
 (mu/defn location-path :- LocationPath
   "Build a 'location path' from a sequence of `collections-or-ids`.
 
@@ -1045,8 +1052,9 @@
   [user-or-id :- UserOrId]
   (when (and (not (mdb/non-default-worktree?))
              (if (and (map? user-or-id) (contains? user-or-id :type))
-               (not= :api-key (:type user-or-id))
-               (contains? (collections.db/non-api-key-user-ids #{(u/the-id user-or-id)}) (u/the-id user-or-id))))
+               (not (contains? #{:api-key :permission-preview} (:type user-or-id)))
+               (contains? (collections.db/personal-collection-user-ids #{(u/the-id user-or-id)})
+                          (u/the-id user-or-id))))
     (or (user->existing-personal-collection user-or-id)
         (try
           (first (create-collections! [{:name              (user->personal-collection-name (u/the-id user-or-id) :site)
@@ -1060,7 +1068,7 @@
 (defn- create-personal-collections-batch!
   "Creates the Personal Collection of each of the `user-ids`, one batch of the Users of a call, that has none."
   [user-ids]
-  (when-let [user-ids (not-empty (collections.db/non-api-key-user-ids (set user-ids)))]
+  (when-let [user-ids (not-empty (collections.db/personal-collection-user-ids (set user-ids)))]
     (let [owned   (collections.db/personal-collection-ids-by-owner user-ids)
           missing (vec (remove #(contains? owned %) (sort user-ids)))]
       (when (seq missing)
@@ -1095,11 +1103,11 @@
 (mi/define-batched-hydration-method include-personal-collection-ids
   :personal_collection_id
   "Efficiently hydrate the `:personal_collection_id` property of a sequence of Users, creating the Personal Collections
-  that are missing, so that this property comes back as `nil` only for an API key or in a remote sync worktree other than the default
-  one."
+  that are missing, so that this property comes back as `nil` only for a User who gets none or in a remote sync
+  worktree other than the default one."
   [users]
   (when (seq users)
-    (let [non-api-user-ids       (collections.db/non-api-key-user-ids (set (map u/the-id users)))
+    (let [non-api-user-ids       (collections.db/personal-collection-user-ids (set (map u/the-id users)))
           user-id->collection-id (when (and (seq non-api-user-ids) (not (mdb/non-default-worktree?)))
                                    (personal-collection-ids-creating-missing non-api-user-ids))]
       (for [user users]
@@ -1397,9 +1405,7 @@
    & additional-honeysql-where-clauses :- [:* ::funnysql.schema/expr]]
   (into
    [:and
-    (effective-child-of-filter-clause collection collection-table-alias visibility-config)
-    ;; don't want personal collections in collection items. Only on the sidebar
-    [:= :personal_owner_id nil]]
+    (effective-child-of-filter-clause collection collection-table-alias visibility-config)]
    ;; (any additional conditions)
    additional-honeysql-where-clauses))
 
@@ -1429,7 +1435,10 @@
 
    You can think of this process as 'collapsing' the Collection hierarchy and removing nodes that aren't visible to
    the current User. This needs to be done so we can give a User a way to navigate to nodes that they are allowed to
-   access, but that are children of Collections they cannot access; in the example above, E and F are such nodes."
+   access, but that are children of Collections they cannot access; in the example above, E and F are such nodes.
+
+   The query includes every personal Collection that the current user can see, which for an admin is every user's. To
+   leave them out, pass `[:= :personal_owner_id nil]` in `additional-honeysql-where-clauses`."
   [collection :- CollectionWithLocationAndIDOrRoot
    visibility-config :- CollectionVisibilityConfig
    & additional-honeysql-where-clauses :- [:* ::funnysql.schema/expr]]
@@ -1442,13 +1451,14 @@
   (set (collections.db/effective-children (effective-children-where-clause collection
                                                                            (t2/table-name :model/Collection)
                                                                            (assoc default-visibility-config
-                                                                                  :root-namespace (:namespace collection))))))
+                                                                                  :root-namespace (:namespace collection))
+                                                                           [:= :personal_owner_id nil]))))
 
 (mi/define-simple-hydration-method effective-children
   :effective_children
   "Get the descendant Collections of `collection` that should be presented to the current User as direct children of
-  this Collection. See documentation for [[metabase.collections.models.collection/effective-children-query]] for more
-  details."
+  this Collection, leaving out personal Collections. See documentation for
+  [[metabase.collections.models.collection/effective-children-query]] for more details."
   [collection]
   (effective-children* collection))
 

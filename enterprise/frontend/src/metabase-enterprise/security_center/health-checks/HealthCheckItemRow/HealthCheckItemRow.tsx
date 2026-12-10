@@ -1,4 +1,6 @@
 import { Link } from "metabase/common/components/Link";
+import { getUserIsAdmin } from "metabase/current-user";
+import { useSelector } from "metabase/redux";
 import { Button, FixedSizeIcon, Flex, Group, Stack, Text } from "metabase/ui";
 import type { HealthCheckId, HealthCheckItem } from "metabase-types/api";
 
@@ -15,9 +17,12 @@ export const HealthCheckItemRow = ({
   checkId,
   item,
 }: HealthCheckItemRowProps) => {
+  const isAdmin = useSelector(getUserIsAdmin);
   const { label, icon, iconColor } = getStatusInfo(item.status);
   const action =
-    item.status === "pass" ? null : getHealthCheckItemAction(checkId, item);
+    item.status === "pass" || !isAdmin
+      ? null
+      : getHealthCheckItemAction(checkId, item);
 
   return (
     <Group

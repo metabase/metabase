@@ -48,7 +48,7 @@
                                 :description "Metabase could not check the entity."}
    ;; a native query whose required parameter has no default can't be tested, but is still reported
    :no-tests                   {:severity    :warning
-                                :description "A transform, model, metric or segment has no tests."}})
+                                :description "A transform, model, metric, segment or measure has no tests."}})
 
 (mr/def ::result
   "One error or warning; `entity_id` keys into `entities`."
@@ -163,7 +163,7 @@
      :results  results}))
 
 (api.macros/defendpoint :post "/" :- ::report
-  "Lint report of the instance's cards, transforms and segments, for superusers, leaving out archived and
+  "Lint report of the instance's cards, transforms, segments and measures, for superusers, leaving out archived and
   Metabase-managed content. Each entry of `results` is one error the query analysis found, with its rule and, when
   traced, the entity that caused it, or, with the transforms testing feature, a warning for a testable entity with no
   saved test. Pending analysis runs first. With `synced_only`, the report covers only the content remote sync syncs;
@@ -175,7 +175,7 @@
                                            [:synced_only {:optional true} :boolean]]]]
   (api/check-superuser)
   (when synced-only?
-    (api/check-400 (setting/get :remote-sync-enabled) (tru "synced_only requires remote sync to be enabled.")))
+    (api/check-400 (setting/get :git-sync-enabled) (tru "synced_only requires remote sync to be enabled.")))
   (let [opts {:synced-only? (boolean synced-only?)}]
     (deps.findings/drain-pending! opts)
     (report (deps.findings/failed-entities opts) (data-testing/untested-subjects opts))))
