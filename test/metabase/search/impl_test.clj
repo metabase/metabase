@@ -557,5 +557,5 @@
                    (:models (search.impl/search-context (assoc params :verified true))))))
           (doseq [features [#{} #{:official-collections}]]
             (mt/with-premium-features features
-              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Content Management is a paid feature"
+              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Content verification is a paid feature"
                                     (search.impl/search-context (assoc params :verified true)))))))))))
