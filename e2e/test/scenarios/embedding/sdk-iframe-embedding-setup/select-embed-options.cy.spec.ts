@@ -236,12 +236,10 @@ describe(suiteTitle, () => {
     getEmbedSidebar().within(() => {
       cy.button("Next").click();
 
-      H.hoverHovercardTarget(
-        cy
-          .findByLabelText("Allow subscriptions")
-          .closest("[data-testid=tooltip-warning]")
-          .icon("info"),
-      );
+      cy.findByLabelText("Allow subscriptions")
+        .closest("[data-testid=tooltip-warning]")
+        .icon("info")
+        .realHover();
     });
     H.hovercard().should(
       "contain.text",
@@ -575,12 +573,10 @@ describe(suiteTitle, () => {
     getEmbedSidebar().within(() => {
       cy.button("Next").click();
 
-      H.hoverHovercardTarget(
-        cy
-          .findByLabelText("Allow alerts")
-          .closest("[data-testid=tooltip-warning]")
-          .icon("info"),
-      );
+      cy.findByLabelText("Allow alerts")
+        .closest("[data-testid=tooltip-warning]")
+        .icon("info")
+        .realHover();
     });
     H.hovercard().should(
       "contain.text",
