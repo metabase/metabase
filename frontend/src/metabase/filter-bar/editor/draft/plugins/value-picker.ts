@@ -1,52 +1,11 @@
-import { type Editor, Extension, findChildren } from "@tiptap/core";
+import { Extension, findChildren } from "@tiptap/core";
 import { type EditorState, Plugin } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 
 import type { ExtensionContext } from "../../extensions";
 import { isValueNode } from "../../nodes/types";
-import { placeDraftInput } from "../layout";
-import { findDraftAt, getCaretInput, getInputs, readDraft } from "../read";
-import type { ValuePickerInfo } from "../types";
-
-import { abandonDraft } from "./lifecycle";
-
-const readValuePickerInfo = (editor: Editor): ValuePickerInfo | null => {
-  const caret = getCaretInput(editor);
-  if (!caret) {
-    return null;
-  }
-  const { step, column, operator, values, texts } = readDraft(caret.draft);
-  const hasValues = operator?.operator.valueKind !== "none";
-  if (step !== "value" || !column || !operator || !hasValues) {
-    return null;
-  }
-  return {
-    targetTree: column.targetTree,
-    parts: { column: column.column, operator: operator.operator, values },
-    query: texts[caret.index] ?? "",
-    inputIndex: caret.index,
-  };
-};
-
-export const hasFocusedValuePicker = (editor: Editor) => {
-  const info = readValuePickerInfo(editor);
-  return info?.parts.operator.valueKind === "picker";
-};
-
-export const dismissValuePicker = (editor: Editor) => {
-  const draft = findDraftAt(editor.state.selection.$from);
-  if (draft) {
-    editor.view.dispatch(abandonDraft(editor.state.tr, draft));
-  }
-};
-
-/** Takes the draft from its values back to the operator, as Shift-Tab does */
-export const returnToOperator = (editor: Editor) => {
-  const draft = findDraftAt(editor.state.selection.$from);
-  if (draft) {
-    placeDraftInput(editor, draft, readDraft(draft), "operator");
-  }
-};
+import { findDraftAt, getInputs, readDraft } from "../read";
+import { hasFocusedValuePicker, readValuePickerInfo } from "../value-picker";
 
 // HACK: displays the previous (edited) value as if it was typed in the input
 // for visual consistency between `picker` and `single` values

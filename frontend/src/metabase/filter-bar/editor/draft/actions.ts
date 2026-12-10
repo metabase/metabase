@@ -12,7 +12,6 @@ import {
   insertDraftWithColumn,
   insertPillDraft,
   placeDraftInput,
-  setDraftValues,
 } from "./layout";
 import { abandonDraft } from "./plugins/lifecycle";
 import {
@@ -217,23 +216,4 @@ export const editPill = <F>(
     },
     step,
   );
-};
-
-export const updateDraftValues = <F>(
-  context: ExtensionContext<F>,
-  editor: Editor,
-  values: readonly unknown[],
-  shouldCommit: boolean,
-) => {
-  const draft = findDraftAt(editor.state.selection.$from);
-  if (!draft) {
-    return;
-  }
-  setDraftValues(editor, draft, values);
-  if (shouldCommit) {
-    const updatedDraft = findDraftAt(editor.state.selection.$from);
-    if (updatedDraft) {
-      commitDraft(context, editor, updatedDraft);
-    }
-  }
 };

@@ -9,14 +9,14 @@ export {
   replaceDocument,
 } from "./document";
 export { getClickedField } from "./draft/plugins/click";
-export { updateDraftValues } from "./draft/actions";
 export { editClickedPart, placeCaretInField } from "./draft/layout";
 export { findDraftStartingAt, readDraft } from "./draft/read";
 export {
   dismissValuePicker,
   hasFocusedValuePicker,
   returnToOperator,
-} from "./draft/plugins/value-picker";
+  updateDraftValues,
+} from "./draft/value-picker";
 export type { ValuePickerInfo } from "./draft/types";
 export type {
   DraftPart,
