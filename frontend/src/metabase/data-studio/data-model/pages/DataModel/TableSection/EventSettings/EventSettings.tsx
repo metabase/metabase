@@ -12,6 +12,7 @@ import {
   REQUIRED_ROLE_KEYS,
   getAnalysisKinds,
   getColumnRoleLabel,
+  getColumnRoleValue,
   isEventTable,
   isEventTableSetUp,
 } from "metabase/product-analytics-core";
@@ -159,6 +160,7 @@ function ColumnRoleSection({
             {roleKey === "columns.person" && (
               <PeopleTablePrompt
                 table={table}
+                personColumnName={getColumnRoleValue(table, roleKey)}
                 size="sm"
                 className={S.underInput}
                 setUpMessage={t`Link a people table to filter or break out by their properties.`}

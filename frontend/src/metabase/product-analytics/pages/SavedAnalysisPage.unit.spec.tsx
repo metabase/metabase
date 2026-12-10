@@ -37,7 +37,7 @@ import {
   SAMPLE_PROVIDER,
   createMetadataProvider,
 } from "metabase-lib/test-helpers";
-import type { Card, Dataset, TokenFeatures } from "metabase-types/api";
+import type { Card, Dataset, Table, TokenFeatures } from "metabase-types/api";
 import {
   createMockCard,
   createMockCollection,
@@ -110,6 +110,40 @@ const EVENT_TABLE = createMockTable({
   ],
 });
 
+const PEOPLE_ID_FIELD = createMockField({
+  id: 21,
+  table_id: 2,
+  name: "id",
+  display_name: "ID",
+  base_type: "type/Text",
+  effective_type: "type/Text",
+  semantic_type: "type/PK",
+});
+
+const PEOPLE_TABLE = createMockTable({
+  id: 2,
+  db_id: 1,
+  schema: "public",
+  name: "people",
+  display_name: "People",
+  fields: [PEOPLE_ID_FIELD],
+});
+
+/** The event table, with its person column linked to the people table. */
+const EVENT_TABLE_WITH_PEOPLE: Table = {
+  ...EVENT_TABLE,
+  fields: EVENT_TABLE.fields?.map((field) =>
+    field.name === "user_id"
+      ? {
+          ...field,
+          semantic_type: "type/FK",
+          fk_target_field_id: PEOPLE_ID_FIELD.id,
+          target: PEOPLE_ID_FIELD,
+        }
+      : field,
+  ),
+};
+
 const METADATA_PROVIDER = createMetadataProvider({
   databaseId: EVENT_TABLE.db_id,
   metadata: createMockMetadata({
@@ -161,6 +195,7 @@ const HABIT_DATASET: Dataset = createMockDataset({
 });
 
 type SetupOpts = {
+  tables?: Table[];
   card?: Card;
   dataset?: Dataset;
   cardRun?: Dataset | Promise<Dataset>;
@@ -171,6 +206,7 @@ type SetupOpts = {
 };
 
 const setup = ({
+  tables = [EVENT_TABLE],
   card = CARD,
   dataset = createMockDataset(),
   cardRun = dataset,
@@ -189,7 +225,7 @@ const setup = ({
   if (tokenFeatures !== undefined) {
     setupEnterprisePlugins();
   }
-  setupTablesEndpoints([EVENT_TABLE]);
+  setupTablesEndpoints(tables);
   setupCardEndpoints(card);
   setupCardQueryEndpoints(card, cardRun);
   setupAdhocQueryEndpoint(adhocRun);
@@ -360,6 +396,34 @@ describe("SavedAnalysisPage", () => {
       within(dialog).getByRole("button", { name: "Close" }),
     );
     await waitFor(() => expect(router.location.hash).toBe(""));
+  });
+
+  it("asks for a people table on the saved person column, not the table's", async () => {
+    const analysis = {
+      ...ANALYSIS,
+      "columns.person": getColumnKey("device_id"),
+    };
+    const drill = getHabitDrill(
+      getHabitQuery(EVENT_TABLE, METADATA_PROVIDER),
+      6,
+    );
+    setup({
+      tables: [EVENT_TABLE_WITH_PEOPLE, PEOPLE_TABLE],
+      card: { ...CARD, product_analysis: analysis },
+      initialRoute: `/product-analysis/${CARD.id}#${encodeSettings({
+        ...getSavedSettings(analysis),
+        drill,
+      })}`,
+    });
+
+    const dialog = await screen.findByRole("dialog", {
+      name: "People active in 6 weeks",
+    });
+    expect(
+      await within(dialog).findByText(
+        "Ask an admin to link a people table to see people's properties here.",
+      ),
+    ).toBeInTheDocument();
   });
 
   describe("display options", () => {

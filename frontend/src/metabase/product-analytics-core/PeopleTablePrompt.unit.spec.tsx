@@ -1,6 +1,6 @@
 import { createMockState } from "__support__/state";
 import { renderWithProviders, screen } from "__support__/ui";
-import type { EventTableSettings, Field, Table } from "metabase-types/api";
+import type { Field, Table } from "metabase-types/api";
 import {
   createMockField,
   createMockTable,
@@ -31,15 +31,10 @@ const linkField = (field: Field, targetTableId: number): Field => ({
   target: createMockField({ table_id: targetTableId, name: "id" }),
 });
 
-const SET_UP_SETTINGS: EventTableSettings = {
-  "columns.timestamp": "created_at",
-  "columns.person": "user_id",
-};
-
 type SetupOpts = {
   entityType?: Table["entity_type"];
   fields?: Field[];
-  eventSettings?: EventTableSettings;
+  personColumnName?: string | null;
   canWriteTable?: boolean;
   isAdmin?: boolean;
 };
@@ -47,7 +42,7 @@ type SetupOpts = {
 const setup = ({
   entityType = "entity/EventTable",
   fields = [ANONYMOUS_ID, USER_ID],
-  eventSettings = SET_UP_SETTINGS,
+  personColumnName = USER_ID.name,
   canWriteTable = true,
   isAdmin = true,
 }: SetupOpts = {}) => {
@@ -58,11 +53,11 @@ const setup = ({
     can_write: canWriteTable,
     entity_type: entityType,
     fields,
-    event_settings: eventSettings,
   });
   renderWithProviders(
     <PeopleTablePrompt
       table={table}
+      personColumnName={personColumnName}
       setUpMessage="Link a people table to see their properties."
       askAdminMessage="Ask an admin to link a people table."
     />,
@@ -119,6 +114,12 @@ describe("PeopleTablePrompt", () => {
     expect(
       screen.getByText(/Link a people table to see their properties/),
     ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Set up a foreign key" }),
+    ).toHaveAttribute(
+      "href",
+      `/data-studio/data/database/${DATABASE_ID}/schema/${DATABASE_ID}:analytics/table/${EVENTS_ID}/field/${USER_ID.id}`,
+    );
   });
 
   it("still asks when the person column links back to the event table", () => {
@@ -129,8 +130,14 @@ describe("PeopleTablePrompt", () => {
     ).toBeInTheDocument();
   });
 
-  it("says nothing before a person column is set", () => {
-    setup({ eventSettings: { "columns.timestamp": "created_at" } });
+  it("says nothing without a person column", () => {
+    setup({ personColumnName: null });
+
+    expect(screen.queryByText(/people table/)).not.toBeInTheDocument();
+  });
+
+  it("says nothing when the table doesn't have the person column", () => {
+    setup({ personColumnName: "deleted_id" });
 
     expect(screen.queryByText(/people table/)).not.toBeInTheDocument();
   });

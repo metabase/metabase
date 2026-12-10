@@ -11,30 +11,38 @@ import { useCanEditTableInDataStudio } from "./use-can-edit-table-in-data-studio
 
 type PeopleTablePromptProps = Pick<TextProps, "size" | "className"> & {
   table: Table;
+  /**
+   * The person column's name, which can differ from the table's own when an
+   * analysis keeps the column it was saved with. `null` when there's none.
+   */
+  personColumnName: string | null;
   setUpMessage: string;
   askAdminMessage: string;
 };
 
 /**
- * Asks for a people table while the event table's person column has no
- * foreign key to one. Someone who can edit the table in Data Studio gets a link
- * to the person column's field there. Renders nothing on a table that isn't
- * an event table, before a person column is set, or once a people table is
- * linked.
+ * Asks for a people table while the person column has no foreign key to one.
+ * Someone who can edit the table in Data Studio gets a link to the person
+ * column's field there. Renders nothing on a table that isn't an event table,
+ * without a person column in the table, or once a people table is linked.
  */
 export function PeopleTablePrompt({
   table,
+  personColumnName,
   setUpMessage,
   askAdminMessage,
   ...textProps
 }: PeopleTablePromptProps) {
   const canEditTable = useCanEditTableInDataStudio(table);
-  const personField = getPersonField(table);
+  const personField =
+    personColumnName !== null
+      ? getPersonField(table, personColumnName)
+      : undefined;
 
   if (
     !isEventTable(table) ||
     personField === undefined ||
-    getPeopleTableId(table) !== undefined
+    getPeopleTableId(table, personField) !== undefined
   ) {
     return null;
   }

@@ -29,6 +29,7 @@ import {
 import type { AnalysisSettingsByKind } from "../analyses/types";
 import { buildAnalysisCard, getSavedSettings } from "../analysis-card";
 import { addSegmentFilter } from "../base-query";
+import { getColumnName } from "../columns";
 import { getDrillMode } from "../drills/drill-mode";
 import {
   getAnalysisRoleColumnSettings,
@@ -172,6 +173,15 @@ export const AnalysisWorkspace = ({
           })
         : [],
     [eventTable, baseQuery, settings],
+  );
+  // A saved analysis keeps its person column, which can differ from the
+  // table's.
+  const personColumnName = useMemo(
+    () =>
+      baseQuery !== undefined && settings !== undefined
+        ? getColumnName(baseQuery, settings["columns.person"])
+        : null,
+    [baseQuery, settings],
   );
   // The toast's undo runs later, after other changes may have been made.
   const onChangeSettingsRef = useLatest(onChangeSettings);
@@ -433,6 +443,7 @@ export const AnalysisWorkspace = ({
             <DrillModal
               title={config.describeDrill(settings, settings.drill)}
               table={eventTable}
+              personColumnName={personColumnName}
               drill={drill}
               onClose={() => onChangeSettings({ drill: null })}
             />

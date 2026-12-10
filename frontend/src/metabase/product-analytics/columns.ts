@@ -28,6 +28,20 @@ export const findColumnByUniqueKey = (
   );
 
 /**
+ * The name of the column `query` returns with this unique key, or `null` when
+ * it returns none.
+ */
+export const getColumnName = (
+  query: Lib.Query,
+  key: Lib.ColumnUniqueKey,
+): string | null => {
+  const column = findColumnByUniqueKey(query, key);
+  return column !== undefined
+    ? Lib.displayInfo(query, STAGE_INDEX, column).name
+    : null;
+};
+
+/**
  * The column `query` returns for the role the table's settings give it, or
  * `undefined` when the table has no column for it.
  */
