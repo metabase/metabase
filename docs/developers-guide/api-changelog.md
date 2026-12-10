@@ -16,8 +16,8 @@ summary: Breaking changes to the Metabase API, listed by release.
 - Endpoints that return a Card, such as `GET /api/card/:id` and `GET /api/card`, return `null` for the `dimensions`
   and `dimension_mappings` of a Metric that stores no dimension list. Before, these endpoints returned a computed
   list for a Metric created before 0.64. A Metric's list is now stored only when a user edits its dimensions or an
-  import carries one: `GET /api/metric/:id` and the other readers of a Metric no longer store it. A Metric whose list
-  one of those reads stored before this release keeps it. Use `GET /api/metric/:id` to get the dimensions of a Metric
+  import carries one: `GET /api/metric/:id` and the other readers of a Metric no longer store it. A list that one of
+  those readers stored before this release stays stored. Use `GET /api/metric/:id` to get the dimensions of a Metric
   whether it stores a list or not.
 
 - For a Metric that stores no dimension list, `GET /api/metric/:id` and `GET /api/metric/:id/dimension` return its
@@ -27,8 +27,8 @@ summary: Breaking changes to the Metabase API, listed by release.
   maps to a dimension. Those columns can still be added with `POST /api/metric/:id/dimension/add`.
 
 - The `addable` columns of `GET /api/metric/:id/dimension?with-addable=true` leave out the columns the current user
-  may not see: those of hidden or sensitive fields, of tables without unrestricted view-data permission, and those a
-  sandbox excludes. Before, `addable` listed them for every user who can read the Metric.
+  may not see: those of hidden fields, of tables without unrestricted view-data permission, and those a sandbox
+  excludes. Before, `addable` listed them for every user who can read the Metric.
 
 ## Metabase 0.66.0
 

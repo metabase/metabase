@@ -14,9 +14,11 @@
    [metabase.lib-be.core :as lib-be]
    [metabase.lib-metric.core :as lib-metric]
    [metabase.lib.core :as lib]
+   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.metrics.core :as metrics]
    [metabase.util :as u]
-   [metabase.util.log :as log]))
+   [metabase.util.log :as log]
+   [metabase.util.malli.registry :as mr]))
 
 (set! *warn-on-reflection* true)
 
@@ -509,10 +511,15 @@
    blocks."
   [{:keys [groups]}]
   (lib-be/with-metadata-provider-cache
-    (let [;; Load only the requested metrics: the catalog computes the default dimensions of each metric it
-          ;; loads. No other ID can name a metric, and a metric left out is reported as unknown. With no
-          ;; IDs to ask for, nothing is loaded, since `catalog-metrics` would load every metric.
-          requested-ids    (into [] (comp (map :metric_id) (filter pos-int?) (distinct)) groups)
+    (let [;; Load only the requested metrics, since the catalog computes the default dimensions of each
+          ;; metric it loads. Only valid metric IDs are requested. Every other ID, and every ID that the
+          ;; catalog returns no metric for, is reported as unknown. When no valid ID is left, nothing is
+          ;; loaded, because [[catalog-metrics]] with no IDs loads every metric.
+          requested-ids    (into []
+                                 (comp (map :metric_id)
+                                       (filter #(mr/validate ::lib.schema.id/metric %))
+                                       (distinct))
+                                 groups)
           all              (when (seq requested-ids)
                              (mapv with-candidate-dimensions (catalog-metrics {:metric-ids requested-ids})))
           metric-by-id     (u/index-by :id all)
@@ -525,12 +532,9 @@
                                           (map :metric_id)
                                           (distinct))
                                  known-groups)
-          relevant         (into #{} (map :metric_id) groups)
           ;; `all` holds only the referenced metrics, with their candidate dimensions already
           ;; filtered; resolution can only remove dimensions.
-          relevant-metrics (->> all
-                                (filterv #(contains? relevant (:id %)))
-                                resolve-metric-queries)
+          relevant-metrics (resolve-metric-queries all)
           resolved-by-id   (u/index-by :id relevant-metrics)
           ;; Dimension IDs must match the resolved metrics because query resolution removes
           ;; dimensions whose targets no longer resolve.

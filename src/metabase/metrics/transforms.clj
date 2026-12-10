@@ -107,8 +107,8 @@
 (defn walk-export-dimensions
   "Serialize a curated entity's `:dimensions`: convert the Field IDs embedded in each dimension's `:sources` to
    the references `visit` returns. `nil` in, `nil` out (so the column is elided for non-curated entities);
-   an empty vector is preserved, so a fully cleared dimension set round-trips as cleared rather than being re-seeded
-   on import."
+   an empty vector is preserved, so a fully cleared dimension set round-trips as cleared rather than getting the
+   default list."
   [visit dimensions]
   (when (some? dimensions)
     (mapv (partial walk-export-dimension visit) dimensions)))

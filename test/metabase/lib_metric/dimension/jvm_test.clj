@@ -5,7 +5,7 @@
    [metabase.lib-metric.metadata.jvm :as lib-metric.metadata.jvm]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
-   [metabase.lib.metadata.protocols :as lib.metadata.protocols]
+   [metabase.metrics.test-util :as metrics.tu]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
@@ -173,11 +173,6 @@
         (lib/aggregate (lib/count))
         (lib/breakout (lib/with-temporal-bucket (lib.metadata/field mp (mt/id :orders :created_at)) :month)))))
 
-(defn- metric-metadata
-  "The metadata that `mp`, a lib-metric metadata provider, returns for the metric with `card-id`."
-  [mp card-id]
-  (first (lib.metadata.protocols/metadatas mp {:lib/type :metadata/metric, :id #{card-id}})))
-
 (defn- mapped-field-ids
   [dimension-list]
   (into #{} (map #(nth (:target %) 2)) (:dimension-mappings dimension-list)))
@@ -197,7 +192,7 @@
                    :where  [:= :id old-metric]})
     (let [mp             (lib-metric.metadata.jvm/metadata-provider)
           dimension-list (fn [card-id]
-                           (dimension.jvm/default-dimensions mp (metric-metadata mp card-id)))]
+                           (dimension.jvm/default-dimensions mp (metrics.tu/metric-metadata mp card-id)))]
       (doseq [[description card-id] {"a metric created in v64 or later" new-metric
                                      "a metric created before v64"      old-metric}]
         (testing description
@@ -233,7 +228,7 @@
                                                   :table_id      (mt/id :orders)
                                                   :dataset_query query}]
         (let [mp           (lib-metric.metadata.jvm/metadata-provider)
-              default-list (dimension.jvm/default-dimensions mp (metric-metadata mp metric-id))]
+              default-list (dimension.jvm/default-dimensions mp (metrics.tu/metric-metadata mp metric-id))]
           (is (contains? (mapped-field-ids default-list) (mt/id :orders :total)))
           (is (contains? (mapped-field-ids default-list) (mt/id :products :category)))
           (is (not (contains? (mapped-field-ids default-list) (mt/id :people :state)))))))))
@@ -246,5 +241,5 @@
                                                 :dataset_query (orders-metric-query)}]
       (t2/update! :model/Card :id metric-id {:dataset_query {}})
       (let [mp (lib-metric.metadata.jvm/metadata-provider)]
-        (is (nil? (dimension.jvm/default-dimensions mp (metric-metadata mp metric-id))))
-        (is (nil? (:dimensions (metric-metadata mp metric-id))))))))
+        (is (nil? (dimension.jvm/default-dimensions mp (metrics.tu/metric-metadata mp metric-id))))
+        (is (nil? (:dimensions (metrics.tu/metric-metadata mp metric-id))))))))

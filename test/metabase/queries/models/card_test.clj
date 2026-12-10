@@ -20,6 +20,7 @@
    [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util.notebook-helpers :as notebook-helpers]
    [metabase.metrics.core :as metrics]
+   [metabase.metrics.test-util :as metrics.tu]
    [metabase.models.interface :as mi]
    [metabase.notification.api.notification-test :as api.notification-test]
    [metabase.notification.test-util :as notification.tu]
@@ -2055,37 +2056,6 @@
                 (mt/user-http-request user-kw :put 403 (str "card/" summary-card) {:name "Renamed"})
                 (is (not= "Renamed" (t2/select-one-fn :name :model/Card :id summary-card)))))))))))
 
-(defn- make-old-metric!
-  "Return `card-id` to the state a metric created before v64 that never stored a dimension list is in: no stored
-  dimensions, and a `card_schema` from before curated dimensions."
-  [card-id]
-  (t2/query-one {:update (t2/table-name :model/Card)
-                 :set    {:card_schema        23
-                          :dimensions         nil
-                          :dimension_mappings nil}
-                 :where  [:= :id card-id]}))
-
-(defn- stored-dimension-columns
-  "The dimension columns of the Card with `card-id` as the app DB holds them."
-  [card-id]
-  (t2/query-one {:select [:dimensions :dimension_mappings :card_schema]
-                 :from   [(t2/table-name :model/Card)]
-                 :where  [:= :id card-id]}))
-
-(defn- orders-count-query
-  "A query on ORDERS, a table with foreign keys, that can be saved as a metric."
-  []
-  (let [mp (mt/metadata-provider)]
-    (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
-        (lib/aggregate (lib/count)))))
-
-(defn- venues-count-query
-  "A query on VENUES that can be saved as a metric."
-  []
-  (let [mp (mt/metadata-provider)]
-    (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
-        (lib/aggregate (lib/count)))))
-
 (deftest query-edit-of-old-metric-stores-no-dimensions-test
   (testing "a query edit to a metric from before v64 that stores no dimensions stores none, and its default dimensions
             come from the new query: the columns of its own table"
@@ -2096,12 +2066,12 @@
         (mt/with-temp [:model/Card {card-id :id} {:type          :metric
                                                   :database_id   (mt/id)
                                                   :table_id      (mt/id :venues)
-                                                  :dataset_query (venues-count-query)}]
-          (make-old-metric! card-id)
-          (update! card-id {:dataset_query (orders-count-query)})
+                                                  :dataset_query (metrics.tu/count-metric-query :venues)}]
+          (metrics.tu/make-old-metric! card-id)
+          (update! card-id {:dataset_query (metrics.tu/count-metric-query :orders)})
           (is (=? {:dimensions         nil
                    :dimension_mappings nil}
-                  (stored-dimension-columns card-id)))
+                  (metrics.tu/stored-dimension-list card-id)))
           (is (= #{(mt/id :orders)}
                  (into #{}
                        (map :table-id)
@@ -2111,10 +2081,11 @@
       (mt/with-temp [:model/Card {card-id :id} {:type          :metric
                                                 :database_id   (mt/id)
                                                 :table_id      (mt/id :venues)
-                                                :dataset_query (mt/mbql-query venues {:aggregation [[:count]]})}]
-        (make-old-metric! card-id)
-        (card/update-cards! [{:id card-id :dataset_query (orders-count-query)}])
-        (is (= card/current-card-schema-version (:card_schema (stored-dimension-columns card-id))))))))
+                                                :dataset_query (metrics.tu/count-metric-query :venues)}]
+        (metrics.tu/make-old-metric! card-id)
+        (card/update-cards! [{:id card-id :dataset_query (metrics.tu/count-metric-query :orders)}])
+        (is (= card/current-card-schema-version
+               (t2/select-one-fn :card_schema (t2/table-name :model/Card) :id card-id)))))))
 
 (defn- update-checked!
   "Updates Card `card-id` with `changes` after the update permission check of the current user, which throws when it
@@ -2308,21 +2279,21 @@
     (mt/with-temp [:model/Card {old-metric :id} {:type          :metric
                                                  :database_id   (mt/id)
                                                  :table_id      (mt/id :venues)
-                                                 :dataset_query (venues-count-query)}
+                                                 :dataset_query (metrics.tu/count-metric-query :venues)}
                    :model/Card {new-metric :id} {:type          :metric
                                                  :database_id   (mt/id)
                                                  :table_id      (mt/id :venues)
-                                                 :dataset_query (venues-count-query)}]
+                                                 :dataset_query (metrics.tu/count-metric-query :venues)}]
       ;; A metric from before v64: schema 23, no stored dimensions, and a `:result_metadata` still carrying one of
       ;; the abandoned `:ident`s that the upgrade to 22 exists to strip. Written raw because before-insert
       ;; forces `:card_schema` to current and normalizes the card.
-      (make-old-metric! old-metric)
+      (metrics.tu/make-old-metric! old-metric)
       (t2/query-one {:update (t2/table-name :model/Card)
                      :set    {:result_metadata (json/encode [{:name      "count"
                                                               :ident     "abandoned-ident"
                                                               :base_type "type/Integer"}])}
                      :where  [:= :id old-metric]})
-      ;; Count the computations, not throw: a reader that catches failures would hide a thrown one.
+      ;; Count the computations rather than throw from them: a reader that catches exceptions would hide a throw.
       (let [computations (atom 0)]
         (mt/with-dynamic-fn-redefs [lib-metric.dimension.jvm/compute-dimension-pairs
                                     (fn [& _] (swap! computations inc) [])]

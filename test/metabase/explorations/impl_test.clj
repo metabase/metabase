@@ -6,6 +6,7 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.metrics.test-util :as metrics.tu]
+   [metabase.permissions.core :as perms]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
@@ -428,6 +429,34 @@
         (is (= {:unknown-metric-ids [0 -1]}
                (research-groups-problems [{:metric_id 0} {:metric_id -1}])))
         (is (= [] @catalog-calls))))))
+
+(deftest research-groups-reports-archived-and-unreadable-metrics-as-unknown-test
+  (testing "research-groups, on the real catalog, reports as unknown an archived metric and one the user cannot read"
+    (mt/with-non-admin-groups-no-root-collection-perms
+      (mt/with-temp [:model/Collection {readable-coll :id} {}
+                     :model/Collection {closed-coll :id}   {}
+                     :model/Card {readable :id} {:name          "Readable"
+                                                 :type          :metric
+                                                 :collection_id readable-coll
+                                                 :dataset_query (count-metric-query :venues)}
+                     :model/Card {archived :id} {:name          "Archived"
+                                                 :type          :metric
+                                                 :collection_id readable-coll
+                                                 :archived      true
+                                                 :dataset_query (count-metric-query :venues)}
+                     :model/Card {closed :id}   {:name          "Closed"
+                                                 :type          :metric
+                                                 :collection_id closed-coll
+                                                 :dataset_query (count-metric-query :venues)}]
+        (mt/with-all-users-permission (perms/collection-read-path readable-coll)
+          (mt/with-test-user :rasta
+            (testing "control: a readable metric is known"
+              (is (= [readable] (mapv :id (:metrics (explorations.impl/research-groups
+                                                     {:groups [{:metric_id readable}]}))))))
+            (is (= {:unknown-metric-ids [archived closed]}
+                   (research-groups-problems [{:metric_id readable}
+                                              {:metric_id archived}
+                                              {:metric_id closed}])))))))))
 
 (deftest catalog-metrics-filters-default-dimensions-for-user-test
   (testing "the catalog leaves out, for the current user, the default dimensions of a field they may not see"

@@ -44,23 +44,6 @@
             :dimension_mappings [{:dimension-id "active"}]}
            (metrics/without-orphaned-dimensions entity)))))
 
-(defn- make-old-metric!
-  "Return `card-id` to the state a metric created before v64 that never stored a dimension list is in: no stored
-  dimensions, and a `card_schema` from before curated dimensions."
-  [card-id]
-  (t2/query-one {:update (t2/table-name :model/Card)
-                 :set    {:card_schema        23
-                          :dimensions         nil
-                          :dimension_mappings nil}
-                 :where  [:= :id card-id]}))
-
-(defn- orders-metric-query
-  "A metric-style query on ORDERS, a table with foreign keys."
-  []
-  (let [mp (mt/metadata-provider)]
-    (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
-        (lib/aggregate (lib/count)))))
-
 (deftest metric-default-dimensions-basic-test
   (testing "a metric that stores no dimensions has default ones, computed from its visible columns"
     (mt/with-temp [:model/Card metric {:name "Test Metric"
@@ -88,7 +71,7 @@
                                            :database_id   (mt/id)
                                            :table_id      (mt/id :venues)
                                            :dataset_query (metric-query)}]
-      (make-old-metric! (:id old-metric))
+      (metrics.tu/make-old-metric! (:id old-metric))
       (doseq [{:keys [id]} [new-metric old-metric]]
         (metrics/sync-dimensions! :metadata/metric [id])
         (is (seq (:dimensions (metrics/compute-dimensions :metadata/metric id))))
@@ -103,13 +86,13 @@
                                            :type          :metric
                                            :database_id   (mt/id)
                                            :table_id      (mt/id :orders)
-                                           :dataset_query (orders-metric-query)}
+                                           :dataset_query (metrics.tu/count-metric-query :orders)}
                    :model/Card old-metric {:name          "Old Metric"
                                            :type          :metric
                                            :database_id   (mt/id)
                                            :table_id      (mt/id :orders)
-                                           :dataset_query (orders-metric-query)}]
-      (make-old-metric! (:id old-metric))
+                                           :dataset_query (metrics.tu/count-metric-query :orders)}]
+      (metrics.tu/make-old-metric! (:id old-metric))
       (let [group-types (fn [card-id]
                           (into #{}
                                 (map (comp :type :group))
@@ -155,7 +138,7 @@
                                            :database_id   (mt/id)
                                            :table_id      (mt/id :venues)
                                            :dataset_query (metric-query)}]
-      (make-old-metric! (:id old-metric))
+      (metrics.tu/make-old-metric! (:id old-metric))
       (doseq [{:keys [id]} [new-metric old-metric]]
         (let [ids #(mapv :id (:dimensions (metrics.tu/metric-with-dimensions id)))]
           (is (seq (ids))
@@ -177,8 +160,8 @@
                                          :database_id   (mt/id)
                                          :table_id      (mt/id :venues)
                                          :dataset_query (metric-query)}]
-      (make-old-metric! (:id metric-a))
-      (make-old-metric! (:id metric-b))
+      (metrics.tu/make-old-metric! (:id metric-a))
+      (metrics.tu/make-old-metric! (:id metric-b))
       (let [ids #(into #{} (map :id) (:dimensions (metrics.tu/metric-with-dimensions %)))
             a   (ids (:id metric-a))
             b   (ids (:id metric-b))]
@@ -200,7 +183,7 @@
                                            :database_id   (mt/id)
                                            :table_id      (mt/id :venues)
                                            :dataset_query (metric-query)}]
-      (make-old-metric! (:id old-metric))
+      (metrics.tu/make-old-metric! (:id old-metric))
       (doseq [{:keys [id]} [new-metric old-metric]]
         (let [extract #(first (serialization/export-batch :model/Card [(t2/select-one :model/Card :id id)]))
               before  (extract)]
@@ -216,7 +199,7 @@
   (testing "the default dimensions of a metric have no default dimension, even when its query has a breakout, whether
             the metric was created before v64 or since"
     (let [mp    (mt/metadata-provider)
-          query (lib/breakout (orders-metric-query)
+          query (lib/breakout (metrics.tu/count-metric-query :orders)
                               (lib/with-temporal-bucket (lib.metadata/field mp (mt/id :orders :created_at)) :month))]
       (mt/with-temp [:model/Card new-metric {:name          "New Metric"
                                              :type          :metric
@@ -228,7 +211,7 @@
                                              :database_id   (mt/id)
                                              :table_id      (mt/id :orders)
                                              :dataset_query query}]
-        (make-old-metric! (:id old-metric))
+        (metrics.tu/make-old-metric! (:id old-metric))
         (doseq [{:keys [id]} [new-metric old-metric]]
           (let [dimensions (:dimensions (metrics/compute-dimensions :metadata/metric id))]
             (is (seq dimensions))
@@ -701,12 +684,12 @@
                                      :type          :metric
                                      :database_id   (mt/id)
                                      :table_id      (mt/id :orders)
-                                     :dataset_query (orders-metric-query)}
+                                     :dataset_query (metrics.tu/count-metric-query :orders)}
                  :model/Card blank  {:name          "Legacy Metric Without Dimensions"
                                      :type          :metric
                                      :database_id   (mt/id)
                                      :table_id      (mt/id :orders)
-                                     :dataset_query (orders-metric-query)}]
+                                     :dataset_query (metrics.tu/count-metric-query :orders)}]
     (metrics.tu/store-default-dimensions! (:id stored))
     ;; Raw UPDATE, so the rows look like they were written before curated dimensions existed.
     (t2/query-one {:update (t2/table-name :model/Card)

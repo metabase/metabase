@@ -2,8 +2,34 @@
   "Helpers for tests of the dimensions of metrics."
   (:require
    [metabase.lib-metric.core :as lib-metric]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.metadata.protocols :as lib.metadata.protocols]
    [metabase.metrics.core :as metrics]
+   [metabase.test :as mt]
    [toucan2.core :as t2]))
+
+(defn count-metric-query
+  "An MBQL 5 query that counts the rows of the table `table-kw`, such as `:orders`: a minimal query for a metric."
+  [table-kw]
+  (let [mp (mt/metadata-provider)]
+    (-> (lib/query mp (lib.metadata/table mp (mt/id table-kw)))
+        (lib/aggregate (lib/count)))))
+
+(defn make-old-metric!
+  "Put the Card with `card-id` in the state of a metric created before v64 that never stored a dimension list: no
+  stored dimensions, and a `card_schema` from before curated dimensions."
+  [card-id]
+  (t2/query-one {:update (t2/table-name :model/Card)
+                 :set    {:card_schema        23
+                          :dimensions         nil
+                          :dimension_mappings nil}
+                 :where  [:= :id card-id]}))
+
+(defn metric-metadata
+  "The metadata that `mp`, a lib-metric metadata provider, returns for the metric with `card-id`."
+  [mp card-id]
+  (first (lib.metadata.protocols/metadatas mp {:lib/type :metadata/metric, :id #{card-id}})))
 
 (defn store-default-dimensions!
   "Store the default dimension list of the metric Card with `card-id`, and return it as
@@ -23,8 +49,9 @@
   foreign key, as `{:dimensions … :dimension-mappings …}`. `owner-key` seeds the dimension ids; pass the metric's
   `:entity_id`, as [[metabase.lib-metric.core/default-dimensions]] does.
 
-  This is the set of columns a metric created before v64 stored, without the table-prefixed names and the default
-  dimension it took from its breakout, and the list a user gets by adding every column that can be added."
+  It holds the columns that a metric created before v64 stored, without their table-prefixed names and without the
+  default dimension taken from the breakout. It is also the list a user gets by adding every column that can be
+  added."
   [owner-key query]
   (let [pairs (lib-metric/compute-dimension-pairs (lib-metric/metadata-provider) owner-key query)
         {:keys [dimensions dimension-mappings]} (lib-metric/reconcile-dimensions-and-mappings pairs nil nil)]

@@ -36,8 +36,9 @@
         (lib-metric.db/fields field-ids)))
 
 (mu/defn- cached-has-field-values-by-field-id :- ::has-field-values-by-field-id
-  "[[has-field-values-by-field-id]] for `field-ids`. When `metadata-provider` has a cache, each Field is read from the
-   app DB once for that provider and later calls reuse what was read."
+  "A map of Field id to `:has-field-values`, with an entry for each of `field-ids` whose Field exists. When
+   `metadata-provider` has a cache, each Field is read from the app DB once for that provider and later calls reuse
+   what was read; the map then also holds the Fields that earlier calls read, with nil for a Field that is gone."
   [metadata-provider :- [:maybe ::lib.schema.metadata/metadata-providerable]
    field-ids         :- [:set ::lib.schema.id/field]]
   ;; One provider computes the dimensions of many metrics, often over the same tables: caching reads each table's
@@ -155,7 +156,7 @@
   "[[lib-metric.db/card-table-and-database-id]] of the Card with `card-id`, read once for each `metadata-provider`."
   [metadata-provider :- ::lib.schema.metadata/metadata-provider
    card-id           :- ::lib.schema.id/card]
-  ;; Only a lib-metric metadata provider calls this, and it always has a cache.
+  ;; [[db-provider-for-query]] calls this only with a lib-metric metadata provider, which always has a cache.
   (lib/general-cached-value metadata-provider
                             [::card-table-and-database-id card-id]
                             #(lib-metric.db/card-table-and-database-id card-id)))

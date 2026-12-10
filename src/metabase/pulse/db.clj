@@ -36,7 +36,7 @@
   ;; `pulse`, so requiring it back would add a module cycle for one query. Keep in sync with
   ;; `metabase.queries.card-schema/schema-upgrade-triggers`.
   (app-db/select-batched-map #(t2/select-pk->fn :dataset_query
-                                                [:model/Card :id :dataset_query :card_schema :type :entity_id
+                                                [:model/Card :id :dataset_query :card_schema :type
                                                  :result_metadata :dimensions :dimension_mappings]
                                                 :id [:in %])
                              card-ids))

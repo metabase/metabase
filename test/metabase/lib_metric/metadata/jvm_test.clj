@@ -122,47 +122,35 @@
       (is (= 2 (count tables)))
       (is (= #{(mt/id :orders) (mt/id :products)} (set (map :id tables)))))))
 
-(defn- orders-metric-query
-  "An MBQL 5 query counting ORDERS."
-  []
-  (let [mp (mt/metadata-provider)]
-    (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
-        (lib/aggregate (lib/count)))))
-
-(defn- metric-metadata
-  "The metadata that `mp` returns for the metric with `card-id`."
-  [mp card-id]
-  (first (lib.metadata.protocols/metadatas mp {:lib/type :metadata/metric, :id #{card-id}})))
-
 (deftest ^:synchronized metadatas-fills-in-default-dimensions-test
   (mt/with-temp [:model/Card {blank-metric :id}  {:type          :metric
                                                   :database_id   (mt/id)
                                                   :table_id      (mt/id :orders)
-                                                  :dataset_query (orders-metric-query)}
+                                                  :dataset_query (metrics.tu/count-metric-query :orders)}
                  :model/Card {stored-metric :id} {:type          :metric
                                                   :database_id   (mt/id)
                                                   :table_id      (mt/id :orders)
-                                                  :dataset_query (orders-metric-query)}
+                                                  :dataset_query (metrics.tu/count-metric-query :orders)}
                  :model/Card {empty-metric :id}  {:type          :metric
                                                   :database_id   (mt/id)
                                                   :table_id      (mt/id :orders)
-                                                  :dataset_query (orders-metric-query)}]
+                                                  :dataset_query (metrics.tu/count-metric-query :orders)}]
     (let [mp           (metric-jvm/metadata-provider)
-          default-list (lib-metric.dimension.jvm/default-dimensions mp (metric-metadata mp blank-metric))
+          default-list (lib-metric.dimension.jvm/default-dimensions mp (metrics.tu/metric-metadata mp blank-metric))
           one          (first (:dimensions default-list))]
       (t2/update! :model/Card :id stored-metric
                   {:dimensions         [one]
                    :dimension_mappings (filterv #(= (:id one) (:dimension-id %)) (:dimension-mappings default-list))})
       (t2/update! :model/Card :id empty-metric {:dimensions [], :dimension_mappings []})
       (testing "a metric that stores no dimensions comes with its default ones"
-        (let [metric (metric-metadata (metric-jvm/metadata-provider) blank-metric)]
+        (let [metric (metrics.tu/metric-metadata (metric-jvm/metadata-provider) blank-metric)]
           (is (seq (:dimensions metric)))
           (is (= (mapv :id (:dimensions default-list)) (mapv :id (:dimensions metric))))
           (is (= (count (:dimension-mappings default-list)) (count (:dimension-mappings metric))))))
       (testing "a metric that stores dimensions comes with those, even when it stores an empty list"
         (let [fresh-mp (metric-jvm/metadata-provider)]
-          (is (= [(:id one)] (mapv :id (:dimensions (metric-metadata fresh-mp stored-metric)))))
-          (is (= [] (:dimensions (metric-metadata fresh-mp empty-metric))))))
+          (is (= [(:id one)] (mapv :id (:dimensions (metrics.tu/metric-metadata fresh-mp stored-metric)))))
+          (is (= [] (:dimensions (metrics.tu/metric-metadata fresh-mp empty-metric))))))
       (testing "nothing is stored"
         (is (= {:dimensions nil, :dimension_mappings nil}
                (metrics.tu/stored-dimension-list blank-metric)))))))
@@ -172,7 +160,7 @@
     (mt/with-temp [:model/Card {metric-id :id} {:type          :metric
                                                 :database_id   (mt/id)
                                                 :table_id      (mt/id :orders)
-                                                :dataset_query (orders-metric-query)}]
+                                                :dataset_query (metrics.tu/count-metric-query :orders)}]
       (let [calls    (atom 0)
             original (mt/original-fn #'lib-metric.dimension.jvm/compute-dimension-pairs)]
         (mt/with-dynamic-fn-redefs [lib-metric.dimension.jvm/compute-dimension-pairs
@@ -181,10 +169,10 @@
                                       (apply original args))]
           (let [mp (metric-jvm/metadata-provider)]
             (dotimes [_ 3]
-              (is (seq (:dimensions (metric-metadata mp metric-id)))))
+              (is (seq (:dimensions (metrics.tu/metric-metadata mp metric-id)))))
             (is (= 1 @calls))
             (testing "and another provider computes them again"
-              (is (seq (:dimensions (metric-metadata (metric-jvm/metadata-provider) metric-id))))
+              (is (seq (:dimensions (metrics.tu/metric-metadata (metric-jvm/metadata-provider) metric-id))))
               (is (= 2 @calls)))))))))
 
 (deftest ^:synchronized metadatas-reads-a-shared-source-card-once-test

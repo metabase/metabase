@@ -235,10 +235,10 @@
        ~@body)))
 
 (deftest list-dimensions-test
-  (testing "GET /api/metric/:id/dimension lists the curated (self-table) dimensions"
+  (testing "GET /api/metric/:id/dimension lists the default (self-table) dimensions of a metric that stores none"
     (with-blank-list-metric [metric]
       (let [resp (mt/user-http-request :crowberto :get 200 (str "metric/" (:id metric) "/dimension"))]
-        (is (seq (:added resp)) "should list seeded self-table dimensions")
+        (is (seq (:added resp)) "should list the default self-table dimensions")
         (is (= [] (:addable resp)) "addable is empty unless requested")
         (is (contains? (set (map :display_name (:added resp))) "Price"))))))
 
@@ -560,8 +560,8 @@
                                      (str "metric/" (:id metric) "/dimension/remove")
                                      {:dimension_ids [fake-dimension-id]})))))))
 
-(deftest no-default-dimension-picked-on-seed-test
-  (testing "a freshly seeded metric has a curated dimension list and no default dimension"
+(deftest no-default-dimension-in-default-list-test
+  (testing "a metric that stores no dimensions has a default list with no default dimension"
     (with-blank-list-metric [metric]
       (let [added (:added (mt/user-http-request :crowberto :get 200 (str "metric/" (:id metric) "/dimension")))]
         (is (seq added))
@@ -635,7 +635,7 @@
     (let [post!    (fn [metric-id path body]
                      (mt/user-http-request :crowberto :post 200 (str "metric/" metric-id "/dimension/" path) body))
           added-id (str (random-uuid))]
-      (doseq [[edit {:keys [request! expected]}]
+      (doseq [[edit {:keys [request! expected check-stored]}]
               {"add"         {:request! (fn [metric-id _ids]
                                           (let [addable (-> (mt/user-http-request
                                                              :crowberto :get 200
@@ -648,8 +648,14 @@
                {:request! (fn [metric-id _ids]
                             (let [price-id (get-dimension-id (metrics.tu/metric-with-dimensions metric-id) "PRICE")]
                               (post! metric-id price-id {:source {:type     "field"
-                                                                  :field-id (mt/id :venues :category_id)}})))
-                :expected identity}
+                                                                  :field-id (mt/id :venues :category_id)}})
+                              price-id))
+                :expected identity
+                :check-stored (fn [price-id {:keys [dimension_mappings]}]
+                                (is (= (mt/id :venues :category_id)
+                                       (get-in (m/find-first #(= price-id (:dimension-id %)) dimension_mappings)
+                                               [:target 2]))
+                                    "the mapping of the edited dimension targets the new column"))}
                "reorder"     {:request! (fn [metric-id ids]
                                           (post! metric-id "reorder" {:dimension_ids (vec (reverse ids))}))
                               :expected (fn [ids] (vec (reverse ids)))}
@@ -668,12 +674,14 @@
               (is (= {:dimensions nil, :dimension_mappings nil}
                      (metrics.tu/stored-dimension-list (:id metric)))
                   "nothing is stored before the edit")
-              (request! (:id metric) ids)
-              (let [stored (t2/select-one :model/Card :id (:id metric))]
+              (let [edited (request! (:id metric) ids)
+                    stored (t2/select-one :model/Card :id (:id metric))]
                 (is (= (expected ids) (mapv :id (:dimensions stored)))
                     "the edit stores every dimension, with the ids the metric had before")
                 (is (= (set (expected ids)) (into #{} (map :dimension-id) (:dimension_mappings stored)))
-                    "and the mapping of each")))))))))
+                    "and the mapping of each")
+                (when check-stored
+                  (check-stored edited stored))))))))))
 
 (deftest edit-that-changes-nothing-stores-nothing-test
   (testing "an edit that leaves the default list as it is stores nothing, so the metric keeps its default list"
@@ -864,7 +872,8 @@
                                        :database_id   (mt/id)
                                        :table_id      (mt/id :orders)
                                        :dataset_query orders-q}]
-      (let [{:keys [dimensions dimension-mappings]} (metrics.tu/every-reachable-dimension-list (:entity_id metric) orders-q)]
+      (let [{:keys [dimensions dimension-mappings]}
+            (metrics.tu/every-reachable-dimension-list (:entity_id metric) orders-q)]
         ;; Raw UPDATE so nothing bumps the schema back up or re-modernizes on the way in.
         (t2/query-one {:update (t2/table-name :model/Card)
                        :set    {:card_schema        23

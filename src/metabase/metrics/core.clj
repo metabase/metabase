@@ -239,7 +239,7 @@
     (changed-dimensions persisted-dims persisted-mappings dimensions dimension-mappings)))
 
 (defn compute-dimensions
-  "The dimensions of an entity as a read shows them, WITHOUT writing anything — the read-only sibling of
+  "The dimensions of an entity as a read shows them, without writing anything — the read-only sibling of
    [[sync-dimensions!]]. Returns `{:dimensions … :dimension_mappings …}` in the shape [[sync-dimensions!]] persists
    (and [[filter-dimensions-for-user]] consumes), or nil when the entity has no dimensionable query.
 
@@ -272,8 +272,8 @@
            :dimension_mappings dimension-mappings})))))
 
 (defn- dimension-changes
-  "`[dimensions dimension-mappings]` that syncing `entity`, a measure or a metric that stores a dimension list,
-   persists, computed with `metadata-provider`, or nil when nothing changes."
+  "The `[dimensions dimension-mappings]` that a sync of `entity` persists, computed with `metadata-provider`, or nil
+   when nothing changes. `entity` is a measure, or a metric that stores a dimension list."
   [metadata-provider entity]
   (when-let [query (lib-metric/dimensionable-query entity)]
     (let [computed-pairs     (lib-metric/compute-dimension-pairs metadata-provider (dimension-owner-key entity) query)
@@ -284,8 +284,8 @@
         :metadata/metric  (refresh-metric-dimensions computed-pairs persisted-dims persisted-mappings)))))
 
 (defn- sync-dimensions-together!
-  "Sync the dimensions of those of the entities of `metadata-type` with `ids` that [[ids-to-sync]] gives, read at once
-   and saved with one [[save-all-dimensions!]]."
+  "Sync the dimensions of the entities of `metadata-type` whose id is among those [[ids-to-sync]] returns for `ids`.
+   The entities are read together and saved with one [[save-all-dimensions!]]."
   [metadata-type ids]
   (when-let [ids (not-empty (ids-to-sync metadata-type ids))]
     (let [mp       (lib-metric/metadata-provider)
@@ -303,7 +303,8 @@
    `:metadata/measure`, with `ids`, all together: measures are fully synced on every load (see
    [[measure-dimension-changes]]); a metric that stores a dimension list keeps it, with the `:status` of each
    dimension refreshed (see [[refresh-metric-dimensions]]); a metric that stores none is left alone (see
-   [[metabase.lib-metric.core/default-dimensions]]). When the sync of one entity throws, nothing is saved."
+   [[metabase.lib-metric.core/default-dimensions]]). When the sync of one entity throws, the exception propagates and
+   nothing is saved."
   [metadata-type ids]
   (when (seq ids)
     (sync-dimensions-together! metadata-type ids)))
@@ -381,9 +382,9 @@
                       (:dimension_mappings entity))))))
 
 ;;; ------------------------------------------------- Dimension CRUD -------------------------------------------------
-;;; Each function loads the dimensionable entity (measure / metric) by its metadata-type + id, edits its dimension
-;;; list (the stored list, or a metric's default list), saves the result when it differs from the list before the
-;;; edit, and returns API-shaped dimensions.
+;;; Each public function below whose name ends in `!` loads the dimensionable entity (measure / metric) by its
+;;; metadata-type + id, edits its dimension list (the stored list, or a metric's default list), saves the result when
+;;; it differs from the list before the edit, and returns API-shaped dimensions. [[list-dimensions]] only reads.
 ;;; None of these functions performs authorization checks.
 
 (defn- dimension-entity
@@ -437,15 +438,6 @@
        :dimensions
        (mapv metrics.dimension/->api-dimension)))
 
-(defn- permitted-pairs
-  "Those of the computed `pairs` whose dimension the current user may see, by the rules of
-   [[filter-dimensions-for-user]]."
-  [pairs]
-  (let [{:keys [dimensions]} (metrics.perms/filter-dimensions-for-user {:dimensions         (mapv :dimension pairs)
-                                                                        :dimension_mappings (mapv :mapping pairs)})
-        permitted-ids        (into #{} (map :id) dimensions)]
-    (filterv #(contains? permitted-ids (-> % :dimension :id)) pairs)))
-
 (defn- addable-groups
   "Group addable computed pairs by their column group, assigning each a fresh random UUID, and
    return the API `[{:group ... :dimensions [...]}]` shape."
@@ -470,16 +462,17 @@
         visible            (cond-> {:dimensions         persisted-dims
                                     :dimension_mappings persisted-mappings}
                              (not include-orphaned?) without-orphaned-dimensions)
-        added              (added-dimensions
-                            (filterv #(search-matches? query %) (:dimensions visible))
-                            (:dimension_mappings visible))]
-    {:added   added
-     :addable (if with-addable?
-                (->> (lib-metric/addable-pairs (entity-computed-pairs entity) persisted-mappings)
-                     (filterv #(search-matches? query (:dimension %)))
-                     permitted-pairs
-                     addable-groups)
-                [])}))
+        addable-pairs      (when with-addable?
+                             (->> (lib-metric/addable-pairs (entity-computed-pairs entity) persisted-mappings)
+                                  (filterv #(search-matches? query (:dimension %)))))
+        ;; One filter call for both lists, so that its permission lookups run once.
+        [added addable]    (metrics.perms/filter-dimensions-for-user-batch
+                            [(update visible :dimensions (fn [dims] (filterv #(search-matches? query %) dims)))
+                             {:dimensions         (mapv :dimension addable-pairs)
+                              :dimension_mappings (mapv :mapping addable-pairs)}])
+        addable-id?        (into #{} (map :id) (:dimensions addable))]
+    {:added   (mapv metrics.dimension/->api-dimension (:dimensions added))
+     :addable (addable-groups (filterv #(addable-id? (-> % :dimension :id)) addable-pairs))}))
 
 (defn add-dimensions!
   "Add the given dimensions to a metric/measure. The column-derived fields and mapping are recomputed

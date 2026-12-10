@@ -405,9 +405,8 @@
   :metrics
   "Efficiently hydrate the Metrics for a collection of `tables`. A metric that stores no `:dimensions` comes back
   without any (see [[metabase.lib-metric.core/default-dimensions]])."
-  ;; Consumers of a Table's `:metrics` want an id, a name and a link, never a metric's dimensions. Computing a default
-  ;; list for every metric on these tables is work proportional to (metrics x columns): minutes of CPU and enough
-  ;; garbage to exhaust the heap on a wide table with many metrics (#83937).
+  ;; Consumers of a Table's `:metrics` want an id, a name and a link, never a metric's dimensions, so none are
+  ;; computed here: computing them costs time in proportion to metrics x columns (#83937).
   [tables]
   (with-objects :metrics
     (fn [table-ids]

@@ -31,6 +31,17 @@
 (defn- orders-query []
   (lib/query (mt/metadata-provider) (lib.metadata/table (mt/metadata-provider) (mt/id :orders))))
 
+(defn- metric-dimensions
+  "The dimensions of the metric with `metric-id` as `GET /api/metric/:id` returns them to `user`. A metric that stores
+  no dimension list has its dimensions only in this response: reading a metric stores nothing."
+  [user metric-id]
+  (:dimensions (mt/user-http-request user :get 200 (str "metric/" metric-id))))
+
+(defn- stored-metric-dimensions
+  "The dimension list that the metric with `metric-id` stores, or nil when it stores none."
+  [metric-id]
+  (t2/select-one-fn :dimensions :model/Card :id metric-id))
+
 (deftest card-edit-records-update-test
   (mt/with-premium-features #{:audit-app}
     (mt/with-temp [:model/Collection {coll-id :id} {}
@@ -86,34 +97,41 @@
                                                 :database_id   (mt/id)
                                                 :table_id      (mt/id :venues)
                                                 :dataset_query (lib/aggregate (venues-query) (lib/count))}]
-      (mt/user-http-request :crowberto :get 200 (str "metric/" metric-id))
-      (let [before (max-id)
-            price  (some #(when (= "PRICE" (:name %)) (:id %))
-                         (:dimensions (t2/select-one :model/Card :id metric-id)))]
+      (let [price  (some #(when (= "PRICE" (:name %)) (:id %))
+                         (metric-dimensions :crowberto metric-id))
+            before (max-id)]
         (mt/user-http-request :crowberto :post 200 (str "metric/" metric-id "/dimension/remove")
                               {:dimension_ids [price]})
         (is (= [[:card-update "Card" metric-id]] (topics-since before)))))))
 
-(deftest reading-metric-writes-no-revision-and-no-unchanged-audit-row-test
+(deftest reading-metric-writes-nothing-test
   (mt/with-premium-features #{:audit-app}
     (mt/with-temp [:model/Card {metric-id :id} {:name          "Metric"
                                                 :type          :metric
                                                 :database_id   (mt/id)
                                                 :table_id      (mt/id :venues)
                                                 :dataset_query (lib/aggregate (venues-query) (lib/count))}]
-      (let [revs #(t2/count :model/Revision :model "Card" :model_id metric-id)]
-        (testing "known gap, awaiting a marker for user-curated dimensions: the load that seeds the dimensions of a metric
-                  is recorded as an update of the metric by its reader, as any write of a user column is"
-          (mt/user-http-request :rasta :get 200 (str "metric/" metric-id))
-          (is (seq (:dimensions (t2/select-one :model/Card :id metric-id))))
-          (is (zero? (revs))
-              "Card revisions exclude the dimensions, so neither the seed nor the last editor changes"))
-        (testing "a load with nothing to seed and no status to change writes nothing"
+      (let [revs           #(t2/count :model/Revision :model "Card" :model_id metric-id)
+            load-as-reader (fn []
+                             (mt/user-http-request :rasta :get 200 (str "metric/" metric-id "/dimension"))
+                             (metric-dimensions :rasta metric-id))]
+        (testing "a load of a metric that stores no dimension list returns its default list and stores nothing"
           (let [before (max-id)]
-            (mt/user-http-request :rasta :get 200 (str "metric/" metric-id))
-            (mt/user-http-request :rasta :get 200 (str "metric/" metric-id "/dimension"))
+            (is (seq (load-as-reader)))
+            (is (nil? (stored-metric-dimensions metric-id)))
             (is (= [] (rows-since before)))
-            (is (zero? (revs)))))))))
+            (is (zero? (revs)))))
+        (testing "a load of a metric that stores a dimension list, with no status to change, writes nothing"
+          (mt/user-http-request :crowberto :post 200 (str "metric/" metric-id "/dimension/remove")
+                                {:dimension_ids [(:id (first (load-as-reader)))]})
+          (let [before    (max-id)
+                stored    (stored-metric-dimensions metric-id)
+                revisions (revs)]
+            (is (seq stored))
+            (load-as-reader)
+            (is (= stored (stored-metric-dimensions metric-id)))
+            (is (= [] (rows-since before)))
+            (is (= revisions (revs)))))))))
 
 (deftest reading-measure-writes-nothing-test
   (mt/with-premium-features #{:audit-app}
@@ -135,8 +153,7 @@
                                                 :database_id   (mt/id)
                                                 :table_id      (mt/id :venues)
                                                 :dataset_query (lib/aggregate (venues-query) (lib/count))}]
-      (mt/user-http-request :crowberto :get 200 (str "metric/" metric-id))
-      (let [dimensions (:dimensions (t2/select-one :model/Card :id metric-id))
+      (let [dimensions (metric-dimensions :crowberto metric-id)
             d1         (:id (first (remove :default dimensions)))
             d2         (:id (second (remove :default dimensions)))
             path       #(str "metric/" metric-id "/dimension" %)

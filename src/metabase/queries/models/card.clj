@@ -674,7 +674,7 @@
 
 ;; Schema upgrade: 23 to 24 ==========================================================================================
 ;; Curated metric dimensions. A metric created before curated dimensions shipped (a pre-curation metric) implicitly
-;; exposed EVERY breakoutable column (own-table + implicitly-joined), and may store all of them as its `:dimensions`.
+;; exposed every breakoutable column (own-table + implicitly-joined), and may store all of them as its `:dimensions`.
 ;;
 ;; This schema upgrade modernizes the `:dimensions` a pre-curation metric stores. They do not have the correct
 ;; `:default` set, and the representation differs slightly from the current form. The `:default` is inferred from the
