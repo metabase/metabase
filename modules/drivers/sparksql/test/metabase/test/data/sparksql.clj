@@ -4,6 +4,7 @@
    [clojure.string :as str]
    [metabase.driver :as driver]
    [metabase.driver.ddl.interface :as ddl.i]
+   [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.sql.query-processor :as sql.qp]
    [metabase.driver.sql.util :as sql.u]
    [metabase.test.data.interface :as tx]
@@ -11,6 +12,7 @@
    [metabase.test.data.sql-jdbc :as sql-jdbc.tx]
    [metabase.test.data.sql-jdbc.execute :as execute]
    [metabase.test.data.sql-jdbc.load-data :as load-data]
+   [metabase.test.data.sql-jdbc.spec :as spec]
    [metabase.test.data.sql.ddl :as ddl]
    [metabase.util :as u]
    [metabase.util.log :as log]))
@@ -102,6 +104,25 @@
         (log/infof "Error inserting data: %s" (u/pprint-to-str 'red statements))
         (jdbc/print-sql-exception-chain e)
         (throw e)))))
+
+;;; Each INSERT writes one file per Spark core, and each query starts one task per file. ORDERS gets 152 files.
+;;; `COALESCE(1)` writes the rows back as one file, in the same order.
+(defn- compact-table-sql
+  [driver {:keys [database-name]} {:keys [table-name]}]
+  (let [table (sql.tx/qualify-and-quote driver database-name table-name)]
+    (format "INSERT OVERWRITE TABLE %s SELECT /*+ COALESCE(1) */ * FROM %s" table table)))
+
+(defmethod tx/create-db! :sparksql
+  [driver {:keys [table-definitions], :as dbdef} & options]
+  (apply (get-method tx/create-db! :sql-jdbc/test-extensions) driver dbdef options)
+  (sql-jdbc.execute/do-with-connection-with-options
+   driver
+   (spec/dbdef->spec driver :db dbdef)
+   {:write? true}
+   (fn [^java.sql.Connection conn]
+     (doseq [tabledef table-definitions
+             :when    (seq (:rows tabledef))]
+       (execute/execute-sql! driver conn (compact-table-sql driver dbdef tabledef))))))
 
 (defmethod load-data/row-xform :sparksql
   [_driver _dbdef tabledef]
