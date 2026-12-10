@@ -16,7 +16,10 @@
         (queries.curation/card-curation-signals "dataset" (mapv :id models))))
 
 (defn load-cards
-  "Load recent Cards with canonical curation verdicts for Models, independent of search pagination."
+  "Load recent Cards with canonical curation verdicts for Models, independent of search pagination.
+  A verdict counts only the signals whose premium feature is active now, as Metabot does. The search index stores
+  an ungated verdict ([[metabase.collections.curation/curated?]]), so after a feature is lost a Model can be curated
+  in search results and not in recents."
   [card-ids]
   (let [cards       (queries.db/recent-view-cards card-ids)
         models      (filterv #(= :model (:type %)) cards)
@@ -51,22 +54,23 @@
      :parent_collection      (recent-views.render/parent-collection card)}))
 
 (defn render-model
-  "The recent view item of the loaded Model `dataset`, or nil when it must not be shown."
+  "The recent view item of the loaded Model `dataset`, or nil when it must not be shown. The item has `:curated` only
+  when `dataset` was loaded with a verdict by [[load-cards]]."
   [dataset {:keys [model_id timestamp]}]
   (when-let [dataset (and (mi/can-read? dataset)
                           (recent-views.render/parent-collection-valid? dataset)
                           (recent-views.render/elide-archived dataset))]
-    {:id                model_id
-     :name              (:name dataset)
-     :database_id       (:database_id dataset)
-     :description       (:description dataset)
-     :model             :dataset
-     :curated           (:curated dataset)
-     :result_metadata   (:result_metadata dataset)
-     :can_write         (mi/can-write? dataset)
-     :timestamp         (str timestamp)
-     :moderated_status  (:moderated-status dataset)
-     :parent_collection (recent-views.render/parent-collection dataset)}))
+    (cond-> {:id                model_id
+             :name              (:name dataset)
+             :database_id       (:database_id dataset)
+             :description       (:description dataset)
+             :model             :dataset
+             :result_metadata   (:result_metadata dataset)
+             :can_write         (mi/can-write? dataset)
+             :timestamp         (str timestamp)
+             :moderated_status  (:moderated-status dataset)
+             :parent_collection (recent-views.render/parent-collection dataset)}
+      (contains? dataset :curated) (assoc :curated (:curated dataset)))))
 
 (defn render-metric
   "The recent view item of the loaded Metric `metric`, or nil when it must not be shown."
