@@ -1891,6 +1891,24 @@
                (.release permits 3)
                @waiter))))))))
 
+(deftest interrupted-search-stops-its-workers-test
+  (testing "interrupting a search cancels its workers, and they take no further queries"
+    (mt/with-test-user :rasta
+      (mt/with-prometheus-system! [_ system]
+        (do-with-search-turns
+         0 60000
+         (fn [^Semaphore permits]
+           (do-with-search-stub!
+            [:search.engine/appdb] {}
+            (fn []
+              ;; More queries than workers, so a worker that swallowed the interrupt would wait for another permit.
+              (let [call (term-search! (mapv #(str "term " %) (range 7)))]
+                (is (u/poll {:thunk #(.getQueueLength permits), :done? #(= 5 %), :timeout-ms 5000}))
+                (future-cancel call)
+                (is (u/poll {:thunk #(.getQueueLength permits), :done? zero?, :timeout-ms 5000}))
+                (is (= 5.0 (:count (mt/metric-value system :metabase-search/permit-wait-ms
+                                                    {:outcome "interrupted"})))))))))))))
+
 (deftest fused-page-query-spans-test
   (mt/with-test-user :crowberto
     (mt/with-dynamic-fn-redefs [tracing/group-enabled?        #(= % :search)
