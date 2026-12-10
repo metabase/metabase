@@ -4,7 +4,7 @@ import { prefetchExpressionWidget } from "metabase/querying/components/expressio
 import { Box, Popover } from "metabase/ui";
 import type * as Lib from "metabase-lib";
 
-import S from "../../NestedPopoverDropdown.module.css";
+import S from "../../ClauseStep/ClausePopover.module.css";
 
 import { JoinColumnButton } from "./JoinColumnButton";
 import { JoinColumnDropdown } from "./JoinColumnDropdown";

@@ -71,7 +71,7 @@ import { NotebookProvider } from "../Notebook/context";
 import { getDefaultJoinStrategy } from "./JoinDraft/utils";
 import { JoinStep } from "./JoinStep";
 
-jest.mock("../NestedPopoverDropdown.module.css", () => ({
+jest.mock("../ClauseStep/ClausePopover.module.css", () => ({
   dropdownContent: "dropdownContent",
 }));
 
