@@ -120,6 +120,16 @@
   :default false
   :audit :getter)
 
+(defsetting git-sync-mark-official
+  (deferred-tru "Whether git integration marks synced content as official. While it does, Official collections show as regular collections and content moderation is turned off.")
+  :feature :remote-sync
+  :type :boolean
+  :visibility :admin-write-authed-read
+  :export? false
+  :encryption :no
+  :default true
+  :audit :getter)
+
 (defsetting git-sync-auto-import
   (deferred-tru "Whether a read-only instance pulls changes from the repository on a schedule.")
   :feature :remote-sync
@@ -220,7 +230,7 @@
 
 (def ^:private setting-keys
   [:git-sync-url :git-sync-token :git-sync-type :git-sync-branch :git-sync-auto-import
-   :git-sync-branch-read-only])
+   :git-sync-branch-read-only :git-sync-mark-official])
 
 (defn deprecated-setting-keys
   "The `:deprecated-name` of each setting that [[save!]] takes, mapped to the setting's key."
@@ -252,7 +262,7 @@
     (if (and (contains? settings :git-sync-url) (str/blank? (:git-sync-url settings)))
       (do (remote-sync-worktree/delete-remote-sync-worktrees! (mapv :id (remote-sync.db/non-default-worktrees)))
           (run! #(setting/set! % nil) [:git-sync-url :git-sync-token :git-sync-branch
-                                       :git-sync-branch-read-only])
+                                       :git-sync-branch-read-only :git-sync-mark-official])
           (collections/clear-remote-synced-collection!))
       (do
         (check-no-worktrees-for-read-only settings)
