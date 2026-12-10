@@ -4,6 +4,8 @@ import fetchMock from "fetch-mock";
 import {
   setupCollectionByIdEndpoint,
   setupDatabasesEndpoints,
+  setupDeleteDataTestEndpoint,
+  setupDeleteDataTestEndpointError,
   setupGetDataTestEndpoint,
   setupGetTransformEndpoint,
   setupGetTransformTestEndpoint,
@@ -230,6 +232,85 @@ describe("TransformTestOverviewPage", () => {
     expect(
       await screen.findByRole("button", { name: /Run now/ }),
     ).toBeDisabled();
+  });
+
+  it("links to editing the test from the test menu", async () => {
+    setup();
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Test options" }),
+    );
+
+    expect(
+      await screen.findByRole("menuitem", { name: /Edit test/ }),
+    ).toHaveAttribute("href", Urls.dataTestEdit(Urls.transformTest(1, 2)));
+  });
+
+  it("deletes the test from the test menu and goes back to the test list", async () => {
+    const { router } = setup();
+    setupDeleteDataTestEndpoint("transform", 2);
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Test options" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: /Delete test/ }),
+    );
+    const modal = await screen.findByRole("dialog", {
+      name: "Delete Refunded orders are excluded?",
+    });
+    await userEvent.click(
+      within(modal).getByRole("button", { name: "Delete" }),
+    );
+
+    await waitFor(() =>
+      expect(router?.location.pathname).toBe(Urls.transformTestList(1)),
+    );
+    expect(
+      fetchMock.callHistory.called("path:/api/ee/transform-test/2", {
+        method: "DELETE",
+      }),
+    ).toBe(true);
+    expect(trackSimpleEvent).toHaveBeenCalledWith({
+      event: "data_test_deleted",
+      event_detail: "transform",
+      target_id: 2,
+      result: "success",
+    });
+  });
+
+  it("keeps the test and shows why it couldn't be deleted", async () => {
+    setup();
+    setupDeleteDataTestEndpointError("transform", 2, {
+      status: 400,
+      body: { message: "The test is locked" },
+    });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Test options" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: /Delete test/ }),
+    );
+    const modal = await screen.findByRole("dialog");
+    await userEvent.click(
+      within(modal).getByRole("button", { name: "Delete" }),
+    );
+
+    expect(
+      await within(modal).findByText("The test is locked"),
+    ).toBeInTheDocument();
+  });
+
+  it("doesn't offer to edit tests of a transform the user can't edit", async () => {
+    setup({ canWrite: false });
+
+    expect(
+      await screen.findAllByText("Refunded orders are excluded"),
+    ).not.toHaveLength(0);
+    expect(
+      screen.queryByRole("button", { name: "Test options" }),
+    ).not.toBeInTheDocument();
   });
 
   it("shows the rows and queries that stand in for the input tables", async () => {

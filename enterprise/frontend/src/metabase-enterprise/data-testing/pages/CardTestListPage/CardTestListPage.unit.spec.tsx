@@ -8,6 +8,8 @@ import {
   setupCardQueryMetadataEndpoint,
   setupCollectionByIdEndpoint,
   setupCollectionsEndpoints,
+  setupDatabasesEndpoints,
+  setupDeleteDataTestEndpoint,
   setupGetDataTestEndpoint,
   setupListDataTestsEndpoint,
   setupListDataTestsEndpointError,
@@ -86,6 +88,7 @@ function setup({
     }),
   });
   setupCardEndpoints(card);
+  setupDatabasesEndpoints([database]);
   setupCardQueryMetadataEndpoint(
     card,
     createMockCardQueryMetadata({ databases: [database] }),
@@ -303,6 +306,52 @@ describe("CardTestListPage", () => {
     expect(
       await screen.findByRole("menuitem", { name: /View runs/ }),
     ).toHaveAttribute("href", Urls.dataStudioMetricTestRuns(CARD_ID, 5));
+  });
+
+  it("edits and deletes a test from the row menu", async () => {
+    setup({
+      tests: [createMockCardTest({ id: 5, card_id: CARD_ID, name: "Refunds" })],
+    });
+    setupDeleteDataTestEndpoint("card", 5);
+
+    expect(
+      await screen.findByRole("link", { name: /New test/ }),
+    ).toHaveAttribute(
+      "href",
+      Urls.newDataTest(Urls.dataStudioMetricTestList(CARD_ID)),
+    );
+    const row = await findRow("Refunds");
+    await userEvent.click(within(row).getByLabelText("Test options"));
+    expect(
+      await screen.findByRole("menuitem", { name: /Edit test/ }),
+    ).toHaveAttribute(
+      "href",
+      Urls.dataTestEdit(Urls.dataStudioMetricTest(CARD_ID, 5)),
+    );
+
+    await userEvent.click(
+      screen.getByRole("menuitem", { name: /Delete test/ }),
+    );
+    const modal = await screen.findByRole("dialog", {
+      name: "Delete Refunds?",
+    });
+    await userEvent.click(
+      within(modal).getByRole("button", { name: "Delete" }),
+    );
+
+    expect(await screen.findByText("Test deleted")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        fetchMock.callHistory.calls("path:/api/ee/card-test", {
+          method: "GET",
+        }),
+      ).toHaveLength(2),
+    );
+    expect(
+      fetchMock.callHistory.called("path:/api/ee/card-test/5", {
+        method: "DELETE",
+      }),
+    ).toBe(true);
   });
 
   it('offers "View runs" and not "Run test" when the user can run none of the tests', async () => {

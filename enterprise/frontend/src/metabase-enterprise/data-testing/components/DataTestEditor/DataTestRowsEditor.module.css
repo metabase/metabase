@@ -1,0 +1,27 @@
+.table {
+  border-collapse: collapse;
+  min-width: 100%;
+
+  th,
+  td {
+    padding: var(--mantine-spacing-xs);
+    border-bottom: 1px solid var(--mb-color-border-neutral);
+    text-align: left;
+    vertical-align: top;
+    min-width: 160px;
+  }
+
+  th {
+    background-color: var(--mb-color-background_page-secondary);
+  }
+}
+
+.columnCell {
+  border-right: 1px solid var(--mb-color-border-neutral);
+}
+
+.table .actionCell {
+  min-width: 0;
+  width: 40px;
+  vertical-align: middle;
+}

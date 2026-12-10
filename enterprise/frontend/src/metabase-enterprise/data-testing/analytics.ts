@@ -35,3 +35,41 @@ export function trackDataTestTriggerManualRun({
     )
     .exhaustive();
 }
+
+type DataTestEditResult = "success" | "failure";
+
+export function trackDataTestSaved({
+  testType,
+  testId,
+  isNew,
+  result,
+}: {
+  testType: DataTestType;
+  testId: DataTestId | null;
+  isNew: boolean;
+  result: DataTestEditResult;
+}) {
+  trackSimpleEvent({
+    event: isNew ? "data_test_created" : "data_test_updated",
+    event_detail: testType,
+    target_id: testId,
+    result,
+  });
+}
+
+export function trackDataTestDeleted({
+  testType,
+  testId,
+  result,
+}: {
+  testType: DataTestType;
+  testId: DataTestId;
+  result: DataTestEditResult;
+}) {
+  trackSimpleEvent({
+    event: "data_test_deleted",
+    event_detail: testType,
+    target_id: testId,
+    result,
+  });
+}

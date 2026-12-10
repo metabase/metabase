@@ -4,8 +4,11 @@ import type { ComponentType } from "react";
 import type * as Urls from "metabase/urls";
 import type {
   ActionTest,
+  ActionTestParameters,
   CardTest,
+  DataTestColumn,
   DataTestId,
+  DataTestRequest,
   DataTestRun,
   DataTestType,
   MeasureTest,
@@ -57,6 +60,53 @@ export type DataTestRunMutation = readonly [
 export type DataTestUrls<T extends DataTest> = {
   getTestUrl: (test: T) => string;
   getTestRunsUrl: (test: T, params?: Urls.DataTestRunListParams) => string;
+  getTestListUrl: (subjectId: DataTestSubjectId) => string;
+  getNewTestUrl: (subjectId: DataTestSubjectId) => string;
+  getEditTestUrl: (test: T) => string;
+};
+
+export type DataTestValues = DataTestRequest & {
+  now?: string | null;
+  parameters?: ActionTestParameters | null;
+};
+
+type DataTestMutationResult<T> = PromiseLike<{ data?: T; error?: unknown }>;
+
+export type DataTestCreateMutation<T extends DataTest> = readonly [
+  (
+    subjectId: DataTestSubjectId,
+    values: DataTestValues,
+  ) => DataTestMutationResult<T>,
+  { isLoading: boolean },
+];
+
+export type DataTestUpdateMutation<T extends DataTest> = readonly [
+  (testId: DataTestId, values: DataTestValues) => DataTestMutationResult<T>,
+  { isLoading: boolean },
+];
+
+export type DataTestDeleteMutation = readonly [
+  (testId: DataTestId) => DataTestMutationResult<void>,
+  { isLoading: boolean },
+];
+
+export type DataTestCheckKind = "rows" | "sql" | "empty";
+
+export type DataTestEditorOptions = {
+  getNowDescription: (() => string) | null;
+  hasParameters: boolean;
+  checkKinds: readonly DataTestCheckKind[];
+  getInputsDescription: () => string;
+  getChecksLabel: () => string;
+  getChecksDescription: () => string;
+  getDefaultCheckColumns: () => DataTestColumn[];
+  getCheckSqlPlaceholder: () => string;
+};
+
+export type DataTestCanEditResult = {
+  canEdit: boolean;
+  isLoading: boolean;
+  error?: unknown;
 };
 
 export type DataTestReadOnlyResult = {
@@ -92,6 +142,13 @@ export type DataTestTypeDefinition<T extends DataTest> = {
   getRunDescription: () => string;
   SubjectLink: ComponentType<{ test: T }>;
   TestDefinition: ComponentType<{ test: T }>;
+  useCanEditTests: (
+    subjectId: DataTestSubjectId | SkipToken,
+  ) => DataTestCanEditResult;
+  useCreateTestMutation: () => DataTestCreateMutation<T>;
+  useUpdateTestMutation: () => DataTestUpdateMutation<T>;
+  useDeleteTestMutation: () => DataTestDeleteMutation;
+  editor: DataTestEditorOptions;
 };
 
 export type DataTestTypeDefinitions = {

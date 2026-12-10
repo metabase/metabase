@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { t } from "ttag";
 
 import { Link } from "metabase/common/components/Link";
@@ -14,6 +15,7 @@ import { useCollectionPath } from "metabase/common/data-studio/hooks/use-collect
 import * as Urls from "metabase/urls";
 import type { DataTestRun, Transform, TransformTest } from "metabase-types/api";
 
+import { DataTestActionsMenu } from "../DataTestActionsMenu";
 import {
   DataTestRunTitle,
   getDataTestRunBreadcrumbs,
@@ -30,11 +32,6 @@ export function TransformTestHeader({
   test,
   run,
 }: TransformTestHeaderProps) {
-  const { path, isLoadingPath } = useCollectionPath({
-    collectionId: transform.collection_id,
-    namespace: "transforms",
-  });
-
   const runsUrl = Urls.transformTestRuns(transform.id, test.id);
   const tabs: PillTab[] = [
     {
@@ -61,20 +58,13 @@ export function TransformTestHeader({
       }
       icon="test_tube"
       tabs={run === undefined ? <PillTabNavigation tabs={tabs} /> : undefined}
+      actions={
+        run === undefined ? (
+          <DataTestActionsMenu testType="transform" test={test} />
+        ) : undefined
+      }
       breadcrumbs={
-        <DataStudioBreadcrumbs loading={isLoadingPath}>
-          <Link to={Urls.transformList()}>{t`Data transformation`}</Link>
-          {path?.map((folder) => (
-            <Link
-              key={folder.id}
-              to={`${Urls.transformList()}?collectionId=${folder.id}`}
-            >
-              {folder.name}
-            </Link>
-          ))}
-          <Link to={Urls.transformTestList(transform.id)}>
-            {transform.name}
-          </Link>
+        <TransformTestBreadcrumbs transform={transform}>
           {run !== undefined
             ? getDataTestRunBreadcrumbs({
                 testName: test.name,
@@ -83,9 +73,40 @@ export function TransformTestHeader({
                 run,
               })
             : test.name}
-        </DataStudioBreadcrumbs>
+        </TransformTestBreadcrumbs>
       }
       data-testid="transform-test-header"
     />
+  );
+}
+
+type TransformTestBreadcrumbsProps = {
+  transform: Transform;
+  children: ReactNode;
+};
+
+export function TransformTestBreadcrumbs({
+  transform,
+  children,
+}: TransformTestBreadcrumbsProps) {
+  const { path, isLoadingPath } = useCollectionPath({
+    collectionId: transform.collection_id,
+    namespace: "transforms",
+  });
+
+  return (
+    <DataStudioBreadcrumbs loading={isLoadingPath}>
+      <Link to={Urls.transformList()}>{t`Data transformation`}</Link>
+      {path?.map((folder) => (
+        <Link
+          key={folder.id}
+          to={`${Urls.transformList()}?collectionId=${folder.id}`}
+        >
+          {folder.name}
+        </Link>
+      ))}
+      <Link to={Urls.transformTestList(transform.id)}>{transform.name}</Link>
+      {children}
+    </DataStudioBreadcrumbs>
   );
 }

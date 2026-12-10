@@ -1,1 +1,4 @@
-export { useRouteTableItemTest } from "./use-route-table-item-test";
+export {
+  useRouteTableItem,
+  useRouteTableItemTest,
+} from "./use-route-table-item-test";

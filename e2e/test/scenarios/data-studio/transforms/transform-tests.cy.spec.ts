@@ -65,8 +65,86 @@ describe(
         .findAllByRole("row", { name: /Passed/ })
         .should("have.length", 2);
     });
+
+    it("creates, edits and deletes a test from the Tests tab", () => {
+      cy.get<number>("@transformId").then((transformId) =>
+        cy.visit(`/data-studio/transforms/${transformId}/tests`),
+      );
+
+      cy.log("create a test with inline rows and a check on the output rows");
+      H.main()
+        .findByRole("link", { name: /New test/ })
+        .click();
+      H.main().findByLabelText("Name").type("Keeps the duck");
+      H.main().findByLabelText("Schema").type(TARGET_SCHEMA);
+      H.main().findByLabelText("Table").type(SOURCE_TABLE);
+      fillRows(H.main().findAllByTestId("data-test-input").first(), [
+        "Duck",
+        "20",
+      ]);
+      fillRows(H.main().findAllByTestId("data-test-check").first(), [
+        "Duck",
+        "20",
+      ]);
+      H.main().findByRole("button", { name: "Save" }).click();
+      H.undoToast().should("contain.text", "Test created");
+      H.expectUnstructuredSnowplowEvent({
+        event: "data_test_created",
+        event_detail: "transform",
+        result: "success",
+      });
+
+      cy.log("the new test passes");
+      H.main()
+        .findByRole("button", { name: /Run now/ })
+        .click();
+      cy.wait("@runTest");
+      H.main()
+        .findByText(/Last ran .*successfully/)
+        .should("be.visible");
+
+      cy.log("rename the test");
+      H.main().findByRole("button", { name: "Test options" }).click();
+      H.popover()
+        .findByRole("menuitem", { name: /Edit test/ })
+        .click();
+      H.main().findByLabelText("Name").clear().type("Keeps only the duck");
+      H.main().findByRole("button", { name: "Save" }).click();
+      H.undoToast().should("contain.text", "Test saved");
+      H.main().findAllByText("Keeps only the duck").should("not.be.empty");
+
+      cy.log("delete the test");
+      H.main().findByRole("button", { name: "Test options" }).click();
+      H.popover()
+        .findByRole("menuitem", { name: /Delete test/ })
+        .click();
+      H.modal().findByRole("button", { name: "Delete" }).click();
+      H.main().findByText("Keeps only the duck").should("not.exist");
+      H.main().findByText(TEST_NAME).should("be.visible");
+      H.expectUnstructuredSnowplowEvent({
+        event: "data_test_deleted",
+        event_detail: "transform",
+        result: "success",
+      });
+    });
   },
 );
+
+function fillRows(
+  container: Cypress.Chainable<JQuery<HTMLElement>>,
+  [name, score]: [string, string],
+) {
+  container.within(() => {
+    cy.findByLabelText("Column 1 name").clear().type("name");
+    cy.findByLabelText("Column 1 type").clear().type("text{esc}");
+    cy.findByRole("button", { name: "Add column" }).click();
+    cy.findByLabelText("Column 2 name").type("score");
+    cy.findByLabelText("Column 2 type").clear().type("integer{esc}");
+    cy.findByRole("button", { name: /Add row/ }).click();
+    cy.findByLabelText("Row 1, name").type(name);
+    cy.findByLabelText("Row 1, score").type(score);
+  });
+}
 
 function createTransformWithTest() {
   H.createSqlTransform({

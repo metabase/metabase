@@ -11,9 +11,11 @@ import { useMetadataToasts } from "metabase/common/hooks";
 import { useNavigate } from "metabase/router";
 import type { TreeTableColumnDef } from "metabase/ui";
 import {
+  Button,
   Card,
   Code,
   Ellipsified,
+  Group,
   Icon,
   Menu,
   Stack,
@@ -25,6 +27,7 @@ import type { DataTestRun, DataTestType } from "metabase-types/api";
 
 import { trackDataTestTriggerManualRun } from "../../analytics";
 import { MB_CLI_NAME } from "../../constants";
+import { useCanEditDataTests } from "../../hooks/use-can-edit-data-tests";
 import { getDataTestTypeDefinition } from "../../test-types";
 import type {
   DataTest,
@@ -32,6 +35,7 @@ import type {
   DataTestTypeDefinition,
 } from "../../types";
 import { getRunErrorMessage, isFailedDataTestRunStatus } from "../../utils";
+import { DataTestDeleteModal } from "../DataTestDeleteModal";
 
 type DataTestListProps<K extends DataTestType> = {
   testType: K;
@@ -51,35 +55,51 @@ export function DataTestList<K extends DataTestType>({
   } = definition.useListTestsQuery(subjectId);
   const { isLoading: isLoadingReadOnly, error: readOnlyError } =
     definition.useReadOnly({ subjectId, tests: tests ?? [] });
+  const {
+    canEdit,
+    isLoading: isLoadingCanEdit,
+    error: canEditError,
+  } = useCanEditDataTests(testType, subjectId);
 
-  const isLoading = isLoadingTests || isLoadingReadOnly;
-  const isReady = tests !== undefined && !isLoading && readOnlyError == null;
+  const isLoading = isLoadingTests || isLoadingReadOnly || isLoadingCanEdit;
+  const error = testsError ?? readOnlyError ?? canEditError;
+  const isReady = tests !== undefined && !isLoading && error == null;
 
   if (!isReady) {
-    return (
-      <LoadingAndErrorWrapper
-        loading={isLoading}
-        error={testsError ?? readOnlyError}
-      />
-    );
+    return <LoadingAndErrorWrapper loading={isLoading} error={error} />;
   }
 
-  return <DataTestTable definition={definition} tests={tests} />;
+  return (
+    <DataTestTable
+      definition={definition}
+      subjectId={subjectId}
+      tests={tests}
+      canEdit={canEdit}
+    />
+  );
 }
 
 type DataTestTableProps<T extends DataTest> = {
   definition: DataTestTypeDefinition<T>;
+  subjectId: DataTestSubjectId;
   tests: T[];
+  canEdit: boolean;
 };
 
 function DataTestTable<T extends DataTest>({
   definition,
+  subjectId,
   tests,
+  canEdit,
 }: DataTestTableProps<T>) {
   const navigate = useNavigate();
-  const { getTestUrl } = definition.useTestUrls();
+  const { getTestUrl, getNewTestUrl } = definition.useTestUrls();
   const [searchQuery, setSearchQuery] = useState("");
-  const columns = useMemo(() => getColumns(definition), [definition]);
+  const [deletingTest, setDeletingTest] = useState<T>();
+  const columns = useMemo(
+    () => getColumns(definition, canEdit, setDeletingTest),
+    [definition, canEdit],
+  );
 
   const handleRowActivate = useCallback(
     (row: Row<T>) => {
@@ -99,13 +119,25 @@ function DataTestTable<T extends DataTest>({
 
   return (
     <Stack>
-      <TextInput
-        placeholder={t`Search...`}
-        leftSection={<Icon name="search" />}
-        bdrs="sm"
-        value={searchQuery}
-        onChange={(event) => setSearchQuery(event.target.value)}
-      />
+      <Group gap="md" wrap="nowrap">
+        <TextInput
+          placeholder={t`Search...`}
+          leftSection={<Icon name="search" />}
+          bdrs="sm"
+          flex={1}
+          value={searchQuery}
+          onChange={(event) => setSearchQuery(event.target.value)}
+        />
+        {canEdit && (
+          <Button
+            component={ForwardRefLink}
+            to={getNewTestUrl(subjectId)}
+            leftSection={<Icon name="add" />}
+          >
+            {t`New test`}
+          </Button>
+        )}
+      </Group>
       <Card withBorder p={0}>
         <TreeTable
           instance={treeTableInstance}
@@ -115,9 +147,15 @@ function DataTestTable<T extends DataTest>({
             ) : (
               <ListEmptyState
                 label={t`No tests yet`}
-                description={jt`Create tests with the ${(
-                  <Code key="mb">{MB_CLI_NAME}</Code>
-                )} CLI or with git integration.`}
+                description={
+                  canEdit
+                    ? jt`Create one here, or with the ${(
+                        <Code key="mb">{MB_CLI_NAME}</Code>
+                      )} CLI or git integration.`
+                    : jt`Create tests with the ${(
+                        <Code key="mb">{MB_CLI_NAME}</Code>
+                      )} CLI or with git integration.`
+                }
               />
             )
           }
@@ -125,12 +163,22 @@ function DataTestTable<T extends DataTest>({
           onRowClick={handleRowActivate}
         />
       </Card>
+      {deletingTest !== undefined && (
+        <DataTestDeleteModal
+          testType={definition.testType}
+          test={deletingTest}
+          opened
+          onClose={() => setDeletingTest(undefined)}
+        />
+      )}
     </Stack>
   );
 }
 
 function getColumns<T extends DataTest>(
   definition: DataTestTypeDefinition<T>,
+  canEdit: boolean,
+  onDelete: (test: T) => void,
 ): TreeTableColumnDef<T>[] {
   return [
     {
@@ -162,7 +210,12 @@ function getColumns<T extends DataTest>(
       header: "",
       width: 48,
       cell: ({ row }) => (
-        <DataTestMenu definition={definition} test={row.original} />
+        <DataTestMenu
+          definition={definition}
+          test={row.original}
+          canEdit={canEdit}
+          onDelete={onDelete}
+        />
       ),
     },
   ];
@@ -180,18 +233,22 @@ function LastRunCell({ run }: { run: DataTestRun }) {
 type DataTestMenuProps<T extends DataTest> = {
   definition: DataTestTypeDefinition<T>;
   test: T;
+  canEdit: boolean;
+  onDelete: (test: T) => void;
 };
 
 function DataTestMenu<T extends DataTest>({
   definition,
   test,
+  canEdit,
+  onDelete,
 }: DataTestMenuProps<T>) {
   const { readOnly } = definition.useReadOnly({
     subjectId: definition.getSubjectId(test),
     tests: [test],
   });
   const [runTest] = definition.useRunTestMutation();
-  const { getTestRunsUrl } = definition.useTestUrls();
+  const { getTestRunsUrl, getEditTestUrl } = definition.useTestUrls();
   const { sendErrorToast, sendSuccessToast } = useMetadataToasts();
 
   const handleRun = async () => {
@@ -235,6 +292,24 @@ function DataTestMenu<T extends DataTest>({
         >
           {t`View runs`}
         </Menu.Item>
+        {canEdit && (
+          <>
+            <Menu.Item
+              component={ForwardRefLink}
+              to={getEditTestUrl(test)}
+              leftSection={<Icon name="pencil" />}
+            >
+              {t`Edit test`}
+            </Menu.Item>
+            <Menu.Item
+              c="feedback-negative"
+              leftSection={<Icon name="trash" />}
+              onClick={() => onDelete(test)}
+            >
+              {t`Delete test`}
+            </Menu.Item>
+          </>
+        )}
       </Menu.Dropdown>
     </Menu>
   );
