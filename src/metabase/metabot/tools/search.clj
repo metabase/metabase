@@ -351,11 +351,16 @@
   "Execute multiple search queries in parallel, at most [[max-concurrent-searches]] at a time across every call.
   `search-fn` returns `{:ranked results, :engine engine}`.
   Return a vector with one outcome per query, in order.
-  The outcome of a query that fails or cannot get a turn is `{:error e}`."
+  The outcome of a query that fails or cannot get a turn is `{:error e}`.
+  An interrupt stops the search: it throws `InterruptedException` with the interrupt flag set, and cancels the
+  workers."
   [search-fn search-engine all-queries models]
   (let [attempt (fn [query]
                   (try
                     (with-search-turn query models #(search-fn query search-engine))
+                    (catch InterruptedException e
+                      (.interrupt (Thread/currentThread))
+                      (throw e))
                     (catch Exception e
                       {:error e})))
         queries (vec all-queries)]
@@ -373,8 +378,14 @@
                           (when (< i (count queries))
                             (aset results i (attempt (nth queries i)))
                             (recur)))))]
-        (run! deref (mapv (fn [_] (future (work)))
-                          (range (min max-concurrent-searches (count queries)))))
+        (let [workers (mapv (fn [_] (future (work)))
+                            (range (min max-concurrent-searches (count queries))))]
+          (try
+            (run! deref workers)
+            (catch InterruptedException e
+              (run! future-cancel workers)
+              (.interrupt (Thread/currentThread))
+              (throw e))))
         (vec results)))))
 
 (defn- confined-collection-id
