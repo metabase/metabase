@@ -168,7 +168,58 @@
           (is (= content (-> body :messages last :content)))
           (is (not (contains? body :cache_control)))
           (is (= ephemeral (-> body :messages first :content first :cache_control)))
-          (is (= 1 (count (cache-control-maps body)))))))))
+          (testing "the history before it keeps its turn-start marker"
+            (is (= [{:type "text" :text "a1" :cache_control ephemeral}]
+                   (-> body :messages (get 2) :content)))
+            (is (= 2 (count (cache-control-maps body))))))))))
+
+(defn- marked-message-indexes
+  "The indexes of the messages of `body`, after the system message, that have a block with a marker."
+  [body]
+  (keep-indexed (fn [i message] (when (and (pos? i) (seq (cache-control-maps (:content message)))) i))
+                (:messages body)))
+
+(defn- carried-over-indexes
+  "The indexes of the marked messages of `earlier`, after the system message, whose prefix `later` sends again
+  unchanged. A cache entry written at such a marker can serve `later`."
+  [earlier later]
+  (let [earlier-messages (without-cache-control (:messages earlier))
+        later-messages   (without-cache-control (:messages later))]
+    (filter #(and (< % (count later-messages))
+                  (= (subvec earlier-messages 0 (inc %)) (subvec later-messages 0 (inc %))))
+            (marked-message-indexes earlier))))
+
+(def ^:private slack-turn-1
+  "A first turn with one tool call, as Slack replays it: the `<context>` block of the user message is not replayed."
+  [{:role :user :content "q1"}
+   {:type :tool-input :id "call-1" :function "get-time" :arguments {:tz "UTC"}}
+   {:type :tool-output :id "call-1" :result {:output "12:00"}}
+   {:role :assistant :content "a1"}])
+
+(deftest ^:parallel request-body-anthropic-history-carries-over-without-context-replay-test
+  (testing "a later turn reads the history of an earlier turn, also when the history drops the `<context>` block"
+    (let [turn-2 (anthropic-body (conj slack-turn-1 {:role :user :content "<context>t2</context>q2"}))
+          turn-3 (anthropic-body (into slack-turn-1 [{:role :user :content "q2"}
+                                                     {:role :assistant :content "a2"}
+                                                     {:role :user :content "<context>t3</context>q3"}]))]
+      (testing "turn 3 has a marker after a carried-over entry, so that it can read the entry"
+        (is (some #(< % (last (marked-message-indexes turn-3)))
+                  (carried-over-indexes turn-2 turn-3)))))))
+
+(deftest ^:parallel request-body-anthropic-cache-marker-count-test
+  (testing "a long conversation sends 3 markers (system, turn start, last block), within the Anthropic limit of 4"
+    (let [turns (for [n (range 1 6)
+                      part [{:role :user :content (str "q" n)}
+                            {:type :tool-input :id (str "call-" n) :function "get-time" :arguments {:tz "UTC"}}
+                            {:type :tool-output :id (str "call-" n) :result {:output "12:00"}}
+                            {:role :assistant :content (str "a" n)}]]
+                  part)
+          body  (anthropic-body (conj (vec turns) {:role :user :content "q6"}))]
+      (is (= 3 (count (cache-control-maps body))))))
+  (testing "a first turn has no turn-start marker: only the system message and the last message have one"
+    (let [body (anthropic-body [{:role :user :content "q1"}])]
+      (is (= 2 (count (cache-control-maps body))))
+      (is (= [1] (marked-message-indexes body))))))
 
 (deftest ^:parallel request-body-non-anthropic-no-cache-control-test
   (testing "other models get no cache_control anywhere in the body, and string content"
