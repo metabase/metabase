@@ -288,6 +288,33 @@ describe("ConversationDetailPage", () => {
     expect(screen.queryByText("12,345")).not.toBeInTheDocument();
   });
 
+  it("shows an info icon with the explanation on each stat card that has one", async () => {
+    setup({
+      conversation: {
+        ...createConversation([userMessage("u1", null, "hello")]),
+        duration_ms: 10500,
+      },
+    });
+
+    expect(await screen.findByText("Time worked")).toBeInTheDocument();
+    const icons = screen.getAllByRole("img", { name: "info icon" });
+    expect(icons).toHaveLength(3);
+
+    const explanations = [
+      "Sum of input tokens and output tokens, without cached tokens.",
+      "Cached input tokens. Not part of Tokens.",
+      "Time the server worked on the replies of this conversation.",
+    ];
+    for (const [index, explanation] of explanations.entries()) {
+      await userEvent.hover(icons[index]);
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(explanation);
+      await userEvent.unhover(icons[index]);
+      await waitFor(() =>
+        expect(screen.queryByRole("tooltip")).not.toBeInTheDocument(),
+      );
+    }
+  });
+
   it("marks the fork boundary and links to the original conversation", async () => {
     setupMetabotConversationEndpoint({
       ...createConversation([]),
