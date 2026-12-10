@@ -255,10 +255,10 @@
         (fn [args _] {:output (pr-str args)})))
 
 (defn- invoke-one
-  "Invokes `tool` alone with `args`."
-  [tool args]
-  (let [tool-name (:name (tools/declaration tool))]
-    (tools.runtime/invoke (tools/entries [tool]) (ctx) tool-name args)))
+  "Invokes `tool-impl` alone with `args`."
+  [tool-impl args]
+  (let [tool-name (:name (tools/declaration tool-impl))]
+    (tools.runtime/invoke (tools/entries [tool-impl]) (ctx) tool-name args)))
 
 (deftest ^:parallel null-fields-transformer-is-opt-in-test
   (let [opted-in (ops-tool "opted_in" {:decode/llm-null-fields #(cond-> % (map? %) u/remove-nils)})

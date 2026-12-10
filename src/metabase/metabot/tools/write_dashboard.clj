@@ -79,8 +79,8 @@
   (let [fields  (map #(str "`" (name (first %)) "`") entries)
         message (str "is not taken by `" op-name "`, which takes only "
                      (str/join ", " (butlast fields)) " and " (last fields))]
-    [op-name (into [tag (assoc props :error/fn (fn [{:keys [type]} _]
-                                                 (when (= ::mc/extra-key type)
+    [op-name (into [tag (assoc props :error/fn (fn [{error-type :type} _]
+                                                 (when (= ::mc/extra-key error-type)
                                                    message)))]
                    entries)]))
 
@@ -182,9 +182,9 @@
 
 (defn- nullable
   "`json-schema` that also accepts null, as a published `[:maybe X]` does. A schema without `type` accepts it already."
-  [{:keys [type enum] :as json-schema}]
+  [{json-type :type, :keys [enum] :as json-schema}]
   (cond-> json-schema
-    type (assoc :type [type "null"])
+    json-type (assoc :type [json-type "null"])
     enum (assoc :enum (conj enum nil))))
 
 (defn- flat-op-json-schema
