@@ -2,8 +2,7 @@
   (:require
    [babashka.fs :as fs]
    [clojure.edn :as edn]
-   [mage.dev-instance.core :as dev-instance]
-   [mage.dev-instance.ports :as ports]))
+   [mage.dev-instance.core :as dev-instance]))
 
 (set! *warn-on-reflection* true)
 
@@ -33,17 +32,6 @@
 (defn saved
   [root file]
   (edn/read-string (slurp (str (fs/path (instance-dir root) file)))))
-
-(defn free-slots
-  [kinds]
-  (or (seq (filter (fn [slot]
-                     (every? #(ports/free? (ports/port {:options {:slot slot}} %)) kinds))
-                   (shuffle (range ports/slot-count))))
-      (throw (ex-info (str "No slot has these ports free: " (pr-str kinds)) {}))))
-
-(defn free-slot
-  ([] (free-slot [:jetty :nrepl]))
-  ([kinds] (first (free-slots kinds))))
 
 (defn wait-for
   [f]

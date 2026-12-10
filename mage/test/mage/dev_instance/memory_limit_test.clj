@@ -69,7 +69,7 @@
       (do-with-instance!
        [(with-implementation implementation) hog]
        (fn [root components]
-         (let [output (mage! root components "up" "--slot" (str (tu/free-slot)))]
+         (let [output (mage! root components "up")]
            (is (not (str/includes? output "memory limit")))
            (is (not (str/includes? (clojure-arguments root) "-Xmx")))
            (is (tu/wait-for #(= "allocated\n" (log root "hog"))))))))))
@@ -78,8 +78,7 @@
   (do-with-instance!
    [(with-implementation :process-group) hog]
    (fn [root components]
-     (let [slot   (str (tu/free-slot))
-           output (mage! root components "up" "--slot" slot "--memory-limit" "50m")]
+     (let [output (mage! root components "up" "--memory-limit" "50m")]
        (testing "up says what the limit covers"
          (is (str/includes? output "The memory limit of 50M applies only to the heap of the backend's JVM")))
        (testing "the JVM gets the limit as its greatest heap size"
@@ -102,7 +101,7 @@
    [(with-implementation :process-group)
     (settings-component "limit" #(assoc-in % [:containment :memory-limit] "3G"))]
    (fn [root components]
-     (let [output (mage! root components "up" "--slot" (str (tu/free-slot)))]
+     (let [output (mage! root components "up")]
        (is (str/includes? output "The memory limit of 3G applies only to the heap"))
        (is (str/includes? (clojure-arguments root) " -J-Xmx3G "))))))
 
@@ -113,8 +112,7 @@
     (do-with-instance!
      [(with-implementation :systemd) hog]
      (fn [root components]
-       (let [slot   (str (tu/free-slot))
-             output (mage! root components "up" "--slot" slot "--memory-limit" "50M")
+       (let [output       (mage! root components "up" "--memory-limit" "50M")
              hog-running? #(boolean (re-find #"hog\s+running" (mage! root components "status")))]
          (testing "the limit covers the instance, so up has no warning and the JVM gets no heap option"
            (is (not (str/includes? output "memory limit")))
@@ -128,7 +126,7 @@
            (is (hog-running?)))
          (testing "down removes the limit: a new instance of the same worktree has none"
            (mage! root components "down")
-           (mage! root components "up" "--slot" slot)
+           (mage! root components "up")
            (is (tu/wait-for #(= "allocated\n" (log root "hog"))))))))))
 
 (deftest memory-limit-must-be-a-size-test

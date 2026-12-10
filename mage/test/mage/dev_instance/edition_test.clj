@@ -7,17 +7,17 @@
    [clojure.test :refer [deftest is testing]]
    [mage.dev-instance.backend :as backend]
    [mage.dev-instance.edition :as edition]
-   [mage.dev-instance.test-util :as tu])
-  (:import
-   (java.io StringReader)
-   (java.net ServerSocket)))
+   [mage.dev-instance.test-util :as tu]))
 
 (set! *warn-on-reflection* true)
 
 (def ^:private secret "the-licence-token-0123456789")
 
-(defn- mage! [root components env & args]
-  (apply tu/mage! {:root root :components components :env env :poll-ms 20} args))
+(defn- mage!
+  "Nothing in these tests listens on a port, so no port is looked at."
+  [root components env & args]
+  (apply tu/mage! {:root root :components components :env env :poll-ms 20 :port-opts {:free? (constantly true)}}
+         args))
 
 (defn- error-message! [& args]
   (tu/error-message #(apply mage! args)))
@@ -31,8 +31,7 @@
 
 (defn- recording-backend
   [received]
-  (update (backend/component (dissoc (recorder "backend" received) :name))
-          :configure (fn [configure] #(update (configure %) :ports dissoc "backend"))))
+  (backend/component (dissoc (recorder "backend" received) :name)))
 
 (defn- backend-argv [root]
   (get-in (tu/saved root "state.edn") ["backend" :restart-on :argv]))
@@ -62,16 +61,6 @@
           (is (= "ee" (get-in @other [:env "MB_EDITION"])))))
       (testing "an unknown edition is refused"
         (is (re-find #"--edition.*must be oss or ee" (error-message! root components {} "up" "--edition" "pro")))))))
-
-(deftest the-recording-backend-needs-no-free-port-test
-  (fs/with-temp-dir [root {}]
-    (let [received   (atom nil)
-          components [(recording-backend received)]]
-      (mage! root components {} "up")
-      (let [port (parse-long (get-in @received [:env "MB_JETTY_PORT"]))]
-        ;; When the bind fails, another program holds the port, which is the same condition.
-        (with-open [_holder (try (ServerSocket. (int port)) (catch java.io.IOException _ (StringReader. "")))]
-          (is (nil? (error-message! root components {} "up"))))))))
 
 (deftest token-from-the-environment-test
   (fs/with-temp-dir [root {}]
@@ -175,7 +164,7 @@
           output     (atom "")
           run!       (fn [env & args] (swap! output str (apply mage! root components env args)))]
       (try
-        (run! env "up" "--edition" "ee" "--token" "all-features" "--slot" (str (tu/free-slot)))
+        (run! env "up" "--edition" "ee" "--token" "all-features")
         (testing "the process has the secret in its environment"
           (is (str/includes? (wait-for-log (fs/path dir "backend.log") "MB_PREMIUM_EMBEDDING_TOKEN=")
                              (str "MB_PREMIUM_EMBEDDING_TOKEN=" secret "\n"))))

@@ -9,7 +9,6 @@
    [clojure.test :refer [deftest is testing]]
    [mage.bot.env :as bot.env]
    [mage.dev-instance.core :as dev-instance]
-   [mage.dev-instance.ports :as ports]
    [mage.dev-instance.test-util :as tu]))
 
 (set! *warn-on-reflection* true)
@@ -93,8 +92,16 @@
                       :ready? (constantly true)})))
           (dev-instance/built-in-components opts))))
 
-(defn- mage! [root world & args]
-  (apply tu/mage! {:root root :components (components world)} args))
+(defn- mage!
+  "Nothing in these tests listens on a port, so each port is the next one from the `:port-start` of `world`. The
+  `:pins` of `world`, when set, are pinned by a component named fixed."
+  [root world & args]
+  (apply tu/mage! {:root       root
+                   :components (cond-> (components world)
+                                 (:pins @world) (conj {:name "fixed" :ports (fn [_] (:pins @world))}))
+                   :port-opts  {:random-start #(:port-start @world 20000)
+                                :free?        (constantly true)}}
+         args))
 
 (defn- error-message! [& args]
   (tu/error-message #(apply mage! args)))
@@ -104,9 +111,6 @@
 
 (defn- component-status! [root world component-name]
   (first (filter #(= component-name (:name %)) (:components (status! root world)))))
-
-(defn- free-slots []
-  (tu/free-slots (keys ports/port-bases)))
 
 (defn- calls
   [world & subcommands]
@@ -127,13 +131,15 @@
 (deftest app-db-test
   (fs/with-temp-dir [root {}]
     (let [world     (new-world)
-          slot      (first (free-slots))
-          port      (+ 15432 slot)
-          id  (:identity (status! root world))
-          container (str "mbdevinstance-" id "-app-db")]
-      (swap! world assoc :refusals 2)
-      (clear! world)
-      (is (str/includes? (mage! root world "up" "--app-db" "postgres:17" "--slot" (str slot)) "app-db: started"))
+          id        (:identity (status! root world))
+          container (str "mbdevinstance-" id "-app-db")
+          _         (swap! world assoc :refusals 2)
+          _         (clear! world)
+          output    (mage! root world "up" "--app-db" "postgres:17")
+          events    (:events @world)
+          port      (:port (component-status! root world "app-db"))]
+      (is (str/includes? output "app-db: started"))
+      (is (pos-int? port))
       (testing "the container is created with the instance's name and labels, on a loopback port"
         (is (= [["run" "-d" "--name" container
                  "--label" (str "metabase.dev-instance.identity=" id)
@@ -152,7 +158,7 @@
         (is (= [] (:lookups @world))))
       (testing "the backend starts only after the database accepts connections"
         (is (= [[:check "postgres"] [:check "postgres"] [:check "postgres"] [:start "backend"]]
-               (:events @world))))
+               events)))
       (testing "the backend's environment names the database in the container, and no H2 file"
         (let [env (slurp (str (fs/path root "local" "dev-instance" "env.sh")))]
           (is (str/includes? env "export MB_DB_TYPE='postgres'\n"))
@@ -186,14 +192,13 @@
 
 (deftest the-mise-block-names-the-app-database-and-the-edition-test
   (fs/with-temp-dir [root {}]
-    (let [world (new-world)
-          slot  (first (free-slots))]
-      (mage! root world "up" "--app-db" "postgres:17" "--edition" "ee" "--with" "mise" "--slot" (str slot))
+    (let [world (new-world)]
+      (mage! root world "up" "--app-db" "postgres:17" "--edition" "ee" "--with" "mise")
       (is (= {"MB_DB_TYPE"           "postgres"
-              "MB_DB_CONNECTION_URI" (str "jdbc:postgresql://localhost:" (+ 15432 slot)
+              "MB_DB_CONNECTION_URI" (str "jdbc:postgresql://localhost:" (:port (component-status! root world "app-db"))
                                           "/metabase?user=metabase&password=password")
               "MB_EDITION"           "ee"
-              "MB_JETTY_PORT"        (str (+ 3000 slot))}
+              "MB_JETTY_PORT"        (str (get-in (tu/saved root "settings.edn") [:ports "backend" :jetty]))}
              (select-keys (bot.env/read-mise-local-toml (str root))
                           ["MB_DB_TYPE" "MB_DB_CONNECTION_URI" "MB_DB_FILE" "MB_EDITION" "MB_JETTY_PORT"])))
       (mage! root world "down")
@@ -201,10 +206,9 @@
 
 (deftest versions-test
   (fs/with-temp-dir [root {}]
-    (let [world (new-world)
-          slot  (str (first (free-slots)))]
+    (let [world (new-world)]
       (testing "oldest is looked up, and so is latest, which is the default"
-        (mage! root world "up" "--with" "mysql:oldest" "--with" "mongo" "--slot" slot)
+        (mage! root world "up" "--with" "mysql:oldest" "--with" "mongo")
         (is (= [[:mongo :latest] [:mysql :oldest]] (sort (:lookups @world))))
         (is (= {"mysql" "mysql:8.4" "mongo" "mongo:9.0"} (images world)))
         (is (= "8.4" (:version (component-status! root world "mysql")))))
@@ -226,26 +230,31 @@
       (testing "an engine's saved version also holds against the resolved name of another version"
         (is (str/includes? (error-message! root world "up" "--with" "mysql:latest" "--with" "mongo")
                            "dev-instance down")))
-      (let [other-slot (first (remove #{(parse-long slot)} (free-slots)))]
-        (testing "other ports for an existing container are refused too"
-          (is (re-find #"mongo has a mongo 9.0 container on port \d+, and this run moves it to port \d+.*dev-instance down"
-                       (error-message! root world "up" "--slot" (str other-slot)))))
-        (testing "after down, the run that was refused creates the containers"
-          (mage! root world "down")
-          (clear! world)
-          (mage! root world "up" "--with" "mysql:9.7" "--with" "mongo" "--slot" (str other-slot))
-          (is (= ["run" "run"] (map first (calls world "run" "start" "rm"))))
-          (is (= {"mysql" "mysql:9.7" "mongo" "mongo:9.0"} (images world)))
-          (is (= (+ 13306 other-slot) (:port (component-status! root world "mysql"))))))
+      (testing "a container keeps the port it was created with, wherever the search for a port would now start"
+        (let [port (:port (component-status! root world "mongo"))]
+          (swap! world assoc :port-start 25000)
+          (mage! root world "stop")
+          (is (str/includes? (mage! root world "up") "mongo: started"))
+          (is (= port (:port (component-status! root world "mongo"))))))
+      (testing "a pin that gives an existing container another port is refused too"
+        (swap! world assoc :pins {"mongo" {:port 3317} "mysql" {:port 3306}})
+        (is (re-find #"mongo has a mongo 9.0 container on port \d+, and this run moves it to port 3317.*dev-instance down"
+                     (error-message! root world "up"))))
+      (testing "after down, the runs that were refused create the containers"
+        (mage! root world "down")
+        (clear! world)
+        (mage! root world "up" "--with" "mysql:9.7" "--with" "mongo")
+        (is (= ["run" "run"] (map first (calls world "run" "start" "rm"))))
+        (is (= {"mysql" "mysql:9.7" "mongo" "mongo:9.0"} (images world)))
+        (is (= 3306 (:port (component-status! root world "mysql")))))
       (mage! root world "down"))))
 
 (deftest a-looked-up-version-has-an-image-test
   (fs/with-temp-dir [root {}]
-    (let [world (new-world)
-          slot  (str (first (free-slots)))]
+    (let [world (new-world)]
       (testing "latest is the newest supported version that has an image, and up says when that is not the newest"
         (swap! world assoc :missing-images #{"mysql:9.7"})
-        (let [output (mage! root world "up" "--with" "mysql" "--with" "mongo:latest" "--slot" slot)]
+        (let [output (mage! root world "up" "--with" "mysql" "--with" "mongo:latest")]
           (is (str/includes? output "mysql: the image mysql:9.7 does not exist, so latest is 9.6"))
           (is (not (str/includes? output "mongo: the image"))))
         (is (= {"mysql" "mysql:9.6" "mongo" "mongo:9.0"} (images world))))
@@ -257,28 +266,26 @@
       (testing "up fails, and creates nothing, when no supported version has an image"
         (swap! world assoc :missing-images #{"mysql:9.7" "mysql:9.6" "mysql:8.4"} :local-images #{})
         (is (re-find #"Could not configure mysql: .*mysql:9\.7 does not exist.*Give a version, as in mysql:<version>"
-                     (error-message! root world "up" "--with" "mysql" "--slot" slot)))
+                     (error-message! root world "up" "--with" "mysql")))
         (is (re-find #"Could not configure mysql: .*mysql:8\.4 does not exist.*Give a version, as in mysql:<version>"
-                     (error-message! root world "up" "--with" "mysql:oldest" "--slot" slot)))
+                     (error-message! root world "up" "--with" "mysql:oldest")))
         (is (empty? (:containers @world)))))))
 
 (deftest up-says-when-docker-pulls-an-image-test
   (fs/with-temp-dir [root {}]
-    (let [world (new-world)
-          slot  (str (first (free-slots)))]
+    (let [world (new-world)]
       (testing "an image that is not on this machine"
-        (is (str/includes? (mage! root world "up" "--app-db" "postgres:17" "--slot" slot)
+        (is (str/includes? (mage! root world "up" "--app-db" "postgres:17")
                            "app-db: pulling the image postgres:17\n")))
       (mage! root world "down")
       (testing "an image that is on this machine"
-        (is (not (str/includes? (mage! root world "up" "--app-db" "postgres:17" "--slot" slot) "pulling"))))
+        (is (not (str/includes? (mage! root world "up" "--app-db" "postgres:17") "pulling"))))
       (mage! root world "down"))))
 
 (deftest a-later-with-keeps-the-saved-services-test
   (fs/with-temp-dir [root {}]
-    (let [world (new-world)
-          slot  (str (first (free-slots)))]
-      (mage! root world "up" "--with" "mysql:oldest" "--slot" slot)
+    (let [world (new-world)]
+      (mage! root world "up" "--with" "mysql:oldest")
       (clear! world)
       (testing "the saved service stays as it is, and the new one starts"
         (let [output (mage! root world "up" "--with" "mongo")]
@@ -296,24 +303,23 @@
 
 (deftest one-engine-as-app-database-and-warehouse-test
   (fs/with-temp-dir [root {}]
-    (let [world (new-world)
-          slot  (first (free-slots))]
-      (mage! root world "up" "--app-db" "postgres" "--with" "postgres:16" "--slot" (str slot))
+    (let [world (new-world)]
+      (mage! root world "up" "--app-db" "postgres" "--with" "postgres:16")
       (is (= {"app-db" "postgres:19" "postgres" "postgres:16"} (images world)))
-      (is (= (+ 15432 slot) (:port (component-status! root world "app-db"))))
-      (is (= (+ 25432 slot) (:port (component-status! root world "postgres"))))
+      (is (pos-int? (:port (component-status! root world "app-db"))))
+      (is (pos-int? (:port (component-status! root world "postgres"))))
+      (is (not= (:port (component-status! root world "app-db")) (:port (component-status! root world "postgres"))))
       (mage! root world "down"))))
 
 (deftest stop-and-down-test
   (fs/with-temp-dir [root {}]
     (let [world    (new-world)
-          slot     (str (first (free-slots)))
           id (:identity (status! root world))
           others   {(str "mbdevinstance-" id "-2-app-db") {:running? true :image "postgres:17" :labels {}}
                     (str "mb-" id "-postgres-app")        {:running? true :image "postgres:17" :labels {}}}
           own      (fn [] (apply dissoc (:containers @world) (keys others)))]
       (swap! world update :containers merge others)
-      (mage! root world "up" "--app-db" "mariadb:11.8" "--with" "maildev" "--slot" slot)
+      (mage! root world "up" "--app-db" "mariadb:11.8" "--with" "maildev")
       (is (= {"app-db" "mariadb:11.8" "maildev" "maildev/maildev:2.2.1"} (dissoc (images world) nil)))
       (testing "stop stops the containers and keeps them"
         (mage! root world "stop")
@@ -344,11 +350,10 @@
   (doseq [docker [:down :missing]]
     (testing (str "with Docker " (name docker))
       (fs/with-temp-dir [root {}]
-        (let [world (new-world)
-              slot  (str (first (free-slots)))]
+        (let [world (new-world)]
           (swap! world assoc :docker docker)
           (testing "an instance on H2 starts, reports, stops and goes away"
-            (is (str/includes? (mage! root world "up" "--slot" slot) "backend: started"))
+            (is (str/includes? (mage! root world "up") "backend: started"))
             (is (= "stopped" (:state (component-status! root world "app-db"))))
             (is (str/includes? (mage! root world "stop") "backend: stopped"))
             (mage! root world "up")
@@ -356,12 +361,12 @@
             (is (not (fs/exists? (fs/path root "local" "dev-instance")))))
           (testing "an app database in a container is refused before anything starts"
             (swap! world assoc :events [])
-            (is (str/includes? (error-message! root world "up" "--app-db" "postgres:17" "--slot" slot)
+            (is (str/includes? (error-message! root world "up" "--app-db" "postgres:17")
                                "Could not configure app-db: Docker is not available"))
             (is (= [] (:events @world))))
           (testing "down fails, and keeps the saved files, when a container of the instance cannot be removed"
             (swap! world assoc :docker :up)
-            (mage! root world "up" "--app-db" "postgres:17" "--slot" slot)
+            (mage! root world "up" "--app-db" "postgres:17")
             (swap! world assoc :docker docker)
             (is (re-find #"Could not stop app-db: Docker is not available.*The container \S+-app-db may still exist"
                          (error-message! root world "down")))

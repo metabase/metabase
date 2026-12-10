@@ -78,11 +78,6 @@
    [nil "--without NAME" "up: skip a component for this run. Repeatable. Not saved"
     :multi true
     :update-fn (fnil conj [])]
-   [nil "--slot N" (str "up: take the instance's ports from slot N, from 0 to " (dec ports/slot-count)
-                        ". Default: derived from the worktree. Saved")
-    :parse-fn parse-long
-    :validate [#(and (some? %) (< -1 % ports/slot-count)) (str "must be a whole number from 0 to "
-                                                               (dec ports/slot-count))]]
    [nil "--memory-limit SIZE" (str "up: the most memory the instance may use, as bytes or with K, M, G or T, such"
                                    " as 6G. 'none' removes a saved limit. Default: no limit. Saved")
     :parse-fn str/upper-case
@@ -369,7 +364,7 @@
   (if-not configure
     settings
     (let [extended (try
-                     (configure settings)
+                     (configure (ports/asking settings component-name))
                      (catch Exception e
                        (fail (str "Could not configure " component-name ": "
                                   (process/hide-secrets settings (ex-message e))))))]
@@ -377,18 +372,34 @@
         (fail (str "The configure step of " component-name " must return the settings map.")))
       extended)))
 
-(defn- configure
-  [{:keys [caller-env configured] :as env} components options]
-  (let [user-error #(try (%) (catch clojure.lang.ExceptionInfo e (fail (ex-message e))))
-        settings   (reduce configure-component
-                           (user-error #(edition/configure (initial-settings env options)))
-                           components)]
-    (reset! configured (user-error #(edition/resolve-token settings caller-env)))))
-
 (defn- stored-settings
   [{:keys [root dir] instance-id :identity}]
   (or (read-edn (settings-file dir))
       {:root root :dir dir :identity instance-id :options {}}))
+
+(defn- pins
+  [components settings]
+  (vec (for [{pin :ports component-name :name} components
+             :when                             pin]
+         [component-name (try
+                           (pin settings)
+                           (catch Exception e
+                             (fail (str "Could not read the pinned ports of " component-name ": "
+                                        (ex-message e)))))])))
+
+(defn- configure
+  "The settings of a run in which the components `components` are on: each one's `:ports` function is called,
+  and then each one's configure step."
+  [{:keys [caller-env configured port-opts] all-components :components :as env} components options]
+  (let [user-error #(try (%) (catch clojure.lang.ExceptionInfo e (fail (ex-message e))))
+        initial    (user-error #(edition/configure (initial-settings env options)))
+        opened     (user-error #(ports/open initial (assoc port-opts
+                                                           :pins            (pins components initial)
+                                                           :saved           (ports/saved (stored-settings env))
+                                                           :component-names (map :name all-components))))
+        settings   (user-error #(ports/close (reduce configure-component opened components)
+                                             (map :name components)))]
+    (reset! configured (user-error #(edition/resolve-token settings caller-env)))))
 
 (defn- limit-memory!
   [settings]
@@ -433,8 +444,8 @@
   [{:keys [to-start was-running]} old-settings settings]
   (for [{component-name :name} to-start
         :let                   [held (when (was-running component-name)
-                                       (set (vals (ports/claimed old-settings component-name))))]
-        [label port]           (sort-by val (ports/claimed settings component-name))
+                                       (set (vals (ports/in-use old-settings component-name))))]
+        [label port]           (sort-by val (ports/in-use settings component-name))
         :when                  (not (contains? held port))]
     {:component component-name :label label :port port}))
 
@@ -494,7 +505,7 @@
           to-run))
 
 (defn- up!
-  [{:keys [dir components user-options] :as env} {:keys [given defaults]}]
+  [{:keys [dir components user-options port-opts] :as env} {:keys [given defaults]}]
   (let [saved        (or (read-edn (options-file dir)) {})
         to-save      (options-to-save user-options saved given)
         options      (effective-options defaults user-options to-save)
@@ -505,7 +516,8 @@
         settings     (configure env selected options)
         planned      (plan (filter runs? components) selected old-settings old-state settings)]
     (print-inherited-options env saved given to-save options)
-    (some-> (ports-to-check planned old-settings settings) ports/clash-message fail)
+    (some-> (ports/clash-message (ports-to-check planned old-settings settings) (:free? port-opts ports/free?))
+            fail)
     (write-edn! (options-file dir) to-save)
     (apply-settings! dir settings)
     (stop-planned! planned old-settings old-state)
@@ -611,10 +623,19 @@
     (str (subs s 0 (- width 3)) "...")
     s))
 
-(defn- print-status [statuses processes]
+(defn- print-status [statuses port-sources processes]
   (let [name-width (inc (apply max 0 (map (comp count :name) statuses)))]
     (doseq [reported statuses]
       (println (str/trimr (status-line name-width reported))))
+    (when (seq port-sources)
+      (println "Ports:")
+      (let [use-text  #(str (:component %) " " (name (:label %)))
+            use-width (apply max (map (comp count use-text) port-sources))]
+        (doseq [{:keys [port pinned-by] :as source} port-sources]
+          (println (format (str "  %-5d  %-" use-width "s  %s")
+                           port
+                           (use-text source)
+                           (if pinned-by (str "pinned by " pinned-by) "assigned"))))))
     (if (empty? processes)
       (println "No process of the instance is running.")
       (do (println "Processes of the instance:")
@@ -626,10 +647,14 @@
   (let [settings  (stored-settings env)
         state     (read-edn (state-file dir))
         statuses  (mapv #(component-status % settings state) (filter runs? components))
+        sources   (vec (ports/sources settings))
         processes (vec (process/members settings))]
     (if (:json given)
-      (println (json/generate-string {:identity instance-id :components statuses :processes processes}))
-      (print-status statuses processes))))
+      (println (json/generate-string {:identity   instance-id
+                                      :components statuses
+                                      :ports      sources
+                                      :processes  processes}))
+      (print-status statuses sources processes))))
 
 (defn- logs!
   [{:keys [components] :as env} {:keys [given arguments]}]
@@ -732,8 +757,8 @@
   and `task` the bb.edn task map, which `--help` prints. `env` is the caller's environment, from which only the
   secret of a licence token is read. `repository-dir` and `user-dir` are the directories of the repository's
   component files and of the user's; nothing is read from one that is nil. `poll-ms` is the time between two
-  readiness checks."
-  [{:keys [args root components poll-ms task env user-dir repository-dir]
+  readiness checks. `port-opts` has the `:random-start` and `:free?` of [[ports/open]]."
+  [{:keys [args root components poll-ms task env user-dir repository-dir port-opts]
     :or   {root       u/project-root-directory
            components (built-in-components)
            poll-ms    500
@@ -746,7 +771,11 @@
                      (fail (or (first problems) (ex-message e)))))
         help?    (:help (:given parsed))
         go-on?   (and (seq problems) (not help?) (contains? #{"stop" "down"} (:subcommand parsed)))
-        instance #(instance-env {:root root :components components :caller-env env :poll-ms poll-ms}
+        instance #(instance-env {:root       root
+                                 :components components
+                                 :caller-env env
+                                 :poll-ms    poll-ms
+                                 :port-opts  port-opts}
                                 (when-not go-on? user-dir)
                                 user-args)]
     (cond

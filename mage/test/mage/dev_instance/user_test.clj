@@ -120,7 +120,7 @@
                        :status    (constantly {:state :stopped})})
         (write-config! user-dir {:components ["proxy.clj"]})
         (mage! root user-dir [(backend/component (record "backend")) (frontend/component (record "frontend"))]
-               "up" "--edition" "ee" "--token" "all-features" "--slot" (str (tu/free-slot)))
+               "up" "--edition" "ee" "--token" "all-features")
         (testing "the backend gets the public site URL and the token secret"
           (is (= "https://dev.example.com" (get-in @received ["backend" :env "MB_SITE_URL"])))
           (is (= "a-secret-from-a-secret-store"

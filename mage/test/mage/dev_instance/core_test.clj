@@ -7,6 +7,7 @@
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [mage.dev-instance.core :as dev-instance]
+   [mage.dev-instance.ports :as ports]
    [mage.dev-instance.test-util :as tu]
    [mage.util :as u]))
 
@@ -479,6 +480,121 @@
       (testing "restart does not take options that up saves"
         (is (re-find #"restart uses the saved options"
                      (error-message! root components "restart" "backend" "--edition" "oss")))))))
+
+(defn- web
+  "A component that asks for the ports `labels` and passes each to its start step."
+  [world & labels]
+  (component world "web"
+             :configure (fn [settings]
+                          (swap! world update :events conj [:configure "web"])
+                          (assoc settings :web-ports (mapv #(ports/port settings "web" %) labels)))
+             :start     (fn [{:keys [settings]}]
+                          (swap! world update :events conj [:start "web" (:web-ports settings)])
+                          (swap! world update :running conj "web")
+                          nil)))
+
+(defn- up-with-ports!
+  [root components start & args]
+  (apply tu/mage! {:root root :components components :port-opts {:random-start (constantly start)
+                                                                 :free?        (constantly true)}}
+         "up" args))
+
+(defn- started-ports [world]
+  (last (last (filter (comp #{:start} first) (events world)))))
+
+(deftest ports-are-chosen-and-kept-until-down-test
+  (fs/with-temp-dir [root {}]
+    (let [world      (new-world)
+          components [(web world :http :admin)]]
+      (testing "each label gets a port of its own, from the start of the search"
+        (up-with-ports! root components 20000)
+        (is (= [20000 20001] (started-ports world))))
+      (testing "a rerun, and an up after stop, keep the ports"
+        (up-with-ports! root components 25000)
+        (mage! root components "stop")
+        (up-with-ports! root components 25000)
+        (is (= [20000 20001] (started-ports world))))
+      (testing "a component that is off for a run has its port again in the next"
+        (up-with-ports! root components 25000 "--without" "web")
+        (up-with-ports! root components 25000)
+        (is (= [20000 20001] (started-ports world))))
+      (testing "after down, the ports are chosen anew"
+        (mage! root components "down")
+        (up-with-ports! root components 25000)
+        (is (= [25000 25001] (started-ports world)))))))
+
+(deftest a-saved-port-that-is-taken-is-a-clash-test
+  (fs/with-temp-dir [root {}]
+    (let [world      (new-world)
+          components [(web world :http)]]
+      (up-with-ports! root components 20000)
+      (mage! root components "stop")
+      (clear-events! world)
+      (let [message (tu/error-message #(tu/mage! {:root       root
+                                                  :components components
+                                                  :port-opts  {:random-start (constantly 25000)
+                                                               :free?        (constantly false)}}
+                                                 "up"))]
+        (testing "up reports the saved port, and starts nothing"
+          (is (re-find #"This port is already in use: 20000 \(web http\)" message))
+          (is (not-any? (comp #{:start} first) (events world))))
+        (testing "the instance keeps the port"
+          (up-with-ports! root components 25000)
+          (is (= [20000] (started-ports world))))))))
+
+(deftest a-component-pins-ports-test
+  (fs/with-temp-dir [root {}]
+    (let [world      (new-world)
+          pin        (fn [pinned]
+                       {:name  "fixed"
+                        :ports (fn [settings]
+                                 (swap! world update :events conj [:ports "fixed" (:identity settings)])
+                                 pinned)})
+          components [(web world :http :admin) (pin {"web" {:http 3007}})]]
+      (testing "the :ports function runs before any configure step, with the settings"
+        (up-with-ports! root components 20000)
+        (is (= [:ports :configure :start] (map first (events world))))
+        (is (str/starts-with? (last (first (events world))) (str (fs/file-name root) "-"))))
+      (testing "the pinned port is the one the component gets, and the other is chosen"
+        (is (= [3007 20000] (started-ports world))))
+      (testing "status shows where each port came from"
+        (is (re-find #"(?m)^Ports:\n  20000  web admin  assigned\n  3007   web http   pinned by fixed$"
+                     (mage! root components "status")))
+        (is (= [{:component "web" :label "admin" :port 20000 :source "assigned"}
+                {:component "web" :label "http" :port 3007 :source "pinned" :pinned-by "fixed"}]
+               (:ports (json/parse-string (mage! root components "status" "--json") true)))))
+      (testing "a pin wins over the saved port"
+        (up-with-ports! root [(web world :http :admin) (pin {"web" {:http 3007 :admin 3008}})] 20000)
+        (is (= [3007 3008] (started-ports world))))
+      (testing "without the pinning component, its pins do not apply"
+        (clear-events! world)
+        (up-with-ports! root components 20000 "--without" "fixed")
+        (is (not-any? (comp #{:ports} first) (events world))))
+      (testing "a faulty pin is an error before anything is configured or started"
+        (mage! root components "down")
+        (clear-events! world)
+        (doseq [[pinned message]
+                {{"wbe" {:http 3007}}             #"fixed pins a port of \"wbe\", which is not a component. The components are: fixed, web\."
+                 {"web" {:http 3007 :admin 3007}} #"The port 3007 is pinned for two uses"
+                 {"web" [3007]}                   #"The :ports of fixed must return a map"}]
+          (clear-events! world)
+          (is (re-find message (tu/error-message #(up-with-ports! root [(web world :http :admin) (pin pinned)] 20000))))
+          (is (= [:ports] (map first (events world))))))
+      (testing "a :ports function that returns nil pins nothing"
+        (up-with-ports! root [(web world :http) (pin nil)] 20000)
+        (is (= [20000] (started-ports world)))
+        (mage! root components "down"))
+      (testing "a pin whose label the component never asks for is an error before anything starts"
+        (clear-events! world)
+        (is (re-find #"fixed pins the port :htp of web, and web has no port with that label. Its labels are: admin, http\."
+                     (tu/error-message #(up-with-ports! root [(web world :http :admin) (pin {"web" {:htp 3007}})] 20000))))
+        (is (not-any? (comp #{:start} first) (events world)))
+        (is (not (fs/exists? (fs/path (tu/instance-dir root) "settings.edn")))))
+      (testing "a :ports function that throws is an error that names the component"
+        (is (= "Could not read the pinned ports of fixed: no table"
+               (tu/error-message #(up-with-ports! root [(web world :http) {:name  "fixed"
+                                                                           :ports (fn [_] (throw (ex-info "no table" {})))}]
+                                                  20000))))))))
 
 (deftest unknown-subcommand-test
   (fs/with-temp-dir [root {}]

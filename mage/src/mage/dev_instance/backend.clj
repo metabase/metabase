@@ -11,20 +11,15 @@
 
 (def ^:private component-name "backend")
 
-(defn- slot-ports [settings]
-  {:jetty (ports/port settings :jetty)
-   :nrepl (ports/port settings :nrepl)})
-
 (defn- backend-ports
   [settings]
-  (or (ports/claimed settings component-name)
-      (slot-ports settings)))
+  {:jetty (ports/port settings component-name :jetty)
+   :nrepl (ports/port settings component-name :nrepl)})
 
 (defn- configure
   [settings]
-  (let [{:keys [jetty nrepl] :as claimed} (slot-ports settings)
-        settings                          (ports/claim settings component-name claimed)
-        env                               (:env settings)]
+  (let [{:keys [jetty nrepl]} (backend-ports settings)
+        env                   (:env settings)]
     (assoc settings :env (merge {"MB_JETTY_HOST" "127.0.0.1"
                                  "MB_ENABLE_TEST_ENDPOINTS" "true"
                                  "MB_DANGEROUS_UNSAFE_ENABLE_TESTING_H2_CONNECTIONS_DO_NOT_ENABLE" "true"}
@@ -81,7 +76,7 @@
                                         overrides))]
      (assoc base :status (fn [{:keys [settings] :as ctx}]
                            (let [{:keys [jetty nrepl]} (backend-ports settings)]
-                             (assoc ((:status base) ctx)
-                                    :port       jetty
-                                    :nrepl-port nrepl
-                                    :url        (str "http://localhost:" jetty))))))))
+                             (cond-> ((:status base) ctx)
+                               jetty (assoc :port       jetty
+                                            :nrepl-port nrepl
+                                            :url        (str "http://localhost:" jetty)))))))))

@@ -61,23 +61,27 @@
         (is (not= odd same-name))))))
 
 (deftest up-wait-status-logs-stop-down-test
-  (let [components [health-server]
-        slot       (tu/free-slot)
-        jetty      (+ 3000 slot)]
+  (let [components [health-server]]
     (do-with-instance!
      components
      (fn [root]
        (let [dir     (tu/instance-dir root)
-             h2-file (fs/path dir "h2" "metabase.mv.db")]
+             h2-file (fs/path dir "h2" "metabase.mv.db")
+             out     (mage! root components "up" "--wait" "--timeout" "30")
+             jetty   (:port (first (:components (status! root components))))]
          (testing "up --wait returns once the backend answers its health check"
-           (let [out (mage! root components "up" "--wait" "--slot" (str slot) "--timeout" "30")]
-             (is (str/includes? out "backend: started"))
-             (is (str/includes? out "Every component is ready."))))
+           (is (str/includes? out "backend: started"))
+           (is (str/includes? out "Every component is ready.")))
          (testing "status --json reports the ports, the readiness, and every process of the instance"
-           (let [{:keys [components processes]} (status! root components)
-                 backend                        (first components)]
-             (is (= {:name "backend" :state "running" :ready true :port jetty :nrepl-port (+ 50605 slot)}
-                    (select-keys backend [:name :state :ready :port :nrepl-port])))
+           (let [{:keys [components ports processes]} (status! root components)
+                 backend                              (first components)]
+             (is (= {:name "backend" :state "running" :ready true}
+                    (select-keys backend [:name :state :ready])))
+             (is (<= 10000 jetty 32767))
+             (is (= [{:component "backend" :label "jetty" :port jetty :source "assigned"}
+                     {:component "backend" :label "nrepl" :port (:nrepl-port backend) :source "assigned"}]
+                    ports))
+             (is (not= jetty (:nrepl-port backend)))
              (is (= (str (fs/path dir "backend.log")) (:log backend)))
              (is (= 1 (count processes)))
              (is (pos-int? (:pid (first processes))))
@@ -98,7 +102,7 @@
            (let [pid (:pid (first (:processes (status! root components))))]
              (is (str/includes? (mage! root components "up") "backend: unchanged"))
              (is (= [pid] (map :pid (:processes (status! root components)))))))
-         (testing "the slot is saved, so the rerun did not need it"
+         (testing "the rerun kept the port"
            (is (= jetty (:port (first (:components (status! root components)))))))
          (testing "stop kills every process of the instance, and keeps the H2 file and the saved options"
            (mage! root components "stop")
@@ -119,7 +123,7 @@
     (do-with-instance!
      components
      (fn [root]
-       (mage! root components "up" "--wait" "--slot" (str (tu/free-slot)) "--timeout" "30")
+       (mage! root components "up" "--wait" "--timeout" "30")
        (fs/delete-tree (tu/instance-dir root))
        (testing "status finds the processes of the instance through its containment"
          (let [{:keys [components processes]} (status! root components)]
@@ -149,38 +153,32 @@
        (is (= [] (:processes (status! root components))))))))
 
 (deftest port-clash-test
-  (let [components [health-server]
-        slot       (tu/free-slot)]
-    (do-with-instance!
-     components
-     (fn [root]
-       (with-open [_jetty (ServerSocket. (+ 3000 slot))
-                   _nrepl (ServerSocket. (+ 50605 slot))]
-         (let [message (error-message! root components "up" "--slot" (str slot))]
-           (testing "up reports every port in use in one message"
-             (is (re-find (re-pattern (str "These ports are already in use: " (+ 3000 slot) " \\(backend jetty\\), "
-                                           (+ 50605 slot) " \\(backend nrepl\\)"))
-                          message)))
-           (testing "and has started nothing and saved nothing"
-             (is (= [] (:processes (status! root components))))
-             (is (not (fs/exists? (fs/path (tu/instance-dir root) "options.edn")))))))
-       (testing "a running backend's own ports do not count as a clash on a rerun"
-         (mage! root components "up" "--wait" "--slot" (str slot) "--timeout" "30")
-         (is (str/includes? (mage! root components "up") "backend: unchanged")))))))
-
-(deftest slot-option-test
-  (fs/with-temp-dir [root {}]
-    (testing "a slot outside the range is refused"
-      (is (re-find #"--slot.*must be a whole number from 0 to 99"
-                   (error-message! root [health-server] "up" "--slot" "100")))
-      (is (re-find #"--slot" (error-message! root [health-server] "up" "--slot" "x"))))))
+  (do-with-instance!
+   [health-server]
+   (fn [root]
+     (with-open [jetty (ServerSocket. 0)
+                 nrepl (ServerSocket. 0)]
+       (let [[jetty nrepl] (sort [(.getLocalPort jetty) (.getLocalPort nrepl)])
+             components    [health-server {:name  "fixed"
+                                           :ports (constantly {"backend" {:jetty jetty :nrepl nrepl}})}]
+             message       (error-message! root components "up")]
+         (testing "up reports every port in use in one message"
+           (is (re-find (re-pattern (str "These ports are already in use: " jetty " \\(backend jetty\\), "
+                                         nrepl " \\(backend nrepl\\)"))
+                        message)))
+         (testing "and has started nothing and saved nothing"
+           (is (= [] (:processes (status! root components))))
+           (is (not (fs/exists? (fs/path (tu/instance-dir root) "options.edn")))))))
+     (testing "a running backend's own ports do not count as a clash on a rerun"
+       (mage! root [health-server] "up" "--wait" "--timeout" "30")
+       (is (str/includes? (mage! root [health-server] "up") "backend: unchanged"))))))
 
 (deftest a-backend-that-exits-fails-the-wait-test
   (let [components [(stand-in "(println \"cannot start: boom\") (System/exit 3)")]]
     (do-with-instance!
      components
      (fn [root]
-       (let [message (error-message! root components "up" "--wait" "--slot" (str (tu/free-slot)) "--timeout" "30")]
+       (let [message (error-message! root components "up" "--wait" "--timeout" "30")]
          (testing "up --wait fails at once, and points at the log"
            (is (re-find #"backend failed its ready check: its process has exited\. The reason is in .*backend\.log"
                         message)))
@@ -208,7 +206,7 @@
     (do-with-instance!
      components
      (fn [root]
-       (mage! root components "up" "--slot" (str (tu/free-slot)))
+       (mage! root components "up")
        (let [id    (:identity (status! root components))
              log         (fs/path (tu/instance-dir root) "backend.log")
              process-env (do (loop [tries 100]
@@ -240,7 +238,7 @@
                    (do-with-instance!
                     components
                     (fn [root]
-                      (mage! root components "up" "--slot" (str (tu/free-slot)))
+                      (mage! root components "up")
                       (get-in (tu/saved root "settings.edn") [:env "MB_JETTY_HOST"]))))]
     (testing "by default"
       (is (= "127.0.0.1" (host-of [sleeping]))))

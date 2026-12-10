@@ -20,31 +20,31 @@
 (set! *warn-on-reflection* true)
 
 (def ^:private engines
-  "What can run in a container. `:ports` maps the label of each port to the port inside the container and the
-  kind of host port, a key of [[ports/port-bases]]. `:default-version` is the image tag that `latest` stands for,
-  for an image whose versions `mage.start-db` does not know."
+  "What can run in a container. `:ports` maps the label of each port to the port inside the container.
+  `:default-version` is the image tag that `latest` stands for, for an image whose versions `mage.start-db` does
+  not know."
   {"postgres"   {:image "postgres"
-                 :ports {:port [5432 :postgres]}
+                 :ports {:port 5432}
                  :env   {"POSTGRES_USER" "metabase" "POSTGRES_DB" "metabase" "POSTGRES_PASSWORD" "password"}}
    "mysql"      {:image "mysql"
-                 :ports {:port [3306 :mysql]}
+                 :ports {:port 3306}
                  :env   {"MYSQL_DATABASE" "metabase_test" "MYSQL_ALLOW_EMPTY_PASSWORD" "yes"}}
    "mariadb"    {:image "mariadb"
-                 :ports {:port [3306 :mariadb]}
+                 :ports {:port 3306}
                  :env   {"MYSQL_DATABASE" "metabase_test" "MYSQL_ALLOW_EMPTY_PASSWORD" "yes"}}
    "mongo"      {:image "mongo"
-                 :ports {:port [27017 :mongo]}
+                 :ports {:port 27017}
                  :env   {"MONGO_INITDB_ROOT_USERNAME" "metabase" "MONGO_INITDB_ROOT_PASSWORD" "metasample123"}}
    "clickhouse" {:image "clickhouse/clickhouse-server"
-                 :ports {:http-port [8123 :clickhouse-http] :native-port [9000 :clickhouse-native]}
+                 :ports {:http-port 8123 :native-port 9000}
                  :env   {"CLICKHOUSE_USER" "metabase" "CLICKHOUSE_PASSWORD" "metasample123"}}
    "ldap"       {:image           "bitnamilegacy/openldap"
                  :default-version "2.6.4"
-                 :ports           {:port [1389 :ldap]}
+                 :ports           {:port 1389}
                  :env             {"LDAP_ADMIN_USERNAME" "admin" "LDAP_ADMIN_PASSWORD" "adminpassword"}}
    "maildev"    {:image           "maildev/maildev"
                  :default-version "2.2.1"
-                 :ports           {:smtp-port [1025 :maildev-smtp] :ui-port [1080 :maildev-ui]}
+                 :ports           {:smtp-port 1025 :ui-port 1080}
                  :env             {}}})
 
 (def ^:private app-db-engines ["postgres" "mysql" "mariadb"])
@@ -120,7 +120,7 @@
                ["requested" requested]
                ["ports" (pr-str (into (sorted-map) ports))]])
         (into (mapcat (fn [[label host-port]]
-                        ["-p" (str "127.0.0.1:" host-port ":" (first (get-in spec [:ports label])))]))
+                        ["-p" (str "127.0.0.1:" host-port ":" (get-in spec [:ports label]))]))
               (sort ports))
         (into (mapcat (fn [[variable value]] ["-e" (str variable "=" value)]))
               (sort (:env spec)))
@@ -272,9 +272,8 @@
 
 (defn- configure
   [opts settings component-name engine requested host-ports]
-  (-> settings
-      (assoc-in [:containers component-name] (settle opts settings component-name engine requested host-ports))
-      (ports/claim component-name host-ports)))
+  (assoc-in settings [:containers component-name]
+            (settle opts settings component-name engine requested host-ports)))
 
 (defn- start-container!
   [docker component-name {:keys [settings]}]
@@ -354,12 +353,11 @@
    spec))
 
 (defn- host-ports
-  ([settings engine] (host-ports settings engine nil))
-  ([settings engine kind]
-   (into {}
-         (map (fn [[label [_ engine-kind]]]
-                [label (ports/port settings (or kind engine-kind))]))
-         (get-in engines [engine :ports]))))
+  [settings component-name engine]
+  (into {}
+        (map (fn [label]
+               [label (ports/port settings component-name label)]))
+        (keys (get-in engines [engine :ports]))))
 
 (defn- default-opts [opts]
   (merge {:docker               run-docker
@@ -404,9 +402,9 @@
                          " restart. To run the application database in a container, run up --app-db postgres.")
        :configure (fn [settings]
                     (let [[engine requested] (split-value (get-in settings [:options :app-db]))
-                          claimed            (host-ports settings engine :app-db)]
-                      (-> (configure opts settings app-db-name engine requested claimed)
-                          (update :env merge (app-db-env engine (:port claimed))))))}))))
+                          host-ports         (host-ports settings app-db-name engine)]
+                      (-> (configure opts settings app-db-name engine requested host-ports)
+                          (update :env merge (app-db-env engine (:port host-ports))))))}))))
 
 (defn services
   "The components that `--with` turns on, one for each engine, off by default. `opts` is as for [[app-db]]."
@@ -424,4 +422,4 @@
                                                 (when (= engine component-name)
                                                   version)))
                                             (get-in settings [:options :with]))]
-                        (configure opts settings engine engine requested (host-ports settings engine))))})))))
+                        (configure opts settings engine engine requested (host-ports settings engine engine))))})))))

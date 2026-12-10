@@ -170,7 +170,6 @@
    :doc "Run a dev instance for this worktree in the background. It is built from components, and its files are in local/dev-instance/"
    :examples [["./bin/mage dev-instance up" "Start the instance, or restart the components whose settings changed, and return"]
               ["./bin/mage dev-instance up --wait" "The same, and return only when every component is ready"]
-              ["./bin/mage dev-instance up --slot 7" "Use the ports of slot 7: the backend on 3007, its nREPL on 50612"]
               ["./bin/mage dev-instance up --frontend-mode disk" "Build the frontend to disk, so that the backend serves it, in place of the hot-reload dev server"]
               ["./bin/mage dev-instance up --no-frontend" "Start the instance without its frontend, for this run"]
               ["./bin/mage dev-instance up --edition ee --token all-features" "Run the enterprise edition, with the licence token in the environment variable MBDEV_ALL_FEATURES_TOKEN"]

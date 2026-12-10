@@ -50,9 +50,6 @@
 (defn- env-file [root]
   (slurp (str (fs/path (tu/instance-dir root) "env.sh"))))
 
-(defn- free-slot []
-  (tu/free-slot [:jetty :nrepl :frontend-dev]))
-
 (defn- do-with-instance! [components f]
   (tu/do-with-instance! #(mage! % components "down") f))
 
@@ -65,54 +62,55 @@
    :status    (constantly {:state :stopped})})
 
 (deftest hot-mode-is-the-default-test
-  (let [slot (free-slot)
-        port (+ 8080 slot)]
-    (do-with-instance!
-     components
-     (fn [root]
-       (let [dir (tu/instance-dir root)]
-         (testing "up starts the backend and the frontend, and --wait returns once both are ready"
-           (let [out (mage! root components "up" "--wait" "--slot" (str slot) "--timeout" "30")]
-             (is (str/includes? out "backend: started"))
-             (is (str/includes? out "frontend: started"))
-             (is (str/includes? out "Every component is ready."))))
-         (testing "status reports the mode and the dev server's port, and one process for each component"
-           (let [{:keys [components processes]} (status! root components)]
-             (is (= {:name "frontend" :state "running" :ready true :mode "hot" :port port
-                     :log  (str (fs/path dir "frontend.log"))}
-                    (get components "frontend")))
-             (is (= "running" (:state (get components "backend"))))
-             (is (= 2 (count processes)))))
-         (testing "the instance's environment has the dev server's port, which the backend also reads"
-           (is (str/includes? (env-file root) (str "export MB_FRONTEND_DEV_PORT='" port "'\n"))))
-         (testing "the frontend has its own log file, and logs frontend prints it"
-           (is (= "mode hot\nedition oss\n" (slurp (str (fs/path dir "frontend.log")))))
-           (is (= "mode hot\nedition oss\n" (mage! root components "logs" "frontend"))))
-         (testing "restart backend leaves the frontend running"
-           (let [pids-of (fn []
-                           (into {}
-                                 (map (juxt #(if (str/includes? (:command %) "MB_JETTY_PORT") :backend :frontend)
-                                            :pid))
-                                 (:processes (status! root components))))
-                 before  (pids-of)
-                 out     (mage! root components "restart" "backend" "--wait" "--timeout" "30")
-                 after   (pids-of)]
-             (is (str/includes? out "backend: restarted"))
-             (is (= (:frontend before) (:frontend after)))
-             (is (not= (:backend before) (:backend after)))))
-         (testing "stop leaves no process of the instance, and the dev server's port is free again"
-           (mage! root components "stop")
-           (is (= [] (:processes (status! root components))))
-           (is (true? (ports/free? port)))))))))
+  (do-with-instance!
+   components
+   (fn [root]
+     (let [dir  (tu/instance-dir root)
+           out  (mage! root components "up" "--wait" "--timeout" "30")
+           port (:port (get (:components (status! root components)) "frontend"))]
+       (testing "up starts the backend and the frontend, and --wait returns once both are ready"
+         (is (str/includes? out "backend: started"))
+         (is (str/includes? out "frontend: started"))
+         (is (str/includes? out "Every component is ready.")))
+       (testing "status reports the mode and the dev server's port, and one process for each component"
+         (let [{:keys [components ports processes]} (status! root components)]
+           (is (some #{{:component "frontend" :label "dev-server" :port port :source "assigned"}} ports))
+           (is (= {:name "frontend" :state "running" :ready true :mode "hot" :port port
+                   :log  (str (fs/path dir "frontend.log"))}
+                  (get components "frontend")))
+           (is (= "running" (:state (get components "backend"))))
+           (is (= 2 (count processes)))))
+       (testing "the instance's environment has the dev server's port, which the backend also reads"
+         (is (str/includes? (env-file root) (str "export MB_FRONTEND_DEV_PORT='" port "'\n"))))
+       (testing "the frontend has its own log file, and logs frontend prints it"
+         (is (= "mode hot\nedition oss\n" (slurp (str (fs/path dir "frontend.log")))))
+         (is (= "mode hot\nedition oss\n" (mage! root components "logs" "frontend"))))
+       (testing "restart backend leaves the frontend running"
+         (let [pids-of (fn []
+                         (into {}
+                               (map (juxt #(if (str/includes? (:command %) "MB_JETTY_PORT") :backend :frontend)
+                                          :pid))
+                               (:processes (status! root components))))
+               before  (pids-of)
+               out     (mage! root components "restart" "backend" "--wait" "--timeout" "30")
+               after   (pids-of)]
+           (is (str/includes? out "backend: restarted"))
+           (is (= (:frontend before) (:frontend after)))
+           (is (not= (:backend before) (:backend after)))))
+       (testing "stop leaves no process of the instance, and the dev server's port is free again"
+         (mage! root components "stop")
+         (is (= [] (:processes (status! root components))))
+         (is (true? (ports/free? port))))))))
 
 (deftest disk-mode-by-option-test
-  (let [slot (free-slot)]
-    (do-with-instance!
-     components
-     (fn [root]
-       (with-open [_dev-server-port (ServerSocket. (+ 8080 slot))]
+  (with-open [dev-server (ServerSocket. 0)]
+    (let [components (conj components {:name  "fixed"
+                                       :ports (constantly {"frontend" {:dev-server (.getLocalPort dev-server)}})})]
+      (do-with-instance!
+       components
+       (fn [root]
          (testing "up --frontend-mode disk starts the build, and does not need the dev server's port"
-           (mage! root components "up" "--wait" "--slot" (str slot) "--timeout" "30" "--frontend-mode" "disk"))
+           (mage! root components "up" "--wait" "--timeout" "30" "--frontend-mode" "disk"))
          (testing "status reports the mode, and no port"
            (is (= {:name "frontend" :state "running" :ready true :mode "disk"}
                   (dissoc (get (:components (status! root components)) "frontend") :log))))
@@ -130,13 +128,12 @@
 
 (deftest a-configure-step-sets-the-mode-test
   (let [mode       (atom :disk)
-        components [(setting :frontend-mode mode) backend-stand-in frontend-stand-in]
-        slot       (free-slot)]
+        components [(setting :frontend-mode mode) backend-stand-in frontend-stand-in]]
     (do-with-instance!
      components
      (fn [root]
        (testing "a component that configures before the frontend chooses build-to-disk mode"
-         (mage! root components "up" "--wait" "--slot" (str slot) "--timeout" "30")
+         (mage! root components "up" "--wait" "--timeout" "30")
          (is (= "disk" (:mode (get (:components (status! root components)) "frontend"))))
          (is (= "mode disk\nedition oss\n" (mage! root components "logs" "frontend"))))
        (testing "its choice wins over the option"
@@ -151,31 +148,30 @@
                       (error-message! root components "up"))))))))
 
 (deftest no-frontend-and-no-backend-test
-  (let [slot (free-slot)]
-    (do-with-instance!
-     components
-     (fn [root]
-       (testing "--no-frontend leaves the frontend out"
-         (let [out (mage! root components "up" "--wait" "--slot" (str slot) "--timeout" "30" "--no-frontend")]
-           (is (str/includes? out "backend: started"))
-           (is (not (str/includes? out "frontend"))))
-         (let [{:keys [components processes]} (status! root components)]
-           (is (= "stopped" (:state (get components "frontend"))))
-           (is (= "running" (:state (get components "backend"))))
-           (is (= 1 (count processes)))))
-       (mage! root components "stop")
-       (testing "--no-backend leaves the backend out"
-         (let [out (mage! root components "up" "--wait" "--timeout" "30" "--no-backend")]
-           (is (str/includes? out "frontend: started"))
-           (is (not (str/includes? out "backend"))))
-         (let [{:keys [components processes]} (status! root components)]
-           (is (= "running" (:state (get components "frontend"))))
-           (is (= "stopped" (:state (get components "backend"))))
-           (is (= 1 (count processes)))))
-       (testing "the two options are for one run: the next up starts the backend too"
-         (let [out (mage! root components "up" "--wait" "--timeout" "30")]
-           (is (str/includes? out "backend: started"))
-           (is (str/includes? out "frontend: unchanged"))))))))
+  (do-with-instance!
+   components
+   (fn [root]
+     (testing "--no-frontend leaves the frontend out"
+       (let [out (mage! root components "up" "--wait" "--timeout" "30" "--no-frontend")]
+         (is (str/includes? out "backend: started"))
+         (is (not (str/includes? out "frontend"))))
+       (let [{:keys [components processes]} (status! root components)]
+         (is (= "stopped" (:state (get components "frontend"))))
+         (is (= "running" (:state (get components "backend"))))
+         (is (= 1 (count processes)))))
+     (mage! root components "stop")
+     (testing "--no-backend leaves the backend out"
+       (let [out (mage! root components "up" "--wait" "--timeout" "30" "--no-backend")]
+         (is (str/includes? out "frontend: started"))
+         (is (not (str/includes? out "backend"))))
+       (let [{:keys [components processes]} (status! root components)]
+         (is (= "running" (:state (get components "frontend"))))
+         (is (= "stopped" (:state (get components "backend"))))
+         (is (= 1 (count processes)))))
+     (testing "the two options are for one run: the next up starts the backend too"
+       (let [out (mage! root components "up" "--wait" "--timeout" "30")]
+         (is (str/includes? out "backend: started"))
+         (is (str/includes? out "frontend: unchanged")))))))
 
 (deftest each-component-restarts-on-the-variables-it-reads-test
   (let [extra-env  (atom nil)
@@ -189,7 +185,7 @@
     (do-with-instance!
      components
      (fn [root]
-       (mage! root components "up" "--wait" "--slot" (str (free-slot)) "--timeout" "30")
+       (mage! root components "up" "--wait" "--timeout" "30")
        (testing "a variable that only the backend reads restarts only the backend"
          (swap! extra-env assoc "MB_SITE_NAME" "mine")
          (let [out (mage! root components "up" "--wait" "--timeout" "30")]
@@ -220,7 +216,7 @@
          (fs/create-dirs (fs/path root "resources" "frontend_client"))
          (spit (str (fs/path root "resources" "frontend_client" "index.html")) "old page")
          (is (re-find #"Timed out after 0.5 seconds waiting for frontend to be ready"
-                      (error-message! root components "up" "--wait" "--slot" (str (free-slot)) "--timeout" "0.5")))
+                      (error-message! root components "up" "--wait" "--timeout" "0.5")))
          (is (false? (:ready (get (:components (status! root components)) "frontend"))))))))
   (testing "a frontend whose process exits fails the wait at once, and the message points at the log"
     (let [components [(frontend/component {:argv (constantly ["sh" "-c" "echo no bun; exit 127"])})]]
@@ -228,5 +224,5 @@
        components
        (fn [root]
          (is (re-find #"frontend failed its ready check: its process has exited\. The reason is in .*frontend\.log"
-                      (error-message! root components "up" "--wait" "--slot" (str (free-slot)) "--timeout" "30")))
+                      (error-message! root components "up" "--wait" "--timeout" "30")))
          (is (= "no bun\n" (mage! root components "logs" "frontend"))))))))
