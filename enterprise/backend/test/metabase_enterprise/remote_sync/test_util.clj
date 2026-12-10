@@ -87,9 +87,9 @@
       (protocol/commit! repo branch (protocol/version repo branch) changes "Changed elsewhere"))))
 
 (defmacro with-tasks-on-this-thread
-  "Runs `body` with sync tasks running on the thread that starts them, so a task finishes before the request that
-  started it returns.
-  On a virtual thread, a task would share the test's `with-temp` transaction connection with the test thread."
+  "Runs `body` with [[metabase-enterprise.remote-sync.tasks/start!]] replaced by
+  [[metabase-enterprise.remote-sync.tasks/run-now!]], so a sync task runs on the thread that starts it and finishes
+  before the request that started it returns."
   [& body]
   `(mt/with-dynamic-fn-redefs [tasks/start! tasks/run-now!]
      ~@body))
