@@ -169,6 +169,13 @@ export const getCardsSeriesModels = (
   settings: ComputedVisualizationSettings,
 ) => {
   const hasMultipleCards = rawSeries.length > 1;
+  // PROTOTYPE: when only one of the card's questions is broken out, its legend items are named
+  // after the values alone ("pending"), without the question's name before each ("Average
+  // discount: pending"): no other question can have an item of the same name
+  const brokenOutCardCount = cardsColumns.filter(
+    (columns) => "breakout" in columns,
+  ).length;
+  const namesBreakoutsWithCard = hasMultipleCards && brokenOutCardCount > 1;
   return rawSeries.flatMap((cardDataset, index) => {
     const cardColumns = cardsColumns[index];
 
@@ -179,6 +186,7 @@ export const getCardsSeriesModels = (
       hasMultipleCards,
       index === 0,
       settings,
+      namesBreakoutsWithCard,
     );
   });
 };
@@ -200,6 +208,8 @@ export const getCardSeriesModels = (
   hasMultipleCards: boolean,
   isFirstCard: boolean,
   settings: ComputedVisualizationSettings,
+  // PROTOTYPE: see getCardsSeriesModels
+  namesBreakoutsWithCard: boolean = hasMultipleCards,
 ): SeriesModel[] => {
   const cardId = card.id;
   const hasBreakout = "breakout" in columns;
@@ -299,7 +309,7 @@ export const getCardSeriesModels = (
       customName ??
       getDefaultSeriesName(
         formattedDisplayValue,
-        hasMultipleCards,
+        namesBreakoutsWithCard,
         1, // only one metric when a chart has a breakout
         true,
         card.name,
