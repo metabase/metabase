@@ -58,3 +58,19 @@ export function functionMatcher(options: ExpressionSuggestion[]) {
     );
   };
 }
+
+/**
+ * Matches the options of functions or aggregations. With code assistance, they also match by
+ * alias, so the result skips CodeMirror's own filter, which would drop the alias matches.
+ */
+export function clauseMatcher(
+  options: ExpressionSuggestion[],
+  hasCodeAssistance: boolean,
+) {
+  const match = hasCodeAssistance
+    ? functionMatcher(options)
+    : fuzzyMatcher(options);
+  const toResult = <T extends object>(result: T) =>
+    hasCodeAssistance ? { ...result, filter: false } : result;
+  return { match, toResult };
+}

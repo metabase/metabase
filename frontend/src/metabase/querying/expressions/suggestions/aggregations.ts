@@ -7,10 +7,9 @@ import { getSupportedClauses } from "../clause";
 import { tokenAtPos } from "../position";
 import { GROUP } from "../pratt";
 
-import { functionMatcher } from "./function-matcher";
+import { clauseMatcher } from "./function-matcher";
 import {
   expressionClauseCompletion,
-  fuzzyMatcher,
   isFieldReference,
   isPotentialFunctionPrefix,
 } from "./util";
@@ -38,9 +37,7 @@ export function suggestAggregations({
       }),
   );
 
-  const matcher = hasCodeAssistance
-    ? functionMatcher(aggregations)
-    : fuzzyMatcher(aggregations);
+  const { match, toResult } = clauseMatcher(aggregations, hasCodeAssistance);
 
   return function (context: CompletionContext) {
     const source = context.state.doc.toString();
@@ -56,13 +53,11 @@ export function suggestAggregations({
 
     // do not expand template if the next token is a (
     const next = tokenAtPos(source, token.end + 1);
-    const options = matcher(token.text).map((option) => ({
+    const options = match(token.text).map((option) => ({
       ...option,
       apply: next?.type === GROUP ? undefined : option.apply,
     }));
 
-    const result = { from: token.start, to: token.end, options };
-    // Aliases match words that CodeMirror's own filter would drop.
-    return hasCodeAssistance ? { ...result, filter: false } : result;
+    return toResult({ from: token.start, to: token.end, options });
   };
 }
