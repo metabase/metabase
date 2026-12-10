@@ -1,6 +1,6 @@
 .frame {
   height: var(--pill-height);
-  box-shadow: var(--mantine-shadow-xs_outline);
+  box-shadow: var(--filter-bar-pill-shadow, var(--mantine-shadow-xs_outline));
   cursor: pointer;
   transition: box-shadow 120ms;
 
@@ -8,8 +8,12 @@
   &[data-selected],
   &[data-editing] {
     box-shadow:
-      var(--mantine-shadow-xs_outline),
-      0 0 0 1px var(--mb-color-background_page-secondary),
+      var(--filter-bar-pill-shadow, var(--mantine-shadow-xs_outline)),
+      0 0 0 1px
+        var(
+          --filter-bar-ring-gap-color,
+          var(--mb-color-background_page-secondary)
+        ),
       0 0 0 2px var(--mb-color-core-filter);
   }
 
@@ -20,8 +24,12 @@
 
   &[data-error] {
     box-shadow:
-      var(--mantine-shadow-xs_outline),
-      0 0 0 1px var(--mb-color-background_page-secondary),
+      var(--filter-bar-pill-shadow, var(--mantine-shadow-xs_outline)),
+      0 0 0 1px
+        var(
+          --filter-bar-ring-gap-color,
+          var(--mb-color-background_page-secondary)
+        ),
       0 0 0 2px var(--mb-color-feedback-negative);
   }
 }

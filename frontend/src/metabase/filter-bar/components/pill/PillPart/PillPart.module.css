@@ -11,7 +11,10 @@
   cursor: pointer;
 
   &:hover {
-    background-color: var(--mb-color-background_surface-secondary);
+    background-color: var(
+      --filter-bar-part-hover-bg,
+      var(--mb-color-background_surface-secondary)
+    );
   }
 }
 
