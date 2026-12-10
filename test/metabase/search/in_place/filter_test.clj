@@ -485,7 +485,7 @@
                    :model/Collection {plain-id :id}   {}
                    :model/Card       _                {:name "Quixotic library card", :collection_id library-id}
                    :model/Card       _                {:name "Quixotic plain card", :collection_id plain-id}
-                   :model/Document   {doc-id :id}     {:name "Quixotic library document", :collection_id library-id}
+                   :model/Document   {doc-id :id}     {:name "Quixotic document", :collection_id library-id}
                    ;; A question saved inside a Document isn't curated, as indexed search leaves it out.
                    :model/Card       _                {:name          "Quixotic card in a document"
                                                        :collection_id library-id
@@ -496,6 +496,6 @@
                                 (map :name)
                                 set)]
         (mt/with-premium-features #{:library}
-          (is (= #{"Quixotic library card" "Quixotic library document"} (curated-names))))
+          (is (= #{"Quixotic library card"} (curated-names))))
         (mt/with-premium-features #{}
           (is (= #{} (curated-names))))))))

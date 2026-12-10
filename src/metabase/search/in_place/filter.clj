@@ -231,8 +231,7 @@
         (cond-> (#{"card" "dataset" "metric"} model)
           (sql.helpers/where [:= (search.config/column-with-model-alias model :document_id) nil])))))
 
-(doseq [[model item-type] [["card" "card"] ["dataset" "card"] ["metric" "card"] ["dashboard" "dashboard"]
-                           ["document" "document"]]]
+(doseq [[model item-type] [["card" "card"] ["dataset" "card"] ["metric" "card"] ["dashboard" "dashboard"]]]
   (defmethod build-optional-filter-query [:curated model]
     [_filter model query curated?]
     (assert (true? curated?) "filter for non-curated content is not supported")
