@@ -59,7 +59,6 @@ export function setupCollectionsEndpoints({
 
       const excludeOtherUserCollections =
         url.searchParams.get("exclude-other-user-collections") === "true";
-      const authorityLevel = url.searchParams.get("authority-level");
       const namespace = url.searchParams.get("namespace");
 
       return collections.filter((collection) => {
@@ -69,13 +68,6 @@ export function setupCollectionsEndpoints({
           excludeOtherUserCollections &&
           typeof collection.personal_owner_id === "number" &&
           collection.personal_owner_id !== currentUserId
-        ) {
-          return false;
-        }
-
-        if (
-          authorityLevel != null &&
-          collection.authority_level !== authorityLevel
         ) {
           return false;
         }
