@@ -9,6 +9,7 @@
    [metabase.queries.models.card :as card]
    [metabase.search.appdb.core]
    [metabase.search.appdb.index :as search.index]
+   [metabase.search.appdb.specialization.api :as specialization]
    [metabase.search.core :as search]
    [metabase.search.db :as search.db]
    [metabase.search.engine :as search.engine]
@@ -181,3 +182,15 @@
                                     (when-let [outcome (get attrs "search.outcome")]
                                       [name outcome])))
                          (tracing.tu/finished-spans exporter))))))))))
+
+(deftest forced-reset-skips-a-failed-batch-test
+  (search.tu/with-temp-index-table
+    (let [upsert! specialization/batch-upsert!
+          failed? (atom false)]
+      ;; The specialization is a multimethod, which with-dynamic-fn-redefs cannot proxy.
+      (with-redefs [specialization/batch-upsert! (fn [& args]
+                                                   (if (compare-and-set! failed? false true)
+                                                     (throw (ex-info "MySQL rejected max_allowed_packet" {}))
+                                                     (apply upsert! args)))]
+        (search.engine/init! :search.engine/appdb {:force-reset? true}))
+      (is (true? @failed?)))))

@@ -172,10 +172,9 @@
   (appdb-diagnose search-ctx model id))
 
 (defn- populate-index!
-  ([context] (populate-index! context nil))
-  ([context rebuild]
-   (binding [search.ingestion/*fail-on-error* true]
-     (search.index/index-docs! context (search.ingestion/searchable-documents) rebuild))))
+  [context rebuild]
+  (binding [search.ingestion/*fail-on-error* true]
+    (search.index/index-docs! context (search.ingestion/searchable-documents) rebuild)))
 
 (defmethod search.engine/init! :search.engine/appdb
   [_ {:keys [re-populate?] :as opts}]
@@ -191,7 +190,10 @@
           (search.index/delete-obsolete-tables!))
         (when (or created? re-populate?)
           (log/info "Populating index")
-          (populate-index! (if created? :search/reindexing :search/updating)))))))
+          ;; The table is already active, so failing on a bad batch would only leave search on a partly filled index.
+          ;; Skip failures instead, as ordinary updates do.
+          (search.index/index-docs! (if created? :search/reindexing :search/updating)
+                                    (search.ingestion/searchable-documents)))))))
 
 (defmethod search.engine/sync-from-restored-db! :search.engine/appdb [_]
   (search.index/sync-from-restored-db!))
