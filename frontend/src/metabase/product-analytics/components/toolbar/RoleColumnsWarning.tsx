@@ -47,7 +47,7 @@ export const RoleColumnsWarning = ({
         </Stack>
         <Group justify="flex-end">
           <Button variant="filled" onClick={onUpdate}>
-            {t`Use current settings`}
+            {t`Use new settings`}
           </Button>
         </Group>
       </Stack>

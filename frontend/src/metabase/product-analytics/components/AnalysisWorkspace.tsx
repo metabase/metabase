@@ -173,7 +173,7 @@ export const AnalysisWorkspace = ({
       getAnalysisRoleColumnSettings(roleColumnChanges);
     onChangeSettings(getTableRoleColumnSettings(roleColumnChanges));
     sendToast({
-      message: t`Updated to the current event settings`,
+      message: t`Updated to the new event settings`,
       actionLabel: t`Undo`,
       action: () => onChangeSettingsRef.current(analysisRoleColumnSettings),
     });

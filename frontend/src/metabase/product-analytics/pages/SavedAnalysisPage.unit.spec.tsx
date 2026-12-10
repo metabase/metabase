@@ -742,11 +742,11 @@ describe("SavedAnalysisPage", () => {
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
 
     await userEvent.click(
-      screen.getByRole("button", { name: "Use current settings" }),
+      screen.getByRole("button", { name: "Use new settings" }),
     );
 
     expect(
-      await screen.findByText("Updated to the current event settings"),
+      await screen.findByText("Updated to the new event settings"),
     ).toBeInTheDocument();
     expect(
       screen.queryByRole("img", {
