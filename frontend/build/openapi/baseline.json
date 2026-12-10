@@ -313,6 +313,7 @@
   "notificationApi:updateNotification",
   "oauthApi:listOAuthAuthorizations",
   "oauthClientManagementApi:getOAuthClient",
+  "oauthClientManagementApi:revokeOAuthClients",
   "parametersApi:getParameterValues",
   "parametersApi:searchParameterValues",
   "permissionApi:createMembership",

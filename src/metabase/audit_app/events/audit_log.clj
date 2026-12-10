@@ -460,6 +460,13 @@
 
 ;; OAuth client events
 
+(events/derive! ::oauth-client-event ::event)
+(events/derive! :event/oauth-clients-revoked ::oauth-client-event)
+
+(methodical/defmethod events/publish-event! ::oauth-client-event
+  [topic event]
+  (record-manual! topic event))
+
 (events/derive! ::oauth-client-revoked-event ::event)
 (events/derive! :event/oauth-client-revoked ::oauth-client-revoked-event)
 

@@ -7,14 +7,18 @@
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
+   [metabase.events.core :as events]
+   [metabase.oauth-server.core :as oauth-server]
    [metabase.request.core :as request]
    [metabase.users.models.user :as user]
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.json :as json]
+   [metabase.util.log :as log]
    [metabase.util.malli.registry :as mr]
-   [metabase.util.malli.schema :as ms]))
+   [metabase.util.malli.schema :as ms]
+   [toucan2.core :as t2]))
 
 (def ^:private max-ids 1000)
 
@@ -42,6 +46,28 @@
     [:query          {:optional true}   ms/NonBlankString]
     [:revoked-before {:optional true}   ms/TemporalString]
     [:revoked-after  {:optional true}   ms/TemporalString]]])
+
+(defn- refused-key
+  "A schema that refuses every value of a key, answering `message`."
+  [message]
+  [:fn {:error/message message, :json-schema {:not {}}} (constantly false)])
+
+(mr/def ::revoked-only-criterion
+  (refused-key "only active clients can be revoked, so a filter that only matches revoked ones is not allowed"))
+
+;; The refused keys are declared because an undeclared key is dropped before validation, and a revoke that lost a
+;; criterion revokes more clients than the caller asked for.
+(mr/def ::RevokeByCriteriaParams
+  [:merge
+   ::FilterParams
+   [:map {:closed true}
+    [:status          {:optional true} [:enum {:error/message "only active clients can be revoked"} :active]]
+    [:revoked-before  {:optional true} ::revoked-only-criterion]
+    [:revoked-after   {:optional true} ::revoked-only-criterion]
+    [:ids             {:optional true} [:sequential {:max max-ids} :string]]
+    [:exclude-current {:default true}  :boolean]
+    [:query           {:optional true}
+     (refused-key "not supported when revoking; list the clients first, then revoke them by `ids`")]]])
 
 (mr/def ::Actor
   [:map {:closed true}
@@ -89,6 +115,13 @@
    [:limit  [:maybe ms/PositiveInt]]
    [:offset [:maybe ms/IntGreaterThanOrEqualToZero]]
    [:data   [:sequential ::Client]]])
+
+(mr/def ::RevokeResult
+  [:map {:closed true}
+   [:revoked        ms/IntGreaterThanOrEqualToZero]
+   [:tokens_revoked ms/IntGreaterThanOrEqualToZero]
+   [:user_ids       [:sequential ms/PositiveInt]]
+   [:remaining      ms/IntGreaterThanOrEqualToZero]])
 
 (defn- params->filters
   [{:keys [status ids user-id query registered-before registered-after revoked-before revoked-after
@@ -184,6 +217,44 @@
     (assoc (->response-item current-client-id client)
            :contacts (json-array (:contacts client))
            :users    (mapv ->response-user (ocm.db/client-token-holders client-id now-ms)))))
+
+(defn- record-revocation! [criteria {:keys [revoked tokens-revoked]} remaining]
+  (events/publish-event! :event/oauth-clients-revoked
+                         {:user-id api/*current-user-id*
+                          :details {:criteria       criteria
+                                    :count          revoked
+                                    :tokens_revoked tokens-revoked
+                                    :remaining      remaining}}))
+
+(api.macros/defendpoint :post "/revoke" :- ::RevokeResult
+  "Revoke every active OAuth client matching the criteria, which are the list endpoint's filters; an empty body
+  matches every active client. Cannot be undone. Rejected with a 400: a `status` other than `active`, and any
+  `revoked-before`, `revoked-after` or `query`. `exclude-current` (default true) spares the client that issued the
+  caller's bearer token. `tokens_revoked` and `user_ids` include expired tokens, so they can exceed the list's
+  `live_access_tokens`. `remaining` counts the active clients that match the criteria after the revoke: clients that
+  registered, or came to match, while it ran. Superuser only."
+  [_route-params
+   _query-params
+   body :- [:maybe ::RevokeByCriteriaParams]
+   {current-client-id :metabase/authed-oauth-client-id, :as _request}]
+  (api/check-superuser)
+  (let [exclude-current? (get body :exclude-current true)
+        criteria         (assoc body :exclude-current exclude-current?)
+        filters          (params->filters criteria)
+        [revocation remaining]
+        (t2/with-transaction [_conn]
+          (let [now-ms     (u/now-epoch-ms)
+                ids        (ocm.db/revocable-client-ids filters current-client-id exclude-current? now-ms)
+                revocation (oauth-server/revoke-clients! ids api/*current-user-id*)
+                remaining  (ocm.db/revocable-client-count filters current-client-id exclude-current? now-ms)]
+            (record-revocation! criteria revocation remaining)
+            [revocation remaining]))]
+    (log/infof "User %s revoked %d OAuth client(s) and %d token(s) matching %s"
+               api/*current-user-id* (:revoked revocation) (:tokens-revoked revocation) (pr-str criteria))
+    {:revoked        (:revoked revocation)
+     :tokens_revoked (:tokens-revoked revocation)
+     :user_ids       (vec (distinct (:user-ids revocation)))
+     :remaining      remaining}))
 
 (def ^{:arglists '([request respond raise])} routes
   "`/api/ee/oauth-client-management` routes."

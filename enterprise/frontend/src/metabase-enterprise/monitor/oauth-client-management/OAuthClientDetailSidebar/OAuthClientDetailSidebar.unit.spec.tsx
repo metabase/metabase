@@ -54,6 +54,7 @@ type SetupOpts = {
   detail?: OAuthClientDetail | null;
   isDetailPending?: boolean;
   activity?: ListOAuthAuthorizationsResponse;
+  isRevoking?: boolean;
 };
 
 const setup = ({
@@ -62,6 +63,7 @@ const setup = ({
   detail = ACTIVE_DETAIL,
   isDetailPending = false,
   activity = createMockListOAuthAuthorizationsResponse({ data: [], total: 0 }),
+  isRevoking = false,
 }: SetupOpts = {}) => {
   let landDetail: () => void = () => undefined;
   if (detail === null) {
@@ -85,7 +87,9 @@ const setup = ({
       clientFromPage={clientFromPage ?? undefined}
       prevClientId={undefined}
       nextClientId={undefined}
+      isRevoking={isRevoking}
       onNavigate={jest.fn()}
+      onRevokeClient={jest.fn()}
       onClose={jest.fn()}
     />,
     { withUndos: true },
@@ -93,6 +97,9 @@ const setup = ({
 
   return { landDetail };
 };
+
+const queryRevokeButton = () =>
+  screen.queryByRole("button", { name: "Revoke client" });
 
 describe("OAuthClientDetailSidebar", () => {
   describe("details", () => {
@@ -324,6 +331,71 @@ describe("OAuthClientDetailSidebar", () => {
     });
   });
 
+  describe("revoke action", () => {
+    it.each([
+      {
+        description: "an active client",
+        client: ACTIVE_CLIENT,
+        canRevoke: true,
+      },
+      {
+        description: "a client that is already revoked",
+        client: createMockOAuthClient({
+          client_id: "revoked-client",
+          status: "revoked",
+        }),
+        canRevoke: false,
+      },
+    ])(
+      "offers the right action for $description",
+      async ({ client, canRevoke }) => {
+        setup({
+          clientId: client.client_id,
+          clientFromPage: client,
+          detail: createMockOAuthClientDetail(client),
+        });
+
+        expect(await screen.findByText("mb:full")).toBeInTheDocument();
+        expect(queryRevokeButton() !== null).toBe(canRevoke);
+      },
+    );
+
+    it("disables the revoke action while a revoke is in flight", () => {
+      setup({ isRevoking: true });
+
+      expect(
+        screen.getByRole("button", { name: "Revoke client" }),
+      ).toBeDisabled();
+    });
+
+    it.each([
+      {
+        description: "is still offered for a client on the page",
+        clientFromPage: ACTIVE_CLIENT,
+        canRevoke: true,
+      },
+      {
+        description: "isn't offered for a client the page doesn't list",
+        clientFromPage: null,
+        canRevoke: false,
+      },
+    ])(
+      "$description when the detail request fails",
+      async ({ clientFromPage, canRevoke }) => {
+        fetchMock.get(
+          `path:/api/ee/oauth-client-management/${ACTIVE_CLIENT.client_id}`,
+          500,
+        );
+        setup({ clientFromPage });
+
+        expect(
+          await screen.findByText("An error occurred"),
+        ).toBeInTheDocument();
+        expect(queryRevokeButton() !== null).toBe(canRevoke);
+      },
+    );
+  });
+
   it("copies a link to the client's own page", async () => {
     setup();
     jest.mocked(navigator.clipboard.writeText).mockClear();
@@ -344,6 +416,7 @@ describe("OAuthClientDetailSidebar", () => {
       expect(
         await screen.findByText("This client is no longer registered."),
       ).toBeInTheDocument();
+      expect(queryRevokeButton()).not.toBeInTheDocument();
     });
   });
 });

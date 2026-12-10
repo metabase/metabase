@@ -3,10 +3,18 @@ import type {
   OAuthClientId,
   OAuthClientListParams,
   OAuthClientListResponse,
+  RevokeOAuthClientsRequest,
+  RevokeOAuthClientsResponse,
 } from "metabase-types/api";
 
 import { EnterpriseApi } from "./api";
-import { provideOAuthClientListTags, provideOAuthClientTags } from "./tags";
+import {
+  invalidateTags,
+  listTag,
+  provideOAuthClientListTags,
+  provideOAuthClientTags,
+  tag,
+} from "./tags";
 
 export const oauthClientManagementApi = EnterpriseApi.injectEndpoints({
   endpoints: (builder) => ({
@@ -30,6 +38,22 @@ export const oauthClientManagementApi = EnterpriseApi.injectEndpoints({
       }),
       providesTags: (client) => (client ? provideOAuthClientTags(client) : []),
     }),
+
+    revokeOAuthClients: builder.mutation<
+      RevokeOAuthClientsResponse,
+      RevokeOAuthClientsRequest
+    >({
+      query: (body) => ({
+        method: "POST",
+        url: "/api/ee/oauth-client-management/revoke",
+        body,
+      }),
+      invalidatesTags: (_, error) =>
+        invalidateTags(error, [
+          tag("oauth-client"),
+          listTag("oauth-authorization"),
+        ]),
+    }),
   }),
 });
 
@@ -37,4 +61,5 @@ export const {
   useListOAuthClientsQuery,
   useLazyListOAuthClientsQuery,
   useGetOAuthClientQuery,
+  useRevokeOAuthClientsMutation,
 } = oauthClientManagementApi;
