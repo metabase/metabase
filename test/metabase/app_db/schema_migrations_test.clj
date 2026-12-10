@@ -59,7 +59,7 @@
                       (binding [search.ingestion/*disable-updates* true]
                         (thunk))))
 
-(deftest run-migrations-in-range-records-per-major-versions-test
+(deftest ^:parallel run-migrations-in-range-records-per-major-versions-test
   (testing "run-migrations-in-range! gives each legacy major its own deployment_id + databasechangelog_version row,"
     (impl/with-temp-empty-app-db [conn :h2]
       ;; from the start through v46, so the range spans many majors (we assert on two adjacent ones)
@@ -98,7 +98,7 @@
 
 ;; Kooky that I have to write this, but I do. Make sure people keep tests in order -- I don't want to find any more 52
 ;; tests sandwiched between 48 tests.
-(deftest order-your-migration-tests-test
+(deftest ^:parallel order-your-migration-tests-test
   (testing "Migrations tests should be grouped together by major version and those major versions should be in order"
     (let [versions (migrations-versions)]
       (is (= (sort versions)
@@ -2723,7 +2723,7 @@
         (migrate!)
         (is (= "zh_CN" (t2/select-one-fn :locale (t2/table-name :model/User) :id user-id)))))))
 
-(deftest migrate-password-auth-test
+(deftest ^:parallel migrate-password-auth-test
   (testing "Migration v58.2025-11-04T23:10:03: Migrate password authentication to auth_identity table"
     (impl/test-migrations ["v58.2025-11-04T23:09:49" "v58.2025-11-12T00:00:11"] [migrate!]
       ;; Insert users with password auth before migration
@@ -2751,7 +2751,7 @@
                 {:first_name "NoPassword" :provider nil}]
                results))))))
 
-(deftest migrate-ldap-auth-test-2
+(deftest ^:parallel migrate-ldap-auth-test-2
   (testing "Migration v58.2025-11-04T23:10:04: Migrate LDAP authentication to auth_identity table"
     (impl/test-migrations ["v58.2025-11-04T23:09:49" "v58.2025-11-12T00:00:12"] [migrate!]
       ;; Insert users with LDAP auth before migration (using sso_source='ldap' from current schema)
@@ -2778,7 +2778,7 @@
                 {:first_name "NoLDAP" :provider nil}]
                results))))))
 
-(deftest migrate-google-sso-auth-test
+(deftest ^:parallel migrate-google-sso-auth-test
   (testing "Migration v58.2025-11-04T23:10:05: Migrate Google SSO authentication to auth_identity table"
     (impl/test-migrations ["v58.2025-11-04T23:09:49" "v58.2025-11-12T00:00:13"] [migrate!]
       ;; Insert users with Google SSO before migration
@@ -2804,7 +2804,7 @@
                 {:first_name "NoSSO" :provider nil}]
                results))))))
 
-(deftest migrate-saml-jwt-auth-test
+(deftest ^:parallel migrate-saml-jwt-auth-test
   (testing "Migration v58.2025-11-04T23:10:06: Migrate SAML and JWT authentication to auth_identity table"
     (impl/test-migrations ["v58.2025-11-04T23:09:49" "v58.2025-11-12T00:00:14"] [migrate!]
       ;; Insert users with SAML and JWT before migration
@@ -2830,7 +2830,7 @@
                 {:first_name "JWT" :provider "jwt"}]
                results))))))
 
-(deftest dedupe-data-permissions-and-add-unique-constraint-test
+(deftest ^:parallel dedupe-data-permissions-and-add-unique-constraint-test
   (testing "v58.2026-07-31: duplicate data_permissions rows are deleted (most restrictive value, lowest id survives) and a unique constraint prevents recurrence"
     (impl/test-migrations ["v58.2026-07-31T00:00:00" "v58.2026-07-31T00:00:02"] [migrate!]
       (let [group-id (t2/insert-returning-pk! :permissions_group {:name "Dedupe Test Group"})
@@ -2899,7 +2899,7 @@
           (migrate!)
           (is (= sentinel (t2/select-one-fn :value :setting :key "encryption-check"))))))))
 
-(deftest collapse-blocked-view-data-permissions-test
+(deftest ^:parallel collapse-blocked-view-data-permissions-test
   (testing "table-level view-data rows that are all blocked, or repeat their db-level row, collapse into it"
     (impl/test-migrations ["v58.2026-11-12T00:00:00"] [migrate!]
       (let [group-id          (t2/insert-returning-pk! :permissions_group {:name      "collapse-test-group"
@@ -2983,7 +2983,7 @@
         (testing "only table rows equal to existing db-level row are deleted"
           (is (= #{[nil "unrestricted"] [duplicate-b "blocked"]} (rows duplicate-db "perms/view-data"))))))))
 
-(deftest retire-confirmed-at-v59-ids-test
+(deftest ^:parallel retire-confirmed-at-v59-ids-test
   (testing "v59.2026-07-10T22:29:18 deletes the changelog rows of the confirmed_at changesets that moved to v63 ids"
     (impl/test-migrations "v59.2026-07-10T22:29:18" [migrate!]
       (let [clog       (keyword (liquibase/changelog-table-name (mdb/data-source)))
@@ -3000,7 +3000,7 @@
         (migrate!)
         (is (empty? (t2/select clog :id [:in v59-ids])))))))
 
-(deftest workspace-input-normalization-migration-test
+(deftest ^:parallel workspace-input-normalization-migration-test
   (testing "Migrations v60.2026-02-09T12:00:00 through v60.2026-02-09T12:00:14:
             Drop/recreate workspace_input with normalized schema and create workspace_input_transform"
     (impl/test-migrations ["v60.2026-02-09T12:00:00" "v60.2026-02-09T12:00:14"] [migrate!]
@@ -3062,7 +3062,7 @@
                                                   :created_at     [:now]
                                                   :updated_at     [:now]}))))))))
 
-(deftest dependency-status-segment-handles-missing-column-migration-test
+(deftest ^:parallel dependency-status-segment-handles-missing-column-migration-test
   (testing "The whole 20260402_dependency_status changeset run survives a missing
             segment.dependency_analysis_version column (issue #74443). Every changeset that
             touches the column — the INSERT (T00:00:09) and the DROP COLUMN (T00:00:23) —
@@ -3102,7 +3102,7 @@
   [collection-id]
   (str/trim (t2/select-one-fn :entity_id :collection :id collection-id)))
 
-(deftest backfill-legacy-library-root-collection-entity-ids-test
+(deftest ^:parallel backfill-legacy-library-root-collection-entity-ids-test
   (testing "v62.2026-05-13T12:00:00 through v62.2026-05-13T12:00:02-updated-2: backfill canonical Library root entity IDs"
     (impl/test-migrations ["v62.2026-05-13T12:00:00" "v62.2026-05-13T12:00:02-updated-2"] [migrate!]
       (let [library-id (insert-legacy-library-collection! {:name      "Library"
@@ -3127,7 +3127,7 @@
         (is (= "librarylibrarymetrics"
                (collection-entity-id metrics-id)))))))
 
-(deftest backfill-legacy-library-root-collection-entity-ids-mysql-utf8mb3-test
+(deftest ^:parallel backfill-legacy-library-root-collection-entity-ids-mysql-utf8mb3-test
   (testing "Library root entity ID backfill handles utf8mb3 MySQL app DB sessions (#76510)"
     (mt/test-driver :mysql
       (impl/with-temp-empty-app-db [conn :mysql]
@@ -3160,7 +3160,7 @@
           (is (= "librarylibrarymetrics"
                  (collection-entity-id metrics-id))))))))
 
-(deftest backfill-legacy-library-root-collection-entity-ids-test-2
+(deftest ^:parallel backfill-legacy-library-root-collection-entity-ids-test-2
   (testing "ambiguous Library Data direct children are not modified"
     (impl/test-migrations ["v62.2026-05-13T12:00:00" "v62.2026-05-13T12:00:02-updated-2"] [migrate!]
       (let [library-id        (insert-legacy-library-collection! {:name      "Library"
@@ -3192,7 +3192,7 @@
         (is (= "librarylibrarymetrics"
                (collection-entity-id metrics-id)))))))
 
-(deftest backfill-legacy-library-root-collection-entity-ids-test-3
+(deftest ^:parallel backfill-legacy-library-root-collection-entity-ids-test-3
   (testing "Library Data collections outside Library root do not count as ambiguous"
     (impl/test-migrations ["v62.2026-05-13T12:00:00" "v62.2026-05-13T12:00:02-updated-2"] [migrate!]
       (let [library-id      (insert-legacy-library-collection! {:name      "Library"
@@ -3220,7 +3220,7 @@
         (is (= "legacy-orphan-data"
                (collection-entity-id orphan-data-id)))))))
 
-(deftest backfill-legacy-library-root-collection-entity-ids-test-4
+(deftest ^:parallel backfill-legacy-library-root-collection-entity-ids-test-4
   (testing "pre-existing canonical Library rows with missing types prevent entity_id collisions"
     (impl/test-migrations ["v62.2026-05-13T11:59:58" "v62.2026-05-13T12:00:02-updated-2"] [migrate!]
       (let [canonical-library-id (insert-legacy-library-collection! {:name      "Pre-existing canonical Library"
@@ -3272,7 +3272,7 @@
         (is (= "legacy-library-metric"
                (collection-entity-id legacy-metrics-id)))))))
 
-(deftest backfill-legacy-library-root-collection-entity-ids-test-5
+(deftest ^:parallel backfill-legacy-library-root-collection-entity-ids-test-5
   (testing "legacy Library root is backfilled when the canonical entity_id does not already exist"
     (impl/test-migrations ["v62.2026-05-13T11:59:58" "v62.2026-05-13T12:00:00"] [migrate!]
       (let [library-id (insert-legacy-library-collection! {:name      "Library"
@@ -3285,7 +3285,7 @@
         (is (= "librarylibrarylibrary"
                (collection-entity-id library-id)))))))
 
-(deftest heal-effective-type-drift-without-coercion-test
+(deftest ^:parallel heal-effective-type-drift-without-coercion-test
   (testing "GHY-3388: heal metabase_field rows where coercion_strategy is NULL and effective_type
            drifted away from base_type. The migration must repair such rows in both metabase_field
            and metabase_field_user_settings, leaving legitimate states (real coercion, already
@@ -3377,7 +3377,7 @@
           (is (= "type/Number"
                  (t2/select-one-fn :effective_type :metabase_field_user_settings :field_id with-coercion-id))))))))
 
-(deftest task-run-notification-id-backfill-test
+(deftest ^:parallel task-run-notification-id-backfill-test
   ;; Backfill is Postgres/MySQL only: H2 has no JSON-path extraction functions and isn't a production
   ;; app-db anyway. Skip the whole test there.
   (when (#{:postgres :mysql} (mdb/db-type))
@@ -3457,7 +3457,7 @@
                 (testing "invalid JSON task_details is skipped by JSON_VALID, run stays null (GDGT-2680)"
                   (is (nil? (nid invalid))))))))))))
 
-(deftest delete-destination-db-permissions-test
+(deftest ^:parallel delete-destination-db-permissions-test
   (testing "v63.destperm-cleanup: data_permissions rows for destination dbs (router_database_id set) are deleted; rows for normal dbs remain"
     (impl/test-migrations ["v63.destperm-cleanup" "v63.destperm-cleanup"] [migrate!]
       (let [new-db!      (fn [name & {:as extra}]
@@ -3518,7 +3518,7 @@
           (migrate! :down 62)
           (is (not (column?))))))))
 
-(deftest resolve-pending-custom-viz-plugins-test
+(deftest ^:parallel resolve-pending-custom-viz-plugins-test
   (testing "v63.m2tnuz, v63.18voz9: custom_viz_plugin rows left in 'pending' by older serialization imports are resolved"
     (impl/test-migrations ["v63.m2tnuz" "v63.18voz9"] [migrate!]
       (let [new-plugin! (fn [identifier status & {:as extra}]
@@ -3546,7 +3546,7 @@
           (is (=? {:status "error" :error_message "stale"}
                   (t2/select-one [:custom_viz_plugin :status :error_message] :id error-id))))))))
 
-(deftest move-metabot-conversation-state-to-messages-test
+(deftest ^:parallel move-metabot-conversation-state-to-messages-test
   (testing "v64.2026-07-06: the legacy conversation state blob moves to the earliest live assistant message, then the column drops"
     (impl/test-migrations ["v64.2026-07-06T00:00:01" "v64.2026-07-06T00:00:02"] [migrate!]
       (let [user-id      (t2/insert-returning-pk! :core_user {:first_name    "State"
@@ -3588,7 +3588,7 @@
         (is (thrown? Exception (t2/query {:select [:state] :from [:metabot_conversation]}))
             "metabot_conversation.state is gone")))))
 
-(deftest add-field-data-sensitivity-test
+(deftest ^:parallel add-field-data-sensitivity-test
   (testing "v64.2026-09-01: data_sensitivity is added to metabase_field and metabase_field_user_settings as nullable columns"
     (impl/test-migrations ["v64.2026-09-01T00:00:00" "v64.2026-09-01T00:00:01"] [migrate!]
       (let [db-id    (t2/insert-returning-pk! :metabase_database {:name       "Sensitivity Test DB"
@@ -3621,7 +3621,7 @@
           (t2/update! :metabase_field_user_settings :field_id field-id {:data_sensitivity nil})
           (is (nil? (t2/select-one-fn :data_sensitivity :metabase_field_user_settings :field_id field-id))))))))
 
-(deftest backfill-field-user-settings-set-flags-test
+(deftest ^:parallel backfill-field-user-settings-set-flags-test
   (testing "v64.2026-09-09T00:00:03: description_set, semantic_type_set and fk_target_field_id_set are backfilled
            from whether the corresponding column is already non-NULL"
     (impl/test-migrations ["v64.2026-09-09T00:00:00" "v64.2026-09-09T00:00:03"] [migrate!]
@@ -3665,7 +3665,7 @@
           (is (=? {:description_set true, :semantic_type_set false, :fk_target_field_id_set false}
                   (t2/select-one :metabase_field_user_settings :field_id mixed-id))))))))
 
-(deftest table-user-settings-migration-keeps-hidden-tables-hidden-test
+(deftest ^:parallel table-user-settings-migration-keeps-hidden-tables-hidden-test
   (testing "v64.2026-09-11T00:00:05-06: the backfill and the reset leave the visibility_type users see unchanged, with
            or without a settings row"
     (impl/test-migrations ["v64.2026-09-11T00:00:00" "v64.2026-09-11T00:00:06"] [migrate!]
@@ -3711,7 +3711,7 @@
           (is (= {hidden "hidden" technical "technical" cruft "cruft" visible nil unpublished "hidden"}
                  (into {} (map (juxt identity user-visibility)) [hidden technical cruft visible unpublished]))))))))
 
-(deftest move-user-settings-into-metabase-table-and-field-test
+(deftest ^:parallel move-user-settings-into-metabase-table-and-field-test
   (testing "ceygl0, ziqcir, 1h91ve: user-set values move into metabase_table and metabase_field"
     (impl/test-migrations ["ceygl0" "1h91ve"] [migrate!]
       (let [db-id         (t2/insert-returning-pk! :metabase_database {:name       "Move User Settings Test DB"
@@ -3794,7 +3794,7 @@
         (instance? (Class/forName "[B") x)      (= 1 (first ^bytes x))
         :else                                   x))
 
-(deftest move-user-settings-follows-flags-and-pairs-test
+(deftest ^:parallel move-user-settings-follows-flags-and-pairs-test
   (testing "ceygl0, ziqcir, 1h91ve: a false flag keeps the synced value and clears the settings value, a true flag
            copies NULL, and a column that follows another moves with it"
     (impl/test-migrations ["ceygl0" "1h91ve"] [migrate!]
@@ -3858,7 +3858,7 @@
           (is (=? {:effective_type "type/Integer" :coercion_strategy nil}
                   (t2/select-one :metabase_field :id coerced))))))))
 
-(deftest glossary-entity-id-backfill-test
+(deftest ^:parallel glossary-entity-id-backfill-test
   (testing "v64.2026-09-11: glossary.entity_id is added, backfilled for existing rows, NOT NULL and unique"
     (impl/test-migrations ["v64.2026-09-11T12:00:00" "v64.2026-09-11T12:00:03"] [migrate!]
       (let [row      (fn [term] {:term       term
@@ -3905,7 +3905,7 @@
           ;; information_schema spans every database on a shared MySQL server, so scope to this app db's schema
           (is (empty? (t2/query {:select [:column_name] :from [:information_schema.columns] :where (cond-> [:and [:= [:lower :table_name] "glossary"] [:= [:lower :column_name] "entity_id"]] (= :mysql (mdb/db-type)) (conj [:= :table_schema [:database]]) (= :postgres (mdb/db-type)) (conj [:= :table_schema [:current_schema]]))}))))))))
 
-(deftest action-collection-id-backfill-test
+(deftest ^:parallel action-collection-id-backfill-test
   (testing "v65.2026-10-02T00:00:06: each action takes its model's collection, model_id becomes nullable, and
             already-archived actions count as archived directly, and archived models' actions get archived"
     (impl/test-migrations ["v65.2026-10-02T00:00:00" "v65.2026-10-02T00:00:07"] [migrate!]
@@ -3959,7 +3959,7 @@
         (testing "an action can be inserted without a model"
           (is (pos-int? (insert-action! nil))))))))
 
-(deftest drop-http-actions-test
+(deftest ^:parallel drop-http-actions-test
   (testing "v65.2026-10-03T00:00:01: HTTP actions and the dashboard buttons that ran them are deleted, other actions stay"
     (impl/test-migrations ["v65.2026-10-03T00:00:00" "v65.2026-10-03T00:00:01"] [migrate!]
       (let [user-id        (t2/insert-returning-pk! :core_user {:first_name  "Action"
@@ -4001,7 +4001,7 @@
         (is (= #{implicit-id} (t2/select-pks-set :action)))
         (is (= #{other-button} (t2/select-pks-set :report_dashboardcard :id [:in [http-button other-button]])))))))
 
-(deftest delete-actions-of-non-models-test
+(deftest ^:parallel delete-actions-of-non-models-test
   (testing "v65.2026-10-22T02:00:00: the actions of non-models and archived models, and the archived actions of models, are deleted
             with their dashboard buttons"
     (impl/test-migrations ["v65.2026-10-22T02:00:00"] [migrate!]
@@ -4072,7 +4072,7 @@
         (is (= #{kept-button} (t2/select-pks-set :report_dashboardcard :id [:in [kept-button deleted-button]])))
         (is (not (t2/exists? :query_action :action_id question)))))))
 
-(deftest implicit-action-table-id-test
+(deftest ^:parallel implicit-action-table-id-test
   (testing "v65.2026-10-23T00:00:00 thru v65.2026-10-23T00:00:03: implicit actions get an empty table_id that goes with its table"
     (impl/test-migrations ["v65.2026-10-23T00:00:00" "v65.2026-10-23T00:00:03"] [migrate!]
       (let [user-id   (t2/insert-returning-pk! :core_user {:first_name  "Action"
@@ -4116,7 +4116,7 @@
           (t2/delete! :metabase_table :id table-id)
           (is (not (t2/exists? :implicit_action :action_id action-id))))))))
 
-(deftest timeline-event-entity-ids-test
+(deftest ^:parallel timeline-event-entity-ids-test
   (testing "v65.h1c4r5 thru v65.lpm4z3: existing timeline events get distinct portable IDs, other data unchanged"
     (impl/test-migrations ["v65.h1c4r5" "v65.lpm4z3"] [migrate!]
       (let [user-id     (t2/insert-returning-pk! :core_user {:email       "migration-birds@example.com"
@@ -4152,7 +4152,7 @@
           (is (thrown? Exception (t2/insert! :timeline_event (assoc event :entity_id (first entity-ids))))
               "two events must not share an entity ID"))))))
 
-(deftest timeline-event-entity-ids-rollback-test
+(deftest ^:parallel timeline-event-entity-ids-rollback-test
   (testing "v65.h1c4r5 thru v65.lpm4z3: rolling back leaves timeline events readable and writable by older code"
     (impl/test-migrations ["v65.h1c4r5" "v65.lpm4z3"] [migrate!]
       (let [user-id       (t2/insert-returning-pk! :core_user {:email       "migration-storks@example.com"
@@ -4196,7 +4196,7 @@
             (is (= 3 (count (set entity-ids))))
             (is (every? #(and (string? %) (re-matches #"[A-Za-z0-9_-]{21}" %)) entity-ids))))))))
 
-(deftest timeline-event-timestamp-kept-on-update-test
+(deftest ^:parallel timeline-event-timestamp-kept-on-update-test
   (testing "v65.m2xncr: updating a timeline event keeps its date"
     (impl/test-migrations ["v65.m2xncr"] [migrate!]
       (let [user-id     (t2/insert-returning-pk! :core_user {:email       "migration-cranes@example.com"
@@ -4226,7 +4226,7 @@
         (t2/update! :timeline_event :id event-id {:archived true})
         (is (= before (event-date)))))))
 
-(deftest add-library-dashboards-section-test
+(deftest ^:parallel add-library-dashboards-section-test
   (testing "v65.2026-10-06T16:00:00 through v65.2026-10-06T16:00:02: an existing Library gets a Dashboards section with its permissions"
     (impl/test-migrations ["v65.2026-10-06T16:00:00" "v65.2026-10-06T16:00:02"] [migrate!]
       (let [library-id    (insert-legacy-library-collection! {:name      "Library"
@@ -4258,7 +4258,7 @@
                        (map (juxt :group_id :object :perm_value))
                        (t2/select :permissions :collection_id dashboards-id)))))))))
 
-(deftest add-library-dashboards-section-without-library-test
+(deftest ^:parallel add-library-dashboards-section-without-library-test
   (testing "v65.2026-10-06T16:00:00: no Dashboards section is created without a Library"
     (impl/test-migrations ["v65.2026-10-06T16:00:00" "v65.2026-10-06T16:00:02"] [migrate!]
       (migrate!)
@@ -4283,7 +4283,7 @@
                                                 :status            status
                                                 :status_changed_at [:now]}))
 
-(deftest drop-empty-library-dashboards-test
+(deftest ^:parallel drop-empty-library-dashboards-test
   (testing "pj1awi through pj1awj: empty Dashboards section is dropped with its permissions"
     (doseq [[label remote-sync-type status expected] [["read-write instance marks pushed row deleted" "read-write" "synced" "delete"]
                                                       ["read-write instance drops never-pushed row" "read-write" "create" nil]
@@ -4308,27 +4308,28 @@
             (is (not (t2/exists? :permissions :collection_id id)))
             (is (= expected (t2/select-one-fn :status :remote_sync_object :id own-rso)))
             (is (= "synced" (t2/select-one-fn :status :remote_sync_object :id other-rso))))))))
-  (doseq [[label seed!] {"dashboard"      (fn [id] (t2/insert! :report_dashboard {:name          (mt/random-name)
-                                                                                  :entity_id     (u/generate-nano-id)
-                                                                                  :collection_id id
-                                                                                  :creator_id    (mt/user->id :rasta)
-                                                                                  :parameters    "[]"
-                                                                                  :created_at    [:now]
-                                                                                  :updated_at    [:now]}))
-                         "sub-collection" (fn [id] (insert-legacy-library-collection!
-                                                    {:location (str (t2/select-one-fn :location :collection :id id) id "/")
-                                                     :archived true}))}]
+  (doseq [label ["dashboard" "sub-collection"]]
     (testing (str "pj1awi through pj1awj: Dashboards section holding " label " is kept with its remote-sync row")
       (impl/test-migrations ["pj1awi" "pj1awj"] [migrate!]
         (t2/insert! :setting {:key "remote-sync-type" :value "read-write"})
         (let [id  (insert-legacy-library-dashboards! {})
               rso (insert-legacy-collection-rso! id "synced")]
-          (seed! id)
+          (case label
+            "dashboard"      (t2/insert! :report_dashboard {:name          (mt/random-name)
+                                                            :entity_id     (u/generate-nano-id)
+                                                            :collection_id id
+                                                            :creator_id    (mt/user->id :rasta)
+                                                            :parameters    "[]"
+                                                            :created_at    [:now]
+                                                            :updated_at    [:now]})
+            "sub-collection" (insert-legacy-library-collection!
+                              {:location (str (t2/select-one-fn :location :collection :id id) id "/")
+                               :archived true}))
           (migrate!)
           (is (t2/exists? :collection :id id))
           (is (= "synced" (t2/select-one-fn :status :remote_sync_object :id rso))))))))
 
-(deftest metabot-message-finish-reason-column-test
+(deftest ^:parallel metabot-message-finish-reason-column-test
   (testing "v65.2026-10-08T00:00:00: metabot_message gains a nullable finish_reason, and finished is left alone"
     (impl/test-migrations ["v65.2026-10-08T00:00:00"] [migrate!]
       (let [user-id         (t2/insert-returning-pk! :core_user {:first_name    "Finish"
@@ -4374,7 +4375,7 @@
           (is (not (contains? (message completed) :finish_reason)))
           (is (true? (:finished (message completed)))))))))
 
-(deftest metabot-message-context-window-full-column-test
+(deftest ^:parallel metabot-message-context-window-full-column-test
   (testing "v65.2026-10-08T00:00:01: metabot_message gains a nullable context_window_full"
     (impl/test-migrations ["v65.2026-10-08T00:00:01"] [migrate!]
       (let [user-id         (t2/insert-returning-pk! :core_user {:first_name    "Context"
@@ -4412,7 +4413,7 @@
           (is (not (contains? (message) :context_window_full)))
           (is (true? (:finished (message)))))))))
 
-(deftest data-app-group-assignment-migration-test
+(deftest ^:parallel data-app-group-assignment-migration-test
   (impl/test-migrations ["v65.2026-09-16T00:00:00" "v65.2026-09-16T00:00:08"] [migrate!]
     (let [legacy-group (t2/insert-returning-pk! :permissions_group
                                                 {:name "Data App: birds"
@@ -4457,7 +4458,7 @@
         (is (t2/exists? :permissions_group :id ordinary-group))
         (is (empty? (t2/select :data_app_group_assignment)))))))
 
-(deftest remote-sync-object-user-settings-test
+(deftest ^:parallel remote-sync-object-user-settings-test
   (testing "v65.2026-10-20T00:00:02, v65.2026-10-16T00:00:01-02: the RemoteSyncObject rows of Tables and Fields with user settings become their
            user settings' rows, keeping their status, unless those are already tracked, and the rest are deleted"
     (impl/test-migrations ["v65.2026-10-20T00:00:02" "v65.2026-10-16T00:00:02"] [migrate!]
@@ -4518,7 +4519,7 @@
                               (t2/select-pks-vec :remote_sync_object :model_type "FieldUserSettings" :model_id tracked-fld)))))
           (is (t2/exists? :remote_sync_object :id card-rso)))))))
 
-(deftest python-library-is-default-test
+(deftest ^:parallel python-library-is-default-test
   (testing "v65.pyld7a-b: python_library.is_default is added, true for a library with an empty source"
     (impl/test-migrations ["v65.pyld7a" "v65.pyld7b"] [migrate!]
       (t2/delete! :python_library)
@@ -4534,7 +4535,7 @@
         (is (true? (t2/select-one-fn :is_default :python_library :id unedited)))
         (is (false? (t2/select-one-fn :is_default :python_library :id edited)))))))
 
-(deftest data-app-unique-resource-collection-test
+(deftest ^:parallel data-app-unique-resource-collection-test
   (testing "v65.2026-10-22T00:00:00-02: a shared resource collection stays with the first app, and no two apps share one"
     (impl/test-migrations ["v65.2026-10-22T00:00:00" "v65.2026-10-22T00:00:02"] [migrate!]
       (let [collection! (fn [slug]
@@ -4564,14 +4565,14 @@
         (testing "a second app on a collection is refused"
           (is (thrown? Exception (app! "third" shared))))))))
 
-(deftest drop-data-app-group-assignment-test
+(deftest ^:parallel drop-data-app-group-assignment-test
   (testing "pmgj27: the data app group assignments are dropped, since the app's collection grants record its access"
     (impl/test-migrations ["pmgj27"] [migrate!]
       (is (= [] (t2/select :data_app_group_assignment)))
       (migrate!)
       (is (thrown? Exception (t2/select :data_app_group_assignment))))))
 
-(deftest db-router-anonymous-access-granted-backfill-test
+(deftest ^:parallel db-router-anonymous-access-granted-backfill-test
   (testing "migration 6m7im9: routers with published guest embeds are granted anonymous access"
     (impl/test-migrations ["3i2jpz" "6m7im9"] [migrate!]
       (let [user-id  (t2/insert-returning-pk! :core_user {:first_name  "Router"
@@ -4659,7 +4660,7 @@
         (testing "a non-routed database gets no router"
           (is (not (t2/exists? :db_router :database_id plain-db))))))))
 
-(deftest deactivate-unused-builtin-transform-jobs-test
+(deftest ^:parallel deactivate-unused-builtin-transform-jobs-test
   (testing "pyz33j deactivates the built-in jobs that no transform uses"
     (impl/test-migrations ["pyz33j"] [migrate!]
       (let [job-active (fn [] (t2/select-fn->fn :built_in_type :active :transform_job
@@ -4679,7 +4680,7 @@
               (rollback/rollback-to-deployment! conn liquibase boundary)))
           (is (= {"hourly" true "daily" true "weekly" true "monthly" true} (job-active))))))))
 
-(deftest keep-used-builtin-transform-jobs-active-test
+(deftest ^:parallel keep-used-builtin-transform-jobs-active-test
   (testing "pyz33j keeps active the built-in jobs that a transform uses, and the jobs that are not built in"
     (impl/test-migrations ["pyz33j"] [migrate!]
       (let [user-id      (t2/insert-returning-pk! :core_user {:first_name    "Job"
@@ -4730,7 +4731,7 @@
                 "Custom job"  true}
                (job-active)))))))
 
-(deftest unarchive-transforms-folders-test
+(deftest ^:parallel unarchive-transforms-folders-test
   (testing "b20m1q unarchives every archived transforms folder and leaves every other collection as it is"
     (impl/test-migrations ["b20m1q"] [migrate!]
       (let [op-id         (str (random-uuid))
@@ -4766,7 +4767,7 @@
           (is (= {:archived true :archived_directly true :archive_operation_id op-id}
                  (archive-state trashed-id))))))))
 
-(deftest transform-source-database-delete-cascade-test
+(deftest ^:parallel transform-source-database-delete-cascade-test
   (testing "pz7hdr..kq4w2m delete orphan query transforms, then transforms with their source database"
     (impl/test-migrations ["pz7hdr" "kq4w2m"] [migrate!]
       (let [user-id          (t2/insert-returning-pk! :core_user {:first_name    "Transform"
@@ -4802,7 +4803,7 @@
         (t2/delete! :metabase_database :id db-id)
         (is (not (t2/exists? :transform :id transform-id)))))))
 
-(deftest recreate-table-remapping-test
+(deftest ^:parallel recreate-table-remapping-test
   (testing "gve1yq..m6tckg recreate table_remapping as 064's drop left it: unique source and target, cascading FK"
     (impl/test-migrations ["gve1yq" "m6tckg"] [migrate!]
       (let [db-id (t2/insert-returning-pk! :metabase_database {:name       "Remapped DB"
@@ -4829,7 +4830,7 @@
             (t2/delete! :metabase_database :id db-id)
             (is (not (t2/exists? :table_remapping :id rm-id)))))))))
 
-(deftest recreate-workspace-tables-test
+(deftest ^:parallel recreate-workspace-tables-test
   (testing "ucb8em..xj2pfn recreate workspace and workspace_database as 064's drop left them"
     (impl/test-migrations ["ucb8em" "xj2pfn"] [migrate!]
       (let [user-id (t2/insert-returning-pk! :core_user {:email       (mt/random-email)
@@ -4866,7 +4867,7 @@
             (t2/delete! :workspace :id ws-id)
             (is (not (t2/exists? :workspace_database :id wsd-id)))))))))
 
-(deftest readd-admin-details-migration-test
+(deftest ^:parallel readd-admin-details-migration-test
   (testing "h8xlm4 re-adds metabase_database.admin_details, nullable, after 065 dropped it"
     (impl/test-migrations ["h8xlm4"] [migrate!]
       (let [db-id (t2/insert-returning-pk! :metabase_database {:name       "Admin details DB"
@@ -4888,7 +4889,7 @@
       (migrate!)
       (is (= "MARK_RAN" (:exectype (liquibase/changelog-by-id (mdb.connection/current-application-db) "h8xlm4")))))))
 
-(deftest drop-report-card-collection-preview-test
+(deftest ^:parallel drop-report-card-collection-preview-test
   (testing "j38192: report_card.collection_preview is dropped, and a rollback restores it with previews enabled"
     (impl/test-migrations ["j38192"] [migrate!]
       (let [user-id (t2/insert-returning-pk! :core_user {:first_name  "Collection"
@@ -4922,7 +4923,7 @@
           (migrate! :down 64)
           (is (true? (:collection_preview (card)))))))))
 
-(deftest data-test-run-test
+(deftest ^:parallel data-test-run-test
   (testing "pwaj0l..k4zf7x: transform_test_run becomes data_test_run, and the rollback restores it"
     (impl/test-migrations ["pwaj0l" "k4zf7x"] [migrate!]
       (let [user-id      (t2/insert-returning-pk! :core_user {:first_name    "Test"
@@ -5009,7 +5010,7 @@
               (is (nil? (t2/select-one-fn :transform_test_id :transform_test_run :id kept-run))))
             (is (nil? (t2/select-one :transform_test_run :id card-run)))))))))
 
-(deftest sync-library-collection-test
+(deftest ^:parallel sync-library-collection-test
   (doseq [[label settings synced?] [["read-write instance syncing a repository syncs the Library"
                                      {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-write"}
                                      true]
@@ -5039,7 +5040,7 @@
           (is (= synced? (synced?* child-id)))
           (is (false? (synced?* other-id))))))))
 
-(deftest card-test-table-test
+(deftest ^:parallel card-test-table-test
   (testing "t1jz0k..c65vs3: card_test holds the tests of a card, and the rollback drops it"
     (impl/test-migrations ["t1jz0k" "c65vs3"] [migrate!]
       (let [user-id   (t2/insert-returning-pk! :core_user {:first_name    "Test"
@@ -5097,7 +5098,7 @@
         (testing "rollback drops card_test"
           (is (thrown? Exception (t2/select :card_test))))))))
 
-(deftest action-test-table-test
+(deftest ^:parallel action-test-table-test
   (testing "zr2g4p..5mdmx3: action_test holds the tests of an action, one copy per worktree, and the rollback drops it"
     (impl/test-migrations ["zr2g4p" "5mdmx3"] [migrate!]
       (let [user-id     (t2/insert-returning-pk! :core_user {:first_name    "Test"
@@ -5158,7 +5159,7 @@
         (testing "rollback drops action_test"
           (is (thrown? Exception (t2/select :action_test))))))))
 
-(deftest workspace-idempotency-key-test
+(deftest ^:parallel workspace-idempotency-key-test
   (testing "wk6itt..kbq7xz: workspace.idempotency_key is unique per creator, and the rollback drops it"
     ;; No end id: kbq7xz is in the changelog on MySQL and MariaDB only, so it cannot end the range on every app DB.
     (impl/test-migrations ["wk6itt"] [migrate!]
@@ -5198,7 +5199,7 @@
           (is (not (contains? (t2/select-one :workspace :id existing) :idempotency_key)))
           (is (= 6 (t2/count :workspace))))))))
 
-(deftest data-app-slug-and-name-columns-migration-test
+(deftest ^:parallel data-app-slug-and-name-columns-migration-test
   (impl/test-migrations ["rwnbah"] [migrate!]
     (let [app-id (t2/insert-returning-pk! :data_app
                                           {:entity_id    "migration-birds-appxx"
@@ -5228,7 +5229,7 @@
         (is (=? {:name "birds" :display_name "Birds"} (app)))
         (is (not (contains? (app) :slug)))))))
 
-(deftest segment-test-table-test
+(deftest ^:parallel segment-test-table-test
   (testing "lcbmfh..nxuoll: segment_test holds the tests of a segment, and the rollback drops it"
     (impl/test-migrations ["lcbmfh" "nxuoll"] [migrate!]
       (let [user-id      (t2/insert-returning-pk! :core_user {:first_name    "Test"
@@ -5290,7 +5291,7 @@
         (testing "rollback drops segment_test"
           (is (thrown? Exception (t2/select :segment_test))))))))
 
-(deftest measure-test-table-test
+(deftest ^:parallel measure-test-table-test
   (testing "lmkpae..rklp5n: measure_test holds the tests of a measure, with a nullable now and a worktree, and the rollback drops it with the revisions, suite members and runs of its tests"
     (impl/test-migrations ["lmkpae" "rklp5n"] [migrate!]
       (let [user-id      (t2/insert-returning-pk! :core_user {:first_name    "Test"
@@ -5389,7 +5390,7 @@
             (is (t2/exists? :test_suite_member :id segment-member))
             (is (t2/exists? :data_test_run :id segment-run))))))))
 
-(deftest segment-test-revisions-rollback-test
+(deftest ^:parallel segment-test-revisions-rollback-test
   (testing "udzfnb: the upgrade changes no revision, and the rollback deletes the revisions of segment tests only"
     (impl/test-migrations ["udzfnb"] [migrate!]
       (let [user-id  (t2/insert-returning-pk! :core_user {:first_name    "Test"
@@ -5421,7 +5422,7 @@
         (testing "control: the rollback keeps the revisions of other models"
           (is (t2/exists? :revision :id segment-revision)))))))
 
-(deftest backfill-collection-permission-columns-test
+(deftest ^:parallel backfill-collection-permission-columns-test
   (impl/test-migrations ["fonded" "fonder"] [migrate!]
     (let [group-id      (t2/select-one-fn :id :permissions_group {:order-by [[:id :asc]]})
           collection-id (t2/insert-returning-pk! :collection {:name      "Backfill collection"
@@ -5449,7 +5450,7 @@
           (is (pos? (t2/count :permissions :collection_id trash-id :perm_value "read-and-write")))
           (is (zero? (t2/count :permissions :collection_id nil :object (format "/collection/%d/" trash-id)))))))))
 
-(deftest user-settings-id-primary-key-test
+(deftest ^:parallel user-settings-id-primary-key-test
   (impl/test-migrations ["zr3x3c" "mjumxg"] [migrate!]
     (let [db-id         (t2/insert-returning-pk! :metabase_database {:name       "User Settings Id Test DB"
                                                                      :engine     "h2"
@@ -5514,7 +5515,7 @@
         (t2/delete! :metabase_field :id field-1)
         (is (not (t2/exists? :metabase_field_user_settings :field_id field-1)))))))
 
-(deftest osi-ai-context-id-primary-key-test
+(deftest ^:parallel osi-ai-context-id-primary-key-test
   (impl/test-migrations ["xdt6kw" "rcp0pz"] [migrate!]
     (let [row (fn [entity-type local-id]
                 {:entity_type     entity-type
@@ -5540,7 +5541,7 @@
         (is (not (contains? (t2/select-one :osi_ai_context :entity_type "table" :entity_local_id 1) :id)))
         (is (thrown? Exception (t2/insert! :osi_ai_context (dissoc (row "table" 1) :entity_id))))))))
 
-(deftest upgrade-segment-definition-fragments-test
+(deftest ^:parallel upgrade-segment-definition-fragments-test
   (impl/test-migrations ["m8mp4e"] [migrate!]
     (let [user-id     (t2/insert-returning-pk! :core_user {:first_name  "Test"
                                                            :last_name   "User"
@@ -5590,7 +5591,7 @@
         (is (= mbql5-query (definition mbql5)))
         (is (= {} (definition empty-one)))))))
 
-(deftest transform-tag-name-unique-test
+(deftest ^:parallel transform-tag-name-unique-test
   (testing "tgn4u7 renames duplicate transform tag names and tgx7k2 makes the names unique"
     (impl/test-migrations ["tgn4u7" "tgx7k2"] [migrate!]
       (let [counter (atom 0)
@@ -5610,7 +5611,7 @@
         (is (= "other" (t2/select-one-fn :name :transform_tag :id other-id)))
         (is (thrown? Exception (insert! "other")))))))
 
-(deftest revoke-transforms-without-native-test
+(deftest ^:parallel revoke-transforms-without-native-test
   (testing "ii2ymb revokes transforms where the group has no database-level native create-queries"
     (impl/test-migrations ["ii2ymb"] [migrate!]
       (let [group!      (fn [group-name] (t2/insert-returning-pk! :permissions_group {:name      group-name
@@ -5643,7 +5644,7 @@
           (is (= "no" (transforms granular-id)))
           (is (= "no" (transforms builder-id))))))))
 
-(deftest dashboardcard-series-position-unique-test
+(deftest ^:parallel dashboardcard-series-position-unique-test
   (testing "dcs8w3 renumbers the series of a dashcard that share a position and dcs5n7 makes the positions unique"
     (impl/test-migrations ["dcs8w3" "dcs5n7"] [migrate!]
       (let [user-id     (t2/insert-returning-pk! :core_user {:first_name  "Test"
@@ -5701,7 +5702,7 @@
         (is (= 0 (t2/select-one-fn :position :dashboardcard_series :id other-id)))
         (is (thrown? Exception (insert-series! dashcard-id 2)))))))
 
-(deftest archived-directly-columns-test
+(deftest ^:parallel archived-directly-columns-test
   (testing "pu1a7q, nq3c9x and tl5e3m add archived_directly, and pu2b8r, nq4d1y and tl6f4n mark archived rows whose collection is live"
     (impl/test-migrations ["pu1a7q" "tl6f4n"] [migrate!]
       (let [user-id       (t2/insert-returning-pk! :core_user {:first_name  "Test"
@@ -5754,7 +5755,7 @@
             (is (= [true false false]
                    (mapv #(t2/select-one-fn :archived_directly table :id %) ids)))))))))
 
-(deftest drop-table-transform-id-test
+(deftest ^:parallel drop-table-transform-id-test
   (impl/test-migrations ["nqeyec" "p7c3vn"] [migrate!]
     (let [user-id    (t2/insert-returning-pk! :core_user {:first_name  "Test"
                                                           :last_name   "User"
@@ -5807,7 +5808,7 @@
         (is (= {only-table unlinked, new-table linked, old-table nil, plain nil}
                (t2/select-pk->fn :transform_id :metabase_table :id [:in [only-table new-table old-table plain]])))))))
 
-(deftest drop-table-collection-id-and-is-published-test
+(deftest ^:parallel drop-table-collection-id-and-is-published-test
   (impl/test-migrations ["t5r8wm" "m6d9fx"] [migrate!]
     (let [db-id         (t2/insert-returning-pk! :metabase_database {:name       "Published Tables DB"
                                                                      :engine     "h2"
@@ -5848,7 +5849,7 @@
                (t2/select-pk->fn (juxt :is_published :collection_id) :metabase_table
                                  :id [:in [published unpublished plain]])))))))
 
-(deftest backfill-table-data-layer-from-visibility-type-test
+(deftest ^:parallel backfill-table-data-layer-from-visibility-type-test
   (impl/test-migrations ["i1e0dd" "b9k3yf"] [migrate!]
     (let [db-id  (t2/insert-returning-pk! :metabase_database {:name       "Data Layer DB"
                                                               :engine     "h2"
@@ -5879,7 +5880,7 @@
       (testing "null data_layer is rejected"
         (is (thrown? Exception (table! {:data_layer nil})))))))
 
-(deftest drop-table-visibility-type-test
+(deftest ^:parallel drop-table-visibility-type-test
   (impl/test-migrations ["h5v2kc" "e7g5ua"] [migrate!]
     (let [db-id     (t2/insert-returning-pk! :metabase_database {:name       "Visibility DB"
                                                                  :engine     "h2"
@@ -5923,7 +5924,7 @@
                (t2/select-fn->fn :table_id (juxt :visibility_type :visibility_type_set) :metabase_table_user_settings
                                  :table_id [:in [hidden user-only]])))))))
 
-(deftest drop-table-visibility-type-keeps-hidden-table-whose-user-set-both-columns-test
+(deftest ^:parallel drop-table-visibility-type-keeps-hidden-table-whose-user-set-both-columns-test
   (impl/test-migrations ["h5v2kc" "e7g5ua"] [migrate!]
     (let [db-id    (t2/insert-returning-pk! :metabase_database {:name       "Visibility DB"
                                                                 :engine     "h2"
@@ -5953,7 +5954,7 @@
         (is (= "hidden"
                (t2/select-one-fn :data_layer :v_worktree_table :worktree_id 1 :id table-id)))))))
 
-(deftest drop-table-visibility-type-keeps-table-data-layer-when-user-forced-visible-test
+(deftest ^:parallel drop-table-visibility-type-keeps-table-data-layer-when-user-forced-visible-test
   (impl/test-migrations ["h5v2kc" "e7g5ua"] [migrate!]
     (let [db-id    (t2/insert-returning-pk! :metabase_database {:name       "Visibility DB"
                                                                 :engine     "h2"
@@ -5979,7 +5980,7 @@
         (is (= "final"
                (t2/select-one-fn :data_layer :v_worktree_table :worktree_id 1 :id table-id)))))))
 
-(deftest retire-authoritative-data-authority-test
+(deftest ^:parallel retire-authoritative-data-authority-test
   (impl/test-migrations ["dsgsuy" "m6suhc"] [migrate!]
     (let [db-id     (t2/insert-returning-pk! :metabase_database {:name       "Data Authority DB"
                                                                  :engine     "h2"
@@ -6019,7 +6020,7 @@
         (is (= {upload nil, admin-set nil, computed "computed"}
                (t2/select-fn->fn :table_id :data_authority :metabase_table_user_settings :table_id [:in ids])))))))
 
-(deftest default-worktree-gets-id-1-when-database-starts-ids-elsewhere-test
+(deftest ^:parallel default-worktree-gets-id-1-when-database-starts-ids-elsewhere-test
   (impl/test-migrations ["l9dowg" "qk7d1w"] [migrate!]
     (t2/query [(if (= (mdb/db-type) :mysql)
                  "ALTER TABLE remote_sync_worktree AUTO_INCREMENT = 5"
@@ -6030,7 +6031,7 @@
     (testing "next worktree gets new id"
       (is (< 1 (t2/insert-returning-pk! :remote_sync_worktree {:branch "feature" :is_default false}))))))
 
-(deftest metabot-message-prompt-fingerprint-columns-test
+(deftest ^:parallel metabot-message-prompt-fingerprint-columns-test
   (testing "kxr5bg to q7d2fz: metabot_message gains four nullable prompt fingerprint columns"
     (impl/test-migrations ["kxr5bg" "q7d2fz"] [migrate!]
       (let [user-id         (t2/insert-returning-pk! :core_user {:first_name    "Prompt"
@@ -6071,7 +6072,7 @@
           (is (not-any? #(contains? (message) %) columns))
           (is (true? (:finished (message)))))))))
 
-(deftest metabot-prompt-snapshot-test
+(deftest ^:parallel metabot-prompt-snapshot-test
   (testing "ps4n01 to ps4n06: metabot_prompt_snapshot, and metabot_message.system_prompt_hash with its indexes"
     (impl/test-migrations ["ps4n01" "ps4n06"] [migrate!]
       (let [user-id         (t2/insert-returning-pk! :core_user {:first_name    "Prompt"
@@ -6124,7 +6125,7 @@
           (is (not (contains? (message) :system_prompt_hash)))
           (is (true? (:finished (message)))))))))
 
-(deftest usage-analytics-blanks-stand-in-email-test
+(deftest ^:parallel usage-analytics-blanks-stand-in-email-test
   (impl/test-migrations ["lgpyhk"] [migrate!]
     (let [user!  (fn [user-type]
                    (t2/insert-returning-pk! :core_user {:first_name    "Usage"
@@ -6147,7 +6148,7 @@
         (is (nil? (email api-key)))
         (is (= (t2/select-one-fn :email :core_user :id person) (email person)))))))
 
-(deftest usage-analytics-blanks-recipient-external-test
+(deftest ^:parallel usage-analytics-blanks-recipient-external-test
   (impl/test-migrations ["sseug4" "hoc2fg"] [migrate!]
     (let [user-id         (t2/insert-returning-pk! :core_user {:first_name  "Test"
                                                                :last_name   "User"
@@ -6230,7 +6231,7 @@
                                        :created_at [:now]
                                        :updated_at [:now]})))
 
-(deftest remote-sync-auto-import-off-over-unsynced-content-test
+(deftest ^:parallel remote-sync-auto-import-off-over-unsynced-content-test
   (doseq [[label {:keys [library-synced? transforms-synced? content]} off?]
           [["a snippet while the Library isn't synced turns auto-import off"
             {:library-synced? false :content :snippet} true]
@@ -6268,7 +6269,7 @@
           (migrate!)
           (is (= (not off?) (t2/exists? :setting :key "remote-sync-auto-import"))))))))
 
-(deftest remote-sync-auto-import-off-runs-before-rename-test
+(deftest ^:parallel remote-sync-auto-import-off-runs-before-rename-test
   (doseq [[label library-synced? auto-import-value]
           [["with the Library unsynced, zecel9 deletes the row before tes70v could move it" false nil]
            ["with the Library synced, the row survives zecel9 and tes70v moves it" true "true"]]]

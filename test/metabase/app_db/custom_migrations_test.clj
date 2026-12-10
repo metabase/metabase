@@ -2681,7 +2681,7 @@
             (is (encryption/decryptable-string? (raw enc-id)))
             (is (= "enc_db" (:db-filters-patterns (json/decode+kw (encryption/maybe-decrypt (raw enc-id))))))))))))
 
-(deftest escape-existing-at-symbol-user-attributes-test
+(deftest ^:parallel escape-existing-at-symbol-user-attributes-test
   (testing "v58.2025-11-18T12:31:49 : rename any existing `@.+` user attrs to add a preceding underscore"
     (impl/test-migrations ["v58.2025-11-18T12:31:49"] [migrate!]
       (let [user-id (:id (new-instance-with-default :core_user {:login_attributes "{\"@foo\": \"bar\"}"}))
@@ -2735,7 +2735,7 @@
         (is (= {:value "7", :value_with_aad "7"}
                (select-keys (t2/select-one :setting :key "example-dashboard-id") [:value :value_with_aad])))))))
 
-(deftest backfill-transform-target-db-id-test
+(deftest ^:parallel backfill-transform-target-db-id-test
   (testing "v59.2026-01-31T12:01:23 : backfill target_db_id from target and source JSON"
     (impl/test-migrations ["v59.2026-01-31T12:01:23"] [migrate!]
       (let [db-id         (:id (new-instance-with-default :metabase_database))
@@ -2856,7 +2856,7 @@
                :active true
                :is_upload false} unrelated)))))))
 
-(deftest remove-legacy-incremental-strategies-test
+(deftest ^:parallel remove-legacy-incremental-strategies-test
   (testing "v59.2026-03-13T00:00:00: migrate legacy checkpoint-filter to checkpoint-filter-field-id"
     (impl/test-migrations ["v59.2026-03-13T00:00:00"] [migrate!]
       (let [db-id    (:id (new-instance-with-default :metabase_database))
@@ -2943,7 +2943,7 @@
         (testing "Native transform strategy is stripped (can't resolve source table)"
           (is (not (contains? (get-source native-id) :source-incremental-strategy))))))))
 
-(deftest backfill-transform-target-tables-test
+(deftest ^:parallel backfill-transform-target-tables-test
   (testing "v60.2026-03-07T00:00:04 : backfill transform target tables"
     (impl/test-migrations ["v60.2026-03-07T00:00:04"] [migrate!]
       (let [db-id     (:id (new-instance-with-default :metabase_database))
@@ -3001,7 +3001,7 @@
           (testing "pending (unconfirmed) enrollment stays null"
             (is (nil? (t2/select-one-fn :confirmed_at :auth_identity :id pending)))))))))
 
-(deftest retire-mcp-v1-oauth-scopes-test
+(deftest ^:parallel retire-mcp-v1-oauth-scopes-test
   (testing (str "v64.2026-09-09T12:00:00/01: a client connected to a shipped v0.60–v0.63 release holds a 17-scope "
                 "registration snapshot and tokens scoped to it. The v2 surface gates on six coarse scopes that no "
                 "legacy scope satisfies, so without this migration the client gets HTTP 200 with an empty tools list "
@@ -3075,7 +3075,7 @@
           (is (not (revoked? :oauth_access_token v2-access)))
           (is (not (revoked? :oauth_refresh_token v2-refresh))))))))
 
-(deftest move-data-app-resource-collections-to-their-namespace-test
+(deftest ^:parallel move-data-app-resource-collections-to-their-namespace-test
   (testing "v65.2026-10-06T00:00:01: every data app's resource collection is in the data-apps namespace"
     (impl/test-migrations ["v65.2026-10-06T00:00:01"] [migrate!]
       (let [insert-app! (fn [slug collection-id]
@@ -3104,7 +3104,7 @@
                     (t2/select-one :collection :id collection-id)))
             (is (= 21 (count (t2/select-one-fn :entity_id :collection :id collection-id))))))))))
 
-(deftest delete-data-app-drafts-test
+(deftest ^:parallel delete-data-app-drafts-test
   (testing "v65.2026-10-07T00:00:00: draft rows go with their assignments and empty collections"
     (impl/test-migrations ["v65.2026-10-07T00:00:00" "v65.2026-10-07T00:00:01"] [migrate!]
       (let [insert-collection! (fn [name]
