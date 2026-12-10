@@ -196,7 +196,13 @@
         (into [:else [:inline 0.01]]))))
 
 ;; TODO move these to the spec definitions
-(def ^:private bookmarked-models [:card :collection :dashboard :document])
+(def ^:private bookmark-models
+  {:card       :model/CardBookmark
+   :collection :model/CollectionBookmark
+   :dashboard  :model/DashboardBookmark
+   :document   :model/DocumentBookmark})
+
+(def ^:private bookmarked-models (sort (keys bookmark-models)))
 
 (def ^:private bookmarked-sub-models {:card [:card :metric :dataset]})
 
@@ -206,36 +212,32 @@
 
 (def bookmark-score-expr
   "Score an item based on whether it has been bookmarked."
-  (let [match-clause (fn [m] [[:and
-                               (if-let [sms (bookmarked-sub-models (keyword m))]
-                                 [:in :search_index.model (mapv name sms)]
-                                 [:= :search_index.model m])
-                               [:!= nil (keyword (str m "_bookmark." m "_id"))]]
-                              [:inline 1]])]
-    (into [:case] (concat (mapcat (comp match-clause name) bookmarked-models) [:else [:inline 0]]))))
-
-(def ^:private bookmark-models
-  {:card       :model/CardBookmark
-   :collection :model/CollectionBookmark
-   :dashboard  :model/DashboardBookmark
-   :document   :model/DocumentBookmark})
+  (let [match-clause (fn [model]
+                       (let [m (name model)]
+                         [[:and
+                           (if-let [sms (bookmarked-sub-models model)]
+                             [:in :search_index.model (mapv name sms)]
+                             [:= :search_index.model m])
+                           [:!= nil (keyword (str m "_bookmark." m "_id"))]]
+                          [:inline 1]]))]
+    (into [:case] (concat (mapcat match-clause bookmarked-models) [:else [:inline 0]]))))
 
 (defn bookmark-membership-expr
   "Score membership in the current user's bookmarks, restricted to the requested models."
   [{:keys [current-user-id models]}]
   (let [requested-models (some-> models seq set)
-        cases (for [model bookmarked-models
-                    :let [model-names (mapv name (get bookmarked-sub-models model [model]))
-                          table (t2/table-name (bookmark-models model))]
-                    :when (or (nil? requested-models) (some requested-models model-names))]
-                [[:and
-                  [:in :search_index.model model-names]
-                  [:in :search_index.model_id
-                   ^:allow-subquery
-                   {:select [[(cast-to-text (u/qualified-key table (str (name model) "_id"))) :model_id]]
-                    :from   [table]
-                    :where  [:= (u/qualified-key table :user_id) current-user-id]}]]
-                 [:inline 1]])]
+        cases            (for [model bookmarked-models
+                               :let  [model-names (mapv name (get bookmarked-sub-models model [model]))
+                                      table       (t2/table-name (bookmark-models model))]
+                               :when (or (nil? requested-models) (some requested-models model-names))]
+                           [[:and
+                             [:in :search_index.model model-names]
+                             [:in :search_index.model_id
+                              ^:allow-subquery
+                              {:select [[(cast-to-text (u/qualified-key table (str (name model) "_id"))) :model_id]]
+                               :from   [table]
+                               :where  [:= (u/qualified-key table :user_id) current-user-id]}]]
+                            [:inline 1]])]
     (if (seq cases)
       (into (into [:case] cat cases) [:else [:inline 0]])
       [:inline 0])))
