@@ -396,12 +396,14 @@
   (mt/with-prometheus-system! [_ system]
     (mt/with-dynamic-fn-redefs [search/search (fn [{:keys [search-string telemetry-caller]}]
                                                 (is (= :api telemetry-caller))
-                                                (when (= search-string "invalid")
-                                                  (throw (ex-info "Invalid search" {:status-code 400})))
-                                                {:data [], :total 0, :engine "test"})]
+                                                (case search-string
+                                                  "invalid" (throw (ex-info "Invalid search" {:status-code 400}))
+                                                  "broken"  (throw (ex-info "Broken search" {}))
+                                                  {:data [], :total 0, :engine "test"}))]
       (mt/user-http-request :crowberto :get 200 "search" :q "orders")
       (mt/user-http-request :crowberto :get 400 "search" :q "invalid")
-      (doseq [outcome ["success" "rejected"]]
+      (mt/user-http-request :crowberto :get 500 "search" :q "broken")
+      (doseq [outcome ["success" "rejected" "error"]]
         (is (= 1.0 (:count (mt/metric-value system :metabase-search/operation-duration-ms
                                             {:caller "api", :outcome outcome}))))))))
 

@@ -236,15 +236,12 @@
                           ;; revisit them once the histogram shows where waits fall.
                           :buckets     [10 100 1000 10000 30000]})
    (prometheus/counter :metabase-search/response-ok
-                       {:description (str "Number of successful search requests. Deprecated: use "
-                                          "`metabase_search_operation_duration_ms_count{caller=\"api\", "
-                                          "outcome=\"success\"}`.")})
+                       {:description "Number of successful search requests."})
    (prometheus/counter :metabase-search/response-error
-                       {:description (str "Number of errors when responding to search requests. Deprecated: use "
-                                          "`metabase_search_operation_duration_ms_count{caller=\"api\", "
-                                          "outcome=\"error\"}`.")})
+                       {:description "Number of errors when responding to search requests."})
    (prometheus/histogram :metabase-search/response-results
-                         {:description "Distribution of the total number of results matched by a search request."
+                         {:description (str "Distribution of the total number of results matched by an API search "
+                                            "request, before pagination.")
                           ;; `:total` is capped at *db-max-results* (1000).
                           :buckets [0 1 2 5 10 25 50 100 250 500 1000]})
    (prometheus/gauge :metabase-search/engine-default
