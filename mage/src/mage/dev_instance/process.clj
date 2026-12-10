@@ -31,11 +31,15 @@
   (boolean (or (str/starts-with? variable "MB_")
                (#{"NREPL_PORT" "METASTORE_DEV_SERVER_URL"} variable))))
 
+(defn sha-256-hex
+  "The SHA-256 hash of the string `s`, as 64 hexadecimal digits."
+  [^String s]
+  (apply str (map #(format "%02x" %) (.digest (MessageDigest/getInstance "SHA-256") (.getBytes s "UTF-8")))))
+
 (defn- fingerprint
   "A short value that is the same for the same `secret`, and from which the secret cannot be found."
-  [^String secret]
-  (let [digest (.digest (MessageDigest/getInstance "SHA-256") (.getBytes secret "UTF-8"))]
-    (str "sha256:" (subs (apply str (map #(format "%02x" %) digest)) 0 16))))
+  [secret]
+  (str "sha256:" (subs (sha-256-hex secret) 0 16)))
 
 (defn redact
   "Returns `settings` with each value of `:secret-env` replaced by a fingerprint of it. The fingerprint changes
@@ -184,8 +188,8 @@
                         {:state (if (seq (members settings component-name)) :running :stopped)
                          :log   (log-file settings component-name)})
           :restart-on (fn [settings]
-                        (let [read      #(into {} (filter (comp reads-env? key)) %)
-                              secret-env (read (:secret-env settings))]
-                          (cond-> {:argv (argv settings) :env (read (:env settings))}
+                        (let [read-by    #(into {} (filter (comp reads-env? key)) %)
+                              secret-env (read-by (:secret-env settings))]
+                          (cond-> {:argv (argv settings) :env (read-by (:env settings))}
                             (seq secret-env) (assoc :secret-env secret-env))))}
          (dissoc spec :argv :reads-env?)))

@@ -98,7 +98,7 @@
                       :stop   (fn [_] (swap! world assoc :backend-running? false))
                       :status (fn [_] {:state (if (:backend-running? @world) :running :stopped)})
                       :ready? (constantly true)})))
-          (dev-instance/components opts))))
+          (dev-instance/built-in-components opts))))
 
 (defn- mage! [root world & args]
   (apply tu/mage! {:root root :components (components world)} args))
