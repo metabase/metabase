@@ -59,7 +59,7 @@ FROM
 
 ## Limitations and tradeoffs
 
-- You can only reference a model or saved question in a query when working with a SQL database like PostgreSQL, MySQL, Snowflake or SQL Server. You can't reference models or questions in native MongoDB queries, but you can [use them as data sources in the query builder](../../databases/connections/mongodb.md#using-questions-and-models-as-data-sources).
+- You can only reference a model or question in a query when working with a SQL database like PostgreSQL, MySQL, Snowflake or SQL Server. You can't reference models or questions in native MongoDB queries, but you can [use them as data sources in the query builder](../../databases/connections/mongodb.md#using-questions-and-models-as-data-sources).
 - The model or saved question you select has to be one that's based on the same database as the one you've currently selected in the native query editor.
 - You cannot refer to variables in sub-queries. You only have access to the _results_ of the model or saved question, not the model or saved question's query. For example, if you have a saved question that uses a [field filter](https://www.metabase.com/learn/metabase-basics/querying-and-dashboards/sql-in-metabase/field-filters), you won't be able to reference that variable. If you need to change how the saved question has filtered the results, you'll need to update (or duplicate) that question and apply the filter.
 

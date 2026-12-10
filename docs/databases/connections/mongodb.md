@@ -140,7 +140,7 @@ You can build new questions on top of MongoDB questions and models. In the query
 There are some limitations with MongoDB:
 
 - You can't [reference a question or model in a native query](../../questions/native-editor/referencing-saved-questions-in-queries.md) with `{% raw %}{{#123}}{% endraw %}`. That syntax only works with SQL databases.
-- You can't use a saved question to set up row and column security. MongoDB [only supports row-level security](../../permissions/row-and-column-security.md#mongodb-only-supports-row-level-security).
+- You can't use a question to set up row and column security. MongoDB [only supports row-level security](../../permissions/row-and-column-security.md#mongodb-only-supports-row-level-security).
 
 ## Writable connection
 
