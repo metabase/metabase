@@ -236,9 +236,6 @@ describe("QueryFilterBar", () => {
     const getValueOption = (name: string) =>
       screen.findByRole("option", { name });
 
-    const getValueOptionLabels = () =>
-      screen.getAllByRole("option").map((option) => option.textContent);
-
     const getFilterValues = (query: Lib.Query) =>
       Lib.filters(query, 0).map((filter) => {
         const parts = Lib.filterParts(query, 0, filter);
@@ -362,32 +359,7 @@ describe("QueryFilterBar", () => {
       expect(getFilterValues(getNewQuery())).toEqual([["Nolan Inc"]]);
     });
 
-    it("shows a loader above the matching values while it searches", async () => {
-      setupFieldValuesEndpoint(
-        createMockFieldValues({
-          field_id: PRODUCTS.VENDOR,
-          values: [["Acme"], ["Balistreri"]],
-          has_more_values: true,
-        }),
-      );
-      setupFieldSearchValuesEndpoint(PRODUCTS.VENDOR, PRODUCTS.VENDOR, "ac", [
-        ["Acme"],
-        ["Acme Corp"],
-      ]);
-      await setup();
-      await goToValues("vendor", "Is");
-      await getValueOption("Acme");
-
-      await typeText("ac");
-
-      expect(screen.getByTestId("loading-indicator")).toBeInTheDocument();
-      expect(getValueOptionLabels()).toEqual(["Acme"]);
-
-      expect(await getValueOption("Acme Corp")).toBeInTheDocument();
-      expect(screen.queryByTestId("loading-indicator")).not.toBeInTheDocument();
-    });
-
-    it("shows only a loader while it searches for text no value matches yet", async () => {
+    it("shows only a loader while it searches", async () => {
       setupFieldValuesEndpoint(
         createMockFieldValues({
           field_id: PRODUCTS.VENDOR,

@@ -28,8 +28,6 @@ type CheckboxValueListProps = {
   /** key handler routed from the input */
   keys: Ref<KeyHandler>;
   allowSelectAll: boolean;
-  /** shown above the options, but not with `emptyMessage` */
-  topContent?: ReactNode;
   emptyMessage: ReactNode;
   onChange: (values: string[]) => void;
 };
@@ -75,7 +73,6 @@ export const CheckboxValueList = ({
   query,
   keys,
   allowSelectAll,
-  topContent,
   emptyMessage,
   onChange,
 }: CheckboxValueListProps) => {
@@ -125,7 +122,6 @@ export const CheckboxValueList = ({
 
   return (
     <Combobox store={store}>
-      {topContent}
       <ScrollArea.Autosize
         mah="25rem"
         type="auto"

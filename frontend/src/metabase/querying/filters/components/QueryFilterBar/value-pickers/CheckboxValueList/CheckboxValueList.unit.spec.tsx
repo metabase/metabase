@@ -1,5 +1,5 @@
 import userEvent from "@testing-library/user-event";
-import { type ReactNode, createRef } from "react";
+import { createRef } from "react";
 
 import { act, renderWithProviders, screen, within } from "__support__/ui";
 
@@ -16,14 +16,12 @@ type SetupOpts = {
   options?: CheckboxValueOption[];
   selectedValues?: string[];
   query?: string;
-  topContent?: ReactNode;
 };
 
 const setup = ({
   options = OPTIONS,
   selectedValues = [],
   query = "",
-  topContent,
 }: SetupOpts = {}) => {
   const onChange = jest.fn<void, [string[]]>();
   const keys = createRef<(event: KeyboardEvent) => boolean>();
@@ -41,7 +39,6 @@ const setup = ({
       keys={keys}
       onChange={onChange}
       allowSelectAll
-      topContent={topContent}
       emptyMessage={`No match for ${props.query.trim()}`}
     />
   );
@@ -112,22 +109,6 @@ describe("CheckboxValueList", () => {
 
     expect(screen.queryByRole("option")).not.toBeInTheDocument();
     expect(screen.getByText("No match for xyz")).toBeInTheDocument();
-  });
-
-  it("shows the top content above the options", () => {
-    setup({ topContent: <div>Loading</div> });
-
-    const [firstOption] = screen.getAllByRole("option");
-    expect(
-      screen.getByText("Loading").compareDocumentPosition(firstOption),
-    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-  });
-
-  it("shows only the empty message when no option matches", () => {
-    setup({ topContent: <div>Loading</div>, query: "xyz" });
-
-    expect(screen.getByText("No match for xyz")).toBeInTheDocument();
-    expect(screen.queryByText("Loading")).not.toBeInTheDocument();
   });
 
   it("puts the initially selected values first", () => {
