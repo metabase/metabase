@@ -187,7 +187,7 @@
     (swap! warned-engine-values conj value)
     (log/warn message)))
 
-(def in-place-deprecation
+(def ^:private in-place-deprecation
   "The notice that the in-place engine is deprecated."
   "The in-place search engine is deprecated and will be removed in Metabase 68.")
 
@@ -213,6 +213,12 @@
         stripped    (str/replace raw #"^search\.engine/" "")
         engine-name (if (str/blank? stripped) raw stripped)]
     (keyword "search.engine" (get legacy-engine-names engine-name engine-name))))
+
+(defn warn-in-place-configured!
+  "Warn when the search-engine setting names the deprecated in-place engine, in any spelling."
+  []
+  (when (= :search.engine/in-place (some-> (settings/configured-search-engine) canonical-engine))
+    (log/warn (str in-place-deprecation " Unset MB_SEARCH_ENGINE to use the default engine."))))
 
 (defn- validated-engine
   "Coerce a configured engine name to a known engine keyword.

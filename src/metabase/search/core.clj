@@ -13,7 +13,6 @@
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.ingestion.query :as search.ingestion.query]
    [metabase.search.instrumentation :as search.instrumentation]
-   [metabase.search.settings :as search.settings]
    [metabase.search.spec :as search.spec]
    [metabase.search.util :as search.util]
    [metabase.search.worktree :as search.worktree]
@@ -166,14 +165,8 @@
             (throw (ex-info msg {:env-var "MB_SEMANTIC_SEARCH_ENABLED"}))
             (log/warn msg)))))))
 
-(defn check-for-deprecated-engine!
-  "Warn when the search-engine setting names the deprecated in-place engine."
-  []
-  (when (= :in-place (search.settings/configured-search-engine))
-    (log/warn (str search.engine/in-place-deprecation " Unset MB_SEARCH_ENGINE to use the default engine."))))
-
 (defmethod startup/def-startup-validation! ::check-for-deprecated-engine [_]
-  (check-for-deprecated-engine!))
+  (search.engine/warn-in-place-configured!))
 
 (defmethod startup/def-startup-validation! ::check-for-removed-env-vars [_]
   (check-for-removed-env-vars!))
