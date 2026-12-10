@@ -10,11 +10,7 @@ import {
 } from "metabase-enterprise/api";
 import type { CardId, CardTest } from "metabase-types/api";
 
-import type {
-  DataTestQueryResult,
-  DataTestTypeDefinition,
-  DataTestUrls,
-} from "../../types";
+import type { DataTestTypeDefinition, DataTestUrls } from "../../types";
 import { useCanRunReadOnly } from "../use-can-run-read-only";
 
 import { CardLink } from "./CardLink";
@@ -34,11 +30,6 @@ const CARD_TEST_URLS: DataTestUrls<CardTest> = {
     Urls.dataStudioMetricTestRuns(test.card_id, test.id, params),
 };
 
-const CARD_TEST_URL_RESULT: DataTestQueryResult<(test: CardTest) => string> = {
-  data: CARD_TEST_URLS.getTestUrl,
-  isLoading: false,
-};
-
 function useListAllCardTestsQuery() {
   return useListCardTestsQuery({ "include-archived": true });
 }
@@ -55,7 +46,7 @@ export const cardTestDefinition: DataTestTypeDefinition<CardTest> = {
   getSubjectId: (test) => test.card_id,
   useTestUrls: () => CARD_TEST_URLS,
   useListAllTestsQuery: useListAllCardTestsQuery,
-  useTestUrlOutsideSubject: () => CARD_TEST_URL_RESULT,
+  getTestUrlOutsideSubject: CARD_TEST_URLS.getTestUrl,
   useSubjectName: useCardName,
   testType: "card",
   icon: modelIconMap.metric,

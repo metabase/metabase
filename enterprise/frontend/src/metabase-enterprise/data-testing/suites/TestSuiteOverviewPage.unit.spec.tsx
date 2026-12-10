@@ -1,12 +1,14 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
+import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
   setupGetTestSuiteEndpoint,
   setupGetTestSuiteRunEndpoint,
   setupRunTestSuiteEndpoint,
   setupRunTestSuiteEndpointError,
 } from "__support__/server-mocks";
+import { mockSettings } from "__support__/settings";
 import {
   act,
   mockGetBoundingClientRect,
@@ -16,6 +18,7 @@ import {
 } from "__support__/ui";
 import type * as Analytics from "metabase/analytics";
 import { UndoListing } from "metabase/common/components/UndoListing";
+import { reinitialize } from "metabase/plugins";
 import { Route } from "metabase/router";
 import { POLLING_INTERVAL } from "metabase/transforms/constants";
 import * as Urls from "metabase/urls";
@@ -33,6 +36,7 @@ import {
   createMockTestSuiteMember,
   createMockTestSuiteRun,
   createMockTestSuiteRunStoredMember,
+  createMockTokenFeatures,
 } from "metabase-types/api/mocks";
 
 import { TestSuiteOverviewPage } from "./TestSuiteOverviewPage";
@@ -51,6 +55,7 @@ type SetupOpts = {
   lastRun?: TestSuiteRun;
   measureTests?: MeasureTest[];
   measures?: Measure[];
+  hasLibrary?: boolean;
   initialRoute?: string;
 };
 
@@ -59,9 +64,16 @@ function setup({
   lastRun,
   measureTests,
   measures,
+  hasLibrary = false,
   initialRoute = Urls.dataStudioTestSuite(suite.id),
 }: SetupOpts) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
+  if (hasLibrary) {
+    mockSettings({
+      "token-features": createMockTokenFeatures({ library: true }),
+    });
+    setupEnterpriseOnlyPlugin("library");
+  }
   setupSuiteTestCatalog({ measureTests, measures });
   setupGetTestSuiteEndpoint(suite);
   if (lastRun !== undefined) {
@@ -262,47 +274,95 @@ describe("TestSuiteOverviewPage", () => {
     );
   });
 
-  it("links a measure test to its page and names its measure", async () => {
-    const measure = createMockMeasure({
+  describe("measure tests", () => {
+    const MEASURE = createMockMeasure({
       id: 30,
       table_id: 40,
       name: "Gross revenue",
     });
-    const measureTest = createMockMeasureTest({
+    const MEASURE_TEST = createMockMeasureTest({
       id: 5,
       entity_id: "gross-revenue-test",
       name: "Sums gross revenue",
-      measure_id: measure.id,
+      measure_id: MEASURE.id,
+      table: { id: MEASURE.table_id, db_id: 2, schema: "PUBLIC" },
     });
-    setup({
-      suite: createMockTestSuite({
-        id: 1,
-        last_run: null,
-        members: [
-          createMockTestSuiteMember({
-            test_type: "measure",
-            test_entity_id: measureTest.entity_id,
-            test_id: measureTest.id,
-            name: measureTest.name,
-          }),
-        ],
-      }),
-      measureTests: [measureTest],
-      measures: [measure],
+    const MEASURE_SUITE = createMockTestSuite({
+      id: 1,
+      last_run: null,
+      members: [
+        createMockTestSuiteMember({
+          test_type: "measure",
+          test_entity_id: MEASURE_TEST.entity_id,
+          test_id: MEASURE_TEST.id,
+          name: MEASURE_TEST.name,
+        }),
+      ],
     });
 
-    expect(
-      await screen.findByRole("link", { name: /Sums gross revenue/ }),
-    ).toHaveAttribute(
-      "href",
-      Urls.dataTest(
-        Urls.dataStudioPublishedTableMeasure(measure.table_id, measure.id),
-        measureTest.id,
-      ),
-    );
-    expect(
-      await screen.findByRole("row", { name: /Gross revenue/ }),
-    ).toBeInTheDocument();
+    afterEach(() => {
+      reinitialize();
+    });
+
+    it("links a measure test to its Library page and names its measure", async () => {
+      setup({
+        suite: MEASURE_SUITE,
+        measureTests: [MEASURE_TEST],
+        measures: [MEASURE],
+        hasLibrary: true,
+      });
+
+      expect(
+        await screen.findByRole("link", { name: /Sums gross revenue/ }),
+      ).toHaveAttribute(
+        "href",
+        Urls.dataTest(
+          Urls.dataStudioPublishedTableMeasure(MEASURE.table_id, MEASURE.id),
+          MEASURE_TEST.id,
+        ),
+      );
+      expect(
+        await screen.findByRole("row", { name: /Gross revenue/ }),
+      ).toBeInTheDocument();
+    });
+
+    it("links a measure test to its Data model page without the Library", async () => {
+      setup({
+        suite: MEASURE_SUITE,
+        measureTests: [MEASURE_TEST],
+        measures: [MEASURE],
+      });
+
+      expect(
+        await screen.findByRole("link", { name: /Sums gross revenue/ }),
+      ).toHaveAttribute(
+        "href",
+        Urls.dataTest(
+          Urls.dataStudioDataModelMeasure({
+            databaseId: 2,
+            schemaName: "PUBLIC",
+            tableId: MEASURE.table_id,
+            measureId: MEASURE.id,
+          }),
+          MEASURE_TEST.id,
+        ),
+      );
+    });
+
+    it("does not link a measure test whose table is gone", async () => {
+      setup({
+        suite: MEASURE_SUITE,
+        measureTests: [{ ...MEASURE_TEST, table: null }],
+        measures: [MEASURE],
+      });
+
+      expect(
+        await screen.findByRole("row", { name: /Sums gross revenue/ }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("link", { name: /Sums gross revenue/ }),
+      ).not.toBeInTheDocument();
+    });
   });
 
   it("says the suite never ran when it has no last run", async () => {

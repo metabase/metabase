@@ -2,8 +2,6 @@ import {
   setupGetTransformEndpoint,
   setupListDataTestsEndpoint,
   setupMeasureEndpoint,
-  setupMeasuresEndpoints,
-  setupSegmentsEndpoints,
 } from "__support__/server-mocks";
 import { screen, within } from "__support__/ui";
 import type { Measure, MeasureTest } from "metabase-types/api";
@@ -40,8 +38,6 @@ export function setupSuiteTestCatalog({
   setupListDataTestsEndpoint("segment", []);
   setupListDataTestsEndpoint("action", []);
   setupListDataTestsEndpoint("measure", measureTests);
-  setupSegmentsEndpoints([]);
-  setupMeasuresEndpoints(measures);
   measures.forEach(setupMeasureEndpoint);
   setupGetTransformEndpoint(
     createMockTransform({ id: 10, name: "Paid orders" }),
