@@ -89,6 +89,7 @@
 }
 
 .SegmentedControlIndicator {
+  border-radius: var(--mantine-radius-xs);
   padding: var(--mantine-spacing-xxs) var(--mantine-spacing-md);
   background-color: var(--mb-color-segmented_control-selected);
   box-shadow: var(--mantine-shadow-xs_outline);

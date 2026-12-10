@@ -721,6 +721,10 @@ export const LightThemeDateFilterQuarterYearDropdown = {
     const popover = getLastPopover();
     await userEvent.click(popover.getByText("2024"));
     popover.getByRole("button", { name: "2023" }).classList.add("pseudo-hover");
+    // Mantine v9 focuses the current year after the level change, so the focus ring moves yearly
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
   },
 };
 
