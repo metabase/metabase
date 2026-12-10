@@ -4,6 +4,7 @@
    [clojure.string :as str]
    [environ.core :as env]
    [java-time.api :as t]
+   [metabase.api.common :as api]
    [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
    [metabase.events.core :as events]
@@ -57,8 +58,8 @@
        :score      (:total_score index-row 1)
        :all-scores (search.scoring/all-scores weights active-scorers index-row))
       ;; The curated flag as it stands now, from the query (see search.db/scored-search-rows), as legacy_input stores
-      ;; it with remote sync off. Some app DBs give the boolean as 0/1.
-      (cond-> (contains? index-row :curated) (assoc :curated (contains? #{true 1} (:curated index-row))))
+      ;; it with remote sync off. MySQL and MariaDB give the boolean as a number or a byte.
+      (cond-> (contains? index-row :curated) (assoc :curated (boolean (api/bit->boolean (:curated index-row)))))
       ;; internal permission signal (published tables) — never surfaced in API responses
       (dissoc :is_published)
       (update :created_at parse-datetime)

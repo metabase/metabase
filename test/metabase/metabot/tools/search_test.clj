@@ -351,7 +351,7 @@
                 :notes        ["Total results: 0"
                                "<no-results>"
                                "Only these entity types were searched: dashboard, metric. If other types could match, add them to `entity_types`."
-                               "This Metabot only uses curated content: verified, official, synced, or Library content."
+                               "This Metabot only uses curated content: verified content, content in official collections, and Library content."
                                "This Metabot searches only inside its own collection."
                                retry-note
                                "</no-results>"]}
@@ -364,7 +364,7 @@
                 :notes        ["Total results: 0"
                                failed-note
                                "<no-results>"
-                               "This Metabot only uses curated content: verified, official, synced, or Library content."
+                               "This Metabot only uses curated content: verified content, content in official collections, and Library content."
                                retry-note
                                "</no-results>"]}
                (explain #'search/search-tool {:keyword_queries ["zzz" "broken"]} {:use_verified_content true})))))))
@@ -810,8 +810,9 @@
                 :database_id  1
                 :table_schema "public"
                 :collection   {:id 3 :name "Official" :authority_level "official"}})))
-      (is (= [(str "This Metabot only uses curated content: verified, synced, or Library content. "
-                   "Git integration is on, so being in an official collection doesn't count.")]
+      (is (= [(str "This Metabot only uses curated content: verified content, content in collections synced with Git, "
+                   "and Library content. Git integration is on, so synced collections are the official ones, "
+                   "and an Official badge alone doesn't count.")]
              (#'search/search-restrictions [] {:metabot {:use_verified_content true}} {}))))))
 
 (deftest ^:parallel search-result-xml-renders-curation-signals-test

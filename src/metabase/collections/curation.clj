@@ -36,8 +36,8 @@
   {:remote-sync-enabled? (remote-sync/enabled?)})
 
 (defn official-collections-active?
-  "Whether content in an official collection gets its official treatment now: it ranks higher in search, Metabot calls
-  it official, and the live curation checks count it.
+  "Whether content in an official collection gets its official treatment now: it ranks higher in search, and the live
+  curation checks count it.
   That takes the `:official-collections` feature, and remote sync off."
   []
   (and (premium-features/has-feature? :official-collections)

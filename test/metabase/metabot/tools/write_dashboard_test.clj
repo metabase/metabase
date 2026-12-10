@@ -1128,8 +1128,8 @@
             (is (= {:class :recoverable
                     :code  ::write-dashboard/cards-not-curated
                     :text  (str "Question " plain-id " can't be added or give a filter its values. This Metabot"
-                                " only uses curated content: verified, official, synced, or Library content. Nothing"
-                                " was saved.\n"
+                                " only uses curated content: verified content, content in official collections, and"
+                                " Library content. Nothing was saved.\n"
                                 "Call `search` to find curated questions, models, or metrics and add one of those"
                                 " instead.")}
                    (failure {:dashboard_id dash-id

@@ -17,12 +17,14 @@
   "The sentences that tell the model a curated-only Metabot uses only curated content, and what counts as curated now.
   See [[collections.curation/curated?]]."
   []
-  ;; The two lists differ only while remote sync is on. Its reason is spelled out, as an official collection keeps
-  ;; its badge then and the user may ask why its content is left out.
+  ;; While Git integration is on, synced collections are the official ones, and the sidebar lists them under
+  ;; "Official collections". A collection can keep an Official badge then, so the reason is spelled out.
+  ;; Turning Git integration off clears the synced flags, so the other list leaves synced content out.
   (if (:remote-sync-enabled? (collections.curation/curation-opts))
-    (str "This Metabot only uses curated content: verified, synced, or Library content. "
-         "Git integration is on, so being in an official collection doesn't count.")
-    "This Metabot only uses curated content: verified, official, synced, or Library content."))
+    (str "This Metabot only uses curated content: verified content, content in collections synced with Git, and "
+         "Library content. Git integration is on, so synced collections are the official ones, and an Official "
+         "badge alone doesn't count.")
+    "This Metabot only uses curated content: verified content, content in official collections, and Library content."))
 
 (def ^:private entity-kinds
   "The entity kinds [[not-found!]] can report on. A closed set because the kind reaches the model as
