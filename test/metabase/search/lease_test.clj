@@ -928,26 +928,39 @@
                       (catch Exception e e)))))))
 
 (deftest explicit-reset-takes-the-app-db-engine-first-test
-  (let [attempts (atom [])
-        force-reset! (fn [busy]
-                       (reset! attempts [])
-                       (mt/with-dynamic-fn-redefs [search.engine/active-engines
-                                                   (constantly [:search.engine/semantic :search.engine/appdb])
-                                                   search/with-engine-lease
-                                                   (fn [engine _operation _thunk]
-                                                     (swap! attempts conj engine)
-                                                     {:acquired? (not= busy engine)})]
-                         (ex-data (try
-                                    (search/init-index! :force-reset? true)
-                                    (catch Exception e e)))))]
-    (testing "a busy app-DB engine stops the reset before the semantic index is replaced"
+  (let [inits (atom [])
+        init! (fn [busy & opts]
+                (reset! inits [])
+                (mt/with-dynamic-fn-redefs [search.engine/active-engines
+                                            (constantly [:search.engine/semantic :search.engine/appdb])
+                                            search/with-engine-lease
+                                            (fn [engine _operation thunk]
+                                              (if (= busy engine)
+                                                {:acquired? false}
+                                                {:acquired? true, :result (thunk)}))]
+                  ;; with-redefs is required: init! is a multimethod, which with-dynamic-fn-redefs cannot proxy.
+                  (with-redefs [search.engine/init! (fn [engine _opts]
+                                                      (swap! inits conj engine)
+                                                      nil)]
+                    (try
+                      (apply search/init-index! opts)
+                      nil
+                      (catch Exception e
+                        (ex-data e))))))]
+    (testing "a busy app-DB engine stops the reset before any index is reset"
       (is (= {:engine :search.engine/appdb, :type ::search/index-busy}
-             (force-reset! :search.engine/appdb)))
-      (is (= [:search.engine/appdb] @attempts)))
+             (init! :search.engine/appdb :force-reset? true)))
+      (is (= [] @inits)))
     (testing "a busy semantic engine is found after the app-DB reset"
       (is (= {:engine :search.engine/semantic, :type ::search/index-busy}
-             (force-reset! :search.engine/semantic)))
-      (is (= [:search.engine/appdb :search.engine/semantic] @attempts)))))
+             (init! :search.engine/semantic :force-reset? true)))
+      (is (= [:search.engine/appdb] @inits)))
+    (testing "a reset with nothing busy resets both, the app-DB engine first"
+      (is (nil? (init! nil :force-reset? true)))
+      (is (= [:search.engine/appdb :search.engine/semantic] @inits)))
+    (testing "an initialization without a reset keeps the active engines' order"
+      (is (nil? (init! nil)))
+      (is (= [:search.engine/semantic :search.engine/appdb] @inits)))))
 
 (deftest release-restore-wait-is-bounded-test
   (let [coordinate (coordinate)
