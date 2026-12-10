@@ -162,8 +162,11 @@
 (mu/defn create-action-tests! :- [:sequential ::data-testing.schema/action-test]
   "Insert the ActionTests `rows`, returning the inserted tests, each row normalized and validated by the column
   transforms of the model."
-  [rows :- [:sequential ::data-testing.schema/action-test.create]]
-  (data-testing.models/create-saved-tests! :model/ActionTest rows))
+  ([rows :- [:sequential ::data-testing.schema/action-test.create]]
+   (create-action-tests! rows nil))
+  ([rows :- [:sequential ::data-testing.schema/action-test.create]
+    opts :- :metabase.events.schema/write-opts]
+   (data-testing.models/create-saved-tests! :model/ActionTest rows opts)))
 
 (mu/defn update-action-tests! :- :nil
   "Apply the changes in each of `rows`, the id of an ActionTest and the columns to change, which the column transforms
@@ -210,7 +213,7 @@
 
 (defmethod serialization/spec :model/ActionTest [_]
   {:schema              ::data-testing.schema/external-action-test
-   :insert!             create-action-tests!
+   :insert!             #(create-action-tests! % {:writer :import})
    :update!             #(do (update-action-tests! % {:writer :import}) %)
    :delete!             delete-action-tests!
    :copy                [:entity_id :name :description :parameters :inputs :expectations]

@@ -85,7 +85,9 @@
   The test's tables have the columns that the test's inputs give, and none of the keys, constraints, defaults or
   triggers of the tables they stand for. A run can therefore differ from the action: an upsert finds no key to
   conflict on, an id that the database generates is not filled in, and a write that breaks a constraint is not
-  refused."
+  refused.
+
+  Refused with a 400 when another test of the action has its name."
   [_route-params
    _query-params
    {:keys [action_id] :as body} :- ::create-request]
@@ -96,7 +98,9 @@
 (api.macros/defendpoint :put "/:id" :- ::data-testing.schema/action-test
   "Update an action test. When the request body holds the action, the parameter values, the inputs or the expectations,
   the updated test is checked as a new test is checked. The update is refused when it leaves the test on an archived
-  action."
+  action.
+
+  Refused with a 400 when it gives the test the name of another test of its action."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    _query-params

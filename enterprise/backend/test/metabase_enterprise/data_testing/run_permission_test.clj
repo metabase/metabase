@@ -101,10 +101,16 @@
                                                  :name "every venue reaches the output"
                                                  :sql  (str "SELECT * FROM " (data-testing.test-util/qualified :venues)
                                                             " WHERE id NOT IN (SELECT id FROM {{output}})")}])
-                    probe   (create-card-test! card-id input
-                                               [{:type :empty
-                                                 :name "no venue costs more than 1"
-                                                 :sql  (str "SELECT * FROM " (data-testing.test-util/qualified :venues) " WHERE price <> 1")}])
+                    ;; Not [[create-card-test!]]: a second test of the card needs another name.
+                    probe   (:id (mt/user-http-request
+                                  :crowberto :post 200 "ee/card-test"
+                                  {:card_id      card-id
+                                   :name         "Admin's probe"
+                                   :inputs       input
+                                   :expectations [{:type :empty
+                                                   :name "no venue costs more than 1"
+                                                   :sql  (str "SELECT * FROM " (data-testing.test-util/qualified :venues)
+                                                              " WHERE price <> 1")}]}))
                     hidden  (set/difference (admin-names :venues)
                                             (set (map second (card-rows :rasta card-id))))]
                 (testing "premise: the sandbox hides venues from rasta in the ordinary query"
@@ -484,7 +490,8 @@
                                   (fn [subject-id]
                                     (:id (mt/user-http-request :crowberto :post 200 path
                                                                {subject-key   subject-id
-                                                                :name         "Admin's test"
+                                                                ;; Random: the test moved onto the other subject must not take a name it has.
+                                                                :name         (mt/random-name)
                                                                 :inputs       inputs
                                                                 :expectations expectations}))))]
                 (mt/with-db-perms-for-group! (perms-group/all-users) db-a {:perms/view-data      :unrestricted
@@ -559,7 +566,8 @@
                               (:id (mt/user-http-request
                                     :crowberto :post 200 "ee/action-test"
                                     {:action_id    action-id
-                                     :name         "Admin's test"
+                                     ;; Random: the test moved onto the other action must not take a name it has.
+                                     :name         (mt/random-name)
                                      :parameters   {"id" 1 "name" "Wood"}
                                      :inputs       [(data-testing.test-util/categories-input)]
                                      :expectations [(data-testing.test-util/categories-named "Wood Shop" "Food")]})))]

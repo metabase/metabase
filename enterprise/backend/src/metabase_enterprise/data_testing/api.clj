@@ -60,7 +60,9 @@
 
   A test is refused when the transform's SQL, or the SQL of an input or of an expectation, is or holds a statement
   that the SQL parser keeps as text and lists no table for, such as `CALL`: the test cannot find the tables that such
-  a statement names."
+  a statement names.
+
+  Refused with a 400 when another test of the transform has its name."
   [_route-params
    _query-params
    {:keys [transform_id] :as body} :- ::create-request]
@@ -71,7 +73,9 @@
   (first (data-testing.models/create-transform-tests! [(assoc body :creator_id api/*current-user-id*)])))
 
 (api.macros/defendpoint :put "/:id" :- ::data-testing.schema/transform-test
-  "Update a transform test. `id` is a numeric id or an entity id."
+  "Update a transform test. `id` is a numeric id or an entity id.
+
+  Refused with a 400 when it gives the test the name of another test of its transform."
   [{id-or-entity-id :id} :- [:map {:closed true}
                              [:id ms/IdOrEntityId]]
    _query-params

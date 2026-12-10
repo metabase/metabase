@@ -289,7 +289,7 @@
                 (testing "a user who may read the segment and write native queries: get, run and create, but not update or delete"
                   (is (= test-id (:id (mt/user-http-request :rasta :get 200 path))))
                   (is (= "passed" (:status (mt/user-http-request :rasta :post 200 (str path "/run")))))
-                  (let [created (mt/user-http-request :rasta :post 200 "ee/segment-test" (body segment-id))]
+                  (let [created (mt/user-http-request :rasta :post 200 "ee/segment-test" (assoc (body segment-id) :name (mt/random-name)))]
                     (t2/delete! :model/SegmentTest :id (:id created)))
                   (let [before (segment-tests-state)]
                     (mt/user-http-request :rasta :put 403 path {:name "nope"})
@@ -298,7 +298,7 @@
                       (is (= before (segment-tests-state))))))
                 (mt/with-data-analyst-role! (mt/user->id :lucky)
                   (testing "a data analyst who may edit the segment and write native queries: create and update"
-                    (let [created (mt/user-http-request :lucky :post 200 "ee/segment-test" (body segment-id))]
+                    (let [created (mt/user-http-request :lucky :post 200 "ee/segment-test" (assoc (body segment-id) :name (mt/random-name)))]
                       (t2/delete! :model/SegmentTest :id (:id created)))
                     (is (=? {:name "renamed"} (mt/user-http-request :lucky :put 200 path {:name "renamed"}))))))
               (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted

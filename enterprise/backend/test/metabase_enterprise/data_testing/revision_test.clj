@@ -240,6 +240,22 @@
             (is (=? {:is_creation false :object {:name "Renamed"}} updated))
             (is (=? {:is_creation true :object {:name "Original"}} creation))))))))
 
+(deftest card-test-revert-to-a-taken-name-is-refused-test
+  (mt/test-driver :postgres
+    (mt/with-premium-features #{:transforms-testing}
+      (mt/with-current-user (mt/user->id :crowberto)
+        (mt/with-temp [:model/Card {card-id :id} (id-card)]
+          (let [{card-test-id :id} (card-test! (merge revertible {:card_id card-id :name "Original"}))]
+            (data-testing.models.card-test/update-card-tests! [{:id card-test-id :name "Renamed"}])
+            (let [{other-id :id} (card-test! (merge revertible {:card_id card-id :name "Original"}))
+                  creation       (last (revisions/revisions :model/CardTest card-test-id))]
+              (testing "a revert that gives the test the name another test of the card took since is refused"
+                (is (= {:message    (format "This card already has a test named \"Original\", with id %d." other-id)
+                        :error-code "card-test.duplicate-name"}
+                       (mt/user-http-request :crowberto :post 400 "revision/revert"
+                                             {:entity "card-test" :id card-test-id :revision_id (:id creation)})))
+                (is (= "Renamed" (t2/select-one-fn :name :model/CardTest :id card-test-id)))))))))))
+
 (deftest card-test-revision-revert-test
   (mt/test-driver :postgres
     (mt/with-premium-features #{:transforms-testing}

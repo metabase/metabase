@@ -84,7 +84,9 @@
   definition names no database to check native query access on. A test of a measure on a table of the audit database
   returns 403 for every user, admins included: no one has native query access to the audit database. A test of a
   measure whose definition names no table, names a table that no longer exists, or has other than one aggregation is
-  refused as one whose query cannot be compiled."
+  refused as one whose query cannot be compiled.
+
+  Refused with a 400 when another test of the measure has its name."
   [_route-params
    _query-params
    {measure-id :measure_id :as body} :- ::create-request]
@@ -100,7 +102,9 @@
   An update that sets the measure, inputs, expectations or `now`, changed or not, is refused when the definition of a
   new test with those values would be: for example, when the current user's connection to the measure's database is
   impersonated. Any other update is refused when it leaves the test on an archived measure. `id` is a numeric id or an
-  entity id."
+  entity id.
+
+  Refused with a 400 when it gives the test the name of another test of its measure."
   [{id-or-entity-id :id} :- [:map {:closed true}
                              [:id ms/IdOrEntityId]]
    _query-params

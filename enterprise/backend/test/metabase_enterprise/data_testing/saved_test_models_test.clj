@@ -16,6 +16,8 @@
    [metabase-enterprise.data-testing.test-type :as data-testing.test-type]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
+   [metabase.app-db.core :as mdb]
+   [metabase.events.test-util :as events.tu]
    [metabase.lib.core :as lib]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
@@ -482,3 +484,101 @@
                   (is (= (only :read) (answers :rasta true :query-builder))))
                 (testing "native queries without access to the action: nothing"
                   (is (= (only) (answers :rasta false :query-builder-and-native))))))))))))
+
+;;; ------------------------------------------------ Unique names ------------------------------------------------
+
+(defn- refusal
+  "The status code, error code and message of the refusal `thunk` throws, or nil when it throws none."
+  [thunk]
+  (try
+    (thunk)
+    nil
+    (catch clojure.lang.ExceptionInfo e
+      [(:status-code (ex-data e)) (:error-code (ex-data e)) (ex-message e)])))
+
+(defn- names-of
+  "The names of the saved tests of `model` with `ids`, in that order."
+  [model ids]
+  (mapv (t2/select-pk->fn :name model :id [:in ids]) ids))
+
+(deftest a-test-name-is-unique-on-its-subject-test
+  (doseq [{:keys [model test-type subject-key]} test-types]
+    (testing model
+      (do-with-subjects!
+       test-type 2
+       (fn [[subject-id other-subject-id]]
+         (mt/with-model-cleanup [model]
+           (let [row      (fn [subject-id test-name]
+                            {subject-key   subject-id
+                             :creator_id   (mt/user->id :crowberto)
+                             :name         test-name
+                             :inputs       []
+                             :expectations []})
+                 create!  (fn [rows] (mapv :id (data-testing.models/create-saved-tests! model rows nil)))
+                 update!  (fn [rows] (data-testing.models/update-saved-tests! model rows nil))
+                 named    (fn [test-name] (t2/count model subject-key subject-id :name test-name))
+                 [a]      (create! [(row subject-id "A")])
+                 code     (str (name test-type) "-test.duplicate-name")
+                 taken-by (fn [id]
+                            [400 code (format "This %s already has a test named \"A\", with id %d." (name test-type) id)])]
+             (testing "a second test of the subject named A is refused, naming the test that has the name"
+               (is (= (taken-by a) (refusal #(create! [(row subject-id "A")]))))
+               (is (= 1 (named "A"))))
+             (testing "a test of another subject may be named A"
+               (is (= 1 (count (create! [(row other-subject-id "A")])))))
+             (testing "names match exactly: case and spaces make another name"
+               (is (= 2 (count (create! [(row subject-id "a") (row subject-id "A ")])))))
+             (testing "two tests of the subject named B in one call are refused, and neither is written"
+               (is (= [400 code "Two of the tests would be named \"B\"."]
+                      (refusal #(create! [(row subject-id "B") (row subject-id "B")]))))
+               (is (zero? (named "B"))))
+             (let [[b]        (create! [(row subject-id "B")])
+                   other-test (t2/select-one-pk model subject-key other-subject-id)]
+               (testing "renaming a test to A is refused"
+                 (is (= (taken-by a) (refusal #(update! [{:id b :name "A"}]))))
+                 (is (= ["B"] (names-of model [b]))))
+               (testing "an update that repeats the test's own name, or changes another column, is not refused"
+                 (is (nil? (refusal #(update! [{:id b :name "B" :description "same name"}]))))
+                 (is (nil? (refusal #(update! [{:id a :description "no name"}])))))
+               (testing "moving a test named A to the subject is refused"
+                 (is (= (taken-by a) (refusal #(update! [{:id other-test subject-key subject-id}]))))
+                 (is (= other-subject-id (t2/select-one-fn subject-key model :id other-test))))
+               (testing "two tests may swap their names in one call"
+                 (update! [{:id a :name "B"} {:id b :name "A"}])
+                 (is (= ["B" "A"] (names-of model [a b]))))
+               (testing "an import is not checked, since the instance it comes from may hold tests that share a name"
+                 (let [spec       (serialization/spec model)
+                       [imported] (mapv :id ((:insert! spec) [(row subject-id "A")]))]
+                   (is (= 2 (named "A")))
+                   ((:update! spec) [{:id imported :name "B"}])
+                   (is (= 2 (named "B")))
+                   (testing "and a user's later edit of such a test that keeps its name is not refused"
+                     (is (nil? (refusal #(update! [{:id imported :description "edited"}]))))
+                     (is (nil? (refusal #(update! [{:id imported :name "B" :description "the whole body again"}])))))))))))))))
+
+(deftest a-test-name-is-unique-within-its-worktree-test
+  (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id}  {:branch "test-branch"}
+                 :model/Transform          {transform-id :id} {}]
+    (mt/with-model-cleanup [:model/TransformTest]
+      (let [row {:transform_id transform-id :creator_id (mt/user->id :crowberto) :name "A" :inputs [] :expectations []}]
+        (data-testing.models/create-transform-tests! [row])
+        (testing "a worktree reads none of the main app's tests, so its test of the transform may be named A"
+          (is (= 1 (count (mdb/with-worktree-scope worktree-id
+                            (data-testing.models/create-transform-tests! [row]))))))
+        (testing "the main app's test still holds the name there"
+          (is (= 400 (first (refusal #(data-testing.models/create-transform-tests! [row]))))))))))
+
+(deftest renaming-tests-checks-names-in-a-fixed-number-of-statements-test
+  (mt/with-temp [:model/Transform {from-id :id} {}
+                 :model/Transform {to-id :id}   {}]
+    (mt/with-model-cleanup [:model/TransformTest]
+      (let [move! (fn [n]
+                    (let [ids (mapv :id (data-testing.models/create-transform-tests!
+                                         (vec (for [_ (range n)]
+                                                {:transform_id from-id :creator_id (mt/user->id :crowberto)
+                                                 :name (mt/random-name) :inputs [] :expectations []}))))]
+                      (events.tu/statement-count!
+                       #(data-testing.models/update-transform-tests! (mapv (fn [id] {:id id :transform_id to-id}) ids)))))]
+        (move! 1)
+        (is (= (move! 2) (move! 6)))))))
+

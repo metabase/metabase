@@ -283,7 +283,7 @@
                                                                             :perms/create-queries :query-builder-and-native}
                 (testing "a user who may read the measure and write native queries: get and create, but not update or delete"
                   (is (= test-id (:id (mt/user-http-request :rasta :get 200 path))))
-                  (mt/user-http-request :rasta :post 200 "ee/measure-test" (body measure-id))
+                  (mt/user-http-request :rasta :post 200 "ee/measure-test" (assoc (body measure-id) :name (mt/random-name)))
                   (let [before (measure-tests-state)]
                     (mt/user-http-request :rasta :put 403 path {:name "nope"})
                     (mt/user-http-request :rasta :delete 403 path)
@@ -291,7 +291,7 @@
                       (is (= before (measure-tests-state))))))
                 (mt/with-data-analyst-role! (mt/user->id :lucky)
                   (testing "a data analyst who may edit the measure and write native queries: create and update"
-                    (mt/user-http-request :lucky :post 200 "ee/measure-test" (body measure-id))
+                    (mt/user-http-request :lucky :post 200 "ee/measure-test" (assoc (body measure-id) :name (mt/random-name)))
                     (is (=? {:name "renamed"} (mt/user-http-request :lucky :put 200 path {:name "renamed"}))))))
               (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                             :perms/create-queries :query-builder}

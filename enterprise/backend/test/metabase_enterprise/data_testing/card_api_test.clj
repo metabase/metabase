@@ -88,6 +88,10 @@
                        :inputs       [{:format "rows" :rows [{:id 1 :name "abc"}]}]
                        :expectations expectations}
                       created)))
+            (testing "POST of another test of the card with the name is refused with a 400 naming the test"
+              (is (= {:message    (format "This card already has a test named \"My test\", with id %d." (:id created))
+                      :error-code "card-test.duplicate-name"}
+                     (mt/user-http-request :crowberto :post 400 "ee/card-test" (body card-id)))))
             (testing "GET returns the test with its newest run and whether the user may run it"
               (is (= (assoc created :last_run nil :can_run true) (mt/user-http-request :crowberto :get 200 path))))
             (testing "GET / filters by card"
