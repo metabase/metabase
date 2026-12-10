@@ -60,7 +60,7 @@ export function EntityIdFooter({ items }: EntityIdFooterProps) {
           />
         </Group>
       </UnstyledButton>
-      <Collapse id={contentId} in={isOpen}>
+      <Collapse id={contentId} expanded={isOpen}>
         <Stack gap="md" px={SIDESHEET_HORIZONTAL_PADDING} pb="lg">
           <EntityIdExplanation />
           <Box component="dl" m={0} className={S.EntityIdGrid}>
