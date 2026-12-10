@@ -14,6 +14,7 @@
    [metabase.oauth-server.models.oauth-client :as oauth-client]
    [metabase.oauth-server.models.oauth-client-event :as oauth-client-event]
    [metabase.oauth-server.models.oauth-refresh-token :as oauth-refresh-token]
+   [metabase.oauth-server.query]
    [metabase.oauth-server.schema :as oauth-server.schema]
    [metabase.oauth-server.scopes :as scopes]
    [metabase.oauth-server.settings :as oauth-settings]
@@ -31,12 +32,21 @@
 
 (set! *warn-on-reflection* true)
 
-(comment metabase.oauth-server.last-use/keep-me)
+(comment metabase.oauth-server.last-use/keep-me
+         metabase.oauth-server.query/keep-me)
 
 (p/import-vars
  [metabase.oauth-server.last-use
   clear-client-use-cache!
   touch-client-if-due!])
+
+(p/import-vars
+ [metabase.oauth-server.query
+  client-from-and-joins
+  client-last-used-expr
+  client-status-expr
+  live-token-count-expr
+  live-token-user-count-expr])
 
 (def full-access-scope
   "The OAuth scope string that grants a bearer token full, user-equivalent access to the

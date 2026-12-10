@@ -1,0 +1,443 @@
+(ns metabase-enterprise.oauth-client-management.api-test
+  (:require
+   [clojure.string :as str]
+   [clojure.test :refer [deftest is testing use-fixtures]]
+   [java-time.api :as t]
+   [metabase.events.test-util :as events.tu]
+   [metabase.oauth-server.core :as oauth-server]
+   [metabase.oauth-server.test-util :as oauth-server.tu]
+   [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]
+   [metabase.util.date-2 :as u.date]
+   [toucan2.core :as t2]))
+
+(set! *warn-on-reflection* true)
+
+(use-fixtures :once (fixtures/initialize :db :web-server :test-users))
+
+(use-fixtures :each (fn [thunk] (mt/with-premium-features #{:session-management} (thunk))))
+
+(defn- now-ms []
+  (inst-ms (java.util.Date.)))
+
+(defn- in-an-hour [] (+ (now-ms) 3600000))
+
+(defn- timestamp?
+  "The test HTTP client parses only a few well-known date keys into temporal values; the rest stay ISO strings."
+  [x]
+  (boolean (or (instance? java.time.temporal.Temporal x)
+               (and (string? x) (u.date/parse x)))))
+
+(defn- insert-client! [& {:as overrides}]
+  (let [client-id (str (random-uuid))]
+    (t2/insert! :model/OAuthClient (merge {:client_id         client-id
+                                           :client_name       "Test Client"
+                                           :redirect_uris     ["https://example.com/callback"]
+                                           :grant_types       ["authorization_code" "refresh_token"]
+                                           :response_types    ["code"]
+                                           :scopes            ["mb:full"]
+                                           :application_type  "web"
+                                           :registration_type "dynamic"}
+                                          overrides))
+    client-id))
+
+(defn- insert-token! [model client-id user-id & {:as overrides}]
+  (t2/insert! model (merge {:token     (str (random-uuid))
+                            :client_id client-id
+                            :user_id   user-id
+                            :scope     ["mb:full"]
+                            :expiry    (in-an-hour)}
+                           overrides)))
+
+(defn- insert-access-token! [client-id user-id & {:as overrides}]
+  (insert-token! :model/OAuthAccessToken client-id user-id overrides))
+
+(defn- list-clients [& {:as params}]
+  (apply mt/user-http-request :crowberto :get 200 "ee/oauth-client-management" (mapcat identity params)))
+
+(defn- client-ids [response]
+  (mapv :client_id (:data response)))
+
+(defn- only
+  "`response` with its `:data` narrowed to the clients in `ids`. The app database can hold clients of other tests."
+  [ids response]
+  (update response :data (partial filterv (comp (set ids) :client_id))))
+
+(defmacro ^:private with-clean-clients [& body]
+  `(mt/with-model-cleanup [:model/OAuthClient :model/OAuthClientEvent :model/OAuthAccessToken
+                           :model/OAuthRefreshToken :model/OAuthAuthorizationCode]
+     ~@body))
+
+(deftest api-requires-session-management-feature-test
+  (testing "without the feature every endpoint answers 402, whoever is asking"
+    (mt/with-premium-features #{}
+      (let [message (str "Session management is a paid feature not currently available to your instance. "
+                         "Please upgrade to use it. Learn more at metabase.com/upgrade/")]
+        (doseq [[method path] [[:get "ee/oauth-client-management"]]
+                user          [:crowberto :rasta]]
+          (testing (str method " " path " as " user)
+            (is (=? {:message message}
+                    (mt/user-http-request user method 402 path)))))
+        (testing "unauthenticated"
+          (is (=? {:message message}
+                  (mt/client :get 402 "ee/oauth-client-management"))))))))
+
+(deftest permissions-test
+  (testing "every endpoint is superuser-only"
+    (is (= "You don't have permissions to do that."
+           (mt/user-http-request :rasta :get 403 "ee/oauth-client-management")))
+    (is (map? (mt/user-http-request :crowberto :get 200 "ee/oauth-client-management")))))
+
+(deftest shape-test
+  (testing "each item carries the registration an admin needs to judge a client, plus how many live tokens it holds
+            and for how many users — and never a hash"
+    (mt/with-temp [:model/User {user-a :id} {}
+                   :model/User {user-b :id} {}]
+      (with-clean-clients
+        (let [client-id (insert-client! :client_name                    "Reporting Bot"
+                                        :client_uri                     "https://bot.example.com"
+                                        :logo_uri                       "https://bot.example.com/logo.png"
+                                        :redirect_uris                  ["https://bot.example.com/cb"
+                                                                         "http://127.0.0.1:8765/cb"]
+                                        :application_type               "native"
+                                        :client_secret_hash             "secret-hash-must-not-leak"
+                                        :registration_access_token_hash "rat-hash-must-not-leak")]
+          (insert-access-token! client-id user-a)
+          (insert-access-token! client-id user-a)
+          (insert-access-token! client-id user-b)
+          (insert-access-token! client-id user-b :revoked_at [:now])
+          (insert-access-token! client-id user-b :expiry (- (now-ms) 1000))
+          (let [item (first (:data (only [client-id] (list-clients))))]
+            (is (=? {:client_id         client-id
+                     :client_name       "Reporting Bot"
+                     :client_uri        "https://bot.example.com"
+                     :redirect_uris     ["https://bot.example.com/cb" "http://127.0.0.1:8765/cb"]
+                     :application_type  "native"
+                     :status            "active"
+                     :revoked_at        nil
+                     :revoked_by        nil
+                     :last_used_at      nil
+                     :current           false}
+                    item))
+            (testing "the registration time comes back as a timestamp"
+              (is (timestamp? (:created_at item))))
+            (testing "a client that has never presented a token carries no last use, rather than its registration"
+              (is (nil? (:last_used_at item))))
+            (testing "only the tokens that still work are counted, and users are counted once each"
+              (is (= 3 (:live_tokens item)))
+              (is (= 2 (:user_count item))))
+            (testing "no hash, secret, scope or contact leaves the database"
+              (is (= #{:client_id :client_name :client_uri :redirect_uris :application_type
+                       :created_at :status :revoked_at :revoked_by :last_used_at
+                       :live_tokens :user_count :current}
+                     (set (keys item))))
+              (is (not (str/includes? (str item) "must-not-leak"))))))))))
+
+(defn- revoke! [ids]
+  (oauth-server/revoke-clients! (vec ids) (mt/user->id :crowberto)))
+
+(deftest status-filter-test
+  (testing "the list shows active clients by default, and reaches the revoked ones on request"
+    (with-clean-clients
+      (let [active  (insert-client! :client_name "Still Here")
+            revoked (insert-client! :client_name "Gone")
+            both    [active revoked]]
+        (revoke! [revoked])
+        (testing "the default is active"
+          (let [response (only both (list-clients))]
+            (is (= [active] (client-ids response)))))
+        (testing "`status=revoked` lists the revoked client with when it went and who revoked it"
+          (let [response (only both (list-clients :status "revoked"))]
+            (is (= [revoked] (client-ids response)))
+            (is (=? {:status     "revoked"
+                     :revoked_by {:id          (mt/user->id :crowberto)
+                                  :email       "crowberto@metabase.com"
+                                  :common_name "Crowberto Corv"}}
+                    (first (:data response))))
+            (is (timestamp? (:revoked_at (first (:data response)))))))
+        (testing "`status=all` lists both"
+          (let [response (only both (list-clients :status "all"))]
+            (is (= #{active revoked} (set (client-ids response))))))
+        (testing "an unrecognized status is rejected"
+          (is (=? {:errors {:status string?}}
+                  (mt/user-http-request :crowberto :get 400 "ee/oauth-client-management" :status "lapsed"))))))))
+
+(deftest list-statement-count-does-not-grow-with-clients-test
+  (testing "the list costs the same number of statements for more clients, and more tokens per client"
+    (mt/with-temp [:model/User {user-id :id} {}]
+      (with-clean-clients
+        (let [counted (fn [n tokens]
+                        (let [ids (vec (repeatedly n insert-client!))]
+                          (doseq [id ids, _ (range tokens)]
+                            (insert-access-token! id user-id))
+                          (events.tu/statement-count! list-clients)))]
+          (counted 1 1)
+          (is (= (counted 2 1) (counted 6 1)))
+          (is (= (counted 2 1) (counted 2 4))))))))
+
+(deftest query-filter-test
+  (testing "`query` is the free-text search an admin runs against an incident report: it looks at the name, the
+            `client_id` and the redirect URIs, and every term has to match one of them"
+    (with-clean-clients
+      (let [reporting (insert-client! :client_name   "Reporting Bot"
+                                      :redirect_uris ["https://reports.example.com/cb"])
+            invoicing (insert-client! :client_name   "Invoicing Helper"
+                                      :redirect_uris ["https://invoices.example.net/callback"
+                                                      "http://127.0.0.1:9999/cb"])
+            nameless  (insert-client! :client_name   nil
+                                      :redirect_uris ["https://anonymous.example.org/cb"])
+            all       [reporting invoicing nameless]]
+        (testing "a name, case-insensitively and as a substring"
+          (is (= [reporting] (client-ids (only all (list-clients :query "reporting")))))
+          (is (= [invoicing] (client-ids (only all (list-clients :query "VOICING"))))))
+        (testing "a client id, which is all a dynamically registered client may have"
+          (is (= [nameless] (client-ids (only all (list-clients :query (subs nameless 0 8)))))))
+        (testing "a redirect URI, by any substring of it"
+          (is (= [invoicing] (client-ids (only all (list-clients :query "127.0.0.1")))))
+          (is (= [reporting] (client-ids (only all (list-clients :query "reports.example.com"))))))
+        (testing "a term matching none of the three narrows the whole search away, rather than any term matching"
+          (is (= [] (client-ids (only all (list-clients :query "invoicing reports.example.com"))))))
+        (testing "while terms that match different columns of the same client still match it"
+          (is (= [invoicing] (client-ids (only all (list-clients :query "invoicing 127.0.0.1"))))))
+        (testing "a match in common to several clients lists them all, and `total` agrees with the rows"
+          (let [response (list-clients :query "example")]
+            (is (= 3 (count (:data (only all response)))))
+            (is (= (:total response) (count (:data response))))))
+        (testing "a blank query is rejected rather than quietly matching everything"
+          (is (=? {:errors {:query string?}}
+                  (mt/user-http-request :crowberto :get 400 "ee/oauth-client-management" :query "  "))))))))
+
+(defn- last-used [client-id]
+  (:last_used_at (first (:data (only [client-id] (list-clients :status "all"))))))
+
+(defn- set-last-used! [client-id instant]
+  (t2/update! :model/OAuthClient {:client_id client-id} {:last_used_at instant}))
+
+(def ^:private long-ago #t "2026-01-01T00:00:00Z")
+
+(defn- same-instant?
+  "`=` is false across `java.time` classes, and which class a column comes back as varies by app database."
+  [a b]
+  (and (some? a) (some? b) (= (t/instant a) (t/instant b))))
+
+(deftest sort-test
+  (testing "every offered sort column orders the list, in both directions, so the client an admin is looking for can
+            be put at the top"
+    (mt/with-temp [:model/User {user-a :id} {}
+                   :model/User {user-b :id} {}]
+      (with-clean-clients
+        (let [alpha (insert-client! :client_name "Alpha")
+              beta  (insert-client! :client_name "Beta")
+              cedar (insert-client! :client_name "Cedar")
+              all   [alpha beta cedar]]
+          (t2/update! :model/OAuthClient {:client_id alpha} {:created_at #t "2026-01-01T00:00:00Z"})
+          (t2/update! :model/OAuthClient {:client_id beta}  {:created_at #t "2026-02-01T00:00:00Z"})
+          (t2/update! :model/OAuthClient {:client_id cedar} {:created_at #t "2026-03-01T00:00:00Z"})
+          (insert-access-token! alpha user-a)
+          (insert-access-token! alpha user-a)
+          (insert-access-token! alpha user-a)
+          (insert-access-token! beta user-a)
+          (insert-access-token! beta user-b)
+          (testing "`live_tokens 3 2 0` and `user_count 1 2 0`, so the two columns cannot agree by accident"
+            (is (=? [{:live_tokens 3, :user_count 1}
+                     {:live_tokens 2, :user_count 2}
+                     {:live_tokens 0, :user_count 0}]
+                    (:data (only all (list-clients :sort-column "live_tokens" :sort-direction "desc"))))))
+          (doseq [[column descending] [["created_at"  [cedar beta alpha]]
+                                       ["client_name" [cedar beta alpha]]
+                                       ["live_tokens" [alpha beta cedar]]
+                                       ["user_count"  [beta alpha cedar]]]]
+            (testing (str "sorting on " column)
+              (is (= descending
+                     (client-ids (only all (list-clients :sort-column column :sort-direction "desc")))))
+              (is (= (reverse descending)
+                     (client-ids (only all (list-clients :sort-column column :sort-direction "asc")))))))
+          (testing "the default is newest registration first, as before any sort was offered"
+            (is (= [cedar beta alpha] (client-ids (only all (list-clients))))))
+          (testing "a column the list cannot sort on is rejected rather than ignored"
+            (is (=? {:errors {:sort-column string?}}
+                    (mt/user-http-request :crowberto :get 400 "ee/oauth-client-management"
+                                          :sort-column "client_secret_hash"))))
+          (testing "as is a direction that is neither"
+            (is (=? {:errors {:sort-direction string?}}
+                    (mt/user-http-request :crowberto :get 400 "ee/oauth-client-management"
+                                          :sort-direction "sideways")))))))))
+
+(deftest sort-by-name-puts-a-nameless-client-first-test
+  (testing "sorting by name treats a client that registered without one as the empty string, so it leads the
+            ascending list rather than landing wherever the app database happens to put nulls"
+    (with-clean-clients
+      (let [named    (insert-client! :client_name "Aardvark")
+            nameless (insert-client! :client_name nil)
+            blank    (insert-client! :client_name "")
+            pair     [named nameless]]
+        (is (= [nameless named]
+               (client-ids (only pair (list-clients :sort-column "client_name" :sort-direction "asc")))))
+        (is (= [named nameless]
+               (client-ids (only pair (list-clients :sort-column "client_name" :sort-direction "desc")))))
+        (testing "and a client whose name is the empty string sorts with it, the two being indistinguishable"
+          (is (= named
+                 (last (client-ids (only [named nameless blank]
+                                         (list-clients :sort-column "client_name" :sort-direction "asc")))))))))))
+
+(deftest sort-by-last-used-test
+  (testing "the list sorts on when each client was last used, so the busiest — or the most dormant — comes to the top"
+    (with-clean-clients
+      (let [recent (insert-client! :client_name "Busy")
+            stale  (insert-client! :client_name "Quiet")
+            all    [recent stale]]
+        (set-last-used! recent #t "2026-06-01T00:00:00Z")
+        (set-last-used! stale  #t "2026-04-01T00:00:00Z")
+        (is (= [recent stale]
+               (client-ids (only all (list-clients :sort-column "last_used_at" :sort-direction "desc")))))
+        (is (= [stale recent]
+               (client-ids (only all (list-clients :sort-column "last_used_at" :sort-direction "asc")))))))))
+
+(deftest sort-by-last-used-falls-back-to-registration-test
+  (testing "a client that has never been used sorts by when it registered, so it lands among the clients last seen
+            around the same time rather than wherever the app database happens to put nulls"
+    (with-clean-clients
+      (let [used-recently     (insert-client! :client_name "Used Yesterday")
+            registered-today  (insert-client! :client_name "Just Registered")
+            used-long-ago     (insert-client! :client_name "Used In April")
+            all               [used-recently registered-today used-long-ago]]
+        (t2/update! :model/OAuthClient {:client_id used-recently}    {:created_at #t "2026-01-01T00:00:00Z"})
+        (t2/update! :model/OAuthClient {:client_id used-long-ago}   {:created_at #t "2026-01-01T00:00:00Z"})
+        (t2/update! :model/OAuthClient {:client_id registered-today} {:created_at #t "2026-05-01T00:00:00Z"})
+        (set-last-used! used-recently #t "2026-06-01T00:00:00Z")
+        (set-last-used! used-long-ago #t "2026-04-01T00:00:00Z")
+        (is (= [used-recently registered-today used-long-ago]
+               (client-ids (only all (list-clients :sort-column "last_used_at" :sort-direction "desc")))))
+        (is (= [used-long-ago registered-today used-recently]
+               (client-ids (only all (list-clients :sort-column "last_used_at" :sort-direction "asc")))))))))
+
+(deftest sort-by-revoked-at-test
+  (testing "the Revoked tab sorts on when each client was revoked"
+    (with-clean-clients
+      (let [early (insert-client! :client_name "Early")
+            mid   (insert-client! :client_name "Mid")
+            late  (insert-client! :client_name "Late")
+            all   [early mid late]]
+        (revoke! all)
+        (t2/update! :model/OAuthClient {:client_id early} {:revoked_at #t "2026-04-01T00:00:00Z"})
+        (t2/update! :model/OAuthClient {:client_id mid}   {:revoked_at #t "2026-05-01T00:00:00Z"})
+        (t2/update! :model/OAuthClient {:client_id late}  {:revoked_at #t "2026-06-01T00:00:00Z"})
+        (is (= [late mid early]
+               (client-ids (only all (list-clients :status "revoked"
+                                                   :sort-column "revoked_at" :sort-direction "desc")))))
+        (is (= [early mid late]
+               (client-ids (only all (list-clients :status "revoked"
+                                                   :sort-column "revoked_at" :sort-direction "asc")))))))))
+
+(def ^:private full-access ["mb:full"])
+
+(defn- with-granted-client! [user f]
+  (mt/with-temporary-setting-values [site-url                                  "http://localhost:3000"
+                                     oauth-server-dynamic-registration-enabled true]
+    (with-clean-clients
+      (let [client (oauth-server.tu/register-client! full-access)
+            token  (:access_token (oauth-server.tu/grant! user client full-access))]
+        (oauth-server/clear-client-use-cache!)
+        (f (:client_id client) token)))))
+
+(deftest last-used-write-back-test
+  (testing "presenting a bearer token records when the client was last used, so an admin can tell a dormant client
+            from one in use right now"
+    (with-granted-client!
+      :rasta
+      (fn [client-id token]
+        (testing "a client that has registered but never acted carries no last use"
+          (is (nil? (last-used client-id))))
+        (oauth-server.tu/current-user-with-bearer token)
+        (testing "the first bearer request records one"
+          (is (timestamp? (last-used client-id))))))))
+
+(deftest last-used-write-back-is-throttled-test
+  (testing "the write is throttled, so a client polling an endpoint costs one UPDATE a window rather than one per
+            request. That a request after the window writes again is asserted by
+            [[metabase.oauth-server.last-use-test/last-used-is-written-again-once-the-window-has-passed-test]], which
+            can reach the window itself."
+    (with-granted-client!
+      :rasta
+      (fn [client-id token]
+        (oauth-server.tu/current-user-with-bearer token)
+        (is (timestamp? (last-used client-id)))
+        (testing "a second request inside the window does not write again"
+          (set-last-used! client-id long-ago)
+          (oauth-server.tu/current-user-with-bearer token)
+          (is (same-instant? long-ago (last-used client-id))))))))
+
+(deftest revoked-client-is-never-touched-test
+  (testing "a revoked client's tokens never resolve, so nothing it holds can keep its last use moving"
+    (with-granted-client!
+      :rasta
+      (fn [client-id token]
+        (oauth-server.tu/current-user-with-bearer token)
+        (revoke! [client-id])
+        (set-last-used! client-id long-ago)
+        (oauth-server/clear-client-use-cache!)
+        (oauth-server.tu/current-user-with-bearer token :expected-status 401)
+        (is (same-instant? long-ago (last-used client-id)))))))
+
+(deftest paging-test
+  (testing "the list pages, newest registration first, and `total` counts every match rather than the page"
+    (with-clean-clients
+      (let [oldest (insert-client! :client_name "Oldest")
+            middle (insert-client! :client_name "Middle")
+            newest (insert-client! :client_name "Newest")
+            all    [oldest middle newest]]
+        (t2/update! :model/OAuthClient {:client_id oldest} {:created_at #t "2026-01-01T00:00:00Z"})
+        (t2/update! :model/OAuthClient {:client_id middle} {:created_at #t "2026-02-01T00:00:00Z"})
+        (t2/update! :model/OAuthClient {:client_id newest} {:created_at #t "2026-03-01T00:00:00Z"})
+        (testing "newest first"
+          (is (= [newest middle oldest] (client-ids (only all (list-clients))))))
+        (let [everything (client-ids (list-clients))]
+          (testing "a page carries the whole total"
+            (let [page (list-clients :limit 2 :offset 0)]
+              (is (= (count everything) (:total page)))
+              (is (= 2 (:limit page)))
+              (is (= 0 (:offset page)))
+              (is (= (take 2 everything) (client-ids page)))))
+          (testing "and the next page is the rest, with nothing shown twice or skipped"
+            (is (= (take 2 (drop 2 everything)) (client-ids (list-clients :limit 2 :offset 2))))))))))
+(defn- as-bearer [access-token method expected-status path & args]
+  (apply mt/client method expected-status path
+         {:request-options {:headers {"authorization" (str "Bearer " access-token)}}}
+         args))
+
+(defmacro ^:private with-public-flow-enabled [& body]
+  `(mt/with-temporary-setting-values [site-url                                  "http://localhost:3000"
+                                      oauth-server-dynamic-registration-enabled true]
+     ~@body))
+
+(defn- bearer-for-admin! []
+  (let [client (oauth-server.tu/register-client! full-access)]
+    {:client-id    (:client_id client)
+     :access-token (:access_token (oauth-server.tu/grant! :crowberto client full-access))}))
+
+(deftest current-client-test
+  (testing "the list marks the client the caller is acting through, so an admin can see which one to leave alone"
+    (with-clean-clients
+      (with-public-flow-enabled
+        (let [{bearer :access-token, current :client-id} (bearer-for-admin!)
+              other                                      (insert-client! :client_name "Some Other Client")]
+          (testing "through that client's own bearer token"
+            (is (=? [{:client_id current, :current true}]
+                    (:data (only [current] (as-bearer bearer :get 200 "ee/oauth-client-management")))))
+            (is (=? [{:client_id other, :current false}]
+                    (:data (only [other] (as-bearer bearer :get 200 "ee/oauth-client-management"))))))
+          (testing "while a request that came with a session cookie has no current client at all"
+            (is (=? [{:client_id current, :current false}]
+                    (:data (only [current] (list-clients)))))))))))
+
+(deftest static-clients-are-hidden-test
+  (testing "a statically registered client, such as the JWT bearer grant's, is in no list or count"
+    (with-clean-clients
+      (let [static  (insert-client! :client_name "Static" :registration_type "static")
+            dynamic (insert-client! :client_name "Dynamic")]
+        (is (= [dynamic] (client-ids (only [static dynamic] (list-clients)))))
+        (doseq [status ["active" "revoked" "all"]]
+          (testing (str "status " status)
+            (let [response (list-clients :status status)]
+              (is (not-any? #{static} (client-ids response)))
+              (is (= (count (client-ids response)) (:total response))))))))))
