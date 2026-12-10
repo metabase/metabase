@@ -36,3 +36,16 @@
 .eventSandbox {
   display: contents;
 }
+
+/*
+ * The popover caps the dropdown at the space left on screen, which can be less than 50vh. As a flex
+ * column, the dropdown shrinks the content to that cap, so the filter body scrolls instead of the dropdown.
+ */
+.dropdown {
+  display: flex;
+  flex-direction: column;
+}
+
+.content {
+  min-height: 0;
+}

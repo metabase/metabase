@@ -160,10 +160,10 @@ export const DropdownSidebarFilter = ({
         </Box>
       </Popover.Target>
 
-      <Popover.Dropdown data-testid="popover">
+      <Popover.Dropdown className={S.dropdown} data-testid="popover">
         <EventSandbox className={S.eventSandbox}>
           {popoverWidth && (
-            <Stack mah="50vh">
+            <Stack className={S.content} mah="50vh">
               <ContentComponent
                 value={value}
                 onChange={(selected) => onApplyFilter(selected)}
