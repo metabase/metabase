@@ -65,12 +65,14 @@ bin/ui-package @metabase/devex
 # .clj-kondo/config.edn @metabase/devex
 
 # @metabase/metabot
-# Backend modules are in the generated block below.
+# Backend modules are in the generated block below. Their prompts, skills and MCP skill packs are here.
 enterprise/frontend/src/metabase-enterprise/metabot @metabase/metabot
 frontend/src/metabase/metabot @metabase/metabot
 frontend/src/metabase-types/api/search.ts @metabase/metabot
 frontend/src/metabase/api/search.ts @metabase/metabot
 modules/embedder @metabase/metabot
+resources/mcp @metabase/metabot
+resources/metabot @metabase/metabot
 
 # @metabase/gadget
 # Not enforced: uncomment these lines once the team agrees to review these paths.
@@ -119,11 +121,23 @@ e2e/embedding-sdk-host-apps/vite-6-data-app-host-app @metabase/data-apps
 # Exceptions inside these paths go below the END marker: lines above this block lose to it.
 #
 
+# enterprise/metabot.agent-api (Metabot)
+enterprise/backend/src/metabase_enterprise/agent_api @metabase/metabot
+enterprise/backend/src/metabase_enterprise/agent_api.* @metabase/metabot
+enterprise/backend/test/metabase_enterprise/agent_api @metabase/metabot
+enterprise/backend/test/metabase_enterprise/agent_api_test.* @metabase/metabot
+
 # enterprise/data-apps (Data Apps)
 enterprise/backend/src/metabase_enterprise/data_apps @metabase/data-apps
 enterprise/backend/src/metabase_enterprise/data_apps.* @metabase/data-apps
 enterprise/backend/test/metabase_enterprise/data_apps @metabase/data-apps
 enterprise/backend/test/metabase_enterprise/data_apps_test.* @metabase/data-apps
+
+# enterprise/metabot.data-complexity-score (Metabot)
+enterprise/backend/src/metabase_enterprise/data_complexity_score @metabase/metabot
+enterprise/backend/src/metabase_enterprise/data_complexity_score.* @metabase/metabot
+enterprise/backend/test/metabase_enterprise/data_complexity_score @metabase/metabot
+enterprise/backend/test/metabase_enterprise/data_complexity_score_test.* @metabase/metabot
 
 # enterprise/data-studio (Data Apps)
 enterprise/backend/src/metabase_enterprise/data_studio @metabase/data-apps
@@ -148,6 +162,18 @@ enterprise/backend/src/metabase_enterprise/lint @metabase/verification
 enterprise/backend/src/metabase_enterprise/lint.* @metabase/verification
 enterprise/backend/test/metabase_enterprise/lint @metabase/verification
 enterprise/backend/test/metabase_enterprise/lint_test.* @metabase/verification
+
+# enterprise/metabot (Metabot)
+enterprise/backend/src/metabase_enterprise/metabot @metabase/metabot
+enterprise/backend/src/metabase_enterprise/metabot.* @metabase/metabot
+enterprise/backend/test/metabase_enterprise/metabot @metabase/metabot
+enterprise/backend/test/metabase_enterprise/metabot_test.* @metabase/metabot
+
+# enterprise/metabot.analytics (Metabot)
+enterprise/backend/src/metabase_enterprise/metabot_analytics @metabase/metabot
+enterprise/backend/src/metabase_enterprise/metabot_analytics.* @metabase/metabot
+enterprise/backend/test/metabase_enterprise/metabot_analytics @metabase/metabot
+enterprise/backend/test/metabase_enterprise/metabot_analytics_test.* @metabase/metabot
 
 # enterprise/remote-sync (Data Apps)
 enterprise/backend/src/metabase_enterprise/remote_sync @metabase/data-apps
@@ -178,6 +204,12 @@ enterprise/backend/src/metabase_enterprise/tenants @metabase/embedding
 enterprise/backend/src/metabase_enterprise/tenants.* @metabase/embedding
 enterprise/backend/test/metabase_enterprise/tenants @metabase/embedding
 enterprise/backend/test/metabase_enterprise/tenants_test.* @metabase/embedding
+
+# metabot.agent-api (Metabot)
+src/metabase/agent_api @metabase/metabot
+src/metabase/agent_api.* @metabase/metabot
+test/metabase/agent_api @metabase/metabot
+test/metabase/agent_api_test.* @metabase/metabot
 
 # data-apps (Data Apps)
 src/metabase/data_apps @metabase/data-apps
@@ -227,6 +259,18 @@ src/metabase/graph.* @metabase/data-apps
 test/metabase/graph @metabase/data-apps
 test/metabase/graph_test.* @metabase/data-apps
 
+# metabot.llm (Metabot)
+src/metabase/llm @metabase/metabot
+src/metabase/llm.* @metabase/metabot
+test/metabase/llm @metabase/metabot
+test/metabase/llm_test.* @metabase/metabot
+
+# metabot (Metabot)
+src/metabase/metabot @metabase/metabot
+src/metabase/metabot.* @metabase/metabot
+test/metabase/metabot @metabase/metabot
+test/metabase/metabot_test.* @metabase/metabot
+
 # public-sharing (Embedding)
 src/metabase/public_sharing @metabase/embedding
 src/metabase/public_sharing.* @metabase/embedding
@@ -262,6 +306,12 @@ src/metabase/serialization @metabase/data-apps
 src/metabase/serialization.* @metabase/data-apps
 test/metabase/serialization @metabase/data-apps
 test/metabase/serialization_test.* @metabase/data-apps
+
+# metabot.slackbot (Metabot)
+src/metabase/slackbot @metabase/metabot
+src/metabase/slackbot.* @metabase/metabot
+test/metabase/slackbot @metabase/metabot
+test/metabase/slackbot_test.* @metabase/metabot
 
 # lib.source-swap (Data Apps)
 src/metabase/source_swap @metabase/data-apps
