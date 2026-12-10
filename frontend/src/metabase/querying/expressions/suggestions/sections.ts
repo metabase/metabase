@@ -1,10 +1,6 @@
-import type {
-  CompletionContext,
-  CompletionResult,
-  CompletionSection,
-} from "@codemirror/autocomplete";
+import type { CompletionSection } from "@codemirror/autocomplete";
 
-import type { ExpressionSuggestion } from "./types";
+import type { ExpressionSuggestion, SyncCompletionSource } from "./types";
 
 /**
  * The groups of the suggestions, in this order: functions, columns, then the other options, like
@@ -17,7 +13,7 @@ export const SUGGESTION_SECTIONS = {
   other: { name: "other", rank: 2 },
 } satisfies Record<string, CompletionSection>;
 
-function getSection(option: ExpressionSuggestion): CompletionSection {
+function getSection(option: Partial<ExpressionSuggestion>): CompletionSection {
   if (option.clauseName != null) {
     return SUGGESTION_SECTIONS.functions;
   }
@@ -32,10 +28,8 @@ export function getSectionName({ section }: ExpressionSuggestion) {
   return typeof section === "string" ? section : section?.name;
 }
 
-type Source = (context: CompletionContext) => CompletionResult | null;
-
 /** Puts every option of a source in its group. */
-export function inSections(source: Source): Source {
+export function inSections(source: SyncCompletionSource): SyncCompletionSource {
   return (context) => {
     const result = source(context);
     if (result == null) {
@@ -45,8 +39,7 @@ export function inSections(source: Source): Source {
       ...result,
       options: result.options.map((option) => ({
         ...option,
-        // All the expression sources give ExpressionSuggestion options.
-        section: getSection(option as ExpressionSuggestion),
+        section: getSection(option),
       })),
     };
   };

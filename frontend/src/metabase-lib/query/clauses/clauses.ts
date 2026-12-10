@@ -1205,6 +1205,7 @@ const DATE = defineClauses(
         {
           name: t`amount`,
           type: "number",
+          literal: true,
           description: t`The number of units to be added.`,
           example: 1,
         },
@@ -1233,6 +1234,7 @@ const DATE = defineClauses(
         {
           name: t`amount`,
           type: "number",
+          literal: true,
           description: t`The number of units to be subtracted.`,
           example: 1,
         },

@@ -1,7 +1,7 @@
 import { COMMON_DATABASE_FEATURES } from "metabase-types/api/mocks";
 import { createSampleDatabase } from "metabase-types/api/mocks/presets";
 
-import { hasReference } from "./utils";
+import { getFunctionAtPos, hasReference } from "./utils";
 
 describe("hasReference", () => {
   const database = createSampleDatabase({ features: COMMON_DATABASE_FEATURES });
@@ -22,5 +22,25 @@ describe("hasReference", () => {
 
   it("should not show a reference before the database loads", () => {
     expect(hasReference("lower", undefined, "expression")).toBe(false);
+  });
+});
+
+describe("getFunctionAtPos", () => {
+  const SOURCE = 'lower([Title]) + unknown("x")';
+
+  it("should give the function whose name is at the position, with its range", () => {
+    expect(getFunctionAtPos(SOURCE, 2)).toEqual({
+      name: "lower",
+      from: 0,
+      to: 5,
+    });
+  });
+
+  it.each([
+    ["a column", SOURCE.indexOf("Title")],
+    ["an unknown function", SOURCE.indexOf("unknown") + 2],
+    ["a value inside the arguments", SOURCE.indexOf('"x"') + 1],
+  ])("should give no function on %s", (_description, pos) => {
+    expect(getFunctionAtPos(SOURCE, pos)).toBeNull();
   });
 });

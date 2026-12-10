@@ -3,10 +3,12 @@ import type { EditorView } from "@codemirror/view";
 import cx from "classnames";
 import { type RefObject, useMemo } from "react";
 
-import { enclosingFunction } from "metabase/querying/expressions";
+import {
+  type FunctionSummaryOptions,
+  enclosingFunction,
+} from "metabase/querying/expressions";
 import { Popover } from "metabase/ui";
 import type * as Lib from "metabase-lib";
-import type { Database } from "metabase-types/api";
 
 import { useCompletions } from "../Listbox";
 
@@ -29,14 +31,12 @@ export function SuggestionPopover({
 }: {
   query: Lib.Query;
   stageIndex: number;
-  database: Pick<Database, "engine" | "features"> | undefined;
-  reportTimezone?: string;
 
   // from tooltip extension
   tooltipRef: RefObject<HTMLDivElement | null>;
   state: EditorState;
   view: EditorView;
-}) {
+} & FunctionSummaryOptions) {
   const doc = state.doc.toString();
   const head = state.selection.main.head;
   const enclosingFn = useMemo(() => enclosingFunction(doc, head), [doc, head]);

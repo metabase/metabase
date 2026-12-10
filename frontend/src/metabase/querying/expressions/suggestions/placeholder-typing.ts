@@ -35,7 +35,7 @@ function typingHandler(handler: InputHandler): Extension {
   );
 }
 
-const CLOSING_BRACKETS: Record<string, string> = {
+const CLOSING_BRACKETS: Partial<Record<string, string>> = {
   "[": "]",
   "(": ")",
   '"': '"',

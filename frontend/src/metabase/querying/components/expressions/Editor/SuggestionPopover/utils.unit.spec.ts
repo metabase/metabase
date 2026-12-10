@@ -1,8 +1,9 @@
+import { enclosingFunction } from "metabase/querying/expressions";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import { ORDERS_ID } from "metabase-types/api/mocks/presets";
 
-import { getColumnParts } from "./utils";
+import { getArgumentDescription, getColumnParts } from "./utils";
 
 const CUSTOM_COLUMN_NAME = "upper(Product → Title)";
 
@@ -56,5 +57,28 @@ describe("getColumnParts", () => {
     expect(setup(CUSTOM_COLUMN_NAME)).toMatchObject({
       name: CUSTOM_COLUMN_NAME,
     });
+  });
+});
+
+describe("getArgumentDescription", () => {
+  function getDescription(sourceWithCursor: string) {
+    const pos = sourceWithCursor.indexOf("|");
+    const source = sourceWithCursor.replace("|", "");
+    return getArgumentDescription(enclosingFunction(source, pos));
+  }
+
+  it("should describe the argument at the cursor", () => {
+    expect(getDescription("concat([Title], |value2)")).toBe(
+      "This will be added to the end of value1.",
+    );
+  });
+
+  it("should describe an argument after the defined ones like any more argument", () => {
+    expect(getDescription("concat([Title], [Vendor], |value3)")).toBe(
+      "This will be added to the end of value2, and so on.",
+    );
+    expect(getDescription("case([Price] > 10, [Title], |condition)")).toBe(
+      "You can add more conditions to test.",
+    );
   });
 });

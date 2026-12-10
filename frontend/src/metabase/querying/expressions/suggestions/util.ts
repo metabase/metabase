@@ -108,9 +108,15 @@ export function isFieldReference(token: Token | null) {
   return token != null && token.type === FIELD;
 }
 
-/** True when the label has the letters of the word in order, like CodeMirror's own filter. */
+/**
+ * True when the label has the letters of the word in order. Like CodeMirror's own filter, a
+ * one-letter word only matches the start of the label, here also after the `[` of a column.
+ */
 export function hasLettersInOrder(label: string, word: string) {
   const text = label.toLowerCase();
+  if (word.length === 1) {
+    return text.replace(/^\[/, "").startsWith(word.toLowerCase());
+  }
   let position = 0;
   for (const letter of word.toLowerCase()) {
     position = text.indexOf(letter, position) + 1;

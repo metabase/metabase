@@ -1,7 +1,6 @@
 import {
   type Completion,
   type CompletionContext,
-  type CompletionResult,
   autocompletion,
 } from "@codemirror/autocomplete";
 import type { Extension } from "@codemirror/state";
@@ -37,6 +36,7 @@ import { placeholderTyping } from "./placeholder-typing";
 import { argumentPlaceholders, isOnPlaceholder } from "./placeholders";
 import { inSections } from "./sections";
 import { suggestSegments } from "./segments";
+import type { SyncCompletionSource } from "./types";
 import { hasLettersInOrder } from "./util";
 
 export function suggestions(options: SuggestOptions): Extension {
@@ -96,9 +96,7 @@ function assistedSuggestions(options: SuggestOptions): Extension {
   ];
 }
 
-type Source = (context: CompletionContext) => CompletionResult | null;
-
-function combine(sources: Source[]) {
+function combine(sources: SyncCompletionSource[]) {
   return function complete(context: CompletionContext) {
     const results = sources
       .map((source) => source(context))
@@ -122,7 +120,7 @@ function combine(sources: Source[]) {
  * whose label has the typed letters in order. The combined result can't use that filter, because
  * it would drop the functions matched by an alias.
  */
-function withOwnFilter(source: Source): Source {
+function withOwnFilter(source: SyncCompletionSource): SyncCompletionSource {
   return (context) => {
     const result = source(context);
     if (result == null || result.filter === false) {
@@ -140,7 +138,9 @@ function withOwnFilter(source: Source): Source {
 }
 
 /** On a placeholder, only the columns that can replace it show. */
-function quietOnPlaceholder(source: Source | null): Source | null {
+function quietOnPlaceholder(
+  source: SyncCompletionSource | null,
+): SyncCompletionSource | null {
   if (source == null) {
     return null;
   }

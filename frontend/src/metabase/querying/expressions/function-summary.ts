@@ -17,8 +17,29 @@ export function getFunctionSummary(
     database ?? {},
     reportTimezone,
   );
-  return description
-    ?.split(/(?<=\.)\s/)[0]
-    .replace(/[`$]/g, "")
-    .trim();
+  if (description == null) {
+    return undefined;
+  }
+  return getFirstSentence(description).replace(/[`$]/g, "").trim();
+}
+
+/** The text up to the first period that ends a sentence, outside parentheses like "(eg. a)". */
+function getFirstSentence(text: string) {
+  let depth = 0;
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index];
+    const isSentenceEnd =
+      char === "." &&
+      depth === 0 &&
+      /^\s|^$/.test(text.slice(index + 1, index + 2));
+    if (isSentenceEnd) {
+      return text.slice(0, index + 1);
+    }
+    if (char === "(") {
+      depth++;
+    } else if (char === ")") {
+      depth = Math.max(0, depth - 1);
+    }
+  }
+  return text;
 }

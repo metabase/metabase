@@ -33,7 +33,7 @@ export type ClauseArgDefinition = {
     | (ExpressionParts | ExpressionArg)[];
   template?: string;
   optional?: boolean;
-  /** The value must be typed out, like a unit or a time zone, so a column doesn't fit. */
+  /** The value is typed out, like a unit, a time zone or a pattern, so no column is suggested. */
   literal?: boolean;
 };
 

@@ -6,14 +6,22 @@ import {
 } from "metabase/querying/expressions";
 import * as Lib from "metabase-lib";
 
-/** The description of the function argument at the cursor, as plain text. */
+/**
+ * The description of the function argument at the cursor, as plain text. Arguments from the "…"
+ * one on take its description, which is about any more argument.
+ */
 export function getArgumentDescription(
   fn: ReturnType<typeof enclosingFunction>,
 ) {
   if (fn?.arg == null) {
     return undefined;
   }
-  const arg = getArgumentDefinition(getClauseDefinition(fn.name), fn.arg.index);
+  const clause = getClauseDefinition(fn.name);
+  const repeatIndex = clause.args.findIndex((arg) => arg.name === "…");
+  const isRepeated = repeatIndex >= 0 && fn.arg.index >= repeatIndex;
+  const arg = isRepeated
+    ? clause.args[repeatIndex]
+    : getArgumentDefinition(clause, fn.arg.index);
   return arg?.description?.replace(/[`$]/g, "");
 }
 

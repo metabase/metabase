@@ -219,6 +219,7 @@ describe("suggestFields", () => {
       expect(
         await getLabels("datetimeDiff([Created At], [Created At], [|"),
       ).toEqual([]);
+      expect(await getLabels("datetimeAdd([Created At], [|")).toEqual([]);
     });
 
     it("should use the type of the repeated argument after the defined ones", async () => {

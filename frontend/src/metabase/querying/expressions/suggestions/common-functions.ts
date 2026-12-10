@@ -62,8 +62,7 @@ function isEmpty(state: EditorState) {
 
 /**
  * Opens the suggestions in a focused, empty editor, so that the common functions show without
- * typing. The editor can get focus while it's still read-only, as it formats the expression it
- * opened with, so the suggestions also open when that ends.
+ * typing.
  */
 export function openWhenEmpty() {
   return EditorView.updateListener.of((update) => {
@@ -73,7 +72,6 @@ export function openWhenEmpty() {
     const mayOpen =
       update.docChanged ||
       update.focusChanged ||
-      update.startState.readOnly !== state.readOnly ||
       update.transactions.some((transaction) => transaction.reconfigured);
     if (mayOpen && canOpen(state)) {
       setTimeout(() => {

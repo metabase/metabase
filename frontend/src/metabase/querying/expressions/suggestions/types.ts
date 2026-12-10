@@ -1,6 +1,7 @@
 import type {
   Completion as CodeMirrorCompletion,
   CompletionResult as CodeMirrorCompletionResult,
+  CompletionContext,
 } from "@codemirror/autocomplete";
 
 import type * as Lib from "metabase-lib";
@@ -21,3 +22,8 @@ export type ExpressionSuggestion = CodeMirrorCompletion & {
 export type CompletionResult = CodeMirrorCompletionResult & {
   options: ExpressionSuggestion[];
 };
+
+/** A completion source that answers right away. */
+export type SyncCompletionSource = (
+  context: CompletionContext,
+) => CodeMirrorCompletionResult | null;

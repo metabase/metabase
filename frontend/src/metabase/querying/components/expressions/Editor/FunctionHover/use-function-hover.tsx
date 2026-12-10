@@ -4,8 +4,8 @@ import { hoverTooltip } from "@codemirror/view";
 import { type ReactNode, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 
+import type { FunctionSummaryOptions } from "metabase/querying/expressions";
 import type * as Lib from "metabase-lib";
-import type { Database } from "metabase-types/api";
 
 import { HelpText } from "../HelpText";
 
@@ -28,9 +28,7 @@ export function useFunctionHover({
   database,
   reportTimezone,
   expressionMode,
-}: {
-  database: Pick<Database, "engine" | "features"> | undefined;
-  reportTimezone?: string;
+}: FunctionSummaryOptions & {
   expressionMode: Lib.ExpressionMode;
 }): [Extension, ReactNode] {
   const [card, setCard] = useState<HoverCard | null>(null);
