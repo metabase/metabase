@@ -1,4 +1,4 @@
-import { msgid, ngettext } from "ttag";
+import { msgid, ngettext, t } from "ttag";
 
 import { SearchResult } from "metabase/common/components/SearchResult";
 import { Paper, Stack, Text } from "metabase/ui";
@@ -7,6 +7,7 @@ import type { SearchResult as ApiSearchResult } from "metabase-types/api";
 export const SearchResultSection = ({
   results,
   totalResults,
+  isTotalCapped = false,
   searchEngine,
   searchRequestId,
   searchTerm,
@@ -15,17 +16,21 @@ export const SearchResultSection = ({
 }: {
   results: ApiSearchResult[];
   totalResults: number;
+  /** The search stopped at its result cap, so there are more results than `totalResults`. */
+  isTotalCapped?: boolean;
   searchEngine?: string;
   searchRequestId?: string;
   searchTerm?: string;
   page?: number;
   pageSize?: number;
 }) => {
-  const resultsLabel = ngettext(
-    msgid`${totalResults} result`,
-    `${totalResults} results`,
-    totalResults,
-  );
+  const resultsLabel = isTotalCapped
+    ? t`${totalResults}+ results`
+    : ngettext(
+        msgid`${totalResults} result`,
+        `${totalResults} results`,
+        totalResults,
+      );
 
   return (
     <Paper px="sm" py="lg">

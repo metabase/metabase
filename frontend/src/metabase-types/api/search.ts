@@ -58,6 +58,10 @@ export type SearchResponse<
   data: Result[];
   models: Model[] | null;
   available_models: SearchModel[];
+  /** The number of results of each model, on request or for the `type-filter` context. */
+  model_counts?: Partial<Record<SearchModel, number>>;
+  /** The search stopped at the result cap, so `model_counts` are lower bounds and some types have no count. */
+  model_counts_capped?: boolean;
   table_db_id: DatabaseId | null;
   engine: string;
 } & PaginationResponse;
@@ -179,4 +183,5 @@ export type SearchRequest = {
   collection?: CollectionId;
   namespace?: CollectionNamespace;
   calculate_available_models?: true;
+  include_model_counts?: true;
 } & PaginationRequest;

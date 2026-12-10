@@ -1,4 +1,5 @@
 import userEvent from "@testing-library/user-event";
+import fetchMock from "fetch-mock";
 import { useState } from "react";
 
 import { setupSearchEndpoints } from "__support__/server-mocks";
@@ -97,6 +98,7 @@ const setup = async ({
       onChangeFilters={onChangeFilters}
       initialValue={initialValue}
     />,
+    { withRouter: true, initialRoute: "/search" },
   );
 
   await waitForLoaderToBeRemoved();
@@ -134,6 +136,180 @@ describe("TypeFilterContent", () => {
 
     expect(getCheckboxes()).toHaveLength(1);
     expect(screen.getByLabelText(MODEL_NAME.exploration)).toBeInTheDocument();
+  });
+
+  it("should only offer the types the page's search has results for", async () => {
+    setupSearchEndpoints([
+      createMockSearchResult({ model: "dashboard", id: 1, name: "Revenue" }),
+      createMockSearchResult({ model: "card", id: 2, name: "Revenue by week" }),
+      createMockSearchResult({ model: "collection", id: 3, name: "Marketing" }),
+    ]);
+
+    renderWithProviders(
+      <TestTypeFilterComponent onChangeFilters={jest.fn()} />,
+      { withRouter: true, initialRoute: "/search?q=revenue" },
+    );
+    await waitForLoaderToBeRemoved();
+
+    expect(getCheckboxes().map((option) => option.value)).toEqual([
+      "dashboard",
+      "card",
+    ]);
+  });
+
+  it("should show how many results of each type the page's search has", async () => {
+    setupSearchEndpoints([
+      createMockSearchResult({ model: "dashboard", id: 1, name: "Revenue" }),
+      createMockSearchResult({ model: "card", id: 2, name: "Revenue by week" }),
+      createMockSearchResult({
+        model: "card",
+        id: 3,
+        name: "Revenue by month",
+      }),
+    ]);
+
+    renderWithProviders(
+      <TestTypeFilterComponent onChangeFilters={jest.fn()} />,
+      { withRouter: true, initialRoute: "/search?q=revenue" },
+    );
+    await waitForLoaderToBeRemoved();
+
+    const counts = screen
+      .getAllByTestId("type-filter-checkbox")
+      .map(
+        (checkbox) => within(checkbox).getByTestId("type-count").textContent,
+      );
+    expect(counts).toEqual(["1", "2"]);
+  });
+
+  it("should still offer the other types when a type is selected", async () => {
+    setupSearchEndpoints([
+      createMockSearchResult({ model: "dashboard", id: 1, name: "Revenue" }),
+      createMockSearchResult({ model: "card", id: 2, name: "Revenue by week" }),
+    ]);
+
+    renderWithProviders(
+      <TestTypeFilterComponent
+        onChangeFilters={jest.fn()}
+        initialValue={["card"]}
+      />,
+      { withRouter: true, initialRoute: "/search?q=revenue&type=card" },
+    );
+    await waitForLoaderToBeRemoved();
+
+    expect(getCheckboxes().map((option) => option.value)).toEqual([
+      "dashboard",
+      "card",
+    ]);
+  });
+
+  it("should keep a selected type listed when the search has no results of it, so it can be cleared", async () => {
+    setupSearchEndpoints([
+      createMockSearchResult({ model: "dashboard", id: 1, name: "Revenue" }),
+    ]);
+
+    renderWithProviders(
+      <TestTypeFilterComponent
+        onChangeFilters={jest.fn()}
+        initialValue={["card"]}
+      />,
+      { withRouter: true, initialRoute: "/search?q=revenue&type=card" },
+    );
+    await waitForLoaderToBeRemoved();
+
+    expect(getCheckboxes().map((option) => option.value)).toEqual([
+      "dashboard",
+      "card",
+    ]);
+    expect(screen.getByLabelText("Question")).toBeChecked();
+  });
+
+  it("should mark counts as lower bounds and still list uncounted types when the search reached its cap", async () => {
+    fetchMock.get("path:/api/search", {
+      data: [],
+      total: 1000,
+      models: [],
+      available_models: ["dashboard", "card"],
+      model_counts: { card: 1000 },
+      model_counts_capped: true,
+      limit: 50,
+      offset: 0,
+      table_db_id: null,
+      engine: "search.engine/appdb",
+    });
+
+    renderWithProviders(
+      <TestTypeFilterComponent onChangeFilters={jest.fn()} />,
+      { withRouter: true, initialRoute: "/search?q=orders" },
+    );
+    await waitForLoaderToBeRemoved();
+
+    expect(getCheckboxes().map((option) => option.value)).toEqual([
+      "dashboard",
+      "card",
+    ]);
+    expect(screen.getByTestId("type-count")).toHaveTextContent("1000+");
+  });
+
+  it("should show the applied types when they change while the popover is open", async () => {
+    setupSearchEndpoints([
+      createMockSearchResult({ model: "dashboard", id: 1, name: "Revenue" }),
+      createMockSearchResult({ model: "card", id: 2, name: "Revenue by week" }),
+    ]);
+
+    // Stands in for a URL change, such as browser Back, that applies a type while the popover is open.
+    const Harness = () => {
+      const [value, setValue] = useState<EnabledSearchModel[]>([]);
+      return (
+        <>
+          <button onClick={() => setValue(["card"])}>Restore</button>
+          <TypeFilterContent value={value} onChange={jest.fn()} />
+        </>
+      );
+    };
+
+    renderWithProviders(<Harness />, {
+      withRouter: true,
+      initialRoute: "/search?q=revenue",
+    });
+    await waitForLoaderToBeRemoved();
+    expect(screen.getByLabelText("Question")).not.toBeChecked();
+
+    await userEvent.click(screen.getByText("Restore"));
+
+    expect(screen.getByLabelText("Question")).toBeChecked();
+  });
+
+  it("should keep an unapplied selection when the applied types only change order", async () => {
+    setupSearchEndpoints([
+      createMockSearchResult({ model: "dashboard", id: 1, name: "Revenue" }),
+      createMockSearchResult({ model: "card", id: 2, name: "Revenue by week" }),
+      createMockSearchResult({ model: "table", id: 3, name: "Revenue" }),
+    ]);
+
+    const Harness = () => {
+      const [value, setValue] = useState<EnabledSearchModel[]>([
+        "card",
+        "table",
+      ]);
+      return (
+        <>
+          <button onClick={() => setValue(["table", "card"])}>Reorder</button>
+          <TypeFilterContent value={value} onChange={jest.fn()} />
+        </>
+      );
+    };
+
+    renderWithProviders(<Harness />, {
+      withRouter: true,
+      initialRoute: "/search?q=revenue&type=card&type=table",
+    });
+    await waitForLoaderToBeRemoved();
+    await userEvent.click(screen.getByLabelText("Dashboard"));
+
+    await userEvent.click(screen.getByText("Reorder"));
+
+    expect(screen.getByLabelText("Dashboard")).toBeChecked();
   });
 
   it("should only display available types", async () => {

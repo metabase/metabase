@@ -362,3 +362,37 @@
             (is (= fallback-results results))
             (is (= 1 (:metabase-search/semantic-error-fallback @metrics))
                 "Should increment semantic-error-fallback metric on error")))))))
+
+(deftest model-counts-include-fallback-results-test
+  (testing "the type filter counts the semantic results and the fallback results that top them up, like the search"
+    (mt/with-premium-features #{:semantic-search}
+      (mt/with-temporary-setting-values [search.settings/search-engine           "semantic"
+                                         semantic-search-min-results-threshold 5]
+        (with-open [_ (semantic.tu/open-temp-index!)]
+          (mt/with-temp [:model/Card      {card-1 :id} {:name "Counted card one"}
+                         :model/Card      {card-2 :id} {:name "Counted card two"}
+                         :model/Dashboard {dash-id :id} {:name "Counted dashboard"}]
+            (let [row (fn [model id] {:id id :name (str model id) :model model :collection_id nil :score 0})]
+              (mt/with-dynamic-fn-redefs [semantic.embedding/get-configured-model (constantly semantic.tu/mock-embedding-model)
+                                          semantic.pgvector-api/query             (fn [& _]
+                                                                                    {:results   [(row "card" card-1)]
+                                                                                     :raw-count 1})
+                                          appdb/results                           (fn [_]
+                                                                                    [(row "card" card-1)
+                                                                                     (row "card" card-2)
+                                                                                     (row "dashboard" dash-id)])]
+                (let [search  (mt/user-http-request :crowberto :get 200 "search" :q "counted" :include_model_counts true)
+                      ;; `calculate_available_models` must not swap in the types query, which ignores the search text here.
+                      filter* (mt/user-http-request :crowberto :get 200 "search" :q "counted" :context "type-filter"
+                                                    :calculate_available_models true)]
+                  (is (=? {:engine       "search.engine/semantic"
+                           :model_counts {:card 2 :dashboard 1}
+                           :total        3}
+                          search))
+                  (is (= (frequencies (map :model (:data search)))
+                         (update-keys (:model_counts search) name)))
+                  (is (=? {:data             []
+                           :total            3
+                           :model_counts     {:card 2 :dashboard 1}
+                           :available_models #(= #{"card" "dashboard"} (set %))}
+                          filter*)))))))))))
