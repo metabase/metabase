@@ -52,5 +52,5 @@
               (check-index-size! exact)))))))
   (testing "returns nil when this instance has no active index to serve from"
     (search.tu/with-temp-index-table
-      (mc/reset! (search.index/indexes-handle) {mdb/default-worktree-id {:active nil :pending nil}})
+      (mc/reset! (search.index/indexes-handle) {mdb/default-worktree-id {:active nil, :pending nil}})
       (is (nil? (#'metrics/active-index-size))))))

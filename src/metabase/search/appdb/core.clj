@@ -71,7 +71,7 @@
              [model vcp])))
 
 (def ^{:private true
-       :arglists '([p-value])}
+       :arglists '([table p-value])}
   view-count-percentiles
   (if config/is-prod?
     (memoize/ttl view-count-percentiles*

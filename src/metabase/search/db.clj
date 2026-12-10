@@ -361,11 +361,12 @@
                           ["search_index" "search_index_next" "search_index_retired"]]]
                         ;; Exclude temp tables — they are managed by with-temp-index-table
                         [:not-like [:lower :ist.table_name] "%\\_temp"]
-                        [:not [:exists ^:allow-subquery {:select [1]
-                                                         :from   [[(t2/table-name :model/SearchIndexMetadata) :sim]]
-                                                         :where  [:and
-                                                                  [:= :sim.engine "appdb"]
-                                                                  [:= [:lower :sim.index_name] [:lower :ist.table_name]]]}]]]})))
+                        [:not [:exists ^:allow-subquery
+                               {:select [1]
+                                :from   [[(t2/table-name :model/SearchIndexMetadata) :sim]]
+                                :where  [:and
+                                         [:= :sim.engine "appdb"]
+                                         [:= [:lower :sim.index_name] [:lower :ist.table_name]]]}]]]})))
 
 (mu/defn pg-class-estimate
   "The planner's `:reltuples` and `:relpages` estimate for `table-name` (Postgres only), or nil."

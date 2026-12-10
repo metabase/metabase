@@ -44,7 +44,8 @@
   "[[search-catching!]], where a sync of the tracking state finds `synced`."
   [tracked synced]
   (mt/with-dynamic-fn-redefs [search.index/sync-tracking-atoms! (fn []
-                                                                  (mc/reset! (search.index/indexes-handle) {mdb/default-worktree-id synced})
+                                                                  (mc/reset! (search.index/indexes-handle)
+                                                                             {mdb/default-worktree-id synced})
                                                                   synced)]
     (search-catching! tracked)))
 
