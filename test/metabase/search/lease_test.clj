@@ -939,14 +939,16 @@
                                                 {:acquired? false}
                                                 {:acquired? true, :result (thunk)}))]
                   ;; with-redefs is required: init! is a multimethod, which with-dynamic-fn-redefs cannot proxy.
-                  (with-redefs [search.engine/init! (fn [engine _opts]
-                                                      (swap! inits conj engine)
+                  (with-redefs [search.engine/init! (fn [engine {:keys [force-reset?]}]
+                                                      (swap! inits conj [engine (boolean force-reset?)])
                                                       nil)]
                     (try
                       (apply search/init-index! opts)
                       nil
-                      (catch Exception e
-                        (ex-data e))))))]
+                      (catch clojure.lang.ExceptionInfo e
+                        (if (= ::search/index-busy (:type (ex-data e)))
+                          (ex-data e)
+                          (throw e)))))))]
     (testing "a busy app-DB engine stops the reset before any index is reset"
       (is (= {:engine :search.engine/appdb, :type ::search/index-busy}
              (init! :search.engine/appdb :force-reset? true)))
@@ -954,13 +956,13 @@
     (testing "a busy semantic engine is found after the app-DB reset"
       (is (= {:engine :search.engine/semantic, :type ::search/index-busy}
              (init! :search.engine/semantic :force-reset? true)))
-      (is (= [:search.engine/appdb] @inits)))
+      (is (= [[:search.engine/appdb true]] @inits)))
     (testing "a reset with nothing busy resets both, the app-DB engine first"
       (is (nil? (init! nil :force-reset? true)))
-      (is (= [:search.engine/appdb :search.engine/semantic] @inits)))
+      (is (= [[:search.engine/appdb true] [:search.engine/semantic true]] @inits)))
     (testing "an initialization without a reset keeps the active engines' order"
       (is (nil? (init! nil)))
-      (is (= [:search.engine/semantic :search.engine/appdb] @inits)))))
+      (is (= [[:search.engine/semantic false] [:search.engine/appdb false]] @inits)))))
 
 (deftest release-restore-wait-is-bounded-test
   (let [coordinate (coordinate)
