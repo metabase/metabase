@@ -203,7 +203,10 @@
    [:user-id ::lib.schema.id/user]
    [:is-superuser? {:optional true} [:maybe :boolean]]
    [:is-data-analyst? {:optional true} [:maybe :boolean]]
-   [:use-types [:map-of ::deps.dependency-types/dependency-types [:set ::deps.dependency-types/dependency-types]]]])
+   [:use-types
+    {:description (str "By the entity type of an item, the types whose edges to the item count as its uses in the "
+                       "`:unreferenced` list.")}
+    [:map-of ::deps.dependency-types/dependency-types [:set ::deps.dependency-types/dependency-types]]]])
 
 (mr/def ::dependency-item-page-params
   "[[::dependency-item-filter-params]] plus the sort direction and page bounds for [[dependency-item-ids]]."
@@ -342,7 +345,8 @@
   `include-personal-collections?`; sorted by `sort-column` (`:name`, `:location`, `:dependents-errors`, or
   `:dependents-with-errors`) in `sort-direction`, skipping `offset` and returning up to `limit`. Entities are
   restricted to those visible to the user described by `user-id`, `is-superuser?`, and `is-data-analyst?`; throws
-  when `user-id` is missing."
+  when `user-id` is missing. For `:unreferenced`, an edge to an item counts as a use only when it comes from a type
+  that `use-types` gives for the item's entity type."
   [{:keys [entity-types sort-direction offset limit] :as params} :- ::dependency-item-page-params]
   (if-let [union-query (dependency-item-union entity-types (dissoc params :sort-direction :offset :limit))]
     (->> (t2/query (assoc union-query
@@ -654,7 +658,8 @@
 
 (mu/defn mark-dependents-via-dependency-statuses-stale!
   "Mark stale the DependencyStatuses of the entities of `dependent-type` that directly depend on an entity of
-  `via-type` that directly depends on one of the entities `entity-type` `entity-ids`, in one UPDATE per 1,000 of them."
+  `via-type` that directly depends on one of the entities `entity-type` `entity-ids`, in one UPDATE per 1,000 of
+  `entity-ids`."
   [dependent-type :- ::dependencies.schema/entity-type
    via-type       :- ::dependencies.schema/entity-type
    entity-type    :- ::dependencies.schema/entity-type

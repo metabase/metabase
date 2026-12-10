@@ -275,10 +275,10 @@
 
 (mu/defn- mark-dependents-of-change! :- :boolean
   "Mark the entities whose dependencies the update `event` changes, by the specs of those entities: their
-  `:dependency-columns-of` names the columns of a direct dependency whose change marks them, and their
-  `:dependency-columns-via` the columns of a dependency of a dependency. Any update of an entity written with its parts
-  marks its direct dependents of every type whose `:dependency-columns-of` names its type. `spec` is the spec of the
-  updated entity. Returns whether it marked any entity."
+  `:dependency-columns-of` names the columns of a direct dependency that an update must change to mark them, and
+  their `:dependency-columns-via` the columns of a dependency of a dependency. Any update of an entity written with
+  its parts marks its direct dependents of every type whose `:dependency-columns-of` names its type. `spec` is the
+  spec of the updated entity. Returns whether it marked any entity."
   [batched                      :- Marks
    lookups                      :- Lookups
    {entity-type :type :as spec} :- [:maybe :map]
@@ -302,9 +302,15 @@
     (swap! batched update-in [:named model] (fnil conj []) row)))
 
 (mu/defn- mark-update! :- :boolean
-  "Mark the statuses the update `event` makes stale: the entity's own, by the columns each job reads or on any update of
-  an entity written with its parts, what reads its output when that changes, and what reads a Database's default
-  schema when that changes. Returns whether it marked anything."
+  "Mark the statuses that the update `event` makes stale, and return whether it marked any:
+  - the entity's own, when a column that the dependency or analysis job reads changes, or on any update of an entity
+    written with its parts;
+  - what reads the entity's output, when the output changes;
+  - its part owners before and after the update, and what reads a Field's remaps, when a part column changes;
+  - the data apps of the collections that a Card or an Action leaves and enters;
+  - its dependents whose specs name a changed column, directly or through a dependency between them;
+  - what reads a Database's default schema, when the default schema changes;
+  - what reads the remap of a Dimension or of the Field of FieldValues, when the remap changes."
   [batched :- Marks
    lookups :- Lookups
    {:keys [model object previous-object] :as event} :- [:map]]

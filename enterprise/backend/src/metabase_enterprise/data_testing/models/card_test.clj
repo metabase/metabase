@@ -16,7 +16,6 @@
    [metabase.eid-translation.spec :as eid-translation]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.premium-features.core :refer [defenterprise]]
-   [metabase.queries.core :as queries]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.revisions.core :as revisions]
    [metabase.serialization.core :as serialization]
@@ -110,11 +109,6 @@
   [card]
   (data-testing.models/query-database-id (:dataset_query card)))
 
-(mu/defn- card-ids-of-databases :- [:sequential ::lib.schema.id/card]
-  "The ids of the Cards whose query is on one of the Databases with `database-ids`."
-  [database-ids :- [:sequential ::lib.schema.id/database]]
-  (into [] (map :id) (queries/card-ids-for-databases-reducible database-ids)))
-
 (defmethod data-testing.models/saved-test-spec :model/CardTest [_model]
   {:test-type                :card
    :subject-key              :card_id
@@ -122,7 +116,7 @@
    :subjects                 data-testing.db/cards-by-ids
    :database-id              card-database-id
    :database-columns         #{:dataset_query}
-   :subject-ids-of-databases card-ids-of-databases
+   :subject-ids-of-databases data-testing.dependencies/card-ids-of-databases
    :validate-test            validate-test
    :check-testable           data-testing.subject.card/check-testable
    :refuses-archived?        true})

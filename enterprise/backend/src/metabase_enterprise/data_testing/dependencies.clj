@@ -13,6 +13,7 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
+   [metabase.queries.core :as queries]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]))
@@ -163,9 +164,14 @@
       {(test-type->entity-type test-type) (set ids)}
       {})))
 
+(mu/defn card-ids-of-databases :- [:sequential ::lib.schema.id/card]
+  "The ids of the Cards whose query is on one of the Databases with `database-ids`."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (into [] (map :id) (queries/card-ids-for-databases-reducible database-ids)))
+
 (mu/defn saved-test-spec :- dependencies/Spec
   "The dependencies spec of the saved-test model `model`, whose saved-test spec is `test-spec`."
-  [model                                                          :- :keyword
+  [model                                                                              :- :keyword
    {:keys [test-type subject-key database-columns database-columns-via] :as test-spec} :- :map]
   {:type                    (test-type->entity-type test-type)
    :dependent-only?         true
