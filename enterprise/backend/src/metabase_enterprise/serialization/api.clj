@@ -1,10 +1,12 @@
 (ns metabase-enterprise.serialization.api
   (:require
    [clojure.java.io :as io]
+   [clojure.set :as set]
    [clojure.string :as str]
    [java-time.api :as t]
    [metabase-enterprise.serialization.v2.extract :as extract]
    [metabase-enterprise.serialization.v2.ingest :as v2.ingest]
+   [metabase-enterprise.serialization.v2.lint :as v2.lint]
    [metabase-enterprise.serialization.v2.load :as v2.load]
    [metabase-enterprise.serialization.v2.protocols :as v2.protocols]
    [metabase-enterprise.serialization.v2.storage :as v2.storage]
@@ -23,10 +25,12 @@
    [metabase.util.i18n :refer [deferred-tru]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
+   [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [metabase.util.random :as u.random]
    [ring.core.protocols :as ring.protocols])
   (:import
+   (clojure.lang ExceptionInfo)
    (java.io ByteArrayOutputStream File)))
 
 (set! *warn-on-reflection* true)
@@ -141,6 +145,23 @@
       (->> (.listFiles parent)
            (u/seek check-dir)))))
 
+(defn- unpack!
+  "Unpacks the archive `file` into the directory `dst` and returns the directory of serialization data in it, throwing
+  with the HTTP `:status` of the client error when the archive does not unpack or holds no such directory."
+  ^File [file ^File dst]
+  (let [cnt  (try (u.compress/untgz file dst)
+                  (catch Exception e
+                    (throw (ex-info "Cannot unpack archive" {:status 422} e))))
+        path (find-serialization-dir dst)]
+    (when-not path
+      (throw (ex-info "No source dir detected. Please make sure the serialization files are in the top level dir."
+                      {:status 400
+                       :dst    (.getPath dst)
+                       :count  cnt
+                       :files  (.listFiles dst)})))
+    (log/infof "In total %s entries unpacked, source dir detected" cnt)
+    path))
+
 (defn- unpack&import [^File file & [{:keys [size
                                             continue-on-error
                                             full-stacktrace
@@ -153,20 +174,9 @@
                                                     {:additive *additive-logging*})]
                    (try                 ; try/catch inside logging to log errors
                      (log/infof "Serdes import, size %s" size)
-                     (let [cnt  (try (u.compress/untgz file dst)
-                                     (catch Exception e
-                                       (throw (ex-info "Cannot unpack archive" {:status 422} e))))
-                           path (find-serialization-dir dst)]
-                       (when-not path
-                         (throw (ex-info "No source dir detected. Please make sure the serialization files are in the top level dir."
-                                         {:status 400
-                                          :dst    (.getPath dst)
-                                          :count  cnt
-                                          :files  (.listFiles dst)})))
-                       (log/infof "In total %s entries unpacked, source dir detected" cnt)
-                       (v2.load/load-metabase! (v2.ingest/ingest-yaml (.getPath path))
-                                               {:continue-on-error continue-on-error
-                                                :reindex?          reindex?}))
+                     (v2.load/load-metabase! (v2.ingest/ingest-yaml (.getPath (unpack! file dst)))
+                                             {:continue-on-error continue-on-error
+                                              :reindex?          reindex?})
                      (catch Exception e
                        (reset! err e)
                        (if full-stacktrace
@@ -336,6 +346,73 @@
          :body    (on-response! log-file callback)}))
     (finally
       (io/delete-file (:tempfile file)))))
+
+(def ^:private lint-rules
+  "One rule per error type of [[v2.lint/lint-dir]]."
+  {:unreadable-entity {:severity    :error
+                       :description "The file does not read as an entity."}
+   :invalid-entity    {:severity    :error
+                       :description "The entity is not of a serialized model, or does not match the schema of its model."}})
+
+(mr/def ::lint-rule-id
+  (into [:enum] (keys lint-rules)))
+
+(mr/def ::lint-result
+  "One error; `file` is the path of the entity file in the serialization directory of the archive."
+  [:map {:closed true}
+   [:ruleId  ::lint-rule-id]
+   [:file    :string]
+   [:message :string]
+   [:detail  [:maybe :string]]])
+
+(mr/def ::lint-report
+  [:map {:closed true}
+   [:status  [:enum :passed :failed]]
+   [:summary [:map {:closed true}
+              [:errors   nat-int?]
+              [:warnings nat-int?]
+              [:files    nat-int?]]]
+   [:rules   [:map-of ::lint-rule-id [:map {:closed true}
+                                      [:severity    [:enum :error :warning]]
+                                      [:description :string]]]]
+   [:results [:sequential ::lint-result]]])
+
+(mu/defn- lint-report :- ::lint-report
+  "The report of what [[v2.lint/lint-dir]] returns."
+  [{:keys [files errors]} :- [:map {:closed true}
+                              [:files  nat-int?]
+                              [:errors [:sequential ::v2.lint/error]]]]
+  (let [results (mapv #(set/rename-keys % {:type :ruleId}) errors)]
+    {:status  (if (seq results) :failed :passed)
+     :summary {:errors   (count results)
+               :warnings 0
+               :files    files}
+     :rules   (select-keys lint-rules (map :ruleId results))
+     :results results}))
+
+(api.macros/defendpoint :post "/lint" :- ::lint-report
+  "Lint report of an archive generated by /export, without importing it. Each entry of `results` is the error an import
+  raises reading an entity file or checking its entity against the schema of its model; `summary.files` counts the
+  entity files checked.
+
+  Parameters:
+  - `file`: archive encoded as `multipart/form-data` (required)."
+  {:multipart true}
+  [_route-params
+   _query-params
+   {:keys [file]} :- [:map {:closed true}
+                      [:file (mu/with ms/File {:description ".tgz with serialization data"})]]]
+  (api/check-superuser)
+  (let [dst (io/file parent-dir (u.random/random-name))]
+    (try
+      (lint-report (v2.lint/lint-dir (try
+                                       (unpack! (:tempfile file) dst)
+                                       (catch ExceptionInfo e
+                                         (throw (ex-info (ex-message e) {:status-code (:status (ex-data e))} e))))))
+      (finally
+        (when (.exists dst)
+          (run! io/delete-file (reverse (file-seq dst))))
+        (io/delete-file (:tempfile file) true)))))
 
 (def ^{:arglists '([request respond raise])} routes
   "`/api/ee/serialization` routes."

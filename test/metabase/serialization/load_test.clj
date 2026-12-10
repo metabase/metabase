@@ -109,6 +109,18 @@
             (finally
               (t2/delete! :model/Dashboard :entity_id [:in [(eid \v) (eid \w)]]))))))))
 
+(deftest lint-all-test
+  (testing "returns the error of each key whose entity fails to read or does not match the schema of its model"
+    (let [entities   {:valid   {:serdes/meta [{:model "Collection"}] :entity_id (eid \a) :name "coll"}
+                      :invalid {:serdes/meta [{:model "Collection"}] :entity_id (eid \b) :name 42}
+                      :http    {:serdes/meta [{:model "Action"}] :entity_id (eid \c) :type "http" :name 42}}
+          read-batch (fn [ks]
+                       (mapv #(if (= :unreadable %) (throw (ex-info "unreadable" {})) (entities %)) ks))]
+      (is (=? [{:key :invalid :type :invalid-entity :error #(= {:name ["should be a string" "non-blank string"]}
+                                                               (:error (ex-data %)))}
+               {:key :unreadable :type :unreadable-entity :error #(= "unreadable" (ex-message %))}]
+              (serialization/lint-all [:valid :invalid :http :unreadable] read-batch))))))
+
 (deftest local-rows-test
   (testing "finds the local row each exported entity matches, without creating what it refers to"
     (mt/with-temp [:model/Collection {coll-id :id :as coll} {:name "serdes local rows"}]

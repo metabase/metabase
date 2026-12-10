@@ -320,6 +320,45 @@
   [& body]
   `(do-with-import-transaction (fn [] ~@body)))
 
+(defn- check-error
+  "The error an import raises checking `entity` against the schema of its model, or nil."
+  [entity]
+  (try
+    (let [model (serialization.entity/model-of entity)]
+      (run! #(serialization.entity/check-import model %) (loaded-entities model [entity])))
+    nil
+    (catch Exception e
+      e)))
+
+(defn- read-each
+  "The `[k entity]` of each of the keys `batch`, read by `read-batch` at once, or one key at a time when that fails,
+  with `[k nil error]` for a key that fails to read."
+  [batch read-batch]
+  (try
+    (mapv vector batch (read-batch batch))
+    (catch Exception _
+      (mapv (fn [k]
+              (try
+                [k (first (read-batch [k]))]
+                (catch Exception e
+                  [k nil e])))
+            batch))))
+
+(defn lint-all
+  "The `{:key k :type type :error e}` of each of the keys `ks` whose entity `read-batch`, a fn of a batch of keys
+  returning their entities called a batch at a time, fails to read (`:unreadable-entity`), or whose entity does not
+  match the schema of its model (`:invalid-entity`)."
+  [ks read-batch]
+  (into []
+        (comp (partition-all serialization.util/batch-size)
+              (mapcat #(read-each (vec %) read-batch))
+              (keep (fn [[k entity read-error]]
+                      (if read-error
+                        {:key k :type :unreadable-entity :error read-error}
+                        (when-let [e (some-> entity check-error)]
+                          {:key k :type :invalid-entity :error e})))))
+        ks))
+
 (defn load-all
   "Loads the entities with the `[model ref]` keys `ks` into the app DB in one transaction, every entity after what it
   depends on. `read-batch` is a fn of a batch of keys returning their entities, called a batch at a
