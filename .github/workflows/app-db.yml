@@ -283,6 +283,87 @@ jobs:
     name: "${{ matrix.version.name }} ${{ matrix.job.name }}"
     steps: *app-db-test-steps
 
+  be-tests-mysql-jvm-bench:
+    needs: [app-db-matrix]
+    if: >-
+      ${{ github.event.pull_request.head.repo.full_name == github.repository
+      && github.head_ref == 'experiment/app-db-jvm-flags' }}
+    runs-on: ${{ fromJSON('"blacksmith-8vcpu-ubuntu-2604"') }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        arm:
+          - name: stock
+            java-opts: ""
+          - name: compact-g1
+            java-opts: "-Xms4g -Xmx8g -XX:+UseCompactObjectHeaders"
+          - name: parallel-gc
+            java-opts: "-Xms4g -Xmx8g -XX:+UseParallelGC -XX:+UseCompactObjectHeaders"
+          - name: zgc
+            java-opts: "-Xms4g -Xmx8g -XX:+UseZGC -XX:+UseCompactObjectHeaders"
+          - name: c1-tiered
+            java-opts: "-Xms4g -Xmx8g -XX:TieredStopAtLevel=1 -XX:+UseCompactObjectHeaders"
+          - name: parallel-fast
+            java-opts: "-Xms4g -Xmx8g -XX:+UseParallelGC -XX:+UseCompactObjectHeaders -XX:+OmitStackTraceInFastThrow"
+        shard:
+          - name: "EE App DB Tests (Part 1)"
+            build-static-viz: false
+            test-args: ":only '\"test\"' :only-tags '[:mb/app-db-migrations-test]' :exclude-tags '[:mb/driver-tests :mb/transforms-python-test :mb/old-migrations-test]'"
+          - name: "EE App DB Tests (Part 3)"
+            build-static-viz: true
+            test-args: ":only '\"test\"' :partition/total 2 :partition/index 1 :exclude-tags '[:mb/driver-tests :mb/transforms-python-test :mb/old-migrations-test :mb/app-db-migrations-test]'"
+    services:
+      mysql:
+        image: mysql:9
+        options: --tmpfs /var/lib/mysql:rw
+        ports:
+          - "3306:3306"
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: true
+          MYSQL_DATABASE: mb_test
+    name: "MySQL 9 ${{ matrix.shard.name }} (8vCPU ${{ matrix.arm.name }})"
+    env:
+      CI: 'true'
+      MB_APP_DB_SNAPSHOT_DRIFT_TEST: 'false'
+      DRIVERS: mysql
+      MB_DB_TYPE: mysql
+      MB_DB_HOST: localhost
+      MB_DB_PORT: 3306
+      MB_DB_DBNAME: mb_test
+      MB_DB_USER: root
+      MB_MYSQL_TEST_USER: root
+      MB_MYSQL_SSL_TEST_SSL: 'true'
+      MB_MYSQL_SSL_TEST_HOST: ${{ secrets.MYSQL_RDS_SSL_INSTANCE_HOST }}
+      MB_MYSQL_SSL_TEST_ADDITIONAL_OPTIONS: 'verifyServerCertificate=true'
+      MB_MYSQL_SSL_TEST_SSL_CERT: ${{ secrets.MB_MYSQL_SSL_TEST_SSL_CERT }}
+      MB_MYSQL_SSL_TEST_USER: metabase
+      MB_MYSQL_SSL_TEST_PASSWORD: ${{ secrets.MYSQL_RDS_SSL_INSTANCE_PASSWORD }}
+      MB_MYSQL_AWS_IAM_TEST: 'true'
+      MB_MYSQL_AWS_IAM_TEST_HOST: ${{ secrets.MYSQL_AURORA_IAM_INSTANCE_HOST }}
+      MB_MYSQL_AWS_IAM_TEST_PORT: 3306
+      MB_MYSQL_AWS_IAM_TEST_USER: my_iam_user
+      MB_MYSQL_AWS_IAM_TEST_DBNAME: test_db
+      MB_MYSQL_AWS_IAM_TEST_SSL_CERT: trust
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_AURORA_IAM_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_AURORA_IAM_SECRET_ACCESS_KEY }}
+    steps:
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      - name: Log runner CPU and memory
+        run: |
+          lscpu | grep -E 'Model name|^CPU\(s\):' || true
+          free -h || true
+      - name: Test MySQL 9 (${{ matrix.arm.name }})
+        id: test-driver
+        uses: ./.github/actions/test-driver
+        env:
+          _JAVA_OPTIONS: ${{ matrix.arm.java-opts }}
+        with:
+          build-static-viz: ${{ matrix.shard.build-static-viz }}
+          junit-name: mysql-9-8vcpu-jvm-${{ matrix.arm.name }}
+          artifact-suffix: ${{ matrix.shard.name }} (${{ matrix.arm.name }})
+          test-args: ${{ matrix.shard.test-args }}
+
   be-tests-postgres:
     needs: [app-db-matrix, runners]
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['app-db - be-tests-postgres'] }}
