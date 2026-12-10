@@ -144,6 +144,13 @@ describe("scenarios > visualizations > bar chart", () => {
 
       H.popover().findByText("Custom Expression").click();
 
+      // The editor formats the opened expression asynchronously and takes
+      // focus on mount; editing the name before that sends keys to the editor.
+      H.CustomExpressionEditor.value().should("equal", "Sum([Total])");
+      H.CustomExpressionEditor.get()
+        .get(".cm-editor")
+        .should("have.class", "cm-focused");
+
       H.CustomExpressionEditor.nameInput().clear().type("Sum");
       H.popover().button("Update").click();
 
