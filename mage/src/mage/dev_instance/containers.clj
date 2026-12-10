@@ -217,45 +217,54 @@
 (defn- describe [{:keys [engine version]}]
   (str engine " " version))
 
+(defn- same-version?
+  "Whether the version the user asked for, `requested`, which is nil when none was given, is the one that the
+  container `existing` runs."
+  [existing requested]
+  (contains? (set [nil (:requested existing) (:version existing)]) requested))
+
+(defn- difference
+  "How the container `existing` differs from the engine, version and host ports that this run asks for, as the
+  end of a sentence about the container. Nil when it does not differ."
+  [existing engine requested host-ports]
+  (let [ports-text (fn [ports]
+                     (str/join ", " (map (fn [[label port]] (str (name label) " " port)) (sort ports))))]
+    (cond
+      (not= engine (:engine existing))    (str ", and this run asks for " engine)
+      (not (same-version? existing requested)) (str ", and this run asks for " engine ":" requested)
+      (not= host-ports (:ports existing)) (str " on " (ports-text (:ports existing)) ", and this run moves it to "
+                                               (ports-text host-ports)))))
+
+(defn- settle-version
+  "The `:requested` and `:version` of the container of `engine`: those of the container `existing` when it runs
+  that engine and the user asked for no other version, and otherwise the version the user asked for, with
+  \"oldest\" and \"latest\" looked up. Without `requested`, a new container gets the latest."
+  [supported-version existing engine requested]
+  (if (and (= engine (:engine existing)) (same-version? existing requested))
+    (select-keys existing [:version :requested])
+    (let [requested (or requested "latest")]
+      {:requested requested
+       :version   (if (#{"oldest" "latest"} requested)
+                    (look-up-version supported-version engine requested)
+                    requested)})))
+
 (defn- settle
   "What the container of the component named `component-name` must be, given the engine and the version the
   user asked for (`requested` is nil when no version was given) and the container that exists. An existing
-  container keeps its version: a different one, another engine, or other host ports is refused."
+  container keeps its version. One that differs in engine, version or host ports from what this run asks for is
+  refused."
   [{:keys [docker supported-version]} settings component-name engine requested host-ports]
   (let [container (container-name settings component-name)
         existing  (inspect docker container)
-        wanted    {:container container :engine engine :ports host-ports}
-        refuse    (fn [difference]
-                    (throw (ex-info (str component-name " has a " (describe existing) " container" difference
-                                         ". up does not change a container that exists. To change it, run"
-                                         " ./bin/mage dev-instance down first, which removes the instance's"
-                                         " containers and data.")
-                                    {})))
-        versioned (cond
-                    (nil? existing)
-                    (let [requested (or requested "latest")]
-                      (assoc wanted
-                             :requested requested
-                             :version   (if (#{"oldest" "latest"} requested)
-                                          (look-up-version supported-version engine requested)
-                                          requested)))
-
-                    (not= engine (:engine existing))
-                    (refuse (str ", and this run asks for " engine))
-
-                    (not (contains? (set [nil (:requested existing) (:version existing)]) requested))
-                    (refuse (str ", and this run asks for " engine ":" requested))
-
-                    (not= host-ports (:ports existing))
-                    (refuse (str " on " (str/join ", " (map (fn [[label port]] (str (name label) " " port))
-                                                            (sort (:ports existing))))
-                                 ", and this run moves it to "
-                                 (str/join ", " (map (fn [[label port]] (str (name label) " " port))
-                                                     (sort host-ports)))))
-
-                    :else
-                    (merge wanted (select-keys existing [:version :requested])))]
-    (assoc versioned :image (str (:image (engines engine)) ":" (:version versioned)))))
+        differs   (when existing (difference existing engine requested host-ports))
+        wanted    (merge {:container container :engine engine :ports host-ports}
+                         (settle-version supported-version existing engine requested))]
+    (when differs
+      (throw (ex-info (str component-name " has a " (describe existing) " container" differs
+                           ". up does not change a container that exists. To change it, run ./bin/mage"
+                           " dev-instance down first, which removes the instance's containers and data.")
+                      {})))
+    (assoc wanted :image (str (:image (engines engine)) ":" (:version wanted)))))
 
 (defn- configure
   "Returns `settings` with the container of the component named `component-name` described under `:containers`,
