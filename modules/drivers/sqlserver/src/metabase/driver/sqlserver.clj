@@ -832,8 +832,10 @@
 (defmethod sql.qp/apply-top-level-clause [:sqlserver :order-by]
   [driver _ honeysql-form query]
   ;; similar to the way we optimize GROUP BY above, optimize temporal bucketing in the ORDER BY if possible, because
-  ;; year(), month(), and day() can make use of indexes while DateFromParts() cannot.
-  (let [query         (update query :order-by optimize-order-by-subclauses)
+  ;; year(), month(), and day() can make use of indexes while DateFromParts() cannot. Not in a pivot: its GROUPING SETS
+  ;; group by the unoptimized breakouts, and SQL Server refuses an ORDER BY on an expression that is not grouped.
+  (let [query         (cond-> query
+                        (not (:pivot query)) (update :order-by optimize-order-by-subclauses))
         parent-method (get-method sql.qp/apply-top-level-clause [:sql :order-by])]
     (-> (parent-method driver :order-by honeysql-form query)
         ;; order bys have to be distinct in SQL Server!!!!!!!1
