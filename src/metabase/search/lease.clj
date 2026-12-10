@@ -160,6 +160,14 @@
 (defn- time-left-ms ^long [deadline-ns]
   (max 0 (.toMillis TimeUnit/NANOSECONDS (- deadline-ns (System/nanoTime)))))
 
+(defn- with-remaining-lock-wait
+  "Call `thunk` with `conn`'s lock waits limited to the time left before `deadline-ns`.
+  Returns nil without calling it once that time is up."
+  [conn deadline-ns thunk]
+  (let [remaining (time-left-ms deadline-ns)]
+    (when (pos? remaining)
+      (mdb/do-with-lock-timeout conn remaining thunk))))
+
 (defn- write-claim! [conn coordinate owner lease-duration deadline-ns written?]
   (let [attempt-start-ns (System/nanoTime)
         where            (where-coordinate coordinate)
@@ -176,15 +184,13 @@
         row              (select-keys claim [:owner :acquired_at :last_renewed_at :expires_at])]
     ;; The reads above spend part of the budget, so bound the write's lock wait by what is left now.
     ;; Record the write inside the bound: restoring the session limit can throw after the row has committed.
-    (when (let [remaining (time-left-ms deadline-ns)]
-            (and (pos? remaining)
-                 (mdb/do-with-lock-timeout
-                  conn remaining
-                  #(when (case status
-                           "expired" (pos? (search.db/take-over-expired-lease! conn where now row))
-                           nil       (try-insert-claim! conn claim)
-                           false)
-                     (vreset! written? true)))))
+    (when (with-remaining-lock-wait
+            conn deadline-ns
+            #(when (case status
+                     "expired" (pos? (search.db/take-over-expired-lease! conn where now row))
+                     nil       (try-insert-claim! conn claim)
+                     false)
+               (vreset! written? true)))
       (cond-> claim (= status "expired") (assoc :taken-over? true)))))
 
 (defn- confirm-owner! [conn {:keys [engine version lang_code owner] :as claim} deadline-ns]
@@ -200,12 +206,10 @@
 (defn- acquire-claim! [coordinate owner lease-duration deadline-ns written?]
   (do-with-lifecycle-connection
    (fn [conn]
-     (let [remaining (time-left-ms deadline-ns)]
-       (when (pos? remaining)
-         (mdb/do-with-lock-timeout
-          conn remaining
-          #(when-let [claim (write-claim! conn coordinate owner lease-duration deadline-ns written?)]
-             (confirm-owner! conn claim deadline-ns))))))
+     (with-remaining-lock-wait
+       conn deadline-ns
+       #(when-let [claim (write-claim! conn coordinate owner lease-duration deadline-ns written?)]
+          (confirm-owner! conn claim deadline-ns))))
    deadline-ns
    ::acquisition-timeout))
 
