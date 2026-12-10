@@ -2,7 +2,9 @@
   "The `dev-instance` task: one dev instance per worktree, built from components.
 
   This namespace is the engine. It orders components, runs their operations, and keeps the instance's files under
-  `local/dev-instance/`. It knows nothing about processes, ports, or containers; components do that work."
+  `local/dev-instance/`. Components start the processes and containers. The engine only checks that the ports
+  they claim are free, writes the environment they build to a file, prints their logs, and lists the processes
+  of the instance."
   (:require
    [babashka.fs :as fs]
    [cheshire.core :as json]
@@ -10,6 +12,9 @@
    [clojure.string :as str]
    [clojure.tools.cli :as tools.cli]
    [mage.color :as c]
+   [mage.dev-instance.backend :as backend]
+   [mage.dev-instance.ports :as ports]
+   [mage.dev-instance.process :as process]
    [mage.util :as u])
   (:import
    (java.security MessageDigest)))
@@ -18,7 +23,7 @@
 
 (def built-in-components
   "The components every instance can use."
-  [])
+  [(backend/component)])
 
 (defn- fail
   "Stops the command with `message`, which the user reads."
@@ -29,11 +34,13 @@
 
 (defn- instance-identity
   "The worktree directory's name plus a short hash of its full path, so that two worktrees that share a directory
-  name are two instances."
+  name are two instances. Each character of the name other than a letter, a digit, '.', '_' and '-' is replaced
+  by '_', so that the identity can name a containment."
   [root]
-  (let [path   (str (fs/absolutize root))
-        digest (.digest (MessageDigest/getInstance "SHA-256") (.getBytes path "UTF-8"))]
-    (str (fs/file-name path) "-" (subs (apply str (map #(format "%02x" %) digest)) 0 8))))
+  (let [path      (str (fs/absolutize root))
+        digest    (.digest (MessageDigest/getInstance "SHA-256") (.getBytes path "UTF-8"))
+        safe-name (str/replace (or (not-empty (fs/file-name path)) "root") #"[^A-Za-z0-9._-]" "_")]
+    (str safe-name "-" (subs (apply str (map #(format "%02x" %) digest)) 0 8))))
 
 (defn- read-edn
   "The EDN value in `file`, or nil when the file is missing or cannot be read as EDN."
@@ -67,14 +74,25 @@
    [nil "--without NAME" "up: skip a component for this run. Repeatable. Not saved"
     :multi true
     :update-fn (fnil conj [])]
+   [nil "--slot N" (str "up: take the instance's ports from slot N, from 0 to " (dec ports/slot-count)
+                        ". Default: derived from the worktree. Saved")
+    :parse-fn parse-long
+    :validate [#(and (some? %) (< -1 % ports/slot-count)) (str "must be a whole number from 0 to "
+                                                               (dec ports/slot-count))]]
    [nil "--json" "status: print JSON"]
+   [nil "--tail LINES" "logs: print this many of the last lines. Default: 200"
+    :parse-fn parse-long
+    :validate [#(and (some? %) (not (neg? %))) "must be a whole number, 0 or more"]]
+   ["-f" "--follow" "logs: go on printing what is added to the log"]
    ["-h" "--help" "Print this help"]])
 
 (def ^:private one-run-options
   "Options that apply to one run and are never saved."
-  #{:wait :timeout :without :json :help})
+  #{:wait :timeout :without :json :tail :follow :help})
 
 (def ^:private default-timeout-seconds 300)
+
+(def ^:private default-log-lines 200)
 
 (defn- option-specs [components]
   (into core-option-specs (mapcat :options) components))
@@ -216,6 +234,17 @@
 
 ;;; -------------------------------------------------- Subcommands --------------------------------------------------
 
+(defn- ports-to-check
+  "The claimed ports that must be free before `to-start` are started: every port of each component, except a
+  port that the component already holds because it is running and claimed that port in `old-settings`."
+  [to-start was-running old-settings settings]
+  (for [{component-name :name} to-start
+        :let                   [held (when (was-running component-name)
+                                       (set (vals (ports/claimed old-settings component-name))))]
+        [label port]           (sort-by val (ports/claimed settings component-name))
+        :when                  (not (contains? held port))]
+    {:component component-name :label label :port port}))
+
 (defn- up!
   [{:keys [dir components] :as env} {:keys [given defaults]}]
   (let [saved        (or (read-edn (options-file dir)) {})
@@ -229,8 +258,6 @@
         settings     (configure env selected options)]
     (when (seq from-saved)
       (println "Options from the last run:" (str/join " " (map option-text (sort-by key from-saved)))))
-    (write-edn! (options-file dir) to-save)
-    (write-edn! (settings-file dir) settings)
     (let [selected-names (set (map :name selected))
           was-running    (into #{}
                                (comp (filter #(running? % (context % old-settings old-state)))
@@ -242,7 +269,12 @@
           to-stop        (filter #(and (was-running (:name %))
                                        (or (not (selected-names (:name %))) (changed? %)))
                                  (reverse components))
-          stopped        (set (map :name to-stop))]
+          stopped        (set (map :name to-stop))
+          to-start       (remove #(and (was-running (:name %)) (not (stopped (:name %)))) selected)]
+      (some-> (ports-to-check to-start was-running old-settings settings) ports/clash-message fail)
+      (write-edn! (options-file dir) to-save)
+      (write-edn! (settings-file dir) settings)
+      (process/write-env-file! settings)
       (doseq [component to-stop]
         (stop-component! component (context component old-settings old-state))
         (when-not (selected-names (:name component))
@@ -279,6 +311,7 @@
         old-ctx   (context component (stored-settings env) (read-edn (state-file dir)))
         settings  (configure env selected options)]
     (write-edn! (settings-file dir) settings)
+    (process/write-env-file! settings)
     (stop-component! component old-ctx)
     (let [state (start-component! env selected component settings (read-edn (state-file dir)) timeout)]
       (println (str (:name component) ": restarted"))
@@ -326,22 +359,50 @@
                          (for [[k v] (dissoc status :name :state :ready)]
                            (str (name k) "=" v)))))
 
+(def ^:private command-width
+  "The number of characters of a process's command line that `status` prints. `status --json` has all of it."
+  120)
+
+(defn- shorten [s width]
+  (if (> (count s) width)
+    (str (subs s 0 (- width 3)) "...")
+    s))
+
 (defn- status!
   [{:keys [dir components identity] :as env} {:keys [given]}]
-  (let [settings (stored-settings env)
-        state    (read-edn (state-file dir))
-        statuses (mapv #(component-status % (context % settings state)) components)]
+  (let [settings  (stored-settings env)
+        state     (read-edn (state-file dir))
+        statuses  (mapv #(component-status % (context % settings state)) components)
+        processes (vec (process/members settings))]
     (if (:json given)
-      (println (json/generate-string {:identity identity :components statuses}))
+      (println (json/generate-string {:identity identity :components statuses :processes processes}))
       (let [name-width (inc (apply max 0 (map (comp count :name) statuses)))]
         (doseq [status statuses]
-          (println (str/trimr (status-line name-width status))))))))
+          (println (str/trimr (status-line name-width status))))
+        (if (empty? processes)
+          (println "No process of the instance is running.")
+          (do (println "Processes of the instance:")
+              (doseq [{:keys [pid command]} processes]
+                (println (str "  " pid "  " (shorten command command-width))))))))))
+
+(defn- logs!
+  [{:keys [components] :as env} {:keys [given arguments]}]
+  (when-not (= 1 (count arguments))
+    (fail (str "logs takes one component name: logs <component>. The components are: "
+               (str/join ", " (sort (map :name components))) ".")))
+  (check-names! components "logs" arguments)
+  (try
+    (process/print-log! (stored-settings env) (first arguments) {:line-count (:tail given default-log-lines)
+                                                                 :follow?    (:follow given)})
+    (catch clojure.lang.ExceptionInfo e
+      (fail (ex-message e)))))
 
 (def ^:private subcommands
   "  up                   Start the instance in the background. A rerun restarts only what changed
   stop                 Stop the instance. Keeps its data and the saved options
   down                 Stop the instance and remove local/dev-instance/
-  status               Show each component and its state
+  status               Show each component and its state, and the processes of the instance
+  logs <component>     Print the end of one component's log
   restart <component>  Restart one component from the saved options")
 
 (defn- print-help [{:keys [doc examples]} components]
@@ -366,18 +427,19 @@
     "stop"    (stop! env false)
     "down"    (stop! env true)
     "status"  (status! env parsed)
+    "logs"    (logs! env parsed)
     "restart" (restart! env parsed)
     (fail (str (if subcommand
                  (str "Unknown subcommand " (pr-str subcommand) ".")
                  "No subcommand given.")
-               " Use one of: up, stop, down, status, restart <component>."))))
+               " Use one of: up, stop, down, status, logs <component>, restart <component>."))))
 
 (defn dev-instance!
   "Runs one `dev-instance` command: `args` is the command line after the task name, `root` the worktree, and
   `components` every component the instance can use. `task` is the bb.edn task map, used by `--help`. Prints its
   output. Throws an `ExceptionInfo` whose message is for the user when the command fails. Never prompts.
 
-  Subcommands: `up`, `stop`, `down`, `status [--json]`, `restart <component>`.
+  Subcommands: `up`, `stop`, `down`, `status [--json]`, `logs <component>`, `restart <component>`.
 
   A component is a map:
 
@@ -397,10 +459,24 @@
 
   `settings` is one EDN map shared by all components. The engine supplies `:root` (the worktree), `:dir`
   (`<root>/local/dev-instance`, for the component's files), `:identity` (the directory name of the worktree plus
-  a hash of its path) and `:options` (the options given, over the saved ones, over the declared defaults, keyed
+  a hash of its path, made only of letters, digits, '.', '_' and '-') and `:options` (the options given, over the saved ones, over the declared defaults, keyed
   as `clojure.tools.cli` keys them). `ctx` is `{:settings settings, :state state}`, where `state` is what this
   component's `:start` last returned, or nil. `:stop` also gets `:down?`, true when `down` is removing the
   instance. An operation reports failure by throwing; the message of the exception is shown to the user.
+
+  Three more keys of `settings` have a meaning to the engine. A configure step sets them through
+  `mage.dev-instance.ports` and `mage.dev-instance.process`, which also start a component's processes:
+
+    :ports        The ports each component listens on: {component name {label port}}. Before `up` stops or starts
+                  anything, it checks that the ports of the components it is about to start are free, and fails
+                  with one message that names every port in use. A port that a running component already
+                  holds is not checked. The `--slot` option, in `:options`, moves all ports.
+    :env          The instance's environment: {variable name, value}, both strings. `up` and `restart` write it
+                  to `<dir>/env.sh`, which a shell can source.
+    :containment  Options for the containment that the instance's processes start in.
+
+  Every process of the instance starts in the containment keyed by `:identity`, in the group named after its
+  component. `status` lists all of them. `logs <component>` prints `<dir>/<component>.log`.
 
   `up` runs `:configure` for every component that is on, in dependency order, before anything starts. It then
   starts them in dependency order. Before a component starts, the engine polls the `:ready?` of each component it

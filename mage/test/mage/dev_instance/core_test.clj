@@ -320,7 +320,8 @@
       (testing "status prints the same as text, one component to a line"
         (is (= ["app-db    running  ready"
                 "backend   running  not ready  port=3007"
-                "mise      stopped"]
+                "mise      stopped"
+                "No process of the instance is running."]
                (str/split-lines (mage! root components "status")))))
       (testing "status works when local/dev-instance/ is missing"
         (fs/delete-tree (instance-dir root))

@@ -1,0 +1,120 @@
+(ns mage.dev-instance.process
+  "What the components that run a command share: the instance's environment and its sourceable file, one log
+  file per component, and starting, stopping and listing a component's processes in the instance's containment.
+
+  The containment of an instance is keyed by the instance identity, and each component's processes are one group
+  of it, named after the component.
+
+  The instance's environment is the `:env` key of the settings: a map of variable name to value, both strings,
+  that configure steps add to. Every process started here gets all of it. The `:containment` key of the settings,
+  when set, is a map of options passed on to `mage.dev-instance.containment`, such as `:memory-limit`."
+  (:require
+   [babashka.fs :as fs]
+   [babashka.process :as p]
+   [clojure.string :as str]
+   [mage.dev-instance.containment :as containment]))
+
+(set! *warn-on-reflection* true)
+
+;;; Environment
+
+(defn instance-variable?
+  "Whether the environment variable named `variable` configures a Metabase instance. A process of the instance
+  does not inherit such a variable from the shell that runs the task: it has only the values in the settings."
+  [variable]
+  (boolean (or (str/starts-with? variable "MB_")
+               (#{"NREPL_PORT" "METASTORE_DEV_SERVER_URL"} variable))))
+
+(defn env-file
+  "The path of the file that holds the instance's environment in a form that a shell can source."
+  [settings]
+  (str (fs/path (:dir settings) "env.sh")))
+
+(defn- shell-quote [value]
+  (str "'" (str/replace value "'" "'\\''") "'"))
+
+(defn write-env-file!
+  "Writes the instance's environment, the `:env` of `settings`, to [[env-file]]. Only the owner can read the
+  file, because the environment can hold a licence token."
+  [settings]
+  (let [file (env-file settings)]
+    (fs/create-dirs (fs/parent file))
+    (spit file "")
+    (fs/set-posix-file-permissions file "rw-------")
+    (spit file (str "# The environment of this worktree's dev instance. Written by ./bin/mage dev-instance up.\n"
+                    "# Use it for one command: (. local/dev-instance/env.sh && <command>)\n"
+                    (str/join (for [[variable value] (sort (:env settings))]
+                                (str "export " variable "=" (shell-quote value) "\n")))))))
+
+;;; Logs
+
+(defn log-file
+  "The path of the file that receives the output of the component named `component-name`."
+  [settings component-name]
+  (str (fs/path (:dir settings) (str component-name ".log"))))
+
+(defn print-log!
+  "Prints the last `line-count` lines of the log of the component named `component-name`. With `follow?`, goes on
+  printing what is added to the log until the user interrupts. Throws when the component has no log file."
+  [settings component-name {:keys [line-count follow?]}]
+  (let [file (log-file settings component-name)]
+    (when-not (fs/exists? file)
+      (throw (ex-info (str component-name " has no log file. It is written to " file " when " component-name
+                           " starts.")
+                      {:file file})))
+    (if follow?
+      (p/shell {:continue true} "tail" "-n" (str line-count) "-f" file)
+      (run! println (take-last line-count (fs/read-all-lines file))))
+    nil))
+
+;;; Processes
+
+(defn- containment-opts [settings component-name]
+  (cond-> (into {} (:containment settings))
+    component-name (assoc :group component-name)))
+
+(defn start!
+  "Starts the command `argv` in the worktree, as a process of the component named `component-name`, and returns
+  nil without waiting for it. The process gets the instance's environment, and inherits the rest of its
+  environment from the calling process, except the variables for which [[instance-variable?]] is true. Its
+  output replaces the content of the component's [[log-file]]."
+  [settings component-name argv]
+  (let [file (log-file settings component-name)]
+    (fs/delete-if-exists file)
+    (containment/start! (:identity settings)
+                        (assoc (containment-opts settings component-name)
+                               :argv      argv
+                               :dir       (:root settings)
+                               :log-file  file
+                               :env       (:env settings)
+                               :unset-env (filter instance-variable? (keys (System/getenv)))))))
+
+(defn members
+  "The running processes of the component named `component-name`, or of the whole instance when no name is given:
+  a sequence of maps with `:pid` and `:command`. Needs only the `:identity` of `settings`."
+  ([settings] (members settings nil))
+  ([settings component-name]
+   (containment/members (:identity settings) (containment-opts settings component-name))))
+
+(defn stop!
+  "Kills the processes of the component named `component-name` and returns once they have exited. Does nothing
+  when it has none. Needs only the `:identity` of `settings`."
+  [settings component-name]
+  (containment/stop! (:identity settings) (containment-opts settings component-name)))
+
+(defn component
+  "A component that runs one command in the background. `spec` is a component map, as `mage.dev-instance.core`
+  describes it, with one more key: `:argv`, a function of the settings that returns the command and its
+  arguments. This function supplies `:start`, `:stop`, `:status` and `:restart-on`, and a key of `spec` replaces
+  the one supplied here. The component restarts when its command or the instance's environment changes."
+  [{:keys [argv] component-name :name :as spec}]
+  (merge {:start      (fn [{:keys [settings]}]
+                        (start! settings component-name (argv settings)))
+          :stop       (fn [{:keys [settings]}]
+                        (stop! settings component-name))
+          :status     (fn [{:keys [settings]}]
+                        {:state (if (seq (members settings component-name)) :running :stopped)
+                         :log   (log-file settings component-name)})
+          :restart-on (fn [settings]
+                        {:argv (argv settings) :env (:env settings)})}
+         (dissoc spec :argv)))

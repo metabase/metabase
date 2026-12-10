@@ -170,7 +170,9 @@
    :doc "Run a dev instance for this worktree in the background. It is built from components, and its files are in local/dev-instance/"
    :examples [["./bin/mage dev-instance up" "Start the instance, or restart the components whose settings changed, and return"]
               ["./bin/mage dev-instance up --wait" "The same, and return only when every component is ready"]
-              ["./bin/mage dev-instance status --json" "Print each component and its state as JSON"]
+              ["./bin/mage dev-instance up --slot 7" "Use the ports of slot 7: the backend on 3007, its nREPL on 50612"]
+              ["./bin/mage dev-instance status --json" "Print each component with its state and ports, and the processes of the instance, as JSON"]
+              ["./bin/mage dev-instance logs backend -f" "Print the end of the backend's log, and go on printing what is added"]
               ["./bin/mage dev-instance restart backend" "Restart one component from the saved options"]
               ["./bin/mage dev-instance stop" "Stop the instance and keep its data and saved options"]
               ["./bin/mage dev-instance down" "Stop the instance and remove local/dev-instance/"]
