@@ -1618,7 +1618,7 @@
                           ["public" "single_pk" "id" true]}
                         (pk-columns :schema-names ["public"] :table-names ["single_pk"]))))))))))))
 
-(defn- explain
+(defn- query-plan
   "The text of the plan of the query `sql-and-params` on `details`, with `options` such as `ANALYZE` (a string)."
   [details options [sql & params]]
   (str/join "\n" (map (keyword "query plan")
@@ -1634,7 +1634,7 @@
          (doseq [args [{:dbms-version dbms-version}
                        {:dbms-version dbms-version, :schema-names ["public"]}]]
            (testing (pr-str args)
-             (let [plan (explain details "" (sql-jdbc.sync/describe-fields-sql :postgres args))]
+             (let [plan (query-plan details "" (sql-jdbc.sync/describe-fields-sql :postgres args))]
                (doseq [cte ["tc" "kc" "pk"]]
                  (is (re-find (re-pattern (str "CTE Scan on " cte "\\b")) plan) plan)))))
          (testing "without MATERIALIZED, which servers older than 12 cannot parse, for one table or an unknown version"
@@ -1652,13 +1652,13 @@
     (mt/test-driver :postgres
       (do-with-pk-detection-db!
        (fn [details {:keys [dbms-version]}]
-         (let [plan (explain details "(ANALYZE, COSTS OFF, TIMING OFF)"
-                             (sql-jdbc.sync/describe-fields-sql :postgres {:dbms-version dbms-version
-                                                                           :schema-names ["other"]}))]
+         (let [plan (query-plan details "(ANALYZE, COSTS OFF, TIMING OFF)"
+                                (sql-jdbc.sync/describe-fields-sql :postgres {:dbms-version dbms-version
+                                                                              :schema-names ["other"]}))]
            (testing "one primary key in schema `other`"
-             (is (re-find #"CTE Scan on tc \(actual rows=1 loops=1\)" plan) plan))
+             (is (re-find #"CTE Scan on tc \(actual rows=1(?:\.00)? loops=1\)" plan) plan))
            (testing "one key column in schema `other`"
-             (is (re-find #"CTE Scan on kc \(actual rows=1 loops=1\)" plan) plan))))))))
+             (is (re-find #"CTE Scan on kc \(actual rows=1(?:\.00)? loops=1\)" plan) plan))))))))
 
 ;; API tests are in [[metabase.actions-rest.api-test]]
 (deftest ^:parallel actions-maybe-parse-sql-violate-not-null-constraint-test

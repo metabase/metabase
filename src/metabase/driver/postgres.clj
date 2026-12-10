@@ -364,11 +364,11 @@
   "WHERE clause restricting `relation`, which has `table_schema` and `table_name` columns, to the tables that
   `describe-fields-sql` describes: those outside system schemas, in `schema-names` and `table-names` when given."
   [relation schema-names table-names]
-  (let [col #(keyword (str relation "." %))]
+  (let [table-schema (u/qualified-key relation :table_schema)]
     [:and
-     [:raw (str relation ".table_schema !~ '^information_schema|catalog_history|pg_'")]
-     (nullable-in (col "table_schema") schema-names)
-     (when table-names [:in (col "table_name") table-names])]))
+     [(keyword "!~") table-schema [:inline "^information_schema|catalog_history|pg_"]]
+     (nullable-in table-schema schema-names)
+     (when table-names [:in (u/qualified-key relation :table_name) table-names])]))
 
 (defn- materialize-pk-lookup?
   "Whether `describe-fields-sql` should mark the CTEs of its primary-key lookup `MATERIALIZED`: only on PostgreSQL 12
@@ -393,10 +393,10 @@
                :from   [:information_schema.table_constraints]
                :where  [:and
                         [:= :constraint_type [:inline "PRIMARY KEY"]]
-                        (described-tables-filter "table_constraints" schema-names table-names)]})
+                        (described-tables-filter :table_constraints schema-names table-names)]})
      (cte :kc {:select [:constraint_name :table_schema :table_name :column_name]
                :from   [:information_schema.key_column_usage]
-               :where  (described-tables-filter "key_column_usage" schema-names table-names)})
+               :where  (described-tables-filter :key_column_usage schema-names table-names)})
      (cte :pk {:select [:tc.table_schema :tc.table_name :kc.column_name]
                :from   [:tc]
                :join   [:kc [:and
@@ -452,7 +452,7 @@
                    [:= :c.table_schema :pk.table_schema]
                    [:= :c.table_name :pk.table_name]
                    [:= :c.column_name :pk.column_name]]]
-      :where (described-tables-filter "c" schema-names table-names)}
+      :where (described-tables-filter :c schema-names table-names)}
      {:select [[:pa.attname :name]
                [[:case
                  [:in :ptn.nspname [[:inline "public"] [:inline "pg_catalog"]]]
