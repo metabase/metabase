@@ -1,4 +1,4 @@
-# Test changelog for metabase.app-db.liquibase.rollback-test/rollback-reverses-reran-changesets-newer-than-the-target-test.
+# Test changelog for metabase.app-db.liquibase.rollback-drivers-test/rollback-reverses-reran-changesets-newer-than-the-target-test.
 # `versioned-roc-run1.yaml` as shipped by 65.1: only the runOnChange view's SQL was edited in place, so Liquibase
 # re-runs it (RERAN) and moves its changelog row into 65.1's deployment.
 databaseChangeLog:

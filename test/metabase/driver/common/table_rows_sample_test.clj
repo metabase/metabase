@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.driver.common.table-rows-sample-test
+(ns metabase.driver.common.table-rows-sample-test
   (:require
    [clojure.test :refer :all]
    [metabase.driver :as driver]
@@ -36,7 +36,7 @@
                        :limit        100}]}
             (#'table-rows-sample/table-rows-sample-query mp table fields opts)))))
 
-(deftest ^:parallel table-rows-sample-test
+(deftest ^:parallel ^:mb/driver-tests table-rows-sample-test
   (mt/test-drivers (mt/normal-driver-select {:+parent :sql-jdbc})
     (let [expected [["20th Century Cafe"]
                     ["25°"]

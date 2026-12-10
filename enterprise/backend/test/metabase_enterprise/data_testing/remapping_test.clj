@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase-enterprise.data-testing.remapping-test
+(ns metabase-enterprise.data-testing.remapping-test
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
@@ -339,7 +339,7 @@
 
 ;;; ------------------------------------------- End to end -------------------------------------------
 
-(deftest case-mismatched-run-must-not-report-on-real-data-test
+(deftest ^:mb/driver-tests case-mismatched-run-must-not-report-on-real-data-test
   (testing "a run whose rewrite misses must refuse rather than report a result read from real tables"
     (mt/test-drivers (data-testing.test-util/data-test-drivers)
       (let [mp                            (mt/metadata-provider)
@@ -371,7 +371,7 @@
               (is (not= {:status :failed} outcome)
                   (str "driver=" driver/*driver* " outcome=" (pr-str outcome))))))))))
 
-(deftest target-table-is-never-created-test
+(deftest ^:mb/driver-tests target-table-is-never-created-test
   (testing "a run leaves no trace in the warehouse: the transform's target is never materialized"
     (mt/test-drivers (data-testing.test-util/data-test-drivers)
       (let [mp                            (mt/metadata-provider)

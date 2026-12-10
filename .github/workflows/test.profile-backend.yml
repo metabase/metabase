@@ -13,7 +13,7 @@ name: Profile Backend
 # anywhere else it runs only if the ref's diff from master touches the backend, and semantic-search
 # runs its Postgres-latest smoke leg alone.
 #
-# Renaming `tests` means updating its readers -- `grep -rn github.event.inputs.tests .github/`.
+# Renaming `tests` or `driver` means updating its readers -- `grep -rn github.event.inputs .github/`.
 # Nothing enforces that, deliberately: a stale name reads as empty, which profiles each leg's usual
 # set instead of the tests you named, on the run you are watching. It cannot affect a normal CI
 # run, where the reference is empty either way.
@@ -31,6 +31,11 @@ on:
           - semantic-search
       tests:
         description: 'Optional: profile only these tests, comma- or space-separated, e.g. metabase.query-processor-test/some-test. Bare namespaces work too. Blank profiles each leg''s usual set.'
+        type: string
+        required: false
+        default: ''
+      driver:
+        description: 'Optional, drivers suite only: run only this driver job, e.g. bigquery. Blank runs the usual drivers. Run ./bin/mage -driver-decisions -h for the names.'
         type: string
         required: false
         default: ''

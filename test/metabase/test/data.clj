@@ -359,6 +359,27 @@
    [:+fns {:optional true} [:sequential [:function [:=> [:cat :keyword] [:or :boolean [:maybe :keyword]]]]]]
    [:-fns {:optional true} [:sequential [:function [:=> [:cat :keyword] [:or :boolean [:maybe :keyword]]]]]]])
 
+(defn validate-selector-features
+  "Throw if one of `features` is a test-only feature that no `driver/database-supports?` method mentions. A test-only
+  feature is a qualified keyword that is not one of [[driver/features]].
+
+  Without a method for it, every driver gets the default answer, false. A selector that asks for the feature then
+  selects no driver, and its test passes without running anything."
+  [features]
+  (let [features-with-methods (into #{}
+                                    (comp (filter vector?)
+                                          (map second))
+                                    (keys (methods driver/database-supports?)))]
+    (doseq [feature features
+            :when   (and (qualified-keyword? feature)
+                         (not (contains? driver/features feature))
+                         (not (contains? features-with-methods feature)))]
+      (throw (ex-info (format (str "No driver/database-supports? method mentions the test-only feature %s, so no "
+                                   "driver supports it and a test that selects drivers by it runs nowhere. Define "
+                                   "a default method for it, or fix the keyword.")
+                              feature)
+                      {:feature feature})))))
+
 (mu/defn driver-select :- [:set :keyword]
   "Select drivers to be tested.
 
@@ -377,6 +398,7 @@
    (driver-select {}))
   ([{:keys [+features -features -fns +fns +conn-props -conn-props +parent] :as selector} :- ::driver-selector]
    (hawk.init/assert-tests-are-not-initializing (pr-str (list* 'driver-select selector)))
+   (validate-selector-features (concat +features -features))
    (set
     (for [driver (tx.env/test-drivers)
           :let [driver (tx/the-driver-with-test-extensions driver)

@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.query-processor.middleware.add-implicit-clauses-test
+(ns metabase.query-processor.middleware.add-implicit-clauses-test
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.query-processor.middleware.add-implicit-clauses-test]}}}}}}
   (:require
    [clojure.test :refer :all]
@@ -312,7 +312,7 @@
 ;;; > casting. As that is not part of group by, the query would fail.
 ;;; >
 ;;; > Reference: https://github.com/metabase/metabase/issues/44653.
-(deftest ^:parallel model-breakout-sort-querying-test
+(deftest ^:parallel ^:mb/driver-tests model-breakout-sort-querying-test
   (mt/test-drivers (mt/normal-drivers)
     (testing "Query with sort, breakout and _model as a source_ works correctly (#44653)."
       (let [mp (lib.tu/mock-metadata-provider

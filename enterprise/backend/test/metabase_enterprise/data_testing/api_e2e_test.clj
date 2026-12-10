@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase-enterprise.data-testing.api-e2e-test
+(ns metabase-enterprise.data-testing.api-e2e-test
   "End-to-end tests for `/api/ee/transform-test`: HTTP in, a real warehouse out. The unit tests pin what
   each piece does; these pin that the seams hold — that a test authored over the API is the test the
   runner runs, and that a refusal reaches the client as a refusal."
@@ -33,7 +33,7 @@
   [run-result]
   (mapv #(select-keys % [:name :type :status]) (:expectations run-result)))
 
-(deftest transform-test-lifecycle-test
+(deftest ^:mb/driver-tests transform-test-lifecycle-test
   (testing "author, read, run, edit, re-run and delete a transform test over the API"
     (mt/test-drivers (data-testing.test-util/data-test-drivers)
       (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
@@ -95,7 +95,7 @@
                 (finally
                   (t2/delete! :model/TransformTest :id (:id created)))))))))))
 
-(deftest transform-test-runs-in-worktree-test
+(deftest ^:mb/driver-tests transform-test-runs-in-worktree-test
   (mt/test-driver :postgres
     (worktree.tu/with-worktree [worktree-id]
       (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing :remote-sync}
@@ -122,7 +122,7 @@
                   (testing "run is recorded in worktree"
                     (is (t2/exists? :model/DataTestRun :test_type :transform :test_id (:id created)))))))))))))
 
-(deftest run-refusal-test
+(deftest ^:mb/driver-tests run-refusal-test
   (testing "a non-200 from the run endpoint means nothing ran"
     (mt/test-drivers (data-testing.test-util/data-test-drivers)
       (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-python :transforms-testing}

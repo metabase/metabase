@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.driver.sql.query-processor-test
+(ns metabase.driver.sql.query-processor-test
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.driver.sql.query-processor-test]}
                                                             metabase.test.data/run-mbql-query {:namespaces [metabase.driver.sql.query-processor-test]}}}}}}
   (:require
@@ -1205,7 +1205,7 @@
 
     [:or [:not= :state "OR"] [:= :state nil]] ["((\"state\" <> ?) OR (\"state\" IS NULL))" "OR"]))
 
-(deftest day-of-week-inline-numbers-test
+(deftest ^:mb/driver-tests day-of-week-inline-numbers-test
   (testing "Numbers should be returned inline, even when targeting Honey SQL 2."
     (mt/test-drivers (filter #(isa? driver/hierarchy (driver/the-driver %) :sql)
                              (tx.env/test-drivers))
@@ -1420,7 +1420,7 @@
               (sql.qp/coerce-integer :sql
                                      (h2x/with-database-type-info value type))))))))
 
-(deftest ^:parallel uuid-value-honeysql-test
+(deftest ^:parallel ^:mb/driver-tests uuid-value-honeysql-test
   (testing "->honeysql for [:value <UUID> {:base_type :type/UUID}] handles UUID instances without throwing (#73758)"
     (doseq [driver (mt/normal-drivers-with-feature :uuid-type)]
       (testing driver
@@ -1697,7 +1697,7 @@
                  (->> (driver/prettify-native-form :h2))
                  str/split-lines))))))
 
-(deftest ^:parallel order-by-aggregate-custom-expression-test
+(deftest ^:parallel ^:mb/driver-tests order-by-aggregate-custom-expression-test
   (mt/test-drivers (mt/normal-driver-select)
     (let [mp (mt/metadata-provider)
           orders-table (lib.metadata/table mp (mt/id :orders))

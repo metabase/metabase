@@ -890,16 +890,17 @@
              (testing list-name
                (is (= (get small list-name) (get large list-name)))))))))))
 
-(deftest collection-items-based-on-upload-test
+(deftest ^:mb/driver-tests collection-items-based-on-upload-test
   (testing "GET /api/collection/:id/items"
     (testing "check that based_on_upload is returned for cards correctly"
-      (api.card-test/run-based-on-upload-test!
-       (fn [card]
-         (->> (mt/user-http-request :crowberto :get 200 (str "collection/" (:collection_id card) "/items?models=card&models=dataset"))
-              :data
-              (filter (fn [item]
-                        (= (:id item) (:id card))))
-              first))))))
+      (mt/test-drivers (mt/normal-drivers-with-feature :uploads)
+        (api.card-test/run-based-on-upload-test!
+         (fn [card]
+           (->> (mt/user-http-request :crowberto :get 200 (str "collection/" (:collection_id card) "/items?models=card&models=dataset"))
+                :data
+                (filter (fn [item]
+                          (= (:id item) (:id card))))
+                first)))))))
 
 (deftest collection-items-returns-collections-with-correct-collection-id-test
   (testing "GET /api/collection/:id/items?model=collection"

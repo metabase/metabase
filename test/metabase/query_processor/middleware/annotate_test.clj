@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.query-processor.middleware.annotate-test
+(ns metabase.query-processor.middleware.annotate-test
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.query-processor.middleware.annotate-test]}
                                                             metabase.test.data/run-mbql-query {:namespaces [metabase.query-processor.middleware.annotate-test]}}}}}}
   (:require
@@ -311,7 +311,7 @@
                     cols)
                 "cols has wrong display name")))))))
 
-(deftest ^:parallel preserve-original-join-alias-e2e-test
+(deftest ^:parallel ^:mb/driver-tests preserve-original-join-alias-e2e-test
   (testing "The join alias for the `:field_ref` in results metadata should match the one originally specified (#27464)"
     (mt/test-drivers (mt/normal-drivers-with-feature :left-join)
       (let [join-alias "Products with a very long name - Product ID with a very long name"

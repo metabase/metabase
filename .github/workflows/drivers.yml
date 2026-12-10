@@ -96,6 +96,10 @@ jobs:
             --force-run="${FORCE_RUN}"
             --pr-labels="${{ join(github.event.pull_request.labels.*.name, ',') }}"
           )
+          # Set only by a test.profile-backend.yml dispatch; empty on every other run.
+          if [ -n "${ONLY_DRIVER}" ]; then
+            MAGE_ARGS+=(--only-driver="${ONLY_DRIVER}")
+          fi
           echo "Running:"
           echo "./bin/mage -driver-decisions ${MAGE_ARGS[*]}"
           echo ""
@@ -109,6 +113,7 @@ jobs:
         env:
           BASE_REF: ${{ needs.gate.outputs.diff-base || github.event.pull_request.base.ref || github.ref_name }}
           FORCE_RUN: ${{ needs.gate.outputs.force-run == 'true' }}
+          ONLY_DRIVER: ${{ github.event.inputs.driver }}
         shell: bash
 
   be-tests-athena-ee:
@@ -895,17 +900,20 @@ jobs:
       MB_POSTGRES_AWS_IAM_TEST_DBNAME: test_db
       AWS_ACCESS_KEY_ID: ${{ secrets.AWS_AURORA_IAM_ACCESS_KEY_ID }}
       AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_AURORA_IAM_SECRET_ACCESS_KEY }}
-    services:
-      postgres:
-        image: ${{ matrix.version.docker-image }}
-        ports:
-          - "5432:5432"
-        env:
-          POSTGRES_USER: mb_test
-          POSTGRES_DB: mb_test
-          POSTGRES_HOST_AUTH_METHOD: trust
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      # The app DB and the test datasets share this server, and each dataset keeps a connection pool open. One
+      # partition of the driver tests needs more than the default of 100 connections.
+      - name: Start Postgres
+        run: |
+          docker run -d --name postgres -p 5432:5432 \
+            -e POSTGRES_USER=mb_test -e POSTGRES_DB=mb_test -e POSTGRES_HOST_AUTH_METHOD=trust \
+            ${{ matrix.version.docker-image }} -c max_connections=200
+          for _ in $(seq 120); do
+            docker exec postgres pg_isready -h localhost -U mb_test -d mb_test && exit 0
+            sleep 1
+          done
+          exit 1
       - name: Setup python-runner
         if: ${{ matrix.job.needs-python-runner == true }}
         uses: ./.github/actions/setup-python-runner
@@ -920,6 +928,9 @@ jobs:
           test-args: >-
             ${{ matrix.job.test-args }}
             :exclude-tags '[ ${{ matrix.job.exclude-tag }} ${{ env.__ADDITIONAL_EXCLUDED_TAG__ }}]'
+      - name: Print Postgres logs
+        if: failure()
+        run: docker logs postgres
       - name: Cleanup python-runner
         if: always()
         uses: ./.github/actions/cleanup-python-runner
@@ -973,6 +984,7 @@ jobs:
             "enterprise/backend/test/metabase_enterprise/data_testing"
             "enterprise/backend/test/metabase_enterprise/transforms_inspector"
             metabase.driver.postgres-test
+            metabase.driver.postgres-drivers-test
             metabase.driver.sql.normalize-test
             metabase.metabot.tools.sql.validation-test]'
             :exclude-tags '[:mb/old-migrations-test :mb/transforms-python-test]'
