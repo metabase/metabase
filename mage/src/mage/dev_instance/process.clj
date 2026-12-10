@@ -6,13 +6,18 @@
   of it, named after the component.
 
   The instance's environment is the `:env` key of the settings: a map of variable name to value, both strings,
-  that configure steps add to. Every process started here gets all of it. The `:containment` key of the settings,
-  when set, is a map of options passed on to `mage.dev-instance.containment`, such as `:memory-limit`."
+  that configure steps add to. Every process started here gets all of it. The `:secret-env` key is a second map
+  of the same form, for the variables whose values are secrets, such as a licence token. A process gets them too,
+  and they are in the sourceable file, but the engine keeps them out of every other file and out of what it
+  prints: see [[redact]]. The `:containment` key of the settings, when set, is a map of options passed on to
+  `mage.dev-instance.containment`, such as `:memory-limit`."
   (:require
    [babashka.fs :as fs]
    [babashka.process :as p]
    [clojure.string :as str]
-   [mage.dev-instance.containment :as containment]))
+   [mage.dev-instance.containment :as containment])
+  (:import
+   (java.security MessageDigest)))
 
 (set! *warn-on-reflection* true)
 
@@ -25,6 +30,33 @@
   (boolean (or (str/starts-with? variable "MB_")
                (#{"NREPL_PORT" "METASTORE_DEV_SERVER_URL"} variable))))
 
+(defn- fingerprint
+  "A short value that is the same for the same `secret`, and from which the secret cannot be found."
+  [^String secret]
+  (let [digest (.digest (MessageDigest/getInstance "SHA-256") (.getBytes secret "UTF-8"))]
+    (str "sha256:" (subs (apply str (map #(format "%02x" %) digest)) 0 16))))
+
+(defn redact
+  "Returns `settings` with each value of `:secret-env` replaced by a fingerprint of it. The fingerprint changes
+  when the secret changes, so redacted settings still show that a secret is new."
+  [settings]
+  (cond-> settings
+    (:secret-env settings) (update :secret-env update-vals fingerprint)))
+
+(defn hide-secrets
+  "Returns `text` with each value of the `:secret-env` of `settings` replaced by `<secret>`."
+  [settings text]
+  (reduce (fn [text secret]
+            (cond-> text
+              (not (str/blank? secret)) (str/replace secret "<secret>")))
+          text
+          (vals (:secret-env settings))))
+
+(defn- full-env
+  "Every variable of the instance's environment, the secret ones included."
+  [settings]
+  (merge (:env settings) (:secret-env settings)))
+
 (defn env-file
   "The path of the file that holds the instance's environment in a form that a shell can source."
   [settings]
@@ -34,8 +66,8 @@
   (str "'" (str/replace value "'" "'\\''") "'"))
 
 (defn write-env-file!
-  "Writes the instance's environment, the `:env` of `settings`, to [[env-file]]. Only the owner can read the
-  file, because the environment can hold a licence token."
+  "Writes the instance's environment, the `:env` and the `:secret-env` of `settings`, to [[env-file]]. Only the
+  owner can read the file, because the environment can hold a licence token."
   [settings]
   (let [file (env-file settings)]
     (fs/create-dirs (fs/parent file))
@@ -43,7 +75,7 @@
     (fs/set-posix-file-permissions file "rw-------")
     (spit file (str "# The environment of this worktree's dev instance. Written by ./bin/mage dev-instance up.\n"
                     "# Use it for one command: (. local/dev-instance/env.sh && <command>)\n"
-                    (str/join (for [[variable value] (sort (:env settings))]
+                    (str/join (for [[variable value] (sort (full-env settings))]
                                 (str "export " variable "=" (shell-quote value) "\n")))))))
 
 ;;; Logs
@@ -86,7 +118,7 @@
                                :argv      argv
                                :dir       (:root settings)
                                :log-file  file
-                               :env       (:env settings)
+                               :env       (full-env settings)
                                :unset-env (filter instance-variable? (keys (System/getenv)))))))
 
 (defn members
@@ -107,7 +139,8 @@
   "A component that runs one command in the background. `spec` is a component map, as `mage.dev-instance.core`
   describes it, with one more key: `:argv`, a function of the settings that returns the command and its
   arguments. This function supplies `:start`, `:stop`, `:status` and `:restart-on`, and a key of `spec` replaces
-  the one supplied here. The component restarts when its command or the instance's environment changes."
+  the one supplied here. The component restarts when its command or the instance's environment changes, a
+  secret variable included."
   [{:keys [argv] component-name :name :as spec}]
   (merge {:start      (fn [{:keys [settings]}]
                         (start! settings component-name (argv settings)))
@@ -117,5 +150,6 @@
                         {:state (if (seq (members settings component-name)) :running :stopped)
                          :log   (log-file settings component-name)})
           :restart-on (fn [settings]
-                        {:argv (argv settings) :env (:env settings)})}
+                        (cond-> {:argv (argv settings) :env (:env settings)}
+                          (:secret-env settings) (assoc :secret-env (:secret-env settings))))}
          (dissoc spec :argv)))

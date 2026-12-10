@@ -28,8 +28,7 @@
   (let [{:keys [jetty nrepl] :as claimed} (slot-ports settings)
         settings                          (ports/claim settings component-name claimed)
         env                               (:env settings)]
-    (assoc settings :env (merge {"MB_JETTY_HOST"            "127.0.0.1"
-                                 "MB_EDITION"               "oss"
+    (assoc settings :env (merge {"MB_JETTY_HOST" "127.0.0.1"
                                  "MB_ENABLE_TEST_ENDPOINTS" "true"
                                  "MB_DANGEROUS_UNSAFE_ENABLE_TESTING_H2_CONNECTIONS_DO_NOT_ENABLE" "true"}
                                 (when-not (get env "MB_DB_TYPE")
@@ -39,8 +38,12 @@
                                 {"MB_JETTY_PORT" (str jetty)
                                  "NREPL_PORT"    (str nrepl)}))))
 
-(defn- argv [settings]
-  ["clojure" "-M:dev:dev-start:drivers:drivers-dev" "-p" (str (:nrepl (backend-ports settings)))])
+(defn- argv
+  "The command that starts the backend, with the aliases of the enterprise code when the edition is EE."
+  [settings]
+  ["clojure"
+   (str "-M:dev:dev-start:drivers:drivers-dev" (when (= "ee" (:edition settings)) ":ee:ee-dev"))
+   "-p" (str (:nrepl (backend-ports settings)))])
 
 (defn- health-url [settings]
   (str "http://localhost:" (:jetty (backend-ports settings)) "/api/health"))

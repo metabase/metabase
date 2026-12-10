@@ -13,6 +13,7 @@
    [clojure.tools.cli :as tools.cli]
    [mage.color :as c]
    [mage.dev-instance.backend :as backend]
+   [mage.dev-instance.edition :as edition]
    [mage.dev-instance.ports :as ports]
    [mage.dev-instance.process :as process]
    [mage.util :as u])
@@ -95,7 +96,9 @@
 (def ^:private default-log-lines 200)
 
 (defn- option-specs [components]
-  (into core-option-specs (mapcat :options) components))
+  (-> core-option-specs
+      (into edition/option-specs)
+      (into (mapcat :options) components)))
 
 (defn- parse-args
   "Splits `args` into the subcommand, its arguments, the options given, and the options' declared defaults."
@@ -184,25 +187,32 @@
 
 (defn- restart-on
   "The value that decides whether `component` restarts: it restarts when this value differs from the one saved at
-  its last start. Read back from its printed form, so that it compares equal to a saved one."
+  its last start. Read back from its printed form, so that it compares equal to a saved one. It is saved in a
+  file, so it is made from the settings with their secrets redacted."
   [component settings]
-  (edn/read-string (pr-str ((:restart-on component identity) settings))))
+  (edn/read-string (pr-str ((:restart-on component identity) (process/redact settings)))))
 
 (defn- configure
-  "Runs the configure step of each of `components`, in order, starting from the settings the engine supplies."
-  [{:keys [root dir identity]} components options]
-  (reduce (fn [settings {:keys [configure] component-name :name}]
-            (if-not configure
-              settings
-              (let [extended (try
-                               (configure settings)
-                               (catch Exception e
-                                 (fail (str "Could not configure " component-name ": " (ex-message e)))))]
-                (when-not (map? extended)
-                  (fail (str "The configure step of " component-name " must return the settings map.")))
-                extended)))
-          {:root root :dir dir :identity identity :options options}
-          components))
+  "Runs the configure step of each of `components`, in order, starting from the settings the engine supplies.
+  Then finds the licence token, which fails when the instance needs one and none can be found. Records the
+  settings in `configured`, so that their secrets can be kept out of a later error message."
+  [{:keys [root dir identity caller-env configured]} components options]
+  (let [user-error #(try (%) (catch clojure.lang.ExceptionInfo e (fail (ex-message e))))
+        settings   (reduce (fn [settings {:keys [configure] component-name :name}]
+                             (if-not configure
+                               settings
+                               (let [extended (try
+                                                (configure settings)
+                                                (catch Exception e
+                                                  (fail (str "Could not configure " component-name ": "
+                                                             (process/hide-secrets settings (ex-message e))))))]
+                                 (when-not (map? extended)
+                                   (fail (str "The configure step of " component-name
+                                              " must return the settings map.")))
+                                 extended)))
+                           (user-error #(edition/configure {:root root :dir dir :identity identity :options options}))
+                           components)]
+    (reset! configured (user-error #(edition/resolve-token settings caller-env)))))
 
 (defn- stored-settings
   "The settings of the last `up`, or the engine's own when none are saved."
@@ -273,7 +283,7 @@
           to-start       (remove #(and (was-running (:name %)) (not (stopped (:name %)))) selected)]
       (some-> (ports-to-check to-start was-running old-settings settings) ports/clash-message fail)
       (write-edn! (options-file dir) to-save)
-      (write-edn! (settings-file dir) settings)
+      (write-edn! (settings-file dir) (process/redact settings))
       (process/write-env-file! settings)
       (doseq [component to-stop]
         (stop-component! component (context component old-settings old-state))
@@ -310,7 +320,7 @@
         timeout   (:timeout given default-timeout-seconds)
         old-ctx   (context component (stored-settings env) (read-edn (state-file dir)))
         settings  (configure env selected options)]
-    (write-edn! (settings-file dir) settings)
+    (write-edn! (settings-file dir) (process/redact settings))
     (process/write-env-file! settings)
     (stop-component! component old-ctx)
     (let [state (start-component! env selected component settings (read-edn (state-file dir)) timeout)]
@@ -442,8 +452,9 @@
 
 (defn dev-instance!
   "Runs one `dev-instance` command: `args` is the command line after the task name, `root` the worktree, and
-  `components` every component the instance can use. `task` is the bb.edn task map, used by `--help`. Prints its
-  output. Throws an `ExceptionInfo` whose message is for the user when the command fails. Never prompts.
+  `components` every component the instance can use. `task` is the bb.edn task map, used by `--help`. `env` is
+  the environment of the caller, a map of variable name to value; the default is the environment of this
+  process, and the only thing read from it is the secret of a licence token. Prints its output. Throws an `ExceptionInfo` whose message is for the user when the command fails. Never prompts.
 
   Subcommands: `up`, `stop`, `down`, `status [--json]`, `logs <component>`, `restart <component>`.
 
@@ -470,8 +481,11 @@
   component's `:start` last returned, or nil. `:stop` also gets `:down?`, true when `down` is removing the
   instance. An operation reports failure by throwing; the message of the exception is shown to the user.
 
-  Three more keys of `settings` have a meaning to the engine. A configure step sets them through
-  `mage.dev-instance.ports` and `mage.dev-instance.process`, which also start a component's processes:
+  The engine also supplies `:edition`, \"oss\" or \"ee\", from the `--edition` option, before the first configure
+  step. Every component that runs or builds Metabase code follows it.
+
+  Four more keys of `settings` have a meaning to the engine. A configure step sets them through
+  `mage.dev-instance.ports`, `mage.dev-instance.process` and `mage.dev-instance.edition`:
 
     :ports        The ports each component listens on: {component name {label port}}. Before `up` stops or starts
                   anything, it checks that the ports of the components it is about to start are free, and fails
@@ -479,6 +493,13 @@
                   holds is not checked. The `--slot` option, in `:options`, moves all ports.
     :env          The instance's environment: {variable name, value}, both strings. `up` and `restart` write it
                   to `<dir>/env.sh`, which a shell can source.
+    :secret-env   Variables of the instance's environment whose values are secrets, in the form of `:env`. The
+                  processes of the instance get them, and `<dir>/env.sh` has them. The engine keeps them out of
+                  every other file it writes, where a fingerprint stands for each value, and out of its error
+                  messages. A component must not print or log them. The licence token of an EE instance is
+                  here: after the last configure step, the engine takes it from the caller's environment variable
+                  for the `--token` kind, unless a configure step has supplied it with
+                  `mage.dev-instance.edition/supply-token`, and `up` fails when it finds none.
     :containment  Options for the containment that the instance's processes start in.
 
   Every process of the instance starts in the containment keyed by `:identity`, in the group named after its
@@ -490,7 +511,8 @@
   longer become ready. A wait fails after `--timeout` seconds. `up --wait` also waits for every component.
 
   `up` saves the options it is given in `<dir>/options.edn`, the settings in `<dir>/settings.edn`, and each
-  component's state and `:restart-on` value in `<dir>/state.edn`. On a rerun, a component whose `:status` says
+  component's state and `:restart-on` value in `<dir>/state.edn`. The saved settings, and the settings that `:restart-on` receives, have
+  a fingerprint in place of each value of `:secret-env`. On a rerun, a component whose `:status` says
   `:running` and whose `:restart-on` value equals the saved one is left alone. A running one whose value differs
   is stopped and started. One that is not running is started. A running one that is now off is stopped. A
   restart of one component does not restart the components that come after it: a component that must follow
@@ -501,10 +523,11 @@
   component, in reverse dependency order, including those that are off, so `:stop` and `:status` must find what
   the component started without the saved files. `stop` and `down` then kill every process that is still in the
   containment, whichever component started it. `down` then deletes `<dir>`."
-  [{:keys [args root components poll-ms task]
+  [{:keys [args root components poll-ms task env]
     :or   {root       u/project-root-directory
            components built-in-components
-           poll-ms    500}}]
+           poll-ms    500
+           env        (into {} (System/getenv))}}]
   (let [parsed (parse-args components args)]
     (if (:help (:given parsed))
       (print-help task components)
@@ -513,12 +536,19 @@
           (check-names! components (str "the :after of " (:name component)) (:after component)))
         (check-names! components "--with" (:with (:given parsed)))
         (check-names! components "--without" (:without (:given parsed)))
-        (run-subcommand {:root       (str root)
-                         :dir        (str (fs/path root "local" "dev-instance"))
-                         :identity   (instance-identity root)
-                         :components (dependency-order components)
-                         :poll-ms    poll-ms}
-                        parsed)))))
+        (let [configured (atom nil)]
+          (try
+            (run-subcommand {:root       (str root)
+                             :dir        (str (fs/path root "local" "dev-instance"))
+                             :identity   (instance-identity root)
+                             :components (dependency-order components)
+                             :caller-env env
+                             :configured configured
+                             :poll-ms    poll-ms}
+                            parsed)
+            (catch clojure.lang.ExceptionInfo e
+              ;; A component's error can quote its settings. No message leaves here with a secret in it.
+              (throw (ex-info (process/hide-secrets @configured (ex-message e)) (ex-data e))))))))))
 
 (defn- root-and-args
   "Returns the worktree to act on and the rest of `args`. The worktree is the path after a leading `--root`,
