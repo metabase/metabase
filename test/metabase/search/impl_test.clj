@@ -539,6 +539,20 @@
                                            :vector-search         {:allow-missing-index? allow-missing?}})]
       (is (= allow-missing? (get-in ctx [:vector-search :allow-missing-index?]))))))
 
+(deftest id-filter-requires-single-model-test
+  (let [params {:current-user-id       1
+                :is-superuser?         true
+                :is-impersonated-user? false
+                :is-sandboxed-user?    false
+                :is-routed-user?       false
+                :search-string         "x"
+                :filters               {:id #{1}}}]
+    (is (= #{"card"} (:models (search.impl/search-context (assoc params :models #{"card"})))))
+    (doseq [models [nil #{"card" "dashboard"}]]
+      (testing (pr-str models)
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Filtering by ids work only when you ask for a single model"
+                              (search.impl/search-context (assoc params :models models))))))))
+
 (deftest search-option-context-consistency-test
   (mt/with-dynamic-fn-redefs [search.impl/parse-engine #(keyword "search.engine" %)]
     (doseq [engine ["appdb" "in-place" "semantic"]]
