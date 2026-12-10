@@ -873,6 +873,7 @@
                                                           ::expression/boolean]]]]]
    [:habit.values [:enum {:decode/normalize keyword} :count :percent]]
    [:granularity [:enum {:decode/normalize keyword} :day :week :month :quarter :year]]
+   [:breakout {:optional true} [:maybe ::breakout]]
    ;; What the user changed about the chart, which the planner doesn't read: chart settings, and colors by the
    ;; analysis's color slot.
    [:display.settings {:optional true} [:ref ::lib.schema.visualization/visualization-settings]]

@@ -30,6 +30,7 @@ import type { AnalysisSettingsByKind } from "../analyses/types";
 import { buildAnalysisCard, getSavedSettings } from "../analysis-card";
 import { addSegmentFilter } from "../base-query";
 import { getColumnName } from "../columns";
+import { getDrillValues } from "../drills/drill";
 import { getDrillMode } from "../drills/drill-mode";
 import {
   getAnalysisRoleColumnSettings,
@@ -220,12 +221,28 @@ export const AnalysisWorkspace = ({
       query !== undefined
         ? getDrillMode({
             query,
-            isDrillValid: config.isDrillValid,
             onDrill: (clickedDrill) =>
               onChangeSettings({ drill: clickedDrill }),
           })
         : undefined,
-    [query, config, onChangeSettings],
+    [query, onChangeSettings],
+  );
+  const drillTitle = useMemo(
+    () =>
+      settings?.drill != null && query !== undefined && rawSeries != null
+        ? config.describeDrill(
+            settings,
+            getDrillValues(query, rawSeries, settings.drill),
+          )
+        : null,
+    [config, settings, query, rawSeries],
+  );
+  const drillVizSettings = useMemo(
+    () =>
+      settings !== undefined && baseQuery !== undefined
+        ? config.getDrillVizSettings(settings, baseQuery)
+        : {},
+    [config, settings, baseQuery],
   );
 
   const settingWidgets = useMemo(
@@ -441,9 +458,10 @@ export const AnalysisWorkspace = ({
           drill !== undefined &&
           eventTable !== undefined && (
             <DrillModal
-              title={config.describeDrill(settings, settings.drill)}
+              title={drillTitle}
               table={eventTable}
               personColumnName={personColumnName}
+              vizSettings={drillVizSettings}
               drill={drill}
               onClose={() => onChangeSettings({ drill: null })}
             />

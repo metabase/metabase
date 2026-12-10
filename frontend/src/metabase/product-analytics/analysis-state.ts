@@ -82,6 +82,10 @@ export function getAnalysisState<K extends ProductAnalyticsKind>({
     "columns.person": Lib.columnUniqueKey(personColumn),
     "columns.timestamp": Lib.columnUniqueKey(timestampColumn),
     granularity: settings.granularity,
+    breakout:
+      settings.breakout !== null
+        ? Lib.fromJsBreakoutClause(settings.breakout)
+        : null,
     drill: settings.drill,
     "habit.active": readEventDefinition(settings["habit.active"]),
     "habit.values": settings["habit.values"],

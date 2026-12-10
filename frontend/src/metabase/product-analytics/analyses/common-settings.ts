@@ -15,14 +15,11 @@ import type {
 
 const DEFAULT_DATE_RANGE = "past90days";
 
-/**
- * The settings every analysis has, with the options its kind allows and the
- * drills it can describe.
- */
-export const getCommonSettings = (
-  { counting, granularity }: CommonSettingsOptions,
-  isDrillValid: (drill: Lib.AnalysisDrill) => boolean,
-): AnalysisSettingDefinitions<CommonSettings> => ({
+/** The settings every analysis has, with the options its kind allows. */
+export const getCommonSettings = ({
+  counting,
+  granularity,
+}: CommonSettingsOptions): AnalysisSettingDefinitions<CommonSettings> => ({
   base_query: {
     getDefault: ({ table, metadataProvider }) =>
       Lib.toJsQuery(getTableQuery(metadataProvider, table.id)),
@@ -57,6 +54,12 @@ export const getCommonSettings = (
     getDefault: () => granularity[0],
     isValid: (_context, settings) => isOneOf(granularity, settings.granularity),
   },
+  breakout: {
+    getDefault: () => null,
+    isValid: (_context, settings) =>
+      settings.breakout === null ||
+      Lib.fromJsBreakoutClause(settings.breakout) !== null,
+  },
   "display.settings": {
     getDefault: () => ({}),
     isValid: (_context, settings) =>
@@ -70,7 +73,6 @@ export const getCommonSettings = (
   drill: {
     getDefault: () => null,
     isValid: (_context, settings) =>
-      settings.drill === null ||
-      (isAnalysisDrill(settings.drill) && isDrillValid(settings.drill)),
+      settings.drill === null || isAnalysisDrill(settings.drill),
   },
 });

@@ -1,5 +1,10 @@
 import type { VisualizationSettings } from "./card";
-import type { ColumnUniqueKey, DatasetQuery, JsFilterClause } from "./query";
+import type {
+  ColumnUniqueKey,
+  DatasetQuery,
+  JsBreakoutClause,
+  JsFilterClause,
+} from "./query";
 
 export const PRODUCT_ANALYTICS_KINDS = ["habit"] as const;
 
@@ -35,6 +40,7 @@ export type CommonProductAnalysis = {
   granularity: ProductAnalysisGranularity;
   "columns.person": ColumnUniqueKey;
   "columns.timestamp": ColumnUniqueKey;
+  breakout: JsBreakoutClause | null;
   /**
    * The chart settings the user changed. The ones the analysis derives from
    * its other settings aren't among them.

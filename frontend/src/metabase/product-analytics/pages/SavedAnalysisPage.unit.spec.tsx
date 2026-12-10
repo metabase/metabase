@@ -189,7 +189,10 @@ const CARD = createMockCard({
   product_analysis: ANALYSIS,
 });
 
-/** A result Habit's chart can draw, so the chart has display options. */
+/**
+ * A result Habit's chart can draw, so the chart has display options. A drill's
+ * title reads its columns.
+ */
 const HABIT_DATASET: Dataset = createMockDataset({
   data: createMockHabitDatasetData(),
 });
@@ -380,6 +383,7 @@ describe("SavedAnalysisPage", () => {
       6,
     );
     const { router } = setup({
+      dataset: HABIT_DATASET,
       initialRoute: `/product-analysis/${CARD.id}#${encodeSettings({
         ...getSavedSettings(ANALYSIS),
         drill,
@@ -410,6 +414,7 @@ describe("SavedAnalysisPage", () => {
     setup({
       tables: [EVENT_TABLE_WITH_PEOPLE, PEOPLE_TABLE],
       card: { ...CARD, product_analysis: analysis },
+      dataset: HABIT_DATASET,
       initialRoute: `/product-analysis/${CARD.id}#${encodeSettings({
         ...getSavedSettings(analysis),
         drill,

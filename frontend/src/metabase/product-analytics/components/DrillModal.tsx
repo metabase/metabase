@@ -33,13 +33,14 @@ import S from "./DrillModal.module.css";
 import { OpenNativeQuestionButton } from "./OpenNativeQuestionButton";
 
 const DISPLAY: CardDisplayType = "table";
-const VIZ_SETTINGS: VisualizationSettings = {};
 
 type DrillModalProps = {
-  title: string;
+  /** What the actors have in common. Null when the analysis can't say. */
+  title: string | null;
   table: Table;
   personColumnName: string | null;
   drill: DrillBuild;
+  vizSettings: VisualizationSettings;
   onClose: () => void;
 };
 
@@ -49,6 +50,7 @@ export const DrillModal = ({
   table,
   personColumnName,
   drill,
+  vizSettings,
   onClose,
 }: DrillModalProps) => {
   const { query } = drill;
@@ -72,16 +74,16 @@ export const DrillModal = ({
         ? [
             {
               card: {
-                name: title,
+                name: title ?? undefined,
                 display: DISPLAY,
-                visualization_settings: VIZ_SETTINGS,
+                visualization_settings: vizSettings,
                 dataset_query: datasetQuery,
               },
               data: dataset.data,
             },
           ]
         : null,
-    [title, datasetQuery, dataset],
+    [title, vizSettings, datasetQuery, dataset],
   );
   // A query that fails still answers 202, with its error in the body.
   const error = drill.error ?? requestError ?? dataset?.error;
@@ -127,7 +129,7 @@ export const DrillModal = ({
           <OpenNativeQuestionButton
             query={query}
             display={DISPLAY}
-            vizSettings={VIZ_SETTINGS}
+            vizSettings={vizSettings}
           />
         )}
       </Group>

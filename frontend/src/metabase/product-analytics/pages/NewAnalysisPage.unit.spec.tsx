@@ -743,28 +743,39 @@ describe("NewAnalysisPage", () => {
     );
     const DRILL_LABEL = "People active on 6 days";
     const DRILLED_ROUTE = `${SET_UP_TABLE_ROUTE}#${encodeSettings({ drill: DRILL })}`;
+    // The modal's title reads the clicked value from the chart's result, and
+    // the page answers every query with the same result.
+    const PERIODS_COLUMN = createMockColumn({
+      name: "periods",
+      base_type: "type/Integer",
+    });
+    const DRILL_DATASET = createMockDataset({
+      data: { cols: [PERIODS_COLUMN] },
+    });
 
-    it("lists the drilled cell's people in a modal named for the cell", async () => {
+    it("lists the drilled cell's people in a modal named for the cell, with their days active", async () => {
       setup({
         initialRoute: DRILLED_ROUTE,
         dataset: createMockDataset({
           data: {
             cols: [
+              PERIODS_COLUMN,
               createMockColumn({ name: "user_id", display_name: "User ID" }),
             ],
-            rows: [["user_42"]],
+            rows: [[6, "user_42"]],
           },
         }),
       });
       const dialog = await screen.findByRole("dialog", { name: DRILL_LABEL });
 
       expect(await within(dialog).findByText("user_42")).toBeInTheDocument();
+      expect(within(dialog).getByText("Days active")).toBeInTheDocument();
     });
 
     it("says how many people it shows, and when there are more", async () => {
       setup({
         initialRoute: DRILLED_ROUTE,
-        dataset: createMockDataset({ row_count: 2000 }),
+        dataset: { ...DRILL_DATASET, row_count: 2000 },
       });
       const dialog = await screen.findByRole("dialog", { name: DRILL_LABEL });
 
@@ -774,7 +785,10 @@ describe("NewAnalysisPage", () => {
     });
 
     it("goes back to the result when the modal closes, and comes back with browser back", async () => {
-      const { router } = setup({ initialRoute: DRILLED_ROUTE });
+      const { router } = setup({
+        initialRoute: DRILLED_ROUTE,
+        dataset: DRILL_DATASET,
+      });
       const dialog = await screen.findByRole("dialog", { name: DRILL_LABEL });
 
       await userEvent.click(
@@ -795,7 +809,10 @@ describe("NewAnalysisPage", () => {
     });
 
     it("opens the drilled people as a SQL question", async () => {
-      const { router } = setup({ initialRoute: DRILLED_ROUTE });
+      const { router } = setup({
+        initialRoute: DRILLED_ROUTE,
+        dataset: DRILL_DATASET,
+      });
       const dialog = await screen.findByRole("dialog", { name: DRILL_LABEL });
       const button = within(dialog).getByRole("button", {
         name: "Open as a SQL question",
@@ -812,25 +829,6 @@ describe("NewAnalysisPage", () => {
       expect(card.dataset_query).toMatchObject({
         stages: [{ native: NATIVE_QUERY }],
       });
-    });
-
-    it("ignores a drill Habit can't describe", async () => {
-      const { router } = setup({
-        initialRoute: `${SET_UP_TABLE_ROUTE}#${encodeSettings({
-          drill: {
-            ...DRILL,
-            dimensions: [{ ...DRILL.dimensions[0], value: "6" }],
-          },
-        })}`,
-      });
-
-      expect(
-        await screen.findByRole("heading", {
-          name: "How many days did people show up?",
-        }),
-      ).toBeInTheDocument();
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-      expect(router?.location.pathname).toBe("/product-analysis/new");
     });
   });
 

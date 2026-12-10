@@ -31,6 +31,7 @@ const setup = ({ drill, isAdmin = false }: SetupOpts) => {
       table={EVENT_TABLE}
       personColumnName="user_id"
       drill={drill}
+      vizSettings={{}}
       onClose={jest.fn()}
     />,
     {

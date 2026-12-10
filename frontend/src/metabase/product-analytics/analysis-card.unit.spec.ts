@@ -32,6 +32,7 @@ const SETTINGS: Omit<HabitSettings, "drill"> = {
   "display.colors": { series: "#EF8C8C" },
   "habit.active": null,
   "habit.values": "percent",
+  breakout: null,
 };
 
 const DRILL = getHabitDrill(
