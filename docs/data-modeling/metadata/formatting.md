@@ -140,9 +140,7 @@ For currency fields, choose where to show the currency symbol:
 
 ### Currency label position
 
-For currency fields, choose whether to show the currency label **Before amount** or **After amount**. If **Currency label style** is **Name**, the position options are turned off, because currency names always appear after the amount.
-
-This option appears only when **Where to display the unit of currency** is set to **In every table cell**. By default, the unit appears in the column heading.
+Whether to show the currency label before or after the amount. Currency names always appear after the amount. Only available if you show the unit of currency in every table cell.
 
 ### Separator style
 
