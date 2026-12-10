@@ -38,6 +38,7 @@ const VIZ_SETTINGS: VisualizationSettings = {};
 type DrillModalProps = {
   title: string;
   table: Table;
+  personColumnName: string | null;
   drill: DrillBuild;
   onClose: () => void;
 };
@@ -46,6 +47,7 @@ type DrillModalProps = {
 export const DrillModal = ({
   title,
   table,
+  personColumnName,
   drill,
   onClose,
 }: DrillModalProps) => {
@@ -113,6 +115,7 @@ export const DrillModal = ({
       <Group className={S.footer} justify="space-between" mt="lg">
         <PeopleTablePrompt
           table={table}
+          personColumnName={personColumnName}
           className={S.prompt}
           setUpMessage={t`Link a people table to see their properties here.`}
           askAdminMessage={t`Ask an admin to link a people table to see people's properties here.`}

@@ -1,10 +1,13 @@
 import { useDisclosure } from "@mantine/hooks";
 import { useCallback, useMemo } from "react";
+import { useLatest } from "react-use";
+import { t } from "ttag";
 
 import { LeaveRouteConfirmModal } from "metabase/common/components/LeaveConfirmModal";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { SaveQuestionModal } from "metabase/common/components/SaveQuestionModal";
 import { useLoadTableWithMetadata } from "metabase/common/data-studio/hooks/use-load-table-with-metadata";
+import { useToast } from "metabase/common/hooks";
 import { useMetadataProvider } from "metabase/metadata-store";
 import { isEventTableSetUp } from "metabase/product-analytics-core";
 import { useLocation } from "metabase/router";
@@ -24,13 +27,15 @@ import {
   getAnalysisSettingWidgets,
 } from "../analyses/config";
 import type { AnalysisSettingsByKind } from "../analyses/types";
-import {
-  buildAnalysisCard,
-  getSavedRoleColumnKeys,
-  getSavedSettings,
-} from "../analysis-card";
+import { buildAnalysisCard, getSavedSettings } from "../analysis-card";
 import { addSegmentFilter } from "../base-query";
+import { getColumnName } from "../columns";
 import { getDrillMode } from "../drills/drill-mode";
+import {
+  getAnalysisRoleColumnSettings,
+  getRoleColumnChanges,
+  getTableRoleColumnSettings,
+} from "../role-column-changes";
 import { SegmentDragProvider } from "../segment-drag";
 import {
   JUST_CREATED_STATE,
@@ -116,13 +121,6 @@ export const AnalysisWorkspace = ({
         : undefined,
     [savedProductAnalysis],
   );
-  const savedRoleColumnKeys = useMemo(
-    () =>
-      savedProductAnalysis !== undefined
-        ? getSavedRoleColumnKeys(savedProductAnalysis)
-        : undefined,
-    [savedProductAnalysis],
-  );
   const {
     storedSettings,
     hasUnsavedChanges,
@@ -154,7 +152,6 @@ export const AnalysisWorkspace = ({
     kind,
     table: eventTable,
     storedSettings,
-    roleColumnKeys: savedRoleColumnKeys,
     // A display change is drawn over the same result, so the card still runs.
     cardId:
       saved !== undefined && !hasUnsavedQueryChanges
@@ -162,6 +159,42 @@ export const AnalysisWorkspace = ({
         : undefined,
   });
   const config = getAnalysisConfig(kind);
+  const [sendToast] = useToast();
+
+  const roleColumnChanges = useMemo(
+    () =>
+      eventTable !== undefined &&
+      baseQuery !== undefined &&
+      settings !== undefined
+        ? getRoleColumnChanges({
+            query: baseQuery,
+            table: eventTable,
+            settings,
+          })
+        : [],
+    [eventTable, baseQuery, settings],
+  );
+  // A saved analysis keeps its person column, which can differ from the
+  // table's.
+  const personColumnName = useMemo(
+    () =>
+      baseQuery !== undefined && settings !== undefined
+        ? getColumnName(baseQuery, settings["columns.person"])
+        : null,
+    [baseQuery, settings],
+  );
+  // The toast's undo runs later, after other changes may have been made.
+  const onChangeSettingsRef = useLatest(onChangeSettings);
+  const handleUpdateRoleColumns = () => {
+    const analysisRoleColumnSettings =
+      getAnalysisRoleColumnSettings(roleColumnChanges);
+    onChangeSettings(getTableRoleColumnSettings(roleColumnChanges));
+    sendToast({
+      message: t`Updated to the new event settings`,
+      actionLabel: t`Undo`,
+      action: () => onChangeSettingsRef.current(analysisRoleColumnSettings),
+    });
+  };
 
   // A rerun has no result until it finishes, so the chart and the display
   // panel keep the last run's. The panel still shows the current settings.
@@ -328,6 +361,7 @@ export const AnalysisWorkspace = ({
                 onReverted={handleReverted}
               />
             }
+            roleColumnChanges={roleColumnChanges}
             onTableChange={onTableChange}
             onChangeSettings={onChangeSettings}
             onToggleFilters={toggleFilters}
@@ -335,6 +369,7 @@ export const AnalysisWorkspace = ({
             onToggleSegments={toggleSegments}
             onToggleSetup={toggleSetup}
             onSave={handleSave}
+            onUpdateRoleColumns={handleUpdateRoleColumns}
           />
           {areFiltersExpanded && baseQuery !== undefined && filterCount > 0 && (
             <FilterPills query={baseQuery} onChange={handleBaseQueryChange} />
@@ -408,6 +443,7 @@ export const AnalysisWorkspace = ({
             <DrillModal
               title={config.describeDrill(settings, settings.drill)}
               table={eventTable}
+              personColumnName={personColumnName}
               drill={drill}
               onClose={() => onChangeSettings({ drill: null })}
             />

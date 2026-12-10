@@ -17,7 +17,6 @@ const EVENT_TABLE = createMockTable({
   entity_type: "entity/EventTable",
   can_write: true,
   fields: [createMockField({ id: 2, table_id: EVENTS_ID, name: "user_id" })],
-  event_settings: { "columns.person": "user_id" },
 });
 
 type SetupOpts = {
@@ -30,6 +29,7 @@ const setup = ({ drill, isAdmin = false }: SetupOpts) => {
     <DrillModal
       title="People active on 6 days"
       table={EVENT_TABLE}
+      personColumnName="user_id"
       drill={drill}
       onClose={jest.fn()}
     />,

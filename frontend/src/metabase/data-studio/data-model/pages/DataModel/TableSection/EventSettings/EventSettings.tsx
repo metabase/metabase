@@ -1,5 +1,4 @@
 import { Fragment } from "react";
-import { match } from "ts-pattern";
 import { t } from "ttag";
 
 import { useUpdateTableMutation } from "metabase/api";
@@ -7,19 +6,20 @@ import { ForwardRefLink } from "metabase/common/components/Link";
 import { useMetadataToasts } from "metabase/common/hooks";
 import {
   EVENT_TABLE_ENTITY_TYPE,
-  type EditableColumnRole,
-  OPTIONAL_COLUMN_ROLES,
+  type EditableRoleKey,
+  OPTIONAL_ROLE_KEYS,
   PeopleTablePrompt,
-  REQUIRED_COLUMN_ROLES,
+  REQUIRED_ROLE_KEYS,
   getAnalysisKinds,
-  getColumnRoleKey,
+  getColumnRoleLabel,
+  getColumnRoleValue,
   isEventTable,
   isEventTableSetUp,
 } from "metabase/product-analytics-core";
 import { Button, Group, Icon, Menu, Stack, Text } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import type {
-  EventTableColumnRole,
+  EventTableSettingKey,
   EventTableSettings,
   Table,
 } from "metabase-types/api";
@@ -63,12 +63,12 @@ export function EventSettings({ table }: EventSettingsProps) {
   // The API replaces every role, so keep the ones that aren't changing. An
   // explicit `null` says no column plays the role.
   const handleColumnRoleChange = (
-    role: EventTableColumnRole,
+    roleKey: EventTableSettingKey,
     columnName: string | null,
   ) =>
     updateEventSettings({
       ...table.event_settings,
-      [getColumnRoleKey(role)]: columnName,
+      [roleKey]: columnName,
     });
 
   const handleSetEventEntityType = async () => {
@@ -110,7 +110,7 @@ export function EventSettings({ table }: EventSettingsProps) {
       <ColumnRoleSection
         title={t`Required`}
         table={table}
-        roles={REQUIRED_COLUMN_ROLES}
+        roleKeys={REQUIRED_ROLE_KEYS}
         isRequired
         disabled={disabled}
         onChange={handleColumnRoleChange}
@@ -118,7 +118,7 @@ export function EventSettings({ table }: EventSettingsProps) {
       <ColumnRoleSection
         title={t`Optional`}
         table={table}
-        roles={OPTIONAL_COLUMN_ROLES}
+        roleKeys={OPTIONAL_ROLE_KEYS}
         isRequired={false}
         disabled={disabled}
         onChange={handleColumnRoleChange}
@@ -130,16 +130,16 @@ export function EventSettings({ table }: EventSettingsProps) {
 type ColumnRoleSectionProps = {
   title: string;
   table: Table;
-  roles: readonly EditableColumnRole[];
+  roleKeys: readonly EditableRoleKey[];
   isRequired: boolean;
   disabled: boolean;
-  onChange: (role: EventTableColumnRole, columnName: string | null) => void;
+  onChange: (roleKey: EventTableSettingKey, columnName: string | null) => void;
 };
 
 function ColumnRoleSection({
   title,
   table,
-  roles,
+  roleKeys,
   isRequired,
   disabled,
   onChange,
@@ -147,19 +147,20 @@ function ColumnRoleSection({
   return (
     <TableSectionGroup title={title}>
       <div className={S.container}>
-        {roles.map((role) => (
-          <Fragment key={role}>
+        {roleKeys.map((roleKey) => (
+          <Fragment key={roleKey}>
             <ColumnRoleInput
               table={table}
-              role={role}
-              label={getColumnRoleLabel(role)}
+              roleKey={roleKey}
+              label={getColumnRoleLabel(roleKey)}
               isRequired={isRequired}
               disabled={disabled}
               onChange={onChange}
             />
-            {role === "person" && (
+            {roleKey === "columns.person" && (
               <PeopleTablePrompt
                 table={table}
+                personColumnName={getColumnRoleValue(table, roleKey)}
                 size="sm"
                 className={S.underInput}
                 setUpMessage={t`Link a people table to filter or break out by their properties.`}
@@ -171,15 +172,6 @@ function ColumnRoleSection({
       </div>
     </TableSectionGroup>
   );
-}
-
-function getColumnRoleLabel(role: EditableColumnRole): string {
-  return match(role)
-    .with("timestamp", () => t`Event time`)
-    .with("person", () => t`Person`)
-    .with("event_name", () => t`Event name`)
-    .with("session", () => t`Session`)
-    .exhaustive();
 }
 
 type ReadyNoticeProps = {
