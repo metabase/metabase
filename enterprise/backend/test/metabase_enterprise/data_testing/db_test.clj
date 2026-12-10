@@ -8,6 +8,7 @@
    [metabase.test :as mt]
    [metabase.util :as u]
    [methodical.core :as methodical]
+   [toucan2.core :as t2]
    [toucan2.pipeline :as t2.pipeline]))
 
 (deftest ^:synchronized reads-over-partitions-test
@@ -71,10 +72,38 @@
                  :model/Table    _               {:db_id db-3 :schema "PUBLIC" :name "Orders" :active false}
                  :model/Table    {people-3 :id}  {:db_id db-3 :schema "PUBLIC" :name "people" :active true}]
     (testing "the active tables of several databases, by name, over partitions"
-      (let [read #(data-testing.db/active-tables-named [(mt/id) db-2 db-3] ["orders" "people" "venues" "no_such_table"])]
+      (let [read #(data-testing.db/active-tables-named [(mt/id) db-2 db-3]
+                                                       ["orders" "people" "venues" "no_such_table"])]
         (is (= #{(mt/id :orders) (mt/id :people) (mt/id :venues) orders-2 people-3}
                (set (map :id (read)))
-               (set (map :id (mt/with-partition-size 2 (read))))))))))
+               (set (map :id (mt/with-partition-size 2 (read)))))))))
+  (data-testing.test-util/with-subject-cleanup
+    (let [database! #(t2/insert-returning-pk! :model/Database {:name % :engine :h2 :details {}})
+          db-ids    (mapv #(database! (str "partitioned " %)) (range 3))
+          subjects  (mapv data-testing.test-util/subjects-on! db-ids)
+          unread    (data-testing.test-util/subjects-on! (database! "not read"))
+          card-test! (fn [fixture-id]
+                       (t2/insert-returning-pk! :model/CardTest
+                                                {:card_id      (:card unread)
+                                                 :creator_id   (mt/user->id :crowberto)
+                                                 :name         fixture-id
+                                                 :inputs       [{:table      {:schema "PUBLIC" :name "ORDERS"}
+                                                                 :format     :fixture
+                                                                 :fixture_id fixture-id}]
+                                                 :expectations []}))
+          texts     ["fixture-a" "fixture-b" "fixture-c"]
+          named     (mapv card-test! texts)]
+      (card-test! "fixture-z")
+      (testing "the implicit actions of the models of several databases, over partitions"
+        (let [read #(data-testing.db/model-implicit-action-ids-of-databases db-ids)]
+          (is (= (set (map :model-action subjects))
+                 (set (read))
+                 (set (mt/with-partition-size 2 (read)))))))
+      (testing "the saved tests whose inputs contain one of several texts, over partitions"
+        (let [read #(data-testing.db/saved-test-ids-with-inputs-containing-any :model/CardTest texts)]
+          (is (= (set named)
+                 (set (read))
+                 (set (mt/with-partition-size 2 (read))))))))))
 
 (defn- run-selects
   "The SQL of each SELECT on DataTestRun that `thunk` runs."
