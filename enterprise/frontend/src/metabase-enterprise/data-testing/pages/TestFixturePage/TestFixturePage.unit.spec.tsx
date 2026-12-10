@@ -181,11 +181,13 @@ describe("TestFixturePage", () => {
     ).toBe(false);
   });
 
-  describe("tests tab", () => {
+  describe("used by tab", () => {
     it("opens from the rows tab", async () => {
       const { router } = setup({ fixtureTests: FIXTURE_TESTS });
 
-      await userEvent.click(await screen.findByRole("tab", { name: "Tests" }));
+      await userEvent.click(
+        await screen.findByRole("tab", { name: "Used by" }),
+      );
 
       expect(router?.location.pathname).toBe(
         Urls.dataStudioTestFixtureTests(FIXTURE.id),
