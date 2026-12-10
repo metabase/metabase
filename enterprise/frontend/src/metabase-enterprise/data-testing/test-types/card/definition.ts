@@ -51,6 +51,7 @@ export const cardTestDefinition: DataTestTypeDefinition<CardTest> = {
   testType: "card",
   icon: modelIconMap.metric,
   getTypeLabel: () => t`Metric test`,
+  getTypePluralLabel: () => t`Metric tests`,
   getListLabel: () => t`Tests`,
   getRunDescription: () =>
     t`Runs the query on the test data and checks the rows it returns. The real tables aren't touched.`,

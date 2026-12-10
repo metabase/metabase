@@ -68,6 +68,7 @@ export const measureTestDefinition: DataTestTypeDefinition<MeasureTest> = {
   testType: "measure",
   icon: modelIconMap.measure,
   getTypeLabel: () => t`Measure test`,
+  getTypePluralLabel: () => t`Measure tests`,
   getListLabel: () => t`Tests`,
   getRunDescription: () =>
     t`Runs the measure on the test data and checks the value it computes. The real tables aren't touched.`,

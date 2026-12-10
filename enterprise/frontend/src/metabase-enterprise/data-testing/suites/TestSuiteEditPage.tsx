@@ -35,12 +35,18 @@ import {
   useCreateTestSuiteMutation,
   useUpdateTestSuiteMutation,
 } from "metabase-enterprise/api";
-import type { TestSuite, TestSuiteMemberStatus } from "metabase-types/api";
+import {
+  DATA_TEST_TYPES,
+  type DataTestType,
+  type TestSuite,
+  type TestSuiteMemberStatus,
+} from "metabase-types/api";
 
 import {
   trackDataTestSuiteCreated,
   trackDataTestSuiteUpdated,
 } from "../analytics";
+import { getDataTestTypeDefinition } from "../test-types";
 
 import S from "./TestSuiteEditPage.module.css";
 import { SuiteTestSubject } from "./components";
@@ -53,19 +59,9 @@ import {
 } from "./use-suite-test-catalog";
 import {
   getSuiteSaveErrorMessage,
-  getTestTypeIcon,
   getTestTypeLabel,
-  getTestTypePluralLabel,
   getUnavailableTestName,
 } from "./utils";
-
-const TEST_TYPES = [
-  "transform",
-  "card",
-  "segment",
-  "measure",
-  "action",
-] as const;
 
 type DraftMember = {
   key: string;
@@ -476,7 +472,7 @@ function TestPickerModal({
         />
         <ScrollArea.Autosize mah={420}>
           <Stack gap="lg">
-            {TEST_TYPES.map((testType) => (
+            {DATA_TEST_TYPES.map((testType) => (
               <TestTypeOptions
                 key={testType}
                 testType={testType}
@@ -525,21 +521,22 @@ function TestTypeOptions({
   selectedKeys,
   onToggle,
 }: {
-  testType: string;
+  testType: DataTestType;
   tests: SuiteCatalogTest[];
   memberKeys: Set<string>;
   selectedKeys: Set<string>;
   onToggle: (key: string) => void;
 }) {
+  const definition = getDataTestTypeDefinition(testType);
   if (tests.length === 0) {
     return null;
   }
   return (
     <Stack gap="xs">
       <Group gap="xs">
-        <FixedSizeIcon name={getTestTypeIcon(testType)} c="text-secondary" />
+        <FixedSizeIcon name={definition.icon} c="text-secondary" />
         <Text fw="bold" c="text-secondary" fz="sm">
-          {getTestTypePluralLabel(testType)}
+          {definition.getTypePluralLabel()}
         </Text>
       </Group>
       {tests.map((catalogTest) => {

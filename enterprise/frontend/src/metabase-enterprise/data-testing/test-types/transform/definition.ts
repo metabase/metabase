@@ -75,6 +75,7 @@ export const transformTestDefinition: DataTestTypeDefinition<TransformTest> = {
   testType: "transform",
   icon: modelIconMap.transform,
   getTypeLabel: () => t`Transform test`,
+  getTypePluralLabel: () => t`Transform tests`,
   getListLabel: () => t`Transform tests`,
   getRunDescription: () =>
     t`Runs the transform on the test data and checks its output. The real tables aren't touched.`,

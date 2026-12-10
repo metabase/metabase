@@ -94,6 +94,7 @@ export type DataTestTypeDefinition<T extends DataTest> = {
   testType: DataTestType;
   icon: IconName;
   getTypeLabel: () => string;
+  getTypePluralLabel: () => string;
   getListLabel: () => string;
   getRunDescription: () => string;
   SubjectLink: ComponentType<{ test: T }>;

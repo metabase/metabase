@@ -26,23 +26,6 @@ export function getTestTypeLabel(testType: string): string {
     : t`Test`;
 }
 
-export function getTestTypePluralLabel(testType: string): string {
-  switch (testType) {
-    case "transform":
-      return t`Transform tests`;
-    case "card":
-      return t`Metric tests`;
-    case "segment":
-      return t`Segment tests`;
-    case "action":
-      return t`Action tests`;
-    case "measure":
-      return t`Measure tests`;
-    default:
-      return t`Tests`;
-  }
-}
-
 export function getUnavailableTestName(
   status: TestSuiteMemberStatus | undefined,
 ) {
