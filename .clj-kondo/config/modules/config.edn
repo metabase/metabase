@@ -977,7 +977,6 @@
 
   data-studio
   {:team "Data Apps"
-   :codeowners true
    :api  #{metabase.data-studio.api}
    :uses #{api
            app-db
@@ -3716,7 +3715,6 @@
 
   util.graph
   {:team "Data Apps"
-   :codeowners true
    :ns-prefix "metabase.graph"
    :api #{metabase.graph.core}
    :uses #{util}}
@@ -4337,7 +4335,6 @@
 
   enterprise/data-studio
   {:team "Data Apps"
-   :codeowners true
    :api  #{metabase-enterprise.data-studio.api}
    :uses #{api
            app-db
