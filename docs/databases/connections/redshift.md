@@ -80,6 +80,8 @@ See our [guide to SSH tunneling](../ssh-tunnel.md).
 
 You can append options to the connection string that Metabase uses to connect to your database.
 
+Metabase refuses options that contain any of these names: `socketFactory`, `sslfactory`, `hostnameverifier`, `sslpasswordcallback`, `xmlFactoryFactory`, `loggerFile`, `queryInterceptors`, `dnsResolver`, `authenticationPluginClassName`, `connectExecutor`, `datatype`, `AuthProfile`, `IniFile`, `Profile`, `plugin_name`, `LogPath`. See [Potentially dangerous keys in additional options](../../troubleshooting-guide/db-connection.md#potentially-dangerous-keys-in-additional-options).
+
 ### Re-run queries for simple explorations
 
 Turn this option **OFF** if people want to click **Run** (the play button) before applying any [Summarize](../../questions/query-builder/summarizing-and-grouping.md) or filter selections.

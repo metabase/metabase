@@ -42,6 +42,12 @@ For example, if you're running Metabase from a directory called `/app/`, you sho
 
 The process for adding plugins when running via Docker is similar, but you'll need to mount the `plugins` directory. Refer to instructions [here](../../installation-and-operation/running-metabase-on-docker.md#adding-external-dependencies-or-plugins) for more details.
 
+## Additional JDBC connection string options
+
+You can append options to the connection string that Metabase uses to connect to your database.
+
+Metabase refuses options that contain any of these names: `socketFactory`, `sslfactory`, `hostnameverifier`, `sslpasswordcallback`, `xmlFactoryFactory`, `loggerFile`, `queryInterceptors`, `dnsResolver`, `OAuthJsonConfig`, `LogPath`. See [Potentially dangerous keys in additional options](../../troubleshooting-guide/db-connection.md#potentially-dangerous-keys-in-additional-options).
+
 ## Writable connection
 
 Set up an additional connection used for write operations. See [Writable connections](../writable-connection.md).
