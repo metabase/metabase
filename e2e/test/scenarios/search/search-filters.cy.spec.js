@@ -218,13 +218,17 @@ describe("scenarios > search", () => {
 
       it("should scroll only the user list when the popover has less room than 50vh", () => {
         cy.viewport(1280, SHORT_WINDOW_HEIGHT);
+        // Results that render after the scroll below move the button off center. Unlike `@search`, this skips the
+        // command palette's own search.
+        cy.intercept({
+          method: "GET",
+          pathname: "/api/search",
+          query: { context: "search-app" },
+        }).as("searchApp");
         cy.visit("/");
 
         H.commandPaletteSearch("reviews");
-        cy.wait("@search");
-        // The wait above can match the command palette's search. Results that render after the scroll below
-        // move the button off center.
-        cy.findAllByTestId("search-result-item").should("not.be.empty");
+        cy.wait("@searchApp");
 
         // Centered (22px is half its height), the button leaves less than 50vh on either side, so the popover
         // caps the dropdown below 50vh
