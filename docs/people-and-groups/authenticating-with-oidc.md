@@ -122,9 +122,12 @@ You can turn auto-provisioning off under **Admin** > **Settings** > **Authentica
 
 ### How auto-provisioning works
 
-If auto-provisioning is on, when someone logs in via OIDC, Metabase will look up the account by email (case-insensitive). If an account with that email already exists, Metabase links the OIDC identity to that existing account, and the account [keeps its password](./managing.md#signing-in-via-sso-keeps-your-password-login). On each OIDC login, Metabase updates the account's name from the IdP's claims. Otherwise, Metabase will automatically create a new account.
+If auto-provisioning is on, when someone logs in via OIDC, Metabase looks up the account by email (case-insensitive):
 
-If auto-provisioning is off, and no matching account exists, the person gets an error, and can't log in.
+- If the account exists, Metabase links the OIDC identity to it and updates the account's name from the IdP's claims on each login. The account [keeps its password](./managing.md#signing-in-via-sso-keeps-your-password-login). If the account is deactivated, Metabase [reactivates it](./managing.md#deactivating-an-account).
+- If no account exists, Metabase creates one.
+
+If auto-provisioning is off, people without accounts or with deactivated accounts get an error, and can't log in.
 
 ## Environment variables
 
