@@ -141,7 +141,7 @@
                                                              #(keyword (str "search_index." (name %)))
                                                              counted)
                                                             :is_curated]]))
-                 restriction                                              (sql.helpers/where restriction)
+                 restriction                                            (sql.helpers/where restriction)
                  (and (nil? search-string) (= :postgres (mdb/db-type))) (assoc :limit search.config/*db-max-results*))
                :max-rows search.config/*db-max-results*)))
 
