@@ -1,1 +1,0 @@
-export { OfficialCollectionsTable } from "./OfficialCollectionsTable";

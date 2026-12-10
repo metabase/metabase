@@ -161,41 +161,35 @@ export function filterOutItemsFromInstanceAnalytics<
   });
 }
 
-export function isOfficialCollection(
-  { authority_level }: { authority_level?: CollectionAuthorityLevel },
-  { isRemoteSyncEnabled }: RemoteSyncOpts,
-): boolean {
+export function isOfficialCollection({
+  authority_level,
+}: {
+  authority_level?: CollectionAuthorityLevel;
+}): boolean {
   return (
     PLUGIN_OFFICIAL_COLLECTIONS.isEnabled &&
-    !isRemoteSyncEnabled &&
     authority_level === OFFICIAL_COLLECTION.type
   );
 }
 
-export function isRegularCollection(
-  collection: {
-    authority_level?: CollectionAuthorityLevel;
-    type?: CollectionItem["type"];
-  },
-  opts: RemoteSyncOpts,
-): boolean {
+export function isRegularCollection(collection: {
+  authority_level?: CollectionAuthorityLevel;
+  type?: CollectionItem["type"];
+}): boolean {
   return (
-    !isOfficialCollection(collection, opts) &&
+    !isOfficialCollection(collection) &&
     !isInstanceAnalyticsCollection(collection)
   );
 }
 
-export function getCollectionTypeConfig(
-  collection: {
-    authority_level?: CollectionAuthorityLevel;
-    type?: CollectionItem["type"];
-  },
-  opts: RemoteSyncOpts,
-): CollectionAuthorityLevelConfig | CollectionInstanceAnaltyicsConfig {
+export function getCollectionTypeConfig(collection: {
+  authority_level?: CollectionAuthorityLevel;
+  type?: CollectionItem["type"];
+}): CollectionAuthorityLevelConfig | CollectionInstanceAnaltyicsConfig {
   if (isInstanceAnalyticsCollection(collection)) {
     return INSTANCE_ANALYTICS_COLLECTION;
   }
-  if (isOfficialCollection(collection, opts)) {
+  if (isOfficialCollection(collection)) {
     return OFFICIAL_COLLECTION;
   }
   return REGULAR_COLLECTION;
@@ -604,7 +598,7 @@ export function getCollectionIcon(
     }
   }
 
-  const type = getCollectionTypeConfig(collection, { isRemoteSyncEnabled });
+  const type = getCollectionTypeConfig(collection);
   return {
     name: type.icon,
     color: type.color,
