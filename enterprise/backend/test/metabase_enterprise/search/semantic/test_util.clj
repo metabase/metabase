@@ -30,7 +30,6 @@
    (clojure.lang IDeref)
    (com.mchange.v2.c3p0 PooledDataSource)
    (java.io Closeable)
-   (java.net URI)
    (java.time Instant)))
 
 (set! *warn-on-reflection* true)
@@ -48,16 +47,16 @@
 (def default-test-db "my_test_db")
 
 (defn- alt-db-name-url
-  "Return the pgvector `url`, with or without a `jdbc:` prefix, with its database name replaced by `alt-name`.
-  Throws when `url` has no host part."
+  "Return the pgvector `url`, with or without a `jdbc:` prefix, with its database name replaced by `alt-name`. The
+  host list and everything from the first `?` are kept as written. Throws, without the URL, when `url` has no
+  `//` host part."
   [url alt-name]
   (when (string? url)
-    (let [[_ prefix spec] (re-matches #"(?s)(jdbc:)?(.*)" url)
-          uri             (URI. spec)]
-      (when-not (.getRawAuthority uri)
-        (throw (ex-info "The pgvector URL has no host." {})))
-      (str prefix (.getScheme uri) "://" (.getRawAuthority uri) "/" alt-name
-           (some->> (.getRawQuery uri) (str "?"))))))
+    (let [[_ hosts _database params] (re-matches #"(?s)((?:jdbc:)?[A-Za-z][A-Za-z0-9+.-]*://[^/?]*)(?:/([^?]*))?(\?.*)?"
+                                                 url)]
+      (when-not hosts
+        (throw (ex-info "The pgvector URL does not have the form scheme://hosts/database." {})))
+      (str hosts "/" alt-name params))))
 
 (defn do-with-temp-datasource!
   "Impl [[with-temp-datasource]]."
