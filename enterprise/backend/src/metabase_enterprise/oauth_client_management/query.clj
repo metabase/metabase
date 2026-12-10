@@ -27,14 +27,34 @@
            [:like [:lower :c.redirect_uris] wildcard]])))
 
 (mu/defn client-where :- ::funnysql.schema/expr
-  "The `:where` for the dynamically registered clients matching `filters`, active by default."
-  [{:keys [status query]} :- ::ocm.schema/client-filters]
+  "The `:where` for the dynamically registered clients matching `filters`, active by default. Date ranges are
+  half-open: `after` inclusive, `before` exclusive."
+  [{:keys [status ids user-id query registered-before registered-after revoked-before revoked-after
+           last-used-before last-used-after]}
+   :- ::ocm.schema/client-filters]
   (into [:and
          ;; a static client, such as the JWT bearer grant's, is no registered program, and a revoke cannot be undone
          [:= :c.registration_type "dynamic"]]
         (cond-> (status-conditions status)
+          ;; an explicitly empty id list matches nothing; `IN ()` is not valid SQL anywhere
+          (some? ids)
+          (conj (if (seq ids) [:in :c.client_id ids] [:inline false]))
+
+          user-id
+          (conj (oauth-server/user-holds-token-expr user-id))
+
           (not (str/blank? query))
-          (conj (client-search-where query)))))
+          (conj (client-search-where query))
+
+          registered-after  (conj [:>= :c.created_at registered-after])
+          registered-before (conj [:< :c.created_at registered-before])
+
+          revoked-after     (conj [:>= :c.revoked_at revoked-after])
+          revoked-before    (conj [:< :c.revoked_at revoked-before])
+
+          ;; not [[oauth-server/client-last-used-expr]]: a never-used client must match neither bound
+          last-used-after   (conj [:>= :c.last_used_at last-used-after])
+          last-used-before  (conj [:< :c.last_used_at last-used-before]))))
 
 (mu/defn client-order-by :- [:sequential :any]
   "The `:order-by` for the client list. `:live_tokens` and `:user_count` order by the `:select` aliases of those

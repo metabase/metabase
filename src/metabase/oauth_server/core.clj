@@ -46,7 +46,8 @@
   client-last-used-expr
   client-status-expr
   live-token-count-expr
-  live-token-user-count-expr])
+  live-token-user-count-expr
+  user-holds-token-expr])
 
 (def full-access-scope
   "The OAuth scope string that grants a bearer token full, user-equivalent access to the

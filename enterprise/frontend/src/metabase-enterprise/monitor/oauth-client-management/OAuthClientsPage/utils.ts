@@ -9,9 +9,11 @@ import {
   parseSortColumn,
   parseSortDirection,
 } from "metabase/common/hooks/use-url-state";
+import { parseTimePreset } from "metabase/monitor/time-presets";
 import {
   OAUTH_CLIENT_STATUSES,
   type OAuthClientListParams,
+  type UserId,
 } from "metabase-types/api";
 
 import {
@@ -30,6 +32,12 @@ const parseTab = (param: QueryParam): OAuthClientsTab => {
   return typeof value === "string" && isTab(value) ? value : DEFAULT_TAB;
 };
 
+const parseUserId = (param: QueryParam): UserId | null => {
+  const value = getFirstParamValue(param);
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+};
+
 export const urlStateConfig: UrlStateConfig<OAuthClientsUrlState> = {
   parse: (query) => {
     const tab = parseTab(query.tab);
@@ -37,6 +45,9 @@ export const urlStateConfig: UrlStateConfig<OAuthClientsUrlState> = {
       page: parsePage(query.page),
       query: parseQuery(query.query),
       tab,
+      registered: parseTimePreset(query.registered),
+      user: parseUserId(query.user),
+      last_used: parseTimePreset(query.last_used),
       sort_column: parseSortColumn(
         query.sort_column,
         TAB_SORT_COLUMNS[tab],
@@ -52,6 +63,9 @@ export const urlStateConfig: UrlStateConfig<OAuthClientsUrlState> = {
     page: state.page === 0 ? undefined : String(state.page),
     query: state.query || undefined,
     tab: state.tab === DEFAULT_TAB ? undefined : state.tab,
+    registered: state.registered ?? undefined,
+    user: state.user === null ? undefined : String(state.user),
+    last_used: state.last_used ?? undefined,
     sort_column:
       state.sort_column === DEFAULT_SORT_COLUMN ? undefined : state.sort_column,
     sort_direction:
@@ -61,14 +75,23 @@ export const urlStateConfig: UrlStateConfig<OAuthClientsUrlState> = {
   }),
 };
 
+type PresetCutoffs = {
+  registeredAfter: string | undefined;
+  lastUsedAfter: string | undefined;
+};
+
 export const buildListParams = (
   state: OAuthClientsUrlState,
   pageSize: number,
+  { registeredAfter, lastUsedAfter }: PresetCutoffs,
 ): OAuthClientListParams => ({
   limit: pageSize,
   offset: state.page * pageSize,
   status: state.tab,
   query: state.query || undefined,
+  "user-id": state.tab === "revoked" ? undefined : (state.user ?? undefined),
+  "last-used-after": state.tab === "revoked" ? undefined : lastUsedAfter,
+  "registered-after": registeredAfter,
   "sort-column": state.sort_column,
   "sort-direction": state.sort_direction,
 });

@@ -41,12 +41,24 @@ export const OAUTH_CLIENT_SORT_COLUMNS = [
 ] as const;
 export type OAuthClientSortColumn = (typeof OAUTH_CLIENT_SORT_COLUMNS)[number];
 
-export type OAuthClientListParams = PaginationRequest & {
-  status?: OAuthClientStatusFilter;
-  query?: string;
-  "sort-column"?: OAuthClientSortColumn;
-  "sort-direction"?: SortDirection;
+export type OAuthClientFilterParams = {
+  ids?: OAuthClientId[];
+  "user-id"?: UserId;
+  "registered-before"?: string;
+  "registered-after"?: string;
 };
+
+export type OAuthClientListParams = PaginationRequest &
+  OAuthClientFilterParams & {
+    status?: OAuthClientStatusFilter;
+    query?: string;
+    "revoked-before"?: string;
+    "revoked-after"?: string;
+    "last-used-before"?: string;
+    "last-used-after"?: string;
+    "sort-column"?: OAuthClientSortColumn;
+    "sort-direction"?: SortDirection;
+  };
 
 export type OAuthClientListResponse = PaginationResponse & {
   data: OAuthClient[];

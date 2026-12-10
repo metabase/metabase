@@ -35,3 +35,19 @@
   "How many distinct users hold an access token of the `c` client row that still works at `now-ms`."
   [now-ms]
   (live-token-aggregate-expr [:count [:distinct :t.user_id]] now-ms))
+
+(defn- unrevoked-token-exists-expr
+  [table user-id]
+  [:exists ^:allow-subquery {:select [[[:inline 1]]]
+                             :from   [[table :ut]]
+                             :where  [:and
+                                      [:= :ut.client_id :c.client_id]
+                                      [:= :ut.user_id user-id]
+                                      [:= :ut.revoked_at nil]]}])
+
+(defn user-holds-token-expr
+  "Whether `user-id` holds an unrevoked access or refresh token on the `c` client row."
+  [user-id]
+  [:or
+   (unrevoked-token-exists-expr (t2/table-name :model/OAuthAccessToken) user-id)
+   (unrevoked-token-exists-expr (t2/table-name :model/OAuthRefreshToken) user-id)])

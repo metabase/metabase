@@ -4757,6 +4757,7 @@
    :api  #{metabase-enterprise.oauth-client-management.api}
    :uses #{api
            funnysql
+           lib.schema
            mcp.oauth-server
            request
            users

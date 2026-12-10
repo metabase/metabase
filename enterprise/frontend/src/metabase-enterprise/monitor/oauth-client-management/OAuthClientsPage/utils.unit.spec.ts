@@ -6,9 +6,19 @@ const DEFAULT_STATE: OAuthClientsUrlState = {
   page: 0,
   query: "",
   tab: "active",
+  registered: null,
+  user: null,
+  last_used: null,
   sort_column: "created_at",
   sort_direction: "desc",
 };
+
+const REGISTERED_AFTER = "2026-09-25T00:00:00.000Z";
+const LAST_USED_AFTER = "2026-10-01T00:00:00.000Z";
+
+const NO_CUTOFFS = { registeredAfter: undefined, lastUsedAfter: undefined };
+const REGISTERED_CUTOFF = { ...NO_CUTOFFS, registeredAfter: REGISTERED_AFTER };
+const LAST_USED_CUTOFF = { ...NO_CUTOFFS, lastUsedAfter: LAST_USED_AFTER };
 
 describe("OAuthClientsPage/utils", () => {
   describe("urlStateConfig.parse", () => {
@@ -20,6 +30,13 @@ describe("OAuthClientsPage/utils", () => {
       expect(urlStateConfig.parse({ tab: "revoked" }).tab).toBe("revoked");
       expect(urlStateConfig.parse({ tab: "active" }).tab).toBe("active");
       expect(urlStateConfig.parse({ tab: "garbage" }).tab).toBe("active");
+    });
+
+    it("parses the user filter as an id, dropping anything that is not one", () => {
+      expect(urlStateConfig.parse({ user: "42" }).user).toBe(42);
+      expect(urlStateConfig.parse({ user: "rasta" }).user).toBe(null);
+      expect(urlStateConfig.parse({ user: "0" }).user).toBe(null);
+      expect(urlStateConfig.parse({ user: "-3" }).user).toBe(null);
     });
 
     it("parses the sort, falling back to newest registration first", () => {
@@ -44,6 +61,9 @@ describe("OAuthClientsPage/utils", () => {
         page: undefined,
         query: undefined,
         tab: undefined,
+        registered: undefined,
+        user: undefined,
+        last_used: undefined,
         sort_column: undefined,
         sort_direction: undefined,
       });
@@ -55,6 +75,9 @@ describe("OAuthClientsPage/utils", () => {
           page: 2,
           query: "claude",
           tab: "revoked",
+          registered: "day",
+          user: 7,
+          last_used: "hour",
           sort_column: "user_count",
           sort_direction: "asc",
         }),
@@ -62,6 +85,9 @@ describe("OAuthClientsPage/utils", () => {
         page: "2",
         query: "claude",
         tab: "revoked",
+        registered: "day",
+        user: "7",
+        last_used: "hour",
         sort_column: "user_count",
         sort_direction: "asc",
       });
@@ -72,6 +98,9 @@ describe("OAuthClientsPage/utils", () => {
         page: 4,
         query: "reporting bot",
         tab: "revoked",
+        registered: "month",
+        user: 12,
+        last_used: "week",
         sort_column: "client_name",
         sort_direction: "asc",
       };
@@ -83,11 +112,14 @@ describe("OAuthClientsPage/utils", () => {
 
   describe("buildListParams", () => {
     it("asks for the active clients on the first page, newest first", () => {
-      expect(buildListParams(DEFAULT_STATE, PAGE_SIZE)).toEqual({
+      expect(buildListParams(DEFAULT_STATE, PAGE_SIZE, NO_CUTOFFS)).toEqual({
         limit: PAGE_SIZE,
         offset: 0,
         status: "active",
         query: undefined,
+        "user-id": undefined,
+        "last-used-after": undefined,
+        "registered-after": undefined,
         "sort-column": "created_at",
         "sort-direction": "desc",
       });
@@ -98,19 +130,71 @@ describe("OAuthClientsPage/utils", () => {
         buildListParams(
           { ...DEFAULT_STATE, page: 2, tab: "revoked" },
           PAGE_SIZE,
+          NO_CUTOFFS,
         ),
       ).toMatchObject({ status: "revoked", offset: 2 * PAGE_SIZE });
     });
 
-    it("sends the search as the endpoint's filter", () => {
+    it("sends the search, the user and the registered window as the endpoint's filters", () => {
       expect(
-        buildListParams({ ...DEFAULT_STATE, query: "claude" }, PAGE_SIZE),
-      ).toMatchObject({ query: "claude" });
+        buildListParams(
+          { ...DEFAULT_STATE, query: "claude", user: 7, registered: "week" },
+          PAGE_SIZE,
+          REGISTERED_CUTOFF,
+        ),
+      ).toMatchObject({
+        query: "claude",
+        "user-id": 7,
+        "registered-after": REGISTERED_AFTER,
+      });
+    });
+
+    it("keeps the registered window on the Revoked tab, where a revoked client still has a registration", () => {
+      expect(
+        buildListParams(
+          { ...DEFAULT_STATE, tab: "revoked", registered: "week" },
+          PAGE_SIZE,
+          REGISTERED_CUTOFF,
+        ),
+      ).toMatchObject({
+        status: "revoked",
+        "registered-after": REGISTERED_AFTER,
+      });
+    });
+
+    it("sends the last-used window as the endpoint's filter", () => {
+      expect(
+        buildListParams(
+          { ...DEFAULT_STATE, last_used: "hour" },
+          PAGE_SIZE,
+          LAST_USED_CUTOFF,
+        ),
+      ).toMatchObject({ "last-used-after": LAST_USED_AFTER });
+    });
+
+    it("drops the last-used window on the Revoked tab, where a client's last use can never move again", () => {
+      expect(
+        buildListParams(
+          { ...DEFAULT_STATE, tab: "revoked", last_used: "hour" },
+          PAGE_SIZE,
+          LAST_USED_CUTOFF,
+        ),
+      ).toMatchObject({ status: "revoked", "last-used-after": undefined });
+    });
+
+    it("drops the user filter on the Revoked tab, where an unrevoked token can never match", () => {
+      expect(
+        buildListParams(
+          { ...DEFAULT_STATE, tab: "revoked", user: 7 },
+          PAGE_SIZE,
+          NO_CUTOFFS,
+        ),
+      ).toMatchObject({ status: "revoked", "user-id": undefined });
     });
 
     it("omits a blank search, which the endpoint rejects", () => {
       expect(
-        buildListParams({ ...DEFAULT_STATE, query: "" }, PAGE_SIZE),
+        buildListParams({ ...DEFAULT_STATE, query: "" }, PAGE_SIZE, NO_CUTOFFS),
       ).toMatchObject({ query: undefined });
     });
 
@@ -123,6 +207,7 @@ describe("OAuthClientsPage/utils", () => {
             sort_direction: "asc",
           },
           PAGE_SIZE,
+          NO_CUTOFFS,
         ),
       ).toMatchObject({
         "sort-column": "live_tokens",

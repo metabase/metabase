@@ -52,16 +52,14 @@
 (defn- insert-access-token! [client-id user-id & {:as overrides}]
   (insert-token! :model/OAuthAccessToken client-id user-id overrides))
 
+(defn- insert-refresh-token! [client-id user-id & {:as overrides}]
+  (insert-token! :model/OAuthRefreshToken client-id user-id overrides))
+
 (defn- list-clients [& {:as params}]
   (apply mt/user-http-request :crowberto :get 200 "ee/oauth-client-management" (mapcat identity params)))
 
 (defn- client-ids [response]
   (mapv :client_id (:data response)))
-
-(defn- only
-  "`response` with its `:data` narrowed to the clients in `ids`. The app database can hold clients of other tests."
-  [ids response]
-  (update response :data (partial filterv (comp (set ids) :client_id))))
 
 (defmacro ^:private with-clean-clients [& body]
   `(mt/with-model-cleanup [:model/OAuthClient :model/OAuthClientEvent :model/OAuthAccessToken
@@ -107,7 +105,7 @@
           (insert-access-token! client-id user-b)
           (insert-access-token! client-id user-b :revoked_at [:now])
           (insert-access-token! client-id user-b :expiry (- (now-ms) 1000))
-          (let [item (first (:data (only [client-id] (list-clients))))]
+          (let [item (first (:data (list-clients :ids client-id)))]
             (is (=? {:client_id         client-id
                      :client_name       "Reporting Bot"
                      :client_uri        "https://bot.example.com"
@@ -144,10 +142,12 @@
             both    [active revoked]]
         (revoke! [revoked])
         (testing "the default is active"
-          (let [response (only both (list-clients))]
+          (let [response (list-clients :ids both)]
+            (is (= 1 (:total response)))
             (is (= [active] (client-ids response)))))
         (testing "`status=revoked` lists the revoked client with when it went and who revoked it"
-          (let [response (only both (list-clients :status "revoked"))]
+          (let [response (list-clients :ids both :status "revoked")]
+            (is (= 1 (:total response)))
             (is (= [revoked] (client-ids response)))
             (is (=? {:status     "revoked"
                      :revoked_by {:id          (mt/user->id :crowberto)
@@ -156,7 +156,8 @@
                     (first (:data response))))
             (is (timestamp? (:revoked_at (first (:data response)))))))
         (testing "`status=all` lists both"
-          (let [response (only both (list-clients :status "all"))]
+          (let [response (list-clients :ids both :status "all")]
+            (is (= 2 (:total response)))
             (is (= #{active revoked} (set (client-ids response))))))
         (testing "an unrecognized status is rejected"
           (is (=? {:errors {:status string?}}
@@ -170,10 +171,25 @@
                         (let [ids (vec (repeatedly n insert-client!))]
                           (doseq [id ids, _ (range tokens)]
                             (insert-access-token! id user-id))
-                          (events.tu/statement-count! list-clients)))]
+                          (events.tu/statement-count! #(list-clients :ids ids))))]
           (counted 1 1)
           (is (= (counted 2 1) (counted 6 1)))
           (is (= (counted 2 1) (counted 2 4))))))))
+
+(deftest ids-filter-test
+  (testing "`ids` narrows the list to an explicit set of client ids, one value or many"
+    (with-clean-clients
+      (let [a (insert-client!)
+            b (insert-client!)
+            c (insert-client!)]
+        (testing "a single value, which arrives as a bare string rather than an array"
+          (is (= [b] (client-ids (list-clients :ids b)))))
+        (testing "several"
+          (is (= #{a c} (set (client-ids (list-clients :ids [a c]))))))
+        (testing "an id nothing matches"
+          (let [response (list-clients :ids (str (random-uuid)))]
+            (is (= 0 (:total response)))
+            (is (= [] (client-ids response)))))))))
 
 (deftest query-filter-test
   (testing "`query` is the free-text search an admin runs against an incident report: it looks at the name, the
@@ -188,27 +204,145 @@
                                       :redirect_uris ["https://anonymous.example.org/cb"])
             all       [reporting invoicing nameless]]
         (testing "a name, case-insensitively and as a substring"
-          (is (= [reporting] (client-ids (only all (list-clients :query "reporting")))))
-          (is (= [invoicing] (client-ids (only all (list-clients :query "VOICING"))))))
+          (is (= [reporting] (client-ids (list-clients :ids all :query "reporting"))))
+          (is (= [invoicing] (client-ids (list-clients :ids all :query "VOICING")))))
         (testing "a client id, which is all a dynamically registered client may have"
-          (is (= [nameless] (client-ids (only all (list-clients :query (subs nameless 0 8)))))))
+          (is (= [nameless] (client-ids (list-clients :ids all :query (subs nameless 0 8))))))
         (testing "a redirect URI, by any substring of it"
-          (is (= [invoicing] (client-ids (only all (list-clients :query "127.0.0.1")))))
-          (is (= [reporting] (client-ids (only all (list-clients :query "reports.example.com"))))))
+          (is (= [invoicing] (client-ids (list-clients :ids all :query "127.0.0.1"))))
+          (is (= [reporting] (client-ids (list-clients :ids all :query "reports.example.com")))))
         (testing "a term matching none of the three narrows the whole search away, rather than any term matching"
-          (is (= [] (client-ids (only all (list-clients :query "invoicing reports.example.com"))))))
+          (let [response (list-clients :ids all :query "invoicing reports.example.com")]
+            (is (= 0 (:total response)))
+            (is (= [] (client-ids response)))))
         (testing "while terms that match different columns of the same client still match it"
-          (is (= [invoicing] (client-ids (only all (list-clients :query "invoicing 127.0.0.1"))))))
+          (is (= [invoicing] (client-ids (list-clients :ids all :query "invoicing 127.0.0.1")))))
         (testing "a match in common to several clients lists them all, and `total` agrees with the rows"
-          (let [response (list-clients :query "example")]
-            (is (= 3 (count (:data (only all response)))))
-            (is (= (:total response) (count (:data response))))))
+          (let [response (list-clients :ids all :query "example")]
+            (is (= 3 (:total response)))
+            (is (= 3 (count (:data response))))))
         (testing "a blank query is rejected rather than quietly matching everything"
           (is (=? {:errors {:query string?}}
                   (mt/user-http-request :crowberto :get 400 "ee/oauth-client-management" :query "  "))))))))
 
+(deftest user-id-filter-test
+  (testing "`user-id` answers \"what did this person connect?\": the clients they hold an unrevoked token for"
+    (mt/with-temp [:model/User {user-a :id} {}
+                   :model/User {user-b :id} {}]
+      (with-clean-clients
+        (let [live-bearer  (insert-client! :client_name "Live Bearer")
+              expired-only (insert-client! :client_name "Expired Bearer")
+              refresh-only (insert-client! :client_name "Refresh Only")
+              revoked-only (insert-client! :client_name "Revoked Grant")
+              other-user   (insert-client! :client_name "Someone Else's")
+              never-used   (insert-client! :client_name "Never Approved")
+              all          [live-bearer expired-only refresh-only revoked-only other-user never-used]]
+          (insert-access-token! live-bearer user-a)
+          (insert-access-token! expired-only user-a :expiry (- (now-ms) 1000))
+          (insert-refresh-token! refresh-only user-a)
+          (insert-access-token! revoked-only user-a :revoked_at [:now])
+          (insert-access-token! other-user user-b)
+          (testing "every client the user still holds a token on, whichever table it is in"
+            (is (= #{live-bearer expired-only refresh-only}
+                   (set (client-ids (list-clients :ids all :user-id user-a))))))
+          (testing "deliberately wider than the Users column, which counts only tokens that still work: an expired
+                    bearer is swept nightly but its thirty-day refresh token is what keeps the grant alive, so a
+                    client the user connected an hour ago must not vanish from their list"
+            (is (=? {:live_tokens 0, :user_count 0}
+                    (first (:data (list-clients :ids expired-only))))))
+          (testing "a grant that has already been revoked is not one the user holds"
+            (is (not (contains? (set (client-ids (list-clients :ids all :user-id user-a))) revoked-only))))
+          (testing "and another user sees only their own"
+            (is (= [other-user] (client-ids (list-clients :ids all :user-id user-b)))))
+          (testing "a user who connected nothing matches nothing"
+            (is (= 0 (:total (list-clients :ids all :user-id (mt/user->id :lucky))))))
+          (testing "the filter is about what a user holds now, so revoking a client — which stamps every token it
+                    held — takes it out of their list rather than keeping it there as history"
+            (revoke! [live-bearer])
+            (is (= #{expired-only refresh-only}
+                   (set (client-ids (list-clients :ids all :user-id user-a :status "all")))))))))))
+
+(deftest combined-filters-test
+  (testing "the filters are ANDed, so narrowing by two criteria at once lists only what satisfies both — which is
+            how an admin works from an incident report naming a user and a time"
+    (mt/with-temp [:model/User {user-a :id} {}
+                   :model/User {user-b :id} {}]
+      (with-clean-clients
+        (let [wanted    (insert-client! :client_name "Reporting Bot")
+              wrong-user (insert-client! :client_name "Reporting Bot")
+              wrong-name (insert-client! :client_name "Invoicing Helper")
+              too-old    (insert-client! :client_name "Reporting Bot")
+              all        [wanted wrong-user wrong-name too-old]]
+          (doseq [client all]
+            (insert-access-token! client (if (= client wrong-user) user-b user-a)))
+          (t2/update! :model/OAuthClient {:client_id too-old} {:created_at #t "2026-01-01T00:00:00Z"})
+          (testing "`query` and `user-id` together"
+            (is (= #{wanted too-old}
+                   (set (client-ids (list-clients :ids all :query "reporting" :user-id user-a))))))
+          (testing "`query`, `user-id` and `registered-after` together"
+            (let [response (list-clients :ids all :query "reporting" :user-id user-a
+                                         :registered-after "2026-06-01T00:00:00Z")]
+              (is (= [wanted] (client-ids response)))
+              (is (= 1 (:total response)) "`total` counts the same intersection the rows do")))
+          (testing "a criterion that nothing satisfies narrows the whole list away, even when each one alone matches"
+            (is (= 0 (:total (list-clients :ids all :query "invoicing" :user-id user-b)))))
+          (testing "and `status` ANDs with the rest rather than replacing them"
+            (revoke! [wanted wrong-name])
+            (is (= [wanted]
+                   (client-ids (list-clients :ids all :query "reporting" :status "revoked"))))))))))
+
+(deftest registered-range-filter-test
+  (testing "`registered-before`/`registered-after` is the half-open range an admin reviews recent registrations with"
+    (with-clean-clients
+      (let [january (insert-client! :client_name "January")
+            march   (insert-client! :client_name "March")
+            may     (insert-client! :client_name "May")
+            all     [january march may]]
+        (t2/update! :model/OAuthClient {:client_id january} {:created_at #t "2026-01-15T00:00:00Z"})
+        (t2/update! :model/OAuthClient {:client_id march}   {:created_at #t "2026-03-15T00:00:00Z"})
+        (t2/update! :model/OAuthClient {:client_id may}     {:created_at #t "2026-05-15T00:00:00Z"})
+        (testing "`after` alone"
+          (is (= #{march may} (set (client-ids (list-clients :ids all :registered-after "2026-02-01T00:00:00Z"))))))
+        (testing "`before` alone"
+          (is (= #{january} (set (client-ids (list-clients :ids all :registered-before "2026-02-01T00:00:00Z"))))))
+        (testing "both, bounding a window"
+          (is (= [march] (client-ids (list-clients :ids all
+                                                   :registered-after  "2026-02-01T00:00:00Z"
+                                                   :registered-before "2026-04-01T00:00:00Z")))))
+        (testing "the range is half-open, so adjacent windows neither overlap nor leave a gap"
+          (is (= [march] (client-ids (list-clients :ids all :registered-after "2026-03-15T00:00:00Z"
+                                                   :registered-before "2026-05-15T00:00:00Z"))))
+          (is (= [] (client-ids (list-clients :ids all :registered-after "2026-03-15T00:00:00Z"
+                                              :registered-before "2026-03-15T00:00:00Z")))))
+        (testing "an unparseable date is rejected rather than ignored"
+          (is (=? {:errors {:registered-after string?}}
+                  (mt/user-http-request :crowberto :get 400 "ee/oauth-client-management"
+                                        :registered-after "last tuesday"))))))))
+
+(deftest revoked-range-filter-test
+  (testing "`revoked-before`/`revoked-after` narrows the record of what was revoked, and only ever matches a revoked
+            client — an active one has no `revoked_at` to compare"
+    (with-clean-clients
+      (let [early  (insert-client! :client_name "Early")
+            late   (insert-client! :client_name "Late")
+            active (insert-client! :client_name "Still Here")
+            all    [early late active]]
+        (revoke! [early late])
+        (t2/update! :model/OAuthClient {:client_id early} {:revoked_at #t "2026-04-01T00:00:00Z"})
+        (t2/update! :model/OAuthClient {:client_id late}  {:revoked_at #t "2026-06-01T00:00:00Z"})
+        (testing "a window over the revocations, with the active client never in it"
+          (is (= [late] (client-ids (list-clients :ids all :status "all"
+                                                  :revoked-after "2026-05-01T00:00:00Z")))))
+        (testing "and `before`"
+          (is (= [early] (client-ids (list-clients :ids all :status "all"
+                                                   :revoked-before "2026-05-01T00:00:00Z")))))
+        (testing "the active client is excluded even with no other narrowing, since it carries no revocation time"
+          (is (= #{early late}
+                 (set (client-ids (list-clients :ids all :status "all"
+                                                :revoked-after "2026-01-01T00:00:00Z"))))))))))
+
 (defn- last-used [client-id]
-  (:last_used_at (first (:data (only [client-id] (list-clients :status "all"))))))
+  (:last_used_at (first (:data (list-clients :ids client-id :status "all")))))
 
 (defn- set-last-used! [client-id instant]
   (t2/update! :model/OAuthClient {:client_id client-id} {:last_used_at instant}))
@@ -219,6 +353,42 @@
   "`=` is false across `java.time` classes, and which class a column comes back as varies by app database."
   [a b]
   (and (some? a) (some? b) (= (t/instant a) (t/instant b))))
+
+(deftest last-used-range-filter-test
+  (testing "`last-used-before`/`last-used-after` is the half-open range an admin narrows to the clients in use right
+            now — or to the dormant ones"
+    (with-clean-clients
+      (let [recent (insert-client! :client_name "Busy")
+            stale  (insert-client! :client_name "Quiet")
+            never  (insert-client! :client_name "Never Used")
+            all    [recent stale never]]
+        (set-last-used! recent #t "2026-06-01T00:00:00Z")
+        (set-last-used! stale  #t "2026-04-01T00:00:00Z")
+        (testing "`after` alone"
+          (is (= [recent] (client-ids (list-clients :ids all :last-used-after "2026-05-01T00:00:00Z")))))
+        (testing "`before` alone"
+          (is (= [stale] (client-ids (list-clients :ids all :last-used-before "2026-05-01T00:00:00Z")))))
+        (testing "both, bounding a window"
+          (is (= [stale] (client-ids (list-clients :ids all
+                                                   :last-used-after  "2026-03-01T00:00:00Z"
+                                                   :last-used-before "2026-05-01T00:00:00Z")))))
+        (testing "the range is half-open, so adjacent windows neither overlap nor leave a gap"
+          (is (= [recent] (client-ids (list-clients :ids all :last-used-after "2026-06-01T00:00:00Z"))))
+          (is (= [] (client-ids (list-clients :ids all :last-used-after "2026-06-01T00:00:00Z"
+                                              :last-used-before "2026-06-01T00:00:00Z")))))
+        (testing "a client that has never been used is in neither half of the range"
+          (is (not (contains? (set (client-ids (list-clients :ids all :last-used-before "2030-01-01T00:00:00Z")))
+                              never)))
+          (is (not (contains? (set (client-ids (list-clients :ids all :last-used-after "2000-01-01T00:00:00Z")))
+                              never))))
+        (testing "`total` counts the same clients the rows do"
+          (let [response (list-clients :ids all :last-used-after "2026-01-01T00:00:00Z")]
+            (is (= 2 (:total response)))
+            (is (= 2 (count (:data response))))))
+        (testing "an unparseable date is rejected rather than ignored"
+          (is (=? {:errors {:last-used-after string?}}
+                  (mt/user-http-request :crowberto :get 400 "ee/oauth-client-management"
+                                        :last-used-after "whenever"))))))))
 
 (deftest sort-test
   (testing "every offered sort column orders the list, in both directions, so the client an admin is looking for can
@@ -242,18 +412,18 @@
             (is (=? [{:live_tokens 3, :user_count 1}
                      {:live_tokens 2, :user_count 2}
                      {:live_tokens 0, :user_count 0}]
-                    (:data (only all (list-clients :sort-column "live_tokens" :sort-direction "desc"))))))
+                    (:data (list-clients :ids all :sort-column "live_tokens" :sort-direction "desc")))))
           (doseq [[column descending] [["created_at"  [cedar beta alpha]]
                                        ["client_name" [cedar beta alpha]]
                                        ["live_tokens" [alpha beta cedar]]
                                        ["user_count"  [beta alpha cedar]]]]
             (testing (str "sorting on " column)
               (is (= descending
-                     (client-ids (only all (list-clients :sort-column column :sort-direction "desc")))))
+                     (client-ids (list-clients :ids all :sort-column column :sort-direction "desc"))))
               (is (= (reverse descending)
-                     (client-ids (only all (list-clients :sort-column column :sort-direction "asc")))))))
+                     (client-ids (list-clients :ids all :sort-column column :sort-direction "asc"))))))
           (testing "the default is newest registration first, as before any sort was offered"
-            (is (= [cedar beta alpha] (client-ids (only all (list-clients))))))
+            (is (= [cedar beta alpha] (client-ids (list-clients :ids all)))))
           (testing "a column the list cannot sort on is rejected rather than ignored"
             (is (=? {:errors {:sort-column string?}}
                     (mt/user-http-request :crowberto :get 400 "ee/oauth-client-management"
@@ -272,13 +442,13 @@
             blank    (insert-client! :client_name "")
             pair     [named nameless]]
         (is (= [nameless named]
-               (client-ids (only pair (list-clients :sort-column "client_name" :sort-direction "asc")))))
+               (client-ids (list-clients :ids pair :sort-column "client_name" :sort-direction "asc"))))
         (is (= [named nameless]
-               (client-ids (only pair (list-clients :sort-column "client_name" :sort-direction "desc")))))
+               (client-ids (list-clients :ids pair :sort-column "client_name" :sort-direction "desc"))))
         (testing "and a client whose name is the empty string sorts with it, the two being indistinguishable"
           (is (= named
-                 (last (client-ids (only [named nameless blank]
-                                         (list-clients :sort-column "client_name" :sort-direction "asc")))))))))))
+                 (last (client-ids (list-clients :ids [named nameless blank]
+                                                 :sort-column "client_name" :sort-direction "asc"))))))))))
 
 (deftest sort-by-last-used-test
   (testing "the list sorts on when each client was last used, so the busiest — or the most dormant — comes to the top"
@@ -289,9 +459,9 @@
         (set-last-used! recent #t "2026-06-01T00:00:00Z")
         (set-last-used! stale  #t "2026-04-01T00:00:00Z")
         (is (= [recent stale]
-               (client-ids (only all (list-clients :sort-column "last_used_at" :sort-direction "desc")))))
+               (client-ids (list-clients :ids all :sort-column "last_used_at" :sort-direction "desc"))))
         (is (= [stale recent]
-               (client-ids (only all (list-clients :sort-column "last_used_at" :sort-direction "asc")))))))))
+               (client-ids (list-clients :ids all :sort-column "last_used_at" :sort-direction "asc"))))))))
 
 (deftest sort-by-last-used-falls-back-to-registration-test
   (testing "a client that has never been used sorts by when it registered, so it lands among the clients last seen
@@ -307,9 +477,9 @@
         (set-last-used! used-recently #t "2026-06-01T00:00:00Z")
         (set-last-used! used-long-ago #t "2026-04-01T00:00:00Z")
         (is (= [used-recently registered-today used-long-ago]
-               (client-ids (only all (list-clients :sort-column "last_used_at" :sort-direction "desc")))))
+               (client-ids (list-clients :ids all :sort-column "last_used_at" :sort-direction "desc"))))
         (is (= [used-long-ago registered-today used-recently]
-               (client-ids (only all (list-clients :sort-column "last_used_at" :sort-direction "asc")))))))))
+               (client-ids (list-clients :ids all :sort-column "last_used_at" :sort-direction "asc"))))))))
 
 (deftest sort-by-revoked-at-test
   (testing "the Revoked tab sorts on when each client was revoked"
@@ -323,11 +493,11 @@
         (t2/update! :model/OAuthClient {:client_id mid}   {:revoked_at #t "2026-05-01T00:00:00Z"})
         (t2/update! :model/OAuthClient {:client_id late}  {:revoked_at #t "2026-06-01T00:00:00Z"})
         (is (= [late mid early]
-               (client-ids (only all (list-clients :status "revoked"
-                                                   :sort-column "revoked_at" :sort-direction "desc")))))
+               (client-ids (list-clients :ids all :status "revoked"
+                                         :sort-column "revoked_at" :sort-direction "desc"))))
         (is (= [early mid late]
-               (client-ids (only all (list-clients :status "revoked"
-                                                   :sort-column "revoked_at" :sort-direction "asc")))))))))
+               (client-ids (list-clients :ids all :status "revoked"
+                                         :sort-column "revoked_at" :sort-direction "asc"))))))))
 
 (def ^:private full-access ["mb:full"])
 
@@ -390,16 +560,16 @@
         (t2/update! :model/OAuthClient {:client_id middle} {:created_at #t "2026-02-01T00:00:00Z"})
         (t2/update! :model/OAuthClient {:client_id newest} {:created_at #t "2026-03-01T00:00:00Z"})
         (testing "newest first"
-          (is (= [newest middle oldest] (client-ids (only all (list-clients))))))
-        (let [everything (client-ids (list-clients))]
-          (testing "a page carries the whole total"
-            (let [page (list-clients :limit 2 :offset 0)]
-              (is (= (count everything) (:total page)))
-              (is (= 2 (:limit page)))
-              (is (= 0 (:offset page)))
-              (is (= (take 2 everything) (client-ids page)))))
-          (testing "and the next page is the rest, with nothing shown twice or skipped"
-            (is (= (take 2 (drop 2 everything)) (client-ids (list-clients :limit 2 :offset 2))))))))))
+          (is (= [newest middle oldest] (client-ids (list-clients :ids all)))))
+        (testing "a page carries the whole total"
+          (let [page (list-clients :ids all :limit 2 :offset 0)]
+            (is (= 3 (:total page)))
+            (is (= 2 (:limit page)))
+            (is (= 0 (:offset page)))
+            (is (= [newest middle] (client-ids page)))))
+        (testing "and the next page is the rest, with nothing shown twice or skipped"
+          (is (= [oldest] (client-ids (list-clients :ids all :limit 2 :offset 2)))))))))
+
 (defn- as-bearer [access-token method expected-status path & args]
   (apply mt/client method expected-status path
          {:request-options {:headers {"authorization" (str "Bearer " access-token)}}}
@@ -423,21 +593,31 @@
               other                                      (insert-client! :client_name "Some Other Client")]
           (testing "through that client's own bearer token"
             (is (=? [{:client_id current, :current true}]
-                    (:data (only [current] (as-bearer bearer :get 200 "ee/oauth-client-management")))))
+                    (:data (as-bearer bearer :get 200 "ee/oauth-client-management" :ids current))))
             (is (=? [{:client_id other, :current false}]
-                    (:data (only [other] (as-bearer bearer :get 200 "ee/oauth-client-management"))))))
+                    (:data (as-bearer bearer :get 200 "ee/oauth-client-management" :ids other)))))
           (testing "while a request that came with a session cookie has no current client at all"
             (is (=? [{:client_id current, :current false}]
-                    (:data (only [current] (list-clients)))))))))))
+                    (:data (list-clients :ids current))))))))))
 
 (deftest static-clients-are-hidden-test
   (testing "a statically registered client, such as the JWT bearer grant's, is in no list or count"
     (with-clean-clients
       (let [static  (insert-client! :client_name "Static" :registration_type "static")
             dynamic (insert-client! :client_name "Dynamic")]
-        (is (= [dynamic] (client-ids (only [static dynamic] (list-clients)))))
         (doseq [status ["active" "revoked" "all"]]
           (testing (str "status " status)
             (let [response (list-clients :status status)]
               (is (not-any? #{static} (client-ids response)))
-              (is (= (count (client-ids response)) (:total response))))))))))
+              (is (= (count (client-ids response)) (:total response))))))
+        (testing "named by id"
+          (is (=? {:total 1, :data [{:client_id dynamic}]}
+                  (list-clients :ids [static dynamic] :status "all"))))))))
+
+(deftest list-rejects-too-many-ids-test
+  (testing "the list caps how many client ids one request may name, so no caller can blow the database driver's
+            bind-parameter limit"
+    (let [too-many (repeatedly 1001 #(str (random-uuid)))]
+      (is (=? {:errors {:ids string?}}
+              (apply mt/user-http-request :crowberto :get 400 "ee/oauth-client-management"
+                     (mapcat (fn [id] [:ids id]) too-many)))))))

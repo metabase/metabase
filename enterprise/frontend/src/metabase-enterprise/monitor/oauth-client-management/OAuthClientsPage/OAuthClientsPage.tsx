@@ -1,9 +1,11 @@
 import type { SortingState } from "@tanstack/react-table";
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import { t } from "ttag";
 
+import { skipToken, useGetUserQuery } from "metabase/api";
 import { DebouncedSearchInput } from "metabase/common/components/DebouncedSearchInput";
 import { PaginationControls } from "metabase/common/components/PaginationControls";
+import type { UserOption } from "metabase/common/components/UserPicker";
 import { useAbortableQuery } from "metabase/common/hooks/use-abortable-query";
 import { usePageInRange } from "metabase/common/hooks/use-page-in-range";
 import { useUrlState } from "metabase/common/hooks/use-url-state";
@@ -11,10 +13,12 @@ import { usePageTitle } from "metabase/hooks/use-page-title";
 import { MonitorHeaderTitle } from "metabase/monitor/components/MonitorHeaderTitle";
 import { MonitorMain } from "metabase/monitor/components/MonitorLayout";
 import { getTabChange } from "metabase/monitor/tab-change";
+import { getTimePresetCutoff } from "metabase/monitor/time-presets";
 import { useLocation } from "metabase/router";
 import { Flex, Text } from "metabase/ui";
 import { useLazyListOAuthClientsQuery } from "metabase-enterprise/api";
 
+import { OAuthClientsFilters } from "../OAuthClientsFilters";
 import { OAuthClientsTable } from "../OAuthClientsTable";
 import { OAuthClientsTabs } from "../OAuthClientsTabs";
 
@@ -33,9 +37,17 @@ export const OAuthClientsPage = () => {
   const location = useLocation();
   const [urlState, { patchUrlState }] = useUrlState(location, urlStateConfig);
 
+  const cutoffs = useMemo(
+    () => ({
+      registeredAfter: getTimePresetCutoff(urlState.registered),
+      lastUsedAfter: getTimePresetCutoff(urlState.last_used),
+    }),
+    [urlState.registered, urlState.last_used],
+  );
+
   const { data, isLoading, isFetching, error } = useAbortableQuery(
     useLazyListOAuthClientsQuery,
-    buildListParams(urlState, PAGE_SIZE),
+    buildListParams(urlState, PAGE_SIZE, cutoffs),
   );
   const clients = data?.data;
   const total = data?.total ?? 0;
@@ -52,6 +64,15 @@ export const OAuthClientsPage = () => {
     total: isFetching || error !== undefined ? undefined : data?.total,
     onPageChange: goToPage,
   });
+
+  const { data: filteredUser } = useGetUserQuery(urlState.user ?? skipToken);
+  const selectedUser: UserOption | null = useMemo(
+    () =>
+      filteredUser === undefined || filteredUser.id !== urlState.user
+        ? null
+        : { id: filteredUser.id, label: filteredUser.common_name },
+    [filteredUser, urlState.user],
+  );
 
   const sorting: SortingState = [
     {
@@ -115,6 +136,11 @@ export const OAuthClientsPage = () => {
             placeholder={t`Search by name, client ID or redirect URI…`}
             aria-label={t`Search OAuth clients`}
             onChange={handleSearchChange}
+          />
+          <OAuthClientsFilters
+            state={urlState}
+            selectedUser={selectedUser}
+            onChange={patchUrlState}
           />
         </Flex>
 

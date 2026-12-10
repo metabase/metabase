@@ -4,6 +4,7 @@ import fetchMock from "fetch-mock";
 import {
   setupListOAuthClientsEndpoint,
   setupListOAuthClientsErrorEndpoint,
+  setupUsersEndpoints,
 } from "__support__/server-mocks";
 import {
   mockGetBoundingClientRect,
@@ -15,8 +16,15 @@ import {
 import { MonitorContent } from "metabase/monitor/components/MonitorLayout/MonitorContent";
 import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
-import type { OAuthClient, OAuthClientListResponse } from "metabase-types/api";
-import { createMockOAuthClient } from "metabase-types/api/mocks";
+import type {
+  OAuthClient,
+  OAuthClientListResponse,
+  UserListResult,
+} from "metabase-types/api";
+import {
+  createMockOAuthClient,
+  createMockUserListResult,
+} from "metabase-types/api/mocks";
 
 import { OAuthClientsPage } from "./OAuthClientsPage";
 import { PAGE_SIZE } from "./constants";
@@ -28,19 +36,28 @@ type SetupOpts = {
   listOverrides?: Partial<OAuthClientListResponse>;
   listError?: boolean;
   initialRoute?: string;
+  users?: UserListResult[];
 };
+
+const FILTERABLE_USER = createMockUserListResult({
+  id: 7,
+  common_name: "Rasta Toucan",
+});
 
 const setup = ({
   clients = [createMockOAuthClient()],
   listOverrides = {},
   listError = false,
   initialRoute = PATHNAME,
+  users = [FILTERABLE_USER],
 }: SetupOpts = {}) => {
   if (listError) {
     setupListOAuthClientsErrorEndpoint();
   } else {
     setupListOAuthClientsEndpoint(clients, listOverrides);
   }
+
+  setupUsersEndpoints(users);
 
   const page = (
     <MonitorContent>
@@ -77,6 +94,13 @@ const getHeader = (name: string) =>
   });
 
 const clickHeader = (name: string) => userEvent.click(getHeader(name));
+
+const applyFilter = async (placeholder: string, option: string) => {
+  await userEvent.click(screen.getByRole("button", { name: "Show filters" }));
+  await userEvent.click(screen.getByPlaceholderText(placeholder));
+  await userEvent.click(await screen.findByRole("option", { name: option }));
+  await userEvent.click(screen.getByRole("button", { name: "Apply" }));
+};
 
 describe("OAuthClientsPage", () => {
   beforeEach(() => {
@@ -179,6 +203,77 @@ describe("OAuthClientsPage", () => {
     await waitFor(() =>
       expect(router?.location.search).toContain("query=reporting+bot"),
     );
+  });
+
+  it("filters by when a client registered and by who connected it, back on the first page", async () => {
+    const { router } = setup({
+      listOverrides: PAGED,
+      initialRoute: `${PATHNAME}?page=2`,
+    });
+
+    await findLoadedTable();
+    await userEvent.click(screen.getByRole("button", { name: "Show filters" }));
+    await userEvent.click(screen.getByPlaceholderText("Any time"));
+    await userEvent.click(
+      await screen.findByRole("option", { name: "Past week" }),
+    );
+    await userEvent.click(screen.getByRole("textbox", { name: "User" }));
+    await userEvent.click(
+      await screen.findByRole("option", { name: "Rasta Toucan" }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Apply" }));
+
+    await waitFor(() => expect(lastListCallUrl()).toContain("user-id=7"));
+    expect(lastListCallUrl()).toContain("registered-after=");
+    expect(lastListCallUrl()).toContain("offset=0");
+    await waitFor(() =>
+      expect(router?.location.search).toContain("registered=week"),
+    );
+    expect(router?.location.search).toContain("user=7");
+    expect(router?.location.search).not.toContain("page=2");
+  });
+
+  it("filters by when a client was last used, back on the first page", async () => {
+    const { router } = setup({
+      listOverrides: PAGED,
+      initialRoute: `${PATHNAME}?page=2`,
+    });
+
+    await findLoadedTable();
+    await applyFilter("Any time, used or not", "Past hour");
+
+    await waitFor(() =>
+      expect(lastListCallUrl()).toContain("last-used-after="),
+    );
+    expect(lastListCallUrl()).toContain("offset=0");
+    await waitFor(() =>
+      expect(router?.location.search).toContain("last_used=hour"),
+    );
+    expect(router?.location.search).not.toContain("page=2");
+  });
+
+  it("clears the filters, back on the first page", async () => {
+    const { router } = setup({
+      listOverrides: PAGED,
+      initialRoute: `${PATHNAME}?page=2&registered=week&user=7`,
+    });
+
+    await findLoadedTable();
+    await userEvent.click(screen.getByRole("button", { name: "Show filters" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Clear filters" }),
+    );
+
+    await waitFor(() =>
+      expect(lastListCallUrl()).not.toContain("registered-after="),
+    );
+    expect(lastListCallUrl()).not.toContain("user-id=");
+    expect(lastListCallUrl()).toContain("offset=0");
+    await waitFor(() =>
+      expect(router?.location.search).not.toContain("registered=week"),
+    );
+    expect(router?.location.search).not.toContain("user=7");
+    expect(router?.location.search).not.toContain("page=2");
   });
 
   it.each([
