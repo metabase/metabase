@@ -76,7 +76,11 @@ export function RelativeDatePicker({
         />
         <Tabs.List className={S.TabList}>
           {tabs.map((tab) => (
-            <Tabs.Tab key={tab.direction} value={tab.direction}>
+            <Tabs.Tab
+              key={tab.direction}
+              value={tab.direction}
+              data-autofocus={tab.direction === direction || undefined}
+            >
               {tab.label}
             </Tabs.Tab>
           ))}
