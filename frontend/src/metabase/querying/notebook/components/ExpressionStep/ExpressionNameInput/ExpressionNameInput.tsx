@@ -4,19 +4,16 @@ import { t } from "ttag";
 import S from "./ExpressionNameInput.module.css";
 
 type ExpressionNameInputProps = {
-  /** The name that the pill shows, for the field's label and placeholder. */
   name: string;
   initialValue: string;
   onRename: (name: string) => void;
-  /** `moveFocus` is true for Enter and Escape. A blur leaves the focus where it went. */
   onClose: (moveFocus: boolean) => void;
 };
 
 /**
- * Edits a custom column name in place. Enter or leaving the field keeps a changed name,
- * Escape and an empty name keep the old one.
- *
- * Pointer and key events stay inside, so that the draggable pill around it doesn't react.
+ * Enter or a blur keeps a changed name. Escape and an empty name keep the old one.
+ * Only Enter and Escape ask to move the focus. Pointer and key events stay inside,
+ * so that the draggable pill around the field doesn't react.
  */
 export function ExpressionNameInput({
   name,

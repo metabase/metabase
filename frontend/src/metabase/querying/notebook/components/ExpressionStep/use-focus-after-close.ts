@@ -1,8 +1,8 @@
 import { useEffect, useRef } from "react";
 
 /**
- * Returns a ref for an element that takes the focus when `isOpen` turns false and the
- * focus was lost. The focus is lost when the focused control goes away with what closed.
+ * The ref's element takes the focus when `isOpen` turns false while no element has the
+ * focus, as when the focused control is removed with what closed.
  */
 export function useFocusAfterClose<T extends HTMLElement>(isOpen: boolean) {
   const ref = useRef<T>(null);

@@ -15,7 +15,6 @@ export type NotebookEditor = {
 
 export type NotebookEditorContextValue = {
   activeEditor: NotebookEditor | null;
-  /** True while the open editor has changes that aren't applied. */
   isDirty: boolean;
   openEditor: (
     stepId: NotebookStep["id"],

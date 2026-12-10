@@ -1,11 +1,10 @@
 import { type MouseEvent, useEffect, useRef } from "react";
 
-/** A second click within this time makes a double-click. */
 const DOUBLE_CLICK_MS = 200;
 
 /**
- * Click handler for a pill that opens on a click and renames on a double-click.
- * The click waits until it can't become a double-click.
+ * A mouse click opens only after it can't become a double-click. A keyboard click
+ * opens at once. Clicks on a button or an input inside the pill don't open it.
  */
 export function usePillClick(onOpen: (() => void) | undefined) {
   const clickTimerRef = useRef<number | undefined>(undefined);
@@ -15,8 +14,8 @@ export function usePillClick(onOpen: (() => void) | undefined) {
     const { target, currentTarget } = event;
     const control =
       target instanceof Element ? target.closest("button, input") : null;
-    const isOnControl = control != null && currentTarget.contains(control);
-    if (onOpen == null || isOnControl) {
+    const isOnControl = control !== null && currentTarget.contains(control);
+    if (onOpen === undefined || isOnControl) {
       return;
     }
 

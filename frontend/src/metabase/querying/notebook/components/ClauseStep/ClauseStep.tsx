@@ -172,7 +172,6 @@ type ClauseStepDndItemProps = {
   className?: string;
   index: number;
   readOnly: boolean;
-  /** False when the item inside takes the keyboard focus itself. */
   isFocusable?: boolean;
   children: ReactNode;
 };

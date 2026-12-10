@@ -2,11 +2,10 @@ import * as Lib from "metabase-lib";
 import { getUniqueExpressionName } from "metabase-lib/v1/queries/utils/expression";
 
 /**
- * Gives a custom column a new name. The formulas and clauses that use the column
- * follow the new name.
+ * The clauses that use the column follow the new name. A name that is taken gets a suffix.
  *
- * This file stays apart from `./utils`, which loads the formula editor, so that the
- * step can rename a column without loading CodeMirror at first paint.
+ * This file stays apart from `./utils`, which loads CodeMirror, so that the step can
+ * rename a column without loading the editor at first paint.
  */
 export function renameExpression(
   query: Lib.Query,

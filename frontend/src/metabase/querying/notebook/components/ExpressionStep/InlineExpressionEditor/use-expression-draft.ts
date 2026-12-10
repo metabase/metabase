@@ -34,7 +34,6 @@ type UseExpressionDraftOptions = {
   query: Lib.Query;
   stageIndex: number;
   target: NotebookEditorTarget;
-  /** The name the user gave a new column before it is added. */
   customName: string | undefined;
   expressionIndex: number | undefined;
   availableColumns: Lib.ColumnMetadata[];
@@ -269,7 +268,7 @@ export function useExpressionDraft({
     isLoading: initialDraft == null,
     isDirty:
       initialDraft != null &&
-      (source !== initialDraft.source || customName != null),
+      (source !== initialDraft.source || customName !== undefined),
     isApplying,
     source,
     error,

@@ -1,6 +1,5 @@
 import { t } from "ttag";
 
-/** The keyboard help of a pill, for the actions that it has. */
 export function getPillDescription(
   canOpen: boolean,
   canRename: boolean,

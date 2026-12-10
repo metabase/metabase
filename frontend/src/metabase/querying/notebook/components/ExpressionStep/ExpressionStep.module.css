@@ -1,4 +1,3 @@
-/* Keeps a pill with a long name inside the cell, so that its name ends with an ellipsis. */
 .item {
   min-width: 0;
   max-width: 100%;

@@ -18,7 +18,6 @@ import { renameExpression } from "./rename-expression";
 import { useFocusAfterClose } from "./use-focus-after-close";
 
 type DraftCustomName = {
-  /** The editor session of the new column that has this name. */
   session: number;
   name: string;
 };
@@ -44,7 +43,7 @@ export const ExpressionStep = ({
   const addButtonRef =
     useFocusAfterClose<HTMLButtonElement>(isNewColumnDrafted);
   const customName =
-    editor != null && draftCustomName?.session === editor.session
+    editor !== null && draftCustomName?.session === editor.session
       ? draftCustomName.name
       : undefined;
 
@@ -82,7 +81,7 @@ export const ExpressionStep = ({
       addButtonRef.current?.focus();
     };
     const removesEditor =
-      editor != null && (isEdited(clause) || expressions.length === 1);
+      editor !== null && (isEdited(clause) || expressions.length === 1);
     if (removesEditor) {
       runAfterDiscard(() => {
         closeEditor();
@@ -103,7 +102,7 @@ export const ExpressionStep = ({
   ): ExpressionPillRename => ({
     name,
     onStart: () => {
-      if (editor == null) {
+      if (editor === null) {
         return true;
       }
       if (isDirty) {
@@ -160,7 +159,7 @@ export const ExpressionStep = ({
         {editor?.target.type === "new" && (
           <ExpressionPill
             name={customName ?? draftName ?? t`Untitled`}
-            isPlaceholder={customName == null && draftName == null}
+            isPlaceholder={customName === undefined && draftName === undefined}
             isSelected
             rename={getDraftRename(editor.session)}
             onRemove={() => runAfterDiscard(closeEditor)}

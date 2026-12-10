@@ -2,7 +2,14 @@ import cx from "classnames";
 import { type KeyboardEvent, type MouseEvent, useRef, useState } from "react";
 import { t } from "ttag";
 
-import { Ellipsified, Icon, Tooltip, UnstyledButton } from "metabase/ui";
+import {
+  Box,
+  Ellipsified,
+  Flex,
+  Icon,
+  Tooltip,
+  UnstyledButton,
+} from "metabase/ui";
 
 import { ExpressionNameInput } from "../ExpressionNameInput";
 import { useFocusAfterClose } from "../use-focus-after-close";
@@ -12,18 +19,16 @@ import { usePillClick } from "./use-pill-click";
 import { getPillDescription } from "./utils";
 
 export type ExpressionPillRename = {
-  /** The name to edit. It can differ from the translated name that the pill shows. */
+  /** The untranslated name. The pill can show a translated one. */
   name: string;
-  /** Called before the name field opens. Return false to keep it closed. */
+  /** Return false to keep the name field closed. */
   onStart: () => boolean;
   onRename: (name: string) => void;
 };
 
 type ExpressionPillProps = {
   name: string;
-  /** True when the name only stands in for one the column doesn't have yet. */
   isPlaceholder?: boolean;
-  /** True while the column's formula is open in the editor. */
   isSelected?: boolean;
   hasUnsavedChanges?: boolean;
   readOnly?: boolean;
@@ -33,9 +38,6 @@ type ExpressionPillProps = {
 };
 
 /**
- * A custom column. A click opens its formula, a double-click or F2 renames it.
- * The pill is a tab stop, and Enter or Space opens the formula.
- *
  * Removing the column drops a name that is still being typed, so that the field can't
  * rename the column after it is gone, or another column that takes its place.
  */
@@ -78,7 +80,8 @@ export function ExpressionPill({
 
   const handleDoubleClick = (event: MouseEvent<HTMLDivElement>) => {
     const isOnButton =
-      event.target instanceof Element && event.target.closest("button") != null;
+      event.target instanceof Element &&
+      event.target.closest("button") !== null;
     if (!isRenaming && !isOnButton) {
       startRename();
     }
@@ -93,11 +96,11 @@ export function ExpressionPill({
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const isPillFocused = event.target === event.currentTarget;
-    if (rename != null && event.key === "F2") {
+    if (rename !== undefined && event.key === "F2") {
       event.preventDefault();
       startRename();
     } else if (
-      onOpen != null &&
+      onOpen !== undefined &&
       isPillFocused &&
       (event.key === "Enter" || event.key === " ")
     ) {
@@ -107,39 +110,61 @@ export function ExpressionPill({
   };
 
   return (
-    <div
+    <Flex
       ref={pillRef}
       className={cx(S.pill, {
         [S.isSelected]: isSelected,
         [S.isRenaming]: isRenaming,
         [S.isReadOnly]: readOnly,
       })}
+      align="center"
+      gap="sm"
+      maw="100%"
+      h="2.25rem"
+      m="2px"
+      pl="0.375rem"
+      pr="0.625rem"
+      c="text-primary-inverse"
+      fz="md"
+      fw="bold"
+      lh={1.22}
       role={isInteractive ? "group" : undefined}
       aria-label={isInteractive ? name : undefined}
-      aria-description={getPillDescription(onOpen != null, rename != null)}
+      aria-description={getPillDescription(
+        onOpen !== undefined,
+        rename !== undefined,
+      )}
       aria-current={isSelected ? "true" : undefined}
-      aria-keyshortcuts={rename != null ? "F2" : undefined}
+      aria-keyshortcuts={rename !== undefined ? "F2" : undefined}
       tabIndex={isInteractive ? 0 : undefined}
       data-testid="expression-pill"
       onClick={handleClick}
-      onDoubleClick={rename != null ? handleDoubleClick : undefined}
+      onDoubleClick={rename !== undefined ? handleDoubleClick : undefined}
       onKeyDown={isInteractive ? handleKeyDown : undefined}
     >
       {hasUnsavedChanges && (
         <Tooltip label={t`This formula has changes that aren't applied yet`}>
-          <span
+          <Box
+            component="span"
             className={S.unsavedDot}
+            w="0.375rem"
+            h="0.375rem"
             role="img"
             aria-label={t`Unapplied changes`}
           />
         </Tooltip>
       )}
-      <span
+      <Flex
+        component="span"
         className={cx(S.name, {
           [S.isPlaceholder]: isPlaceholder && !isRenaming,
         })}
+        align="center"
+        miw={0}
+        h="1.5rem"
+        px="0.25rem"
       >
-        {rename != null && isRenaming ? (
+        {rename !== undefined && isRenaming ? (
           <ExpressionNameInput
             name={name}
             initialValue={isPlaceholder ? "" : rename.name}
@@ -151,7 +176,7 @@ export function ExpressionPill({
             {name}
           </Ellipsified>
         )}
-      </span>
+      </Flex>
       {onRemove != null && (
         <UnstyledButton
           className={S.remove}
@@ -165,6 +190,6 @@ export function ExpressionPill({
           <Icon name="close" size={16} />
         </UnstyledButton>
       )}
-    </div>
+    </Flex>
   );
 }
