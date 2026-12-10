@@ -47,6 +47,7 @@ import {
   getQuestionIdFromVirtualTableId,
   getQuestionVirtualTableId,
   getSourceTableOrCardId,
+  isAdhocCard,
   toLegacyTableId,
 } from "./adhoc-card";
 import {
@@ -74,21 +75,27 @@ import {
   readQuestionParts,
 } from "./question-parts";
 import { readQuestionSeries, restoreCardDraft } from "./restore-session";
+import { isNativeDatasetQuery } from "./summarized-query";
 import { getSummaryBase } from "./summary/utils";
 
 type EditCardQueryOptions = {
   /** Open the panel on a new query in the notebook, not on the card's data */
   isNewQuery?: boolean;
+  /** Open the panel on a new SQL query */
+  isNewSql?: boolean;
 };
 
 /** Opens the side panel on a dashboard card's query. */
 export const editCardQuery =
-  (dashcardId: DashCardId, { isNewQuery = false }: EditCardQueryOptions = {}) =>
+  (
+    dashcardId: DashCardId,
+    { isNewQuery = false, isNewSql = false }: EditCardQueryOptions = {},
+  ) =>
   (dispatch: Dispatch) =>
     dispatch(
       setSidebar({
         name: SIDEBAR_NAME.cardQuery,
-        props: { dashcardId, isNewQuery },
+        props: { dashcardId, isNewQuery, isNewSql },
       }),
     );
 
@@ -705,4 +712,62 @@ export const setCardDisplayType =
         },
       }),
     );
+  };
+
+/**
+ * PROTOTYPE: puts a SQL query on a dashboard card, and runs it. A SQL card that the dashboard
+ * owns (not saved yet, or saved as a dashboard question) changes in place; any other one becomes
+ * a copy that the dashboard owns, so a shared question never changes. A SQL card has one query:
+ * no other series, and no card filters connected to the old one.
+ */
+export const applySqlCard =
+  ({
+    dashcardId,
+    datasetQuery,
+  }: {
+    dashcardId: DashCardId;
+    datasetQuery: Card["dataset_query"];
+  }) =>
+  (dispatch: Dispatch, getState: GetState) => {
+    const previous = getDashCardById(getState(), dashcardId);
+    if (previous == null) {
+      return;
+    }
+    const previousCard = isQuestionDashCard(previous)
+      ? previous.card
+      : undefined;
+    const keepsCard =
+      previousCard != null &&
+      isNativeDatasetQuery(previousCard.dataset_query) &&
+      (isAdhocCard(previousCard) || previousCard.dashboard_id != null);
+    const question = selectQuestionFromCardBuilder(getState())({
+      ...(keepsCard ? previousCard : {}),
+      display: keepsCard ? previousCard.display : "table",
+      visualization_settings: keepsCard
+        ? previousCard.visualization_settings
+        : {},
+      dataset_query: datasetQuery,
+    });
+    const card: EditedCard = {
+      ...question.card(),
+      id: keepsCard ? previousCard.id : generateAdhocCardId(),
+      name: keepsCard ? previousCard.name : t`SQL query`,
+      hasEditedQuery: true,
+    };
+    dispatch(
+      setDashCardAttributes({
+        id: dashcardId,
+        attributes: {
+          card,
+          card_id: card.id,
+          series: [],
+          // a new card is a placeholder until then: it becomes a question card
+          ...(keepsCard
+            ? {}
+            : { parameter_mappings: [], visualization_settings: {} }),
+        },
+      }),
+    );
+    const dashcard = getDashCardById(getState(), dashcardId);
+    dispatch(fetchCardData(card, dashcard, { reload: true, clearCache: true }));
   };

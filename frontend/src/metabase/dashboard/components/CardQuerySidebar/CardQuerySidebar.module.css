@@ -74,3 +74,34 @@
   flex: 1;
   min-height: 0;
 }
+
+/* PROTOTYPE: a SQL card's query: the database, the editor, and "Run" */
+.SqlEditor {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--mantine-spacing-md);
+  min-height: 0;
+  padding: 0 var(--mantine-spacing-lg) var(--mantine-spacing-lg);
+}
+
+.SqlCode {
+  flex: 1;
+  min-height: 12rem;
+  overflow: auto;
+  border: 1px solid var(--mb-color-border-neutral);
+  border-radius: var(--mantine-radius-md);
+}
+
+/* The error of the SQL's last run */
+.SqlError {
+  max-height: 8rem;
+  overflow: auto;
+  padding: var(--mantine-spacing-sm) var(--mantine-spacing-md);
+  border-radius: var(--mantine-radius-md);
+  background-color: var(--mb-color-background_surface-error-subtle);
+  font-family: var(--mb-default-monospace-font-family);
+  font-size: var(--mantine-font-size-sm);
+  white-space: pre-wrap;
+  color: var(--mb-color-feedback-negative-strong);
+}

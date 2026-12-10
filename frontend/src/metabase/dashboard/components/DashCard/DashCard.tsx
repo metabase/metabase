@@ -398,6 +398,7 @@ function DashCardInner({
   // on its query. Not for SQL questions or models. A card that the visualizer
   // combined opens too: the panel reads its questions as its series.
   const mode = useDashboardMode();
+  const [prototypeVersion] = usePrototypeSetting(PROTOTYPE_VERSION);
   const canBuildQuery =
     isEditing &&
     question != null &&
@@ -406,7 +407,10 @@ function DashCardInner({
     (isAdhocCard(dashcard.card) ||
       question.type() === "question" ||
       question.type() === "metric") &&
-    canEditQuery(question.query());
+    // Version B and later edit a SQL card's SQL in the panel
+    (canEditQuery(question.query()) ||
+      (prototypeVersion !== "a" &&
+        Lib.queryDisplayInfo(question.query()).isNative));
   // In "Style", a card shows its essential style choices on hover, in place
   // of the card's own buttons, which belong to "Build"
   const showsStyleBar =
@@ -433,7 +437,6 @@ function DashCardInner({
 
   // PROTOTYPE (Version B): in "Build", a card shows nothing on hover. What its toolbar had is in
   // the menu that a right-click on the card opens.
-  const [prototypeVersion] = usePrototypeSetting(PROTOTYPE_VERSION);
   const hasContextMenu =
     prototypeVersion !== "a" && isEditingDashboardLayout && !showsStyleBar;
   const [contextMenuPosition, setContextMenuPosition] =

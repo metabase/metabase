@@ -8,6 +8,7 @@ import { LINKED_CARD_IDS_SETTING, getSplitCounts } from "./actions";
 import { type CardDraft, EMPTY_DRAFT } from "./card-draft";
 import { useRememberedCardDraft } from "./card-drafts";
 import { restoreCardDraft } from "./restore-session";
+import { isNativeDatasetQuery } from "./summarized-query";
 
 /**
  * The card's series and groupings: the ones edited in this session or, e.g. after a reload, read
@@ -17,7 +18,11 @@ export function useCardDraft(dashcard: DashboardCard): CardDraft {
   const buildQuestion = useQuestionFromCardBuilder();
   const rememberedDraft = useRememberedCardDraft(dashcard.id);
   const restoredDraft = useMemo(() => {
-    if (!isQuestionDashCard(dashcard)) {
+    // a SQL card has no series or groupings: the panel edits its SQL instead
+    if (
+      !isQuestionDashCard(dashcard) ||
+      isNativeDatasetQuery(dashcard.card.dataset_query)
+    ) {
       return EMPTY_DRAFT;
     }
     const linkedCardIds =

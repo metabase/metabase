@@ -33,8 +33,10 @@ import { SeriesDetail, getSeriesItems } from "./DisplaySeries";
 import { ChartSettings, DisplaySettings, type StyleTab } from "./DisplayTab";
 import DisplayS from "./DisplayTab.module.css";
 import { SeriesQueryEditor } from "./SeriesQueryEditor";
+import { SqlQueryEditor } from "./SqlQueryEditor";
 import { applyCardDraft } from "./actions";
 import type { CardDraft } from "./card-draft";
+import { isNativeDatasetQuery } from "./summarized-query";
 import { useCardDisplay } from "./use-card-display";
 import { useCardDraft } from "./use-card-draft";
 
@@ -73,6 +75,9 @@ export function CardQuerySidebar() {
       startsWithNewQuery={
         "isNewQuery" in sidebar.props && sidebar.props.isNewQuery === true
       }
+      startsWithNewSql={
+        "isNewSql" in sidebar.props && sidebar.props.isNewSql === true
+      }
       onClose={closeSidebar}
     />
   );
@@ -81,11 +86,14 @@ export function CardQuerySidebar() {
 function CardPanel({
   dashcard,
   startsWithNewQuery,
+  startsWithNewSql,
   onClose,
 }: {
   dashcard: DashboardCard;
   /** Open on a new query in the notebook, as "New" in the "Add" panel does */
   startsWithNewQuery: boolean;
+  /** Open on a new SQL query, as "New > SQL query" in the "Add" panel does */
+  startsWithNewSql: boolean;
   onClose: () => void;
 }) {
   const dispatch = useDispatch();
@@ -119,6 +127,28 @@ function CardPanel({
             </Text>
           </>
         )}
+      </Box>
+    );
+  }
+
+  // Version B and later: a SQL card is edited as SQL, not as series and groupings
+  const isSqlCard =
+    version !== "a" &&
+    (startsWithNewSql ||
+      (isQuestionDashCard(dashcard) &&
+        isNativeDatasetQuery(dashcard.card.dataset_query)));
+  if (isSqlCard) {
+    return (
+      <Box
+        component="aside"
+        className={cx(S.Sidebar, S.isWide)}
+        data-testid="card-query-sidebar"
+      >
+        <PanelHeader title={t`SQL query`} onClose={onClose} />
+        <SqlQueryEditor
+          dashcardId={dashcard.id}
+          card={isQuestionDashCard(dashcard) ? dashcard.card : undefined}
+        />
       </Box>
     );
   }

@@ -1,10 +1,14 @@
 import { useCallback } from "react";
 import { t } from "ttag";
 
-import { canUserCreateQueries } from "metabase/current-user";
+import {
+  canUserCreateNativeQueries,
+  canUserCreateQueries,
+} from "metabase/current-user";
 import { useDashboardContext } from "metabase/dashboard/context";
+import { PROTOTYPE_VERSION, usePrototypeSetting } from "metabase/prototype";
 import { useDispatch, useSelector } from "metabase/redux";
-import { ActionIcon, Box, Button, Flex, Icon, Text } from "metabase/ui";
+import { ActionIcon, Box, Button, Flex, Icon, Menu, Text } from "metabase/ui";
 import type { CardId } from "metabase-types/api";
 
 import { addEmptyCard, addMeasureCard } from "../CardQuerySidebar";
@@ -15,6 +19,8 @@ export function AddCardSidebar() {
   const { dashboard, selectedTabId, addCardToDashboard, closeSidebar } =
     useDashboardContext();
   const canCreateQueries = useSelector(canUserCreateQueries);
+  const canCreateNativeQueries = useSelector(canUserCreateNativeQueries);
+  const [version] = usePrototypeSetting(PROTOTYPE_VERSION);
   const dispatch = useDispatch();
   const handleAddCard = useCallback(
     (cardId: CardId) => {
@@ -40,13 +46,33 @@ export function AddCardSidebar() {
       <Flex className={S.addPanelHeader}>
         <Text fw="bold" lh="1rem">{t`Add`}</Text>
         <Flex align="center" gap="md">
-          {canCreateQueries && (
-            <Button
-              rightSection={<Icon name="add" />}
-              // a new card whose query is written here, in the notebook
-              onClick={() => dispatch(addEmptyCard({ isNewQuery: true }))}
-            >{t`New`}</Button>
-          )}
+          {canCreateQueries &&
+            (version === "a" ? (
+              <Button
+                rightSection={<Icon name="add" />}
+                // a new card whose query is written here, in the notebook
+                onClick={() => dispatch(addEmptyCard({ isNewQuery: true }))}
+              >{t`New`}</Button>
+            ) : (
+              // Version B and later: a new card from the notebook, or from SQL
+              <Menu position="bottom-end">
+                <Menu.Target>
+                  <Button rightSection={<Icon name="add" />}>{t`New`}</Button>
+                </Menu.Target>
+                <Menu.Dropdown>
+                  <Menu.Item
+                    leftSection={<Icon name="notebook" />}
+                    onClick={() => dispatch(addEmptyCard({ isNewQuery: true }))}
+                  >{t`Question`}</Menu.Item>
+                  {canCreateNativeQueries && (
+                    <Menu.Item
+                      leftSection={<Icon name="sql" />}
+                      onClick={() => dispatch(addEmptyCard({ isNewSql: true }))}
+                    >{t`SQL query`}</Menu.Item>
+                  )}
+                </Menu.Dropdown>
+              </Menu>
+            ))}
           <ActionIcon
             variant="subtle"
             w="2rem"

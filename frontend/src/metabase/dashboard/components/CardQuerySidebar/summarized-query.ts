@@ -31,3 +31,18 @@ export function isSummarizedNotebookQuery(datasetQuery: unknown): boolean {
   // the legacy format
   return type === "query" && isRecord(query) && hasItems(query.aggregation);
 }
+
+/** PROTOTYPE: whether a query, as the API returns it, is written in SQL (or another native language) */
+export function isNativeDatasetQuery(datasetQuery: unknown): boolean {
+  if (!isRecord(datasetQuery)) {
+    return false;
+  }
+  const { stages, type } = datasetQuery;
+  if (Array.isArray(stages)) {
+    const stageList: unknown[] = stages;
+    const firstStage = stageList[0];
+    return isRecord(firstStage) && firstStage["lib/type"] === NATIVE_STAGE_TYPE;
+  }
+  // the legacy format
+  return type === "native";
+}
