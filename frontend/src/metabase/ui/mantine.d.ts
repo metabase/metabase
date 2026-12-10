@@ -9,7 +9,7 @@ declare module "@mantine/core" {
   /**
    * Add more theme options to Mantine's `theme.other` field using this type.
    *
-   * Refer to [https://v6.mantine.dev/theming/theme-object/#other]
+   * Refer to [https://v9.mantine.dev/theming/theme-object/#other]
    **/
   export interface MantineThemeOther {
     colorScheme: "light" | "dark";
