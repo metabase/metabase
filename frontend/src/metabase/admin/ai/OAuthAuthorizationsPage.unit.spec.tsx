@@ -179,7 +179,29 @@ describe("OAuthAuthorizationsPage", () => {
     });
 
     const table = await screen.findByTestId("oauth-authorizations-table");
-    expect(within(table).getByText("Denied")).toBeInTheDocument();
+    expect(
+      within(table).getByTestId("oauth-event-badge-denied"),
+    ).toHaveTextContent("Denied");
+  });
+
+  it("renders a revoked event with the revoking admin", async () => {
+    setup({
+      response: createMockListOAuthAuthorizationsResponse({
+        data: [
+          createMockOAuthAuthorization({
+            event_type: "revoked",
+            user_email: "admin@example.com",
+          }),
+        ],
+        total: 1,
+      }),
+    });
+
+    const table = await screen.findByTestId("oauth-authorizations-table");
+    expect(
+      within(table).getByTestId("oauth-event-badge-revoked"),
+    ).toHaveTextContent("Revoked");
+    expect(within(table).getByText("admin@example.com")).toBeInTheDocument();
   });
 
   it("does not filter by event type by default", async () => {
@@ -292,6 +314,21 @@ describe("OAuthAuthorizationsPage", () => {
       rowWith("MCP Client B", "Approved", "approver@example.com"),
     ).toHaveLength(1);
     expect(within(table).queryByText("Denied")).not.toBeInTheDocument();
+  });
+
+  it("offers the revoked event type in the filter and requests it", async () => {
+    setup();
+
+    await screen.findByTestId("oauth-authorizations-table");
+
+    await userEvent.click(screen.getByLabelText("Filter by event"));
+    await userEvent.click(
+      await screen.findByRole("option", { name: "Revoked" }),
+    );
+
+    await waitFor(() => {
+      expect(lastCallUrl()).toContain("event-type=revoked");
+    });
   });
 
   it("requests the next page when paginating", async () => {
