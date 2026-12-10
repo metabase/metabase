@@ -37,8 +37,8 @@ describe("QueryFilterBar boolean operators", () => {
         ["false", "is false", "none", true],
       ],
       [
-        ["is-null", "Is empty", "none", false],
-        ["not-null", "Not empty", "none", false],
+        ["is-null", "is empty", "none", false],
+        ["not-null", "not empty", "none", false],
       ],
     ]);
   });

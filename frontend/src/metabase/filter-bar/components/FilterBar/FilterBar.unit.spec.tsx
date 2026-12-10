@@ -871,7 +871,7 @@ describe("FilterBar", () => {
 
       expect(queryRangeInput()).not.toBeInTheDocument();
       expect(
-        screen.getByRole("option", { name: "Relative date range…" }),
+        await screen.findByRole("option", { name: "Relative date range…" }),
       ).toBeInTheDocument();
       expect(getEditor()).toHaveTextContent("Created At");
       expect(onChange).not.toHaveBeenCalled();
