@@ -8,7 +8,7 @@ import { useMetadataToasts } from "metabase/common/hooks";
 import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
 import { useSelector } from "metabase/redux";
 import { useParams } from "metabase/router";
-import { canCreateTransforms } from "metabase/transforms/selectors";
+import { canCreatePythonLibraries } from "metabase/transforms/selectors";
 import { Alert, Box, Card, Stack } from "metabase/ui";
 import type * as Urls from "metabase/urls";
 import { isResourceNotFoundError } from "metabase/utils/errors";
@@ -41,7 +41,7 @@ type PythonLibraryEditorProps = {
 function PythonLibraryEditor({ path }: PythonLibraryEditorProps) {
   const [source, setSource] = useState(EMPTY_LIBRARY_SOURCE);
   const isRemoteSyncReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
-  const canCreate = useSelector(canCreateTransforms);
+  const canCreate = useSelector(canCreatePythonLibraries);
 
   const {
     data: library,

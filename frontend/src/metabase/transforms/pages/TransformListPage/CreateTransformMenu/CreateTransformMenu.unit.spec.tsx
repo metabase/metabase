@@ -37,12 +37,83 @@ const USER = createMockUser({
   permissions: createMockUserPermissions({
     can_access_transforms: true,
     can_create_transforms: true,
+    can_create_transform_collections: true,
   }),
 });
+
+type SetupOpts = {
+  canCreateTransforms: boolean;
+  canCreateCollections: boolean;
+};
+
+function setup({ canCreateTransforms, canCreateCollections }: SetupOpts) {
+  setupDatabasesEndpoints([createMockDatabase()]);
+  renderWithProviders(<CreateTransformMenu />, {
+    withRouter: true,
+    storeInitialState: createMockState({
+      currentUser: createMockUser({
+        permissions: createMockUserPermissions({
+          can_access_transforms: true,
+          can_create_transforms: canCreateTransforms,
+          can_create_transform_collections: canCreateCollections,
+        }),
+      }),
+    }),
+  });
+}
 
 describe("CreateTransformMenu", () => {
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  it("offers only folders to a user who can create folders and not transforms", async () => {
+    setup({ canCreateTransforms: false, canCreateCollections: true });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Create a transform" }),
+    );
+
+    expect(
+      await screen.findByRole("menuitem", { name: /SQL query/ }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("menuitem", { name: /Query builder/ }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("menuitem", { name: /Copy of a saved question/ }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("menuitem", { name: /Transform folder/ }),
+    ).toBeEnabled();
+  });
+
+  it("offers only transforms to a user who can create transforms and not folders", async () => {
+    setup({ canCreateTransforms: true, canCreateCollections: false });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Create a transform" }),
+    );
+
+    expect(
+      await screen.findByRole("menuitem", { name: /SQL query/ }),
+    ).toBeEnabled();
+    expect(
+      screen.getByRole("menuitem", { name: /Transform folder/ }),
+    ).toBeDisabled();
+  });
+
+  it("disables the button with a permission tooltip for a user who can create neither", async () => {
+    setup({ canCreateTransforms: false, canCreateCollections: false });
+
+    const button = await screen.findByRole("button", {
+      name: "Create a transform",
+    });
+    expect(button).toBeDisabled();
+    await userEvent.hover(button);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "You don't have permission to create transforms",
+    );
   });
 
   it("shows the SQL query item", async () => {

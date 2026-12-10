@@ -60,6 +60,10 @@ export interface UserPermissions {
   can_create_native_queries?: boolean;
   can_access_transforms?: boolean;
   can_create_transforms?: boolean;
+  can_create_transform_collections?: boolean;
+  can_create_transform_jobs?: boolean;
+  can_create_transform_tags?: boolean;
+  can_create_python_libraries?: boolean;
   is_group_manager?: boolean;
   is_data_analyst?: boolean;
   can_access_data_model?: boolean;

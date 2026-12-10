@@ -3,6 +3,7 @@ import type { TagDescription } from "@reduxjs/toolkit/query";
 import type { TagType } from "metabase/api/tags";
 import {
   TAG_TYPES,
+  invalidateRemoteSyncContentTags,
   provideCollectionTags,
   provideDatabaseTags,
   provideFieldListTags,
@@ -93,6 +94,14 @@ export function invalidateTags(
   tags: TagDescription<EnterpriseTagType>[],
 ): TagDescription<EnterpriseTagType>[] {
   return !error ? tags : [];
+}
+
+export function invalidateEnterpriseRemoteSyncContentTags(): TagDescription<EnterpriseTagType>[] {
+  return [
+    ...invalidateRemoteSyncContentTags(),
+    tag("transform-job"),
+    tag("python-transform-library"),
+  ];
 }
 
 export function provideMfaStatusTags(): TagDescription<EnterpriseTagType>[] {

@@ -10,6 +10,18 @@ export const canAccessTransforms = (state: State): boolean =>
 export const canCreateTransforms = (state: State): boolean =>
   getUser(state)?.permissions?.can_create_transforms ?? false;
 
+export const canCreateTransformCollections = (state: State): boolean =>
+  getUser(state)?.permissions?.can_create_transform_collections ?? false;
+
+export const canCreateTransformJobs = (state: State): boolean =>
+  getUser(state)?.permissions?.can_create_transform_jobs ?? false;
+
+export const canCreateTransformTags = (state: State): boolean =>
+  getUser(state)?.permissions?.can_create_transform_tags ?? false;
+
+export const canCreatePythonLibraries = (state: State): boolean =>
+  getUser(state)?.permissions?.can_create_python_libraries ?? false;
+
 export const getShouldShowTransformsUpsell = createSelector(
   (state: State) => getSetting(state, "is-hosted?"),
   (state: State) => getTokenFeature(state, "transforms-basic"),

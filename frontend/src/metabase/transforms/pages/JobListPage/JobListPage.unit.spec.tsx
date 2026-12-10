@@ -10,6 +10,7 @@ import {
   setupUpdateTransformJobEndpoint,
   setupUserMetabotPermissionsEndpoint,
 } from "__support__/server-mocks";
+import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state/state";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
 import { Route } from "metabase/router";
@@ -18,6 +19,7 @@ import type { TransformJob, TransformJobId } from "metabase-types/api";
 import {
   createMockTransformJob,
   createMockUser,
+  createMockUserPermissions,
 } from "metabase-types/api/mocks";
 
 import { JobListPage } from "./JobListPage";
@@ -74,13 +76,19 @@ jest.mock("metabase/ui/components/data-display/TreeTable/TreeTable", () => {
   };
 });
 
+type SetupOpts = {
+  jobs: TransformJob[];
+  isAdmin?: boolean;
+  canCreateJobs?: boolean;
+  isRemoteSyncReadOnly?: boolean;
+};
+
 async function setup({
   jobs,
   isAdmin = false,
-}: {
-  jobs: TransformJob[];
-  isAdmin?: boolean;
-}) {
+  canCreateJobs = true,
+  isRemoteSyncReadOnly = false,
+}: SetupOpts) {
   setupUserMetabotPermissionsEndpoint();
   setupListTransformJobsEndpoint(jobs);
   jobs.forEach(setupUpdateTransformJobEndpoint);
@@ -93,7 +101,16 @@ async function setup({
       withRouter: true,
       initialRoute: path,
       storeInitialState: createMockState({
-        currentUser: createMockUser({ is_superuser: isAdmin }),
+        currentUser: createMockUser({
+          is_superuser: isAdmin,
+          permissions: createMockUserPermissions({
+            can_create_transform_jobs: canCreateJobs,
+          }),
+        }),
+        settings: mockSettings({
+          "git-sync-enabled": isRemoteSyncReadOnly,
+          "git-sync-type": isRemoteSyncReadOnly ? "read-only" : "read-write",
+        }),
       }),
     },
   );
@@ -108,6 +125,39 @@ async function findRow(jobId: number) {
 }
 
 describe("JobListPage", () => {
+  it("disables New with a permission tooltip for a user who cannot create jobs", async () => {
+    await setup({ jobs: [], canCreateJobs: false });
+    const button = screen.getByRole("button", { name: /New/ });
+    expect(button).toBeDisabled();
+    expect(screen.queryByRole("link", { name: /New/ })).not.toBeInTheDocument();
+    await userEvent.hover(button);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "You don't have permission to create jobs",
+    );
+  });
+
+  it("disables New with a read-only tooltip where synced content is read-only", async () => {
+    await setup({
+      jobs: [],
+      canCreateJobs: false,
+      isRemoteSyncReadOnly: true,
+    });
+    const button = screen.getByRole("button", { name: /New/ });
+    expect(button).toBeDisabled();
+    await userEvent.hover(button);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Jobs can't be created while synced content is read-only here",
+    );
+  });
+
+  it("offers New as a link for a user who can create jobs", async () => {
+    await setup({ jobs: [] });
+    expect(screen.getByRole("link", { name: /New/ })).toHaveAttribute(
+      "href",
+      Urls.newTransformJob(),
+    );
+  });
+
   it("hides the bulk-action menu for admins when there are no jobs", async () => {
     await setup({ jobs: [], isAdmin: true });
     expect(screen.queryByLabelText("ellipsis icon")).not.toBeInTheDocument();
@@ -324,7 +374,12 @@ function setupWithJobsServer(jobs: TransformJob[]) {
       withUndos: true,
       initialRoute: path,
       storeInitialState: createMockState({
-        currentUser: createMockUser({ is_superuser: true }),
+        currentUser: createMockUser({
+          is_superuser: true,
+          permissions: createMockUserPermissions({
+            can_create_transform_jobs: true,
+          }),
+        }),
       }),
     },
   );

@@ -235,6 +235,30 @@ describe("TransformGraphRunListPage", () => {
     expect(member).toHaveTextContent("Products normalized");
   });
 
+  it("disables cancel with a permission tooltip for a run the user cannot cancel", async () => {
+    const startedJob = createMockTransformGraphRun({
+      run_type: "job",
+      id: 103,
+      entity_id: 3,
+      name: "Weekly rollups",
+      run_method: "cron",
+      status: "started",
+      can_cancel: false,
+    });
+    setupListJobRunTransformRunsEndpoint(3, 103, []);
+    setup({ runs: [startedJob] });
+
+    await userEvent.click(await screen.findByText("Weekly rollups"));
+
+    const sidebar = await screen.findByTestId("transform-graph-run-sidebar");
+    const button = within(sidebar).getByRole("button", { name: "Cancel run" });
+    expect(button).toBeDisabled();
+    await userEvent.hover(button);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "You don't have permission to cancel this run",
+    );
+  });
+
   it("cancels an in-progress job run via the job-run cancel endpoint", async () => {
     const startedJob = createMockTransformGraphRun({
       run_type: "job",

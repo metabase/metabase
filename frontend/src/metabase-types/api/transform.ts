@@ -445,6 +445,7 @@ export type TransformGraphRun = {
   end_time: string | null;
   message: string | null;
   user_id: UserId | null;
+  can_cancel: boolean;
 };
 
 export type ListTransformGraphRunsRequest = {

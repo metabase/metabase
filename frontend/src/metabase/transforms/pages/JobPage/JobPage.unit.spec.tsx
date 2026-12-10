@@ -13,6 +13,8 @@ import {
   setupListTransformTagsEndpoint,
   setupUpdateTransformJobEndpoint,
 } from "__support__/server-mocks/transform";
+import { mockSettings } from "__support__/settings";
+import { createMockState } from "__support__/state";
 import {
   act,
   renderWithProviders,
@@ -22,11 +24,18 @@ import {
 } from "__support__/ui";
 import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
-import type { TransformJob, TransformJobId } from "metabase-types/api";
+import type {
+  RemoteSyncType,
+  TransformJob,
+  TransformJobId,
+  TransformTag,
+} from "metabase-types/api";
 import {
   createMockDatabase,
   createMockTransformJob,
   createMockTransformTag,
+  createMockUser,
+  createMockUserPermissions,
 } from "metabase-types/api/mocks";
 
 import { JobPage } from "./JobPage";
@@ -35,16 +44,20 @@ const TRANSFORMS_DELAY = 1000;
 
 type SetupOpts = {
   job?: TransformJob;
+  tags?: TransformTag[];
   transformsDelay?: number;
+  remoteSyncType?: RemoteSyncType;
 };
 
 const setup = ({
   job = createMockTransformJob({ id: 1, name: "My Job" }),
+  tags = [],
   transformsDelay = 0,
+  remoteSyncType,
 }: SetupOpts = {}) => {
   setupGetTransformJobEndpoint(job);
   setupDatabaseListEndpoint([createMockDatabase()]);
-  setupListTransformTagsEndpoint([]);
+  setupListTransformTagsEndpoint(tags);
   setupUserMetabotPermissionsEndpoint();
   setupListTransformJobTransformsEndpoint(job.id, [], {
     delay: transformsDelay,
@@ -53,7 +66,23 @@ const setup = ({
   const path = Urls.transformJob(job.id);
   renderWithProviders(
     <Route path="/data-studio/transforms/jobs/:jobId" element={<JobPage />} />,
-    { withRouter: true, initialRoute: path },
+    {
+      withRouter: true,
+      initialRoute: path,
+      storeInitialState: createMockState({
+        currentUser: createMockUser({
+          is_superuser: true,
+          permissions: createMockUserPermissions({
+            can_access_transforms: true,
+            can_create_transform_tags: remoteSyncType !== "read-only",
+          }),
+        }),
+        settings: mockSettings({
+          "git-sync-enabled": remoteSyncType != null,
+          "git-sync-type": remoteSyncType ?? null,
+        }),
+      }),
+    },
   );
 };
 
@@ -92,6 +121,51 @@ describe("JobPage", () => {
     const header = await screen.findByTestId("jobs-header");
     expect(within(header).getByDisplayValue("My Job")).toBeDisabled();
     expect(screen.getByLabelText("Tags")).toBeDisabled();
+  });
+});
+
+describe("JobPage tag creation with remote sync", () => {
+  it("does not offer to create tag where synced content is read-only", async () => {
+    setup({
+      tags: [
+        createMockTransformTag({
+          id: 2,
+          name: "daily",
+          can_run: true,
+          can_write: false,
+        }),
+      ],
+      remoteSyncType: "read-only",
+    });
+
+    const tagInput = await screen.findByLabelText("Tags");
+    expect(tagInput).toBeEnabled();
+    await userEvent.type(tagInput, "dai");
+
+    expect(
+      await screen.findByRole("option", { name: /^daily/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("option", { name: /^Create dai/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("offers to create tag where synced content is read-write", async () => {
+    setup({
+      tags: [createMockTransformTag({ id: 2, name: "daily" })],
+      remoteSyncType: "read-write",
+    });
+
+    const tagInput = await screen.findByLabelText("Tags");
+    expect(tagInput).toBeEnabled();
+    await userEvent.type(tagInput, "dai");
+
+    expect(
+      await screen.findByRole("option", { name: /^daily/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("option", { name: /^Create dai/ }),
+    ).toBeInTheDocument();
   });
 });
 

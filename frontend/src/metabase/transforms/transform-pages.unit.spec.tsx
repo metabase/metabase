@@ -1,10 +1,12 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
+import { useState } from "react";
 
 import { setupEnterprisePlugins } from "__support__/enterprise";
 import {
   setupAdhocQueryMetadataEndpoint,
   setupCollectionByIdEndpoint,
+  setupCollectionItemsEndpoint,
   setupCollectionTreeEndpoint,
   setupCreateTransformEndpoint,
   setupDatabaseListEndpoint,
@@ -17,6 +19,13 @@ import {
   setupListTransformTagsEndpoint,
   setupListTransformsEndpoint,
   setupNativeQuerySnippetEndpoints,
+  setupPropertiesEndpoints,
+  setupRemoteSyncCurrentTaskEndpoint,
+  setupRemoteSyncDirtyEndpoint,
+  setupRemoteSyncIsDirtyEndpoint,
+  setupRemoteSyncSettingsEndpoint,
+  setupRemoteSyncWorktreesEndpoint,
+  setupSettingsEndpoints,
   setupSnippetCollectionsEndpoint,
   setupTableQueryMetadataEndpoint,
   setupUserMetabotPermissionsEndpoint,
@@ -34,18 +43,28 @@ import {
   waitFor,
   within,
 } from "__support__/ui";
-import { Route, toRouteObjects } from "metabase/router";
+import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
+import { PLUGIN_REMOTE_SYNC } from "metabase/plugins";
+import { Outlet, Route, toRouteObjects } from "metabase/router";
+import { refetchSiteSettings } from "metabase/settings";
 import * as Lib from "metabase-lib";
 import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
-import type { Database, Transform, User } from "metabase-types/api";
+import type {
+  Database,
+  RemoteSyncType,
+  Transform,
+  User,
+} from "metabase-types/api";
 import {
   COMMON_DATABASE_FEATURES,
   createMockCardQueryMetadata,
   createMockCollection,
   createMockDatabase,
+  createMockSettings,
   createMockTokenFeatures,
   createMockTransform,
   createMockTransformTag,
+  createMockUpdateRemoteSyncSettingsResponse,
   createMockUser,
   createMockUserPermissions,
 } from "metabase-types/api/mocks";
@@ -97,6 +116,8 @@ type SetupOpts = {
   extraDatabases?: Database[];
   sampleDatabaseTransformsPermission?: Database["transforms_permissions"];
   transforms?: Transform[];
+  transformResponse?: (transform: Transform) => Transform;
+  withRemoteSyncSettingsModal?: boolean;
   currentUser?: User;
 };
 
@@ -107,11 +128,16 @@ function setup({
   extraDatabases = [],
   sampleDatabaseTransformsPermission = "write",
   transforms = [TRANSFORM],
+  transformResponse,
+  withRemoteSyncSettingsModal = false,
   currentUser = createMockUser({
     is_superuser: true,
     permissions: createMockUserPermissions({
       can_access_transforms: true,
       can_create_transforms: !(isRemoteSyncEnabled && isRemoteSyncReadOnly),
+      can_create_transform_collections: !(
+        isRemoteSyncEnabled && isRemoteSyncReadOnly
+      ),
     }),
   }),
 }: SetupOpts) {
@@ -142,7 +168,10 @@ function setup({
   );
   setupListTransformsEndpoint(visibleTransforms);
   visibleTransforms.forEach((transform) =>
-    setupGetTransformEndpoint(transform),
+    setupGetTransformEndpoint(
+      transform,
+      transformResponse ? () => transformResponse(transform) : transform,
+    ),
   );
   setupListTransformTagsEndpoint([createMockTransformTag({ name: "daily" })]);
   setupUserMetabotPermissionsEndpoint();
@@ -163,7 +192,14 @@ function setup({
 
   const view = renderRoutes(
     toRouteObjects(
-      <Route path="data-studio/transforms">
+      <Route
+        path="data-studio/transforms"
+        element={
+          withRemoteSyncSettingsModal ? (
+            <RemoteSyncSettingsModalLayout />
+          ) : undefined
+        }
+      >
         {getDataStudioTransformRoutes()}
       </Route>,
     ),
@@ -184,6 +220,20 @@ function setup({
     throw new Error("renderRoutes did not create a router");
   }
   return { ...view, router };
+}
+
+function RemoteSyncSettingsModalLayout() {
+  const [isOpened, setIsOpened] = useState(true);
+
+  return (
+    <>
+      <Outlet />
+      <PLUGIN_REMOTE_SYNC.SettingsModal
+        opened={isOpened}
+        onClose={() => setIsOpened(false)}
+      />
+    </>
+  );
 }
 
 describe("transform pages with read-only remote sync", () => {
@@ -292,6 +342,64 @@ describe("transform pages with read-only remote sync", () => {
     expect(
       await screen.findByTestId("edit-definition-button"),
     ).toHaveTextContent("Edit definition");
+  });
+
+  it("hides edit definition button after admin switches synced content to read-only", async () => {
+    let syncType: RemoteSyncType = "read-write";
+    setupPropertiesEndpoints(() =>
+      createMockSettings({
+        "token-features": createMockTokenFeatures(ALL_TOKEN_FEATURES),
+        "transforms-enabled": true,
+        "git-sync-enabled": true,
+        "git-sync-url": "https://github.com/example/metabase.git",
+        "git-sync-type": syncType,
+      }),
+    );
+    setupSettingsEndpoints([]);
+    setupCollectionItemsEndpoint({
+      collection: { id: "root" },
+      collectionItems: [],
+    });
+    setupRemoteSyncCurrentTaskEndpoint();
+    setupRemoteSyncDirtyEndpoint();
+    setupRemoteSyncIsDirtyEndpoint();
+    setupRemoteSyncWorktreesEndpoint();
+    setupRemoteSyncSettingsEndpoint(() => {
+      syncType = "read-only";
+      return createMockUpdateRemoteSyncSettingsResponse();
+    });
+    const { store } = setup({
+      initialRoute: `/data-studio/transforms/${TRANSFORM_ID}`,
+      isRemoteSyncReadOnly: false,
+      transformResponse: (transform) => ({
+        ...transform,
+        can_write: syncType === "read-write",
+      }),
+      withRemoteSyncSettingsModal: true,
+    });
+    act(() => {
+      store.dispatch(refetchSiteSettings());
+    });
+    expect(
+      await screen.findByTestId("edit-definition-button"),
+    ).toBeInTheDocument();
+
+    await userEvent.click(
+      await screen.findByRole("radio", { name: /Publish from Git/ }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() =>
+      expect(getIsCurrentWorktreeReadOnly(store.getState())).toBe(true),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId("edit-definition-button"),
+      ).not.toBeInTheDocument(),
+    );
+    expect(
+      within(getHeader()).getByRole("tab", { name: "Run" }),
+    ).toBeInTheDocument();
   });
 
   it("disables the schedule tags on the Run tab", async () => {
