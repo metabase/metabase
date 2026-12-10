@@ -179,13 +179,21 @@
   [collection]
   (= (:type collection) library-dashboards-collection-type))
 
+(defn- remote-synced-flag-columns
+  "The columns that set `is_remote_synced` to `remote-synced?`, clearing the `authority_level` of a Collection that
+  becomes synced, since syncing is what makes content official."
+  [remote-synced?]
+  (cond-> {:is_remote_synced remote-synced?}
+    remote-synced? (assoc :authority_level nil)))
+
 (defn- set-remote-synced-by-depth!
-  "Set `:is_remote_synced` to `remote-synced?` on `collections`, a parent in a statement before its children, since the
-  write of each checks the flag of its stored parent."
+  "Set `:is_remote_synced` to `remote-synced?` on `collections`, with [[remote-synced-flag-columns]], a parent in a
+  statement before its children, since the write of each checks the flag of its stored parent."
   [collections remote-synced?]
   (t2/with-transaction [_conn]
     (doseq [[_depth level] (sort-by key (group-by #(count (filter #{\/} (:location %))) collections))]
-      (update-collections! (mapv (fn [id] {:id id :is_remote_synced remote-synced?}) (mapv :id level)) nil))))
+      (update-collections! (mapv (fn [id] (assoc (remote-synced-flag-columns remote-synced?) :id id)) (mapv :id level))
+                           nil))))
 
 (defn library-collection
   "Get the 'library' collection, if it exists."
@@ -1754,7 +1762,7 @@
   "The `namespace`, `type` and `is_remote_synced` columns `row` gets where it leaves them unset: the first two from
   its `parent`, `type` only when `parent` is a section of the library, and `is_remote_synced` from its `parent`, or
   true for a root Collection of the default or shared tenant namespace in a remote sync worktree other than the
-  default one."
+  default one, with [[remote-synced-flag-columns]]."
   [row parent]
   (cond-> {}
     (and parent (nil? (:namespace row)) (:namespace parent))
@@ -1764,10 +1772,10 @@
     (assoc :type (:type parent))
 
     (and parent (nil? (:is_remote_synced row)))
-    (assoc :is_remote_synced (boolean (:is_remote_synced parent)))
+    (merge (remote-synced-flag-columns (boolean (:is_remote_synced parent))))
 
     (and (nil? (:is_remote_synced row)) (worktree-root? row parent))
-    (assoc :is_remote_synced true)))
+    (merge (remote-synced-flag-columns true))))
 
 (defn- check-namespace-columns
   "Throws a 400 for a tenant Collection when tenants are off, and for a Personal Collection outside the default
@@ -1795,6 +1803,14 @@
                   (tru "A synced collection can only be placed in another synced collection or the root collection.")
                   (tru "A collection placed in a synced collection must also be synced."))]
         (throw (ex-info msg {:status-code 400, :errors {:location msg}}))))))
+
+(defn- check-synced-authority-level
+  "Throws a 400 when `row`, a Collection as a write leaves it, is synced and has an authority level, since syncing is
+  what makes content official."
+  [{:keys [is_remote_synced authority_level]}]
+  (when (and is_remote_synced (some? authority_level))
+    (let [msg (tru "A synced collection can''t have an authority level.")]
+      (throw (ex-info msg {:status-code 400, :errors {:authority_level msg}})))))
 
 (defn- check-placement
   "Throws a 400 when `parent` can't hold `row`."
@@ -1829,6 +1845,7 @@
   (when (contains? row :location)
     (check-personal-collection-at-root row))
   (check-namespace-columns row)
+  (check-synced-authority-level row)
   (assoc row :slug (slugify (:name row))))
 
 ;;; ----------------------------------------------------- UPDATE -----------------------------------------------------
@@ -1955,6 +1972,8 @@
       (check-not-moved-into-itself row)
       (check-personal-collection-at-root row))
     (check-library-root-unchanged row changes)
+    (when (some #(contains? changes %) [:is_remote_synced :authority_level])
+      (check-synced-authority-level row))
     (when (and (contains? changes :namespace)
                (not (namespace-equals? (:namespace (t2/original row)) (:namespace changes))))
       (let [msg (tru "You cannot move a Collection to a different namespace once it has been created.")]
@@ -2008,6 +2027,12 @@
   [_store collections names _opts]
   (mapv (fn [collection collection-name] (get library-stored-names (:entity_id collection) collection-name))
         collections names))
+
+(defn- import-authority-levels
+  "A transform fn importing the authority levels of `collections`, none for a synced Collection, which can't have one."
+  [_store collections authority-levels _opts]
+  (mapv (fn [collection authority-level] (when-not (:is_remote_synced collection) authority-level))
+        collections authority-levels))
 
 (defn- import-parent-locations
   "A transform fn importing parent Collection entity ids as the locations of their children."
@@ -2925,13 +2950,13 @@
 
 (defn- remote-synced-columns
   "The `is_remote_synced` a move gives `row`, the Collection an update with `changes` leaves, from `parent`, the
-  Collection it is in, checking a change of the flag alone against it."
+  Collection it is in, with [[remote-synced-flag-columns]], checking a change of the flag alone against it."
   [row changes parent]
   (cond
     (contains? changes :location)
     (do (when (contains? changes :is_remote_synced)
           (check-remote-synced-parent row parent))
-        {:is_remote_synced (boolean (:is_remote_synced parent))})
+        (remote-synced-flag-columns (boolean (:is_remote_synced parent))))
 
     (and parent (contains? changes :is_remote_synced))
     (do (check-remote-synced-parent row parent)
@@ -3022,7 +3047,8 @@
 
 (defn- move-descendants!
   "Moves the Collections under the moved update `entries` with them, giving them the `is_remote_synced` of the columns
-  to write, `columns-by-id`, but not the Collections of `entries` themselves, in one statement."
+  to write, `columns-by-id`, and clearing the `authority_level` of those that become synced, but not the Collections
+  of `entries` themselves, in one statement."
   [entries columns-by-id]
   (collections.db/move-descendant-collections!
    (mapv (fn [entry]
@@ -3220,9 +3246,11 @@
 
 (defmethod serialization/spec :model/Collection [_]
   {:schema              ::collections.schema/external-collection
-   :copy                [:archive_operation_id :archived :archived_directly :authority_level :description :entity_id
-                         :is_remote_synced :is_sample :namespace :slug :type]
-   :transform           {:name              {:export stored-names
+   :copy                [:archive_operation_id :archived :archived_directly :description :entity_id :is_remote_synced
+                         :is_sample :namespace :slug :type]
+   :transform           {:authority_level   {:export serialization/export-unchanged
+                                             :import import-authority-levels}
+                         :name              {:export stored-names
                                              :import stored-names}
                          :location          {:as     :parent_id
                                              :export export-parent-ids

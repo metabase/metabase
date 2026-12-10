@@ -301,7 +301,8 @@
        (testing "an admin's answer for a test, for no test, and for a test whose subject no longer exists"
          (is (= [true nil false] (answers :can_read mi/can-read?)))
          (is (= [true nil false] (answers :can_write mi/can-write?)))
-         (is (= [true nil false] (answers :can_query mi/can-query?))))))))
+         (is (= [true nil false] (answers :can_query mi/can-query?)))
+         (is (= [true nil false] (answers :can_run :can_run))))))))
 
 (deftest hydration-statements-do-not-grow-with-tests-test
   (mt/with-premium-features #{:transforms-basic :transforms-testing}
@@ -311,27 +312,96 @@
           (do-with-subjects!
            test-type 6
            (fn [subject-ids]
-             (let [tests      (mapv #(t2/instance model {:id %1 subject-key %2}) (range 1 7) subject-ids)
-                   statements (fn [thunk]
-                                (t2/with-call-count [call-count]
-                                  (thunk)
-                                  (call-count)))
-                   hydration  (fn [k n]
-                                (statements #(doall (t2/hydrate (vec (take n tests)) k))))
-                   own        (fn [k n]
-                                (statements #(doall (t2/hydrate (subjects (vec (take n subject-ids))) k))))
-                   beyond-own (fn [k n]
-                                (- (hydration k n) (own k n)))]
+             (let [tests       (mapv #(t2/instance model {:id %1 subject-key %2 :inputs []}) (range 1 7) subject-ids)
+                   statements  (fn [thunk]
+                                 (t2/with-call-count [call-count]
+                                   (thunk)
+                                   (call-count)))
+                   hydration   (fn [k n]
+                                 (statements #(doall (t2/hydrate (subvec tests 0 n) k))))
+                   subject-k   {:can_run :can_query}
+                   own         (fn [k n]
+                                 (statements #(doall (t2/hydrate (subjects (vec (take n subject-ids)))
+                                                                 (subject-k k k)))))
+                   one-subject (fn [k n]
+                                 (let [of-one (mapv #(t2/instance model {:id         %
+                                                                         subject-key (first subject-ids)
+                                                                         :inputs     []})
+                                                    (range 1 (inc n)))]
+                                   (statements #(doall (t2/hydrate of-one k)))))
+                   beyond-own  (fn [k n]
+                                 (- (hydration k n) (own k n)))]
                (doseq [user [:crowberto :rasta]]
                  (testing user
                    (mt/with-test-user user
                      (testing "the newest runs of the tests are read at once"
                        (hydration :last_run 1)
                        (is (= (hydration :last_run 2) (hydration :last_run 6))))
-                     (doseq [k [:can_read :can_write :can_query]]
+                     (doseq [k [:can_read :can_write :can_query :can_run]]
                        (testing (str "the statements of " k ", beyond loading the subjects and their own checks")
                          (beyond-own k 1)
-                         (is (= (beyond-own k 2) (beyond-own k 6))))))))))))))))
+                         (is (= (beyond-own k 2) (beyond-own k 6)))))
+                     (testing "the statements of :can_run for three tests of one subject are those for one test"
+                       (one-subject :can_run 1)
+                       (is (= (one-subject :can_run 1) (one-subject :can_run 3)))))))))))))))
+
+(deftest can-run-subject-loads-do-not-grow-with-the-tests-test
+  (mt/with-premium-features #{:transforms-basic :transforms-testing}
+    (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+      (doseq [{:keys [model test-type subject-key]} test-types]
+        (testing model
+          (do-with-subjects!
+           test-type 3
+           (fn [subject-ids]
+             (let [tests    (mapv #(t2/instance model {:id %1 subject-key %2 :inputs []})
+                                  (range 1 7)
+                                  (concat subject-ids subject-ids))
+                   spec-of  data-testing.models/saved-test-spec
+                   loads    (atom 0)
+                   loads-of (fn [k n]
+                              (reset! loads 0)
+                              (mt/with-test-user :crowberto
+                                (doall (t2/hydrate (subvec tests 0 n) k)))
+                              @loads)]
+               (with-redefs [data-testing.models/saved-test-spec
+                             (fn [model]
+                               (update (spec-of model) :subjects
+                                       (fn [subjects]
+                                         (fn [ids]
+                                           (swap! loads inc)
+                                           (subjects ids)))))]
+                 (testing "control: :can_query loads the subjects once"
+                   (is (= 1 (loads-of :can_query 6))))
+                 (testing (str ":can_run loads the subjects twice, for six tests as for one: once in the model's own "
+                               ":can_query, and once to read whether they are archived")
+                   (is (= 2 (loads-of :can_run 1)))
+                   (is (= 2 (loads-of :can_run 6)))))))))))))
+
+(deftest can-run-is-false-for-a-row-loaded-without-its-inputs-column-test
+  (do-with-each-test-type!
+   (fn [{:keys [model test-id]}]
+     (let [saved-test (t2/select-one model :id test-id)
+           can-run    (fn [saved-test]
+                        (mt/with-test-user :crowberto
+                          (:can_run (t2/hydrate saved-test :can_run))))]
+       (testing "control: the whole row"
+         (is (true? (can-run saved-test))))
+       (testing "the row without its `:inputs` column"
+         (is (false? (can-run (dissoc saved-test :inputs)))))))))
+
+(deftest can-run-ignores-a-can-query-already-on-the-row-test
+  (do-with-each-test-type!
+   (fn [{:keys [model test-id]}]
+     (let [saved-test (t2/select-one model :id test-id)
+           can-run    (fn [user preset]
+                        (mt/with-test-user user
+                          (:can_run (t2/hydrate (assoc saved-test :can_query preset) :can_run))))]
+       (testing "a user who may run the test, whatever the row says"
+         (is (true? (can-run :crowberto true)))
+         (is (true? (can-run :crowberto false))))
+       (testing "a user who may not, whatever the row says"
+         (is (false? (can-run :rasta true)))
+         (is (false? (can-run :rasta false))))))))
 
 (defn- other-inputs
   "Inputs that differ from those of a test made with no inputs."

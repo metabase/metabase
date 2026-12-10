@@ -48,7 +48,9 @@
    [metabase-enterprise.data-testing.subject.transform]
    [metabase-enterprise.data-testing.util :as data-testing.u]
    [metabase-enterprise.data-testing.validator :as data-testing.validator]
+   [metabase.analytics.core :as analytics]
    [metabase.api.common :as api]
+   [metabase.database-routing.core :as database-routing]
    [metabase.driver :as driver]
    [metabase.driver.connection :as driver.conn]
    [metabase.lib-be.core :as lib-be]
@@ -61,6 +63,7 @@
    [metabase.query-processor.timezone :as qp.timezone]
    [metabase.sql-parsing.core :as sql-parsing]
    [metabase.sql-tools.core :as sql-tools]
+   [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -342,14 +345,18 @@
           expectations)))
 
 (defn runnable-database-ids
-  "Those of `db-ids` where the current user may run native SQL and their connection is not impersonated. A run sends
-  a test's SQL outside the query processor, which is what refuses an impersonated user's SQL that could leave the
-  impersonation role."
+  "Those of `db-ids` where the current user has the permission to run native SQL, their connection is not
+  impersonated, and Database Routing gives them a connection. A run sends a test's SQL outside the query processor,
+  which is what refuses an impersonated user's SQL that could leave the impersonation role."
   [db-ids]
-  (let [native (query-perms/native-query-database-ids db-ids)]
-    ;; `impersonated-user?` reads the user's policies once, so a user with none costs no statement per Database.
-    (cond->> native
-      (and (seq native) (perms/impersonated-user?)) (into #{} (remove perms/impersonation-enforced-for-db?)))))
+  (let [native    (query-perms/native-query-database-ids db-ids)
+        ;; `impersonated-user?` reads the user's policies once, so a user with none costs no statement per Database.
+        permitted (cond->> native
+                    (and (seq native) (perms/impersonated-user?))
+                    (into #{} (remove perms/impersonation-enforced-for-db?)))]
+    (if (seq permitted)
+      (reduce disj permitted (database-routing/unroutable-database-ids (vec permitted)))
+      permitted)))
 
 (mu/defn- check-runnable :- :nil
   "Throw `::data-testing.errors/impersonated-user` when the current user's connection to the Database with `db-id` is
@@ -478,8 +485,10 @@
 
 (mu/defn run-test! :- ::data-testing.schema/run-result
   "Run `saved-test` against `subject`, a `subject-type`, on temp tables and report what each expectation found,
-  recording the run under the test with its result, or with the typed refusal that ended it. The optional last argument
-  is a map; its `:on-start`, when given, is called with the run's id once the run is recorded.
+  recording the run under the test with its result, or with the typed refusal that ended it, and sending the
+  `data_test_run_completed` Snowplow event with the status the run was recorded with. The optional last argument is a
+  map; its `:on-start`, when given, is called with the run's id once the run is recorded, and its `:suite-member?`,
+  true when the run is a member of a suite run, makes the event's `triggered_from` `suite` rather than `direct`.
 
   Throws a typed refusal from [[metabase-enterprise.data-testing.errors]] when the run cannot happen, and a 403, with
   nothing recorded or sent, unless [[runnable-database-ids]] holds the database the subject runs against. A failing
@@ -491,11 +500,13 @@
   ([subject-type                                             :- ::data-testing.subject/subject-type
     subject                                                  :- ::data-testing.subject/subject
     {test-id :id :keys [expectations] :as saved-test}         :- ::data-testing.schema/saved-test
-    {:keys [on-start]}                                       :- [:map {:closed true}
-                                                                 [:on-start {:optional true} ifn?]]]
+    {:keys [on-start suite-member?]}                         :- [:map {:closed true}
+                                                                 [:on-start {:optional true} ifn?]
+                                                                 [:suite-member? {:optional true} :boolean]]]
    (let [{:keys [driver database input->table input->query output-table labels expectation->query compiled writes?]}
          (validated-plan subject-type subject (test-definition saved-test) check-runnable)
          {run-id :id} (data-testing.run-tracking/start-run! subject-type test-id api/*current-user-id* (:id database))
+         timer        (u/start-timer)
          final-status (atom :error)
          stored       (atom nil)]
      (try
@@ -527,4 +538,12 @@
          (reset! stored (run-refusal subject-type e))
          (throw e))
        (finally
-         (data-testing.run-tracking/finish-run! run-id @final-status @stored))))))
+         (let [finished (data-testing.run-tracking/finish-run! run-id @final-status @stored)]
+           (analytics/track-event! :snowplow/simple_event
+                                   {:event          "data_test_run_completed"
+                                    :target_id      test-id
+                                    :event_detail   (name subject-type)
+                                    ;; 0 rows finished: the reaper had already timed the run out
+                                    :result         (if (pos? finished) (name @final-status) "timeout")
+                                    :duration_ms    (long (u/since-ms timer))
+                                    :triggered_from (if suite-member? "suite" "direct")})))))))

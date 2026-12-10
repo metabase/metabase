@@ -416,12 +416,14 @@
            {:model "card" :id 6 :name "lib-tree card sub-sub"         :collection_id (:id sub-sub)  :collection_location (:location sub-sub)}
            {:model "card" :id 7 :name "trashed card" :collection_type "trash"}]
           (let [in-library? (fn [[_ _ nm]] (str/includes? nm "lib-tree"))]
-            (testing "with positive :library weight, items inside library trees come first"
+            (testing "with positive library tier, items inside library trees come first"
               (is (= [true true true true true false false]
-                     (map in-library? (with-weights {:library 1} (search-results* "card"))))))
-            (testing "with negative :library weight, library items come last"
+                     (map in-library? (with-weights {:official-collection 1 :official-collection/library 1}
+                                        (search-results* "card"))))))
+            (testing "with negative library tier, library items come last"
               (is (= [false false true true true true true]
-                     (map in-library? (with-weights {:library -1} (search-results* "card"))))))))))))
+                     (map in-library? (with-weights {:official-collection 1 :official-collection/library -1}
+                                        (search-results* "card"))))))))))))
 
 (defn- table-measure-definition
   "A full query on `table-id` with a count aggregation."

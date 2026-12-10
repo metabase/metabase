@@ -64,9 +64,6 @@ bin/ui-package @metabase/devex
 # .clj-kondo/ratchets-test.edn @metabase/devex
 # .clj-kondo/config.edn @metabase/devex
 
-# @metabase/cloud-ops
-src/metabase/analytics/prometheus.clj @metabase/cloud-ops
-
 # @metabase/metabot
 # Backend modules are in the generated block below.
 enterprise/frontend/src/metabase-enterprise/metabot @metabase/metabot
@@ -100,6 +97,7 @@ frontend/src/metabase/monitor/dependency-diagnostics @metabase/data-apps
 # These lines come after the embedding lines, so they replace Embedding's ownership.
 # Keep data app code in these folders instead of adding single files here.
 frontend/src/embedding-sdk-bundle/components/public/DataApp @metabase/data-apps
+frontend/src/embedding-sdk-bundle/hooks/private/data-apps @metabase/data-apps
 frontend/src/embedding-sdk-shared/data-apps @metabase/data-apps
 frontend/src/metabase/embedding/data-apps @metabase/data-apps
 frontend/src/metabase/embedding/embedding-iframe-sdk/data-apps @metabase/data-apps
@@ -279,3 +277,6 @@ test/metabase/tenants @metabase/embedding
 test/metabase/tenants_test.* @metabase/embedding
 
 # ===== END generated module ownership =====
+
+# @metabase/cloud-ops
+src/metabase/analytics/prometheus/metrics.clj @metabase/cloud-ops
