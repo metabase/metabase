@@ -2387,16 +2387,20 @@
                    (:collection leaf-card-response)))))))))
 
 (deftest reset-contention-is-a-retryable-conflict-test
-  (let [events (atom [])]
-    (mt/with-dynamic-fn-redefs [analytics/inc! (fn [& args] (swap! events conj args))
-                                search.engine/active-engines (constantly [:search.engine/appdb])
-                                search/with-engine-lease (fn [& _] {:acquired? false})]
-      (is (= {:engine     "appdb"
-              :error-code "search-index-busy"
-              :message    "Search index reset is busy; retry after the current operation finishes"}
-             (mt/user-http-request :crowberto :post 409 "search/re-init")))
-      (is (not-any? (comp #{:metabase-api/unhandled-errors :metabase-search/index-error} first) @events)
-          "expected contention is not counted as an initialization or unhandled API error"))))
+  (doseq [busy [:search.engine/appdb :search.engine/semantic]]
+    (testing (str "a busy " (name busy) " lease")
+      (let [events (atom [])]
+        (mt/with-dynamic-fn-redefs [analytics/inc! (fn [& args] (swap! events conj args))
+                                    search.engine/active-engines (constantly [:search.engine/semantic
+                                                                              :search.engine/appdb])
+                                    search/with-engine-lease (fn [engine _operation _thunk]
+                                                               {:acquired? (not= busy engine)})]
+          (is (= {:engine     (name busy)
+                  :error-code "search-index-busy"
+                  :message    "Search index reset is busy; retry after the current operation finishes"}
+                 (mt/user-http-request :crowberto :post 409 "search/re-init")))
+          (is (not-any? (comp #{:metabase-api/unhandled-errors :metabase-search/index-error} first) @events)
+              "expected contention is not counted as an initialization or unhandled API error"))))))
 
 (deftest reset-open-api-declares-the-busy-response-test
   (let [responses (get-in (open-api/open-api-spec search.api/routes "/api/search")
