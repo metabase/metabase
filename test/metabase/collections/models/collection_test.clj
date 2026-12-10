@@ -1751,7 +1751,7 @@
       (mt/with-temp [:model/Collection {collection-id :id} {:namespace "x"}]
         (is (thrown-with-msg?
              clojure.lang.ExceptionInfo
-             #"A Card can only go in Collections in the \"default\" or :shared-tenant-collection or :tenant-specific or :analytics or :data-apps namespace."
+             #"A Card can only go in Collections in the \"default\" or :sandbox-questions or :shared-tenant-collection or :tenant-specific or :analytics or :data-apps namespace."
              (collection/check-collection-namespace :model/Card collection-id)))))
     (testing "Should throw exception if Collection does not exist"
       (is (thrown-with-msg?
@@ -2069,7 +2069,13 @@
           (let [hsql-clause (mi/non-internal-filter-clause :model/Collection :collection)
                 query (t2/select :model/Collection
                                  {:where [:and [:= :id (:id sample-collection)] hsql-clause]})]
-            (is (empty? query))))))))
+            (is (empty? query))))
+        (testing "the collection of sandbox questions is excluded by filter"
+          (let [id (collection/sandbox-questions-collection-id)]
+            (is (some? id))
+            (is (empty? (t2/select :model/Collection
+                                   {:where [:and [:= :id id]
+                                            (mi/non-internal-filter-clause :model/Collection :collection)]})))))))))
 
 (deftest can-delete-works
   (mt/with-temp [:model/Collection collection {:archived true}

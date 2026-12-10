@@ -5,9 +5,11 @@
    [clojure.test :refer :all]
    [java-time.api :as t]
    [medley.core :as m]
+   [metabase.analytics.db :as analytics.db]
    [metabase.analytics.stats :as stats :refer [legacy-anonymous-usage-stats]]
    [metabase.app-db.core :as mdb]
    [metabase.channel.settings :as channel.settings]
+   [metabase.collections.core :as collections]
    [metabase.config.core :as config]
    [metabase.core.core :as mbc]
    [metabase.lib.core :as lib]
@@ -425,6 +427,20 @@
                 :public             {}
                 :embedded           {}}
                (#'stats/dashboard-metrics)))))))
+
+(deftest sandbox-questions-do-not-contribute-to-stats-test
+  (let [stats (fn []
+                {:collections (#'stats/collection-metrics)
+                 :questions   (#'stats/question-metrics)
+                 :metrics     (#'stats/metric-metrics)
+                 :models      (analytics.db/unarchived-model-count)})
+        before (stats)
+        coll-id (collections/sandbox-questions-collection-id)]
+    (mt/with-temp [:model/Card _ {:collection_id coll-id :type :question}
+                   :model/Card _ {:collection_id coll-id :type :model}
+                   :model/Card _ {:collection_id coll-id :type :metric}
+                   :model/Card _ {:collection_id coll-id :type :question :query_type :native}]
+      (is (= before (stats))))))
 
 (deftest activation-signals-test
   (mt/with-sample-h2-app-db!

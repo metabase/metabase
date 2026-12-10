@@ -4,6 +4,7 @@
   (:require
    [honey.sql.helpers :as sql.helpers]
    [metabase.app-db.core :as mdb]
+   [metabase.collections.core :as collections]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -106,7 +107,7 @@
 (mu/defn compatible-series-cards
   "The unarchived Cards other than `excluded-card-id` displayed as one of `display-types`, newest first, whose id is
   less than `last-cursor` (when given), excluding `exclude-ids`, and whose lower-cased name matches the SQL LIKE
-  `name-pattern` (when given). Up to `limit` results (when given)."
+  `name-pattern` (when given), but for sandbox questions. Up to `limit` results (when given)."
   [excluded-card-id :- ::lib.schema.id/card
    display-types :- [:set :keyword]
    last-cursor :- [:maybe ms/PositiveInt]
@@ -117,7 +118,8 @@
              :archived false
              :display [:in display-types]
              :id [:not= excluded-card-id]
-             (cond-> {:order-by [[:id :desc]]}
+             (cond-> {:order-by [[:id :desc]]
+                      :where    (collections/not-sandbox-question-clause :collection_id)}
                last-cursor
                (sql.helpers/where [:< :id last-cursor])
 

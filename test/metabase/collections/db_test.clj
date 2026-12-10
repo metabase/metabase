@@ -52,6 +52,20 @@
             (is (= whole (mt/with-partition-size 2
                            (read-fn))))))))))
 
+(deftest card-ids-in-collection-test
+  (mt/with-temp [:model/Collection {coll :id} {}
+                 :model/Card       {c1 :id}   {:collection_id coll}
+                 :model/Card       {c2 :id}   {:collection_id coll}
+                 :model/Card       {c3 :id}   {:collection_id coll}
+                 :model/Card       {c4 :id}   {}]
+    (let [read-ids #(collections.db/card-ids-in-collection [c1 c2 c3 c4] coll)]
+      (testing "only the ids of the Cards in the Collection"
+        (is (= #{c1 c2 c3} (read-ids))))
+      (testing "over partitions, the same ids"
+        (is (= (read-ids) (mt/with-partition-size 2 (read-ids)))))
+      (testing "no Card in the Collection answers an empty set"
+        (is (= #{} (collections.db/card-ids-in-collection [c4] coll)))))))
+
 (deftest set-reads-answer-nil-for-no-rows-test
   (is (nil? (collections.db/collection-ids-of-type [Integer/MAX_VALUE] "instance-analytics")))
   (is (nil? (collections.db/collection-ids-with-location-like-any ["/no-such-location/%"]))))

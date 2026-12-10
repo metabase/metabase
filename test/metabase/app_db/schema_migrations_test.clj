@@ -6284,3 +6284,63 @@
                      (t2/query {:select [:key :value]
                                 :from   [:setting]
                                 :where  [:in :key ["remote-sync-auto-import" "git-sync-auto-import"]]}))))))))
+
+(deftest sandbox-questions-test
+  (testing "c7qmdr..sqn2we: the Collection of sandbox questions and report_card.sandbox_id"
+    (impl/test-migrations ["c7qmdr" "sqn2we"] [migrate!]
+      (let [user-id  (t2/insert-returning-pk! :core_user {:first_name    "Test"
+                                                          :last_name     "Owner"
+                                                          :email         "sandbox-questions-owner@test.com"
+                                                          :entity_id     (u/generate-nano-id)
+                                                          :date_joined   [:now]
+                                                          :password      "password"
+                                                          :password_salt "salt"})
+            db-id    (t2/insert-returning-pk! :metabase_database {:name       "DB"
+                                                                  :engine     "h2"
+                                                                  :created_at [:now]
+                                                                  :updated_at [:now]
+                                                                  :details    "{}"})
+            table-id (t2/insert-returning-pk! :metabase_table {:db_id      db-id
+                                                               :name       "TABLE"
+                                                               :created_at [:now]
+                                                               :updated_at [:now]
+                                                               :active     true})
+            group-id (t2/insert-returning-pk! :permissions_group {:name "Sandboxed" :entity_id (u/generate-nano-id)})
+            card!    (fn [props]
+                       (t2/insert-returning-pk! :report_card (merge {:name                   "Card"
+                                                                     :entity_id              (u/generate-nano-id)
+                                                                     :display                "table"
+                                                                     :dataset_query          "{}"
+                                                                     :visualization_settings "{}"
+                                                                     :creator_id             user-id
+                                                                     :database_id            db-id
+                                                                     :created_at             [:now]
+                                                                     :updated_at             [:now]}
+                                                                    props)))
+            ordinary (card! {})
+            boundary (with-open [conn (.getConnection (mdb/data-source))]
+                       (liquibase/with-liquibase [liquibase conn]
+                         (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))]
+        (is (not (t2/exists? :collection :namespace "sandbox-questions")))
+        (migrate!)
+        (let [collection-id (t2/select-one-pk :collection :namespace "sandbox-questions")
+              sandbox-id    (t2/insert-returning-pk! :sandboxes {:group_id group-id :table_id table-id})
+              question      (card! {:collection_id collection-id :sandbox_id sandbox-id})]
+          (testing "the migration creates one Collection of sandbox questions, on which no group holds permissions"
+            (is (pos-int? collection-id))
+            (is (= 1 (t2/count :collection :namespace "sandbox-questions")))
+            (is (not (t2/exists? :permissions :collection_id collection-id))))
+          (testing "existing cards have no sandbox"
+            (is (nil? (t2/select-one-fn :sandbox_id :report_card :id ordinary))))
+          (testing "deleting a sandbox leaves its sandbox questions with no sandbox"
+            (t2/delete! :sandboxes :id sandbox-id)
+            (is (= {:sandbox_id nil} (t2/select-one [:report_card :sandbox_id] :id question)))
+            (is (t2/exists? :report_card :id ordinary)))
+          (let [kept (card! {:collection_id collection-id})]
+            (with-open [conn (.getConnection (mdb/data-source))]
+              (liquibase/with-liquibase [liquibase conn]
+                (rollback/rollback-to-deployment! conn liquibase boundary)))
+            (testing "the rollback deletes the Collection with its cards, and drops the column"
+              (is (not (t2/exists? :collection :namespace "sandbox-questions")))
+              (is (not (t2/exists? :report_card :id kept)))
+              (is (not (contains? (t2/select-one :report_card :id ordinary) :sandbox_id))))))))))

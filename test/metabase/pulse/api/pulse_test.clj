@@ -2087,3 +2087,28 @@
                                                                                 :schedule_day  "mon"
                                                                                 :recipients    [(mt/fetch-user :rasta)])]}))]
             (is (= 1 (count (:channel/email channel-messages))))))))))
+
+(deftest test-pulse-refuses-a-sandbox-question-test
+  (mt/with-temp [:model/Card card    {:collection_id (collection/sandbox-questions-collection-id)
+                                      :dataset_query (mt/mbql-query venues)}
+                 :model/Card control {:dataset_query (mt/mbql-query venues)}]
+    (let [pulse (fn [card-id]
+                  {:name          (mt/random-name)
+                   :cards         [{:id card-id :include_csv false :include_xls false :dashboard_card_id nil}]
+                   :channels      [{:enabled       true
+                                    :channel_type  "email"
+                                    :schedule_type "daily"
+                                    :schedule_hour 12
+                                    :schedule_day  nil
+                                    :recipients    [(mt/fetch-user :crowberto)]}]
+                   :skip_if_empty false})]
+      (mt/with-model-cleanup [:model/Pulse]
+        (testing "control: POST /api/pulse refuses a sandbox question"
+          (is (= "A sandbox question cannot be used here."
+                 (mt/user-http-request :crowberto :post 400 "pulse" (pulse (:id card)))))))
+      (pulse.test-util/with-captured-channel-send-messages!
+        (testing "control: POST /api/pulse/test sends an ordinary question"
+          (is (= {:ok true} (mt/user-http-request :crowberto :post 200 "pulse/test" (pulse (:id control))))))
+        (testing "POST /api/pulse/test refuses a sandbox question"
+          (is (= "A sandbox question cannot be used here."
+                 (mt/user-http-request :crowberto :post 400 "pulse/test" (pulse (:id card))))))))))

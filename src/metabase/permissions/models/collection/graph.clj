@@ -216,6 +216,13 @@
     (throw (ex-info (tru "You cannot grant write permissions on collections only admins can write.")
                     {:status-code 400}))))
 
+(defn- check-no-sandbox-questions-grant
+  [collection-namespace changes]
+  (when (and (= "sandbox-questions" (some-> collection-namespace name))
+             (some #{:read :write} (mapcat vals (vals changes))))
+    (throw (ex-info (tru "You cannot grant permissions on sandbox questions.")
+                    {:status-code 400}))))
+
 (mu/defn update-graph!
   "Update the Collections permissions graph for Collections of `collection-namespace` (default `nil`, the 'default'
   namespace). This works just like [[metabase.models.permission/update-data-perms-graph!]], but for Collections;
@@ -263,6 +270,7 @@
                                                                 (into {})))]
      (check-data-analyst-library-permissions changes)
      (check-no-admin-only-namespace-write collection-namespace changes)
+     (check-no-sandbox-questions-grant collection-namespace changes)
      (when-not force? (perms.u/check-revision-numbers old-graph filtered-new-graph))
      (when (seq changes)
        (let [revision-id (t2/with-transaction [_conn]

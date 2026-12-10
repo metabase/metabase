@@ -50,6 +50,17 @@
   [type :- :string]
   (t2/select-one :model/Collection :type type))
 
+(mu/defn collection-id-in-namespace :- [:maybe ::lib.schema.id/collection]
+  "The id of a Collection in `collection-namespace`, or nil."
+  [collection-namespace :- :string]
+  (t2/select-one-pk :model/Collection :namespace collection-namespace))
+
+(mu/defn not-in-collection-clause
+  "A HoneySQL clause holding when `collection-id-column` is not the Collection with `collection-id`."
+  [collection-id-column :- :keyword
+   collection-id        :- ::lib.schema.id/collection]
+  [:or [:= collection-id-column nil] [:not= collection-id-column [:inline collection-id]]])
+
 (mu/defn collection-ids-with-type
   "The IDs of the Collections of `type`."
   [type :- :string]
@@ -494,6 +505,13 @@
   "The IDs of the Cards in the Collections with `collection-ids`."
   [collection-ids :- [:sequential ::lib.schema.id/collection]]
   (not-empty (app-db/select-batched #(t2/select-pks-vec :model/Card :collection_id [:in %]) collection-ids)))
+
+(mu/defn card-ids-in-collection :- [:set ::lib.schema.id/card]
+  "The ids among `card-ids` of the Cards in the Collection with `collection-id`."
+  [card-ids      :- [:sequential ::lib.schema.id/card]
+   collection-id :- ::lib.schema.id/collection]
+  (or (app-db/select-batched-set #(t2/select-pks-set :model/Card :id [:in %] :collection_id collection-id) card-ids)
+      #{}))
 
 (mu/defn dashboard-ids-in-collections
   "The IDs of the Dashboards in the Collections with `collection-ids`."

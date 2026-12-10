@@ -4,6 +4,7 @@
   (:require
    [clojure.string :as str]
    [metabase.app-db.core :as mdb]
+   [metabase.collections.core :as collections]
    [metabase.funnysql.util :as funnysql.util]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.permissions.core :as perms]
@@ -144,7 +145,9 @@
                          [:= (u/qualified-key (t2/table-name :model/Card) :archived) false]
                          (when-not include-dashboard-questions?
                            [:= (u/qualified-key (t2/table-name :model/Card) :dashboard_id) nil])
-                         (autocomplete-cards-search-clause search-card-slug)]
+                         (autocomplete-cards-search-clause search-card-slug)
+                         (collections/not-sandbox-question-clause
+                          (u/qualified-key (t2/table-name :model/Card) :collection_id))]
               :left-join [[(t2/table-name :model/Collection) :collection] [:= :collection.id (u/qualified-key (t2/table-name :model/Card) :collection_id)]]
               ;; prioritize models. This relies of `model` coming before `question` alphabetically, and Tamas pointed
               ;; out this is a little brittle. He's right -- once we put v2 Metrics in then we can replace this with a

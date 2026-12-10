@@ -3,6 +3,7 @@
   whatever rows it is given."
   (:require
    [metabase-enterprise.serialization.db :as serialization.db]
+   [metabase.collections.core :as collections]
    [metabase.serialization.core :as serialization]
    [metabase.settings.core :as setting]
    [metabase.util :as u]
@@ -52,7 +53,10 @@
    [:in :document_id ^:allow-subquery {:select [:id] :from [(t2/table-name :model/Document)] :where [:= :exploration_id nil]}]])
 
 (defmethod where :model/Card [_ {:keys [collection-set]}]
-  [:and (when (seq collection-set) (in-collections collection-set)) (not-in-exploration-document)])
+  [:and
+   (when (seq collection-set) (in-collections collection-set))
+   (not-in-exploration-document)
+   (collections/not-sandbox-question-clause :collection_id)])
 
 (defmethod where :model/CardTest [_ {:keys [card-ids]}]
   (when card-ids (in-ids :card_id card-ids)))
@@ -84,7 +88,8 @@
      (seq collection-set) (let [ids (vec (remove nil? collection-set))]
                             (if (seq ids) [:in :id ids] [:= 1 0]))
      (nil? ids)           [:= :personal_owner_id nil])
-   [:or [:= :type nil] [:not= :type "trash"]]])
+   [:or [:= :type nil] [:not= :type "trash"]]
+   [:or [:= :namespace nil] [:not= :namespace (name collections/sandbox-questions-ns)]]])
 
 (defn- of-fields-of-tables
   "The clause matching rows of the Fields of the Tables with `table-ids`."

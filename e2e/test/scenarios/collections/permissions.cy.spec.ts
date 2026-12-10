@@ -1,7 +1,7 @@
 const { H } = cy;
 import { USERS, USER_GROUPS } from "e2e/support/cypress_data";
 import { FIRST_COLLECTION_ID } from "e2e/support/cypress_sample_instance_data";
-import type { CollectionId } from "metabase-types/api";
+import type { Collection, CollectionId } from "metabase-types/api";
 
 const { ALL_USERS_GROUP } = USER_GROUPS;
 
@@ -344,7 +344,12 @@ describe("issue 58231", () => {
   });
 
   it("should allow to edit permissions for Usage Analytics collection (metabase#58231)", () => {
-    cy.visit("/collection/2-usage-analytics");
+    cy.request<Collection[]>("GET", "/api/collection").then(({ body }) => {
+      const usageAnalytics = body.find(
+        ({ name }) => name === "Usage analytics",
+      );
+      cy.visit(`/collection/${usageAnalytics?.id}`);
+    });
 
     cy.findByTestId("collection-menu")
       .findByLabelText("Edit permissions")

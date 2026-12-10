@@ -688,6 +688,7 @@
                             [:= :card.archived false]
                             [:<= :card.last_used_at (:cutoff-date opts)]
                             [:= :collection.type nil]
+                            (collection/not-sandbox-question-clause :card.collection_id)
                             (when (embed.settings/some-embedding-enabled?)
                               [:= :card.enable_embedding false])
                             (when (setting/get :enable-public-sharing)
@@ -737,7 +738,7 @@
 
 (mu/defn dependency-card-items :- [:maybe :map]
   "The query of the Cards the dependencies lists hold for `opts`, as `entity_id`, `name` and `location`: in the
-  collections the user reads, of the `:card-types`, without the internal ones unless `:include-internal?` and those in
+  collections the user reads other than that of sandbox questions, of the `:card-types`, without the internal ones unless `:include-internal?` and those in
   personal collections unless `:include-personal-collections?`, located by their dashboard, document or collection."
   [{:keys [include-archived include-personal-collections? include-internal? card-types] :as opts}
    :- :metabase.dependencies.items/items-opts]
@@ -754,6 +755,7 @@
                       (remove nil?)
                       [(collections.listing/visible-in-collections-clause :card opts include-archived nil)
                        (collections.listing/archived-clause :card include-archived)
+                       (collection/not-sandbox-question-clause :card.collection_id)
                        (when (seq card-types)
                          [:in :card.type (mapv name card-types)])
                        (when-not include-internal?
@@ -867,7 +869,9 @@
                            [(u/qualified-key (t2/table-name :model/Collection) :name) :collection_name]
                            [(u/qualified-key (t2/table-name :model/Collection) :authority_level) :collection_authority_level]]
                   :from [[(t2/table-name :model/Card) :card]]
-                  :where [:in :card.id card-ids]
+                  :where [:and
+                          [:in :card.id card-ids]
+                          (collection/not-sandbox-question-clause :card.collection_id)]
                   :left-join [[(t2/table-name :model/ModerationReview) :mr]
                               [:and
                                [:= :mr.moderated_item_id :card.id]

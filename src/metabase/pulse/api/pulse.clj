@@ -407,6 +407,7 @@
              (and (nil? id)
                   (or (= "placeholder" display)
                       (= "iframe" display)))) cards))
+  (collection/check-not-sandbox-questions (map :id cards))
   ;; make sure any email addresses that are specified are allowed before sending the test Pulse.
   (doseq [channel channels]
     (pulse-channel/validate-email-domains channel))
