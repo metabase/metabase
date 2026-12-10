@@ -196,7 +196,7 @@
         (into [:else [:inline 0.01]]))))
 
 ;; TODO move these to the spec definitions
-(def ^:private bookmarked-models [:card :collection :dashboard])
+(def ^:private bookmarked-models [:card :collection :dashboard :document])
 
 (def ^:private bookmarked-sub-models {:card [:card :metric :dataset]})
 
@@ -215,7 +215,10 @@
     (into [:case] (concat (mapcat (comp match-clause name) bookmarked-models) [:else [:inline 0]]))))
 
 (def ^:private bookmark-models
-  {:card :model/CardBookmark, :collection :model/CollectionBookmark, :dashboard :model/DashboardBookmark})
+  {:card       :model/CardBookmark
+   :collection :model/CollectionBookmark
+   :dashboard  :model/DashboardBookmark
+   :document   :model/DocumentBookmark})
 
 (defn bookmark-membership-expr
   "Score membership in the current user's bookmarks, restricted to the requested models."

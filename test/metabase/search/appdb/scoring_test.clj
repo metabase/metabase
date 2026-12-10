@@ -347,7 +347,18 @@
                            :model/CollectionBookmark _ {:collection_id c1 :user_id rasta}]
               (is (= [["collection" c2 "collection crowberto loved"]
                       ["collection" c1 "collection normal"]]
-                     (search-results :bookmarked "collection" {:current-user-id crowberto}))))))))))
+                     (search-results :bookmarked "collection" {:current-user-id crowberto})))))))
+      (mt/with-temp [:model/Document {d1 :id} {}
+                     :model/Document {d2 :id} {}]
+        (testing "bookmarked document"
+          (with-index-contents
+            [{:model "document" :id d1 :name "document normal"}
+             {:model "document" :id d2 :name "document crowberto loved"}]
+            (mt/with-temp [:model/DocumentBookmark _ {:document_id d2 :user_id crowberto}
+                           :model/DocumentBookmark _ {:document_id d1 :user_id rasta}]
+              (is (= [["document" d2 "document crowberto loved"]
+                      ["document" d1 "document normal"]]
+                     (search-results :bookmarked "document" {:current-user-id crowberto}))))))))))
 
 (deftest user-recency-test
   ;; Create the temporary index table before `with-temp` opens its transaction. On H2 and MySQL, DDL on the
