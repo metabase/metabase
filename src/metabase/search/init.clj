@@ -4,10 +4,10 @@
    [metabase.search.appdb.core]
    [metabase.search.appdb.metrics]
    [metabase.search.events]
-   ;; registers the in-place engine, until it is removed in 0.68.0
+   ;; registers the in-place engine's models and results, until the engine is removed in 0.68.0
    ^{:clj-kondo/ignore [:deprecated-namespace]}
    [metabase.search.in-place.engine]
-   ;; registers the in-place engine, until it is removed in 0.68.0
+   ;; registers the in-place engine's support check and term handling, until the engine is removed in 0.68.0
    ^{:clj-kondo/ignore [:deprecated-namespace]}
    [metabase.search.in-place.legacy]
    [metabase.search.models.search-index-metadata]
